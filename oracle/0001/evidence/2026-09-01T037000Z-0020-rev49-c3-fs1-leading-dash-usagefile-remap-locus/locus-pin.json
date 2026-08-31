@@ -1,0 +1,1043 @@
+{
+  "schema_version": 1,
+  "kind": "usagefile-remap-locus-pin",
+  "not_an_oracle": true,
+  "authorization": "2026-09-01T036000Z control/locus-only",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "n_remap_seeds": 199,
+  "n_show_iface_failed": 0,
+  "failed_sample": [],
+  "representative": {
+    "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+    "pkg": "array-0.5.8.0",
+    "baseline_iface": "170a90f8a5abc59c9431e3fbc7692328",
+    "check_iface": "4d8e0d743a7511b64f4710423083417f",
+    "baseline_usage": {
+      "n_usage": 4,
+      "n_abs": 3,
+      "n_rel": 1,
+      "abs_basenames": {
+        "MachDeps.h": 1,
+        "ghcautoconf.h": 1,
+        "ghcversion.h": 1
+      },
+      "rel_basenames": {
+        "cabal_macros.h": 1
+      },
+      "n_abs_rts_1_0_3": 3,
+      "n_abs_rts_headers": 0,
+      "n_abs_other": 0,
+      "abs_other_sample": [],
+      "abs_rts_paths": [
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "embeds_baseline_hash_in_abs": 3,
+      "embeds_check_hash_in_abs": 0,
+      "all_abs_are_rts_triple": true
+    },
+    "check_usage": {
+      "n_usage": 4,
+      "n_abs": 3,
+      "n_rel": 1,
+      "abs_basenames": {
+        "MachDeps.h": 1,
+        "ghcautoconf.h": 1,
+        "ghcversion.h": 1
+      },
+      "rel_basenames": {
+        "cabal_macros.h": 1
+      },
+      "n_abs_rts_1_0_3": 3,
+      "n_abs_rts_headers": 0,
+      "n_abs_other": 0,
+      "abs_other_sample": [],
+      "abs_rts_paths": [
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+        "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "embeds_baseline_hash_in_abs": 3,
+      "embeds_check_hash_in_abs": 0,
+      "all_abs_are_rts_triple": true
+    },
+    "baseline_usage_paths": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+      ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h"
+    ],
+    "check_usage_paths": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+      ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h"
+    ]
+  },
+  "sample": [
+    {
+      "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+      "pkg": "array-0.5.8.0",
+      "iface_hash_base_stored": "170a90f8a5abc59c9431e3fbc7692328",
+      "iface_hash_check_stored": "4d8e0d743a7511b64f4710423083417f",
+      "iface_hash_base_show": "170a90f8a5abc59c9431e3fbc7692328",
+      "iface_hash_check_show": "4d8e0d743a7511b64f4710423083417f",
+      "baseline": {
+        "n_usage": 4,
+        "n_abs": 3,
+        "n_rel": 1,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 4,
+        "n_abs": 3,
+        "n_rel": 1,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary.hi",
+      "pkg": "binary-0.8.9.3",
+      "iface_hash_base_stored": "9403ded0cec60e490811ea2229ace956",
+      "iface_hash_check_stored": "0644c01ffc124cc166fed1377f37adaf",
+      "iface_hash_base_show": "9403ded0cec60e490811ea2229ace956",
+      "iface_hash_check_show": "0644c01ffc124cc166fed1377f37adaf",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/Prim/Internal.hi",
+      "pkg": "bytestring-0.12.2.0",
+      "iface_hash_base_stored": "618d597589b1775806c3c1bb1080825e",
+      "iface_hash_check_stored": "eaf296b07e840be3156df1991d445b41",
+      "iface_hash_base_show": "618d597589b1775806c3c1bb1080825e",
+      "iface_hash_check_show": "eaf296b07e840be3156df1991d445b41",
+      "baseline": {
+        "n_usage": 5,
+        "n_abs": 3,
+        "n_rel": 2,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "bytestring-cpp-macros.h": 1,
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 5,
+        "n_abs": 3,
+        "n_rel": 2,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "bytestring-cpp-macros.h": 1,
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Containers/ListUtils.hi",
+      "pkg": "containers-0.8",
+      "iface_hash_base_stored": "eb0ce38d663767096520236b19034f86",
+      "iface_hash_check_stored": "8487111ba270b2249448874aac370e1c",
+      "iface_hash_base_show": "eb0ce38d663767096520236b19034f86",
+      "iface_hash_check_show": "8487111ba270b2249448874aac370e1c",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/deepseq-1.5.1.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/deepseq-1.5.1.0/build/Control/DeepSeq.hi",
+      "pkg": "deepseq-1.5.1.0",
+      "iface_hash_base_stored": "bf7074126b517e9506ba6c1e94a9f094",
+      "iface_hash_check_stored": "a2eedcfbc6853d0862c5549e3eb85dec",
+      "iface_hash_base_show": "bf7074126b517e9506ba6c1e94a9f094",
+      "iface_hash_check_show": "a2eedcfbc6853d0862c5549e3eb85dec",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal/Config.hi",
+      "pkg": "directory-1.3.10.0",
+      "iface_hash_base_stored": "cc54fc040b7c67f5e21d3f3960d8d66c",
+      "iface_hash_check_stored": "360acd6699c2ec58ab03881826f5c0a1",
+      "iface_hash_base_show": "cc54fc040b7c67f5e21d3f3960d8d66c",
+      "iface_hash_check_show": "360acd6699c2ec58ab03881826f5c0a1",
+      "baseline": {
+        "n_usage": 3,
+        "n_abs": 1,
+        "n_rel": 2,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "HsDirectoryConfig.h": 1,
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 3,
+        "n_abs": 1,
+        "n_rel": 2,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "HsDirectoryConfig.h": 1,
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/exceptions-0.10.11/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/exceptions-0.10.11/build/Control/Monad/Catch.hi",
+      "pkg": "exceptions-0.10.11",
+      "iface_hash_base_stored": "548692eedf9bc4f4f1d8437d2ee852b2",
+      "iface_hash_check_stored": "a6f28b3486979cbb789dc8ce45398b37",
+      "iface_hash_base_show": "548692eedf9bc4f4f1d8437d2ee852b2",
+      "iface_hash_check_show": "a6f28b3486979cbb789dc8ce45398b37",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/file-io-0.1.5/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/file-io-0.1.5/build/System/File/OsPath/Internal.hi",
+      "pkg": "file-io-0.1.5",
+      "iface_hash_base_stored": "55ebde6d72fa5fe6dd56d8e94a381a79",
+      "iface_hash_check_stored": "4870ecb889e980edbafbd3baa2a838cd",
+      "iface_hash_base_show": "55ebde6d72fa5fe6dd56d8e94a381a79",
+      "iface_hash_check_show": "4870ecb889e980edbafbd3baa2a838cd",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/FilePath.hi",
+      "pkg": "filepath-1.5.4.0",
+      "iface_hash_base_stored": "02193eb72573ae3e9bd2baf750a1ce22",
+      "iface_hash_check_stored": "55dcdd2b06b2b4c7fdc4e4fb98a1e582",
+      "iface_hash_base_show": "02193eb72573ae3e9bd2baf750a1ce22",
+      "iface_hash_check_show": "55dcdd2b06b2b4c7fdc4e4fb98a1e582",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/WCWidth.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "iface_hash_base_stored": "bc7d3ae6de0fafee13e7a795eb645766",
+      "iface_hash_check_stored": "471eb78f66cf2f4c9ceb5c8e91b3ca61",
+      "iface_hash_base_show": "bc7d3ae6de0fafee13e7a795eb645766",
+      "iface_hash_check_show": "471eb78f66cf2f4c9ceb5c8e91b3ca61",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Data/ByteString/Short/Internal.hi",
+      "pkg": "os-string-2.0.8",
+      "iface_hash_base_stored": "21a4265362ea187c6460d4606861ee5e",
+      "iface_hash_check_stored": "f8f27d2e65e6c4943ddb87449e877feb",
+      "iface_hash_base_show": "21a4265362ea187c6460d4606861ee5e",
+      "iface_hash_check_show": "f8f27d2e65e6c4943ddb87449e877feb",
+      "baseline": {
+        "n_usage": 3,
+        "n_abs": 2,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 2,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 2,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 3,
+        "n_abs": 2,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 2,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 2,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/parsec-3.1.18.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/parsec-3.1.18.0/build/Text/Parsec/Prim.hi",
+      "pkg": "parsec-3.1.18.0",
+      "iface_hash_base_stored": "ea6425e061c7a9542274f162d6ef5e33",
+      "iface_hash_check_stored": "eb6d8e41d99db18b5b07a03ec219f054",
+      "iface_hash_base_show": "ea6425e061c7a9542274f162d6ef5e33",
+      "iface_hash_check_show": "eb6d8e41d99db18b5b07a03ec219f054",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Get/Internal.hi",
+      "pkg": "binary-0.8.9.3",
+      "iface_hash_base_stored": "217e138397ae548afd3649c19957053b",
+      "iface_hash_check_stored": "b66892c618ebcbf46eb2410df8ad5b21",
+      "iface_hash_base_show": "217e138397ae548afd3649c19957053b",
+      "iface_hash_check_show": "b66892c618ebcbf46eb2410df8ad5b21",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Internal.hi",
+      "pkg": "binary-0.8.9.3",
+      "iface_hash_base_stored": "0975d856924f256353a3b445c1a690a0",
+      "iface_hash_check_stored": "0fcae6dc7fa8a6745d8c077d2c23d06f",
+      "iface_hash_base_show": "0975d856924f256353a3b445c1a690a0",
+      "iface_hash_check_show": "0fcae6dc7fa8a6745d8c077d2c23d06f",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/RealFloat/Internal.hi",
+      "pkg": "bytestring-0.12.2.0",
+      "iface_hash_base_stored": "9bcc2144db1b42729a6eabfe57b18866",
+      "iface_hash_check_stored": "fa555f34639b1a117b05c7dd462ec0eb",
+      "iface_hash_base_show": "9bcc2144db1b42729a6eabfe57b18866",
+      "iface_hash_check_show": "fa555f34639b1a117b05c7dd462ec0eb",
+      "baseline": {
+        "n_usage": 4,
+        "n_abs": 3,
+        "n_rel": 1,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 4,
+        "n_abs": 3,
+        "n_rel": 1,
+        "abs_basenames": {
+          "MachDeps.h": 1,
+          "ghcautoconf.h": 1,
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 3,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 3,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Lazy/Internal.hi",
+      "pkg": "bytestring-0.12.2.0",
+      "iface_hash_base_stored": "bf89fdcb4b8ccf0b57d692919856efe2",
+      "iface_hash_check_stored": "5080c95923af2f450c204d20cd38e3bd",
+      "iface_hash_base_show": "bf89fdcb4b8ccf0b57d692919856efe2",
+      "iface_hash_check_show": "5080c95923af2f450c204d20cd38e3bd",
+      "baseline": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check": {
+        "n_usage": 2,
+        "n_abs": 1,
+        "n_rel": 1,
+        "abs_basenames": {
+          "ghcversion.h": 1
+        },
+        "rel_basenames": {
+          "cabal_macros.h": 1
+        },
+        "n_abs_rts_1_0_3": 1,
+        "n_abs_rts_headers": 0,
+        "n_abs_other": 0,
+        "abs_other_sample": [],
+        "abs_rts_paths": [
+          "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ],
+        "embeds_baseline_hash_in_abs": 1,
+        "embeds_check_hash_in_abs": 0,
+        "all_abs_are_rts_triple": true
+      },
+      "check_abs_paths_rewritten_to_baseline_hash": true
+    }
+  ],
+  "full_199_abs_basename_census": {
+    "MachDeps.h": 34,
+    "ghcautoconf.h": 35,
+    "ghcversion.h": 199,
+    "ghcplatform.h": 2,
+    "Signals.h": 1
+  },
+  "full_199_abs_path_templates": [
+    [
+      "/nix/store/$BASE-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+      199
+    ],
+    [
+      "/nix/store/$BASE-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      35
+    ],
+    [
+      "/nix/store/$BASE-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      34
+    ],
+    [
+      "/nix/store/$BASE-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcplatform.h",
+      2
+    ],
+    [
+      "/nix/store/$BASE-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/rts/Signals.h",
+      1
+    ]
+  ],
+  "n_all_abs_are_rts_triple": 196,
+  "n_any_abs_other_or_rts_headers": 0,
+  "n_written_abs_embeds_check_hash": 0,
+  "package_conf": {
+    "rts_conf": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/lib/package.conf.d/rts-1.0.3.conf",
+    "rts_include_dirs": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include"
+    ],
+    "rts_headers_conf": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/lib/package.conf.d/rts-headers-1.0.3.conf",
+    "rts_headers_include_dirs": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include"
+    ],
+    "rts_headers_include_listing": [
+      "rts/Bytecodes.h",
+      "rts/storage/ClosureTypes.h",
+      "rts/storage/FunTypes.h",
+      "stg/MachRegs.h",
+      "stg/MachRegs/arm32.h",
+      "stg/MachRegs/arm64.h",
+      "stg/MachRegs/loongarch64.h",
+      "stg/MachRegs/ppc.h",
+      "stg/MachRegs/riscv64.h",
+      "stg/MachRegs/s390x.h",
+      "stg/MachRegs/wasm32.h",
+      "stg/MachRegs/x86.h"
+    ],
+    "rts_include_has_triple": {
+      "ghcversion.h": true,
+      "ghcautoconf.h": true,
+      "MachDeps.h": true
+    },
+    "rts_headers_has_triple": {
+      "ghcversion.h": false,
+      "ghcautoconf.h": false,
+      "MachDeps.h": false
+    },
+    "l1_inject_target_covers_199_abs_headers": false,
+    "conclusion": "Absolute UsageFile paths for the 199 are under lib/rts-1.0.3/include/{ghcversion,ghcautoconf,MachDeps}.h from package rts include-dirs / forced -include; L1 inject_rts_headers_shadow_include targets rts-headers-*, whose include tree lacks those three headers."
+  },
+  "shadow_topology_array": {
+    "pkg_src": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/src/array-0.5.8.0",
+    "n_shadow_dirs": 1,
+    "shadow_dirs_sample": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/src/array-0.5.8.0/.p-det-optp-out-stable"
+    ],
+    "include_links": [],
+    "include_regular": [
+      {
+        "path": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h",
+        "is_symlink": false,
+        "target": null
+      }
+    ],
+    "rts_headers_under_shadow": [],
+    "n_include_links": 0,
+    "n_include_regular": 1,
+    "n_rts_headers_under_shadow": 0
+  },
+  "coexistence_rel_shadow_and_abs_rts": {
+    "representative_rel_usage_basenames": {
+      "cabal_macros.h": 1
+    },
+    "representative_abs_usage_basenames": {
+      "MachDeps.h": 1,
+      "ghcautoconf.h": 1,
+      "ghcversion.h": 1
+    },
+    "explanation": "FS2 SHADOW materialization/rebase can make package-local headers (e.g. cabal_macros.h) appear as relative UsageFiles, while GHC still records absolute $out UsageFiles for the rts-1.0.3 include triple via package include-dirs and forced -include ghcversion.h. Relative SHADOW inputs therefore do not prevent absolute $out UsageFile paths; Nix --check then rewrites scratch $out \u2192 canonical baseline hash inside those absolute strings after the iface hash was computed against scratch."
+  },
+  "locus": {
+    "scope": "199 usagefile_out_selfref_nix_scratch_to_canonical_remap seeds only",
+    "pre_interface_hash_locus": "UsageFile absolute paths for $out/.../lib/rts-1.0.3/include/{ghcversion.h,ghcautoconf.h,MachDeps.h} recorded before mi_iface_hash; written .hi later contain baseline hash after Nix scratch\u2192canonical rewrite while stored iface hash still matches scratch-era fingerprint (restore probe).",
+    "smallest_controllable_input_or_locus": "Stabilize or rewrite the absolute rts-1.0.3 include-dir / forced -include ghcversion.h UsageFile channel (package rts include-dirs and/or driver -include path), distinct from L1 rts-headers shadow -I and distinct from relative SHADOW package-local includes which already record relatively.",
+    "not_the_locus": [
+      "Relative SHADOW cabal_macros / package-local includes (already relative)",
+      "L1 inject_rts_headers_shadow_include (wrong package; headers absent there)",
+      "stage1 .hi/.o/.a (already byte-equal on this campaign)"
+    ],
+    "explicit_noncoverage": {
+      "minority_seeds_n": 34,
+      "minority_note": "033/035 corrected non-remap host/build minorities not in scope",
+      "stage1_nonhi_channels_n": 88,
+      "stage1_nonhi_note": "cabal cache/config, tool exe, logs, package-db, setup exe"
+    }
+  }
+}

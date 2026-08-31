@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "usagefile-remap-locus-experiment-summary",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus",
+  "objective": "Pin pre-iface-hash locus for 199 UsageFile remap seeds; offline controls; state smallest controllable input; explicit noncoverage of 34+88.",
+  "result": "Locus pinned to absolute $out rts-1.0.3 include UsageFiles (forced -include ghcversion + package rts include-dirs). Relative SHADOW locals already relative. Offline controls all true. Restore probe green on representative.",
+  "smallest_controllable_input_or_locus": "Stabilize or rewrite the absolute rts-1.0.3 include-dir / forced -include ghcversion.h UsageFile channel (package rts include-dirs and/or driver -include path), distinct from L1 rts-headers shadow -I and distinct from relative SHADOW package-local includes which already record relatively.",
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "minority_note": "033/035 corrected non-remap host/build minorities not in scope",
+    "stage1_nonhi_channels_n": 88,
+    "stage1_nonhi_note": "cabal cache/config, tool exe, logs, package-db, setup exe"
+  },
+  "offline_controls_all_true": true,
+  "permissions_self": {
+    "implementation_permitted": false,
+    "fix_surface_named": false,
+    "tdd_design_step_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "next": "Fresh cleared-context adversarial review (038000Z) must decide whether partial fix_surface_named + tdd_design_step_permitted are now true for the scoped rts-1.0.3 UsageFile channel only."
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "kind": "cpp-argv-and-usagefile-order-trace",
+  "not_an_oracle": true,
+  "exec_cwd": "/tmp/ghcjvm037trace.0fGPfU",
+  "module": "M.hs with #include \"MachDeps.h\" only (offline; installed baseline GHC)",
+  "clang_E_line": "clang -E -undef -traditional -Wno-invalid-pp-token -Wno-unicode -Wno-trigraphs -I/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/include -I/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include -I/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include -I/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-fs-1.0.0.0/include -I/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/include -include /nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h -Ddarwin_BUILD_OS -Daarch64_BUILD_ARCH -Ddarwin_HOST_OS -Daarch64_HOST_ARCH -D__GLASGOW_HASKELL_TH__ -U__PIC__ -D__PIC__ -D__FMA__ '-D__IO_MANAGER_MIO__=1' -include/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc19572_tmp_0/ghc_tmp_2.h -x assembler-with-cpp M.hs -o /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc19572_tmp_0/ghc_tmp_1.hscpp",
+  "I_flags": [
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/include",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-fs-1.0.0.0/include",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/include"
+  ],
+  "include_flags": [
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+    "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc19572_tmp_0/ghc_tmp_2.h"
+  ],
+  "usagefile_write_order_as_printed": [
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+  ],
+  "shadow_topology_array_summary": {
+    "n_shadow_dirs": 1,
+    "n_rts_headers_under_shadow": 0,
+    "cabal_macros_rel_usage_coexists": true
+  },
+  "order_note": "GHC emits clang -E with absolute package -I (rts-1.0.3, rts-headers, \u2026) and forced absolute -include /.../ghcversion.h; UsageFiles record opened header paths during CPP/dependency tracking before mi_iface_hash; Nix --check later rewrites scratch  hash tokens inside written .hi to canonical baseline hash without recomputing the iface hash (restore probe).",
+  "why_rel_shadow_still_yields_abs_out_usagefiles": "FS2 SHADOW materialization/rebase can make package-local headers (e.g. cabal_macros.h) appear as relative UsageFiles, while GHC still records absolute $out UsageFiles for the rts-1.0.3 include triple via package include-dirs and forced -include ghcversion.h. Relative SHADOW inputs therefore do not prevent absolute $out UsageFile paths; Nix --check then rewrites scratch $out \u2192 canonical baseline hash inside those absolute strings after the iface hash was computed against scratch."
+}

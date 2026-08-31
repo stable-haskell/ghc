@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "kind": "usagefile-remap-locus-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+  "subject_package": "2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus",
+  "authorization_consumed": "2026-09-01T036000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-review",
+  "authorization_scope": "control_or_locus_characterization_only",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "fix_surface_named": true,
+  "named_partial_fix_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "named_partial_fix_surface_notes": "Covers the 199 usagefile_out_selfref_nix_scratch_to_canonical_remap seeds only. Does NOT cover 34 minorities or 88 stage1 non-hi. Does NOT authorize production edits, implementation, or fix without a separate design+TDD acceptance.",
+  "tdd_design_step_permitted": true,
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "root_frontier_closed": false,
+  "another_control_or_locus_characterization_permitted": false,
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "authorizing_impl": "f940e27",
+  "independent_checks_summary": {
+    "outs_present": true,
+    "spot_check_hi_ge_3_ok": true,
+    "package_conf_rts_include_dirs_ok": true,
+    "rts_headers_lacks_triple": true,
+    "offline_controls_all_true": true,
+    "confound_absolute_include_ghcversion": true,
+    "restore_matches_stored_check": true,
+    "check_as_is_matches_stored_baseline": true,
+    "explicit_noncoverage_34_and_88": true,
+    "subject_docs_evidence_only": true
+  },
+  "errata": [
+    "Subject SHA256SUMS omits controls/run.stderr",
+    "n_all_abs_are_rts_triple=196 with rare ghcplatform/Signals still under rts-1.0.3",
+    "recorded_at_utc vs package-id calendar-day bookkeeping"
+  ],
+  "p0": [
+    "Naming this surface is not implementation or fix permission",
+    "Do not claim AC6 or close root frontier",
+    "Do not broaden to 34 minorities or 88 stage1 non-hi"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_edit_production_tests_oracles": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_claim_ac6": true,
+  "did_not_run_nix_build": true,
+  "permitted_action": "TDD design step only against named partial surface for 199 remap seeds; no production edits until separate design+TDD acceptance sets implementation/fix permitted",
+  "forbidden": [
+    "implementation / fix / production edits without separate TDD acceptance",
+    "broadening named surface beyond 199 remap seeds",
+    "claiming coverage of 34 minorities or 88 stage1 non-hi",
+    "retry / Rule-14 / AUTHORIZED / build / AC6 / push",
+    "root_frontier_closed=true"
+  ],
+  "rationale": "037000Z independently pins the pre-iface-hash locus for all 199 remap seeds to the absolute rts-1.0.3 include-dir / forced -include ghcversion UsageFile channel, with offline controls and restore probe corroboration, explicit noncoverage of 34+88, and no production edits. That is sufficient to name a partial fix surface and permit a TDD design step for that surface only. Implementation, fix, AC6, push, and root-frontier closure remain false.",
+  "next": "Bounded TDD design against the named 199-only surface; do not edit production until a fresh review accepts the design and sets implementation_permitted/fix_permitted",
+  "recorded_at_utc": "2026-08-31T23:42:58Z"
+}

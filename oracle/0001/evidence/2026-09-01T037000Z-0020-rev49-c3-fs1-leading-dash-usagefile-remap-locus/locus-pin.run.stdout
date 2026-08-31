@@ -1,0 +1,22 @@
+{
+  "n_remap": 199,
+  "n_all_abs_are_rts_triple": 196,
+  "n_any_abs_other": 0,
+  "abs_basename_census": {
+    "MachDeps.h": 34,
+    "ghcautoconf.h": 35,
+    "ghcversion.h": 199,
+    "ghcplatform.h": 2,
+    "Signals.h": 1
+  },
+  "rep": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+  "rep_abs": {
+    "MachDeps.h": 1,
+    "ghcautoconf.h": 1,
+    "ghcversion.h": 1
+  },
+  "rep_rel": {
+    "cabal_macros.h": 1
+  },
+  "locus": "Stabilize or rewrite the absolute rts-1.0.3 include-dir / forced -include ghcversion.h UsageFile channel (package rts include-dirs and/or driver -include path), distinct from L1 rts-headers shadow -I and distinct from relative SHADOW package-local includes which already record relatively."
+}

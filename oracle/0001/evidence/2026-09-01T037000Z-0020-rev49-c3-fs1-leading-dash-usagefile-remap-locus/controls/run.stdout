@@ -1,0 +1,55 @@
+{
+  "all_controls_true": true,
+  "controls": {
+    "positive_absolute_equal_length_records_abs_probe_usage": true,
+    "positive_rel_shadow_copy_records_rel_probe_usage": true,
+    "positive_rel_plain_copy_records_rel_probe_usage": true,
+    "positive_module_cwd_shadow_records_rel_probe_usage": true,
+    "positive_rel_optP_I_records_rel_probe_usage": true,
+    "positive_rel_shadow_symlink_records_rel_link_path_not_abs_target": true,
+    "self_consistent_rel_shadow_copy_iface_equal_across_equal_length_roots": true,
+    "self_consistent_abs_equal_length_roots_iface_differ_when_probe_abs": true,
+    "hi_md5_rel_shadow_copy_equal_across_roots": true,
+    "confound_forced_ghcversion_still_abs_even_with_rel_I": true,
+    "negative_abs_I_embeds_root_token_in_probe_usage": true
+  },
+  "observations": {
+    "abs_equal_length_a_probe_paths": [
+      "/tmp/ghcjvm037_uf_20260901T083937/ghcjvm037_A_pppppppppppppppppppppppppppppppppppp/fakeout/lib/rts-1.0.3/include/locus_probe.h"
+    ],
+    "abs_equal_length_b_probe_paths": [
+      "/tmp/ghcjvm037_uf_20260901T083937/ghcjvm037_B_pppppppppppppppppppppppppppppppppppp/fakeout/lib/rts-1.0.3/include/locus_probe.h"
+    ],
+    "rel_shadow_copy_probe_paths": [
+      ".p-det-optp-out-stable/inc/locus_probe.h"
+    ],
+    "rel_shadow_symlink_probe_paths": [
+      ".p-det-optp-out-stable/inc/locus_probe.h"
+    ],
+    "rel_plain_copy_probe_paths": [
+      "inc/locus_probe.h"
+    ],
+    "module_cwd_shadow_probe_paths": [
+      ".p-det-optp-out-stable/locus_probe.h"
+    ],
+    "rel_optP_I_probe_paths": [
+      ".p-det-optp-out-stable/inc/locus_probe.h"
+    ],
+    "confound_all_usage_paths": [
+      ".p-det-optp-out-stable/inc/locus_probe.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ],
+    "confound_ghcversion_paths": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ],
+    "confound_probe_paths": [
+      ".p-det-optp-out-stable/inc/locus_probe.h"
+    ]
+  },
+  "confound_cpp_argv": {
+    "n_clang_E_lines_with_ghcversion": 1,
+    "has_absolute_include_ghcversion": true,
+    "has_absolute_I_rts_1_0_3_include": true,
+    "has_absolute_I_rts_headers_include": true
+  }
+}
