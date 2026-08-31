@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "kind": "root-frontier-characterization-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T036000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-review",
+  "subject_package": "2026-09-01T035000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-characterization",
+  "authorization_consumed": "2026-09-01T034000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-mismatch-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "root_frontier_closed": false,
+  "another_control_or_locus_characterization_permitted": true,
+  "ac6": false,
+  "push": false,
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "authorizing_impl": "f940e27",
+  "stage1_nonhi_n": 88,
+  "stage1_nonhi_by_class": {
+    "cabal_cache_or_config": 63,
+    "build_log": 9,
+    "stage1_setup_exe": 2,
+    "package_db": 4,
+    "stage1_tool_exe": 10
+  },
+  "stage1_host_ghc_codesign_uuid_zero_equal": true,
+  "n_frontier_diff_hi": 271,
+  "n_seeds_corrected": 233,
+  "n_propagation_corrected": 38,
+  "n_usagefile_out_remap_seeds": 199,
+  "n_minorities_non_remap": 34,
+  "seed_class_counts_corrected": {
+    "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+    "usagefile_out_token_present_but_not_sole_differing_input": 3,
+    "build_build_9084_abi_iface_divergence_no_out_token": 17,
+    "build_build_9084_equal_imports_with_out_token": 2,
+    "self_consistent_no_out_usagefile_token": 12
+  },
+  "build_build_9084_equal_import_vs_253": {
+    "leading_dash_035": 19,
+    "simple_include_253": 1,
+    "disposition": "factual_campaign_delta_not_fix_license"
+  },
+  "hi_differ_set_comparison": {
+    "n_leading_dash": 5681,
+    "n_simple_include": 5682,
+    "n_common_paths": 5678,
+    "n_only_leading_dash": 3,
+    "n_only_simple_include": 4,
+    "arithmetic_ok": true
+  },
+  "review_status": {
+    "last_review_tag": "review-596",
+    "commits_since_review": 18,
+    "review_gate_due": false
+  },
+  "errata": [
+    "Do not overclaim all stage1 equal; only .hi/.o/.a; 88 non-hi remain (034000Z)",
+    "Do not broaden host-ghc UUID/codesign strip-equality to all stage1 tool/setup exes (252000Z)",
+    "Do not treat remap n=199 as covering minorities",
+    "build/build 9084 equal-import 19 (17+2) vs 253's 1 is factual, not a fix license",
+    "Stating candidates / partial UsageFile design targets is not fix_surface_named",
+    "Package-db / cabal / setup / non-det-src stage2 .hi remain open",
+    "Characterization does not close root frontier"
+  ],
+  "p0": [
+    "Naming a fix surface or opening TDD/impl/fix from this package would overclaim"
+  ],
+  "p1": [
+    "Independent recount matches subject census and stage1 non-hi classes",
+    "Host-ghc UUID+codesign equality confirmed; scoped to host ghc only",
+    "Hi-differ 5681 vs 5682 path-set arithmetic verified",
+    "Root frontier remains open"
+  ],
+  "p2": [
+    "Subject recorded_at_utc vs package-id date bookkeeping",
+    "18 commits since review-596; gate not due"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_edit_production_tests_oracles": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_name_fix_surface": true,
+  "did_not_claim_ac6": true,
+  "permitted_action": "another bounded read-only control/locus-pinning characterization without authorizing implementation; fix_surface_named=false; tdd_design_step_permitted=false; root_frontier_closed=false; ac6=false; push=false",
+  "forbidden": [
+    "implementation / fix",
+    "fix_surface_named=true from candidate labels alone",
+    "opening tdd_design_step as closing AC6 or all seeds",
+    "broadening host-ghc UUID/codesign proof",
+    "claiming all stage1 equal",
+    "treating remap 199 as covering minorities",
+    "retry / Rule-14 / AUTHORIZED / build / nix-optp edit / AC6 / push"
+  ],
+  "rationale": "Subject correctly characterizes mixed seed classes on preserved leading-dash outs under 034000Z characterization-only auth. Independent recount and live spot-checks confirm key counts. No single fix surface is justified. Keep fix_surface_named=false, tdd_design_step_permitted=false, implementation_permitted=false, fix_permitted=false, root_frontier_closed=false.",
+  "next": "Bounded read-only follow-on to pin one candidate locus/scope or stratify open non-hi channels; do not authorize implementation, fix, TDD-design-as-closure, AC6, or push",
+  "recorded_at_utc": "2026-08-31T23:15:31Z"
+}

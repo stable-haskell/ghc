@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "kind": "stage2-seed-census-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T035000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-characterization",
+  "prior_frontier_review": "2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "frontier": "stage2/src/**/.p-det-optp-out-stable/**/build/**/*.hi MD5-differing",
+  "n_frontier_diff_hi": 271,
+  "kind_counts": {
+    "seed_equal_imports": 238,
+    "propagation_or_unequal_imports": 33
+  },
+  "n_seeds": 238,
+  "n_propagation": 33,
+  "seed_class_counts": {
+    "unclassified_or_probe_failure": 24,
+    "usagefile_out_selfref_nix_scratch_to_canonical_remap": 202,
+    "self_consistent_both_other_cause": 12
+  },
+  "all_seeds_same_usagefile_out_remap_class": false,
+  "seed_printed_field_diff_histogram": {
+    "['(none_printed)']": 24,
+    "['interface hash']": 200,
+    "['ABI hash', 'interface hash']": 5,
+    "['ABI hash', 'interface hash', 'orphan-like hash']": 8,
+    "['ABI hash', 'interface hash', 'orphan hash', 'orphan-like hash']": 1
+  },
+  "controls": {
+    "positive_baseline_consistent_all_seeds": false,
+    "negative_deadbeef_all_seeds": false,
+    "as_is_check_inconsistent_all_seeds": false,
+    "restore_matches_all_seeds": false,
+    "reverse_self_consistent_all_seeds": false
+  },
+  "channels_still_open": [
+    "package_db",
+    "cabal_cache_config",
+    "setup_config",
+    "stage1_tool_exes_beyond_host_ghc_uuid_codesign",
+    "non_det_src_stage2_hi_population"
+  ],
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "errata_preserved_from_252000Z": [
+    "Do not claim tools cannot seed stage2 from UUID/codesign strip alone",
+    "Codesign+UUID equality proven for host ghc only",
+    "Package-db residual open not assumed causal"
+  ]
+}

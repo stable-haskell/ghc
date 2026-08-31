@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-tool-frontier",
+  "not_an_oracle": true,
+  "tools": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 173497104,
+      "size_check": 173497104,
+      "md5_base": "8b0a684ac4a8bacdd1462f9945b38429",
+      "md5_check": "d65e7f38d6f293de284f5cbd43f9207d",
+      "token_counts_base": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 219,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 1,
+        "lib/": 3
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 219,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 1,
+        "lib/": 3
+      },
+      "role": "stage1_compiler_for_stage2"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 43429608,
+      "size_check": 43429608,
+      "md5_base": "edeaea8f95b6c830922e3fb5ae7ca9ac",
+      "md5_check": "f7245431451e99a0a2e4c35aa47143c6",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 2,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 2
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 2,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 2
+      },
+      "role": "stage1_aux_tool"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "df2bf36aae20766d474af00720bb4cec",
+      "md5_check": "620cf4c5c9e6fc89324c28acd02abb9a",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 22,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 22,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "role": "stage1_aux_tool"
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/genprimopcode",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "0bddc82af35e637258990c1af3d25a32",
+      "md5_check": "9aec640932026ec66cb5687413c1ec08",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 22,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 22,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "role": "stage1_aux_tool"
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/happy",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 22617800,
+      "size_check": 22617800,
+      "md5_base": "5d4c1baf8c33c38bb6083dce25f43ef5",
+      "md5_check": "9d8b26c26298986a3c307c44c1ee0c62",
+      "token_counts_base": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 76,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 6
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 76,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 6
+      },
+      "role": "stage1_aux_tool"
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/build/ghc/ghc",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 173497104,
+      "size_check": 173497104,
+      "md5_base": "8b0a684ac4a8bacdd1462f9945b38429",
+      "md5_check": "d65e7f38d6f293de284f5cbd43f9207d",
+      "token_counts_base": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 219,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 1,
+        "lib/": 3
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 219,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 1,
+        "lib/": 3
+      },
+      "role": "stage1_compiler_for_stage2"
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/build/ghc-pkg/ghc-pkg",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 43429608,
+      "size_check": 43429608,
+      "md5_base": "edeaea8f95b6c830922e3fb5ae7ca9ac",
+      "md5_check": "f7245431451e99a0a2e4c35aa47143c6",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 2,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 2
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 2,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 2
+      },
+      "role": "stage1_aux_tool"
+    },
+    {
+      "rel": "e4-host-ghc/bin/ghc",
+      "present": true,
+      "byte_equal": true,
+      "size_base": 516,
+      "size_check": 516,
+      "md5_base": "1fc1fd9ac5b30fad03cd8c5a3aebe15b",
+      "md5_check": "1fc1fd9ac5b30fad03cd8c5a3aebe15b",
+      "token_counts_base": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": null,
+      "otool_load_normalized_equal": true,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 3,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 3,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 0,
+        "lib/": 0
+      },
+      "role": "equal_wrapper"
+    },
+    {
+      "rel": "bin/ghc",
+      "present": true,
+      "byte_equal": false,
+      "size_base": 160999664,
+      "size_check": 160999632,
+      "md5_base": "f3ea6d311e156d3154b59325cf32d15c",
+      "md5_check": "58bcb4c06e4f4a00d560db32aabf5e8e",
+      "token_counts_base": {
+        "baseline_hash": 323,
+        "check_hash": 0,
+        "baseline_store_path": 323,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 323,
+        "check_hash": 0,
+        "baseline_store_path": 323,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": null,
+      "otool_load_normalized_equal": false,
+      "strings_needles_base": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 323,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 93
+      },
+      "strings_needles_check": {
+        "6zcyg977wp2g2rqlvni597wsssl3s0i9": 323,
+        "r6za2zfbif1ig8ad73l9cy9dk6yljy5f": 0,
+        "package.conf": 2,
+        "lib/": 93
+      },
+      "role": "final_stage2_ghc"
+    }
+  ]
+}

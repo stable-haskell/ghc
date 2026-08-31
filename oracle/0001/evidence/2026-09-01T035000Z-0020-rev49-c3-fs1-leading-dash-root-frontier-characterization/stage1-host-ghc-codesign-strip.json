@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-host-ghc-codesign-strip-control",
+  "not_an_oracle": true,
+  "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "md5_base_raw": "8b0a684ac4a8bacdd1462f9945b38429",
+  "md5_check_raw": "d65e7f38d6f293de284f5cbd43f9207d",
+  "after_codesign_remove": {
+    "base": {
+      "codesign_remove_exit": 0,
+      "md5_after_strip": "bc1c0bfe35cfd630789510e2b798a8b8",
+      "stderr": ""
+    },
+    "check": {
+      "codesign_remove_exit": 0,
+      "md5_after_strip": "421c0cba9d272007a2c83f3fca0a872b",
+      "stderr": ""
+    },
+    "byte_equal": false
+  },
+  "note": "codesign --remove-signature only; UUID zeroing not applied in this control"
+}

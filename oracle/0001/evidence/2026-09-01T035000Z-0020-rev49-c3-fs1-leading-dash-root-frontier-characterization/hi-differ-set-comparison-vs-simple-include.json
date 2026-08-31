@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "hi-differ-set-comparison-leading-dash-vs-simple-include",
+  "not_an_oracle": true,
+  "leading_dash": {
+    "baseline": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+    "check": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+    "n_hi_differ": 5681
+  },
+  "simple_include": {
+    "baseline": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "check": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+    "n_hi_differ": 5682,
+    "prior_package_reported_hi_differ": 5682
+  },
+  "delta_n": -1,
+  "n_common_paths_both_differ": 5678,
+  "n_only_leading_dash_differ": 3,
+  "n_only_simple_include_differ": 4,
+  "only_leading_dash_differ_paths": [
+    "stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/Main.hi",
+    "stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/Main.hi",
+    "stage2/src/haskeline-0.8.3.0/examples/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi"
+  ],
+  "only_simple_include_differ_paths": [
+    "stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/Main.hi",
+    "stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/Main.hi",
+    "stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi",
+    "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi"
+  ],
+  "note": "Path-set comparison across two distinct same-drv --check campaigns (different drv/out identities). Counts are facts; shared path names do not imply identical bytes or shared cause."
+}

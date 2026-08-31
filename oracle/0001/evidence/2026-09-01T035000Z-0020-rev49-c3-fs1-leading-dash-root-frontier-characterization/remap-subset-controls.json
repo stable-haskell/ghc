@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "usagefile-remap-subset-controls",
+  "not_an_oracle": true,
+  "positive_baseline_consistent": true,
+  "as_is_inconsistent_vs_stored_check": true,
+  "restore_matches_stored_check": true,
+  "negative_deadbeef_changes_hash": true,
+  "reverse_self_consistent": true,
+  "check_embeds_baseline_not_check_hash": true,
+  "abi_equal": true,
+  "src_equal": true,
+  "n_remap_seeds": 199
+}

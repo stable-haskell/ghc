@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "kind": "root-frontier-characterization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T035000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-characterization",
+  "authorization": "2026-09-01T034000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-mismatch-review",
+  "verdict": "ROOT_FRONTIER_CHARACTERIZED_MIXED_SEED_CLASSES",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "authorizing_impl": "f940e27",
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "ac6": false,
+  "push": false,
+  "stage1_nonhi_n": 88,
+  "stage1_nonhi_by_class": {
+    "cabal_cache_or_config": 63,
+    "build_log": 9,
+    "stage1_setup_exe": 2,
+    "package_db": 4,
+    "stage1_tool_exe": 10
+  },
+  "stage1_nonhi_by_file_kind": {
+    "mach_o_binary": 12,
+    "cabal_cache_or_setup_config": 63,
+    "text_log": 7,
+    "package_db_text_or_cache": 4,
+    "text_other": 2
+  },
+  "stage1_host_ghc_codesign_uuid_zero_equal": true,
+  "n_frontier_diff_hi": 271,
+  "n_seeds_corrected": 233,
+  "n_propagation_corrected": 38,
+  "seed_class_counts_corrected": {
+    "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+    "usagefile_out_token_present_but_not_sole_differing_input": 3,
+    "build_build_9084_abi_iface_divergence_no_out_token": 17,
+    "build_build_9084_equal_imports_with_out_token": 2,
+    "self_consistent_no_out_usagefile_token": 12
+  },
+  "all_seeds_same_usagefile_out_remap_class": false,
+  "n_usagefile_out_remap_seeds": 199,
+  "remap_subset_controls": {
+    "positive_baseline_consistent": true,
+    "as_is_inconsistent_vs_stored_check": true,
+    "restore_matches_stored_check": true,
+    "negative_deadbeef_changes_hash": true,
+    "reverse_self_consistent": true,
+    "check_embeds_baseline_not_check_hash": true,
+    "abi_equal": true,
+    "src_equal": true,
+    "n_remap_seeds": 199
+  },
+  "hi_differ_count_delta_vs_simple_include": -1,
+  "hi_differ_set_comparison": {
+    "n_leading_dash": 5681,
+    "n_simple_include": 5682,
+    "n_common_paths": 5678,
+    "n_only_leading_dash": 3,
+    "n_only_simple_include": 4,
+    "only_leading_dash_paths": [
+      "stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/Main.hi",
+      "stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/Main.hi",
+      "stage2/src/haskeline-0.8.3.0/examples/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi"
+    ],
+    "only_simple_include_paths": [
+      "stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup/Main.hi",
+      "stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/Main.hi",
+      "stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi",
+      "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi"
+    ]
+  },
+  "comparison_vs_253000Z": {
+    "frontier": 0,
+    "seeds_corrected": 18,
+    "propagation_corrected": -18,
+    "remap": 0,
+    "token_not_sole": 0,
+    "self_consistent": 0,
+    "build_build_abi_seed": 16
+  },
+  "smallest_causal_hypothesis": "Dominant det-src host seed class is UsageFile $out self-ref + Nix scratch\u2192canonical remap (199/233 corrected seeds) with full positive/as-is/restore/negative/reverse controls; minorities and open non-hi channels prevent a single fix surface.",
+  "next_falsifiable_control_or_locus": "Bounded read-only follow-on to pin one candidate locus/scope (UsageFile/$out remap partial design OR minority ABI/time channel OR open stage1 non-hi package-db/cabal/setup) without authorizing implementation; do not name fix_surface from this package alone.",
+  "single_fix_surface_justified_by_this_package_alone": false,
+  "channels_still_open": [
+    "package_db",
+    "cabal_cache_config",
+    "setup_config",
+    "stage1_tool_exes_beyond_host_ghc_uuid_codesign",
+    "non_det_src_stage2_hi_population",
+    "build_build_9084_bootstrap_tree",
+    "self_consistent_no_out_token_time_haskeline_minorities",
+    "usagefile_token_but_not_sole_abi_minorities"
+  ],
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "Exactly 88 stage1 non-hi differ; classes {'cabal_cache_or_config': 63, 'build_log': 9, 'stage1_setup_exe': 2, 'package_db': 4, 'stage1_tool_exe': 10}; file kinds {'mach_o_binary': 12, 'cabal_cache_or_setup_config': 63, 'text_log': 7, 'package_db_text_or_cache': 4, 'text_other': 2}."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "Equal-length out-hash token subst equalizes 0/88 stage1 non-hi; both outs embed baseline hash tokens with check-hash count 0 (Nix --check rewrite)."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "Stage1 host ghc: codesign --remove-signature + LC_UUID zero \u21d2 byte-identical across outs; both embed only baseline hash \u00d7219."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "e4-host-ghc/bin/ghc wrapper byte-equal; stage1 .hi/.o/.a remain equal (033 residual)."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "Det-src frontier MD5-differing .hi: 271 (same cardinality as 253000Z)."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "Corrected seeds=233; propagation=38; classes={'usagefile_out_selfref_nix_scratch_to_canonical_remap': 199, 'usagefile_out_token_present_but_not_sole_differing_input': 3, 'build_build_9084_abi_iface_divergence_no_out_token': 17, 'build_build_9084_equal_imports_with_out_token': 2, 'self_consistent_no_out_usagefile_token': 12}."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Pure UsageFile remap subset n=199 with full control suite True (baseline consistent, as-is inconsistent, restore, deadbeef neg, reverse, embeds baseline not check, abi_equal, src_equal)."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "Host minorities: 3 token-but-not-sole (ABI also differs); 12 self_consistent_no_out_token (time-1.15)."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "build/build 9084 correction: 5\u2192propagation, 19 remain equal-import seeds (vs 1 in 253000Z) \u2014 factual campaign delta."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "Whole-tree .hi differ count: leading-dash 5681 vs simple-include 5682 (delta -1). Path-set: common 5678; only-LD 3; only-SI 4. Net arithmetic 5678+3=5681 and 5678+4=5682. Differing paths are Main.hi layout under .p-det-optp-out-stable vs bare setup/example trees \u2014 no single mystery module."
+    },
+    {
+      "id": "F11",
+      "label": "FACT",
+      "text": "Package-db / cabal / setup / non-det-src stage2 .hi channels remain open; not assumed causal."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "Stage1 host-ghc UUID/codesign diffs are not a viable seed for baseline-vs-check UsageFile $out token divergence (identical embedded baseline hash in both)."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "Dominant host det-src seed class remains UsageFile/$out + Nix remap (199), matching 253000Z remap count exactly."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "A single minimal UsageFile/$out fix surface is NOT justified as covering all corrected seeds (minorities + larger build/build 9084 equal-import set + open non-hi channels)."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "UsageFile/$out remap remains a valid *partial* design target for the dominant residual only with explicit non-coverage of minorities and open channels."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "time self-consistent and token-but-not-sole ABI minorities may share non-UsageFile channels; build/build 9084 equal-import mass differs from 253 and stays open."
+    }
+  ],
+  "recorded_at_utc": "2026-08-31T23:13:16Z"
+}

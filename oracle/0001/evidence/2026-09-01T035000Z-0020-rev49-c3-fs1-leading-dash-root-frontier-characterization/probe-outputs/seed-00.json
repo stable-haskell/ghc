@@ -1,0 +1,18 @@
+{
+  "rel": "stage2/src/alex-3.5.2.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/build/alex/alex-tmp/Main.hi",
+  "pkg": "alex-3.5.2.0",
+  "differing_printed_hash_fields": [],
+  "equal_printed_hash_fields": [],
+  "abi_equal": false,
+  "src_equal": false,
+  "iface_hash_base": null,
+  "iface_hash_check": null,
+  "seed_class": "unclassified_or_probe_failure",
+  "probe": {
+    "as_is": {},
+    "reverse": {},
+    "check_hi_baseline_hash_n": "0",
+    "check_hi_check_hash_n": "0",
+    "probe_exit": "1"
+  }
+}

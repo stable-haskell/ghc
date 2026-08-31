@@ -1,0 +1,13 @@
+# 035000Z root-frontier characterization commands (read-only on preserved outs)
+# baseline=/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14
+# check=/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14
+
+# Compile probe (not committed as binary):
+/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/bin/ghc -package ghc -O0 -o one-off-probe/ProbeWriteSiteUsageOutRestore one-off-probe/ProbeWriteSiteUsageOutRestore.hs
+
+python3 run_frontier.py
+python3 run_seed_census.py
+python3 compare_hi_differ_vs_simple_include.py
+
+# Probe binary not committed; rebuild with:
+#   $BASE/bin/ghc -package ghc -O0 -o one-off-probe/ProbeWriteSiteUsageOutRestore one-off-probe/ProbeWriteSiteUsageOutRestore.hs

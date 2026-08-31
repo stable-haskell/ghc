@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "seed-census-comparison-vs-253000Z",
+  "not_an_oracle": true,
+  "leading_dash_035": {
+    "n_frontier": 271,
+    "n_seeds_corrected": 233,
+    "n_propagation_corrected": 38,
+    "seed_class_counts_corrected": {
+      "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+      "usagefile_out_token_present_but_not_sole_differing_input": 3,
+      "build_build_9084_abi_iface_divergence_no_out_token": 17,
+      "build_build_9084_equal_imports_with_out_token": 2,
+      "self_consistent_no_out_usagefile_token": 12
+    }
+  },
+  "simple_include_253": {
+    "n_frontier": 271,
+    "n_seeds_corrected": 215,
+    "n_propagation_corrected": 56,
+    "seed_class_counts_corrected": {
+      "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+      "usagefile_out_token_present_but_not_sole_differing_input": 3,
+      "build_build_9084_abi_iface_divergence_no_out_token": 1,
+      "self_consistent_no_out_usagefile_token": 12
+    }
+  },
+  "deltas": {
+    "frontier": 0,
+    "seeds_corrected": 18,
+    "propagation_corrected": -18,
+    "remap": 0,
+    "token_not_sole": 0,
+    "self_consistent": 0,
+    "build_build_abi_seed": 16
+  },
+  "note": "Same det-src frontier cardinality (271). Class mix matches 253 structure; numeric class deltas recorded as facts without causal claim."
+}

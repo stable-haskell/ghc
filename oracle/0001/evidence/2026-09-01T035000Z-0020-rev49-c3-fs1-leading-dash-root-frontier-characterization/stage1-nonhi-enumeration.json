@@ -1,0 +1,1866 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-nonhi-enumeration",
+  "not_an_oracle": true,
+  "n": 88,
+  "by_class": {
+    "cabal_cache_or_config": 63,
+    "build_log": 9,
+    "stage1_setup_exe": 2,
+    "package_db": 4,
+    "stage1_tool_exe": 10
+  },
+  "token_only_true": 0,
+  "token_only_false": 85,
+  "token_only_na": 3,
+  "files": [
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/genprimopcode",
+      "class": "stage1_tool_exe",
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "0bddc82af35e637258990c1af3d25a32",
+      "md5_check": "9aec640932026ec66cb5687413c1ec08",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/happy",
+      "class": "stage1_tool_exe",
+      "size_base": 22617800,
+      "size_check": 22617800,
+      "md5_base": "5d4c1baf8c33c38bb6083dce25f43ef5",
+      "md5_check": "9d8b26c26298986a3c307c44c1ee0c62",
+      "token_counts_base": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+      "class": "stage1_tool_exe",
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "df2bf36aae20766d474af00720bb4cec",
+      "md5_check": "620cf4c5c9e6fc89324c28acd02abb9a",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "class": "stage1_tool_exe",
+      "size_base": 173497104,
+      "size_check": 173497104,
+      "md5_base": "8b0a684ac4a8bacdd1462f9945b38429",
+      "md5_check": "d65e7f38d6f293de284f5cbd43f9207d",
+      "token_counts_base": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+      "class": "stage1_tool_exe",
+      "size_base": 43429608,
+      "size_check": 43429608,
+      "md5_base": "edeaea8f95b6c830922e3fb5ae7ca9ac",
+      "md5_check": "f7245431451e99a0a2e4c35aa47143c6",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 126394,
+      "size_check": 126394,
+      "md5_base": "0fbfd46221303cb9f13dd48b3bb24188",
+      "md5_check": "bf168a83c80378efc9c0841d1c576bad",
+      "token_counts_base": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 100737,
+      "size_check": 100737,
+      "md5_base": "971be6999f5c26e65f1704a4eca38668",
+      "md5_check": "5927adb6532bba302c481fe059b70cf5",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 300879,
+      "size_check": 300879,
+      "md5_base": "65f9fc146968afda177254cd33e5a09b",
+      "md5_check": "04569430262d6d7c0d7f3a05e52f3695",
+      "token_counts_base": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 64450,
+      "size_check": 64450,
+      "md5_base": "062dce5e9cd3f23589aff4903f56baac",
+      "md5_check": "025efec4b7b8463b85f05aa33d3b8bf2",
+      "token_counts_base": {
+        "baseline_hash": 24,
+        "check_hash": 0,
+        "baseline_store_path": 24,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 24,
+        "check_hash": 0,
+        "baseline_store_path": 24,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 245383,
+      "size_check": 245383,
+      "md5_base": "faf34ea85ea23ced9489986707e5d96d",
+      "md5_check": "104c1d952b2eef77934af6ad704d859a",
+      "token_counts_base": {
+        "baseline_hash": 142,
+        "check_hash": 0,
+        "baseline_store_path": 142,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 142,
+        "check_hash": 0,
+        "baseline_store_path": 142,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 33772,
+      "size_check": 33772,
+      "md5_base": "86c9072e71cde11849bf7cf271a8632f",
+      "md5_check": "126ca6fdaa451842f89ee38a919336a4",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 205292,
+      "size_check": 205292,
+      "md5_base": "7fae3faf8f914aad197ea3d9b76e1ab0",
+      "md5_check": "1ea990c2405da6a0d01eee484887bfc2",
+      "token_counts_base": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/build/config.log",
+      "class": "build_log",
+      "size_base": 20585,
+      "size_check": 20585,
+      "md5_base": "f28994be188640ca0a41a26f827d3794",
+      "md5_check": "228640cccf28b22f08621608fb2e05f0",
+      "token_counts_base": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/build/genprimopcode/genprimopcode",
+      "class": "stage1_tool_exe",
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "0bddc82af35e637258990c1af3d25a32",
+      "md5_check": "9aec640932026ec66cb5687413c1ec08",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 34482,
+      "size_check": 34482,
+      "md5_base": "55b40ed821a5a77e81c22e5115a58ae4",
+      "md5_check": "6e7f8f04422584a1971b0812a6f138d8",
+      "token_counts_base": {
+        "baseline_hash": 25,
+        "check_hash": 0,
+        "baseline_store_path": 25,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 25,
+        "check_hash": 0,
+        "baseline_store_path": 25,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 104730,
+      "size_check": 104730,
+      "md5_base": "cbcd6db8edbfbc0e5270954ad116aeee",
+      "md5_check": "b39ff96def930974b8e767df3f385c02",
+      "token_counts_base": {
+        "baseline_hash": 60,
+        "check_hash": 0,
+        "baseline_store_path": 60,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 60,
+        "check_hash": 0,
+        "baseline_store_path": 60,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy",
+      "class": "stage1_tool_exe",
+      "size_base": 22617800,
+      "size_check": 22617800,
+      "md5_base": "5d4c1baf8c33c38bb6083dce25f43ef5",
+      "md5_check": "9d8b26c26298986a3c307c44c1ee0c62",
+      "token_counts_base": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 76,
+        "check_hash": 0,
+        "baseline_store_path": 76,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/build/config.log",
+      "class": "build_log",
+      "size_base": 40937,
+      "size_check": 40937,
+      "md5_base": "2b08a66f55bd18ed2c93942e93e16671",
+      "md5_check": "fc865426cf3eabaadf59d5d3f4319637",
+      "token_counts_base": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/build/config.log",
+      "class": "build_log",
+      "size_base": 228591,
+      "size_check": 228592,
+      "md5_base": "7cd25ba2f974941da63d1c83ec6b62f7",
+      "md5_check": "ce2e7c9bd2d734bb68afd0b5e353b78e",
+      "token_counts_base": {
+        "baseline_hash": 16,
+        "check_hash": 0,
+        "baseline_store_path": 16,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 16,
+        "check_hash": 0,
+        "baseline_store_path": 16,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": null
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 126393,
+      "size_check": 126393,
+      "md5_base": "7efaf9d1cb1240fe1302bf032bffcc3d",
+      "md5_check": "55b4aa4691e998f589c4362a266867d9",
+      "token_counts_base": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 100721,
+      "size_check": 100721,
+      "md5_base": "890db00abc4f99ef5c68aee188abd3cf",
+      "md5_check": "0065e6569b661192dd272ce68afa7e59",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 300732,
+      "size_check": 300732,
+      "md5_base": "c5964da66e5c76cd558611b4832cb914",
+      "md5_check": "b30015fdb4c170b083565b835c347e0d",
+      "token_counts_base": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 64434,
+      "size_check": 64434,
+      "md5_base": "3d436bcce9d7504339d5ddf32f5a4e5c",
+      "md5_check": "da92f22eb9d9aef05f0cbfed1859da6d",
+      "token_counts_base": {
+        "baseline_hash": 24,
+        "check_hash": 0,
+        "baseline_store_path": 24,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 24,
+        "check_hash": 0,
+        "baseline_store_path": 24,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 245270,
+      "size_check": 245270,
+      "md5_base": "03da9ba567d1997e329827992fcac565",
+      "md5_check": "0b15394ee37ac514f24b2d58ab48eec7",
+      "token_counts_base": {
+        "baseline_hash": 142,
+        "check_hash": 0,
+        "baseline_store_path": 142,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 142,
+        "check_hash": 0,
+        "baseline_store_path": 142,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 33756,
+      "size_check": 33756,
+      "md5_base": "281615b8574af5bfff8e66609d3e78dd",
+      "md5_check": "5eed2d3461f176661ac4a2c501676ff7",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 205161,
+      "size_check": 205161,
+      "md5_base": "4778bc6adaadf733bc90306409bf164f",
+      "md5_check": "eacd2d7eea019836288247464ba8512e",
+      "token_counts_base": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/build/config.log",
+      "class": "build_log",
+      "size_base": 20573,
+      "size_check": 20573,
+      "md5_base": "d1bd5f747ce715baae3675835d6b9da1",
+      "md5_check": "9f9e59cfac17106ba8c5fb07a36a7830",
+      "token_counts_base": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/genapply-0.1-genapply/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 32404,
+      "size_check": 32404,
+      "md5_base": "b5b183d3ce79d81de689d306805a95d6",
+      "md5_check": "418b8983ed23a8da95f19038221dcad7",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/genapply-0.1-genapply/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 101709,
+      "size_check": 101709,
+      "md5_base": "a12e8718375f302e290877ae5ee2dd7c",
+      "md5_check": "33e7946c7f586833d5d5fa57b7d18a97",
+      "token_counts_base": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/build/genprimopcode/genprimopcode",
+      "class": "stage1_tool_exe",
+      "size_base": 13714400,
+      "size_check": 13714400,
+      "md5_base": "df2bf36aae20766d474af00720bb4cec",
+      "md5_check": "620cf4c5c9e6fc89324c28acd02abb9a",
+      "token_counts_base": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 22,
+        "check_hash": 0,
+        "baseline_store_path": 22,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 34466,
+      "size_check": 34466,
+      "md5_base": "ad1eedc8b6f71a4a6a15079248bf9db5",
+      "md5_check": "b685012cd517076eedb28fe8958fb084",
+      "token_counts_base": {
+        "baseline_hash": 25,
+        "check_hash": 0,
+        "baseline_store_path": 25,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 25,
+        "check_hash": 0,
+        "baseline_store_path": 25,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 104699,
+      "size_check": 104699,
+      "md5_base": "c6233dbeb7391ad5b0db80cd95df1e34",
+      "md5_check": "38511f1dbb1fa6e26d1b14fbc5df7900",
+      "token_counts_base": {
+        "baseline_hash": 60,
+        "check_hash": 0,
+        "baseline_store_path": 60,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 60,
+        "check_hash": 0,
+        "baseline_store_path": 60,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 76779,
+      "size_check": 76779,
+      "md5_base": "ccea82ec35576b4ab4b6b2787f8cec9c",
+      "md5_check": "85a5ecdc5976d0df3148a92b64bf456d",
+      "token_counts_base": {
+        "baseline_hash": 7,
+        "check_hash": 0,
+        "baseline_store_path": 7,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 7,
+        "check_hash": 0,
+        "baseline_store_path": 7,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 161529,
+      "size_check": 161529,
+      "md5_base": "44c9e42484e7e46f5bf54c381bb67bf8",
+      "md5_check": "a66c4d57231e4f245247b19afaff2c5f",
+      "token_counts_base": {
+        "baseline_hash": 27,
+        "check_hash": 0,
+        "baseline_store_path": 27,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 27,
+        "check_hash": 0,
+        "baseline_store_path": 27,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/package.conf.inplace/ghc-9.14.conf",
+      "class": "package_db",
+      "size_base": 22643,
+      "size_check": 22643,
+      "md5_base": "f06327bc3c2d36229a537c9aab845032",
+      "md5_check": "5e8d71511b994331cb0c434daab9a36c",
+      "token_counts_base": {
+        "baseline_hash": 7,
+        "check_hash": 0,
+        "baseline_store_path": 7,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 7,
+        "check_hash": 0,
+        "baseline_store_path": 7,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/package.conf.inplace/package.cache",
+      "class": "package_db",
+      "size_base": 53288,
+      "size_check": 53288,
+      "md5_base": "017545d5ff9405c42a718e406025ad5b",
+      "md5_check": "2301af74ff28d6092fd30a7ba7d760e5",
+      "token_counts_base": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 404847,
+      "size_check": 404847,
+      "md5_base": "a8a46ccc283022ae5b78a659c0d00f9b",
+      "md5_check": "97777d684e52b55fa39f94d7756894f6",
+      "token_counts_base": {
+        "baseline_hash": 304,
+        "check_hash": 0,
+        "baseline_store_path": 304,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 304,
+        "check_hash": 0,
+        "baseline_store_path": 304,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/setup/setup",
+      "class": "stage1_setup_exe",
+      "size_base": 63786136,
+      "size_check": 63786136,
+      "md5_base": "5af76398ccaf7fc3ae1ec17e169836c1",
+      "md5_check": "c23bd41c20e7e7f6b2bba3d8ae2e6644",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/build/ghc/ghc",
+      "class": "stage1_tool_exe",
+      "size_base": 173497104,
+      "size_check": 173497104,
+      "md5_base": "8b0a684ac4a8bacdd1462f9945b38429",
+      "md5_check": "d65e7f38d6f293de284f5cbd43f9207d",
+      "token_counts_base": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 2027,
+      "size_check": 2027,
+      "md5_base": "7406c3df1d85d6548c006227105eddb1",
+      "md5_check": "3b370eb82965d16d3d8ddbaef3318580",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 41906,
+      "size_check": 41906,
+      "md5_base": "e4b709103f3eafa0aef3b0f117a07c53",
+      "md5_check": "375f5bea8654e4d79514cfe76879f750",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 335153,
+      "size_check": 335153,
+      "md5_base": "d2ddd3f90ff289b4cc711dd6143c571b",
+      "md5_check": "c297554572da622f18d2c83907ab263d",
+      "token_counts_base": {
+        "baseline_hash": 285,
+        "check_hash": 0,
+        "baseline_store_path": 285,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 285,
+        "check_hash": 0,
+        "baseline_store_path": 285,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 2378,
+      "size_check": 2378,
+      "md5_base": "be4aab20d628abb37ea41aef2a3dd3d5",
+      "md5_check": "0045f2f5ae1e99d53ca9fb2cac3a49cf",
+      "token_counts_base": {
+        "baseline_hash": 5,
+        "check_hash": 0,
+        "baseline_store_path": 5,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 5,
+        "check_hash": 0,
+        "baseline_store_path": 5,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 40141,
+      "size_check": 40141,
+      "md5_base": "5fd9e5ce4e3d1fa289bb6e5296f23dd9",
+      "md5_check": "c0af52e0ab1e24b18eba1b90abcc5411",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/package.conf.inplace/ghc-boot-9.14.conf",
+      "class": "package_db",
+      "size_base": 3174,
+      "size_check": 3174,
+      "md5_base": "616e9e3569fc69ed5a9090dcbf0b6d1a",
+      "md5_check": "def68ca92d0748667cf1a661c24c2f0c",
+      "token_counts_base": {
+        "baseline_hash": 6,
+        "check_hash": 0,
+        "baseline_store_path": 6,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 6,
+        "check_hash": 0,
+        "baseline_store_path": 6,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/package.conf.inplace/package.cache",
+      "class": "package_db",
+      "size_base": 5474,
+      "size_check": 5474,
+      "md5_base": "d1c9c90dae481d39f9894531eba34c4e",
+      "md5_check": "97e381c93197943bc9096bb113f6ca3f",
+      "token_counts_base": {
+        "baseline_hash": 11,
+        "check_hash": 0,
+        "baseline_store_path": 11,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 11,
+        "check_hash": 0,
+        "baseline_store_path": 11,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 274314,
+      "size_check": 274314,
+      "md5_base": "2df4f231de7a044989621c69a3cf5304",
+      "md5_check": "bf4c26f409d65b5ee53bdf10f71b8d8c",
+      "token_counts_base": {
+        "baseline_hash": 163,
+        "check_hash": 0,
+        "baseline_store_path": 163,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 163,
+        "check_hash": 0,
+        "baseline_store_path": 163,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup/setup",
+      "class": "stage1_setup_exe",
+      "size_base": 63760136,
+      "size_check": 63760136,
+      "md5_base": "0025038ecab8ad2e54b774a86d4f9631",
+      "md5_check": "731e685d351af9915982cfe6b9df80ce",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 19897,
+      "size_check": 19897,
+      "md5_base": "68234f83f707a721926a078bbefbacda",
+      "md5_check": "b2e25a86870c85d2e32fa2420abb7d6f",
+      "token_counts_base": {
+        "baseline_hash": 0,
+        "check_hash": 0,
+        "baseline_store_path": 0,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 0,
+        "check_hash": 0,
+        "baseline_store_path": 0,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 35956,
+      "size_check": 35956,
+      "md5_base": "e6cb4e39d5a306cc59b3389a11be95a4",
+      "md5_check": "e6c7fc8c06991bcfa0ad7536ca08ee0a",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 103254,
+      "size_check": 103254,
+      "md5_base": "bd96d44f8eb98b6428b9a34d4ec563ac",
+      "md5_check": "3d2349302a5e9f71e382725a2f0468f1",
+      "token_counts_base": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/build/ghc-pkg/ghc-pkg",
+      "class": "stage1_tool_exe",
+      "size_base": 43429608,
+      "size_check": 43429608,
+      "md5_base": "edeaea8f95b6c830922e3fb5ae7ca9ac",
+      "md5_check": "f7245431451e99a0a2e4c35aa47143c6",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 861,
+      "size_check": 861,
+      "md5_base": "657442c162fb871948a6b6290f7329f9",
+      "md5_check": "0c23b536b01676a0173196e65a8b229b",
+      "token_counts_base": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 35716,
+      "size_check": 35716,
+      "md5_base": "20d53287a544fe3aa5425ef6dc91e1c3",
+      "md5_check": "73ec88468fb5c91a9cd5162198550e4a",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 306665,
+      "size_check": 306665,
+      "md5_base": "8252e3adac643d1c521fb5c9d011afbe",
+      "md5_check": "e0cecef548326e9de566d938f452195d",
+      "token_counts_base": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 219,
+        "check_hash": 0,
+        "baseline_store_path": 219,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-platform-0.1.0.0/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 32074,
+      "size_check": 32074,
+      "md5_base": "4a8140a316caa1924f6c643f9df5aef8",
+      "md5_check": "fbe6e08313886aae5ffc0ad979f1779f",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-platform-0.1.0.0/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 92457,
+      "size_check": 92457,
+      "md5_base": "89c79269ee8798afdfc1c4fc6399a44e",
+      "md5_check": "a81acfabde6cb748141d769d225010c8",
+      "token_counts_base": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 14569,
+      "size_check": 14569,
+      "md5_base": "0d8294ec16465bae60675cc64c3f5395",
+      "md5_check": "3b9ac4bd33e904a309e3075b1674d406",
+      "token_counts_base": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 36903,
+      "size_check": 36903,
+      "md5_base": "7801558d0459ad5d17d8f51803ad5dc1",
+      "md5_check": "a99bf213f3a83d9dd438b4598d9f526b",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 225546,
+      "size_check": 225546,
+      "md5_base": "68c398ff166e49179b07bc2f7d227320",
+      "md5_check": "24ce8ab4f6a00ed46de16825916dc56d",
+      "token_counts_base": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 155,
+        "check_hash": 0,
+        "baseline_store_path": 155,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 683,
+      "size_check": 683,
+      "md5_base": "fc0a13fc1ceae37d4217bb2138c094cf",
+      "md5_check": "620326265b9640ed35cdd67ee2b38667",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 34038,
+      "size_check": 34038,
+      "md5_base": "3ed55c4730237dcdb79c246f1c19dd65",
+      "md5_check": "85496ea580626130de9d22971b8816d3",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 229680,
+      "size_check": 229680,
+      "md5_base": "4c1f3bae0fc9059d72245d636d28d26b",
+      "md5_check": "d213517cac886f057822fdb535d7c669",
+      "token_counts_base": {
+        "baseline_hash": 171,
+        "check_hash": 0,
+        "baseline_store_path": 171,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 171,
+        "check_hash": 0,
+        "baseline_store_path": 171,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 4365,
+      "size_check": 4365,
+      "md5_base": "9b36300b0a3783dd84f939b3a97ed2dc",
+      "md5_check": "36fa18622407048fec710fcf3b6bd841",
+      "token_counts_base": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 2,
+        "check_hash": 0,
+        "baseline_store_path": 2,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 41734,
+      "size_check": 41734,
+      "md5_base": "1ca05822721dbe422aa57a559058e27e",
+      "md5_check": "6a980033062e7c84937a71d63e4c03ba",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 257023,
+      "size_check": 257023,
+      "md5_base": "4fd05ff5ae2b8a880e1cc6e105b42339",
+      "md5_check": "e9e40fb8552a04f218c004c96f956cd4",
+      "token_counts_base": {
+        "baseline_hash": 197,
+        "check_hash": 0,
+        "baseline_store_path": 197,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 197,
+        "check_hash": 0,
+        "baseline_store_path": 197,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 38011,
+      "size_check": 38011,
+      "md5_base": "c899c2f7dc201bf3760858fa26bdbfe1",
+      "md5_check": "0c5332f39aa526d996762ac37cc46cd5",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 206542,
+      "size_check": 206542,
+      "md5_base": "6781d396e80c489b3dd11aa985bf5f64",
+      "md5_check": "e59f84fdc2539bc12ea0f97c41230352",
+      "token_counts_base": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 139,
+        "check_hash": 0,
+        "baseline_store_path": 139,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/build/config.log",
+      "class": "build_log",
+      "size_base": 52677,
+      "size_check": 52678,
+      "md5_base": "3420ef4162d49205c433dbee0da7077b",
+      "md5_check": "9e1c0f8ec47402a267521a5d935ae2fc",
+      "token_counts_base": {
+        "baseline_hash": 20,
+        "check_hash": 0,
+        "baseline_store_path": 20,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 20,
+        "check_hash": 0,
+        "baseline_store_path": 20,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": null
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/build/config.log",
+      "class": "build_log",
+      "size_base": 40925,
+      "size_check": 40925,
+      "md5_base": "0a0b35624739677d61415dd5685cff8c",
+      "md5_check": "e88e930977fa80d88339c627198b7d6a",
+      "token_counts_base": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 13,
+        "check_hash": 0,
+        "baseline_store_path": 13,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/rts-fs-1.0.0.0/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 31761,
+      "size_check": 31761,
+      "md5_base": "ec021d928264e65b18bca9348eee6808",
+      "md5_check": "d37dfa0a7e93a5472848677ae5e14e09",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/rts-fs-1.0.0.0/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 52286,
+      "size_check": 52286,
+      "md5_base": "0051d9ebbeded7dc0a446fabcd56629a",
+      "md5_check": "2869dc5f07d24357f15c92c6aba79947",
+      "token_counts_base": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/rts-headers-1.0.3/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 32511,
+      "size_check": 32511,
+      "md5_base": "c8092ce3fc6095e13b9b76b227fc5b14",
+      "md5_check": "08deb78e83e3b77af4620faab70fd61b",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/rts-headers-1.0.3/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 52746,
+      "size_check": 52746,
+      "md5_base": "e062520635610f80d55d9d9cbfd6818c",
+      "md5_check": "f01695b8ba6347f7c99bccbede8ee310",
+      "token_counts_base": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 39,
+        "check_hash": 0,
+        "baseline_store_path": 39,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/build/config.log",
+      "class": "build_log",
+      "size_base": 228579,
+      "size_check": 228580,
+      "md5_base": "a494cbfd35a1c6e5321e0354169d6ea0",
+      "md5_check": "451361ff7cbfdb7f4ddacb15ae9fac30",
+      "token_counts_base": {
+        "baseline_hash": 16,
+        "check_hash": 0,
+        "baseline_store_path": 16,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 16,
+        "check_hash": 0,
+        "baseline_store_path": 16,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": null
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/unlit-0.1-unlit/cache/build",
+      "class": "cabal_cache_or_config",
+      "size_base": 469,
+      "size_check": 469,
+      "md5_base": "737fbf67b8b30157e7530ee38a5821fc",
+      "md5_check": "554ec880a057f142810b04f815ad4c98",
+      "token_counts_base": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1,
+        "check_hash": 0,
+        "baseline_store_path": 1,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/unlit-0.1-unlit/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 31772,
+      "size_check": 31772,
+      "md5_base": "363ad573ffd10cdb50ae2062acabc65e",
+      "md5_check": "fedbd75ec54df38f778c7949ef44b4da",
+      "token_counts_base": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 23,
+        "check_hash": 0,
+        "baseline_store_path": 23,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/unlit-0.1-unlit/setup-config",
+      "class": "cabal_cache_or_config",
+      "size_base": 54896,
+      "size_check": 54896,
+      "md5_base": "e44419c9c1104b245c35ab03845c8400",
+      "md5_check": "cd48e1dce09c2fb53a399937bc9c23bb",
+      "token_counts_base": {
+        "baseline_hash": 51,
+        "check_hash": 0,
+        "baseline_store_path": 51,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 51,
+        "check_hash": 0,
+        "baseline_store_path": 51,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/build-compiler",
+      "class": "cabal_cache_or_config",
+      "size_base": 17351,
+      "size_check": 17351,
+      "md5_base": "2e586e879e37fea1741c83bc8b15fb5d",
+      "md5_check": "6f21386d58b9e0b7fa0cc423d2c17332",
+      "token_counts_base": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/config",
+      "class": "cabal_cache_or_config",
+      "size_base": 232491,
+      "size_check": 232491,
+      "md5_base": "11df7e91b218ac35ae670613fcf20e13",
+      "md5_check": "d41861f0cd951c1a6cbe4874efe6bd68",
+      "token_counts_base": {
+        "baseline_hash": 4,
+        "check_hash": 0,
+        "baseline_store_path": 4,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 4,
+        "check_hash": 0,
+        "baseline_store_path": 4,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/elaborated-plan",
+      "class": "cabal_cache_or_config",
+      "size_base": 2960332,
+      "size_check": 2960332,
+      "md5_base": "1ff8e725553a7e70fff0ac171c20af87",
+      "md5_check": "e2512325937e4369083b41749adc4439",
+      "token_counts_base": {
+        "baseline_hash": 1262,
+        "check_hash": 0,
+        "baseline_store_path": 1262,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1262,
+        "check_hash": 0,
+        "baseline_store_path": 1262,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/host-compiler",
+      "class": "cabal_cache_or_config",
+      "size_base": 17351,
+      "size_check": 17351,
+      "md5_base": "2e586e879e37fea1741c83bc8b15fb5d",
+      "md5_check": "6f21386d58b9e0b7fa0cc423d2c17332",
+      "token_counts_base": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 3,
+        "check_hash": 0,
+        "baseline_store_path": 3,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/improved-plan",
+      "class": "cabal_cache_or_config",
+      "size_base": 2960427,
+      "size_check": 2960427,
+      "md5_base": "d774a6ea0e15c147a0cc100a18b72818",
+      "md5_check": "c77daaf8fcecc4476eb2b5ce5c08f9fb",
+      "token_counts_base": {
+        "baseline_hash": 1262,
+        "check_hash": 0,
+        "baseline_store_path": 1262,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 1262,
+        "check_hash": 0,
+        "baseline_store_path": 1262,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/plan.json",
+      "class": "cabal_cache_or_config",
+      "size_base": 49517,
+      "size_check": 49517,
+      "md5_base": "9a988c2d5887b1cc004625fe27bc3c8b",
+      "md5_check": "790b111805897d7b2a94f3417745c2e4",
+      "token_counts_base": {
+        "baseline_hash": 14,
+        "check_hash": 0,
+        "baseline_store_path": 14,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 14,
+        "check_hash": 0,
+        "baseline_store_path": 14,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/solver-plan",
+      "class": "cabal_cache_or_config",
+      "size_base": 1340208,
+      "size_check": 1340208,
+      "md5_base": "a5a7d6d14677b738397ef61edf395f32",
+      "md5_check": "46fbcf48497ea78433ac67dda0357f30",
+      "token_counts_base": {
+        "baseline_hash": 4,
+        "check_hash": 0,
+        "baseline_store_path": 4,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 4,
+        "check_hash": 0,
+        "baseline_store_path": 4,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/cache/source-hashes",
+      "class": "cabal_cache_or_config",
+      "size_base": 8352,
+      "size_check": 8352,
+      "md5_base": "c3a8e4a5e48af7192646ae71ecdd8421",
+      "md5_check": "b5269d77c4a823391387151d4c4b0941",
+      "token_counts_base": {
+        "baseline_hash": 0,
+        "check_hash": 0,
+        "baseline_store_path": 0,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 0,
+        "check_hash": 0,
+        "baseline_store_path": 0,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/logs/build/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26",
+      "class": "build_log",
+      "size_base": 26752,
+      "size_check": 26752,
+      "md5_base": "ba07cfb540baa3071de051568486ed18",
+      "md5_check": "6959def1ab82096e3ee4928cb5841f23",
+      "token_counts_base": {
+        "baseline_hash": 49,
+        "check_hash": 0,
+        "baseline_store_path": 49,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 49,
+        "check_hash": 0,
+        "baseline_store_path": 49,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    },
+    {
+      "rel": "stage1/logs/host/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26",
+      "class": "build_log",
+      "size_base": 26650,
+      "size_check": 26650,
+      "md5_base": "becc057945b572fd918337e70fca852b",
+      "md5_check": "60ade0dc91e802a7b2fa17a957b704dd",
+      "token_counts_base": {
+        "baseline_hash": 49,
+        "check_hash": 0,
+        "baseline_store_path": 49,
+        "check_store_path": 0
+      },
+      "token_counts_check": {
+        "baseline_hash": 49,
+        "check_hash": 0,
+        "baseline_store_path": 49,
+        "check_store_path": 0
+      },
+      "equal_length_token_subst_makes_equal": false
+    }
+  ]
+}
