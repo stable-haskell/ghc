@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "reattach-note",
+  "not_an_oracle": true,
+  "reason": "infra_supervisor_orphan",
+  "detail": "C3 supervised build supervisor 77840 died; nix child 77843 continued under PPID 1. Reattached Rule-14 wall/no-output caps without spawning a second nix build. First nohup attach (2307) and a brief test attach (12661) were killed with the agent shell; durable double-fork/setsid attach is 14476.",
+  "old_supervisor_pid": 77840,
+  "child_pid": 77843,
+  "child_pgid": 77843,
+  "new_supervisor_pid": 14476,
+  "ephemeral_supervisor_pids_discarded": [
+    2307,
+    12661
+  ],
+  "started_utc": "2026-08-31T01:12:24Z",
+  "reattach_recorded_utc": "2026-08-31T01:19:12Z",
+  "wall_seconds": 14400,
+  "no_output_seconds": 3600,
+  "out_link": ".cache/native-ghc-standing-auth-rev49-c3-bootstrap-j1",
+  "drv": "r85x55a0",
+  "reattach_script": "reattach_supervise.py",
+  "authorized_present": true,
+  "nix_build_count_at_smoke": 1
+}
