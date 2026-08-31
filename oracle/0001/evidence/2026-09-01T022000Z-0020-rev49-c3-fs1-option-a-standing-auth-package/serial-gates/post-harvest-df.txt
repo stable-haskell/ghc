@@ -1,0 +1,2 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/disk3s1s1  3.7T  2.6T  1.1T  71% /

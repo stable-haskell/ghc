@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "kind": "first-realization-harvest",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package",
+  "launch_clearance": "2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance",
+  "bound_impl_head": "ebb506b21854e05ca5be740df942e87d9ef9885a",
+  "tip_at_launch": "cd64f9cae215fe5b6ec965652c7d33b8d89af3b5",
+  "harvested_at_utc": "2026-08-31T18:17:11Z",
+  "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+  "status": "failed",
+  "exit": 1,
+  "stop": "child_exited",
+  "realized_complete_out": false,
+  "incomplete_store_path_present": true,
+  "incomplete_store_path_note": "Partial/failed build residue under expected out path; not a successful realization. Preserved as incomplete evidence. Do not claim AC6.",
+  "out_link_created": false,
+  "failure_class": "package_env_dash_sentinel_corrupted_by_fs1_rebase",
+  "failure_signature": "Package environment \".../stage1/src/=-\" not found",
+  "offline_repro": {
+    "fact": "ghc_argv_after_transform of $out .hs + -optP$out/include/x.h + -package-env=- yields -package-env/<abs-pkg>/=- instead of -package-env=-",
+    "cause_locus": "nix/optp_out_stable.py::_rebase_rel_path / rebase_relative_path_args attached -package-env",
+    "absolutize_already_preserves": [
+      "-",
+      "=-"
+    ],
+    "rebase_missing_same_preserve": true
+  },
+  "reattach_used": true,
+  "original_supervisor_died": true,
+  "attempt_count": 1,
+  "clearance_consumed": true,
+  "prior_outs_untouched": {
+    "6i4sqadh": true,
+    "s2cc547l": true
+  },
+  "ac6": false,
+  "push": false,
+  "same_drv_check_run": false,
+  "next": "Fresh harvest review must decide whether a bounded FS1 rebase sentinel fix is permitted; do not retry under 021000Z (attempt consumed)."
+}

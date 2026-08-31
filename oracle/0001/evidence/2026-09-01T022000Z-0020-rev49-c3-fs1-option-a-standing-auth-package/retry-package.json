@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-c3-fs1-option-a-first-realization-package",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "ebb506b21854e05ca5be740df942e87d9ef9885a",
+  "bound_head_short": "ebb506b",
+  "tip_at_package_create": "cd64f9cae215fe5b6ec965652c7d33b8d89af3b5",
+  "authorizing_impl": "ebb506b",
+  "locus": "C3_fs1_source_argv_option_a",
+  "prior_implement": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "prior_fix_accept": "2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "launch_clearance": "2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance",
+  "standing_operator_authorization": "AGENTS.md rule 14 + fresh 021000Z clearance (build/rule14 true; attempt_count=1)",
+  "file_sha256": {
+    "optp_out_stable.py": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715"
+  },
+  "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+  "prior_outs_not_this_attempt": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14"
+  ],
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-c3-fs1-option-a-first-realization"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "push": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "build_permitted": true,
+    "retry_permitted": true,
+    "rule14_permitted": true,
+    "attempt_count_authorized": 1
+  },
+  "authorized_file": "AUTHORIZED",
+  "ac6": false,
+  "push": false
+}

@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T023000Z-0020-rev49-c3-fs1-option-a-first-realization-harvest-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "fix_permitted": true,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_under_021000Z": false,
+  "ac6": false,
+  "push": false,
+  "checks": [
+    {
+      "id": "verdict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "attempt_consumed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "ac6_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "push_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_same_drv_check",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_retry_021",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "fix_permitted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_rule14_now",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_build_now",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "new_clearance_required",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "sha256sums",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "note": "Harvest review verified; production fix not applied in this commit; 021000Z attempt consumed."
+}

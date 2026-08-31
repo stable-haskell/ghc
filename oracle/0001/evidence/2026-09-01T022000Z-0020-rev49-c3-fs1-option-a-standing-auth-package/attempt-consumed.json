@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package",
+  "clearance": "2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance",
+  "attempt_index": 1,
+  "attempt_count_authorized": 1,
+  "consumed_at_utc": "2026-08-31T18:04:16Z",
+  "bound_impl_head": "ebb506b21854e05ca5be740df942e87d9ef9885a",
+  "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+  "note": "021000Z clearance attempt_count=1 consumed by this launch; do not start another attempt under 021000Z."
+}

@@ -1,0 +1,80 @@
+checking value of SIGUSR1... 22
+checking value of SIGUSR1... 30
+checking value of SIGUSR2... 30
+checking value of SIGUSR2... 31
+checking value of SIGPOLL... -1
+checking value of SIGPROF... 31
+checking value of SIGPOLL... -1
+checking value of SIGPROF... 27
+checking value of SIGSYS... 27
+checking value of SIGSYS... 12
+checking value of SIGTRAP... 12
+checking value of SIGTRAP... 5
+checking value of SIGURG... 5
+checking value of SIGURG... 16
+checking value of SIGVTALRM... 16
+checking value of SIGVTALRM... 26
+checking value of SIGXCPU... 26
+checking value of SIGXCPU... 24
+checking value of SIGXFSZ... 24
+checking value of SIGXFSZ... 25
+checking value of SIG_BLOCK... 25
+checking value of SIG_BLOCK... 1
+checking value of SIG_SETMASK... 1
+checking value of SIG_SETMASK... 3
+checking value of SIG_UNBLOCK... 3
+checking value of SIG_UNBLOCK... 2
+checking value of SIGINFO... 2
+checking value of SIGINFO... 29
+checking value of SIGWINCH... 29
+checking value of SIGWINCH... 28
+checking for _SC_GETGR_R_SIZE_MAX... yes
+checking for _SC_GETPW_R_SIZE_MAX... yes
+checking return type of usleep... int
+checking return type of unsetenv... int
+checking for RTLD_NEXT from dlfcn.h... yes
+checking for RTLD_DEFAULT from dlfcn.h... yes
+checking for openpty... 28
+checking for _SC_GETGR_R_SIZE_MAX... yes
+checking for _SC_GETPW_R_SIZE_MAX... yes
+checking return type of usleep... int
+checking return type of unsetenv... int
+checking for RTLD_NEXT from dlfcn.h... yes
+checking for RTLD_DEFAULT from dlfcn.h... yes
+checking for openpty... yes
+checking for /dev/ptmx... yes
+checking for /dev/ptc... no
+checking for library containing dlopen... yes
+checking for /dev/ptmx... yes
+checking for /dev/ptc... no
+checking for library containing dlopen... none required
+checking for library containing sem_close... none required
+checking for library containing sem_close... none required
+checking whether sem_getvalue is declared... yes
+configure: creating ./config.status
+config.status: creating unix.buildinfo
+config.status: creating include/HsUnixConfig.h
+Building     unix-2.8.8.0 (lib)
+none required
+checking whether sem_getvalue is declared... yes
+configure: creating ./config.status
+config.status: creating unix.buildinfo
+config.status: creating include/HsUnixConfig.h
+Building     unix-2.8.8.0 (lib)
+Installing   unix-2.8.8.0 (lib)
+Installing   unix-2.8.8.0 (lib)
+Completed    unix-2.8.8.0 (lib)
+Completed    unix-2.8.8.0 (lib)
+
+Failed to build exe:happy from
+build:happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab.
+Build log (
+/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14/stage1/logs/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab
+):
+Configuring executable 'happy' for happy-2.1.7...
+<command line>: Package environment "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14/stage1/src/=-" not found
+Preprocessing executable 'happy' for happy-2.1.7...
+Building executable 'happy' for happy-2.1.7...
+Error: [Cabal-7125]
+Failed to build exe:happy from build:happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab. See the build log above for details.
+make: *** [Makefile:601: stage1] Error 1

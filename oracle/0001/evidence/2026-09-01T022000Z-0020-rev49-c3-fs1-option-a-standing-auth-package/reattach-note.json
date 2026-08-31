@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "reattach-note",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package",
+  "fact": "Original supervise_nix_build.py (pid 52362) exited while nix-build child pgid 52364 remained alive and producing output; infra recovery reattach monitors the same child without starting a new attempt.",
+  "original_supervisor_pid": 52362,
+  "child_pgid": 52364,
+  "started_utc": "2026-08-31T18:04:16Z",
+  "reattach_not_new_attempt": true,
+  "clearance_attempt_still_one": true
+}

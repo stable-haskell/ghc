@@ -1,0 +1,4 @@
+2026-08-31T18:04:16Z rev49-c3-fs1-option-a-first supervisor_pid=52362 wall=14400s no_output=3600s drv=4hy3njfy locus=C3_fs1_source_argv_option_a head=ebb506b network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-c3-fs1-option-a-first-realization
+2026-08-31T18:04:16Z child_started pid=52364 pgid=52364
+2026-08-31T18:05:11Z reattach supervisor_pid=54924 child_pid=52364 wall=14400s no_output=3600s started=2026-08-31T18:04:16Z (infra recovery; not a new attempt)
+2026-08-31T18:16:14Z done exit=1 stop=child_exited wall=~240s log_bytes=62343 child_pid=52364 supervisor_pid=reattach-orphan out= harvest_note=reattach_exited_without_footer;nix_build_failed_stage1_happy_package_env

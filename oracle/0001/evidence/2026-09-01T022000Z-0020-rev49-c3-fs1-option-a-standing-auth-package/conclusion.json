@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package",
+  "verdict": "FAILED-FIRST-REALIZATION",
+  "exit": 1,
+  "ac6": false,
+  "push": false,
+  "clearance_consumed": true,
+  "same_drv_check_permitted": false,
+  "retry_under_021000Z": false,
+  "failure_class": "package_env_dash_sentinel_corrupted_by_fs1_rebase",
+  "recommended_next": "harvest review \u2192 bounded rebase sentinel preserve for -package-env=- / - ; new clearance required for any retry"
+}
