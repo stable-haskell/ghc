@@ -1,0 +1,20 @@
+OK
+check: validation, source pins, and foundation tests passed
+last review tag: review-596
+commits since review: 5
+review gate not yet due
+physical memory: 32.0 GiB
+filesystem total: 3.6 TiB
+filesystem used:  2.6 TiB
+filesystem free:  1.1 TiB
+default agent cap: 2 writers + 1 read-only reviewer
+default heavy jobs: 1
+soft/hard memory incidents: 70% / 88% of physical memory
+See docs/operations/RESOURCE-BUDGETS.md; Goal 0000 must measure and may lower caps.
+ready: all scaffold gates passed
+
+---
+exit_code: 0
+elapsed_ms: 209408
+ended_at: 2026-08-31T18:44:15.409Z
+---

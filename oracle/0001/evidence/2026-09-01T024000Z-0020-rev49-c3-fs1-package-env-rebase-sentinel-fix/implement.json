@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-package-env-rebase-sentinel-fix",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix",
+  "authorizes_from": "2026-09-01T023000Z-0020-rev49-c3-fs1-option-a-first-realization-harvest-review",
+  "parent_commit": "f79359f",
+  "edit_file": "nix/optp_out_stable.py",
+  "edit_function": "_rebase_rel_path",
+  "change": "preserve value in ('-', '=-') before join/realpath/relpath",
+  "tests": "tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py",
+  "makefile_wired": true,
+  "narrow_unittest_ok": true,
+  "native_ghc_recipe_ambient_identical": true,
+  "did_not_launch_nix": true,
+  "did_not_use_021000Z": true,
+  "ac6": false,
+  "push": false,
+  "live_helper_sha256": "695b915cdb79384b7e704579c003b688744cfed20f3f4a85e2be615bbecca4a1"
+}

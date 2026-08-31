@@ -226,6 +226,12 @@ and ``ensure_shadow_link_at`` makes the module dir resolve them. Non-$out
 absolute sources, bare filenames, ``-package-db``, and FS2 relative SHADOW
 ``-I`` semantics preserved. Option (b) stable abs prefix not authorized.
 
+Revision 49 (024000Z semantic): P-DET-OPTP-FS1-PACKAGE-ENV-REBASE-SENTINEL.
+023000Z harvest: FS1 ``rebase_relative_path_args`` corrupted attached
+``-package-env=-`` (and separate ``-``) by joining the sentinel to cwd.
+``_rebase_rel_path`` now preserves ``-`` / ``=-`` before join (mirror
+``absolutize`` ``abs_val``). Relative package-env paths still rebase.
+
 Revision 49 (073000Z semantic): P-DET-OPTP-STAGE1-PACKAGE-DIST-BUILD-CONFIGURE.
 064000Z FACT: after Rev48 bootstrap optp reuse, stage1 ``build:directory``
 HsCpp failed with HsDirectoryConfig.h not found while ``host:directory``
@@ -3591,6 +3597,10 @@ def ensure_shadow_link_at(
 
 def _rebase_rel_path(value: str, old_cwd: str, new_cwd: str) -> str:
     if not value or os.path.isabs(value):
+        return value
+    # GHC -package-env=- / separate -package-env - mean empty env, not paths.
+    # Mirror absolutize abs_val: never join these sentinels to a cwd.
+    if value in ("-", "=-"):
         return value
     # Keep FS2 SHADOW-relative tokens intact; pair with ensure_shadow_link_at.
     if _is_shadow_relative(value):

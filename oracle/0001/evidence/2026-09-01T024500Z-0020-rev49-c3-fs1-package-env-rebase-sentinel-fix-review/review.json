@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_package_env_rebase_sentinel_fix_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix",
+  "subject_kind": "fs1-package-env-rebase-sentinel-uncommitted-working-tree",
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py",
+    "Makefile",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "authorizing_review": "2026-09-01T023000Z-0020-rev49-c3-fs1-option-a-first-realization-harvest-review",
+  "edit_bound": "nix/optp_out_stable.py::_rebase_rel_path preserve val in ('-', '=-') before join/realpath/relpath (mirror absolutize abs_val); failing-first rebase+FS1 compose tests for -package-env=- / separate -; adjacent positive relative env still rebases; do not weaken 081200Z tests",
+  "parent_commit": "f79359fcc1d3adaddae5fd350563f5041a5933ea",
+  "parent_failing_first": "f79359f",
+  "live_helper_sha256": "695b915cdb79384b7e704579c003b688744cfed20f3f4a85e2be615bbecca4a1",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fix_permitted": true,
+  "coordinator_may_commit_now": true,
+  "within_023_bound": true,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "option_b_permitted": false,
+  "fs2_rewrite_permitted": false,
+  "did_not_edit_production": true,
+  "did_not_commit": true,
+  "did_not_push": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_run_rule14": true,
+  "did_not_use_021000Z": true,
+  "did_not_claim_ac6": true,
+  "bound_checks": {
+    "1_exactly_023_edit_bound_no_broader_fs1_fs2_option_b": "PASS",
+    "2_parent_f79359f_failing_first_retained_green": "PASS",
+    "3_attached_separate_sentinels_rebase_and_fs1_compose": "PASS",
+    "4_adjacent_relative_rebase_081200Z_unweakened": "PASS",
+    "5_make_check_ready_and_ambient_recipe": "PASS-WITH-ERRATA",
+    "6_no_nix_no_021000Z_no_ac6": "PASS"
+  },
+  "verification": {
+    "production_diff": {
+      "_rebase_rel_path_sentinel_preserve": true,
+      "values": ["-", "=-"],
+      "mirrors_abs_val": true,
+      "fs2_shadow_skip_retained": true,
+      "option_b_applied": false
+    },
+    "tests": {
+      "module": "tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z",
+      "makefile_wired": true,
+      "parent_failing_first_ok": true,
+      "tdd_red_before_fix_post_fix_failed": true,
+      "narrow_unittest_ok": true,
+      "narrow_unittest_ran": 47,
+      "081200Z_diff_bytes_vs_f79359f": 0
+    },
+    "ambient_native_ghc_recipe": {
+      "fail_error_set_identical_vs_f79359f": true,
+      "source": "024000Z serial-gates/native-ghc-recipe-ambient-note.txt"
+    },
+    "make_check_ready_logs_in_024000Z": false,
+    "make_check_ready_rerun_by_this_review": false
+  },
+  "findings": [],
+  "p0": [],
+  "p1": [],
+  "p2": [],
+  "blockers": [],
+  "errata": [
+    "024000Z has no make check/ready serial-gate logs; this review did not re-run gates or launch builds",
+    "024 test untracked → absent from MANIFEST/SHA256SUMS until git add + make hashes; current hash WT refreshes Makefile + optp only",
+    "native-ghc-recipe ambient red identical on tip f79359f; not introduced by sentinel fix",
+    "tdd-red-before-fix adjacent-relative also failed under /var↔/private/var skew; final ROOT-rooted tmp green post-fix",
+    "Unrelated WT dirt must not be committed",
+    "Shared _rebase_rel_path preserve covers all rebase callers per 023 bound; no option-b/FS2 rewrite"
+  ],
+  "what_must_remain_false": [
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "ac6",
+    "push",
+    "option_b_permitted",
+    "fs2_rewrite_permitted"
+  ],
+  "next_permitted_action": "Commit scoped _rebase_rel_path sentinel preserve + 024 tests + Makefile wiring (+ MANIFEST/SHA256SUMS after staging new test and make hashes); then NEW Rule-14/build clearance before any retry — do not open retry here",
+  "permitted_action": "Coordinator may commit scoped sentinel fix slice (+hashes); no Rule-14/build/retry/AC6/push/021000Z reuse from this review",
+  "forbidden": [
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild from this review alone",
+    "Reuse of 021000Z clearance",
+    "option (b) without fresh review",
+    "FS2 rewrite authorization",
+    "AC6 / push / force-push",
+    "committing unrelated WT dirt (.poll-out.txt, stale evidence logs/pids)"
+  ],
+  "rationale": "WT matches 023 edit_bound exactly. Parent f79359f failing-first retained and green; post-fix rebase and full FS1 compose preserve attached/separate package-env sentinels; adjacent relative rebase holds; 081200Z unweakened; ambient recipe failure set unchanged. Missing make check/ready attachment and pre-stage MANIFEST gap are non-blocking errata for a scoped commit."
+}

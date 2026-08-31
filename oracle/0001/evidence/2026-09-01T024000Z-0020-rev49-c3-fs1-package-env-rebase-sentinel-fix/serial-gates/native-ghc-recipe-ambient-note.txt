@@ -1,0 +1,29 @@
+FACT: native-ghc-recipe FAIL/ERROR set identical on tip f79359f (parent) and FS1 sentinel-fix WT.
+Ambient only (LIVE SHA pins, AUTHORIZED, shadow 3-tuple). 024 module not in parent recipe column.
+
+=== parent FAIL/ERROR ===
+569:ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+578:FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+586:FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+597:FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+611:FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+622:FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+633:FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+644:FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+655:FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+666:FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
+
+=== head FAIL/ERROR ===
+569:ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+578:FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+586:FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+597:FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+611:FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+622:FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+633:FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+644:FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+655:FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+666:FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
+
+=== diff ===
+(empty — identical)

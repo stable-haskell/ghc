@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "fix_permitted": true,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "checks": [
+    {
+      "id": "verdict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "fix_permitted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "rule14_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "build_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "within_bound",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "sha256sums",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "note": "Scoped sentinel fix commit permitted; then NEW Rule-14 clearance required."
+}

@@ -1,0 +1,82 @@
+test_parent_full_fs1_compose_corrupts_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.ParentFailingFirstRebaseSentinelTests) ... ok
+test_parent_rebase_corrupts_attached_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.ParentFailingFirstRebaseSentinelTests) ... ok
+test_full_fs1_compose_preserves_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... FAIL
+test_full_fs1_compose_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... FAIL
+test_negative_empty_string_unchanged (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_rebase_preserves_attached_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... FAIL
+test_rebase_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... FAIL
+test_rebase_still_retargets_relative_package_env_path (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+Adjacent positive: ordinary relative env path rebases across cwd change. ... FAIL
+
+======================================================================
+FAIL: test_full_fs1_compose_preserves_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py", line 209, in test_full_fs1_compose_preserves_package_env_eq_dash
+    self.assertEqual(penv, ["-package-env=-"], args)
+AssertionError: Lists differ: ['-package-env/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/=-'] != ['-package-env=-']
+
+First differing element 0:
+'-package-env/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/=-'
+'-package-env=-'
+
+- ['-package-env/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/=-']
++ ['-package-env=-'] : ['-fobject-determinism', '--make', '-O', 'PathSens.hs', '-optP.p-det-optp-out-stable/include/x.h', '-package-env/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/=-', '-outputdir', '/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-fs1-83onb837/pkg/build']
+
+======================================================================
+FAIL: test_full_fs1_compose_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py", line 248, in test_full_fs1_compose_preserves_separate_package_env_dash
+    self.assertEqual(args[i + 1], "-", args)
+AssertionError: '/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/-' != '-'
+- /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/-
++ -
+ : ['-fobject-determinism', '--make', '-O', 'PathSens.hs', '-optP.p-det-optp-out-stable/include/x.h', '-package-env', '/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg/-', '-outputdir', '/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-fs1-sep-3k_g5f6o/pkg/build']
+
+======================================================================
+FAIL: test_rebase_preserves_attached_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py", line 139, in test_rebase_preserves_attached_package_env_eq_dash
+    self.assertEqual(out[0], "-package-env=-", out)
+AssertionError: '-package-env../../../../../../../private/var/folders/[62 chars]g/=-' != '-package-env=-'
+- -package-env../../../../../../../private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-rebase-9a5mqogp/pkg/=-
++ -package-env=-
+ : ['-package-env../../../../../../../private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-rebase-9a5mqogp/pkg/=-', '--make', 'PathSens.hs']
+
+======================================================================
+FAIL: test_rebase_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py", line 153, in test_rebase_preserves_separate_package_env_dash
+    self.assertEqual(out[0:2], ["-package-env", "-"], out)
+AssertionError: Lists differ: ['-package-env', '../../../../../../../private/var/folders/[59 chars]g/-'] != ['-package-env', '-']
+
+First differing element 1:
+'../../../../../../../private/var/folders/[58 chars]kg/-'
+'-'
+
+- ['-package-env',
++ ['-package-env', '-']
+?                 +++++
+
+-  '../../../../../../../private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-sep-monlun6m/pkg/-'] : ['-package-env', '../../../../../../../private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-sep-monlun6m/pkg/-', '--make', 'PathSens.hs']
+
+======================================================================
+FAIL: test_rebase_still_retargets_relative_package_env_path (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+Adjacent positive: ordinary relative env path rebases across cwd change.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py", line 174, in test_rebase_still_retargets_relative_package_env_path
+    self.assertEqual(
+AssertionError: '/private/private/var/folders/pr/d_p9k5mj2ng95cw0z3[39 chars]/env' != '/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy800[31 chars]/env'
+- /private/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-rel-c5gjrfz9/pkg/env
+? --------
++ /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/pkg-env-rel-c5gjrfz9/pkg/env
+
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.064s
+
+FAILED (failures=5)

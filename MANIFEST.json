@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5983,
+  "file_count": 6003,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9689,
-      "sha256": "c94327481bd5e91486dfdca3197078d3ebbe47e6c4558d9232bbcb05b1d4af6b"
+      "bytes": 9756,
+      "sha256": "5b41ef398a090c6125789449f6a85889734ae2975691c1c96bdaa980e97f93a9"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 159535,
-      "sha256": "a0381149b0dcfa352c5088413db07f082037b1ae266123f15e315b73f4d550b5"
+      "bytes": 159683,
+      "sha256": "12a0bc63aab9809a5c08afb5789f143518cb53f9622b3303cfcbbdfe6eef40b1"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 182832,
-      "sha256": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715"
+      "bytes": 183389,
+      "sha256": "695b915cdb79384b7e704579c003b688744cfed20f3f4a85e2be615bbecca4a1"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -28450,6 +28450,101 @@
       "sha256": "36279ae945e5aa5266bcd04b4991bb0da7143de02ce637c57089ebfce6fdd31a"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/README.md",
+      "bytes": 739,
+      "sha256": "8f5328c5a94d7d7ec85cff2b25e36e8f88be64bee21decf7c1b3567c6a987629"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/SHA256SUMS",
+      "bytes": 1175,
+      "sha256": "4065121e74198352ca627b1b16fde79b56fa87c6015da251dbced30810005839"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/diff/Makefile.diff",
+      "bytes": 7488,
+      "sha256": "07c1bdbb380c40f06a1726adba1a5149ee96b6348eabb572ebcdce5c4d123c1b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/diff/optp_out_stable.py.diff",
+      "bytes": 1517,
+      "sha256": "8e33205205e62d1ffa5a83b863bc0d1efbed7306d3409826838b2a33aa686180"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/diff/test_optp_fs1_package_env_rebase_sentinel_024000Z.py",
+      "bytes": 9921,
+      "sha256": "bf136c52c0040a5c0224d00029386e24d45a42653e17b464a49ff686b903b089"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/implement.json",
+      "bytes": 848,
+      "sha256": "e37f231eee62b2b3040f2055ad57654646adac2ff7957044e57b251b177286c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/live-helper.sha256",
+      "bytes": 65,
+      "sha256": "8ba628b7b5157a7ea0028fc78bfb70d12ba83f9723dee6e1aca6be8c302e5290"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/serial-gates/native-ghc-recipe-ambient-note.txt",
+      "bytes": 2734,
+      "sha256": "53d169b7678e437173c19ddd90efbef1a6985d15dd0542024c1098a8483117b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/serial-gates/post-fix-make-check.log",
+      "bytes": 100033,
+      "sha256": "e211aad381910f8ad07d2e57c07925ab3b88b719697be11d10329ebeb176c586"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/serial-gates/post-fix-make-ready.log",
+      "bytes": 100461,
+      "sha256": "654a24a5d0d4fc65bfd6d8e3cede4221c9f5e253401c8359f51956f60b1b3a3e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/serial-gates/post-fix-make-ready.tail.txt",
+      "bytes": 567,
+      "sha256": "fd0cc3049d990d766659f122cca0e35fd373c071f8379b7a2bac27a22dc4249c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/test-outputs/narrow-unittest.log",
+      "bytes": 98,
+      "sha256": "400e894da496fcf07aa50abe07fdd952693e5bad4fe89d52fba8598f81463134"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix/test-outputs/tdd-red-before-fix.log",
+      "bytes": 6723,
+      "sha256": "0c2e85f4e6ad7dbedb16a2c81ef97e7b131d217bb7719e4a558157cc0b1f46d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/README.md",
+      "bytes": 750,
+      "sha256": "f00e1b3e5baf537db3b61533f36703d29d064cd2e0c97df7b0a38bd9af17c291"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/REVIEW.md",
+      "bytes": 4914,
+      "sha256": "bc3ab7b5bb797b4b9e9d6ed916a7f0e69f37918b888a508f47009f2aa4bff505"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/SHA256SUMS",
+      "bytes": 408,
+      "sha256": "4a5cb2eb961bb2d9e6882266aa2dbd1218b0d0b4b887c116c5e5fd0ee9947333"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/conclusion.json",
+      "bytes": 2342,
+      "sha256": "89fe193e71be70cb7189d82f5a76ad3ac48efa4959dc142a1bc6982269935719"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/coordinator-verification.json",
+      "bytes": 972,
+      "sha256": "1160bf68dbd744871a8ef27a29cb1b666b7ebe68e8760f10ddac4d6baea23301"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/review.json",
+      "bytes": 5066,
+      "sha256": "6aef32fc73554f699ef2b281eba51fa94294780ad51b0cdcddc3deebd1b89333"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -29198,6 +29293,11 @@
       "path": "tests/provenance/test_opaque_usagefile_out_stabilization_adversarial_132000Z.py",
       "bytes": 4488,
       "sha256": "8148e8ac7447d773d04a6e7322be8108ba3298771fb3e727a2628970fc32f985"
+    },
+    {
+      "path": "tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py",
+      "bytes": 9921,
+      "sha256": "bf136c52c0040a5c0224d00029386e24d45a42653e17b464a49ff686b903b089"
     },
     {
       "path": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
