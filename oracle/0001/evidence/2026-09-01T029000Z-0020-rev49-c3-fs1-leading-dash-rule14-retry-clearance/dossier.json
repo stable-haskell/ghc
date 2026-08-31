@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "rule14-retry-clearance-dossier",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance",
+  "bound_head": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+  "authorizing_fix": "f940e27",
+  "parent_before_fix": "82da743",
+  "prior_consumed_clearance": "2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance",
+  "prior_failed_attempt": "2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package",
+  "prior_harvest_review": "2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review",
+  "prior_fix": "2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix",
+  "prior_fix_accept": "2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review",
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "live_helper_sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4",
+  "argv_form": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link .cache/native-ghc-standing-auth-rev49-c3-fs1-leading-dash-first-realization"
+}

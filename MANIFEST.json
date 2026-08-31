@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6096,
+  "file_count": 6111,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 160625,
-      "sha256": "5172adc7bd6cd108b622c733bd30013188cc98396fdc0ebaee0670d5b533e85a"
+      "bytes": 161029,
+      "sha256": "7a97b88bc3c21cafb58498b4aa352d1193bdd03fd8fffb890f5d82c6dfa234b3"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -29003,6 +29003,81 @@
       "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/review.json",
       "bytes": 5905,
       "sha256": "f59088e364450e91ae1711cdee48bacc771252e373e2c7d5085a1752817f1fb5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/README.md",
+      "bytes": 1132,
+      "sha256": "02a689f6eef2b722f4e6fcbf52f4ea12f583b30bcdd1c98b3a904e378b3b726d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/REVIEW.md",
+      "bytes": 8469,
+      "sha256": "b740a722687aaea5c70d3397c05fd7b0a345d65dea629d340e7dd43e0d77ac18"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/SHA256SUMS",
+      "bytes": 1256,
+      "sha256": "ba2c4d8c5386ca4617fcdc7715bba3aec0a25b30dd5d6b12ad398690fa62602c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/conclusion.json",
+      "bytes": 4061,
+      "sha256": "74add8c085c62d42ac9fff664fe7b765639774eee0ab9d06597727f894b8e6ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/coordinator-verification.json",
+      "bytes": 2568,
+      "sha256": "8abb750bd1d0d5920b8c368277f7d96ddfc24047b128a3c89c090b35f797b6b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/dossier.json",
+      "bytes": 1279,
+      "sha256": "f33b2786ccc5204db157751d5acb2356d82e292f810182e0599e4d5bd13f148a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/df.txt",
+      "bytes": 2286,
+      "sha256": "5f4b8eb0bacfa9c77f01365371cf292c3bf73cfdce88e925810ac2563117b975"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/make-review-status.txt",
+      "bytes": 77,
+      "sha256": "7a0e00fca7c14397f95acd67138b72a3fb40f22e0d17b8e5ebb6f74ebccf07bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/native-ghc.drvPath.txt",
+      "bytes": 75,
+      "sha256": "4aa7ba47068e5926ce38d6bd7d7c00a8bc9bfb19f34aa4b736a0d4c5a8f1ba46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/native-ghc.outPath.txt",
+      "bytes": 71,
+      "sha256": "c9f451aa96948f1ef036320592ffb41dd55d8e2d8ebae474e74f4ac9164422f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/process-inventory.txt",
+      "bytes": 165896,
+      "sha256": "6f3a7c3f6c58df590b3368967b204ca6caaa27714bc3e90e54e6bcac6fdcec38"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/host-facts/store-presence.json",
+      "bytes": 842,
+      "sha256": "1270c1ae48ad02ae6cfcd627ebe1c46324a00caad61e7b9d783e3d83a37f7445"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/review.json",
+      "bytes": 11422,
+      "sha256": "25cd6d18c63db974fddfaf7e2da5914669e62bc88e72ab3ba05ff045a53db5df"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
