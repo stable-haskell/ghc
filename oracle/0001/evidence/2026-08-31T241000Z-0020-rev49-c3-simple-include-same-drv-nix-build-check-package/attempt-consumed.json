@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package",
+  "consumed_at": "2026-08-31T13:25:55Z",
+  "exit": 1,
+  "stop": "completed",
+  "mode": "same_drv_check",
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_scratch": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "verdict": "MISMATCH",
+  "ac6": false,
+  "second_attempt": false
+}

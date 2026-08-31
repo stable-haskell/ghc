@@ -1,0 +1,516 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-full-comparison",
+  "not_an_oracle": true,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "baseline_hash": "6i4sqadhsr8vp0w68kw8asaxqbmrw863",
+  "check_hash": "s2cc547lzcy2l2i475s6zh375jnv7bh1",
+  "n_files_baseline": 26514,
+  "n_files_check": 26514,
+  "n_only_baseline": 0,
+  "n_only_check": 0,
+  "n_common": 26514,
+  "n_md5_equal": 20495,
+  "n_md5_differ": 6019,
+  "hi_equal": 7903,
+  "hi_differ": 5682,
+  "hi_diff_by_class": {
+    "other_hi": 5622,
+    "platform": 57,
+    "heap_layout": 3
+  },
+  "only_baseline_sample": [],
+  "only_check_sample": [],
+  "differ_sample": [
+    {
+      "rel": "bin/ghc",
+      "base_md5": "8ea40b17895bb658ea4dbe34d20dc5ed",
+      "check_md5": "c2c0eb3b1c63cae3e2147d820331420e",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/genprimopcode",
+      "base_md5": "e71d31e863b6fde002bc5f437a187d22",
+      "check_md5": "f3eced43072495a93500d10b3244ed6d",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/happy",
+      "base_md5": "6a2715a80b801deea04c2eabb9285ebd",
+      "check_md5": "6593adc70047dc4e9aa6b895915f0295",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+      "base_md5": "4b34333c5584e3a678e2c5e8c062a599",
+      "check_md5": "c31affbfdb8cfcff983516ae7747ebb5",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "base_md5": "d39f58237c389419e9206458f5bcda2e",
+      "check_md5": "a2e1bc92e49d8e54e470fe4acb3b6add",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+      "base_md5": "ac83b9d6c8fba1767a07bcc694fcfc45",
+      "check_md5": "b681cb0a3ca81e69f23acbb348b22af3",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/bin/genprimopcode",
+      "base_md5": "8b04ed6e8113f833a239b3aacc84cf28",
+      "check_md5": "768e9a90c059e5bd2b4e42eb1d294942",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/bin/happy",
+      "base_md5": "a1b15b5134ee7a8ad448109528cc1975",
+      "check_md5": "9f1450f7df91c986060552f67faa6bc8",
+      "class": "non_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+      "base_md5": "6f63a0623088307474c5e86774b785cd",
+      "check_md5": "5953e5e0bfc7b504c8642541bca7f74e",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Configure.hi",
+      "base_md5": "d78af1c8b5e9e7f7d7b1cbb8dfe81b47",
+      "check_md5": "4e1dde82c43ac4b8644fd55145e3056f",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ConfiguredComponent.hi",
+      "base_md5": "013d8f643dab8367f0cfca73b3417945",
+      "check_md5": "2a95d5443714444a410579c0f442352a",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/DescribeUnitId.hi",
+      "base_md5": "44a92f84e17be3dca4442b73c747920d",
+      "check_md5": "55b6acfdb53deec271b3f48a687ebae8",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/FullUnitId.hi",
+      "base_md5": "598a14bbd4adb05e358fd55400571084",
+      "check_md5": "69530140f0022f149cea225aeffaf8f3",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Id.hi",
+      "base_md5": "70370f87d72d7ac022d5d374c104cac0",
+      "check_md5": "39c2c69ff3cae95d8a95e1cf01a40d42",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/LinkedComponent.hi",
+      "base_md5": "68eb14620a8d1820d8df6b8bf6bcd28e",
+      "check_md5": "ed08a697b724b42b5203cf1aeec7e507",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/MixLink.hi",
+      "base_md5": "d8e9b4020e88fa4d7a6e25fa716e8004",
+      "check_md5": "8578241debfed1e19c4c3de8f52f13af",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ModSubst.hi",
+      "base_md5": "b455b1482630b42dacadab0734012a70",
+      "check_md5": "120adeb6f1324b4cc1adcb12e8537fe6",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ModuleScope.hi",
+      "base_md5": "9127d83e02edd803915072331d8dab39",
+      "check_md5": "ece2e0e54415804947c8cf6f1970c503",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ModuleShape.hi",
+      "base_md5": "ec8816c1d06178bccbab11dc33281893",
+      "check_md5": "a5034d13487a44d2ceab6c8632c7b4b0",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/PreExistingComponent.hi",
+      "base_md5": "7bf436ef33bd993a076252550b97ef05",
+      "check_md5": "b3955505dc123370b346cb6d8f3e14b6",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/PreModuleShape.hi",
+      "base_md5": "d91d423e18c481d0cb7573ddc788cf73",
+      "check_md5": "49daa698b7723cfa4ed41b1439a8c029",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ReadyComponent.hi",
+      "base_md5": "5bf73eb2ac69cf2208e1db7582b02a39",
+      "check_md5": "973c97976647f1337e48133f55160222",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/UnifyM.hi",
+      "base_md5": "56fd46b4d5c08b2f4b5693b96426b19d",
+      "check_md5": "ad5a5eef8ec7ce0fb9539fb0efffa195",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/CopyFile.hi",
+      "base_md5": "45db9339faebcf20e6ce41a636c1d9b3",
+      "check_md5": "19a53770f96096cc38eb7f8478aa1a91",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Environment.hi",
+      "base_md5": "ae1f5fdc0a86c0cb23acf2a9f29408c5",
+      "check_md5": "a706e04d002505a05b248868cecaab08",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Prelude/Internal.hi",
+      "base_md5": "cb54282303276e2734b6f049f7add785",
+      "check_md5": "128df77bda88766bd4ce7d2e62470812",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/ResponseFile.hi",
+      "base_md5": "53ef3132938261d7e0fdfffeb2ce15b6",
+      "check_md5": "75f862a738c358ba20891afc5ee6673f",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Time.hi",
+      "base_md5": "be05c0aa05c65bbef255387cec4e6f47",
+      "check_md5": "e5782a37c39bbfb84d50ea23d7a67f2c",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/GetOpt.hi",
+      "base_md5": "e7539f67fa1e323cc8cfb0ffa6e5ea5c",
+      "check_md5": "a43379f25bbf7774d1437f7b7b8ecaa3",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Lex.hi",
+      "base_md5": "aacce9c3525416b431b5ac6e8683c144",
+      "check_md5": "31fc414a8cc775fd13fb93426c75f3f9",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Make.hi",
+      "base_md5": "4490e8d22507d195d049b26084ca59c5",
+      "check_md5": "89f3bf0a1dfc54e62daf1e69296673ab",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check.hi",
+      "base_md5": "fb50f8e5646ab564640ddd53fbefd4d2",
+      "check_md5": "a947eaf71fe80c4621c2b332f565a279",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Common.hi",
+      "base_md5": "e168e90cbe8b16793dd7f16a5d872263",
+      "check_md5": "8c8b0bfa82d2c31d9f7ea24afe72a3a7",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Conditional.hi",
+      "base_md5": "90016b9977bd72a0827dbf4718f925e5",
+      "check_md5": "bfeba3359b9a5592443cb61518a412d2",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Monad.hi",
+      "base_md5": "69f0f81461305f411e4718344685027d",
+      "check_md5": "a9d4916e8b02980655ecc288376f38d7",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Paths.hi",
+      "base_md5": "5a385e05f097e6ede4968aeb2ff275bc",
+      "check_md5": "ba17e70869e93a8c77022a9fe29091b0",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Target.hi",
+      "base_md5": "563958ae951fd42fa98503439f717ccf",
+      "check_md5": "4c8e0b2cdc4ec781d471f4de7a4c4532",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/PackageDescription/Check/Warning.hi",
+      "base_md5": "18479431dd9ffa6d9715ff38a1468521",
+      "check_md5": "08d5fe26d71956749c85d16a02fc737e",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/ReadE.hi",
+      "base_md5": "992dc94d6d1d520736b05d7f548b24fa",
+      "check_md5": "1aa561e48747a9bb65da0d00a97d3845",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple.hi",
+      "base_md5": "18d5f70795019e1af3353ad409a54123",
+      "check_md5": "71b071478faca91063d448507f688f93",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Bench.hi",
+      "base_md5": "3d7f39ff95cbf47a3bde424811b73dca",
+      "check_md5": "0c3fc7186bcdc2e805b35d080693eb19",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build.hi",
+      "base_md5": "ae66da429e968a62690b92ca53e89df2",
+      "check_md5": "936aceb15cd17b582d16f264a2160823",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/Inputs.hi",
+      "base_md5": "12345fe94a5f93c5c2fa4409b4cb33ee",
+      "check_md5": "b7e375f1fe3fd2af154ac41484a993e8",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/Macros.hi",
+      "base_md5": "30ac843c8cde0e1fe3ffb9a23b47a383",
+      "check_md5": "389b0209ec664a7bc7fdd7a8c56388c8",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/Macros/Z.hi",
+      "base_md5": "e5e05e9b86f16b8c95d0e9003e825732",
+      "check_md5": "b14189e08409d5b830aa08afe00c890c",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/PackageInfoModule.hi",
+      "base_md5": "04b03566744f5cecd84217bf052a31ee",
+      "check_md5": "fdd657fe0aa0a3a7b02cac1b13699608",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/PackageInfoModule/Z.hi",
+      "base_md5": "4c49c4aff391365332a4c91bc1fdf4a1",
+      "check_md5": "bd777f086f8a4b56b7e137324369676a",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/PathsModule.hi",
+      "base_md5": "fd1452c7eb43abec19d72c5b5a8ce5f0",
+      "check_md5": "0495dc4df83322be65b17f91b6151aea",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Build/PathsModule/Z.hi",
+      "base_md5": "4636b5f7552879e3440d06908e0ee9d7",
+      "check_md5": "58eb14210492a38439ff9462a1fd4516",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/BuildPaths.hi",
+      "base_md5": "51f5933d7f1c7c8a348b4de27f399a25",
+      "check_md5": "5360d0065dfb066bc9dbdbecf8569223",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/BuildTarget.hi",
+      "base_md5": "266fdcfc0ff2f7871652baa94144dda7",
+      "check_md5": "90e57a4170fa87275d54b622da694c3f",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/BuildToolDepends.hi",
+      "base_md5": "f31d02683d89d47bcf86b62c58be942a",
+      "check_md5": "add9dde5ae2ea3ff7d054a5bc81059d6",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/CCompiler.hi",
+      "base_md5": "f449edf515c47a54b4348f1c4b14bfd6",
+      "check_md5": "a61d77eeb1638d69a52d0fac11ce15df",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Command.hi",
+      "base_md5": "29b7030c18a114ba32c5c78749d2564b",
+      "check_md5": "589c92f24d2d56ed3c5f33e674adbc35",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Compiler.hi",
+      "base_md5": "5ae3437baa7aa2187a0340df72db9612",
+      "check_md5": "20ba52f143b72d10d1786db7a52f72a5",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Configure.hi",
+      "base_md5": "b58f611c9c9a88629c7ca4d96c7d48e1",
+      "check_md5": "e20d9424b25f265a4ed906a965ddeaa8",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/ConfigureScript.hi",
+      "base_md5": "1a264a074f92fdaee035da6df757b77a",
+      "check_md5": "ea87fd8f57de77099d74bbd002cdfafc",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Errors.hi",
+      "base_md5": "606b14b10675b2702102895483c7d88b",
+      "check_md5": "6af5efe5e39ceeff6260a7ce6e2f1207",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/FileMonitor/Types.hi",
+      "base_md5": "2c52200a9d1226414d44d88ab5386343",
+      "check_md5": "e8a68153a03d78f0a09a4dd20debe7b9",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Flag.hi",
+      "base_md5": "fe27df2caf2cb72ed55b4a392ad0bc77",
+      "check_md5": "44f53b585ab4307620f49a7ed5432843",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC.hi",
+      "base_md5": "e1d3a5a91d61231220125759bdd081b6",
+      "check_md5": "fcbc4dbe5237ea1c8e00bacf9486956b",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Build.hi",
+      "base_md5": "61a03b3569969c07e9d528ed812002da",
+      "check_md5": "32e790db70a9cb2596afbcbb2ec50bae",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Build/ExtraSources.hi",
+      "base_md5": "0914939e1b4d923e58c61b20b9151d1e",
+      "check_md5": "8a0e158b224dd76c0b982e0f1b3ca038",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Build/Link.hi",
+      "base_md5": "974cd24e4ec5602aead1363b2281dbdf",
+      "check_md5": "062b14d684cc167f00b0c10d9c1ae82c",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Build/Modules.hi",
+      "base_md5": "43f48ea4f44ce69922b00b37b60fffa9",
+      "check_md5": "f9a7db92119dcababe29c7a965c1c17d",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Build/Utils.hi",
+      "base_md5": "87ff283014f7a73ba059a826117b9ade",
+      "check_md5": "2220ef552d88b730159ac7510e9290df",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/EnvironmentParser.hi",
+      "base_md5": "821867926e6a288320a46cc5e599a141",
+      "check_md5": "60fa9344ed7edd5b01543bf4a4c713a4",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/ImplInfo.hi",
+      "base_md5": "012c9f1ebe5279d0db9e678d0b4083b8",
+      "check_md5": "f12f59a2535705c89a01faa1cb6a92a9",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/GHC/Internal.hi",
+      "base_md5": "0bf3122e2cc7beae11bc452747b1fcd9",
+      "check_md5": "078d2f585f6dd954a84450855de2de86",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Glob.hi",
+      "base_md5": "c7037da5c4dee5155113cf93d935c124",
+      "check_md5": "84737a4327f4af33c7377967c404d253",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Glob/Internal.hi",
+      "base_md5": "edb0a06fb78c0b8d51cf65300eef8ca7",
+      "check_md5": "375ff1eb7f88743a420b787b2407357a",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Haddock.hi",
+      "base_md5": "64db06227ff1007c1b51acd98ae17371",
+      "check_md5": "9277a2541a41fb61515bc42a43206bf8",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Hpc.hi",
+      "base_md5": "b10343e11e0212b27e10f549ce4642a2",
+      "check_md5": "464faed67732b5f35d04f43a2177cc58",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Install.hi",
+      "base_md5": "b2b28e5ce57363498405ed06e5d601c2",
+      "check_md5": "fc5dc67d0afb292de2ad618d8d7ba720",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/InstallDirs.hi",
+      "base_md5": "5cc0353d5debba0eaf291eda16fc3716",
+      "check_md5": "cd89bf4c84c08ec0d5802a92de29896d",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/InstallDirs/Internal.hi",
+      "base_md5": "dcbbae57c266a46759c4ef8c526546c5",
+      "check_md5": "e8c52a06cd3af74d22da647cb9d32918",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/LocalBuildInfo.hi",
+      "base_md5": "2fc959841867bea85ee0d997009da28e",
+      "check_md5": "95e0a3c22181fe93db37f325609e97eb",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/PackageDescription.hi",
+      "base_md5": "cbdd70c4f6d08c44caf925d5542cc2f2",
+      "check_md5": "bc71aae542141c6a5fd6641cab3bdd23",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/PackageIndex.hi",
+      "base_md5": "57b9ff87c869dfc481be38966478afd2",
+      "check_md5": "833408a4eb7ef4ad3b67ba28eaa00b20",
+      "class": "other_hi"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/PreProcess.hi",
+      "base_md5": "6f9887f7dabebd43976d2c4472ca0fc5",
+      "check_md5": "9487b1b7a7cbd4d88ec112c54ac56b22",
+      "class": "other_hi"
+    }
+  ],
+  "noregs": {
+    "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+    "md5_equal": true,
+    "base_has_base_hash_near_machregs": false,
+    "check_has_check_hash_near_machregs": false,
+    "base_has_shadow": true,
+    "check_has_shadow": true
+  },
+  "outputs_identical": false
+}

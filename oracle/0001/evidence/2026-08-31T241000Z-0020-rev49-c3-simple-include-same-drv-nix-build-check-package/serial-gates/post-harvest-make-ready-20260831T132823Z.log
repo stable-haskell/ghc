@@ -1,0 +1,10 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/launch-command.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/launch-command.json
+- manifest size mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/retry-package.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/retry-package.json
+- manifest contains absent file oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/AUTHORIZED
+- manifest file_count mismatch
+make: *** [validate] Error 1

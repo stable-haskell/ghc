@@ -1,0 +1,4 @@
+handoff validation FAILED
+- manifest size mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-FINAL.log
+- manifest hash mismatch oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-FINAL.log
+make: *** [validate] Error 1

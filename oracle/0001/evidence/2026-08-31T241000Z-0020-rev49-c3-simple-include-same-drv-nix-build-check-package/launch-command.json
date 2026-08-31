@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "supervised-launch-record",
   "not_an_oracle": true,
-  "status": "authorized_pending_launch",
-  "launched_at": null,
+  "status": "completed_mismatch",
+  "launched_at": "2026-08-31T12:27:10Z",
   "package_id": "2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package",
   "launch_review": "2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review",
   "bound_head": "c27a3f5a712caf70057e02932c973543e3c693b8",
@@ -43,5 +43,10 @@
   "mode": "same_drv_check",
   "check_required_for_goal_0020": true,
   "ac6": false,
-  "push": false
+  "push": false,
+  "bound_head_at_launch": "593e8fdc4e27eb39a17121f28387ab4893c2f154",
+  "launch_note": "nohup python3 supervise (setsid unavailable on darwin)",
+  "completed_at": "2026-08-31T13:20:46Z",
+  "exit": 1,
+  "check_scratch": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14"
 }

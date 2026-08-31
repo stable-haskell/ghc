@@ -1,0 +1,9 @@
+VERDICT: DONE_MISMATCH (exit=1)
+drv: rjvmwlzf7c
+baseline: 6i4sqadh
+check: s2cc547l
+md5_differ: 6019  md5_equal: 20495
+hi_differ: 5682  hi_equal: 7903
+stage1_hi_all_equal: true
+stage1_o_a_all_equal: true
+AC6: false

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-minimal-residual-characterization",
+  "not_an_oracle": true,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "from_comparison": {
+    "n_md5_differ": 6019,
+    "n_md5_equal": 20495,
+    "hi_differ": 5682,
+    "hi_equal": 7903,
+    "hi_diff_by_class": {
+      "other_hi": 5622,
+      "platform": 57,
+      "heap_layout": 3
+    },
+    "outputs_identical": false
+  },
+  "hi_differ_by_stage": {
+    "stage2": 4271,
+    "out_or_other": 1411
+  },
+  "hi_equal_by_stage": {
+    "stage1": 4252,
+    "stage2": 2847,
+    "out_or_other": 804
+  },
+  "object_archive_differ_by_stage": {},
+  "nonhi_differ_by_stage": {
+    "out_or_other": 15,
+    "stage1": 88,
+    "stage2": 234
+  },
+  "stage1_hi_differ_count": 0,
+  "stage1_hi_equal_count": 4252,
+  "stage1_o_a_differ_count": 0,
+  "stage2_hi_differ_count": 4271,
+  "stage1_hi_all_equal": true,
+  "stage1_object_archive_all_equal": true,
+  "stage1_hi_diff_sample": [],
+  "stage1_o_diff_sample": [],
+  "hi_diff_sample": [
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Cmd.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/Common.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/Posix.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/Internals.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/CommunicationHandle.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/CommunicationHandle/Internal.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/process-1.6.29.0/System/Process/Environment/OsString.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/BreakArray.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/ObjLink.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/ResolvedBCO.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/Run.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/Server.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghci-9.14/GHCi/InfoTable.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/parsec-3.1.18.0/Text/Parsec/Prim.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/template-haskell-lift-0.1.0.0/Language/Haskell/TH/Lift.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Make.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Verbosity.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/ReadE.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/TestSuite.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/GetOpt.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Lex.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/ZinzaPrelude.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Environment.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Time.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/CopyFile.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/ResponseFile.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Compat/Prelude/Internal.hi",
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Types/ComponentLocalBuildInfo.hi"
+  ],
+  "smallest_remaining_root_class_hypothesis": "stage2_abi_iface_propagation_with_stage1_byte_equal",
+  "ac6": false,
+  "push": false
+}
