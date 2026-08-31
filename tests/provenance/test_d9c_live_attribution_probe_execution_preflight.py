@@ -477,15 +477,43 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             ev.mkdir()
             (ev / "supervise.pid").write_text("5151\n", encoding="utf-8")
             with mock.patch(
-                "d9c_subprocess_budget.run_preflight_subprocess",
-                return_value=_completed(["ps", "-ax", "-o", "pid=,comm=,args="], stdout=""),
-            ), mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
+                "d9c_probe_execution_preflight._supervised_evidence_pid_is_active",
+                return_value=True,
+            ), mock.patch(
+                "d9c_probe_execution_preflight._live_heavy_build_processes",
+                return_value=([], ""),
+            ):
                 ok, detail = check_probe_no_concurrent_heavy_job(
                     evidence_root=Path(tmp),
                     preflight_deadline=_preflight_deadline(),
                 )
         self.assertFalse(ok)
         self.assertIn("concurrent supervised heavy jobs", detail)
+
+    def test_check_probe_ignores_recycled_supervise_pid_unrelated_process(self) -> None:
+        """PID reuse: supervise.pid points at a live host helper, not our job."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ev = Path(tmp) / "2026-test-evidence"
+            ev.mkdir()
+            (ev / "supervise.pid").write_text("63803\n", encoding="utf-8")
+            with mock.patch(
+                "d9c_probe_execution_preflight._supervised_evidence_pid_is_active",
+                return_value=False,
+            ), mock.patch(
+                "d9c_probe_execution_preflight._live_heavy_build_processes",
+                return_value=([], ""),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.Path.is_file",
+                return_value=False,
+            ):
+                # leases_path default may exist; point leases to missing via patch of path check
+                ok, detail = check_probe_no_concurrent_heavy_job(
+                    evidence_root=Path(tmp),
+                    leases_path=Path(tmp) / "no-leases.json",
+                    preflight_deadline=_preflight_deadline(),
+                )
+        self.assertTrue(ok)
+        self.assertEqual(detail, "")
 
     def test_check_probe_stripped_env_requires_usable_path(self) -> None:
         ok, detail = check_probe_stripped_env(

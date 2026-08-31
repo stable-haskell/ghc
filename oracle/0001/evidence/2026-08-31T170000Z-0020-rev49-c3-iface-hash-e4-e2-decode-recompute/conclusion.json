@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "e4-e2-decode-recompute-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T170000Z-0020-rev49-c3-iface-hash-e4-e2-decode-recompute",
+  "cites": [
+    "2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design",
+    "2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs"
+  ],
+  "population": "50 deep-sample det-src host-shadow .hi from 150000Z",
+  "facts": [
+    "baseline stored mi_iface_hash matches recompute from decoded (mi_mod_hash, mi_self_recomp_info, mi_deps) for 50/50",
+    "check stored mi_iface_hash does NOT match recompute for 0/50 consistent (50/50 inconsistent)",
+    "recompute(check) == recompute(baseline) == stored(baseline) for 50/50",
+    "mi_mod_hash equal 50/50; mi_self_recomp_info fingerprint equal 50/50; mi_deps equal 50/50",
+    "UsageFile path/hash/label triples equal 50/50 (including usg_file_label=Nothing)",
+    "dep_sig_mods empty and equal on sampled modules",
+    "No fingerprint-tuple arm differs between outs; residual is check stored hash inconsistent with equal decoded inputs"
+  ],
+  "inferences": [
+    "Printed show-iface equality except interface hash is explained: body fingerprint inputs match; only the stored hash field (and correlated header bytes) disagree",
+    "114900Z UsageFile/$out substitution is not the mechanism for this population"
+  ],
+  "hypotheses": [
+    "Check write path stamped mi_iface_hash from a different in-memory fingerprint then serialized equal-looking body, or reused hi_bytes / partial update leaving a stale hash"
+  ],
+  "differing_fingerprint_tuple_component": null,
+  "differing_production_input": "stored_mi_iface_hash_on_check_out_inconsistent_with_decoded_equal_tuple",
+  "residual_class": "check_stored_mi_iface_hash_inconsistent_with_decoded_equal_fingerprint_tuple",
+  "causal_lever_proven": false,
+  "causal_lever_note": "Experiment proves what differs (stored check mi_iface_hash vs equal tuple) but does not yet prove a single build/write-site lever authorizing a fix. Fresh review required before naming an implementation surface.",
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "next": "Independent review of 170000Z; then design/probe the write-site of mi_iface_hash vs mi_hi_bytes sharing only if review permits. No Rule-14."
+}

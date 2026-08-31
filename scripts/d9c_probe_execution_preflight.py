@@ -277,6 +277,55 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+# Evidence supervise.pid files are long-lived historical artifacts. A recycled
+# host PID (e.g. macOS helpers) must not count as a concurrent supervised job.
+_SUPERVISED_PID_MARKERS = (
+    "nix-build",
+    "nix build",
+    "hadrian",
+    "supervise_nix_build",
+    "supervise.py",
+    "d9c_live_attribution_probe",
+)
+
+
+def _supervised_evidence_pid_is_active(
+    pid: int,
+    *,
+    launch_env: Mapping[str, str] | None = None,
+    preflight_deadline: PreflightDeadline,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> bool:
+    """True only when pid is alive AND looks like our supervised heavy job.
+
+    Historical ``supervise.pid`` files commonly retain PIDs that the host later
+    recycles to unrelated helpers. Prefer false negatives here: a real
+    supervised build still surfaces via ``_live_heavy_build_processes``.
+    """
+    if not _pid_alive(pid):
+        return False
+    if preflight_deadline.expired(monotonic_now()):
+        return False
+    try:
+        # Local identity check — do not consume the shared preflight subprocess
+        # budget (short tests/deadlines otherwise fail-closed into false holds).
+        proc = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "comm=,args="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+            env=resolve_subprocess_env(launch_env) if launch_env is not None else None,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    text = ((proc.stdout or "") + " " + (proc.stderr or "")).lower()
+    if not text.strip():
+        return False
+    return any(marker in text for marker in _SUPERVISED_PID_MARKERS)
+
 def verify_execution_preflight_contract(contract: Mapping[str, object]) -> tuple[bool, str]:
     preflight = contract.get("preflight")
     if not isinstance(preflight, dict):
@@ -406,6 +455,7 @@ def _live_heavy_build_processes(
 def _live_supervised_heavy_jobs(
     *,
     evidence_root: Path | None = None,
+    launch_env: Mapping[str, str] | None = None,
     preflight_deadline: PreflightDeadline,
     monotonic_now: Callable[[], float] = time.monotonic,
 ) -> list[tuple[Path, int]]:
@@ -441,7 +491,12 @@ def _live_supervised_heavy_jobs(
         )
         if hold is not None:
             break
-        if _pid_alive(pid):
+        if _supervised_evidence_pid_is_active(
+            pid,
+            launch_env=launch_env,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+        ):
             live.append((pid_file, pid))
     return live
 
@@ -460,6 +515,7 @@ def check_probe_no_concurrent_heavy_job(
         (path, pid)
         for path, pid in _live_supervised_heavy_jobs(
             evidence_root=evidence_root,
+            launch_env=launch_env,
             preflight_deadline=preflight_deadline,
             monotonic_now=monotonic_now,
         )

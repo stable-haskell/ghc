@@ -1,0 +1,3 @@
+Compiled ephemerally with:
+  /nix/store/hm27f8b1.../bin/ghc -package ghc -O0 ProbeIfaceHashTuple.hs
+Binary not retained in evidence package.
