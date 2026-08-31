@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_option_a_fix_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "subject_kind": "fs1-option-a-uncommitted-working-tree-repaired-after-019500Z",
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+    "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py"
+  ],
+  "authorizing_review": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "prior_reject": "2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "parent_commit": "9ab6499a4899200c0a9df807c4b5895c1cd02be1",
+  "parent_failing_first": "46397aa",
+  "live_helper_sha256": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fix_permitted": true,
+  "coordinator_may_commit_now": true,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "option_b_permitted": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "within_018_bound": true,
+  "did_not_edit_production": true,
+  "did_not_commit": true,
+  "did_not_push": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_run_rule14": true,
+  "bound_checks": {
+    "1_out_rooted_abs_hs_to_basename_exec_cwd_module_dir": "PASS",
+    "2_survives_both_absolutize_sites_for_hs": "PASS",
+    "3_bare_filename_early_return": "PASS",
+    "4_non_out_absolute_hs_preserved": "PASS",
+    "5_package_db_preserved": "PASS",
+    "6_fs2_I_optP_shadow_preserved_full_compose": "PASS",
+    "7_cabal_find_module_preserved": "PASS",
+    "8_parent_46397aa_failing_first_retained": "PASS",
+    "9_expectedFailure_removed_gap_tests_ordinary_green": "PASS",
+    "10_no_option_b_second_site_package_cwd": "PASS"
+  },
+  "verification": {
+    "compose_probe": {
+      "hs": "PathSens.hs",
+      "exec_cwd": "module_dir",
+      "I": ".p-det-optp-out-stable/include",
+      "optP": ".p-det-optp-out-stable/include/x.h",
+      "shadow_relative": true,
+      "absolute_I_or_optP": false
+    },
+    "unittest": {
+      "017": {"ran": 18, "ok": true},
+      "015": {"ran": 12, "ok": true}
+    },
+    "second_absolutize": "absolutize_non_optp_path_args(argv_out, cwd)",
+    "abs_base_exec_cwd_present": false,
+    "shadow_relative_skip_in_rebase": true,
+    "compose_test_present": "test_fs1_fs2_full_compose_keeps_shadow_relative_i_and_optp"
+  },
+  "findings": [],
+  "p0": [],
+  "p1": [],
+  "p2": [],
+  "prior_reject_disposition": {
+    "P0": "CLOSED",
+    "P1": "CLOSED",
+    "P2": "CLOSED"
+  },
+  "errata": [
+    "019000Z README still cites abs_base=exec_cwd; code and implement.json use package cwd",
+    "native-ghc-recipe ambient red identical on tip 9ab6499; not introduced by option-(a)",
+    "H1 live closure remains false; AC6 remains false",
+    "018 empty cabal option-a/relative control logs errata unchanged",
+    "MANIFEST.json/SHA256SUMS and unrelated WT dirt — scope commit to FS1 slice (+hashes if gated)",
+    "make check/ready not re-run in this review; 019000Z logs + fresh 015/017 unittest + compose probe"
+  ],
+  "blockers": [],
+  "what_must_remain_false": [
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "ac6",
+    "push",
+    "option_b_permitted",
+    "fs2_rewrite_permitted",
+    "live_closure_claim_permitted"
+  ],
+  "permitted_action": "Coordinator may commit scoped option-(a) production+015/017(+hashes if gated); no Rule-14/build/AC6/push/option-b/live-closure claim.",
+  "forbidden": [
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild from this review alone",
+    "option (b) without fresh review",
+    "FS2 rewrite authorization",
+    "AC6 / push / force-push",
+    "claiming live closure from offline PathSens FACT",
+    "committing unrelated WT dirt (AUTHORIZED, nix-build.log, .poll-out.txt, stale evidence)"
+  ],
+  "rationale": "Repaired WT restores package-cwd second absolutize, skips rebasing SHADOW_DIRNAME tokens, links or resolves SHADOW under module exec_cwd, and adds full-path FS1+FS2 composition coverage. 019500Z P0/P1/P2 closed; 018 must_preserve FS2 held; fix_permitted true for scoped commit."
+}

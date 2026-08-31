@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5911,
+  "file_count": 5934,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 158227,
-      "sha256": "783925cfb7d78469e406d08823e5b0c4f3f00e56f7a57e3a8060ccefa1666a4c"
+      "bytes": 158569,
+      "sha256": "00da135f4ce0dc1760b2217800d9557914e2fbb6f5ce5a9fe7bafd844a026410"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 174850,
-      "sha256": "fce016347af7b97e287c21b352f67c3b1c383095e56aab2f7d325c385c64b8c2"
+      "bytes": 182832,
+      "sha256": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -28090,6 +28090,121 @@
       "sha256": "2e11d3a37f386e2b5f125379f65a9263c19cb13e41ab9da40dce4748ec153e06"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/README.md",
+      "bytes": 2031,
+      "sha256": "dea28236103d512e85ef27a0191f1dd798b3b66f7893c6f5c31051e8f55b63e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/SHA256SUMS",
+      "bytes": 1104,
+      "sha256": "66106db501faa96727e2e0d3472b2fe5243ebbf2f844093e7d8e69789fa7cb13"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/diff/optp_out_stable.py.diff",
+      "bytes": 10122,
+      "sha256": "51a297bb8e0177694f88cc9f99abd1e88cd4a24a1e929964105caf2ce13114fc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/diff/stat.txt",
+      "bytes": 394,
+      "sha256": "ece1ebb82f1e24c08d9e7131255262eed2fc9937649e0f0f5858388a6d4f783f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/diff/test_015000Z.diff",
+      "bytes": 7632,
+      "sha256": "41de72b90af6d7dc5a7bbb2fd28282580dda69f873768e53aa34f55db9dd8f0e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/diff/test_017000Z.diff",
+      "bytes": 10633,
+      "sha256": "52fdedb8d24712b68cf26e8c9b87d65768822e51df948d7f04245b8a6470e67f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/experiment-summary.json",
+      "bytes": 1425,
+      "sha256": "0c3a016ed2b1770fda697e2a313501eaf91d9a6e4c965eb830f5a77702644990"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/implement.json",
+      "bytes": 1581,
+      "sha256": "b20e44cd0f4bb5548e779bd6caf1d37f4491fa1e05cb11e245fad9da913434c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/live-helper.sha256",
+      "bytes": 65,
+      "sha256": "ae095953a8bec0643175de67cdf731327316a9645316544f28a5a09a16a7c8cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/serial-gates/native-ghc-recipe-ambient-note.txt",
+      "bytes": 2969,
+      "sha256": "f41c71fa3080d492ed0e9ad83268120aa95af4acb0ea1b36be957114c63da0da"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/serial-gates/post-fix-make-check.log",
+      "bytes": 100033,
+      "sha256": "d7b72d95c66c195235f8b7a4e5828bef5dc19546b1fc7bc50ffb55205d7112ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/serial-gates/post-fix-make-ready.log",
+      "bytes": 100461,
+      "sha256": "673bc0eb6764c75c8b8399f37a5a67798e5251940f27b5928f0d03c6a6d2d958"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement/test-outputs/narrow-unittest.log",
+      "bytes": 6297,
+      "sha256": "334b9d1e41987dc147de33025c6db70a728effb8a9cfce62e15a568162596804"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/README.md",
+      "bytes": 550,
+      "sha256": "e79aa39eea749a1dc4cfab287c7823188b492cd6ec68687aeae3d9e8b9688154"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/REVIEW.md",
+      "bytes": 5501,
+      "sha256": "974cc2d273d50d89937f1406996bd7511c43f80ffc8e7b71058664496f98e0e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/SHA256SUMS",
+      "bytes": 312,
+      "sha256": "55f0b47372ba604f78bd1f7a94d25ac4fc2552e65096efe4ff6e7a1f6cb69d1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/conclusion.json",
+      "bytes": 3164,
+      "sha256": "bb9cd54ec9f80c85a6ae20a77be4544b2c45212cf994ff21fa602d2da2fe4a86"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/review.json",
+      "bytes": 6604,
+      "sha256": "647d9731f511b53e0ebdf83c78b30623bd538f5609faa3dcd91b97a48e07442e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/README.md",
+      "bytes": 768,
+      "sha256": "5513e71f8f0f41755677bd2bedd523afcc7645467778e596900e920ea7e49643"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/REVIEW.md",
+      "bytes": 4495,
+      "sha256": "62760169ce3d2df180a5d2ae0a7b1dbb5fb747e02bf856adb5a3dfbdc637bf26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/SHA256SUMS",
+      "bytes": 312,
+      "sha256": "7efc6318d1903eb29c1d52b57f520287cbc3f2b85ecdbdff496bef8a7b73bbac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/conclusion.json",
+      "bytes": 2376,
+      "sha256": "37c3416274f94607ae2241e1990f9ad3cbeb5e3e6cbeba3e08487493470842c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/review.json",
+      "bytes": 4503,
+      "sha256": "762f6c093b63bc10c8cb8ce1bcaffd11a7180297724094cef5103ff8c3b822dc"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -28841,13 +28956,13 @@
     },
     {
       "path": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
-      "bytes": 15209,
-      "sha256": "6377d6bebc8aac513bfa12c02598bc042cad92a5cabda8759eaaf0a080d072a5"
+      "bytes": 13899,
+      "sha256": "2069d532b2ea6abaef9da4f5fe7ec8be80bdf066e6e2c6494a1595a68d42419b"
     },
     {
       "path": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
-      "bytes": 18911,
-      "sha256": "415ca7e56503ba0a913ea97875f28f4ae86caf2d9dee539388ec137d26f54009"
+      "bytes": 22253,
+      "sha256": "f360c89ab929296000fc1246467a3ef3d8163b61775e3bd47a06b888952c3bce"
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",

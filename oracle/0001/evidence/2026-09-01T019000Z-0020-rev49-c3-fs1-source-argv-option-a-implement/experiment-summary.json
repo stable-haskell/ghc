@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-option-a-implement-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "objective": "Apply 018000Z minimal_permitted_edit option (a) only; flip TDD gap tests; gate green for check/ready",
+  "facts": [
+    "Parent 46397aa still fails FS1 after transform + ghc_argv_after_transform (retained green failing-first)",
+    "HEAD stabilize_out_rooted_haskell_sources yields basename PathSens.hs + exec_cwd=module dir at both absolutize sites",
+    "Bare filename, non-$out abs, -package-db, FS2 relative -I SHADOW, Cabal find-module controls remain green",
+    "015 expectedFailure aspirational class flipped to Fs1DesiredArgvPostFixTests ordinary green",
+    "make check and make ready pass after make hashes; native-ghc-recipe ambient failure set unchanged vs tip 9ab6499"
+  ],
+  "inferences": [
+    "Option (a) dual-site survival is proven offline by 015/017 unittest suite",
+    "rebase_relative_path_args is required so FS2 relative SHADOW tokens remain valid after exec_cwd switch",
+    "Live GHC iface SrcLoc hash-free claim remains offline≠live until a later authorized build"
+  ],
+  "non_goals_observed": [
+    "option (b) not applied",
+    "no Rule-14 / Nix oracle build",
+    "AC6 still false",
+    "no push",
+    "ambient native-ghc-recipe pin/AUTHORIZED/tuple failures not remediated in this slice"
+  ]
+}

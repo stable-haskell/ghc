@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-option-a-fix-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "subject_package": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "authorizing_review": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "prior_reject": "2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "parent_commit": "9ab6499a4899200c0a9df807c4b5895c1cd02be1",
+  "parent_failing_first": "46397aa",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fix_permitted": true,
+  "coordinator_may_commit_now": true,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "option_b_permitted": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "within_018_bound": true,
+  "errata": [
+    "019000Z README still cites abs_base=exec_cwd; code and implement.json use package cwd",
+    "native-ghc-recipe ambient red identical on tip 9ab6499; not introduced by option-(a)",
+    "H1 live closure remains false; AC6 remains false",
+    "018 empty cabal control-log errata unchanged",
+    "MANIFEST.json/SHA256SUMS and unrelated WT dirt — scope commit to FS1 slice (+hashes if gated)",
+    "make check/ready not re-run in this review; 019000Z logs + fresh 015/017 unittest + compose probe"
+  ],
+  "blockers": [],
+  "findings": [],
+  "prior_reject_disposition": {
+    "P0_fs2_shadow_I_destroyed": "CLOSED",
+    "P1_abs_base_exec_cwd": "CLOSED",
+    "P2_missing_compose_test": "CLOSED"
+  },
+  "decisions": {
+    "fix_permitted": true,
+    "within_018_bound": true,
+    "option_a_hs_basename_dual_site_green": true,
+    "fs2_shadow_I_preserved": true,
+    "second_absolutize_abs_base": "package_cwd",
+    "parent_46397aa_failing_first_retained": true,
+    "expectedFailure_removed": true,
+    "option_b_applied": false,
+    "coordinator_may_commit_now": true
+  },
+  "next_permitted_action": "Coordinator may commit scoped option-(a) production+015/017(+hashes if gated); no Rule-14/build/AC6/push/option-b/live-closure claim.",
+  "permitted_action": "Coordinator may commit scoped option-(a) production+015/017(+hashes if gated); no Rule-14/build/AC6/push/option-b/live-closure claim."
+}

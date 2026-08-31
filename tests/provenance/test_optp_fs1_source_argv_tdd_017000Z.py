@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""FS1 TDD blocker closure (017000Z): dual-absolutize + Cabal/find-module.
+"""FS1 TDD blocker closure (017000Z) + post-fix dual-absolutize greens.
 
-Completes 016000Z blockers. Does NOT edit nix/ production.
-Parent = HEAD helper at 46397aa (pre-FS1). Failing-first is proven by green
-tests that assert the parent FAILS the FS1 contract after both absolutize
-sites — not by expectedFailure alone (015000Z expectedFailure retained).
-
-Preferred minimal edit (design): option (a) relative basename + exec_cwd =
-module directory. Option (b) stable abs prefix remains alternate.
+Completes 016000Z blockers. Parent = 46397aa (pre-FS1) retained for
+failing-first. After 018000Z option-(a): HEAD FS1 gap tests are ordinary green.
+Option (b) stable abs prefix remains alternate / not applied.
 """
 from __future__ import annotations
 
@@ -168,7 +164,7 @@ class Fs1017BindingTests(unittest.TestCase):
 
 
 class Fs1ParentFailingFirstDualAbsolutizeTests(unittest.TestCase):
-    """Green failing-first: parent helper FAILS FS1 contract after both sites."""
+    """Green failing-first: parent helper FAILS FS1; HEAD post-fix satisfies."""
 
     def test_parent_fails_fs1_after_transform_and_second_absolutize(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fs1-017-parent-") as td0:
@@ -199,39 +195,53 @@ class Fs1ParentFailingFirstDualAbsolutizeTests(unittest.TestCase):
             self.assertIn(FAKE_HASH, toks_f[0])
             self.assertTrue(meta["package_db_preserved"], full)
 
-    def test_head_matches_parent_pre_fs1(self) -> None:
-        """HEAD helper is still pre-FS1 (same failing contract as PARENT tip)."""
+    def test_head_satisfies_fs1_while_parent_fails(self) -> None:
+        """Post-fix HEAD meets FS1; recorded parent tip remains red."""
         with tempfile.TemporaryDirectory(prefix="fs1-017-head-") as td0:
             td = Path(td0)
             head = load_optp()
+            parent = load_parent(td)
             out, pkg, hs, optp = setup_out_rooted(td / "tree")
-            _t, _2, toks_f, meta, full = probe_dual_absolutize(
+            _t, _2, toks_head, meta, full = probe_dual_absolutize(
                 head, out, pkg, hs, optp
             )
-            self.assertFalse(fs1_contract_ok(toks_f[0]))
+            _pt, _p2, toks_parent, _pm, _pf = probe_dual_absolutize(
+                parent, out, pkg, hs, optp
+            )
+            self.assertTrue(fs1_contract_ok(toks_head[0]), toks_head[0])
+            self.assertFalse(fs1_contract_ok(toks_parent[0]), toks_parent[0])
             self.assertTrue(meta["package_db_preserved"], full)
+            self.assertIsNotNone(meta["exec_cwd_full"])
+            self.assertEqual(
+                os.path.realpath(meta["exec_cwd_full"]),
+                os.path.realpath(str(hs.parent)),
+            )
 
 
 class Fs1DualAbsolutizeSiteIsolationTests(unittest.TestCase):
-    """Strong dual-site coverage on HEAD (pre-FS1): each site leaves abs $out."""
+    """Post-fix dual-site survival: both sites yield basename without $out hash."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.optp = load_optp()
 
-    def test_site_transform_absolutize_leaves_out_hash(self) -> None:
+    def test_site_transform_yields_basename_without_out_hash(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fs1-017-s1-") as td0:
             out, pkg, hs, optp = setup_out_rooted(Path(td0))
             tr = self.optp.transform(base_argv(hs, optp, pkg), out, str(pkg))
             toks = hs_tokens(tr.argv)
             self.assertEqual(len(toks), 1)
-            self.assertTrue(os.path.isabs(toks[0]))
-            self.assertIn(FAKE_HASH, toks[0])
+            self.assertEqual(toks[0], "PathSens.hs")
+            self.assertNotIn(FAKE_HASH, toks[0])
+            self.assertEqual(
+                os.path.realpath(tr.exec_cwd or ""),
+                os.path.realpath(str(hs.parent)),
+            )
 
-    def test_site_ghc_argv_after_transform_second_absolutize_leaves_out_hash(self) -> None:
+    def test_site_ghc_argv_after_transform_survives_second_absolutize(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fs1-017-s2-") as td0:
             out, pkg, hs, optp = setup_out_rooted(Path(td0))
-            args, _, _ = self.optp.ghc_argv_after_transform(
+            args, _, ec = self.optp.ghc_argv_after_transform(
                 base_argv(hs, optp, pkg),
                 out,
                 str(pkg),
@@ -241,10 +251,12 @@ class Fs1DualAbsolutizeSiteIsolationTests(unittest.TestCase):
             )
             toks = hs_tokens(args)
             self.assertEqual(len(toks), 1)
-            self.assertIn(FAKE_HASH, toks[0])
+            self.assertEqual(toks[0], "PathSens.hs")
+            self.assertNotIn(FAKE_HASH, toks[0])
+            self.assertEqual(os.path.realpath(ec or ""), os.path.realpath(str(hs.parent)))
 
-    def test_relative_with_separators_reabsoluted_by_both_sites(self) -> None:
-        """Adjacent negative: relative lib/PathSens.hs under out layout is absolutized."""
+    def test_relative_with_separators_full_path_gets_option_a(self) -> None:
+        """Adjacent: relative lib/PathSens.hs under out layout → basename via full path."""
         with tempfile.TemporaryDirectory(prefix="fs1-017-relsepp-") as td0:
             out, pkg, hs, optp = setup_out_rooted(Path(td0))
             (pkg / "lib").symlink_to(Path(out) / "lib")
@@ -257,11 +269,22 @@ class Fs1DualAbsolutizeSiteIsolationTests(unittest.TestCase):
                 "-outputdir",
                 str(pkg / "build"),
             ]
+            # absolutize alone still produces abs $out (helper characterization).
             a1 = self.optp.absolutize_non_optp_path_args(argv, str(pkg))
             self.assertTrue(os.path.isabs(hs_tokens(a1)[0]))
-            a2 = self.optp.absolutize_non_optp_path_args(a1, str(pkg))
-            self.assertTrue(os.path.isabs(hs_tokens(a2)[0]))
-            self.assertIn(FAKE_HASH, hs_tokens(a2)[0])
+            self.assertIn(FAKE_HASH, hs_tokens(a1)[0])
+            # Full transform+finalize applies FS1 option (a).
+            args, _, ec = self.optp.ghc_argv_after_transform(
+                argv,
+                out,
+                str(pkg),
+                had_response_file=False,
+                created=[],
+                inject_object_determinism=True,
+            )
+            toks = hs_tokens(args)
+            self.assertEqual(toks, ["PathSens.hs"])
+            self.assertEqual(os.path.realpath(ec or ""), os.path.realpath(str(hs.parent)))
 
 
 class Fs1CabalFindModuleInvariantTests(unittest.TestCase):
@@ -471,22 +494,80 @@ class Fs1InvariantPreserveTests(unittest.TestCase):
             self.assertTrue(i_flags, new_argv)
             self.assertTrue(all(FAKE_HASH not in p for p in i_flags), i_flags)
 
+    def test_fs1_fs2_full_compose_keeps_shadow_relative_i_and_optp(self) -> None:
+        """019500Z P0: option-(a) must not destroy FS2 SHADOW -I/-optP on full path."""
+        m = self.optp
+        with tempfile.TemporaryDirectory(prefix="fs1-017-compose-") as td0:
+            out, pkg, hs, optp = setup_out_rooted(Path(td0))
+            inc = Path(out) / "include"
+            args, _, exec_cwd = m.ghc_argv_after_transform(
+                [
+                    "--make",
+                    "-O",
+                    str(hs),
+                    f"-optP{optp}",
+                    f"-I{inc}",
+                    "-outputdir",
+                    str(pkg / "build"),
+                ],
+                out,
+                str(pkg),
+                had_response_file=False,
+                created=[],
+                inject_object_determinism=True,
+            )
+            self.assertEqual(hs_tokens(args), ["PathSens.hs"], args)
+            self.assertEqual(
+                os.path.realpath(exec_cwd or ""),
+                os.path.realpath(str(hs.parent)),
+            )
+            i_vals = []
+            i = 0
+            while i < len(args):
+                a = args[i]
+                if a == "-I" and i + 1 < len(args):
+                    i_vals.append(args[i + 1])
+                    i += 2
+                    continue
+                if a.startswith("-I") and len(a) > 2:
+                    i_vals.append(a[2:])
+                i += 1
+            optp_vals = [a[len("-optP") :] for a in args if a.startswith("-optP")]
+            self.assertTrue(i_vals, args)
+            for v in i_vals:
+                self.assertFalse(os.path.isabs(v), v)
+                self.assertTrue(
+                    v == m.SHADOW_DIRNAME or v.startswith(m.SHADOW_DIRNAME + "/"),
+                    v,
+                )
+                self.assertNotIn(FAKE_HASH, v)
+            for v in optp_vals:
+                self.assertFalse(os.path.isabs(v), v)
+                self.assertTrue(
+                    v == m.SHADOW_DIRNAME or v.startswith(m.SHADOW_DIRNAME + "/"),
+                    v,
+                )
+                self.assertNotIn(FAKE_HASH, v)
+            # Shadow must resolve from the module exec_cwd (symlink or real).
+            shadow = Path(exec_cwd) / m.SHADOW_DIRNAME
+            self.assertTrue(shadow.exists(), shadow)
 
-class Fs1ContractAspirationalExpectedFailure(unittest.TestCase):
-    """Retained aspirational red (not the sole failing-first proof — see parent tests)."""
+
+class Fs1ContractPostFixTests(unittest.TestCase):
+    """Post-fix: full transform satisfies FS1 contract (aspirational marker removed)."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.optp = load_optp()
 
-    @unittest.expectedFailure
-    def test_aspirational_full_transform_satisfies_fs1_contract(self) -> None:
+    def test_full_transform_satisfies_fs1_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fs1-017-asp-") as td0:
             out, pkg, hs, optp = setup_out_rooted(Path(td0))
             _t, _2, toks_f, _meta, _full = probe_dual_absolutize(
                 self.optp, out, pkg, hs, optp
             )
             self.assertTrue(fs1_contract_ok(toks_f[0]), toks_f[0])
+            self.assertEqual(toks_f[0], "PathSens.hs")
 
 
 if __name__ == "__main__":

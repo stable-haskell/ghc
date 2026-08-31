@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-option-a-fix-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "subject_package": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "authorizing_review": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "parent_commit": "9ab6499a4899200c0a9df807c4b5895c1cd02be1",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "REJECT",
+  "fix_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "option_b_permitted": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "within_018_bound": false,
+  "errata": [
+    "native-ghc-recipe ambient red identical on tip 9ab6499; not introduced by option-(a)",
+    "make check / make ready green after make hashes do not clear FS2 compose defect",
+    "H1 live closure remains false",
+    "018 empty cabal control-log errata unchanged",
+    "MANIFEST.json/SHA256SUMS dirty from make hashes — not the reject cause"
+  ],
+  "blockers": [
+    "FS2 relative SHADOW -I/-optP regress under FS1 option-(a) full compose (P0)",
+    "Unauthorized second-site abs_base=exec_cwd contract change (P1)",
+    "within_018_bound false: must_preserve FS2 not held"
+  ],
+  "findings": [
+    {
+      "severity": "P0",
+      "title": "FS1 rebase + abs_base second absolutize destroys FS2 relative SHADOW -I",
+      "path": "nix/optp_out_stable.py",
+      "detail": "Full-path compose with $out .hs + -optP/$out/include + -I$out/include: parent keeps SHADOW-relative -I/-optP; HEAD rebases then re-absolutizes -I to an absolute package-shadow path and loses SHADOW_DIRNAME prefix."
+    },
+    {
+      "severity": "P1",
+      "title": "Second-site absolutize base changed from package cwd to exec_cwd",
+      "path": "nix/optp_out_stable.py",
+      "detail": "Beyond 018 minimal_permitted_edit (stabilize after re-absolutize against cwd); breaks parent shadow relative-resolution contract and enables FS2 regression."
+    },
+    {
+      "severity": "P2",
+      "title": "FS2 preserve suite misses full-path FS1+FS2 composition",
+      "path": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+      "detail": "Isolated stabilize_out_rooted_includes_and_outdirs greens hid the ghc_argv_after_transform compose failure."
+    }
+  ],
+  "decisions": {
+    "fix_permitted": false,
+    "within_018_bound": false,
+    "option_a_hs_basename_dual_site_green": true,
+    "fs2_shadow_I_preserved": false,
+    "parent_46397aa_failing_first_retained": true,
+    "expectedFailure_removed": true,
+    "option_b_applied": false
+  },
+  "next_permitted_action": "Repair FS1↔FS2 composition so relative SHADOW_DIRNAME -I/-optP survive option-(a) through both sites; add full-path composition regression; do not commit or Rule-14 from this tree.",
+  "permitted_action": "Repair FS1↔FS2 composition so relative SHADOW_DIRNAME -I/-optP survive option-(a) through both sites; add full-path composition regression; do not commit or Rule-14 from this tree."
+}

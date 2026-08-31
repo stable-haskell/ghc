@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""FS1 source-argv TDD design (015000Z): failing-first + FS2 preserve.
+"""FS1 source-argv TDD design (015000Z) + post-fix contract checks.
 
-Authorized by 013000Z tdd_design_step_permitted and 014000Z / review-596
-fs1_tdd_design_permitted_after_tag. Does NOT edit nix/ production behavior.
-Does NOT permit implementation, Rule-14, build, or AC6 by itself.
-
-Green: design/permission binding, current gap characterization, FS2 preserve.
-expectedFailure: desired FS1 relative/stable source-argv after dual absolutize.
+Originally authorized by 013000Z / 014000Z / review-596 for TDD design only.
+After 018000Z option-(a) implement: desired FS1 argv tests are ordinary green.
+Does NOT permit Rule-14, build, or AC6 by itself.
 """
 from __future__ import annotations
 
@@ -108,13 +105,14 @@ class Fs1TddDesignBindingTests(unittest.TestCase):
 
 
 class Fs1CurrentGapCharacterizationTests(unittest.TestCase):
-    """Green: document that production still leaves $out-rooted .hs absolute."""
+    """Post-fix: $out-rooted .hs becomes basename via full finalize path."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.optp = load_optp()
 
-    def test_absolutize_leaves_absolute_out_hs_absolute(self) -> None:
+    def test_absolutize_alone_still_leaves_absolute_out_hs(self) -> None:
+        """absolutize helper alone does not implement FS1 (characterization)."""
         m = self.optp
         with tempfile.TemporaryDirectory(prefix="fs1-gap-") as td:
             out, pkg, hs = _setup_out_rooted_hs(Path(td))
@@ -127,16 +125,14 @@ class Fs1CurrentGapCharacterizationTests(unittest.TestCase):
             self.assertTrue(os.path.isabs(toks[0]))
             self.assertIn(FAKE_HASH, toks[0])
 
-    def test_ghc_argv_after_transform_preserves_abs_out_hs(self) -> None:
+    def test_ghc_argv_after_transform_applies_option_a(self) -> None:
         m = self.optp
         with tempfile.TemporaryDirectory(prefix="fs1-gap2-") as td:
             out, pkg, hs = _setup_out_rooted_hs(Path(td))
-            # Include a $out -optP so transform does not early-passthrough only;
-            # also exercise shadow/absolutize path with -outputdir under pkg.
             optp_hdr = Path(out) / "include" / "x.h"
             optp_hdr.parent.mkdir(parents=True, exist_ok=True)
             optp_hdr.write_text("/* x */\n", encoding="utf-8")
-            args, _, _ = m.ghc_argv_after_transform(
+            args, _, ec = m.ghc_argv_after_transform(
                 [
                     "--make",
                     "-O",
@@ -152,9 +148,8 @@ class Fs1CurrentGapCharacterizationTests(unittest.TestCase):
                 inject_object_determinism=True,
             )
             toks = _hs_tokens(args)
-            self.assertEqual(len(toks), 1, args)
-            self.assertTrue(os.path.isabs(toks[0]), toks)
-            self.assertIn(FAKE_HASH, toks[0])
+            self.assertEqual(toks, ["PathSens.hs"], args)
+            self.assertEqual(os.path.realpath(ec or ""), os.path.realpath(str(hs.parent)))
 
 
 class Fs2PreserveTests(unittest.TestCase):
@@ -282,8 +277,8 @@ class Fs1CabalBoundaryCharacterizationTests(unittest.TestCase):
             self.assertTrue((pkg / "lib").is_dir())
 
 
-class Fs1DesiredArgvFailingFirstTests(unittest.TestCase):
-    """Red until FS1 implement: source argv stabilized after dual absolutize."""
+class Fs1DesiredArgvPostFixTests(unittest.TestCase):
+    """Post-fix: source argv stabilized after dual absolutize (option a)."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -313,42 +308,24 @@ class Fs1DesiredArgvFailingFirstTests(unittest.TestCase):
         )
         return td, out, pkg, hs, args, source_dirs, exec_cwd
 
-    @unittest.expectedFailure
-    def test_out_rooted_hs_argv_is_relative_or_stable_prefix(self) -> None:
+    def test_out_rooted_hs_argv_is_relative_basename(self) -> None:
         td, out, pkg, hs, args, _sdirs, exec_cwd = self._transform_abs_out_hs()
         try:
             toks = _hs_tokens(args)
-            self.assertEqual(len(toks), 1, args)
-            tok = toks[0]
-            # Desired: relative PathSens.hs (option a) OR abs path without
-            # realization out hash / under shared stable prefix (option b).
-            if os.path.isabs(tok):
-                self.assertNotIn(
-                    FAKE_HASH,
-                    tok,
-                    "FS1 unmet: absolute source argv still embeds realization $out hash",
-                )
-            else:
-                self.assertEqual(Path(tok).name, "PathSens.hs")
-                # Relative treatment typically pairs with module-dir cwd.
-                if exec_cwd is not None:
-                    self.assertTrue(
-                        (Path(exec_cwd) / tok).is_file()
-                        or (Path(exec_cwd) / "lib" / Path(tok).name).is_file()
-                        or Path(tok).name == "PathSens.hs"
-                    )
+            self.assertEqual(toks, ["PathSens.hs"], args)
+            self.assertEqual(
+                os.path.realpath(exec_cwd or ""),
+                os.path.realpath(str(hs.parent)),
+            )
+            self.assertTrue((Path(exec_cwd) / "PathSens.hs").is_file())
         finally:
             td.cleanup()
 
-    @unittest.expectedFailure
     def test_relative_source_survives_second_absolutize(self) -> None:
-        """If argv enters as relative with separators under $out layout, must not
-        be re-absolutized into distinct realization-$out paths at finalize."""
+        """Relative lib/PathSens.hs under $out layout becomes basename at finalize."""
         m = self.optp
         with tempfile.TemporaryDirectory(prefix="fs1-surv-") as td:
             out, pkg, hs = _setup_out_rooted_hs(Path(td))
-            # Place a cwd-relative path with separators pointing at out-rooted file
-            # via symlink from pkg/lib -> out/lib so Cabal-like relative form exists.
             lib_link = pkg / "lib"
             lib_link.symlink_to(Path(out) / "lib")
             rel = "lib/PathSens.hs"
@@ -356,7 +333,7 @@ class Fs1DesiredArgvFailingFirstTests(unittest.TestCase):
             optp_hdr = Path(out) / "include" / "x.h"
             optp_hdr.parent.mkdir(parents=True, exist_ok=True)
             optp_hdr.write_text("/* x */\n", encoding="utf-8")
-            args, _, _ = m.ghc_argv_after_transform(
+            args, _, exec_cwd = m.ghc_argv_after_transform(
                 [
                     "--make",
                     "-O",
@@ -372,13 +349,11 @@ class Fs1DesiredArgvFailingFirstTests(unittest.TestCase):
                 inject_object_determinism=True,
             )
             toks = _hs_tokens(args)
-            self.assertEqual(len(toks), 1, args)
-            tok = toks[0]
-            # Desired: still relative (or stable-prefix without out hash).
-            if os.path.isabs(tok):
-                self.assertNotIn(FAKE_HASH, tok)
-            else:
-                self.assertFalse(os.path.isabs(tok))
+            self.assertEqual(toks, ["PathSens.hs"], args)
+            self.assertEqual(
+                os.path.realpath(exec_cwd or ""),
+                os.path.realpath(str(hs.parent)),
+            )
 
 
 if __name__ == "__main__":

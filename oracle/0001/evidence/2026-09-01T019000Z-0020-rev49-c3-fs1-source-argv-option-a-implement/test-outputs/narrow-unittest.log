@@ -1,0 +1,53 @@
+test_015_design_chooses_option_a_minimal (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_016_still_rejects_implementation (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_boundary_relative_lib_path_compiles (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_evidence_cabal_summary_matches_controls (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_negative_bare_file_argv_without_i_fails (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_module_name_with_ilib_finds_lib (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_option_a_cwd_module_dir_relative_basename (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests)
+Preferred FS1 shape: cwd=lib, argv=PathSens.hs (option a). ... ok
+test_full_transform_satisfies_fs1_contract (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ContractPostFixTests) ... ok
+test_relative_with_separators_full_path_gets_option_a (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests)
+Adjacent: relative lib/PathSens.hs under out layout → basename via full path. ... ok
+test_site_ghc_argv_after_transform_survives_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_site_transform_yields_basename_without_out_hash (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_bare_filename_early_return_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_fs1_fs2_full_compose_keeps_shadow_relative_i_and_optp (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests)
+019500Z P0: option-(a) must not destroy FS2 SHADOW -I/-optP on full path. ... ok
+test_fs2_include_still_relative_shadow (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_non_out_absolute_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_package_db_flag_survives_full_transform (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_head_satisfies_fs1_while_parent_fails (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests)
+Post-fix HEAD meets FS1; recorded parent tip remains red. ... ok
+test_parent_fails_fs1_after_transform_and_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests) ... ok
+test_bare_filename_without_slash_stays_relative (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_find_module_needs_import_path_when_cwd_is_package_root (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests)
+Document Cabal risk: relative basename alone is not enough if file is under lib/. ... ok
+test_non_out_absolute_hs_stays_absolute (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_relative_with_separators_absolutized_today (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_absolutize_alone_still_leaves_absolute_out_hs (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CurrentGapCharacterizationTests)
+absolutize helper alone does not implement FS1 (characterization). ... ok
+test_ghc_argv_after_transform_applies_option_a (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CurrentGapCharacterizationTests) ... ok
+test_out_rooted_hs_argv_is_relative_basename (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1DesiredArgvPostFixTests) ... ok
+test_relative_source_survives_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1DesiredArgvPostFixTests)
+Relative lib/PathSens.hs under $out layout becomes basename at finalize. ... ok
+test_012_causal_offline_fact_bound (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_013_and_014_authorize_tdd_only (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_design_permissions_remain_closed (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_stabilize_exact_out_include_rewrites_relative_shadow (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs2PreserveTests) ... ok
+test_broad_custom_include_suffix_still_unmaterialized (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Preserve Rev44 bound: not every ``**/include`` under $out. ... ok
+test_build_include_still_materializes (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Existing Rev43 class remains covered. ... ok
+test_live_simple_include_materializes_exact_header_bytes (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_non_out_rooted_include_unchanged (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_out_build_non_include_does_not_copy_hi (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_package_db_absolute_include_outside_out_unchanged (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_parent_rewrites_simple_include_but_leaves_shadow_empty (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Failing-first characterization on pre-fix helper (PARENT). ... ok
+test_two_roots_optp_stabilize_root_independent_hi (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+
+----------------------------------------------------------------------
+Ran 38 tests in 1.692s
+
+OK

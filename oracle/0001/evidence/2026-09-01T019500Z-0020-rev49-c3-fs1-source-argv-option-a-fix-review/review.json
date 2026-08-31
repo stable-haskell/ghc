@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_option_a_fix_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T019500Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "subject_kind": "fs1-option-a-uncommitted-working-tree",
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+    "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py"
+  ],
+  "authorizing_review": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "parent_commit": "9ab6499a4899200c0a9df807c4b5895c1cd02be1",
+  "parent_failing_first": "46397aa",
+  "live_helper_sha256": "f7c817f46833888a6bb0111e02759de1d64e987aec07a44661c73ecb43e9111e",
+  "verdict": "REJECT",
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "option_b_permitted": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "within_018_bound": false,
+  "did_not_edit_production": true,
+  "did_not_commit": true,
+  "did_not_push": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_run_rule14": true,
+  "bound_checks": {
+    "1_out_rooted_abs_hs_to_basename_exec_cwd_module_dir": "PASS",
+    "2_survives_both_absolutize_sites_for_hs": "PASS",
+    "3_bare_filename_early_return": "PASS",
+    "4_non_out_absolute_hs_preserved": "PASS",
+    "5_package_db_preserved": "PASS",
+    "6_fs2_I_shadow_preserved": "FAIL",
+    "7_cabal_find_module_preserved": "PASS",
+    "8_parent_46397aa_failing_first_retained": "PASS",
+    "9_expectedFailure_removed_gap_tests_ordinary_green": "PASS",
+    "10_no_option_b_no_broader_production_change": "FAIL"
+  },
+  "findings": [
+    {
+      "severity": "P0",
+      "title": "FS1 rebase + abs_base second absolutize destroys FS2 relative SHADOW -I",
+      "path": "nix/optp_out_stable.py",
+      "detail": "On argv with $out-rooted .hs plus -optP$out/include and -I$out/include, parent 9ab6499 keeps -I.p-det-optp-out-stable/include and -optP.p-det-optp-out-stable/include/x.h. HEAD option-(a) sets exec_cwd to module dir, rebase_relative_path_args converts SHADOW-prefixed relatives to ../../pkg/.p-det-... forms that no longer match absolutize_non_optp_path_args SHADOW early-preserve, and second-site absolutize with abs_base=exec_cwd regenerates absolute -I under the package tree. Violates 018 must_preserve FS2 relative SHADOW -I and 015 design assertion FS1 must not regress FS2. Isolated stabilize_out_rooted_includes_and_outdirs preserve tests stayed green."
+    },
+    {
+      "severity": "P1",
+      "title": "Second-site absolutize base changed from package cwd to exec_cwd",
+      "path": "nix/optp_out_stable.py",
+      "detail": "Parent ghc_argv_after_transform re-absolutized with absolutize_non_optp_path_args(result.argv, cwd). HEAD uses abs_base=exec_cwd when set. 018 authorized applying stabilize_out_rooted_haskell_sources after the existing re-absolutize, not changing that site's resolution base; parent contract resolves relatives from original package cwd under shadow exec_cwd. The abs_base rewrite is broader than option-(a) and enables the FS2 -I absolute regression."
+    },
+    {
+      "severity": "P2",
+      "title": "FS2 preserve suite misses full-path FS1+FS2 composition",
+      "path": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+      "detail": "Fs1InvariantPreserveTests.test_fs2_include_still_relative_shadow and 015 Fs2PreserveTests only invoke stabilize_out_rooted_includes_and_outdirs in isolation. No post-fix full ghc_argv_after_transform assertion that SHADOW_DIRNAME-prefixed -I/-optP remain relative SHADOW after option-(a)."
+    }
+  ],
+  "p0": [
+    {
+      "id": "fs1-rebase-destroys-fs2-shadow-I",
+      "summary": "Full-path FS1+FS2 compose regenerates absolute -I and loses SHADOW_DIRNAME prefix on -optP/-I"
+    }
+  ],
+  "p1": [
+    {
+      "id": "abs_base-exec_cwd-unauthorized-contract-change",
+      "summary": "Second absolutize base switched from package cwd to exec_cwd beyond 018 minimal_permitted_edit"
+    }
+  ],
+  "p2": [
+    {
+      "id": "fs2-preserve-tests-isolation-gap",
+      "summary": "Preserve tests do not exercise ghc_argv_after_transform FS1+FS2 composition"
+    }
+  ],
+  "errata": [
+    "native-ghc-recipe ambient red identical on tip 9ab6499 (LIVE SHA pin drift / tracked AUTHORIZED / shadow 3-tuple unpack); not introduced by option-(a)",
+    "make check and make ready green after make hashes for this WT (019000Z logs) — does not clear FS2 compose defect",
+    "H1 live Format/MonthDay closure remains false; AC6 remains false",
+    "018 empty cabal option-a/relative control logs errata unchanged",
+    "Working-tree also dirty on MANIFEST.json/SHA256SUMS from make hashes — out of FS1 semantic bound but not the reject cause"
+  ],
+  "blockers": [
+    "FS2 relative SHADOW -I/-optP regress under FS1 option-(a) full compose (P0)",
+    "Unauthorized second-site abs_base=exec_cwd contract change (P1)",
+    "within_018_bound false: must_preserve FS2 not held"
+  ],
+  "what_must_remain_false": [
+    "fix_permitted for this working tree",
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "ac6",
+    "push",
+    "option_b_permitted",
+    "fs2_rewrite_permitted",
+    "live_closure_claim_permitted"
+  ],
+  "permitted_action": "Repair FS1↔FS2 composition so relative SHADOW_DIRNAME -I/-optP survive option-(a) through both sites; prefer restoring second absolutize against package cwd per 018 unless a fresh review authorizes abs_base; add full-path FS1+FS2 composition regression; do not commit or Rule-14 from this tree.",
+  "forbidden": [
+    "commit current WT as production fix",
+    "option (b) without fresh review",
+    "FS2 rewrite authorization",
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild",
+    "AC6 / push / force-push",
+    "claiming live closure from offline PathSens FACT",
+    "weakening preserve tests to hide compose failure"
+  ],
+  "rationale": "Option-(a) basename and dual-site .hs greens and parent-46397aa failing-first retention are real, but the production edit fails the explicit 018 must_preserve for FS2 relative SHADOW -I on the full transform path and alters the second absolutize base beyond the authorized post-re-absolutize helper application. REJECT; fix_permitted false."
+}

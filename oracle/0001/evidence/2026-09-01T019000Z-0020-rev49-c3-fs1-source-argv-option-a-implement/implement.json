@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-option-a-implement",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T019000Z-0020-rev49-c3-fs1-source-argv-option-a-implement",
+  "authorizes_from": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "parent_commit": "9ab6499a4899200c0a9df807c4b5895c1cd02be1",
+  "parent_failing_first": "46397aa",
+  "option": "a",
+  "production_file": "nix/optp_out_stable.py",
+  "live_helper_sha256": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715",
+  "helpers_added": [
+    "_path_under_out",
+    "_is_shadow_relative",
+    "ensure_shadow_link_at",
+    "_rebase_rel_path",
+    "rebase_relative_path_args",
+    "stabilize_out_rooted_haskell_sources"
+  ],
+  "wired_into": [
+    "transform",
+    "ghc_argv_after_transform"
+  ],
+  "dual_absolutize_survival": true,
+  "option_b_applied": false,
+  "tests_flipped": [
+    "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+    "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py"
+  ],
+  "expectedFailure_removed": true,
+  "parent_failing_first_retained": true,
+  "narrow_unittest": {
+    "ran": 38,
+    "ok": true
+  },
+  "make_check": true,
+  "make_ready": true,
+  "native_ghc_recipe": {
+    "exit": 1,
+    "ambient_identical_to_tip": true,
+    "fs1_modules_green": true,
+    "note": "serial-gates/native-ghc-recipe-ambient-note.txt"
+  },
+  "did_not_run_nix_oracle_build": true,
+  "did_not_run_rule14": true,
+  "ac6": false,
+  "push": false,
+  "fs1_fs2_compose_repaired_after_019500Z_reject": true,
+  "second_absolutize_abs_base": "package_cwd"
+}

@@ -1,0 +1,257 @@
+diff --git a/nix/optp_out_stable.py b/nix/optp_out_stable.py
+index 56caf62..0628f26 100644
+--- a/nix/optp_out_stable.py
++++ b/nix/optp_out_stable.py
+@@ -213,6 +213,19 @@ fixture-side materialize). Bounded fix: for ``include_dir`` whose $out suffix
+ is exact ``include``, invoke existing ``materialize_include_tree``. Still no
+ broad ``**/include`` / ``foo/include`` expansion (Rev44 bound).
+ 
++Revision 49 (019000Z semantic): P-DET-OPTP-FS1-SOURCE-ARGV-OPTION-A.
++018000Z implementation_permitted: for realization-$out absolute Haskell
++source argv (``.hs``/``.lhs``/``.hsig``) only, rewrite to relative basename and
++set ``exec_cwd`` to the module directory so SrcLoc/CallStack fingerprints do
++not embed distinct $out hashes. Applied after FS2 stabilize in ``transform``
++and again after shadow re-absolutize in ``ghc_argv_after_transform`` (bare
++basename survives ``resolve_relative_source_filename`` early-return; second
++absolutize keeps package ``cwd``). Non-SHADOW relatives are rebased when
++``exec_cwd`` switches; FS2 ``SHADOW_DIRNAME/...`` tokens stay SHADOW-prefixed
++and ``ensure_shadow_link_at`` makes the module dir resolve them. Non-$out
++absolute sources, bare filenames, ``-package-db``, and FS2 relative SHADOW
++``-I`` semantics preserved. Option (b) stable abs prefix not authorized.
++
+ Revision 49 (073000Z semantic): P-DET-OPTP-STAGE1-PACKAGE-DIST-BUILD-CONFIGURE.
+ 064000Z FACT: after Rev48 bootstrap optp reuse, stage1 ``build:directory``
+ HsCpp failed with HsDirectoryConfig.h not found while ``host:directory``
+@@ -3528,6 +3541,196 @@ def stabilize_out_rooted_includes_and_outdirs(
+     return new, copyback, exec_cwd
+ 
+ 
++def _path_under_out(abs_path: str, out: str) -> bool:
++    """True when abs_path is a real path strictly under realization $out."""
++    try:
++        return (
++            out_relative_suffix(os.path.realpath(abs_path), os.path.realpath(out))
++            is not None
++        )
++    except OptPOutStableError:
++        return False
++
++
++def _is_shadow_relative(value: str) -> bool:
++    """True for FS2 fingerprint-stable relative SHADOW tokens."""
++    if not value or os.path.isabs(value):
++        return False
++    return value == SHADOW_DIRNAME or value.startswith(SHADOW_DIRNAME + "/")
++
++
++def ensure_shadow_link_at(
++    old_cwd: str,
++    new_cwd: str,
++    created: list[str] | None = None,
++) -> bool:
++    """Make ``new_cwd/SHADOW_DIRNAME`` resolve to ``old_cwd``'s shadow.
++
++    FS1 may set ``exec_cwd`` to the module directory while FS2 leaves
++    relative ``SHADOW_DIRNAME/...`` tokens that must keep resolving. When the
++    module directory differs from the package cwd that owns the shadow, place
++    a relative symlink so those tokens stay SHADOW-prefixed (not rebased into
++    ``../`` forms that second absolutize would turn absolute).
++    """
++    if os.path.realpath(old_cwd) == os.path.realpath(new_cwd):
++        return True
++    src = Path(old_cwd) / SHADOW_DIRNAME
++    if not src.is_dir():
++        return True
++    dst = Path(new_cwd) / SHADOW_DIRNAME
++    if dst.is_symlink() or dst.exists():
++        return True
++    try:
++        dst.symlink_to(posix(os.path.relpath(str(src), str(dst.parent))))
++    except OSError:
++        return False
++    if created is not None:
++        created.append(str(dst))
++    return True
++
++
++def _rebase_rel_path(value: str, old_cwd: str, new_cwd: str) -> str:
++    if not value or os.path.isabs(value):
++        return value
++    # Keep FS2 SHADOW-relative tokens intact; pair with ensure_shadow_link_at.
++    if _is_shadow_relative(value):
++        return value
++    abs_v = os.path.realpath(os.path.join(old_cwd, value))
++    return posix(os.path.relpath(abs_v, new_cwd))
++
++
++def rebase_relative_path_args(argv: list[str], old_cwd: str, new_cwd: str) -> list[str]:
++    """Retarget relative path-valued flags from old_cwd to new_cwd.
++
++    Absolute values, bare Haskell basenames (no separators), and FS2
++    SHADOW-relative tokens are unchanged. Used when FS1 switches exec_cwd to
++    the module directory so non-SHADOW relatives keep resolving.
++    """
++    if os.path.realpath(old_cwd) == os.path.realpath(new_cwd):
++        return list(argv)
++    attached = (
++        "-i",
++        "-I",
++        "-L",
++        "-odir",
++        "-hidir",
++        "-hiedir",
++        "-stubdir",
++        "-outputdir",
++        "-dumpdir",
++        "-package-db",
++        "-package-env",
++        "-ghcversion-file",
++        "-optP",
++        "-optc",
++        "-opta",
++        "-optl",
++    )
++    separate = {
++        "-package-db",
++        "-package-env",
++        "-odir",
++        "-hidir",
++        "-hiedir",
++        "-stubdir",
++        "-outputdir",
++        "-dumpdir",
++        "-ghcversion-file",
++        "-I",
++        "-L",
++    }
++    out: list[str] = []
++    i = 0
++    while i < len(argv):
++        arg = argv[i]
++        if arg == "-i":
++            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
++                out.append(arg)
++                out.append(_rebase_rel_path(argv[i + 1], old_cwd, new_cwd))
++                i += 2
++                continue
++            out.append(arg)
++            i += 1
++            continue
++        if arg in separate and i + 1 < len(argv):
++            out.append(arg)
++            out.append(_rebase_rel_path(argv[i + 1], old_cwd, new_cwd))
++            i += 2
++            continue
++        matched_att = False
++        for prefix in attached:
++            if arg.startswith(prefix) and len(arg) > len(prefix):
++                rem = arg[len(prefix) :]
++                out.append(prefix + _rebase_rel_path(rem, old_cwd, new_cwd))
++                i += 1
++                matched_att = True
++                break
++        if matched_att:
++            continue
++        if (
++            not arg.startswith("-")
++            and is_haskell_src_filename(arg)
++            and not os.path.isabs(arg)
++            and ("/" in arg or os.sep in arg)
++        ):
++            out.append(_rebase_rel_path(arg, old_cwd, new_cwd))
++            i += 1
++            continue
++        if arg.startswith("@") and not arg.startswith("@@"):
++            body = arg[1:]
++            if body and not body.startswith("/"):
++                out.append("@" + _rebase_rel_path(body, old_cwd, new_cwd))
++            else:
++                out.append(arg)
++            i += 1
++            continue
++        out.append(arg)
++        i += 1
++    return out
++
++
++def stabilize_out_rooted_haskell_sources(
++    argv: list[str],
++    out: str,
++    cwd: str,
++    exec_cwd: str | None,
++    created: list[str] | None = None,
++) -> tuple[list[str], str | None]:
++    """FS1 option (a): $out-rooted abs .hs/.lhs/.hsig → basename; exec_cwd=module dir.
++
++    Survives dual absolutize because bare basenames early-return in
++    ``resolve_relative_source_filename``. Non-$out absolute sources unchanged.
++    When exec_cwd switches, non-SHADOW relatives are rebased and
++    ``SHADOW_DIRNAME`` is linked under the module dir so FS2 relative SHADOW
++    ``-I``/``-optP`` tokens keep resolving. Ambiguous multi-dir $out sources
++    are left unchanged. If the shadow link cannot be created, skip FS1 for
++    this argv (preserve FS2) rather than destroying SHADOW-relative tokens.
++    """
++    hits: list[tuple[int, str, str]] = []
++    for i, a in enumerate(argv):
++        if a.startswith("-") or not is_haskell_src_filename(a) or not os.path.isabs(a):
++            continue
++        if not _path_under_out(a, out):
++            continue
++        hits.append((i, os.path.basename(a), os.path.dirname(os.path.realpath(a))))
++    if not hits:
++        return list(argv), exec_cwd
++    module_dirs = {d for _i, _b, d in hits}
++    if len(module_dirs) != 1:
++        return list(argv), exec_cwd
++    module_dir = next(iter(module_dirs))
++    prev = exec_cwd if exec_cwd is not None else cwd
++    if os.path.realpath(module_dir) != os.path.realpath(prev):
++        if not ensure_shadow_link_at(prev, module_dir, created):
++            return list(argv), exec_cwd
++    new = list(argv)
++    for i, base, _d in hits:
++        new[i] = base
++    if os.path.realpath(module_dir) != os.path.realpath(prev):
++        new = rebase_relative_path_args(new, prev, module_dir)
++    return new, module_dir
++
++
+ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
+     expanded = expand_response(argv)
+     h2010_probe_trace_record_predicate(expanded, out, argv)
+@@ -3604,12 +3807,18 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
+         )
+         if exec_cwd2 is not None:
+             exec_cwd = exec_cwd2
++        rewritten, exec_cwd = stabilize_out_rooted_haskell_sources(
++            rewritten, out, cwd, exec_cwd, created
++        )
+     else:
+         branch, order = "no_out_optp", 0
+         h2010_probe_trace_record_branch(branch, order)
+         rewritten = absolutize_non_optp_path_args(expanded, cwd)
+         exec_cwd = None
+         copyback = []
++        rewritten, exec_cwd = stabilize_out_rooted_haskell_sources(
++            rewritten, out, cwd, exec_cwd, created
++        )
+     added = [a for a in rewritten if a not in expanded]
+     if any(a == "-I." or a.startswith("-iquote") for a in added):
+         raise OptPOutStableError("refusing to add include search path")
+@@ -3888,8 +4097,15 @@ def ghc_argv_after_transform(
+         result.source_dirs
+         and os.path.realpath(result.source_dirs[0]) != cwd_real
+     )
++    # Re-absolutize against the original package cwd (not exec_cwd): relatives
++    # still resolve from the Cabal package root; SHADOW_DIRNAME tokens stay
++    # relative. FS1 then rewrites $out-rooted sources and may set exec_cwd to
++    # the module dir while linking SHADOW into that dir.
+     if shadow_exec:
+-        argv_out = absolutize_non_optp_path_args(result.argv, cwd)
++        argv_out = absolutize_non_optp_path_args(argv_out, cwd)
++    argv_out, exec_cwd = stabilize_out_rooted_haskell_sources(
++        argv_out, out, cwd, exec_cwd, created
++    )
+     argv_out = finalize_ghc_argv(argv_out)
+     if had_response_file:
+         roots = writable_roots(cwd, out)

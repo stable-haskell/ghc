@@ -1,0 +1,30 @@
+FACT: native-ghc-recipe failure set identical on tip 9ab6499 and FS1 working tree.
+Ambient (pre-existing) failures — not introduced by option-(a):
+  - LIVE helper SHA pin drift vs INSTALL_ABI / configure / make-semantic / rev43 / capture pins
+  - test_goal_blocked_pin: tracked AUTHORIZED under stage2-configure-wire
+  - shadow lifecycle: ghc_argv_after_transform 3-tuple not unpacked
+FS1 narrow modules (015/017) green within recipe collection; ambient red unchanged.
+
+=== tip FAIL/ERROR ===
+556:ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+565:FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+573:FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+584:FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+598:FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+609:FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+620:FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+631:FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+642:FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+653:FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
+
+=== FS1 FAIL/ERROR ===
+557:ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+566:FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+574:FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+585:FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+599:FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+610:FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+621:FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+632:FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+643:FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+654:FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
