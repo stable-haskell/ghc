@@ -110,6 +110,14 @@ log; no OptP traces). VERIFIED: attached `-ghcversion-file=/abs` remainder
 `=/abs` is joined to exec_cwd. Strip one leading `=` before an absolute
 path in abs_val.
 
+Revision 49 (042000Z/043000Z semantic): P-DET-OPTP-F1-ATTACHED-EQUALS-RESTORE.
+041 F1: 094800Z strip left reconstruction as ``prefix + abs_val(rem)`` =
+``-ghcversion-file/abs``. O3 wrap-path then injects relative
+``-ghcversion-file`` and leaves the mangled ``$out`` token. Peel one
+leading ``=`` from attached remainder, ``abs_val(payload)``, emit
+``prefix + sep + resolved``. Sentinel ``=-`` peels to ``-``. No O3
+mangled-token parser.
+
 Revision 30 (101500Z semantic): P-DET-OPTP-INCLUDE-ISRC-SHORTHAND.
 100800Z FACT: stage2-host Cabal-syntax configure failed with GHC-82272
 `module … cannot be found locally` (420-line log; no OptP traces). Prior
@@ -2580,6 +2588,17 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             return val[1:]
         return os.path.realpath(os.path.join(cwd_real, val))
 
+    def reattach(prefix: str, rem: str, resolved: str) -> str:
+        """Restore attached '=' after abs_val (042/043 O1).
+
+        Peel happens at the call site so sentinel rem ``=-`` becomes payload
+        ``-`` (abs_val preserves it) rather than ``prefix + '=' + abs_val(rem)``
+        which would emit ``==-``.
+        """
+        if rem.startswith("="):
+            return prefix + "=" + resolved
+        return prefix + resolved
+
     out: list[str] = []
     i = 0
     while i < len(argv):
@@ -2635,7 +2654,8 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
                 if prefix == "-i" and rem in _I_INCLUDE_SHORTHAND_DIRS:
                     out.append(attached_i_include(abs_val(rem)))
                 else:
-                    out.append(prefix + abs_val(rem))
+                    payload = rem[1:] if rem.startswith("=") else rem
+                    out.append(reattach(prefix, rem, abs_val(payload)))
                 i += 1
                 matched_att = True
                 break

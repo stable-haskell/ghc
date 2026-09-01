@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6328,
+  "file_count": 6329,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 166654,
-      "sha256": "d59beec03fc4b61eb3b4c65be4384c4e2203f77fa3ca6beeb9da0ad45e856cdf"
+      "bytes": 167215,
+      "sha256": "8b2c3985f831e881387d255422ddd286571292ed9886835ddfd3316741e409cc"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 191864,
-      "sha256": "4b559e2fd0188c5c977500470308f74ef9e52aa0e106c691b9ca4ededda36550"
+      "bytes": 192827,
+      "sha256": "92511ff42793d579e9008a29a246be9974c9ac39e440a4812a752932f5b34302"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -30908,6 +30908,11 @@
       "path": "tests/provenance/test_opaque_usagefile_out_stabilization_adversarial_132000Z.py",
       "bytes": 4488,
       "sha256": "8148e8ac7447d773d04a6e7322be8108ba3298771fb3e727a2628970fc32f985"
+    },
+    {
+      "path": "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py",
+      "bytes": 10728,
+      "sha256": "1aa29fb8bd010a1ad48b7b1486d2508082023e02f7b88166a1c6a669fd6ce78d"
     },
     {
       "path": "tests/provenance/test_optp_fs1_leading_dash_rebase_028000Z.py",
