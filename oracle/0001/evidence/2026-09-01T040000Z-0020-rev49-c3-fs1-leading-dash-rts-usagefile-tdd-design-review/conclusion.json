@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "kind": "rts-usagefile-tdd-design-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review",
+  "subject_package": "2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design",
+  "authorization_consumed": "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+  "parent_head": "0d969a9",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "design_accepted": true,
+  "test_edit_permitted": true,
+  "implementation_permitted": true,
+  "fix_permitted": true,
+  "local_no_nix_tdd_implementation_step_permitted": true,
+  "exact_named_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py"
+  ],
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "root_frontier_closed": false,
+  "preferred_option": "O3",
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "errata": [
+    "ghcversion-file inject-when-missing must be fail-closed and discovery-gated; primary path is rebase of abs $out -ghcversion-file including attached form",
+    "package-db scan without -package-id is broader than L1; keep is_rts_lib_unit + $out + ghcversion.h latches; never write conf",
+    "do not broaden predicate beyond rts-lib units (exclude rts-headers/rts-fs; no libffi/ghc-internal)",
+    "third materialize failing-first test is soft; gate on inject -I and inject/rebase -ghcversion-file reds",
+    "optional live O3 re-probe not completed cleanly in-session; stored probe interpretation confirmed"
+  ],
+  "rationale": "039000Z correctly prefers O3 after probes show O1 leaves absolute ghcversion and O2 leaves absolute MachDeps/ghcautoconf; allowlist is two paths; L1 is extend-only with package.conf read-only and no Option A/Paths_* broaden; 34+88 noncoverage and no AC6 are explicit; failing-first/positives/negatives/red-on-0d969a9/green-after/rollback/budget are specified. Subject is docs/evidence only. ACCEPT-WITH-ERRATA therefore permits test_edit + O3 implementation/fix + local_no_nix_tdd for the allowlist only, while holding rule14/build/retry/ac6/push/root_frontier_closed false.",
+  "permitted_action": "Add failing-first test file then implement O3 helpers/wire-in in nix/optp_out_stable.py under local unit-test TDD; no nix-build",
+  "forbidden": [
+    "nix-build / Rule-14 / AUTHORIZED / retry in the TDD step",
+    "edits outside touched_path_allowlist",
+    "package.conf mutation / Option A / Paths_* / GHC tree patches",
+    "claiming coverage of 34 minorities or 88 stage1 non-hi",
+    "AC6 / push / root_frontier_closed=true"
+  ],
+  "did_not_edit_production_tests_oracles_goals": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_start_implementation": true,
+  "next": "Coordinator may run local_no_nix_tdd on allowlist: failing-first reds on 0d969a9, then O3 impl to green; do not nix-build or claim AC6",
+  "recorded_at_utc": "2026-09-01T00:04:00Z"
+}

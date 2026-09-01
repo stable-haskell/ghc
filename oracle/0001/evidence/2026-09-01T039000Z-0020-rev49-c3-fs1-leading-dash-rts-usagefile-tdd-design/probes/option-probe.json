@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "design-time-option-probe",
+  "not_an_oracle": true,
+  "baseline_ghc": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "rts_include": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include",
+  "results": {
+    "O1_I_only": [
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ],
+    "O2_ghcversion_file_only": [
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ],
+    "O3_combo": [
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ],
+    "neg_abs_ghcversion_file_with_rel_I": [
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h",
+      ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h",
+      "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+    ]
+  },
+  "interpretation": {
+    "O1_insufficient": "MachDeps/ghcautoconf relative; ghcversion remains absolute",
+    "O2_insufficient": "ghcversion relative; MachDeps/ghcautoconf remain absolute (via package -I)",
+    "O3_sufficient": "all three relative under SHADOW",
+    "neg_abs_ghcversion_file": "absolute -ghcversion-file keeps ghcversion UsageFile absolute even with relative -I"
+  }
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6277,
+  "file_count": 6311,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 163299,
-      "sha256": "a48b51ed3565d48389189619615a0aa97824b156e35e177bfd75399727398747"
+      "bytes": 164531,
+      "sha256": "735568074484fef3175254f55801653d12cd7881270742e51417195f5780313c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -29908,6 +29908,176 @@
       "path": "oracle/0001/evidence/2026-09-01T036000Z-0020-rev49-c3-fs1-leading-dash-root-frontier-review/review.json",
       "bytes": 7482,
       "sha256": "57f0380800757e7d8feadfc1ed7d33b428cb7c52d026f485ed05c30fe613d3b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/README.md",
+      "bytes": 3119,
+      "sha256": "35d1e0bf83c65cca50383bcaffddd112353d79131f5face7b8a424cc38520b2d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/SHA256SUMS",
+      "bytes": 1543,
+      "sha256": "ffc8b7c3f908df1d67520d7098ba37dc8f50624eec7b4ed1660ec175c10c3207"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/conclusion.json",
+      "bytes": 3878,
+      "sha256": "a363c6501a77f6fa78207b00429edc396af395c71831b2c490a6c66a208f19ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/controls/offline-control-results.json",
+      "bytes": 26670,
+      "sha256": "0c206ae7d74f03d772b7b0f4f0324f7ee2686c385006f611e2d287736b3e9296"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/controls/run.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/controls/run.stdout",
+      "bytes": 2347,
+      "sha256": "5c4ca51e78f80d41f44ac00378feef70e74ca35ac7c691b0f5beee82695ed273"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/cpp-argv-usagefile-order-trace.json",
+      "bytes": 4246,
+      "sha256": "8d73c39cb400166eefb5dd0d11e75ca11a40c28ee97ed9a94fd9ada7a656a96f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/experiment-summary.json",
+      "bytes": 1609,
+      "sha256": "9bd59dad63cab4d36c63072a08e671640a78d24cfaf7f645998b5575e11f7a99"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/locus-pin.json",
+      "bytes": 41716,
+      "sha256": "0aa24328a44f35042e2dcd22df37ec4e2a2de3957603086cbdd9b495137fbe85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/locus-pin.run.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/locus-pin.run.stdout",
+      "bytes": 800,
+      "sha256": "e0e3c71d53930240386913f5ab9411d4042436317a2b9bfbd2fecf277805bda6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/probe/ProbeWriteSiteUsageOutRestore.hs",
+      "bytes": 5761,
+      "sha256": "6187a7d6afde15f9af9ff583bcc9a12875186294236a61354988ee57c44a737b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/probe/compile.log",
+      "bytes": 153,
+      "sha256": "79dd5b8e3ed3672dfc9d114534ce6b29e8c3b00087b995306986476821fd7a4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/probe/restore-rep.json",
+      "bytes": 3079,
+      "sha256": "65fc0bbaba17091e8f73d55e129f1fda970fbb03ea8dfd838b18865fef83f297"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/probe/restore-rep.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/probe/restore-rep.txt",
+      "bytes": 2387,
+      "sha256": "c5e58c8d60e96612e6b793b58b73ec1b06ab0c6148a9d0826d2a94a6516e5f29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/run_locus_controls.py",
+      "bytes": 14415,
+      "sha256": "fdb3a82d313cbebe435c4940dfacb34fa629a3bf6c95d39940b5f9decff11142"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus/run_locus_pin.py",
+      "bytes": 14625,
+      "sha256": "b824ee6d25fb0c8d11f97939086aa7eb56c2d24fe077a7aac7d5f72a368e19d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review/README.md",
+      "bytes": 886,
+      "sha256": "3cfd239006cffe5bd2fa983fda47ccfba4c6615c7c8b9b8dad02cb5a28787128"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review/REVIEW.md",
+      "bytes": 5681,
+      "sha256": "a89a4f081ab7eeddd64be246ea3953bba81a7560c73682a8c800947d1bdbb1d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "48c2dfaa10f3e7f2cd88e5588d0165ebd1842a67d4fc7ac97ac194123881fc3c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review/conclusion.json",
+      "bytes": 3923,
+      "sha256": "be565d7fa21a9b2cb9a1bec4ff7c6e3e4385b3e6f95141044661e0049ee1f817"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review/review.json",
+      "bytes": 4984,
+      "sha256": "c41d39b9dfd4c07f6521374c4b0897249ab1dfcda721dc4f3ad11148d4ad0a92"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/DESIGN.md",
+      "bytes": 10454,
+      "sha256": "b6e350a5cd189e00f143cab67517a5c039f8be5e654bf55c121efbaa95387da5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/README.md",
+      "bytes": 2919,
+      "sha256": "297b11e734c49c782052014dd683087208f5737e934b64fa27b4f341e6371f0e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/SHA256SUMS",
+      "bytes": 413,
+      "sha256": "e93830804862809b933f2679758800fc1d856d657012730dc6490e546dc9f14e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/conclusion.json",
+      "bytes": 1244,
+      "sha256": "269fa9b383c09316646fa39f895fa7990fc6d1e98fad52a54e260831292078bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/design.json",
+      "bytes": 3920,
+      "sha256": "9de566744002f521648a126949fd048c6c2f55d53c914fb04160bdb1320cc3d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design/probes/option-probe.json",
+      "bytes": 2336,
+      "sha256": "0e9cd250abfe1fc6c29785bc37147d5c203ccbed033162d1898fd5d846a5ed38"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/README.md",
+      "bytes": 1081,
+      "sha256": "0e81c6d9d573ab06dbf2b8f86a1454c26e959e4fe81101e1a3b4acc4b08770cd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/REVIEW.md",
+      "bytes": 7214,
+      "sha256": "5ee29eec21b2a2c2a38c2d5d2714856cedd993a89855f98b276ee34f5279cd48"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "cd92735c5119ab5c4bfb536a87850c0a63e8612e1b388a976b63737a6bc4e768"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/conclusion.json",
+      "bytes": 3287,
+      "sha256": "1a32e8838e283ba5e7d9aba5fa8cacc33800ce2cea473a38dce8c6e09a169310"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/review.json",
+      "bytes": 4812,
+      "sha256": "2ab04fef4554cd8057b202fd412ea10bf530c40baa1983706a628c47dbffb45c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

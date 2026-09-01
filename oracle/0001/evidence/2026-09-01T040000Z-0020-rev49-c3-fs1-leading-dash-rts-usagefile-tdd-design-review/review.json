@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_rts_usagefile_tdd_design_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject": "2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design",
+  "subject_kind": "rts-usagefile-tdd-design",
+  "authorization_consumed": "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+  "authorization_scope": "tdd_design_step_only_named_surface",
+  "prior_review": "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+  "prior_permissions": {
+    "tdd_design_step_permitted": true,
+    "implementation_permitted": false,
+    "fix_permitted": false,
+    "named_partial_fix_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only"
+  },
+  "parent_head": "0d969a9",
+  "parent_head_full": "0d969a9945ab9d944353e951ce8498220871804c",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "preferred_option": "O3",
+  "independent_checks": {
+    "subject_artifacts_read": true,
+    "subject_sha256sums_verify_listed": true,
+    "subject_docs_evidence_only": true,
+    "subject_no_nix_tests_goals_adr_edits": true,
+    "parent_head_is_0d969a9": true,
+    "authorization_named_surface_exact_match": true,
+    "explicit_noncoverage_34_stated": true,
+    "explicit_noncoverage_88_stated": true,
+    "no_ac6_claim": true,
+    "no_root_frontier_closed_claim": true,
+    "probe_O1_leaves_abs_ghcversion": true,
+    "probe_O2_leaves_abs_MachDeps_ghcautoconf": true,
+    "probe_O3_all_relative": true,
+    "probe_neg_abs_ghcversion_file_keeps_abs": true,
+    "O1_O2_insufficient_alone": true,
+    "O3_preferred_and_minimal": true,
+    "l1_reuse_extend_only": true,
+    "package_conf_read_only": true,
+    "no_option_a_paths_star_broaden": true,
+    "failing_first_tests_specified": true,
+    "positives_negatives_specified": true,
+    "red_on_0d969a9_specified": true,
+    "green_after_impl_specified": true,
+    "rollback_specified": true,
+    "resource_budget_specified": true,
+    "allowlist_minimal_two_paths": true,
+    "optional_live_o3_reprobe_completed": false,
+    "optional_live_o3_reprobe_note": "Attempted; HS LANGUAGE pragma harness fail then shell unavailable; stored probe JSON interpreted independently"
+  },
+  "exact_named_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py"
+  ],
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "decisions": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "design_accepted": true,
+    "test_edit_permitted": true,
+    "implementation_permitted": true,
+    "fix_permitted": true,
+    "local_no_nix_tdd_implementation_step_permitted": true,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "ac6": false,
+    "push": false,
+    "root_frontier_closed": false
+  },
+  "errata": [
+    "ghcversion-file inject-when-missing must be fail-closed and discovery-gated; primary path is rebase of abs $out -ghcversion-file including attached form",
+    "package-db scan without -package-id is broader than L1; keep is_rts_lib_unit + $out + ghcversion.h latches; never write conf",
+    "do not broaden predicate beyond rts-lib units (exclude rts-headers/rts-fs; no libffi/ghc-internal)",
+    "third materialize failing-first test is soft; gate on inject -I and inject/rebase -ghcversion-file reds",
+    "optional live O3 re-probe not completed cleanly in-session; stored probe interpretation confirmed"
+  ],
+  "p0": [
+    "Do not nix-build or open Rule-14 in the local_no_nix_tdd step",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not broaden beyond allowlist / named 199 surface / 34+88 noncoverage"
+  ],
+  "p1": [
+    "O3 preferred; O1/O2 alone insufficient per probes",
+    "L1 extend-only; package.conf read-only; no Option A / Paths_*",
+    "Failing-first + positives + negatives + rollback + budget specified"
+  ],
+  "p2": [
+    "Inject-when-missing and db-scan breadth are errata to bind in impl",
+    "Optional live reprobe incomplete"
+  ],
+  "did_not_edit_production_tests_oracles_goals": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_start_implementation": true,
+  "did_not_claim_ac6": true,
+  "recorded_at_utc": "2026-09-01T00:04:00Z"
+}

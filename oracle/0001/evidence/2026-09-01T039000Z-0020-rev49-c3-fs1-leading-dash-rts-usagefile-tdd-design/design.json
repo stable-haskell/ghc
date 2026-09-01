@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "kind": "rts-usagefile-tdd-design",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T039000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design",
+  "authorization_consumed": "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+  "parent_head": "0d969a9",
+  "named_partial_fix_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "preferred_option": "O3",
+  "preferred_option_summary": "Materialize $out rts-[0-9]* include tree into SHADOW; inject relative -I; inject/rebase relative -ghcversion-file to SHADOW ghcversion.h",
+  "rejected_insufficient_alone": ["O1_I_only", "O2_ghcversion_file_only"],
+  "rejected_broader": ["O4_package_conf_mutation", "O5_equal_length_out_placeholder"],
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88,
+    "does_not_claim_ac6": true,
+    "does_not_close_root_frontier": true
+  },
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py"
+  ],
+  "protected_paths": [
+    "goals/**",
+    "docs/adr/**",
+    "oracle/**/expected/**",
+    "nix/paths_out_placeholder.py",
+    "package.conf (read-only)",
+    "GHC/Cabal upstream trees",
+    "L1 rts-headers tests (must remain green)"
+  ],
+  "new_helpers_indicative": [
+    "is_rts_lib_unit",
+    "find_rts_out_include_dirs",
+    "inject_rts_shadow_include_and_ghcversion_file"
+  ],
+  "reuse": [
+    "materialize_include_tree",
+    "parse_package_conf_include_dirs",
+    "stabilize_out_rooted_includes_and_outdirs insert-before-package-db policy"
+  ],
+  "failing_first_tests": [
+    "test_failing_first_injects_shadow_I_for_rts_lib_unit",
+    "test_failing_first_injects_or_rebases_relative_ghcversion_file"
+  ],
+  "positive_tests": [
+    "parse_is_rts_lib_unit",
+    "discover_from_package_id",
+    "discover_from_package_db_scan",
+    "inject_shadow_I",
+    "inject_relative_ghcversion_file",
+    "rebase_abs_ghcversion_file",
+    "coexist_with_l1_rts_headers"
+  ],
+  "negative_boundary_tests": [
+    "noop_without_out_rts_include",
+    "noop_rts_headers_or_rts_fs_only",
+    "idempotent_no_duplicate_I",
+    "skip_symlinks_at_materialize",
+    "no_rewrite_non_out_ghcversion_file",
+    "attached_ghcversion_file_no_fs1_join_bug"
+  ],
+  "expected_red_on_parent_0d969a9": "New tests fail: missing O3 helpers and/or stabilize does not emit relative -I/-ghcversion-file for rts-1.0.3",
+  "expected_green_after_impl": "Allowlisted unit tests pass; injected flags SHADOW-relative; L1 tests still green; no nix-build required for TDD step",
+  "resource_budget": {
+    "unit_suite_wall_soft_s": 60,
+    "unit_suite_wall_hard_s": 180,
+    "temp_shadow_disk_soft_mib": 20,
+    "temp_shadow_disk_hard_mib": 100,
+    "network": "disabled",
+    "nix_build_in_tdd_step": false,
+    "rule14_in_tdd_step": false
+  },
+  "rollback": "Revert O3 commit(s); re-run L1 + new tests; shadow is build-time only",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/r6za2zfbif1ig8ad73l9cy9dk6yljy5f-ghc-jvm-native-oracle-9.14",
+  "supporting_evidence": [
+    "2026-09-01T037000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus",
+    "2026-09-01T038000Z-0020-rev49-c3-fs1-leading-dash-usagefile-remap-locus-review",
+    "probes/option-probe.json"
+  ],
+  "self_permissions": {
+    "design_only": true,
+    "implementation_permitted": false,
+    "fix_permitted": false,
+    "test_edit_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "review_must_decide": [
+    "design_accepted",
+    "test_edit_permitted",
+    "implementation_permitted",
+    "fix_permitted",
+    "exact_surface_and_allowlist",
+    "local_no_nix_tdd_implementation_step_permitted"
+  ]
+}
