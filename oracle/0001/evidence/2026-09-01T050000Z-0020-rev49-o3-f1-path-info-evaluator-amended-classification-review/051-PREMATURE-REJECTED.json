@@ -1,0 +1,13 @@
+{
+  "kind": "premature-rejected-package-pointer",
+  "not_an_oracle": true,
+  "not_a_verdict": true,
+  "package": "oracle/0001/evidence/2026-09-01T051000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa",
+  "status": "PREMATURE/REJECTED",
+  "freeze": "every current byte in 051; do not edit, rerun, validate, cite as authorized, or use amended-classification.json downstream",
+  "execution_already_completed_utc": "2026-09-01T05:42:48Z",
+  "execution_completed_before_stop": true,
+  "authorizing_closure_901ffb": "revoked",
+  "do_not_execute_classifier": true,
+  "051_directory_not_edited_by_this_pointer": true
+}

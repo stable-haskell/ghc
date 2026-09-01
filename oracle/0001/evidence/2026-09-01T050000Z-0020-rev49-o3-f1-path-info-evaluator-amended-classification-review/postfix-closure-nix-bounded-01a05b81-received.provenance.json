@@ -1,0 +1,14 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_a_verdict": true,
+  "not_coordinator_authored_closure": true,
+  "payload": "postfix-closure-nix-bounded-01a05b81-received.json",
+  "sha256": "9583e0f0eb38ff1a3cbfef2d552344239e1226f7686273d7840830417d5bbbc1",
+  "payload_bytes": 3952,
+  "actual_spawn_subagent_id": "01a05b81-5285-7863-9502-f6caa699000d",
+  "payload_claimed_reviewer_identity": "01a05c47-62b3-4f0f-9212-935d909e5c28",
+  "identity_mismatch": true,
+  "note": "Exact received JSON preserved before corroboration. Claimed identity does not match spawn id. Not authorizing closure until identity is the actual new reviewer id.",
+  "did_not_edit_051": true,
+  "did_not_rewrite_901ffb_payload": true
+}

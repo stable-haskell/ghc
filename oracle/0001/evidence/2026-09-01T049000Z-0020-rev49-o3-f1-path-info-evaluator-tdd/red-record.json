@@ -1,0 +1,11 @@
+{
+  "kind": "tdd-red-record",
+  "captured_before": "scripts/nix_realization_evaluate.py existed",
+  "log": "red-unittest.log",
+  "sha256": "4882018b08bdd6d1c224a0df56fc7ebaf2b7db424a8e21c99e9f0dbe132b3bf4",
+  "result": "FAILED (errors=4)",
+  "cause": "ModuleNotFoundError: No module named 'nix_realization_evaluate'",
+  "ran_tests": 7,
+  "do_not_overwrite": true,
+  "note": "Genuine pre-implementation RED. Production path_info_ok is later default-store-only exact argv; this log must stay byte-identical."
+}

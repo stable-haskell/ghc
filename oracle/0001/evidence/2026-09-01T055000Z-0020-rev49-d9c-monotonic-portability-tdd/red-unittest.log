@@ -1,0 +1,29 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc' is dirty
+test_audit2_all_ok_observer_injects_monotonic_now (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.DefaultBoundClockSeamTests.test_audit2_all_ok_observer_injects_monotonic_now) ... FAIL
+test_default_bound_time_monotonic_ignores_module_patch (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.DefaultBoundClockSeamTests.test_default_bound_time_monotonic_ignores_module_patch) ... ok
+test_six_helpers_do_not_pin_started_monotonic_zero (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.HelperSourcePortabilityTests.test_six_helpers_do_not_pin_started_monotonic_zero) ... FAIL
+test_p0_pattern_current_monotonic_is_not_expired (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.PortablePositiveCoverageTests.test_p0_pattern_current_monotonic_is_not_expired) ... ok
+test_production_none_start_uses_injected_clock_and_is_not_expired (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.PortablePositiveCoverageTests.test_production_none_start_uses_injected_clock_and_is_not_expired) ... ok
+test_absolute_fake_start_expires_when_real_monotonic_is_large (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.ZeroStartExpiresUnderLargeEpochTests.test_absolute_fake_start_expires_when_real_monotonic_is_large) ... ok
+test_zero_started_monotonic_expires_under_large_epoch (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.ZeroStartExpiresUnderLargeEpochTests.test_zero_started_monotonic_expires_under_large_epoch) ... ok
+
+======================================================================
+FAIL: test_audit2_all_ok_observer_injects_monotonic_now (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.DefaultBoundClockSeamTests.test_audit2_all_ok_observer_injects_monotonic_now)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_preflight_deadline_monotonic_portability_054000Z.py", line 117, in test_audit2_all_ok_observer_injects_monotonic_now
+    self.assertIn("monotonic_now=", src)
+AssertionError: 'monotonic_now=' not found in '    def test_all_ok_poll_yields_ok_worst_state_and_classification(self) -> None:\n        observer = ProbeAttributionRecordingObserver(\n            PINNED_TOKEN,\n            supervision_deadlines=_probe_deadlines(),\n            started_monotonic=1000.0,\n        )\n        sample, observation = _ok_sample_and_observation()\n\n        with mock.patch(\n            "d9c_live_attribution_probe.sample_ps_rows_bounded",\n            return_value=sample,\n        ), mock.patch(\n            "d9c_live_attribution_probe.observe_nix_build_tree_bounded",\n            return_value=observation,\n        ), mock.patch("time.monotonic", side_effect=[1000.0, 1000.2]):\n            observer(4242)\n\n        tel = observer.to_builder_window_telemetry(\n            client_exit_elapsed_seconds=50.0,\n            build_phase_seconds_expected=45,\n        )\n        self.assertEqual(tel.attribution_worst_state, "ok")\n        classification, _ = classify_builder_window(tel)\n        self.assertEqual(classification, "ok")\n'
+
+======================================================================
+FAIL: test_six_helpers_do_not_pin_started_monotonic_zero (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.HelperSourcePortabilityTests.test_six_helpers_do_not_pin_started_monotonic_zero)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_preflight_deadline_monotonic_portability_054000Z.py", line 92, in test_six_helpers_do_not_pin_started_monotonic_zero
+    self.assertNotIn(
+AssertionError: 'started_monotonic=0.0' unexpectedly found in 'def _preflight_deadline():\n    from d9c_subprocess_budget import PreflightDeadline\n    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract\n\n    deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())\n    return PreflightDeadline.from_deadlines(deadlines, started_monotonic=0.0)\n' : tests.provenance.test_d9c_live_attribution_probe_execution_preflight._preflight_deadline still pins epoch 0.0
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.021s
+
+FAILED (failures=2)

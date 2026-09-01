@@ -1,0 +1,30 @@
+{
+  "kind": "d9c_ready_portability_triage_review",
+  "review_id": "2026-09-01T054000Z-0020-rev49-o3-f1-d9c-ready-triage-review",
+  "reviewer_identity": "UNKNOWN_SPAWN_ID_DO_NOT_INVENT",
+  "verdict": "ACCEPT",
+  "ready_log_sha256": "a07047245dafec74675dd15ae4cae492c142051b5657ae854650f4c0aa9ba10f",
+  "READY_EXIT": 2,
+  "d9c_failure_reported": true,
+  "d9c_failure_hidden": false,
+  "cause_label": "TEST_PORTABILITY_DEFECT",
+  "started_monotonic_zero_in_helper": true,
+  "smallest_failing_first_portability_repair_warranted": true,
+  "operator_approval_still_required_for_test_edit": true,
+  "operator_approval_still_required_notes": "INV-TEST / project rule: do not edit tests believed wrong without explicit operator approval. The Nix d9c failures are a test-helper clock-epoch defect, not a production path_info/047 defect. Six helpers (execution_preflight, impl, p1, audit2, audit3, execution_review_binding) use PreflightDeadline.from_deadlines(..., started_monotonic=0.0) so deadline_monotonic=30.0 against real time.monotonic(); production from_deadlines(None)/probe entry uses current monotonic. Same family: audit2 test_all_ok_poll_yields_ok_worst_state_and_classification uses started_monotonic=1000.0 and default-bound time.monotonic (mock does not replace it) \u2192 no_builder_window on a large Nix clock. p0 slice1 already uses started=time.monotonic() and is the portable template. Smallest failing-first repair after approval: change those helpers to current monotonic or inject monotonic_now; add a regression that 0.0/absolute fake start expires when monotonic is large; do not weaken assertions or hide D9c. Host serial-make-check.retry.log CHECK_EXIT=0 is not Nix evidence (no nix-develop dirty warning; unittest 3.9 Class-only ids; IN_NIX_SHELL recorded unset). Nix ready (`timeout 1200 nix develop -c make ready`) is the environment-of-record: path-info 049000Z OK, then d9c-attribution-probe-check FAILED (failures=29, errors=17), READY_EXIT=2. Do not rerun make ready/check now. After approved repair, a new Nix-wrapped make check then ready is required before commit. SHA-256 not independently recomputed (no interpreter); GATE-SUPERVISION/READY-LOG-FROZEN.json and log text match the frozen hashes and READY_EXIT=2. PGIDs 70402/72990 not in-repo; not contradicted; not a second make gate. Post-ready index.html/MANIFEST drifted again (GATE to 171046/f66ba842 vs current 171172/cc10dbaa). Do not edit 047/051/053.",
+  "commit_permitted": false,
+  "retry_make_ready_permitted": false,
+  "pgid_70402_was_second_make_gate": false,
+  "additional_nix_wrapped_make_check_required": false,
+  "hide_d9c_failure_permitted": false,
+  "permissions": {
+    "nix_build": false,
+    "same_drv": false,
+    "ac6": false,
+    "push": false,
+    "history_rewrite": false,
+    "second_realization": false
+  },
+  "did_not_write_files": true,
+  "did_not_edit_tests": true
+}

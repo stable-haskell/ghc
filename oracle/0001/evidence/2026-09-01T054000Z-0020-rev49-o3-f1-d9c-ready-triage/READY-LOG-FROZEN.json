@@ -1,0 +1,10 @@
+{
+  "kind": "frozen-gate-log",
+  "not_a_verdict": true,
+  "path": "oracle/0001/evidence/2026-09-01T053500Z-0020-rev49-o3-f1-amended-classification-review/serial-make-ready.log",
+  "sha256": "a07047245dafec74675dd15ae4cae492c142051b5657ae854650f4c0aa9ba10f",
+  "bytes": 104502,
+  "READY_EXIT": 2,
+  "do_not_overwrite": true,
+  "retry_fix_commit_authorized": false
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_coordinator_authored_closure": true,
+  "payload": "plan-review-reviewer-final-identity.json",
+  "sha256": "f3869c74cf59896c5bdc156898a57e6125529061fb8b8f88b120933489200a0a",
+  "payload_bytes": 2354,
+  "reviewer_identity_in_payload": "01a05c2f-acc4-7fe2-8e5f-31aa29fb4a24",
+  "spawn_id": "01a05c2f-acc4-7fe2-8e5f-31aa29fb4a24",
+  "resume_task_id": "01a05c35-14de-7d42-bb12-c081b52c571a",
+  "prior_e49ec16_unedited": true,
+  "verdict": "ACCEPT",
+  "authorizes_one_new_dir_default_store_path_info_only": true,
+  "does_not_authorize_051_reuse": true,
+  "does_not_authorize_docs_gates_commit_yet": true
+}

@@ -1,0 +1,23 @@
+{
+  "kind": "post_doc_html_closure_review",
+  "review_id": "2026-09-01T056500Z-0020-rev49-post-doc-html-closure-review",
+  "reviewer_identity": "UNKNOWN_SPAWN_ID_DO_NOT_INVENT",
+  "verdict": "ACCEPT",
+  "html_records_054_nix_failure": true,
+  "html_records_portability_cause": true,
+  "html_records_tdd_red_green": true,
+  "html_records_nix_check0_ready0": true,
+  "html_preserves_047_invalid": true,
+  "html_ac6_false": true,
+  "commit_permitted": true,
+  "commit_author_must_be": "Moritz Angermann <moritz@zw3rk.com>",
+  "permissions": {
+    "nix_build": false,
+    "same_drv": false,
+    "ac6": false,
+    "push": false,
+    "history_rewrite": false,
+    "second_realization": false
+  },
+  "did_not_write_files": true
+}

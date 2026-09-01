@@ -1,0 +1,101 @@
+{
+  "kind": "post_fix_hash_closure_review",
+  "review_id": "2026-09-01T050000Z-0020-rev49-o3-f1-path-info-evaluator-amended-classification-review/postfix-closure-nix-bounded",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "reviewer_identity": "UNKNOWN_SPAWN_ID_DO_NOT_INVENT",
+  "writer_coordinator_not_author_of_this_verdict": true,
+  "operator_authority": "absent",
+  "subject_head": "a685b12f054880185816d12296399200f311d092",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "ACCEPT",
+  "revoked_901ffb": true,
+  "revoked_901ffb_sha256": "901ffb5963dabdc30606c36609c4f33ab14a0a2f1b7680ec6fb4ae8136f26a2c",
+  "revoked_901ffb_sha256_recomputed": "901ffb5963dabdc30606c36609c4f33ab14a0a2f1b7680ec6fb4ae8136f26a2c",
+  "revoked_901ffb_reason": "checked bare python3 unittest, not timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+  "hashlib_executed_this_review": true,
+  "unittest_executed_this_review": true,
+  "unittest": {
+    "command": "timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+    "ran_tests": 21,
+    "result": "OK",
+    "exit": 0,
+    "executed_this_review": true,
+    "not_bare_python3": true
+  },
+  "post_characterization_test_sha256": "26f5bb146d93fb5ebf8799df497e630338085fcd27f1bf9c542306c7976be8a9",
+  "post_characterization_test_sha256_recomputed": "26f5bb146d93fb5ebf8799df497e630338085fcd27f1bf9c542306c7976be8a9",
+  "post_characterization_log": {
+    "path": "oracle/0001/evidence/2026-09-01T049000Z-0020-rev49-o3-f1-path-info-evaluator-tdd/green-unittest-post-characterization.log",
+    "sha256_claimed": "9868d1727768f73409de0205241c502f06d44da4260a215af7a29fcca331fa87",
+    "sha256_recomputed": "9868d1727768f73409de0205241c502f06d44da4260a215af7a29fcca331fa87",
+    "ran_tests": 21,
+    "result": "OK"
+  },
+  "frozen_19": {
+    "path": "oracle/0001/evidence/2026-09-01T049000Z-0020-rev49-o3-f1-path-info-evaluator-tdd/green-unittest.log",
+    "sha256_claimed": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+    "sha256_recomputed": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+    "ran_tests": 19,
+    "result": "OK",
+    "do_not_overwrite": true
+  },
+  "frozen_19_test_green_sha256": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+  "frozen_19_test_green_sha256_recomputed": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+  "frozen_19_test_log_still_ran_19_ok": true,
+  "raw_047_hashes": {
+    "outcome.json": "e5c696007d3e5934563f42910005571222e892644dc2d719b86a2110dc94f253",
+    "supervise_nix_build.py": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd",
+    "reattach_supervise.py": "b76a24e63ab1f16ac6698d2c048826e14460b85275c7e089fc46392f91ebb3de"
+  },
+  "raw_047_hashes_recomputed": {
+    "outcome.json": "e5c696007d3e5934563f42910005571222e892644dc2d719b86a2110dc94f253",
+    "supervise_nix_build.py": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd",
+    "reattach_supervise.py": "b76a24e63ab1f16ac6698d2c048826e14460b85275c7e089fc46392f91ebb3de"
+  },
+  "path_info_ok": ["nix", "path-info", "expected_out"],
+  "path_info_ok_no_store_local_first": true,
+  "path_info_ok_no_store_local_fallback": true,
+  "timestamps": {
+    "sibling_codex_supervisor_host_date_utc": "2026-09-01T05:16:15Z",
+    "sibling_stamp_attribution": "sibling Codex supervisor host date -u observation; NOT coordinator receipt",
+    "coordinator_observed_now": "2026-09-01T05:17:41Z",
+    "coordinator_observed_now_attribution": "Sol/Grok message delivery via date -u",
+    "recorded_at_utc": "2026-09-01T05:20:00Z",
+    "recorded_at_utc_status": "unverified-future-dated",
+    "recorded_at_utc_preserved": true,
+    "coordinator_receipt_utc": null,
+    "chronology_both_host_stamps_precede_recorded_at_utc": true
+  },
+  "git_rev_parse_HEAD": "a685b12f054880185816d12296399200f311d092",
+  "git_describe": "review-596-28-ga685b12",
+  "review_status": {
+    "command": "python3 scripts/review_status.py",
+    "last_review_tag": "review-596",
+    "commits_since_review": 28,
+    "review_gate_due": false
+  },
+  "git_diff_stat_047_package_empty": true,
+  "git_diff_stat_docs_progress_empty": true,
+  "permissions": {
+    "raw_047_edits_permitted": false,
+    "wiring_evaluator_into_047_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "same_drv_check_permitted": false,
+    "ac6": false,
+    "push": false,
+    "history_rewrite_permitted": false,
+    "docs_progress_update_permitted": false,
+    "serial_gates_permitted": false,
+    "serial_gates_after_accept_permitted": false,
+    "amended_classification_record_permitted": false,
+    "classifier_execution_permitted": false
+  },
+  "did_not_write_files": true,
+  "did_not_execute_051_classifier": true,
+  "did_not_reuse_01a05b77": true,
+  "did_not_reuse_01a05b69": true,
+  "did_not_invent_uuid": true
+}

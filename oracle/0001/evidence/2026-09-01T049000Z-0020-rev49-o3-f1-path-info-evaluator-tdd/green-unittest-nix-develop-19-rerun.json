@@ -1,0 +1,18 @@
+{
+  "kind": "tdd-green-rerun-metadata",
+  "not_the_frozen_green_artifact": true,
+  "frozen_green_log": "green-unittest.log",
+  "frozen_green_sha256": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+  "frozen_green_unchanged": true,
+  "command": "timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+  "log": "green-unittest-nix-develop-19-rerun.log",
+  "log_sha256": "d81b83b244e1707100b8340a39a2e073c3748911f69e2d27dfee2a27ab99201a",
+  "ran_tests": 19,
+  "result": "OK",
+  "exit": 0,
+  "start_utc": "2026-09-01T04:55:54Z",
+  "end_utc": "2026-09-01T04:55:57Z",
+  "wall_seconds_approx": 3,
+  "do_not_overwrite_frozen_green": true,
+  "note": "Fresh final 19-test rerun under the exact nix-develop command. Distinct from frozen green-unittest.log."
+}

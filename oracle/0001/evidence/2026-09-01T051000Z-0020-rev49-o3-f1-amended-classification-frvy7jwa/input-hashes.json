@@ -1,0 +1,32 @@
+{
+  "expected_out": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14",
+  "files": {
+    "047/outcome.json": {
+      "bytes": 887,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/outcome.json",
+      "sha256": "e5c696007d3e5934563f42910005571222e892644dc2d719b86a2110dc94f253"
+    },
+    "047/reattach_supervise.py": {
+      "bytes": 8177,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/reattach_supervise.py",
+      "sha256": "b76a24e63ab1f16ac6698d2c048826e14460b85275c7e089fc46392f91ebb3de"
+    },
+    "047/supervise_nix_build.py": {
+      "bytes": 10800,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/supervise_nix_build.py",
+      "sha256": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd"
+    },
+    "run_amended_path_info.py": {
+      "bytes": 2338,
+      "path": "oracle/0001/evidence/2026-09-01T051000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa/run_amended_path_info.py",
+      "sha256": "2289e6fba87c50c1c4cb2f9f5d2b342312767ddeab1148ea95daa08e209c21bc"
+    },
+    "scripts/nix_realization_evaluate.py": {
+      "bytes": 2191,
+      "path": "scripts/nix_realization_evaluate.py",
+      "sha256": "032b759ff1defe516726ea93e9efaa08d3f211e33e2afa649e9051caf192cbb2"
+    }
+  },
+  "kind": "amended-classification-input-hashes",
+  "raw_047_byte_identical_to_pins": true
+}

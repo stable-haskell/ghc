@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,12 +49,13 @@ PINNED_DRV = (
 PINNED_TOKEN = "gskyp8xbzsc827h12b4knl9rkbvr89w6"
 
 
-def _preflight_deadline() -> PreflightDeadline:
+def _preflight_deadline(*, started: float | None = None) -> PreflightDeadline:
     from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
 
+    start = time.monotonic() if started is None else started
     return PreflightDeadline.from_deadlines(
         d9c_supervision_deadlines_from_probe_contract(load_probe_contract()),
-        started_monotonic=0.0,
+        started_monotonic=start,
     )
 
 

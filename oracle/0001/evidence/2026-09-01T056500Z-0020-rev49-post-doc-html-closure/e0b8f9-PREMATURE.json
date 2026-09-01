@@ -1,0 +1,16 @@
+{
+  "kind": "premature-review-pointer",
+  "not_an_oracle": true,
+  "not_a_verdict": true,
+  "package": "oracle/0001/evidence/2026-09-01T056500Z-0020-rev49-post-doc-html-closure",
+  "status": "PREMATURE",
+  "freeze": "do not edit post-doc-reviewer-final.json, post-doc-reviewer-final-identity.json, or their .sha256 sidecars",
+  "identity_sha256": "e0b8f917789e7831ca6de4ac03b412cd9d2348822a32377233ca5e6c02bd3a69",
+  "reviewer_identity": "01a05d00-bdd5-7613-8c61-d62b23bd8fe9",
+  "html_sha256_at_review": "0dea3c658e16436fd55f8c465ff5fafc3cca3b7f6ff0091cf5b1ed93898f9c66",
+  "html_bytes_at_review": 172629,
+  "reason": "required new source/test/evidence files remained untracked and therefore absent from MANIFEST.json/SHA256SUMS; commit_permitted in this package is not authorization",
+  "commit_permitted_in_payload_not_authorization": true,
+  "do_not_cite_as_authorized_commit_gate": true,
+  "directory_review_files_not_edited_by_this_pointer": true
+}

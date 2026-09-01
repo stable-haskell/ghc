@@ -1,0 +1,17 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_a_verdict": true,
+  "not_coordinator_authored_closure": true,
+  "not_acceptance_of_166cf3": true,
+  "payload": "postfix-closure-nix-bounded-reviewer-final-identity.json",
+  "sha256": "7e40218e520c75af1b8db6f5b2db2bcbfc2b7b82fd20794c07d54eff670a8699",
+  "payload_bytes": 4549,
+  "reviewer_identity_in_payload": "01a05b84-76d9-7b61-9611-8902705df978",
+  "recontacted_spawn_id": "01a05b84-76d9-7b61-9611-8902705df978",
+  "resume_task_id": "01a05b8a-2d4c-7e52-8a07-1f061860de99",
+  "prior_166cf3_payload_unedited": true,
+  "prior_166cf3_sha256": "166cf3095ef0490edcd66ea50999806f1c9ada01279d82ba589f2c92468671ea",
+  "did_not_edit_051": true,
+  "did_not_rewrite_901ffb_payload": true,
+  "note": "SHA-256 of exact recontact payload recorded before coordinator corroboration. Identity is inside the reviewer JSON."
+}

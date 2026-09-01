@@ -1,0 +1,23 @@
+{
+  "kind": "portability_repair_review",
+  "review_id": "2026-09-01T055500Z-0020-rev49-d9c-monotonic-portability-repair-review",
+  "reviewer_identity": "01a05ce5-28f3-7fd0-8970-c7a1f54abee5",
+  "verdict": "ACCEPT",
+  "six_helpers_use_current_monotonic": true,
+  "audit2_injects_monotonic_now": true,
+  "production_semantics_unchanged": true,
+  "assertions_not_weakened": true,
+  "red_then_green": true,
+  "hashes_and_serial_nix_gates_permitted": true,
+  "commit_permitted": false,
+  "raw_047_edits_permitted": false,
+  "permissions": {
+    "nix_build": false,
+    "same_drv": false,
+    "ac6": false,
+    "push": false,
+    "history_rewrite": false,
+    "second_realization": false
+  },
+  "did_not_write_files": true
+}

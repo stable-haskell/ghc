@@ -1,0 +1,12 @@
+{
+  "kind": "supervision-corroboration",
+  "not_the_frozen_green_artifact": true,
+  "command": "timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+  "ran_tests": 12,
+  "result": "OK",
+  "exit": 0,
+  "attribution": "sibling-supervisor/control corroboration (non-operator)",
+  "operator_authority": "absent",
+  "original_log_bytes": "not retained in this tree",
+  "note": "Earlier-suite snapshot (12 tests) under the exact nix-develop command. Distinct from frozen 19-test green-unittest.log. Do not overwrite green-unittest.log with this record."
+}

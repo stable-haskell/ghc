@@ -1,0 +1,52 @@
+test_legacy_probe_false_when_local_permission_denied_even_if_default_ok (tests.provenance.test_nix_path_info_store_local_049000Z.LegacyStoreLocalOnlyTests) ... ERROR
+test_false_when_both_probes_fail (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ERROR
+test_ok_when_store_local_permission_denied_and_default_store_succeeds (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ERROR
+test_ok_when_store_local_succeeds (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ERROR
+test_047_outcome_json_remains_invalid_as_recorded (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+test_047_supervisors_do_not_import_reusable_evaluator (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+test_raw_047_execution_files_sha256 (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+
+======================================================================
+ERROR: test_legacy_probe_false_when_local_permission_denied_even_if_default_ok (tests.provenance.test_nix_path_info_store_local_049000Z.LegacyStoreLocalOnlyTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 107, in test_legacy_probe_false_when_local_permission_denied_even_if_default_ok
+    nre = _load_nre()
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 76, in _load_nre
+    import nix_realization_evaluate as nre  # noqa: PLC0415
+ModuleNotFoundError: No module named 'nix_realization_evaluate'
+
+======================================================================
+ERROR: test_false_when_both_probes_fail (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 150, in test_false_when_both_probes_fail
+    nre = _load_nre()
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 76, in _load_nre
+    import nix_realization_evaluate as nre  # noqa: PLC0415
+ModuleNotFoundError: No module named 'nix_realization_evaluate'
+
+======================================================================
+ERROR: test_ok_when_store_local_permission_denied_and_default_store_succeeds (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 125, in test_ok_when_store_local_permission_denied_and_default_store_succeeds
+    nre = _load_nre()
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 76, in _load_nre
+    import nix_realization_evaluate as nre  # noqa: PLC0415
+ModuleNotFoundError: No module named 'nix_realization_evaluate'
+
+======================================================================
+ERROR: test_ok_when_store_local_succeeds (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 139, in test_ok_when_store_local_succeeds
+    nre = _load_nre()
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_nix_path_info_store_local_049000Z.py", line 76, in _load_nre
+    import nix_realization_evaluate as nre  # noqa: PLC0415
+ModuleNotFoundError: No module named 'nix_realization_evaluate'
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.003s
+
+FAILED (errors=4)

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import subprocess
 import tempfile
 import unittest
@@ -159,12 +160,13 @@ def _bound_execution_review(**overrides: object) -> dict[str, object]:
     return review
 
 
-def _preflight_deadline():
+def _preflight_deadline(*, started: float | None = None):
     from d9c_subprocess_budget import PreflightDeadline
     from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
 
     deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
-    return PreflightDeadline.from_deadlines(deadlines, started_monotonic=0.0)
+    start = time.monotonic() if started is None else started
+    return PreflightDeadline.from_deadlines(deadlines, started_monotonic=start)
 
 
 def _absent_output_runner(out_path: str):

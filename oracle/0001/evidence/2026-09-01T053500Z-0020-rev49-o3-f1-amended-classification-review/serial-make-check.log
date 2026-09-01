@@ -1,0 +1,8 @@
+handoff validation FAILED
+- manifest size mismatch Makefile
+- manifest hash mismatch Makefile
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+make: *** [validate] Error 1
+CHECK_EXIT=
+validate_fail_1: manifest mismatch Makefile and docs/progress/index.html; ran make hashes; not D9c

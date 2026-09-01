@@ -1,0 +1,38 @@
+{
+  "authorizing_plan_payload_sha256": "f3869c74cf59896c5bdc156898a57e6125529061fb8b8f88b120933489200a0a",
+  "did_not_hash_051_as_input": true,
+  "files": {
+    "047/outcome.json": {
+      "bytes": 887,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/outcome.json",
+      "sha256": "e5c696007d3e5934563f42910005571222e892644dc2d719b86a2110dc94f253"
+    },
+    "047/reattach_supervise.py": {
+      "bytes": 8177,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/reattach_supervise.py",
+      "sha256": "b76a24e63ab1f16ac6698d2c048826e14460b85275c7e089fc46392f91ebb3de"
+    },
+    "047/supervise_nix_build.py": {
+      "bytes": 10800,
+      "path": "oracle/0001/evidence/2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package/supervise_nix_build.py",
+      "sha256": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd"
+    },
+    "plan_identity": {
+      "bytes": 2354,
+      "path": "oracle/0001/evidence/2026-09-01T052000Z-0020-rev49-o3-f1-recovery-plan-review/plan-review-reviewer-final-identity.json",
+      "sha256": "f3869c74cf59896c5bdc156898a57e6125529061fb8b8f88b120933489200a0a"
+    },
+    "run_path_info_ok.py": {
+      "bytes": 2176,
+      "path": "oracle/0001/evidence/2026-09-01T053000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa/run_path_info_ok.py",
+      "sha256": "02a6443fb9f8ef3c9884a99e8e3bdebef882133702391ce7fbce08920e91f69a"
+    },
+    "scripts/nix_realization_evaluate.py": {
+      "bytes": 2191,
+      "path": "scripts/nix_realization_evaluate.py",
+      "sha256": "032b759ff1defe516726ea93e9efaa08d3f211e33e2afa649e9051caf192cbb2"
+    }
+  },
+  "kind": "amended-classification-input-hashes",
+  "raw_047_byte_identical_to_pins": true
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_a_verdict": true,
+  "not_coordinator_authored_closure": true,
+  "payload": "postfix-closure-reviewer-final.json",
+  "sha256": "901ffb5963dabdc30606c36609c4f33ab14a0a2f1b7680ec6fb4ae8136f26a2c",
+  "payload_bytes": 3478,
+  "reviewer_identity_as_in_payload": "01a05b77-8157-7252-b8b5-f19ba3a70cb5",
+  "discarded_reused_id": "01a05b69-35f1-7c52-9210-1beaa818c444",
+  "invalid_coordinator_050500_not_this_object": "oracle/0001/evidence/2026-09-01T050500Z-0020-rev49-o3-f1-path-info-evaluator-postfix-closure/review.json",
+  "note": "SHA-256 of exact reviewer final JSON recorded before coordinator corroboration. Coordinator did not author the verdict object."
+}

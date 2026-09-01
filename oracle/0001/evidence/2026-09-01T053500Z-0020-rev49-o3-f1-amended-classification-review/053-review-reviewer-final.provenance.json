@@ -1,0 +1,15 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_a_verdict": true,
+  "not_yet_authorizing_until_identity_in_payload": true,
+  "payload": "053-review-reviewer-final.json",
+  "sha256": "4b0cc8946b4107ed4f9e3f9d575785053bef725d7258a17656fc8e2550c5e692",
+  "payload_bytes": 1402,
+  "actual_spawn_subagent_id": "01a05cae-576c-7c62-b8e4-102a0a4f0f85",
+  "payload_reviewer_identity": "UNKNOWN_SPAWN_ID_DO_NOT_INVENT",
+  "did_not_edit_047": true,
+  "did_not_edit_051": true,
+  "did_not_edit_053": true,
+  "did_not_rerun_053": true,
+  "note": "Pre-restore 01a05c37 produced no preserved 053 payload. This is a fresh reviewer sentinel payload; recontact with spawn ID before using ACCEPT."
+}

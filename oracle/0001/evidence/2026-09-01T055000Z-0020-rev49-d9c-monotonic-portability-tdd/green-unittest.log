@@ -1,0 +1,13 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc' is dirty
+test_audit2_all_ok_observer_injects_monotonic_now (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.DefaultBoundClockSeamTests.test_audit2_all_ok_observer_injects_monotonic_now) ... ok
+test_default_bound_time_monotonic_ignores_module_patch (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.DefaultBoundClockSeamTests.test_default_bound_time_monotonic_ignores_module_patch) ... ok
+test_six_helpers_do_not_pin_started_monotonic_zero (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.HelperSourcePortabilityTests.test_six_helpers_do_not_pin_started_monotonic_zero) ... ok
+test_p0_pattern_current_monotonic_is_not_expired (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.PortablePositiveCoverageTests.test_p0_pattern_current_monotonic_is_not_expired) ... ok
+test_production_none_start_uses_injected_clock_and_is_not_expired (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.PortablePositiveCoverageTests.test_production_none_start_uses_injected_clock_and_is_not_expired) ... ok
+test_absolute_fake_start_expires_when_real_monotonic_is_large (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.ZeroStartExpiresUnderLargeEpochTests.test_absolute_fake_start_expires_when_real_monotonic_is_large) ... ok
+test_zero_started_monotonic_expires_under_large_epoch (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.ZeroStartExpiresUnderLargeEpochTests.test_zero_started_monotonic_expires_under_large_epoch) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.051s
+
+OK

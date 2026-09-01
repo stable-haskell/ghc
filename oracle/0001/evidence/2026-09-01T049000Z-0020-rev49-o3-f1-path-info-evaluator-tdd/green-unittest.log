@@ -1,0 +1,24 @@
+test_legacy_probe_false_when_local_permission_denied_even_if_default_ok (tests.provenance.test_nix_path_info_store_local_049000Z.LegacyStoreLocalOnlyTests) ... ok
+test_check_runs_this_suite (tests.provenance.test_nix_path_info_store_local_049000Z.MakefileWiringTests) ... ok
+test_adjacent_success_exact_line (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_default_store_failure_is_not_ok (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_does_not_probe_store_local (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_legacy_source_is_exclusive_store_local (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_ok_when_store_local_would_fail_and_default_store_succeeds (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_prefix_containing_output_line_rejected (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_production_argv_is_exactly_nix_path_info_expected (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_production_source_does_not_probe_or_fall_back_to_store_local (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_runner_exception_fails_closed (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_truncated_prefix_of_expected_rejected (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_wrong_store_path_line_rejected (tests.provenance.test_nix_path_info_store_local_049000Z.PathInfoProbeTests) ... ok
+test_production_evaluator_is_not_preserved_fallback_draft (tests.provenance.test_nix_path_info_store_local_049000Z.PreservedRedRecordTests) ... ok
+test_red_record_is_modulenotfound_before_evaluator_existed (tests.provenance.test_nix_path_info_store_local_049000Z.PreservedRedRecordTests) ... ok
+test_red_unittest_log_sha256_frozen (tests.provenance.test_nix_path_info_store_local_049000Z.PreservedRedRecordTests) ... ok
+test_047_outcome_json_remains_invalid_as_recorded (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+test_047_supervisors_do_not_import_reusable_evaluator (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+test_raw_047_execution_files_sha256 (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.003s
+
+OK

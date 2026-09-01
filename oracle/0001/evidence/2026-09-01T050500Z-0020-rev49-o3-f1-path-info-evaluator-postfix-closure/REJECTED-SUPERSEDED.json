@@ -1,0 +1,10 @@
+{
+  "kind": "rejected-superseded-evidence",
+  "not_an_oracle": true,
+  "package": "2026-09-01T050500Z-0020-rev49-o3-f1-path-info-evaluator-postfix-closure",
+  "status": "rejected-superseded",
+  "do_not_delete": true,
+  "reason": "Coordinator-authored closure JSON is invalid as a post-fix closure verdict. Preserved as evidence of that rejected object. Authoritative independent closure is 050/postfix-closure-reviewer-final.json from reviewer 01a05b77-8157-7252-b8b5-f19ba3a70cb5, payload SHA-256 901ffb5963dabdc30606c36609c4f33ab14a0a2f1b7680ec6fb4ae8136f26a2c, verdict ACCEPT.",
+  "review_json_preserved_unedited": "review.json",
+  "superseded_by": "oracle/0001/evidence/2026-09-01T050000Z-0020-rev49-o3-f1-path-info-evaluator-amended-classification-review/postfix-closure-reviewer-final.json"
+}

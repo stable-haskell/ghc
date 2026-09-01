@@ -1,0 +1,9 @@
+{
+  "kind": "tdd-green-record",
+  "frozen_log": "green-unittest.log",
+  "sha256": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+  "result": "OK",
+  "ran_tests": 19,
+  "do_not_overwrite": true,
+  "note": "Expanded final suite GREEN. Stronger than the earlier 12-test nix-develop corroboration. Preserve byte-for-byte."
+}

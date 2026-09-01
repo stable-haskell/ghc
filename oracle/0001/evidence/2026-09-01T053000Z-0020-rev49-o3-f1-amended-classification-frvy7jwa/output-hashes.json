@@ -1,0 +1,16 @@
+{
+  "kind": "amended-classification-output-hashes",
+  "files": {
+    "README.md": "fc809ab59f8b2ed3bb48bcb0fd39755e6d2f192a7fba0b7ae4d532bc99138a83",
+    "amended-classification.json": "4627bc93eb6ddf8ad8feb725d93102ea95110a0179a4f418cb984bddefba76d2",
+    "command.json": "cce451f4c95d8152cd56d2479f3e577ce8b3dccbf2190249c728d2d9eb2bd36f",
+    "exit.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "input-hashes.json": "5dc54c7a09fdb9b0034dbe0623cd2b30925de175777cb7168d3c4af73d27b152",
+    "run-record.json": "5ebbecb8b1b2cf442d5cf0bac40de401bc4c151e1f0885d321f30e69e2ee0028",
+    "run_path_info_ok.py": "02a6443fb9f8ef3c9884a99e8e3bdebef882133702391ce7fbce08920e91f69a",
+    "stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout.txt": "f8c149ced6670503845358f0c34736c9b86e682a1a399048eedd418eb1da9f69",
+    "wrapper-stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "wrapper-stdout.txt": "3d83177c18162751500d1527cc1edca2d986e0888183370d9cc707991e499120"
+  }
+}

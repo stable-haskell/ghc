@@ -1,0 +1,26 @@
+{
+  "kind": "amended-classification-command",
+  "cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+  "command": [
+    "timeout",
+    "60",
+    "python3",
+    "oracle/0001/evidence/2026-09-01T053000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa/run_path_info_ok.py"
+  ],
+  "command_form": "timeout 60 python3 oracle/0001/evidence/2026-09-01T053000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa/run_path_info_ok.py",
+  "evaluator_argv": [
+    "nix",
+    "path-info",
+    "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14"
+  ],
+  "wrap_exit": 0,
+  "driver_nix_returncode": 0,
+  "start_utc": "2026-09-01T09:04:38Z",
+  "end_utc": "2026-09-01T09:04:38Z",
+  "start_end_source": "Sol/Grok message delivery via date -u",
+  "start_end_is_not_coordinator_receipt": true,
+  "nix_build": false,
+  "same_drv_check": false,
+  "store_local": false,
+  "did_not_use_051": true
+}

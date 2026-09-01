@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "amended-classification",
+  "not_an_oracle": true,
+  "not_a_rewrite_of_raw_047": true,
+  "did_not_reuse_051": true,
+  "evidence_id": "2026-09-01T053000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa",
+  "subject_package": "2026-09-01T047000Z-0020-rev49-o3-f1-first-realization-standing-auth-package",
+  "authorizing_plan_payload": "oracle/0001/evidence/2026-09-01T052000Z-0020-rev49-o3-f1-recovery-plan-review/plan-review-reviewer-final-identity.json",
+  "authorizing_plan_payload_sha256": "f3869c74cf59896c5bdc156898a57e6125529061fb8b8f88b120933489200a0a",
+  "authorizing_plan_reviewer": "01a05c2f-acc4-7fe2-8e5f-31aa29fb4a24",
+  "evaluator_closure_payload_sha256": "7e40218e520c75af1b8db6f5b2db2bcbfc2b7b82fd20794c07d54eff670a8699",
+  "rejected_051": "oracle/0001/evidence/2026-09-01T051000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "operator_authority": "present-for-this-sequence-only",
+  "evaluator": "scripts/nix_realization_evaluate.py",
+  "function": "path_info_ok",
+  "expected_out": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/q4gx04npz6l03s8vjag90m3z4ni1vh26-ghc-jvm-native-oracle-9.14.drv",
+  "raw_047": {
+    "outcome_json_sha256": "e5c696007d3e5934563f42910005571222e892644dc2d719b86a2110dc94f253",
+    "supervise_nix_build_py_sha256": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd",
+    "reattach_supervise_py_sha256": "b76a24e63ab1f16ac6698d2c048826e14460b85275c7e089fc46392f91ebb3de",
+    "success": false,
+    "path_info_ok": false,
+    "valid_realization": false,
+    "nix_exit": 0,
+    "bin_ghc_ok": true,
+    "classification": "INVALID as recorded"
+  },
+  "this_run": {
+    "command_form": "timeout 60 python3 oracle/0001/evidence/2026-09-01T053000Z-0020-rev49-o3-f1-amended-classification-frvy7jwa/run_path_info_ok.py",
+    "wrap_exit": 0,
+    "evaluator_argv": ["nix", "path-info", "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14"],
+    "nix_returncode": 0,
+    "stdout": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14\n",
+    "stderr": "",
+    "path_info_ok": true,
+    "legacy_store_local_called": false,
+    "nix_build": false,
+    "same_drv_check": false
+  },
+  "amended": {
+    "raw_047_rewritten": false,
+    "path_info_ok": true,
+    "valid_realization": true,
+    "basis": [
+      "FACT raw outcome.json nix_exit==0",
+      "FACT raw outcome.json bin_ghc_ok is JSON true",
+      "FACT this run path_info_ok default-store argv exact, returncode 0, exact-line stdout"
+    ]
+  },
+  "wording": "Raw 047 outcome.json remains INVALID as recorded (success/path_info_ok/valid_realization JSON false). Distinct amended classification of existing frvy7jwa (drv q4gx04np) with nix_exit=0 and recorded bin_ghc_ok=true; daemon/default-store path-info is corroboration only. Not a rewrite of outcome.json. Not AC6. First realization is not reproducibility. 34+88 uncovered.",
+  "ac6": false,
+  "push": false,
+  "history_rewrite": false,
+  "docs_progress_edited": false,
+  "serial_gates_run": false
+}

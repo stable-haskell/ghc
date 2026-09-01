@@ -1,0 +1,16 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_coordinator_authored_closure": true,
+  "payload": "053-review-reviewer-final-identity.json",
+  "sha256": "c6fc066290eae2f43389ddfb4f9e24b363133fe9123abb4b6a13e492f22fb7a8",
+  "payload_bytes": 1831,
+  "reviewer_identity_in_payload": "01a05cae-576c-7c62-b8e4-102a0a4f0f85",
+  "spawn_id": "01a05cae-576c-7c62-b8e4-102a0a4f0f85",
+  "resume_task_id": "01a05cb3-bfdf-7bc1-897f-8da5e353588e",
+  "prior_4b0cc894_unedited": true,
+  "verdict": "ACCEPT",
+  "did_not_edit_047": true,
+  "did_not_edit_051": true,
+  "did_not_edit_053": true,
+  "did_not_rerun_053": true
+}

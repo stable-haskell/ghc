@@ -1,0 +1,11 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "not_yet_authorizing_until_identity_in_payload": true,
+  "payload": "triage-reviewer-final.json",
+  "sha256": "56f8817084c2b6deba3e4fb2dd080c2c7c950b560a06730d8131fb8324f4be29",
+  "payload_bytes": 2879,
+  "actual_spawn_subagent_id": "01a05cc9-af3e-76c3-8099-551fc4eace1d",
+  "payload_reviewer_identity": "UNKNOWN_SPAWN_ID_DO_NOT_INVENT",
+  "ready_log_unedited": true,
+  "ready_log_sha256": "a07047245dafec74675dd15ae4cae492c142051b5657ae854650f4c0aa9ba10f"
+}

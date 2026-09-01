@@ -1,0 +1,22 @@
+{
+  "kind": "docs-review-window-facts",
+  "not_an_oracle": true,
+  "operator_authority": "absent",
+  "html_edited": false,
+  "established_methods": [
+    "python3 scripts/review_status.py",
+    "git describe --tags --match 'review-*'",
+    "git rev-list --count <tag>..HEAD"
+  ],
+  "last_review_tag": "review-596",
+  "commits_since_review": 28,
+  "review_gate_due": false,
+  "describe": "review-596-28-ga685b12",
+  "head": "a685b12f054880185816d12296399200f311d092",
+  "git_rev_list_count_HEAD": 640,
+  "git_rev_list_count_HEAD_is_not_a_guess_for_261": true,
+  "stale_html_clause": "261 technical commits through c7abca0",
+  "stale_html_clause_action": "remove_or_qualify_never_guess",
+  "do_not_guess_technical_commit_count": true,
+  "note": "Authoritative current values for a later docs update after ACCEPT + characterization + post-fix closure. Do not edit docs/progress in 050 review."
+}

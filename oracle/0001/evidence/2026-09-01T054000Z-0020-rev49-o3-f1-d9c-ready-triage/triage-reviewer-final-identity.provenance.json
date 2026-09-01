@@ -1,0 +1,13 @@
+{
+  "kind": "reviewer-payload-byte-preservation",
+  "payload": "triage-reviewer-final-identity.json",
+  "sha256": "71eba1702b9dc60f41a977f3c4bf4d9f1bbf423effbec9dde919f2ab06d152ab",
+  "payload_bytes": 3287,
+  "reviewer_identity_in_payload": "01a05cc9-af3e-76c3-8099-551fc4eace1d",
+  "spawn_id": "01a05cc9-af3e-76c3-8099-551fc4eace1d",
+  "resume_task_id": "01a05cd2-0a30-7262-b39a-4f6c9b14386e",
+  "prior_56f88170_unedited": true,
+  "ready_log_sha256": "a07047245dafec74675dd15ae4cae492c142051b5657ae854650f4c0aa9ba10f",
+  "READY_EXIT": 2,
+  "commit_permitted": false
+}

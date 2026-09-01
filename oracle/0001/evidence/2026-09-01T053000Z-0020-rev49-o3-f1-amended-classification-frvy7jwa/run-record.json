@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "nix",
+    "path-info",
+    "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14"
+  ],
+  "calls": [
+    [
+      "nix",
+      "path-info",
+      "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14"
+    ]
+  ],
+  "did_not_use_051": true,
+  "evaluator": "scripts/nix_realization_evaluate.py",
+  "expected_out": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14",
+  "function": "path_info_ok",
+  "kind": "amended-classification-path-info-run",
+  "legacy_not_called": true,
+  "nix_build": false,
+  "path_info_err": "",
+  "path_info_ok": true,
+  "returncode": 0,
+  "same_drv_check": false,
+  "stderr": "",
+  "stdout": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14\n"
+}

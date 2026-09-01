@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,12 +41,13 @@ DISCOVERY_TRACE_NAME = "bounded-discovery-trace.json"
 PROCESS_SHAPE_NAME = "process-shape-snapshot.json"
 
 
-def _preflight_deadline() -> PreflightDeadline:
+def _preflight_deadline(*, started: float | None = None) -> PreflightDeadline:
     from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
 
+    start = time.monotonic() if started is None else started
     return PreflightDeadline.from_deadlines(
         d9c_supervision_deadlines_from_probe_contract(load_probe_contract()),
-        started_monotonic=0.0,
+        started_monotonic=start,
     )
 
 
@@ -235,6 +237,7 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
             PINNED_TOKEN,
             supervision_deadlines=_probe_deadlines(),
             started_monotonic=1000.0,
+            monotonic_now=lambda: 1000.2,
         )
         sample, observation = _ok_sample_and_observation()
 
@@ -244,7 +247,7 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
         ), mock.patch(
             "d9c_live_attribution_probe.observe_nix_build_tree_bounded",
             return_value=observation,
-        ), mock.patch("time.monotonic", side_effect=[1000.0, 1000.2]):
+        ):
             observer(4242)
 
         tel = observer.to_builder_window_telemetry(

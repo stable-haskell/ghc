@@ -1,0 +1,17 @@
+{
+  "kind": "tdd-green-post-characterization-metadata",
+  "not_the_frozen_green_artifact": true,
+  "frozen_green_log": "green-unittest.log",
+  "frozen_green_sha256": "3facdb15fd10b315edea4eaede1c9cb11d2b6440d132c5b7d53b960909cc7699",
+  "frozen_green_unchanged": true,
+  "command": "timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+  "log": "green-unittest-post-characterization.log",
+  "log_sha256": "9868d1727768f73409de0205241c502f06d44da4260a215af7a29fcca331fa87",
+  "ran_tests": 21,
+  "result": "OK",
+  "exit": 0,
+  "test_file_sha256_pre_characterization": "f3efd12062f5f2a1491a2410f5522e64db5c40d535e677c0ddae130cf8241cad",
+  "test_file_sha256_post_characterization": "26f5bb146d93fb5ebf8799df497e630338085fcd27f1bf9c542306c7976be8a9",
+  "raw_047_supervise_sha256_unchanged": "157df7eb64868b85b21bae2afc078df376a9a297048572ce3feb698a618d57dd",
+  "note": "050 P1 characterization: valid_realization is False; bin_ghc_ok is True; exact check: prerequisite parse. Frozen 19-test GREEN preserved."
+}

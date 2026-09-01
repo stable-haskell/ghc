@@ -1,0 +1,11 @@
+{
+  "kind": "revoked-closure-payload",
+  "not_an_oracle": true,
+  "not_a_verdict": true,
+  "revoked_payload": "postfix-closure-reviewer-final.json",
+  "revoked_sha256": "901ffb5963dabdc30606c36609c4f33ab14a0a2f1b7680ec6fb4ae8136f26a2c",
+  "reviewer_identity_in_payload": "01a05b77-8157-7252-b8b5-f19ba3a70cb5",
+  "reason": "Payload checked bare python3 unittest, not the required exact bounded Nix command: timeout 120 nix develop -c python3 -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v",
+  "payload_bytes_preserved_unedited": true,
+  "do_not_use_as_authorizing_closure": true
+}

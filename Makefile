@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -21,8 +21,11 @@ progress-report-check: ## Validate the Goal 0020 HTML progress report
 supervisor-launch-check: ## Audit standing-auth launch-verification evidence rules
 	@$(PYTHON) -m unittest tests.provenance.test_supervisor_launch_verification -v
 
+nix-realization-evaluate-check: ## Default-store path-info evaluator; raw 047 frozen
+	@$(PYTHON) -m unittest tests.provenance.test_nix_path_info_store_local_049000Z -v
+
 d9c-attribution-probe-check: ## D9c live attribution probe design + implementation tests (no live execution)
-	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_live_attribution_probe_execution_preflight tests.provenance.test_d9c_live_attribution_probe_execution_review_binding tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence tests.provenance.test_d9c_bounded_sampler_design tests.provenance.test_d9c_attribution_probe_stimulus_recipe -v
+	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_live_attribution_probe_execution_preflight tests.provenance.test_d9c_live_attribution_probe_execution_review_binding tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence tests.provenance.test_d9c_bounded_sampler_design tests.provenance.test_d9c_attribution_probe_stimulus_recipe tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice3_daemon_disappearance -v
@@ -36,7 +39,7 @@ ifndef EVIDENCE_DIR
 endif
 	@$(PYTHON) scripts/d9c_live_attribution_probe.py --evidence-dir "$(EVIDENCE_DIR)" $(if $(CONTRACT_PATH),--contract-path "$(CONTRACT_PATH)",)
 
-check: validate source-verify foundation-tests progress-report-check supervisor-launch-check d9c-attribution-probe-check ## Run all currently available checks
+check: validate source-verify foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 ready: check review-status resources ## Verify the scaffold is ready for the next goal
