@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6311,
+  "file_count": 6312,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 164531,
-      "sha256": "735568074484fef3175254f55801653d12cd7881270742e51417195f5780313c"
+      "bytes": 165155,
+      "sha256": "04d7d1188ad720b57d30a94b8aa7455a469e5883fa89d5a29a8029bbdc77aa7e"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 183982,
-      "sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4"
+      "bytes": 191864,
+      "sha256": "4b559e2fd0188c5c977500470308f74ef9e52aa0e106c691b9ca4ededda36550"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -30853,6 +30853,11 @@
       "path": "tests/provenance/test_optp_out_stable.py",
       "bytes": 78895,
       "sha256": "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09"
+    },
+    {
+      "path": "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py",
+      "bytes": 17359,
+      "sha256": "ebadeecabed6e697bf2bfd117b3070b017064c929de69e4dce75d58c2e8dcf5a"
     },
     {
       "path": "tests/provenance/test_optp_shadow_lifecycle.py",

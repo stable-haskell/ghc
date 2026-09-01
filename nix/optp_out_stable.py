@@ -206,6 +206,14 @@ fix: extend ``materialize_package_dist_build_configure_headers`` to also copy
 top-level regular ``*.hs-incl`` (``name.endswith('.hs-incl')``); still no
 ``.hs``, bare ``.incl``, objects, nested trees, or arbitrary suffixes.
 
+Revision 49 (039000Z/040000Z semantic): P-DET-OPTP-RTS-LIB-INCLUDE-GHCVERSION.
+037/038 named the 199 remap UsageFile channel as absolute
+``rts-1.0.3/include`` plus forced ``-include`` ghcversion. 039/040 O3:
+materialize ``$out`` ``rts-[0-9]*`` include (not ``rts-headers-`` / ``rts-fs-``)
+into SHADOW, inject relative ``-I``, and rebase/inject relative
+``-ghcversion-file``. Package.conf read-only. Does not cover 34 minorities
+or 88 stage1 non-hi. Not AC6.
+
 Revision 49 (210000Z semantic): P-DET-OPTP-SIMPLE-OUT-INCLUDE-MATERIALIZE.
 210000Z F2: stabilize rewrote ``-I$out/include`` to relative SHADOW without
 copying headers (CPP UsageFile could not use the relative path until a
@@ -3266,6 +3274,205 @@ def inject_rts_headers_shadow_include(
     return new[:insert_at] + inject_flags + new[insert_at:]
 
 
+def is_rts_lib_unit(pid: str) -> bool:
+    """True for ``rts-[0-9]*`` package ids, excluding headers/fs families."""
+    if not pid.startswith("rts-"):
+        return False
+    if pid.startswith("rts-headers-") or pid.startswith("rts-fs-"):
+        return False
+    return True
+
+
+def find_rts_out_include_dirs(argv: list[str], out: str) -> list[str]:
+    """Return $out-rooted rts-lib include-dirs that contain ghcversion.h.
+
+    Discovers ``-package-db`` and ``-package-id`` matching ``is_rts_lib_unit``.
+    Also scans each db for ``rts-*.conf`` whose stem is an rts-lib unit so
+    wired-in/transitive compiles without ``-package-id rts-…`` still match
+    this 199-seed channel. Never writes package.conf. Fail closed on I/O.
+    """
+    pkg_dbs: list[str] = []
+    rts_ids: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "-package-db" and i + 1 < len(argv):
+            pkg_dbs.append(argv[i + 1])
+            i += 2
+            continue
+        if a.startswith("-package-db=") and len(a) > len("-package-db="):
+            pkg_dbs.append(a[len("-package-db=") :])
+            i += 1
+            continue
+        if a == "-package-id" and i + 1 < len(argv):
+            pid = argv[i + 1]
+            if is_rts_lib_unit(pid):
+                rts_ids.append(pid)
+            i += 2
+            continue
+        if a.startswith("-package-id=") and len(a) > len("-package-id="):
+            pid = a[len("-package-id=") :]
+            if is_rts_lib_unit(pid):
+                rts_ids.append(pid)
+            i += 1
+            continue
+        i += 1
+    if not pkg_dbs:
+        return []
+    conf_pids: list[str] = []
+    seen_pid: set[str] = set()
+    for pid in rts_ids:
+        if pid not in seen_pid:
+            seen_pid.add(pid)
+            conf_pids.append(pid)
+    for db in pkg_dbs:
+        dbp = Path(db)
+        try:
+            if not dbp.is_dir():
+                continue
+            names = sorted(
+                p.name
+                for p in dbp.iterdir()
+                if p.is_file() and not p.is_symlink() and p.name.endswith(".conf")
+            )
+        except OSError:
+            continue
+        for name in names:
+            stem = name[: -len(".conf")]
+            if not is_rts_lib_unit(stem):
+                continue
+            if stem not in seen_pid:
+                seen_pid.add(stem)
+                conf_pids.append(stem)
+    if not conf_pids:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for pid in conf_pids:
+        for db in pkg_dbs:
+            conf = Path(db) / f"{pid}.conf"
+            for inc in parse_package_conf_include_dirs(str(conf)):
+                if out_relative_suffix(inc, out) is None:
+                    continue
+                try:
+                    if not (Path(inc) / "ghcversion.h").is_file():
+                        continue
+                    if (Path(inc) / "ghcversion.h").is_symlink():
+                        continue
+                except OSError:
+                    continue
+                key = posix(os.path.normpath(inc))
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append(inc)
+    return found
+
+
+def _maybe_rebase_ghcversion_file_value(val: str, rel_gv: str, out: str) -> str:
+    """Rebase $out-rooted ghcversion-file values to SHADOW; leave others."""
+    if not val:
+        return val
+    if val == SHADOW_DIRNAME or val.startswith(SHADOW_DIRNAME + "/"):
+        return val
+    raw = val[1:] if val.startswith("=/") else val
+    if not raw.startswith("/"):
+        return val
+    if out_relative_suffix(raw, out) is None:
+        return val
+    return rel_gv
+
+
+def _rebase_or_inject_ghcversion_file(
+    argv: list[str], rel_gv: str, out: str
+) -> list[str]:
+    """Rebase abs $out -ghcversion-file to split relative; inject if missing.
+
+    Primary path is rebase of split or attached ``-ghcversion-file=``.
+    Inject-when-absent is discovery-gated by the caller (rel_gv exists).
+    Non-$out values are left unchanged. Attached $out forms become split
+    relative so remainder ``=/abs`` cannot join cwd (FS1 lesson).
+    """
+    new: list[str] = []
+    i = 0
+    seen_slot = False
+    while i < len(argv):
+        a = argv[i]
+        if a == "-ghcversion-file" and i + 1 < len(argv):
+            val = argv[i + 1]
+            new.extend(
+                ["-ghcversion-file", _maybe_rebase_ghcversion_file_value(val, rel_gv, out)]
+            )
+            seen_slot = True
+            i += 2
+            continue
+        if a.startswith("-ghcversion-file=") and len(a) > len("-ghcversion-file="):
+            val = a[len("-ghcversion-file=") :]
+            new_val = _maybe_rebase_ghcversion_file_value(val, rel_gv, out)
+            if new_val != val and (
+                new_val == SHADOW_DIRNAME or new_val.startswith(SHADOW_DIRNAME + "/")
+            ):
+                new.extend(["-ghcversion-file", new_val])
+            else:
+                new.append("-ghcversion-file=" + new_val)
+            seen_slot = True
+            i += 1
+            continue
+        new.append(a)
+        i += 1
+    if seen_slot:
+        return new
+    insert_at = len(new)
+    for idx, tok in enumerate(new):
+        if tok == "-package-db" or tok.startswith("-package-db="):
+            insert_at = idx
+            break
+    return new[:insert_at] + ["-ghcversion-file", rel_gv] + new[insert_at:]
+
+
+def inject_rts_shadow_include_and_ghcversion_file(
+    argv: list[str],
+    out: str,
+    rel_base: str,
+    roots: list[str],
+    created: list[str],
+) -> list[str]:
+    """Inject SHADOW ``-I`` + relative ``-ghcversion-file`` for rts-lib units.
+
+    039/040 O3: cmdline ``-I`` covers MachDeps/autoconf/nested UsageFiles;
+    relative ``-ghcversion-file`` covers forced ``-include`` ghcversion.
+    No-op when no $out-rooted rts-lib include-dir with ghcversion.h.
+    """
+    incs = find_rts_out_include_dirs(argv, out)
+    if not incs:
+        return list(argv)
+    inject_flags: list[str] = []
+    rel_gv: str | None = None
+    for abs_inc in incs:
+        rel = materialize_include_tree(abs_inc, out, rel_base, roots, created)
+        flag = "-I" + rel
+        if flag not in argv and flag not in inject_flags:
+            inject_flags.append(flag)
+        gv_rel = posix(rel + "/ghcversion.h")
+        gv_path = Path(rel_base) / Path(*gv_rel.split("/"))
+        try:
+            if rel_gv is None and gv_path.is_file() and not gv_path.is_symlink():
+                rel_gv = gv_rel
+        except OSError:
+            pass
+    new = list(argv)
+    if inject_flags:
+        insert_at = len(new)
+        for idx, tok in enumerate(new):
+            if tok == "-package-db" or tok.startswith("-package-db="):
+                insert_at = idx
+                break
+        new = new[:insert_at] + inject_flags + new[insert_at:]
+    if rel_gv is not None:
+        new = _rebase_or_inject_ghcversion_file(new, rel_gv, out)
+    return new
+
+
 def _package_dist_build_top_level_materialize_name(name: str) -> bool:
     """Top-level regular configure ``.h`` or generated ``*.hs-incl`` only."""
     if name.endswith(".hs-incl"):
@@ -3396,7 +3603,10 @@ def stabilize_out_rooted_includes_and_outdirs(
     if not has_target:
         # 134500Z L1: still inject rts-headers shadow -I when package-id is
         # present even if no $out -I/outdir rewrite targets exist.
-        if find_rts_headers_out_include_dirs(argv, out):
+        # 039/040 O3: same for rts-lib include + relative -ghcversion-file.
+        if find_rts_headers_out_include_dirs(argv, out) or find_rts_out_include_dirs(
+            argv, out
+        ):
             cwd_real = os.path.realpath(cwd)
             rel_base = cwd_real
             if not (
@@ -3424,6 +3634,9 @@ def stabilize_out_rooted_includes_and_outdirs(
                 rel_base = rel_base_opt
             injected = inject_rts_headers_shadow_include(
                 list(argv), out, rel_base, roots, created
+            )
+            injected = inject_rts_shadow_include_and_ghcversion_file(
+                injected, out, rel_base, roots, created
             )
             exec_cwd: str | None = None
             if os.path.realpath(rel_base) != cwd_real:
@@ -3543,6 +3756,10 @@ def stabilize_out_rooted_includes_and_outdirs(
 
     # 134500Z L1: inject materialized rts-headers -I (UsageFile metadata only).
     new = inject_rts_headers_shadow_include(new, out, rel_base, roots, created)
+    # 039/040 O3: rts-lib SHADOW -I + relative -ghcversion-file (199 channel).
+    new = inject_rts_shadow_include_and_ghcversion_file(
+        new, out, rel_base, roots, created
+    )
 
     if any(a == "-I." or a.startswith("-iquote") for a in new if a not in argv):
         raise OptPOutStableError("refusing to add include search path")
