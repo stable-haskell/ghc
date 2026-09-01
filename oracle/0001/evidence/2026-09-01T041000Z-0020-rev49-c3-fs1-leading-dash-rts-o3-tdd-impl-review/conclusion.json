@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "kind": "rts-o3-tdd-impl-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review",
+  "subject_commit": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "parent_head": "97127b8355697efe71579653d48128bfb65fd802",
+  "production_tdd_parent": "0d969a9945ab9d944353e951ce8498220871804c",
+  "authorization_consumed": "2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "impl_accepted": true,
+  "tests_accepted": true,
+  "allowlist_honored": true,
+  "errata_bound": true,
+  "design_surface_honored": true,
+  "exact_named_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "root_frontier_closed": false,
+  "first_realization_permitted": false,
+  "p0": [
+    "Do not treat TDD green as Rule-14 permission",
+    "Do not nix-build / write AUTHORIZED / retry from this review",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not claim coverage of 34 minorities or 88 stage1 non-hi",
+    "Do not push"
+  ],
+  "p1": [
+    "Allowlisted O3 stabilize() helpers match 039/040 design; L1 coexist green; parent red verified",
+    "Package.conf read-only; L1 extend-only; no Option A / Paths_*",
+    "040 errata 1-4 bound in impl and tests"
+  ],
+  "p2": [
+    "F1: transform()/absolutize attached-form leftover $out token is untested on this TDD surface; blocks Rule-14",
+    "F2: is_rts_lib_unit docstring vs startswith implementation",
+    "F3: 34/88/Not AC6 comment latch is not behavioral",
+    "Optional live O3 UsageFile re-probe still not completed (040 errata 5)"
+  ],
+  "errata": [
+    "Full transform() path: pre-existing absolutize of attached -ghcversion-file=/abs drops '=' and yields -ghcversion-file/abs; O3 inject-when-missing then adds relative -ghcversion-file and leaves the mangled token. stabilize()-only suite does not cover this. Do not open Rule-14 on TDD green.",
+    "is_rts_lib_unit docstring says rts-[0-9]*; implementation is startswith('rts-') minus rts-headers-/rts-fs- as designed. Unversioned rts-headers / rts-fs stems would match the predicate; $out + ghcversion.h latches remain.",
+    "test_explicit_noncoverage_comment_in_module is comment-level only.",
+    "Optional live O3 re-probe from 040 errata 5 still not completed; stored option-probe.json interpretation unchanged.",
+    "Handoff hygiene in aac89ba (docs/progress/index.html, MANIFEST.json, SHA256SUMS) is expected and not a production allowlist breach."
+  ],
+  "permitted_action": "Accept allowlisted O3 local-no-Nix TDD impl at aac89ba as reviewed. Next is coordinator integration hygiene only if needed; do not nix-build or open Rule-14 from this verdict.",
+  "forbidden": [
+    "nix-build / Rule-14 / AUTHORIZED / retry from this review",
+    "edits outside the 040 touched_path_allowlist plus expected handoff hygiene",
+    "package.conf mutation / Option A / Paths_* / GHC tree patches",
+    "claiming coverage of 34 minorities or 88 stage1 non-hi",
+    "AC6 / push / root_frontier_closed=true / first_realization_permitted=true",
+    "marking Goal 0020 complete"
+  ],
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_mark_goal_0020_complete": true,
+  "next": "Coordinator may record this ACCEPT-WITH-ERRATA. Do not open Rule-14, do not nix-build, do not claim AC6, do not push, and do not treat 34 or 88 as covered. A later review would be required before any supervised Rule-14 attempt, including wrap-path (absolutize then stabilize) accounting for F1.",
+  "recorded_at_utc": "2026-09-01T04:10:00Z"
+}

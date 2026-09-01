@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6312,
+  "file_count": 6317,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 165155,
-      "sha256": "04d7d1188ad720b57d30a94b8aa7455a469e5883fa89d5a29a8029bbdc77aa7e"
+      "bytes": 165810,
+      "sha256": "d58b17c63d773a8185a41aeb291e59b85d5c8b004f1ae0120c8ea02f14909101"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -30078,6 +30078,31 @@
       "path": "oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/review.json",
       "bytes": 4812,
       "sha256": "2ab04fef4554cd8057b202fd412ea10bf530c40baa1983706a628c47dbffb45c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/README.md",
+      "bytes": 1725,
+      "sha256": "de65ac6b8568a08d3e3a55ba146240dba0f7668f6392782be63d0842512464fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/REVIEW.md",
+      "bytes": 13743,
+      "sha256": "b1dfce29f5e7e167bbc49efb25860d84da75a71d7b1a987f1155553d6d0dc46a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "5d3ea227cef87b7bea112fa8e8d2f7af5e57d235657bacbe125c532198614776"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/conclusion.json",
+      "bytes": 4019,
+      "sha256": "f56dff86a9148710ffd2b203efa2f01618c600ac5729a79733f25dedc23fcc56"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/review.json",
+      "bytes": 9552,
+      "sha256": "bc855791c937789437d423a72a109abe2d5dc2d126658a7a98f7885bbb67fcb0"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

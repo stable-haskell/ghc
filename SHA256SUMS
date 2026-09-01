@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-04d7d1188ad720b57d30a94b8aa7455a469e5883fa89d5a29a8029bbdc77aa7e  docs/progress/index.html
+d58b17c63d773a8185a41aeb291e59b85d5c8b004f1ae0120c8ea02f14909101  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -6013,6 +6013,11 @@ e93830804862809b933f2679758800fc1d856d657012730dc6490e546dc9f14e  oracle/0001/ev
 cd92735c5119ab5c4bfb536a87850c0a63e8612e1b388a976b63737a6bc4e768  oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/SHA256SUMS
 1a32e8838e283ba5e7d9aba5fa8cacc33800ce2cea473a38dce8c6e09a169310  oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/conclusion.json
 2ab04fef4554cd8057b202fd412ea10bf530c40baa1983706a628c47dbffb45c  oracle/0001/evidence/2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review/review.json
+de65ac6b8568a08d3e3a55ba146240dba0f7668f6392782be63d0842512464fa  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/README.md
+b1dfce29f5e7e167bbc49efb25860d84da75a71d7b1a987f1155553d6d0dc46a  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/REVIEW.md
+5d3ea227cef87b7bea112fa8e8d2f7af5e57d235657bacbe125c532198614776  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/SHA256SUMS
+f56dff86a9148710ffd2b203efa2f01618c600ac5729a79733f25dedc23fcc56  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/conclusion.json
+bc855791c937789437d423a72a109abe2d5dc2d126658a7a98f7885bbb67fcb0  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

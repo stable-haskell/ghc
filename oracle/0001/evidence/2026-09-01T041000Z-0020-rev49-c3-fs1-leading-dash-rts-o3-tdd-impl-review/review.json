@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_rts_o3_tdd_impl_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject_commit": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "subject_subject_line": "Implement O3 rts-lib SHADOW -I and relative -ghcversion-file.",
+  "parent_head": "97127b8355697efe71579653d48128bfb65fd802",
+  "production_tdd_parent": "0d969a9945ab9d944353e951ce8498220871804c",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "llm_attribution_present": false,
+  "authorization_consumed": "2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review",
+  "authorization_scope": "local_no_nix_tdd_implementation_step_named_surface",
+  "prior_review": "2026-09-01T040000Z-0020-rev49-c3-fs1-leading-dash-rts-usagefile-tdd-design-review",
+  "prior_permissions": {
+    "design_accepted": true,
+    "test_edit_permitted": true,
+    "implementation_permitted": true,
+    "fix_permitted": true,
+    "local_no_nix_tdd_implementation_step_permitted": true,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "ac6": false,
+    "push": false,
+    "root_frontier_closed": false,
+    "named_partial_fix_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only"
+  },
+  "exact_named_surface": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py"
+  ],
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py",
+    "docs/progress/index.html",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "hygiene_paths_expected": [
+    "docs/progress/index.html",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "protected_paths_edited": [],
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "independent_checks": {
+    "subject_commit_is_aac89ba": true,
+    "parent_is_97127b8": true,
+    "production_tdd_parent_is_0d969a9": true,
+    "allowlisted_production_and_test_only_plus_hygiene": true,
+    "no_goals_adr_oracle_expected_flake_sources_artifacts_edits": true,
+    "l1_test_blob_unchanged": true,
+    "l1_test_blob": "6103840e58e04fd91e8d8490e7c1ffdfe3533201",
+    "git_diff_check_clean": true,
+    "no_llm_attribution": true,
+    "parent_lacks_o3_helpers": true,
+    "parent_stabilize_leaves_abs_ghcversion_file": true,
+    "parent_stabilize_no_shadow_rts_lib_I": true,
+    "specified_unittests_ok": true,
+    "specified_unittest_n": 23,
+    "specified_unittest_wall_s": 0.147,
+    "o3_tests_n": 16,
+    "l1_tests_n": 7,
+    "inv_test_001_oracles_unedited": true,
+    "inv_test_003_no_test_weakening": true,
+    "goal_0020_ac6_still_unchecked": true,
+    "manifest_sha_match_allowlisted_and_progress": true,
+    "optp_sha256": "4b559e2fd0188c5c977500470308f74ef9e52aa0e106c691b9ca4ededda36550",
+    "o3_test_sha256": "ebadeecabed6e697bf2bfd117b3070b017064c929de69e4dce75d58c2e8dcf5a",
+    "errata_1_bound": true,
+    "errata_2_bound": true,
+    "errata_3_bound": true,
+    "errata_4_bound": true,
+    "errata_5_unchanged_no_live_reprobe": true,
+    "wire_in_early_no_has_target_branch": true,
+    "wire_in_end_inject": true,
+    "l1_extend_only": true,
+    "package_conf_read_only": true,
+    "no_option_a_paths_star_broaden": true,
+    "no_nix_build_this_review": true,
+    "no_authorized_written": true,
+    "no_rule14_opened": true,
+    "nearby_094800Z_live_sha_stale_on_parent_already": true
+  },
+  "errata_040_binding": [
+    {
+      "id": 1,
+      "text": "ghcversion-file inject-when-missing must be fail-closed and discovery-gated; primary path is rebase of abs $out -ghcversion-file including attached form",
+      "bound": true,
+      "sites": [
+        "nix/optp_out_stable.py:3372-3430",
+        "nix/optp_out_stable.py:3446-3472"
+      ]
+    },
+    {
+      "id": 2,
+      "text": "package-db scan without -package-id is broader than L1; keep is_rts_lib_unit + $out + ghcversion.h latches; never write conf",
+      "bound": true,
+      "sites": [
+        "nix/optp_out_stable.py:3286-3368",
+        "nix/optp_out_stable.py:3160-3166"
+      ]
+    },
+    {
+      "id": 3,
+      "text": "do not broaden predicate beyond rts-lib units (exclude rts-headers/rts-fs; no libffi/ghc-internal)",
+      "bound": true,
+      "sites": [
+        "nix/optp_out_stable.py:3277-3282",
+        "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py:171-181"
+      ]
+    },
+    {
+      "id": 4,
+      "text": "third materialize failing-first test is soft; gate on inject -I and inject/rebase -ghcversion-file reds",
+      "bound": true,
+      "sites": [
+        "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py:111-168"
+      ]
+    },
+    {
+      "id": 5,
+      "text": "optional live O3 re-probe not completed cleanly in-session; stored probe interpretation confirmed",
+      "bound": true,
+      "note": "this TDD slice did not add a live UsageFile probe; stored option-probe.json interpretation unchanged"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "medium",
+      "kind": "question",
+      "label": "INFERENCE plus FACT probe; live impact HYPOTHESIS",
+      "summary": "absolutize of attached -ghcversion-file=$out/... drops '=' (pre-existing 094800Z); O3 then inject-when-missing adds relative flag and leaves mangled $out token. stabilize()-only TDD does not cover transform() order.",
+      "path": "nix/optp_out_stable.py",
+      "lines": "2537,2578-2580,2632-2638,3401-3430,4040-4045",
+      "blocks_rule14": true,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F2",
+      "severity": "low",
+      "kind": "errata",
+      "label": "FACT",
+      "summary": "is_rts_lib_unit docstring says rts-[0-9]*; impl is startswith('rts-') minus headers/fs as designed. rts-headers / rts-fs without version suffix would match the predicate; $out+ghcversion.h latches remain.",
+      "path": "nix/optp_out_stable.py",
+      "lines": "3277-3282",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F3",
+      "severity": "low",
+      "kind": "errata",
+      "label": "FACT",
+      "summary": "test_explicit_noncoverage_comment_in_module is a comment-level 34/88/Not AC6 latch, not behavioral coverage of those channels.",
+      "path": "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py",
+      "lines": "8-10,437-441",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    }
+  ],
+  "commands": [
+    "git rev-parse HEAD",
+    "git show --stat --format=fuller aac89ba59519eaf65c16e88b0ea1840670eb1875",
+    "git show --name-status aac89ba59519eaf65c16e88b0ea1840670eb1875",
+    "git diff --name-only 97127b8355697efe71579653d48128bfb65fd802 aac89ba59519eaf65c16e88b0ea1840670eb1875 -- goals docs/adr oracle/expected schemas flake.nix flake.lock sources artifacts state AGENTS.md Agents.md",
+    "git diff --check 97127b8355697efe71579653d48128bfb65fd802 aac89ba59519eaf65c16e88b0ea1840670eb1875",
+    "python3 -m py_compile nix/optp_out_stable.py tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py",
+    "python3 -m unittest tests.provenance.test_optp_rts_include_ghcversion_usagefile_039000Z tests.provenance.test_l1_rts_headers_inject_I_134500Z -v",
+    "python3 parent-red and absolutize-interaction probe (importlib on git show 97127b8:nix/optp_out_stable.py; no nix-build)"
+  ],
+  "unittest": {
+    "command": "python3 -m unittest tests.provenance.test_optp_rts_include_ghcversion_usagefile_039000Z tests.provenance.test_l1_rts_headers_inject_I_134500Z -v",
+    "nix_build": false,
+    "result": "OK",
+    "ran": 23,
+    "wall_s": 0.147
+  },
+  "decisions": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "impl_accepted": true,
+    "tests_accepted": true,
+    "allowlist_honored": true,
+    "errata_bound": true,
+    "design_surface_honored": true,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "ac6": false,
+    "push": false,
+    "root_frontier_closed": false,
+    "first_realization_permitted": false
+  },
+  "p0": [
+    "Do not treat TDD green as Rule-14 permission",
+    "Do not nix-build / write AUTHORIZED / retry from this review",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not claim coverage of 34 minorities or 88 stage1 non-hi",
+    "Do not push"
+  ],
+  "p1": [
+    "Allowlisted O3 stabilize() helpers match 039/040 design; L1 coexist green; parent red verified",
+    "Package.conf read-only; L1 extend-only; no Option A / Paths_*",
+    "040 errata 1-4 bound in impl and tests"
+  ],
+  "p2": [
+    "F1: transform()/absolutize attached-form leftover $out token is untested on this TDD surface; blocks Rule-14",
+    "F2: is_rts_lib_unit docstring vs startswith implementation",
+    "F3: 34/88/Not AC6 comment latch is not behavioral",
+    "Optional live O3 UsageFile re-probe still not completed (040 errata 5)"
+  ],
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_mark_goal_0020_complete": true,
+  "did_not_claim_ac6": true,
+  "recorded_at_utc": "2026-09-01T04:10:00Z"
+}
