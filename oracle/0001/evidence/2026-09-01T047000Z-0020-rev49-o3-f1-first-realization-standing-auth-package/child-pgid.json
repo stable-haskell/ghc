@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "kind": "first-realization-child-pgid",
+  "child_pid": 84400,
+  "child_pgid": 84400,
+  "supervisor_pid": 84399,
+  "started_utc": "2026-09-01T02:54:24Z",
+  "reattach_policy": "never_second_nix_attempt; reattach_supervise.py <pgid> only",
+  "drv": "/nix/store/q4gx04npz6l03s8vjag90m3z4ni1vh26-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14"
+}
