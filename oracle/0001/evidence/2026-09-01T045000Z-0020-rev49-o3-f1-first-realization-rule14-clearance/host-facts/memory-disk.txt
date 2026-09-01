@@ -1,0 +1,50 @@
+=== vm_stat ===
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                     4711.
+Pages active:                                 427354.
+Pages inactive:                               394735.
+Pages speculative:                             31875.
+Pages throttled:                                   0.
+Pages wired down:                             656693.
+Pages purgeable:                                9388.
+"Translation faults":                   121063563650.
+Pages copy-on-write:                     21244232756.
+Pages zero filled:                       31188575538.
+Pages reactivated:                        2476901556.
+Pages purged:                              170578404.
+File-backed pages:                            349120.
+Anonymous pages:                              504844.
+Pages stored in compressor:                  1855616.
+Pages occupied by compressor:                 527230.
+Decompressions:                           2261825659.
+Compressions:                             2875329719.
+Pageins:                                  1778727112.
+Pageouts:                                   26085592.
+Swapins:                                    32496489.
+Swapouts:                                   50632297.
+Pages tagged:                                 580450.
+Pages tagged resident:                        537320.
+Pages tagged compressed:                       43130.
+Pages tag-storage:                             65536.
+Pages tag-storage holding tags:                18648.
+Pages tag-storage free:                          195.
+Pages tag-storage non-tag pageable:            46592.
+Pages tag-storage non-tag wired:                 101.
+Bytes of compressed tags:                    6701568.
+Tagged compressions:                        58180496.
+Tagged decompressions:                      54516284.
+
+=== sysctl hw ===
+hw.memsize: 34359738368
+hw.ncpu: 10
+hw.logicalcpu: 10
+hw.physicalcpu: 10
+
+physical_bytes=34359738368
+physical_gib=32.0
+worktree_disk_total_gib=3721.8
+worktree_disk_used_gib=2669.9
+worktree_disk_free_gib=1051.9
+nixstore_disk_total_gib=3721.8
+nixstore_disk_used_gib=2669.9
+nixstore_disk_free_gib=1051.9

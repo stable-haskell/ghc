@@ -1,0 +1,18 @@
+Filesystem                                                  Size  Used Avail Use% Mounted on
+/dev/disk3s1s1                                              3.7T  2.7T  1.1T  72% /
+/dev/disk3s6                                                3.7T  2.7T  1.1T  72% /System/Volumes/VM
+/dev/disk3s2                                                3.7T  2.7T  1.1T  72% /System/Volumes/Preboot
+/dev/disk3s4                                                3.7T  2.7T  1.1T  72% /System/Volumes/Update
+/dev/disk1s2                                                550M   23M  528M   5% /System/Volumes/xarts
+/dev/disk1s1                                                550M   23M  528M   5% /System/Volumes/iSCPreboot
+/dev/disk1s3                                                550M   23M  528M   5% /System/Volumes/Hardware
+/dev/disk3s7                                                3.7T  2.7T  1.1T  72% /nix
+/dev/disk5s1                                                 17G   17G  445M  98% /Library/Developer/CoreSimulator/Volumes/iOS_23F77
+/dev/disk7s1                                                2.2G  2.1G   73M  97% /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.Gp7iJU
+/Users/angerman/Downloads/CodexBar.app                      3.7T  1.5T  2.2T  41% /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/AppTranslocation/39248601-0AC0-4BEC-9364-73E5FB6F9E97
+//nas@helios64.local/TimeMachine                            6.3T  5.2T  1.1T  84% /Volumes/.timemachine/helios64.local/F0F7A722-A12E-4821-85EE-B7BEE9D4CBA3/TimeMachine
+/dev/disk9s1                                                 15T   14T  1.1T  93% /Volumes/Backups of Moritz’s MacBook Air
+/dev/disk2s1                                                5.0G  1.4G  3.7G  27% /System/Volumes/Update/SFR/mnt1
+/dev/disk3s1                                                3.7T  2.7T  1.1T  72% /System/Volumes/Update/mnt1
+com.apple.TimeMachine.2026-09-01-101812.local@/dev/disk3s5  3.7T  2.7T  1.1T  72% /Volumes/com.apple.TimeMachine.localsnapshots/Backups.backupdb/MacBook Air/2026-09-01-101812/Data
+com.apple.TimeMachine.2026-09-01-091749.local@/dev/disk3s5  3.7T  2.7T  1.1T  72% /Volumes/com.apple.TimeMachine.localsnapshots/Backups.backupdb/MacBook Air/2026-09-01-091749/Data

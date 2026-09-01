@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "drv": "/nix/store/q4gx04npz6l03s8vjag90m3z4ni1vh26-ghc-jvm-native-oracle-9.14.drv",
+  "drv_exists": true,
+  "expected_out": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14",
+  "expected_out_exists": false,
+  "expected_out_bin_ghc_exists": false,
+  "helper_store": "/nix/store/zxx400dmlyzkxgzy7l9k986qmvp2ljcq-optp_out_stable.py",
+  "helper_store_exists": true,
+  "helper_store_sha256": "92511ff42793d579e9008a29a246be9974c9ac39e440a4812a752932f5b34302",
+  "store_optp_matches_live": true,
+  "did_not_realize": true,
+  "old_drv_lpz9_is_this_drv": false,
+  "old_out_6zcyg977_is_this_out": false,
+  "prior_paths_present_not_this_attempt": {
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv": true,
+    "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv": true,
+    "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14": true
+  },
+  "note": "Prior outs/drvs cannot evaluate O3+F1 helper 92511ff4\u2026. First realization of NEW drv q4gx04np\u2026 is required. Same-drv --check of NEW drv is out of this authorization. Same-drv --check of OLD lpz9/6zcyg977 is forbidden as O3+F1 evaluation."
+}

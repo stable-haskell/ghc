@@ -1,0 +1,16 @@
+=== competing native-oracle nix-build ===
+NONE (no nix-build / nix build .#native-ghc / supervise_nix_build / reattach_supervise)
+
+=== nix-daemon ===
+63990  nix-daemon (host; not a realization)
+
+=== leftover host ghc-9.8.4 diagnostic (NOT native-oracle) ===
+15295 zsh wrapper (7d+)
+15311 ghc-9.8.4 @/tmp/t.rsp  rss=560KiB etime=07-01:32:11
+classification: hung diagnostic; not nix-build of .#native-ghc
+
+=== supervise.pid liveness ===
+ALIVE_SUPERVISE_PIDS=0
+
+=== this package AUTHORIZED ===
+absent (clearance must not write AUTHORIZED)

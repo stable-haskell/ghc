@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "kind": "competing-build-proof",
+  "collected_at_utc": "2026-09-01T02:16:33Z",
+  "concurrent_native_oracle_nix_build": false,
+  "alive_supervise_pid_files": 0,
+  "nix_daemon_present": true,
+  "nix_daemon_note": "pid 63990 /nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon \u2014 expected host daemon, not a native-oracle realization",
+  "leftover_host_ghc_diagnostic": {
+    "present": true,
+    "pid": 15311,
+    "ppid": 15295,
+    "pgid": 15295,
+    "rss_kb": 560,
+    "etime": "07-01:32:11",
+    "comm": "ghc-9.8.4 @.../tmp/t.rsp",
+    "classification": "FACT: hung host bootstrap GHC diagnostic, not nix-build of .#native-ghc. RSS ~560 KiB. Not a competing Goal-0020 realization.",
+    "blocks_heavy_slot": false
+  },
+  "stale_authorized_markers_untracked": true,
+  "stale_markers_not_this_attempt": true,
+  "this_package_authorized_absent": true
+}

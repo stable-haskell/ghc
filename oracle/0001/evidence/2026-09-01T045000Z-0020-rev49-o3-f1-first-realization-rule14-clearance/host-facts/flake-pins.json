@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "flake_lock_version": 7,
+  "inputs": {
+    "ghc-src": {
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "owner": "stable-haskell",
+      "repo": "ghc",
+      "type": "github",
+      "ref": null
+    },
+    "cabal-src": {
+      "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+      "owner": "stable-haskell",
+      "repo": "cabal",
+      "type": "github",
+      "ref": null
+    },
+    "hsc2hs-src": {
+      "rev": "d07eea1260894ce5fe456f881fbc62366c9eb1b7",
+      "narHash": "sha256-F/NTJpuqMNaaGLoZY9+5X6Z4BGzLtfIlh8Gf9YDU3ao=",
+      "owner": "stable-haskell",
+      "repo": "hsc2hs",
+      "type": "github",
+      "ref": null
+    },
+    "hackage-security-src": {
+      "rev": "baaad2e189a8203966f7d3f752a348f02eefd1b2",
+      "narHash": "sha256-mVWZCWGJKsSjQSqb5iw0Q8fmV+4aFZVL4zOmMaNnEhA=",
+      "owner": "stable-haskell",
+      "repo": "hackage-security",
+      "type": "github",
+      "ref": null
+    },
+    "hpc-bin-src": {
+      "rev": "5923da3fe77993b7afc15b5163cffcaa7da6ecf5",
+      "narHash": "sha256-i5L+P7OPpL3HTITteoigHrdt8C/u4PZxNt9XDQyNY5M=",
+      "owner": "stable-haskell",
+      "repo": "hpc-bin",
+      "type": "github",
+      "ref": null
+    },
+    "nixpkgs": {
+      "rev": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+      "narHash": "sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=",
+      "owner": "NixOS",
+      "repo": "nixpkgs",
+      "type": "github",
+      "ref": "nixpkgs-unstable"
+    }
+  }
+}

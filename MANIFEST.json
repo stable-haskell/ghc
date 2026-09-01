@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6334,
+  "file_count": 6362,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 167644,
-      "sha256": "05580ec2b3dd4c940b012a0c14332fed8ec0ad26f9ff7cf71261da2843d8d8e4"
+      "bytes": 168940,
+      "sha256": "f284d6baee7ef5223892fd0e251fbf99cd6a4a4593c7f7e3ed7f4cec2b71ba32"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -30183,6 +30183,146 @@
       "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/review.json",
       "bytes": 14456,
       "sha256": "a23e4dc1e32d94437f118e62fbc15708bbcfd14b85edfccff4567cd61fa272c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/README.md",
+      "bytes": 4194,
+      "sha256": "c13cdde8e1bf005fdefb48800b24e9a7014522cc4f0aa4dc64309602f09c2911"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/SHA256SUMS",
+      "bytes": 2116,
+      "sha256": "85eb7efe7880e8c26d6a4f04bafafb3cf68b9f233b3301f35bebb2fce3fa2c4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/coordinator-verification.json",
+      "bytes": 3789,
+      "sha256": "fe38466b99275954be2140f177542d01d8531b3584081cc3a5a6479e6230a8ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/dossier.json",
+      "bytes": 3671,
+      "sha256": "aa73e1800b329c89e4235348f997b2530abfc13a5c01ace59bbad70477d58d01"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/collected-at-utc.txt",
+      "bytes": 21,
+      "sha256": "369df50e83ec567ae92bdc086bf9e010d0beffdefe98efb717a07132111db863"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/competing-build-proof.json",
+      "bytes": 925,
+      "sha256": "358a1b18adecb848c71ba20266dea06e913970fa3ac051011bd0df88a8d2b34c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/df.txt",
+      "bytes": 2286,
+      "sha256": "b268a4e24bf1e72b63fdf6ddb42c539119d2a141eeaf4e1100482208efe09ccc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/drv-identity.json",
+      "bytes": 1636,
+      "sha256": "62ba69c21c876ba9266e6fafbf765b957a79b0fee7271fc53575d4176d0b6b9c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/flake-pins.json",
+      "bytes": 1643,
+      "sha256": "00850cd7494c6c249e94c57c8e53d3bc16ca3c2f877b3b0d86e10290038b8065"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/git-identity.txt",
+      "bytes": 628,
+      "sha256": "54d4c2832df334ad33ec765d0aa635ad9f97d4b2aec80d24401ec94f55699f2e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/live-helper.sha256",
+      "bytes": 496,
+      "sha256": "5f6e56836cc00102492545d2b3c8e799287bde31d67ce235b3de8bb5a54ecabf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b37de9bdd42f9c166f67d5f3b6fc1e4a436ad677229d56b49e7fcf7685268bc8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/make-review-status.txt",
+      "bytes": 77,
+      "sha256": "4331f5dc3148691c01758712bb598e6a0badc815124a603a3f93e066b4a5ff70"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/memory-disk.txt",
+      "bytes": 2177,
+      "sha256": "3f2bcc32e98379efe1ae8686d5a6a1411d2865c037baa2a30685946740c610b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/native-ghc.derivation-show.json",
+      "bytes": 7490,
+      "sha256": "6d3107fcb753f99dd19f1f99d00bec8bb32305ae7f283effdd06fd71d509b16d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/native-ghc.drvPath.txt",
+      "bytes": 75,
+      "sha256": "f3f488a439d15b31d0f8de76e79d1d92873e9bdc6ae5aac6dccaf85ee07671ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/native-ghc.outPath.txt",
+      "bytes": 71,
+      "sha256": "f8c149ced6670503845358f0c34736c9b86e682a1a399048eedd418eb1da9f69"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/process-inventory.raw.txt",
+      "bytes": 55295,
+      "sha256": "7eb9000c34966aa8f405dd230a58fd48f35ba6a741b3738d39012af60d6e5617"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/process-inventory.txt",
+      "bytes": 536,
+      "sha256": "2b8f5f78e2d5533528afa8bae462d2603519163a6ad0d5860490fa99f1c0d025"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts/store-presence.json",
+      "bytes": 1577,
+      "sha256": "a58db8d917162cbef3f3bb3f036b957b09c9351cd0566f6c6a17338db3819c5a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/preflight.md",
+      "bytes": 4136,
+      "sha256": "799bf12626d5c38135e9f445a6ef0d695b81f6d5e02490bddb57fca66441bdf5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/proposed-attempt.json",
+      "bytes": 2159,
+      "sha256": "7131782a9ed43f87340da7efc152af275b9728a10eb2289c0fd236ee395f8af5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T046000Z-0020-rev49-o3-f1-first-realization-rule14-clearance-review/README.md",
+      "bytes": 1732,
+      "sha256": "6f95e820e464c226bb9494f7d7919af1e46aaa8068a274953a854d427e9cebb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T046000Z-0020-rev49-o3-f1-first-realization-rule14-clearance-review/REVIEW.md",
+      "bytes": 20068,
+      "sha256": "bd468633fbe665a4adcbc0d1e43dbd57813c83110ad7a15cc0e69f0ccb3e9d50"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T046000Z-0020-rev49-o3-f1-first-realization-rule14-clearance-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "a1399258e487d8b5a7241ef9d69c430f2a517ac974082ff9dc9f73cb354f6157"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T046000Z-0020-rev49-o3-f1-first-realization-rule14-clearance-review/conclusion.json",
+      "bytes": 6369,
+      "sha256": "5a760b5413268e4544f930459d77df33eee7ef625b86048a68873c28697a49d5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T046000Z-0020-rev49-o3-f1-first-realization-rule14-clearance-review/review.json",
+      "bytes": 17492,
+      "sha256": "6bc2a1cdbedfe5dc193441e515158c8380df14195a200c50adcfb24e7a453acd"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

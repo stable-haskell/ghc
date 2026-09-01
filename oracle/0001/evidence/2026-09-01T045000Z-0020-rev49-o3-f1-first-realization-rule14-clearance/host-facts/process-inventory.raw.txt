@@ -1,0 +1,350 @@
+=== pgrep nix/supervise/native-ghc (filtered) ===
+30721
+30722
+
+=== pgrep -lf nix ===
+2131 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=499 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1834549282868 --shared-files --metrics-shmem-handle=1752395122,r,2229087723572300764,7042659260928895490,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709453895754145 --seatbelt-client=168
+15295 /bin/zsh -c snap=$(command cat <&3); builtin unsetopt aliases 2>/dev/null; builtin unalias -m '*' 2>/dev/null || true; builtin eval "$snap" && { builtin unsetopt nounset 2>/dev/null || true; builtin eval "${__CURSOR_SANDBOX_ENV_RESTORE:-}" 2>/dev/null; builtin export PWD="$(builtin pwd)"; builtin setopt aliases 2>/dev/null; alias sudo='sudo -A'; builtin eval "$1" < /dev/null; }; COMMAND_EXIT_CODE=$?; dump_zsh_state >&4; builtin exit $COMMAND_EXIT_CODE -- GHC=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc
+SRC=/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source
+if [ -x "$GHC" ]; then
+  cd "$SRC" && echo 'module M where' > /tmp/m.hs
+  for mode in "sep" "att"; do
+    if [ "$mode" = "sep" ]; then
+      echo "-i $SRC/app --make -no-hs-main Main" > /tmp/t.rsp
+      printf '%s\n' "-i" "$SRC/app" "--make" "-no-hs-main" "Main" > /tmp/t.rsp
+    else
+      printf '%s\n' "-i$SRC/app" "--make" "-no-hs-main" "Main" > /tmp/t.rsp
+    fi
+    echo "=== $mode ==="
+    "$GHC" @"$(pwd)/../../../../../../tmp/t.rsp" 2>&1 | head -3
+  done
+fi
+15311 /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/bin/./ghc-9.8.4 -B/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib @/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source/../../../../../../tmp/t.rsp
+15713 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+17341 /Applications/Slack.app/Contents/Frameworks/Slack Helper (Renderer).app/Contents/MacOS/Slack Helper (Renderer) --type=renderer --user-data-dir=/Users/angerman/Library/Containers/com.tinyspeck.slackmacgap/Data/Library/Application Support/Slack --standard-schemes=app,slack-webapp-dev --enable-sandbox --secure-schemes=app,slack-webapp-dev,sentry-ipc --bypasscsp-schemes=slack-webapp-dev,sentry-ipc --cors-schemes=slack-webapp-dev,sentry-ipc --fetch-schemes=slack-webapp-dev,sentry-ipc --service-worker-schemes=slack-webapp-dev --app-path=/Applications/Slack.app/Contents/Resources/app-arm64.asar --enable-sandbox --enable-blink-features=ExperimentalJSProfiler --disable-blink-features=CustomizableSelect --force-color-profile=display-p3-d65 --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-main-frame-before-activation --renderer-client-id=4 --time-ticks-at-unix-epoch=-1786393685401511 --launch-time-ticks=1673606810554 --shared-files --field-trial-handle=1718379636,r,5248326832952243313,1145720815558467922,262144 --enable-features=DocumentPolicyIncludeJSCallStacksInCrashReports,PdfUseShowSaveFilePicker,ScreenCaptureKitMac,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma --disable-features=AllowAggressiveThrottlingWithWebSocket,CalculateNativeWinOcclusion,DropInputEventsWhilePaintHolding,EnableWatermarkView,EnumerateDevicesRelaxedCache,HardwareMediaKeyHandling,IntensiveWakeUpThrottling,LocalNetworkAccessChecks,LogJsConsoleMessages,PostQuantumKyber,RequestInitiatorSiteLockEnfocement,ScreenAIOCREnabled,SkipEmptyDisplayHotplugEvent,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation,WebRtcHideLocalIpsWithMdns,WinRetrieveSuggestionsOnlyOnDemand --variations-seed-version --pseudonymization-salt-handle=1935764596,r,4084161191561994149,15445484714506409215,4 --trace-process-track-uuid=3190708990060038890 --window-type=main --seatbelt-client=48
+17356 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --extension-process --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=6 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673607747932 --shared-files --metrics-shmem-handle=1752395122,r,15766701534398001851,14917128018152808248,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708991934122588 --seatbelt-client=123
+17360 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --top-chrome-webui --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=8 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673607899055 --shared-files --metrics-shmem-handle=1752395122,r,9308134897101964415,17391255693317499271,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708993808206286 --seatbelt-client=169
+17365 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=9 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673607963616 --shared-files --metrics-shmem-handle=1752395122,r,11293375159135585507,6886721595540758289,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708994745248135 --seatbelt-client=185
+17622 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=11 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673611032103 --shared-files --metrics-shmem-handle=1752395122,r,11774963494075415893,18117031662363712496,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708996619331833 --seatbelt-client=296
+17762 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=26 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673611629899 --shared-files --metrics-shmem-handle=1752395122,r,7439661534018953902,7545321079298109922,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709010674959568 --seatbelt-client=319
+18130 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=14 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673613521362 --shared-files --metrics-shmem-handle=1752395122,r,15105240925622354020,2930525287270505674,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708999430457380 --seatbelt-client=324
+18471 /nix/store/plv99x81wj3jyknnfdl7vyb0g74c27qy-nodejs-22.23.2/bin/node /nix/store/na9sgb4bknzwm2f8c4f3f4n1j6kvkgnj-qwen-code-0.21.5/share/qwen-code/cli-entry.js --yolo
+18472 /nix/store/dqsv0zlh74q4jhympjf4kpf8kslbms3p-nodejs-slim-22.23.2/bin/node --expose-gc /nix/store/na9sgb4bknzwm2f8c4f3f4n1j6kvkgnj-qwen-code-0.21.5/share/qwen-code/cli.js --yolo
+18474 /nix/store/dqsv0zlh74q4jhympjf4kpf8kslbms3p-nodejs-slim-22.23.2/bin/node --expose-gc /nix/store/na9sgb4bknzwm2f8c4f3f4n1j6kvkgnj-qwen-code-0.21.5/share/qwen-code/cli.js --yolo
+18882 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=13 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673618237668 --shared-files --metrics-shmem-handle=1752395122,r,8599389592344574243,187582505114669899,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708998493415531 --seatbelt-client=316
+18953 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=12 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673618852558 --shared-files --metrics-shmem-handle=1752395122,r,17694447953198408060,15395924299464834622,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190708997556373682 --seatbelt-client=316
+18996 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --top-chrome-webui --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=28 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673619387767 --shared-files --metrics-shmem-handle=1752395122,r,13278653298027970418,16471277560576189712,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709012549043266 --seatbelt-client=318
+19295 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=34 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673623893641 --shared-files --metrics-shmem-handle=1752395122,r,9741491578133496921,9148874719199166178,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709018171294360 --seatbelt-client=332
+19298 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=35 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673625382488 --shared-files --metrics-shmem-handle=1752395122,r,5300085791781469836,14063041729023258995,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709019108336209 --seatbelt-client=332
+19300 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=40 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673625848525 --shared-files --metrics-shmem-handle=1752395122,r,11033521527062137887,14997369401189003627,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709023793545454 --seatbelt-client=332
+19369 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=42 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1673627364541 --shared-files --metrics-shmem-handle=1752395122,r,11199475347348886459,3133490380764506575,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709025667629152 --seatbelt-client=339
+19831 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --top-chrome-webui --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=451 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1830678301297 --shared-files --metrics-shmem-handle=1752395122,r,15158386562032378732,4011882706299740313,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709408917745393 --seatbelt-client=311
+19870 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=455 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1830679383484 --shared-files --metrics-shmem-handle=1752395122,r,264170002101226106,575841751476516035,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709412665912789 --seatbelt-client=392
+19871 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=456 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1830679644748 --shared-files --metrics-shmem-handle=1752395122,r,7715269017391918271,4964315995642287878,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709413602954638 --seatbelt-client=393
+22821 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+25276 /nix/store/jcddl1x1y56h50qclcvpq719rf1s7lch-cursor-cli-0-unstable-2026-07-20/share/cursor-agent/node /nix/store/jcddl1x1y56h50qclcvpq719rf1s7lch-cursor-cli-0-unstable-2026-07-20/share/cursor-agent/index.js worker-server
+27857 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+30413 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+30722 /bin/zsh -c snap=$(command cat <&3); builtin setopt nonomatch 2>/dev/null; builtin eval "$snap"; builtin export GROK_AGENT=1; builtin export PWD="$(builtin pwd)"; builtin setopt aliases 2>/dev/null; unalias find 2>/dev/null || true; find() { local __grok_bin=''; [ -x "$__grok_bin" ] || __grok_bin=$(command -v bfs 2>/dev/null) || __grok_bin=''; if [ -z "$__grok_bin" ]; then command find "$@"; return; fi; if [[ -z ${ZSH_VERSION-} ]] && (( BASH_SUBSHELL > 0 )); then exec -a find "$__grok_bin" "$@"; else (exec -a find "$__grok_bin" "$@"); fi; }; __grok_shadow_find=1; unalias grep 2>/dev/null || true; grep() { local __grok_bin=''; [ -x "$__grok_bin" ] || __grok_bin=$(command -v ugrep 2>/dev/null) || __grok_bin=''; if [ -z "$__grok_bin" ]; then command grep "$@"; return; fi; if [[ -z ${ZSH_VERSION-} ]] && (( BASH_SUBSHELL > 0 )); then exec -a grep "$__grok_bin" -G --ignore-files --hidden -I --exclude-dir=.git --exclude-dir=.svn --exclude-dir=.hg --exclude-dir=.bzr --exclude-dir=.jj --exclude-dir=.sl "$@"; else (exec -a grep "$__grok_bin" -G --ignore-files --hidden -I --exclude-dir=.git --exclude-dir=.svn --exclude-dir=.hg --exclude-dir=.bzr --exclude-dir=.jj --exclude-dir=.sl "$@"); fi; }; __grok_shadow_grep=1; builtin eval "$1" 2>&1 -- set -euo pipefail
+EV="oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts"
+mkdir -p "$EV"
+# Bind drv/out WITHOUT realizing. Prefer --offline. Do not nix-build.
+# Strip credential-like env for the eval too.
+python3 - <<'PY'
+import os, subprocess, json, pathlib, time
+EV = pathlib.Path("oracle/0001/evidence/2026-09-01T045000Z-0020-rev49-o3-f1-first-realization-rule14-clearance/host-facts")
+STRIP = {
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
+    "GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN", "NIX_CONFIG",
+}
+env = dict(os.environ)
+for k in list(env):
+    if k in STRIP:
+        env.pop(k, None)
+        continue
+    if k.startswith(("AWS_", "AZURE_", "CURSOR_", "GROK_")) and "NIX" not in k:
+        env.pop(k, None)
+        continue
+    if any(s in k for s in ("API_KEY", "SECRET", "TOKEN", "PASSWORD")) and k not in {"USER", "LOGNAME"}:
+        env.pop(k, None)
+
+def run(argv, timeout=180):
+    t0 = time.time()
+    p = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
+    dt = time.time() - t0
+    return p.returncode, p.stdout, p.stderr, dt
+
+# Try offline first
+attempts = []
+for label, argv in [
+    ("eval-drv-offline", ["nix", "eval", "--offline", "--raw", ".#native-ghc.drvPath"]),
+    ("eval-out-offline", ["nix", "eval", "--offline", "--raw", ".#native-ghc.outPath"]),
+]:
+    rc, out, err, dt = run(argv, timeout=180)
+    attempts.append({"label": label, "argv": argv, "rc": rc, "stdout": out.strip(), "stderr": (err or "")[-2000:], "seconds": round(dt,3)})
+    print(f"{label} rc={rc} dt={dt:.2f}s out={out.strip()[:200]!r} err={(err or '')[:300]!r}")
+
+drv = next((a["stdout"] for a in attempts if a["label"]=="eval-drv-offline" and a["rc"]==0), "")
+outp = next((a["stdout"] for a in attempts if a["label"]=="eval-out-offline" and a["rc"]==0), "")
+
+if not drv or not outp:
+    print("OFFLINE EVAL FAILED; trying substitute=false (still not realizing)")
+    for label, argv in [
+        ("eval-drv-nosub", ["nix", "eval", "--option", "substitute", "false", "--raw", ".#native-ghc.drvPath"]),
+        ("eval-out-nosub", ["nix", "eval", "--option", "substitute", "false", "--raw", ".#native-ghc.outPath"]),
+    ]:
+        rc, out, err, dt = run(argv, timeout=180)
+        attempts.append({"label": label, "argv": argv, "rc": rc, "stdout": out.strip(), "stderr": (err or "")[-2000:], "seconds": round(dt,3)})
+        print(f"{label} rc={rc} dt={dt:.2f}s out={out.strip()[:200]!r} err={(err or '')[:300]!r}")
+    drv = drv or next((a["stdout"] for a in attempts if a["label"]=="eval-drv-nosub" and a["rc"]==0), "")
+    outp = outp or next((a["stdout"] for a in attempts if a["label"]=="eval-out-nosub" and a["rc"]==0), "")
+
+if drv:
+    EV.joinpath("native-ghc.drvPath.txt").write_text(drv + "\n")
+if outp:
+    EV.joinpath("native-ghc.outPath.txt").write_text(outp + "\n")
+
+# derivation show (offline) to extract helper store path — does not realize
+helper_store = ""
+drv_json_err = ""
+if drv:
+    rc, out, err, dt = run(["nix", "derivation", "show", "--offline", drv], timeout=180)
+    attempts.append({"label": "derivation-show-offline", "argv": ["nix","derivation","show","--offline",drv], "rc": rc, "stdout_len": len(out), "stderr": (err or "")[-2000:], "seconds": round(dt,3)})
+    print(f"derivation-show-offline rc={rc} dt={dt:.2f}s stdout_len={len(out)}")
+    if rc != 0:
+        rc, out, err, dt = run(["nix", "derivation", "show", drv], timeout=180)
+        attempts.append({"label": "derivation-show", "argv": ["nix","derivation","show",drv], "rc": rc, "stdout_len": len(out), "stderr": (err or "")[-2000:], "seconds": round(dt,3)})
+        print(f"derivation-show rc={rc} dt={dt:.2f}s stdout_len={len(out)}")
+    if rc == 0:
+        EV.joinpath("native-ghc.derivation-show.json").write_text(out)
+        try:
+            data = json.loads(out)
+            d = data[drv]
+            env = d.get("env", {})
+            helper_store = env.get("GHC_JVM_OPTP_HELPER", "")
+            # also scan inputSrcs
+            srcs = d.get("inputSrcs", [])
+            optp_srcs = [s for s in srcs if "optp_out_stable" in s]
+            # builder env might encode helper as a path in the script
+            builder = env.get("builder") or ""
+            # dump compact identity
+            ident = {
+                "drv": drv,
+                "name": d.get("name"),
+                "outputs": d.get("outputs"),
+                "inputSrcs_optp": optp_srcs,
+                "GHC_JVM_OPTP_HELPER_env": helper_store,
+                "system": d.get("system"),
+            }
+            EV.joinpath("drv-identity.json").write_text(json.dumps(ident, indent=2) + "\n")
+            print("drv-identity", json.dumps(ident, indent=2))
+        except Exception as e:
+            drv_json_err = repr(e)
+            print("parse error", e)
+
+# store presence
+prior_outs = [
+    "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+    "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+    "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv",
+    "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14",
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+    "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+]
+presence = {
+    "schema_version": 1,
+    "not_an_oracle": True,
+    "drv": drv,
+    "drv_exists": bool(drv) and pathlib.Path(drv).exists(),
+    "expected_out": outp,
+    "expected_out_exists": bool(outp) and pathlib.Path(outp).exists(),
+    "expected_out_bin_ghc_exists": bool(outp) and pathlib.Path(outp, "bin/ghc").exists(),
+    "helper_store": helper_store,
+    "helper_store_exists": bool(helper_store) and pathlib.Path(helper_store).exists(),
+    "prior_paths": {p: pathlib.Path(p).exists() for p in prior_outs},
+    "old_drv_lpz9_is_this_drv": drv.endswith("lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv"),
+    "old_out_6zcyg977_is_this_out": outp.endswith("6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14"),
+    "did_not_realize": True,
+    "eval_attempts": attempts,
+    "drv_json_err": drv_json_err,
+}
+EV.joinpath("store-presence.json").write_text(json.dumps(presence, indent=2) + "\n")
+print("STORE_PRESENCE")
+print(json.dumps({k:v for k,v in presence.items() if k != "eval_attempts"}, indent=2))
+PY
+
+37641 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=133 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1696243444081 --shared-files --metrics-shmem-handle=1752395122,r,14995754251099436149,916801796625731657,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709110938437411 --seatbelt-client=95
+39142 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+51704 /nix/store/faxk70163mnay5sb5h6cal8nrqvjjz7v-flyctl-0.4.54/bin/flyctl agent run /Users/angerman/.fly/agent-logs/3217050898.log
+52569 /nix/store/38qndajs7lg1r6g8wdnsbrhqi1mrf0dz-cardano-node-exe-cardano-node-11.1.0.164/bin/cardano-node run --config config.json --host-addr 0.0.0.0 --port 3012 --topology topology.json --database-path db --socket-path node.socket
+62106 /nix/store/9lassfbg78lahj19ryc86nmsrfszvbxj-lima-2.0.3/bin/.limactl-wrapped hostagent --pidfile /Users/angerman/.lima/hl-rosetta/ha.pid --socket /Users/angerman/.lima/hl-rosetta/ha.sock --guestagent /nix/store/9lassfbg78lahj19ryc86nmsrfszvbxj-lima-2.0.3/share/lima/lima-guestagent.Linux-aarch64.gz --nerdctl-archive /Users/angerman/Library/Caches/lima/download/by-url-sha256/6a0892ae7e07b69f60228bcfeb96e6c7bd44bd83a6cbfd1c680fced75e550ab0/data hl-rosetta
+63990 /nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon
+64406 timeout 45 /nix/store/faxk70163mnay5sb5h6cal8nrqvjjz7v-flyctl-0.4.54/bin/flyctl logs -a bean-relays
+64409 /nix/store/faxk70163mnay5sb5h6cal8nrqvjjz7v-flyctl-0.4.54/bin/flyctl logs -a bean-relays
+68107 /bin/sh /private/tmp/claude-501/-Users-angerman-Projects-iohk-nix/24acb8da-aebb-4ee2-8f81-2654d52a6e5d/scratchpad/nix-watchdog.sh
+72521 /nix/store/rzlg53qzyy6965hlgk65y7ymk7wd1g1k-nodejs-24.19.0/bin/node /Users/angerman/.config/kickbacks/dist/kickbacks-cli.cjs daemon
+78156 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --extension-process --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=391 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1815074601344 --shared-files --metrics-shmem-handle=1752395122,r,11810648183173244150,15585088470277832487,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709352695234453 --seatbelt-client=164
+83403 /Applications/ZCode.app/Contents/Frameworks/ZCode Helper (Renderer).app/Contents/MacOS/ZCode Helper (Renderer) --type=renderer --user-data-dir=/Users/angerman/Library/Application Support/ZCode --standard-schemes=zcode-media --secure-schemes=zcode-media --cors-schemes=rum-event --fetch-schemes=rum-event --streaming-schemes=zcode-media --app-path=/Applications/ZCode.app/Contents/Resources/app.asar --enable-sandbox --lang=en-US --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=5 --time-ticks-at-unix-epoch=-1786393686397812 --launch-time-ticks=1831793555591 --shared-files --field-trial-handle=1718379636,r,3832253483362166384,8779535496976340565,262144 --enable-features=PdfUseShowSaveFilePicker,ScreenCaptureKitPickerScreen,ScreenCaptureKitStreamPickerSonoma --disable-features=DropInputEventsWhilePaintHolding,LocalNetworkAccessChecks,MacWebContentsOcclusion,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TimeoutHangingVideoCaptureStarts,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1935764596,r,366433343707308889,15680366870695347512,4 --trace-process-track-uuid=3190708990997080739 --device-id=33e3314f-4cfa-40d4-a126-25ebd53e16b8 --seatbelt-client=59
+83747 zcode-host-local-1 COMMAND_MODE=unix2003 DISPLAY=/var/run/com.apple.launchd.6exZ063kOj/org.xquartz:0 HOME=/Users/angerman LOGNAME=angerman MACH_PORT_RENDEZVOUS_PEER_VALDATION=1 MallocNanoZone=0 OSLogRateLimit=64 OTEL_EXPORTER_OTLP_ENDPOINT=https://proj-xtrace-7e235817c9b9381c22d8b743908d469f-cn-beijing.cn-beijing.log.aliyuncs.com/apm/trace/opentelemetry OTEL_EXPORTER_OTLP_HEADERS=x-arms-license-key=j2c03hoppk@8309eb6928a66ff,x-arms-project=proj-xtrace-7e235817c9b9381c22d8b743908d469f-cn-beijing,x-cms-workspace=default-cms-1936221977589032-cn-beijing OTEL_SERVICE_NAME=zcode-cli-agent PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/zsh SSH_AUTH_SOCK=/var/run/com.apple.launchd.qByYxZ8l6k/Listeners TMPDIR=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ USER=angerman XPC_FLAGS=0x0 XPC_SERVICE_NAME=application.dev.zcode.app.163896046.163896051 ZAI_BUSINESS_BASE_URL=https://api.z.ai
+84670 zcode-cli COMMAND_MODE=unix2003 DISPLAY=/var/run/com.apple.launchd.6exZ063kOj/org.xquartz:0 HOME=/Users/angerman LOGNAME=angerman MACH_PORT_RENDEZVOUS_PEER_VALDATION=1
+84676 zcode-cli COMMAND_MODE=unix2003 DISPLAY=/var/run/com.apple.launchd.6exZ063kOj/org.xquartz:0 HOME=/Users/angerman LOGNAME=angerman MACH_PORT_RENDEZVOUS_PEER_VALDATION=1
+84677 zcode-cli COMMAND_MODE=unix2003 DISPLAY=/var/run/com.apple.launchd.6exZ063kOj/org.xquartz:0 HOME=/Users/angerman LOGNAME=angerman MACH_PORT_RENDEZVOUS_PEER_VALDATION=1
+85594 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/151.0.7922.175/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --origin-trial-disabled-features=CanvasTextNg|WebAssemblyCustomDescriptors --lang=en-GB --num-raster-threads=4 --enable-zero-copy --enable-gpu-memory-buffer-compositor-resources --enable-main-frame-before-activation --renderer-client-id=496 --time-ticks-at-unix-epoch=-1786393685401515 --launch-time-ticks=1834322132757 --shared-files --metrics-shmem-handle=1752395122,r,13292543351830102149,1040389832552527570,2097152 --field-trial-handle=1718379636,r,7714847543365730533,6221854223700863378,262144 --variations-seed-version=20260829-030028.625000-production --pseudonymization-salt-handle=1935764596,r,9602297714734643093,15047967365377098924,4 --trace-process-track-uuid=3190709451084628598 --seatbelt-client=135
+85841 zcode-cli HOME=/Users/angerman LOGNAME=angerman PATH=/Users/angerman/.nix-profile/bin:/etc/profiles/per-user/angerman/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep SHELL=/bin/zsh TERM=dumb
+85855 zcode-node-repl-mcp HOME=/Users/angerman LOGNAME=angerman PATH=/Users/angerman/.nix-profile/bin:/etc/profiles/per-user/angerman/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+88694 timeout 90 nix run nixpkgs#flyctl -- logs -a bean-relays
+88698 /nix/store/f5hia2fhjxrdax4433ccgadj4g7yx05n-flyctl-0.4.52/bin/flyctl logs -a bean-relays
+95086 timeout 90 nix run nixpkgs#flyctl -- logs -a bean-relays
+95088 /nix/store/f5hia2fhjxrdax4433ccgadj4g7yx05n-flyctl-0.4.52/bin/flyctl logs -a bean-relays
+95602 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+96584 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w1-p1
+96627 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w3-p1
+96707 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w5-p1
+96741 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w6-p1
+96767 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w7-p1
+96788 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w8-p1
+96865 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w10-p1
+96924 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w11-p1
+96929 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w11-p2
+96953 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w12-p1
+96998 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w13-p1
+97008 /nix/store/8cbb8r8mkaz6z7si022ks2b78qqy9sz4-nodejs-slim-24.19.0/bin/node /Users/angerman/.config/tmux/revive/driver/revive.mjs launch-pane /Users/angerman/.local/share/tmux/revive/snapshots/2026-08-28T00-31-44-746Z-67308-Gzr01n 0-w13-p2
+97051 /etc/profiles/per-user/angerman/bin/cursor-agent --use-system-ca /nix/store/jcddl1x1y56h50qclcvpq719rf1s7lch-cursor-cli-0-unstable-2026-07-20/share/cursor-agent/index.js --yolo --resume c8098b31-992f-4dfe-b148-60f71b33288d
+97190 /etc/profiles/per-user/angerman/bin/cursor-agent --use-system-ca /nix/store/jcddl1x1y56h50qclcvpq719rf1s7lch-cursor-cli-0-unstable-2026-07-20/share/cursor-agent/index.js --trust --yolo --resume f5370f2c-aaed-4163-9cea-b8168c58e995
+98938 /nix/store/n4jycg5a0c63jfblg56y42qsx6dsxg7c-codex-0.149.0/bin/codex-code-mode-host
+
+=== stale supervise.pid files (alive?) ===
+path	pid	alive
+oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/supervise.pid	32633	False
+oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/supervise.pid	70176	False
+oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/supervise.pid	65622	False
+oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/supervise.pid	71896	False
+oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/supervise.pid	3828	False
+oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/supervise.pid	86932	False
+oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/supervise.pid	85683	False
+oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise.pid	16078	False
+oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.pid	95229	False
+oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/supervise.pid	41988	False
+oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/supervise.pid	47669	False
+oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/supervise.pid	63803	False
+oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.pid	29457	False
+oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/supervise.pid	35039	False
+oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/supervise.pid	37742	False
+oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/supervise.pid	56700	False
+oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/supervise.pid	58020	False
+oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/supervise.pid	42802	False
+oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/supervise.pid	11294	False
+oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/supervise.pid	21479	False
+oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/supervise.pid	83203	False
+oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise.pid	92901	False
+oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise.pid	96777	False
+oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/supervise.pid	53986	False
+oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/supervise.pid	94703	False
+oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/supervise.pid	82851	False
+oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise.pid	54058	False
+oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/supervise.pid	28752	False
+oracle/0001/evidence/2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package/supervise.pid	25168	False
+oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise.pid	38329	False
+oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise.pid	78253	False
+oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/supervise.pid	5375	False
+oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise.pid	99306	False
+oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise.pid	82955	False
+oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise.pid	75998	False
+oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise.pid	94208	False
+oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/supervise.pid	37667	False
+oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/supervise.pid	20415	False
+oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/supervise.pid	95059	False
+oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/supervise.pid	71289	False
+oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise.pid	8243	False
+oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/supervise.pid	5257	False
+oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/supervise.pid	14476	False
+oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise.pid	34431	False
+oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise.pid	3539	False
+oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/supervise.pid	72892	False
+oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/supervise.pid	54924	False
+oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise.pid	86920	False
+oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/supervise.pid	45076	False
+oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise.pid	14660	False
+ALIVE_SUPERVISE_PIDS=0
+
+=== AUTHORIZED markers (untracked/stale; not this attempt) ===
+oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/AUTHORIZED
+oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T790000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T830000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T940000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/AUTHORIZED
+oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/AUTHORIZED
+oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire/AUTHORIZED
+oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/AUTHORIZED
+oracle/0001/evidence/2026-08-24T090500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-3/AUTHORIZED
+oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/AUTHORIZED
+oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/AUTHORIZED
+oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/AUTHORIZED
+oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/AUTHORIZED
+oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/AUTHORIZED
+oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/AUTHORIZED
+oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/AUTHORIZED
+oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/AUTHORIZED
+oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/AUTHORIZED
+oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/AUTHORIZED
+oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/AUTHORIZED
+oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/AUTHORIZED
+oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/AUTHORIZED
+oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/AUTHORIZED
+oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/AUTHORIZED
+oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/AUTHORIZED
+oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/AUTHORIZED
+oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/AUTHORIZED
+oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/AUTHORIZED.consumed
+oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/AUTHORIZED.consumed
