@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "kind": "f1-attached-equals-restore-tdd-impl-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review",
+  "subject_commit": "7edd4e1539e4e0ba8bbdab315b6901287f23a4a1",
+  "parent_head": "a77270bbcfc5a9803a6f3900fe53188ef7414f43",
+  "production_tdd_parent": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "production_tdd_parent_review_head": "8425c8dfd6eebc72b13f9a81e9589976da9500d1",
+  "authorization_consumed": "2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "impl_accepted": true,
+  "tests_accepted": true,
+  "allowlist_honored": true,
+  "errata_bound": true,
+  "design_surface_honored": true,
+  "exact_named_surface": "attached -ghcversion-file=/abs reconstruction must restore =; wrap-path (absolutize then stabilize) must not leave a mangled $out token",
+  "o3_named_surface_unchanged": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "first_realization_permitted": false,
+  "ac6": false,
+  "push": false,
+  "root_frontier_closed": false,
+  "p0": [
+    "Do not treat TDD green as Rule-14 permission",
+    "Do not nix-build / write AUTHORIZED / retry from this review",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not claim coverage of 34 minorities or 88 stage1 non-hi",
+    "Do not push"
+  ],
+  "p1": [
+    "Allowlisted O1 peel+restore matches 042/043; wrap-path leftover gone; parent red verified; 094800Z/L1/O3 green",
+    "043 errata 1-5 bound: peel-then-payload, raw leftover tokens, two-helper wrap, rebase out of slice, 094800Z unedited",
+    "O3 matcher unchanged; no mangled-token parser; sentinel -package-env=- preserved"
+  ],
+  "p2": [
+    "34/88/Not AC6 comment latch is not behavioral",
+    "rebase_relative_path_args still joins =/abs rem; out of slice",
+    "DESIGN.md 5.3.5 exact-prefix test absent; live unchanged",
+    "pre-existing 101500Z len=3 vs 2 on parent and subject; not this slice",
+    "094800Z LIVE_SHA pin still stale; not edited",
+    "Full transform() is not in this suite; TDD green is not Rule-14"
+  ],
+  "errata": [
+    "TDD green is not Rule-14 permission and is not a build-clearance package. Keep rule14_permitted/build_permitted/retry_permitted/first_realization_permitted false.",
+    "test_explicit_noncoverage_comment_in_module is comment-level only for 34/88/Not AC6.",
+    "rebase_relative_path_args still cwd-joins rem =/abs; out of this slice; function body unchanged.",
+    "DESIGN.md 5.3.5 lone exact prefix is not a named test; live guard leaves -ghcversion-file unchanged.",
+    "Handoff hygiene in 7edd4e1 (docs/progress/index.html, MANIFEST.json, SHA256SUMS) is expected and not a production allowlist breach.",
+    "Pre-existing test_live_maps_separate_i_isrc_to_src len=3 vs expected 2 on parent and subject; not this slice."
+  ],
+  "permitted_action": "Accept allowlisted F1 O1 local-no-Nix TDD impl at 7edd4e1 as reviewed. Next is coordinator integration hygiene only if needed; do not nix-build or open Rule-14 from this verdict.",
+  "forbidden": [
+    "nix-build / Rule-14 / AUTHORIZED / retry from this review",
+    "edits outside the 043 touched_path_allowlist plus expected handoff hygiene",
+    "editing 094800Z / L1 / O3 tests, goals, ADRs, or oracles",
+    "teaching O3 to parse mangled -ghcversion-file/abs",
+    "claiming coverage of 34 minorities or 88 stage1 non-hi",
+    "AC6 / push / root_frontier_closed=true / first_realization_permitted=true",
+    "marking Goal 0020 complete"
+  ],
+  "next": "Coordinator may record this ACCEPT-WITH-ERRATA. Do not open Rule-14, do not nix-build, do not claim AC6, do not push, and do not treat 34 or 88 as covered. TDD green is not Rule-14 permission.",
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_mark_goal_0020_complete": true,
+  "did_not_claim_ac6": true,
+  "recorded_at_utc": "2026-09-01T04:40:00Z"
+}

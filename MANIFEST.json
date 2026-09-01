@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6329,
+  "file_count": 6334,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 167215,
-      "sha256": "8b2c3985f831e881387d255422ddd286571292ed9886835ddfd3316741e409cc"
+      "bytes": 167644,
+      "sha256": "05580ec2b3dd4c940b012a0c14332fed8ec0ad26f9ff7cf71261da2843d8d8e4"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -30158,6 +30158,31 @@
       "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/review.json",
       "bytes": 7879,
       "sha256": "5e1ce9cacb243194692c6eb27e7ed05c0e40ad14a9b3c6f4227bfef76a986d02"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/README.md",
+      "bytes": 2298,
+      "sha256": "52f337c07795de00655c325c05feb94aec1839190b861b2491b4a25f924f1d9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/REVIEW.md",
+      "bytes": 20109,
+      "sha256": "849dda691cf5802a460473806f5cecd11e9d800150dc6f6c7da6319759f8cd6f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "bf6508bb3c46903749cb776800ed9eedb67cf42efb1a5f2f1f947a2fcd3aaf83"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/conclusion.json",
+      "bytes": 4331,
+      "sha256": "91859d942c77c98b5b10a62425042d3b27572846df130018173d9cb0b5dfff1d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review/review.json",
+      "bytes": 14456,
+      "sha256": "a23e4dc1e32d94437f118e62fbc15708bbcfd14b85edfccff4567cd61fa272c5"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

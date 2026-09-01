@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_f1_attached_equals_restore_tdd_impl_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T044000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-impl-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject_commit": "7edd4e1539e4e0ba8bbdab315b6901287f23a4a1",
+  "subject_subject_line": "Restore attached '=' after absolutize remainder peel (F1 O1).",
+  "parent_head": "a77270bbcfc5a9803a6f3900fe53188ef7414f43",
+  "production_tdd_parent": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "production_tdd_parent_review_head": "8425c8dfd6eebc72b13f9a81e9589976da9500d1",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "llm_attribution_present": false,
+  "authorization_consumed": "2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review",
+  "authorization_scope": "local_no_nix_tdd_implementation_step_named_surface",
+  "prior_review": "2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review",
+  "prior_permissions": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "design_accepted": true,
+    "test_edit_permitted": true,
+    "implementation_permitted": true,
+    "fix_permitted": true,
+    "local_no_nix_tdd_permitted": true,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "ac6": false,
+    "push": false,
+    "root_frontier_closed": false,
+    "named_partial_fix_surface": "attached -ghcversion-file=/abs reconstruction must restore =; wrap-path (absolutize then stabilize) must not leave a mangled $out token",
+    "o3_named_surface_unchanged": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only"
+  },
+  "exact_named_surface": "attached -ghcversion-file=/abs reconstruction must restore =; wrap-path (absolutize then stabilize) must not leave a mangled $out token",
+  "o3_named_surface_unchanged": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "preferred_option": "O1",
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py"
+  ],
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py",
+    "docs/progress/index.html",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "hygiene_paths_expected": [
+    "docs/progress/index.html",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "protected_paths_edited": [],
+  "protected_test_blobs_unchanged": {
+    "tests/provenance/test_optp_stage2_cabal_syntax_h2010_ghcversion_file_equals_abs_094800Z.py": "070abbe253b2e51639cdd92b5b0bac8171a60190",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py": "6552b94a0f887e49d67f485b315bd600c321707e",
+    "tests/provenance/test_l1_rts_headers_inject_I_134500Z.py": "6103840e58e04fd91e8d8490e7c1ffdfe3533201"
+  },
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "helper_sha256": {
+    "parent_a77270b_aac89ba_8425c8d": "4b559e2fd0188c5c977500470308f74ef9e52aa0e106c691b9ca4ededda36550",
+    "subject_7edd4e1": "92511ff42793d579e9008a29a246be9974c9ac39e440a4812a752932f5b34302",
+    "new_test_file": "1aa29fb8bd010a1ad48b7b1486d2508082023e02f7b88166a1c6a669fd6ce78d",
+    "abs_val_body_unchanged": "10a9c89fed3ae064d1b0b91cd867a814b8267615ea16a2d512e2306e45a1329a"
+  },
+  "independent_checks": {
+    "subject_commit_is_7edd4e1": true,
+    "parent_is_a77270b": true,
+    "production_tdd_parent_helper_identical_aac89ba_8425c8d": true,
+    "allowlisted_production_and_test_only_plus_hygiene": true,
+    "no_goals_adr_oracle_expected_flake_sources_artifacts_edits": true,
+    "protected_094800Z_l1_o3_blobs_unchanged": true,
+    "git_diff_check_clean": true,
+    "no_llm_attribution": true,
+    "new_test_absent_on_parent": true,
+    "o1_peel_payload_then_reattach": true,
+    "not_prefix_equals_abs_val_rem": true,
+    "i_shorthand_uses_original_rem": true,
+    "abs_val_unchanged": true,
+    "attached_prefix_order_unchanged": true,
+    "o3_matcher_unchanged_no_mangled_parser": true,
+    "rebase_relative_path_args_unchanged": true,
+    "two_helper_wrap_not_full_transform": true,
+    "parent_attached_abs_drops_equals": true,
+    "subject_attached_abs_restores_equals": true,
+    "parent_wrap_path_has_mangled_plus_relative_inject": true,
+    "parent_wrap_path_n_ghcversion_file_flags": 2,
+    "subject_wrap_path_one_relative_no_mangled": true,
+    "subject_wrap_path_n_ghcversion_file_flags": 1,
+    "sentinel_package_env_not_double_equals": true,
+    "split_form_unchanged": true,
+    "I_abs_unchanged": true,
+    "foreign_foo_unchanged": true,
+    "exact_prefix_unchanged": true,
+    "shadow_relative_attached_kept_on_subject": true,
+    "rebase_still_joins_slash_eq_abs_both_helpers": true,
+    "parent_red_verified": true,
+    "parent_red_fail_n": 8,
+    "parent_red_ok_n": 5,
+    "specified_unittests_ok": true,
+    "specified_unittest_n": 41,
+    "specified_unittest_wall_s": 0.171,
+    "f1_tests_n": 13,
+    "protected_094800Z_n": 5,
+    "o3_tests_n": 16,
+    "l1_tests_n": 7,
+    "inv_test_001_oracles_unedited": true,
+    "inv_test_003_no_test_weakening": true,
+    "goal_0020_ac6_still_unchecked": true,
+    "manifest_sha_match_allowlisted_and_progress": true,
+    "py_compile_ok": true,
+    "wrap_path_raw_token_detector": "-ghcversion-file/",
+    "did_not_use_o3_extract_gv_alone": true,
+    "preexisting_101500Z_len3_vs_2_parent_and_subject": true,
+    "no_nix_build_this_review": true,
+    "no_authorized_written": true,
+    "no_rule14_opened": true
+  },
+  "live_probe_summary": {
+    "helper_subject": "nix/optp_out_stable.py",
+    "site": "absolutize_non_optp_path_args attached reconstruction peel payload then reattach at 2657-2658",
+    "attached_abs_ghcversion_parent": "-ghcversion-file/abs (equals dropped)",
+    "attached_abs_ghcversion_subject": "-ghcversion-file=/abs (equals restored)",
+    "split_unchanged": true,
+    "I_abs_unchanged": true,
+    "package_env_sentinel": "-package-env=-",
+    "foreign_foo_unchanged": true,
+    "wrap_path": {
+      "parent_absolutize_then_stabilize": "relative split injected AND leftover -ghcversion-file/$out token",
+      "parent_has_mangled": true,
+      "parent_n_ghcversion_file_flags": 2,
+      "subject_absolutize_then_stabilize": "one split relative SHADOW -ghcversion-file; no mangled token",
+      "subject_has_mangled": false,
+      "subject_n_ghcversion_file_flags": 1
+    }
+  },
+  "errata_043_binding": [
+    {
+      "id": 1,
+      "text": "Implement O1 as peel one leading = from attached rem, abs_val(payload), emit prefix+sep+resolved. Do not emit prefix+'='+abs_val(rem): sentinel rem '=-' would become -package-env==-. ",
+      "bound": true,
+      "sites": [
+        "nix/optp_out_stable.py:2591-2600",
+        "nix/optp_out_stable.py:2654-2658",
+        "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py:211-216"
+      ]
+    },
+    {
+      "id": 2,
+      "text": "Wrap-path tests must inspect raw -ghcversion-file/$out leftover tokens. O3 _extract_gv skips mangled form. Do not edit the O3/L1/094800Z test files.",
+      "bound": true,
+      "sites": [
+        "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py:39-41",
+        "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py:105-123"
+      ]
+    },
+    {
+      "id": 3,
+      "text": "Stored 042 wrap_path JSON is summary-only (no argv). Independent live wrap-path is the authority and confirms leftover + relative inject.",
+      "bound": true,
+      "note": "new tests construct temp $out trees; this review independently probed wrap-path on parent and subject helpers"
+    },
+    {
+      "id": 4,
+      "text": "Keep rebase_relative_path_args out of this slice; _rebase_rel_path still cwd-joins rem =/abs. Prefer two-helper wrap, not full transform(), for the reds.",
+      "bound": true,
+      "sites": [
+        "nix/optp_out_stable.py:3860-3947",
+        "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py:87-93"
+      ]
+    },
+    {
+      "id": 5,
+      "text": "094800Z LIVE_SHA pin vs live helper is already stale; behavioral asserts (path present, no /=/) still pass if = is restored. Do not edit 094800Z.",
+      "bound": true,
+      "note": "094800Z blob identical; specified 094800Z tests green on subject"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "low",
+      "kind": "errata",
+      "label": "FACT",
+      "summary": "test_explicit_noncoverage_comment_in_module is a comment-level 34/88/Not AC6 latch, not behavioral coverage of those channels.",
+      "path": "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py",
+      "lines": "12-13,276-280",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F2",
+      "severity": "low",
+      "kind": "errata",
+      "label": "FACT",
+      "summary": "rebase_relative_path_args still cwd-joins rem =/abs on parent and subject. Out of slice. Named wrap-path converts restored attached $out ghcversion-file= to split relative before FS1 rebase.",
+      "path": "nix/optp_out_stable.py",
+      "lines": "3841-3856,3920-3922",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F3",
+      "severity": "low",
+      "kind": "errata",
+      "label": "FACT",
+      "summary": "DESIGN.md 5.3.5 lone exact prefix -ghcversion-file is not a named test. Live len(arg)>len(prefix) guard leaves it unchanged on parent and subject.",
+      "path": "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py",
+      "lines": "125-129",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F4",
+      "severity": "low",
+      "kind": "not_this_slice",
+      "label": "FACT",
+      "summary": "test_live_maps_separate_i_isrc_to_src expects len==2; parent and subject both emit len=3. Separate -i DIR path, not F1 attached reconstruction.",
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_include_isrc_shorthand_101500Z.py",
+      "lines": "38-43",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    },
+    {
+      "id": "F5",
+      "severity": "low",
+      "kind": "not_this_slice",
+      "label": "FACT",
+      "summary": "094800Z LIVE_SHA pin remains stale versus live helper 92511ff4. Behavioral asserts still pass. Blob not edited.",
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_ghcversion_file_equals_abs_094800Z.py",
+      "lines": "21,43-49",
+      "blocks_rule14": false,
+      "blocks_impl_accept": false
+    }
+  ],
+  "commands": [
+    "git rev-parse HEAD",
+    "git log -1 --format=fuller 7edd4e1539e4e0ba8bbdab315b6901287f23a4a1",
+    "git diff --stat --name-status --check a77270bbcfc5a9803a6f3900fe53188ef7414f43 7edd4e1539e4e0ba8bbdab315b6901287f23a4a1",
+    "git diff --name-only a77270bbcfc5a9803a6f3900fe53188ef7414f43 7edd4e1539e4e0ba8bbdab315b6901287f23a4a1 -- goals docs/adr oracle/expected schemas flake.nix flake.lock sources artifacts state AGENTS.md Agents.md",
+    "python3 -m py_compile nix/optp_out_stable.py tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py",
+    "python3 -m unittest tests.provenance.test_optp_f1_attached_equals_restore_042000Z tests.provenance.test_optp_stage2_cabal_syntax_h2010_ghcversion_file_equals_abs_094800Z tests.provenance.test_optp_rts_include_ghcversion_usagefile_039000Z tests.provenance.test_l1_rts_headers_inject_I_134500Z -v",
+    "python3 parent-red in isolated temp tree (a77270b helper + subject tests; no nix-build)",
+    "python3 live importlib probe HEAD vs parent helper (reconstruction, wrap-path, sentinel, rebase join, 101500Z len)"
+  ],
+  "unittest": {
+    "command": "python3 -m unittest tests.provenance.test_optp_f1_attached_equals_restore_042000Z tests.provenance.test_optp_stage2_cabal_syntax_h2010_ghcversion_file_equals_abs_094800Z tests.provenance.test_optp_rts_include_ghcversion_usagefile_039000Z tests.provenance.test_l1_rts_headers_inject_I_134500Z -v",
+    "nix_build": false,
+    "result": "OK",
+    "ran": 41,
+    "wall_s": 0.171,
+    "f1": 13,
+    "ghcversion_094800Z": 5,
+    "o3_039000Z": 16,
+    "l1_134500Z": 7
+  },
+  "parent_red": {
+    "helper_sha256": "4b559e2fd0188c5c977500470308f74ef9e52aa0e106c691b9ca4ededda36550",
+    "result": "FAILED",
+    "ran": 13,
+    "failures": 8,
+    "ok": 5,
+    "wall_s": 0.041,
+    "named_reds_failed": [
+      "test_failing_first_absolutize_restores_equals_on_attached_abs_ghcversion_file",
+      "test_failing_first_wrap_path_leaves_no_mangled_out_ghcversion_token"
+    ]
+  },
+  "decisions": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "impl_accepted": true,
+    "tests_accepted": true,
+    "allowlist_honored": true,
+    "errata_bound": true,
+    "design_surface_honored": true,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "ac6": false,
+    "push": false,
+    "root_frontier_closed": false
+  },
+  "p0": [
+    "Do not treat TDD green as Rule-14 permission",
+    "Do not nix-build / write AUTHORIZED / retry from this review",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not claim coverage of 34 minorities or 88 stage1 non-hi",
+    "Do not push"
+  ],
+  "p1": [
+    "Allowlisted O1 peel+restore matches 042/043; wrap-path leftover gone; parent red verified; 094800Z/L1/O3 green",
+    "043 errata 1-5 bound: peel-then-payload, raw leftover tokens, two-helper wrap, rebase out of slice, 094800Z unedited",
+    "O3 matcher unchanged; no mangled-token parser; sentinel -package-env=- preserved"
+  ],
+  "p2": [
+    "F1: 34/88/Not AC6 comment latch is not behavioral",
+    "F2: rebase_relative_path_args still joins =/abs rem; out of slice",
+    "F3: DESIGN.md 5.3.5 exact-prefix test absent; live unchanged",
+    "F4: pre-existing 101500Z len=3 vs 2 on parent and subject; not this slice",
+    "F5: 094800Z LIVE_SHA pin still stale; not edited",
+    "Full transform() is not in this suite; TDD green is not Rule-14"
+  ],
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_mark_goal_0020_complete": true,
+  "did_not_claim_ac6": true,
+  "recorded_at_utc": "2026-09-01T04:40:00Z"
+}
