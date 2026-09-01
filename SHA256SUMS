@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-d58b17c63d773a8185a41aeb291e59b85d5c8b004f1ae0120c8ea02f14909101  docs/progress/index.html
+d59beec03fc4b61eb3b4c65be4384c4e2203f77fa3ca6beeb9da0ad45e856cdf  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -6018,6 +6018,17 @@ b1dfce29f5e7e167bbc49efb25860d84da75a71d7b1a987f1155553d6d0dc46a  oracle/0001/ev
 5d3ea227cef87b7bea112fa8e8d2f7af5e57d235657bacbe125c532198614776  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/SHA256SUMS
 f56dff86a9148710ffd2b203efa2f01618c600ac5729a79733f25dedc23fcc56  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/conclusion.json
 bc855791c937789437d423a72a109abe2d5dc2d126658a7a98f7885bbb67fcb0  oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/review.json
+93796dddee9519e5794baaeef3832bf8468ff449127781d1193f61a78bd02042  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/DESIGN.md
+a80038c2bdcb3d2e94d33703d4533844cf3591dbc0648e395c6a1ffc78d4bc5a  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/README.md
+c7697bf06fa1ff2960c842f3872cbe8d5c8e6960e9d5a3c26bc75752110f7562  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/SHA256SUMS
+1e1c058fe14dc0f6cf5c1fe9ccfb089709432fc6f89fdb7dce664c574bd3b1ea  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/conclusion.json
+94fe4ce0484ece6d3f037dda526a4172ebfc8bd7fa5012e754897a7f35958fc7  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/design.json
+7f57f4911f81bd698d346863a49d10f27595c2f4b60bc6546275893420d091df  oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/probes/reconstruction-probe.json
+1a64a291b5981b47aa4ca65aedc5916312f09d9e1290da6ba7e7c9e0daf27d1b  oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/README.md
+9e7c9e259e680851ffdfeda4112fad89edb045fa077e1a9b5048fbe7fd43dbc6  oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/REVIEW.md
+d6c9a836699c61340e9d9040931a990b64d4670b6eeb59628bfda7a1c0cbc03d  oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/SHA256SUMS
+e1d8abee9c8d2550400a1de8fd2967403f72e37aedd767e6c5e87af0c01a35c6  oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/conclusion.json
+5e1ce9cacb243194692c6eb27e7ed05c0e40ad14a9b3c6f4227bfef76a986d02  oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "f1-attached-reconstruction-probe",
+  "not_an_oracle": true,
+  "parent_head": "8425c8d",
+  "helper": "nix/optp_out_stable.py",
+  "site": "absolutize_non_optp_path_args attached reconstruction prefix + abs_val(rem)",
+  "absolutize_cases": [
+    {
+      "name": "attached_abs_ghcversion",
+      "in": ["-ghcversion-file=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc/lib/rts-1.0.3/include/ghcversion.h", "--make"],
+      "out": ["-ghcversion-file/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc/lib/rts-1.0.3/include/ghcversion.h", "--make"],
+      "interpretation": "equals dropped"
+    },
+    {
+      "name": "split_abs_ghcversion",
+      "in": ["-ghcversion-file", "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc/lib/rts-1.0.3/include/ghcversion.h", "--make"],
+      "out": ["-ghcversion-file", "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ghc/lib/rts-1.0.3/include/ghcversion.h", "--make"],
+      "interpretation": "split form unchanged"
+    },
+    {
+      "name": "attached_rel_shadow",
+      "in": ["-ghcversion-file=.p-det-optp-out-stable/lib/rts-1.0.3/include/ghcversion.h"],
+      "out_pattern": "-ghcversion-file/<cwd>/=.p-det-optp-out-stable/...",
+      "interpretation": "leading = hides SHADOW from abs_val; cwd join"
+    },
+    {
+      "name": "attached_I_abs",
+      "in": ["-I/nix/store/aaaa/include"],
+      "out": ["-I/nix/store/aaaa/include"],
+      "interpretation": "no equals; unchanged"
+    },
+    {
+      "name": "attached_odir_eq_abs",
+      "in": ["-odir=/nix/store/aaaa/build"],
+      "out": ["-odir/nix/store/aaaa/build"],
+      "interpretation": "generic equals drop"
+    },
+    {
+      "name": "attached_outputdir_eq_abs",
+      "in": ["-outputdir=/nix/store/aaaa/build"],
+      "out": ["-outputdir/nix/store/aaaa/build"],
+      "interpretation": "generic equals drop; -odir is not a prefix of -outputdir"
+    },
+    {
+      "name": "attached_package_db_eq_abs",
+      "in": ["-package-db=/nix/store/aaaa/package.conf.d"],
+      "out": ["-package-db/nix/store/aaaa/package.conf.d"],
+      "interpretation": "generic equals drop"
+    },
+    {
+      "name": "attached_package_env_sentinel",
+      "in": ["-package-env=-"],
+      "out": ["-package-env=-"],
+      "interpretation": "sentinel preserved"
+    },
+    {
+      "name": "foreign_token",
+      "in": ["-foo=/nix/store/aaaa/x", "--make"],
+      "out": ["-foo=/nix/store/aaaa/x", "--make"],
+      "interpretation": "not in attached; unchanged"
+    },
+    {
+      "name": "attached_hidir_eq_abs",
+      "in": ["-hidir=/nix/store/aaaa/build"],
+      "out": ["-hidir/nix/store/aaaa/build"],
+      "interpretation": "generic equals drop"
+    }
+  ],
+  "wrap_path": {
+    "stabilize_only": "split relative SHADOW -ghcversion-file; no mangled token",
+    "absolutize_then_stabilize": "relative split injected AND leftover -ghcversion-file/$out/... token",
+    "abs_then_stabilize_has_mangled": true,
+    "abs_then_stabilize_has_relative_split": true,
+    "abs_then_stabilize_n_ghcversion_file_flags": 2
+  },
+  "interpretation": {
+    "F1": "reconstruction drops = after 094800Z abs_val strip of =/abs",
+    "O3_leftover": "inject-when-missing because mangled token is not -ghcversion-file=",
+    "O1": "peel =, abs_val(payload), prefix+sep+resolved restores separator without cwd join"
+  }
+}

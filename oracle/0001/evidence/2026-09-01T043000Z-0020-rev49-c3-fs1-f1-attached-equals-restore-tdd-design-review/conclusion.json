@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "f1-attached-equals-restore-tdd-design-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review",
+  "subject_package": "2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design",
+  "parent_head": "8425c8dfd6eebc72b13f9a81e9589976da9500d1",
+  "production_tdd_parent": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "authorization_consumed": "2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "design_accepted": true,
+  "test_edit_permitted": true,
+  "implementation_permitted": true,
+  "fix_permitted": true,
+  "local_no_nix_tdd_permitted": true,
+  "preferred_option": "O1",
+  "exact_named_surface": "attached -ghcversion-file=/abs reconstruction must restore =; wrap-path (absolutize then stabilize) must not leave a mangled $out token",
+  "o3_named_surface_unchanged": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py"
+  ],
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88
+  },
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "root_frontier_closed": false,
+  "p0": [
+    "Do not nix-build or open Rule-14 in the local_no_nix_tdd step",
+    "Do not write AUTHORIZED / retry / push",
+    "Do not claim AC6 or root_frontier_closed",
+    "Do not claim coverage of 34 minorities or 88 stage1 non-hi",
+    "Do not mark Goal 0020 complete",
+    "Do not start implementation in this review"
+  ],
+  "p1": [
+    "O1 preferred; live probe confirms F1 leftover; O2 N/A (no attached prefix collisions); O3-parse-mangled rejected; O4 incomplete/order-dependent",
+    "Allowlist exactly two paths; failing-first + positives + negatives + wrap-path O3/L1 coexist + rollback + budget specified",
+    "094800Z/L1/O3 (28 tests) green on HEAD; restoring = still satisfies 094800Z behavioral asserts"
+  ],
+  "p2": [
+    "Bind peel-then-payload vs wrapping abs_val(rem) with the sentinel negative",
+    "Bind wrap-path raw-token leftover asserts; do not reuse O3 _extract_gv alone",
+    "rebase_relative_path_args still joins =/abs rem; out of slice",
+    "Stored wrap_path probe underspecified; 094800Z SHA pin stale vs live helper"
+  ],
+  "errata": [
+    "Implement O1 as peel one leading = from attached rem, abs_val(payload), emit prefix+sep+resolved. Do not emit prefix+'='+abs_val(rem): sentinel rem '=-' would become -package-env==-.",
+    "Wrap-path tests must inspect raw -ghcversion-file/$out leftover tokens. O3 _extract_gv skips mangled form. Do not edit the O3/L1/094800Z test files.",
+    "Stored 042 wrap_path JSON is summary-only (no argv). Independent live wrap-path is the authority and confirms leftover + relative inject.",
+    "Keep rebase_relative_path_args out of this slice; _rebase_rel_path still cwd-joins rem =/abs. Prefer two-helper wrap, not full transform(), for the reds.",
+    "094800Z LIVE_SHA pin vs live helper is already stale; behavioral asserts (path present, no /=/) still pass if = is restored. Do not edit 094800Z."
+  ],
+  "permitted_action": "After this review is recorded: add the allowlisted failing-first test file, prove red on 8425c8d/aac89ba, implement O1 at the attached reconstruction emit in nix/optp_out_stable.py, prove green of the new file plus unchanged 094800Z+L1+O3 unit tests. Local python unittest only. No nix-build.",
+  "forbidden": [
+    "nix-build / Rule-14 / AUTHORIZED / retry from this review or in the TDD step",
+    "edits outside touched_path_allowlist",
+    "editing 094800Z / L1 / O3 tests, goals, ADRs, or oracles",
+    "teaching O3 to parse mangled -ghcversion-file/abs",
+    "claiming coverage of 34 minorities or 88 stage1 non-hi",
+    "AC6 / push / root_frontier_closed=true",
+    "marking Goal 0020 complete",
+    "starting implementation before this review package exists"
+  ],
+  "next": "Coordinator may run local_no_nix_tdd on the two-path allowlist: failing-first reds on 8425c8d/aac89ba, then O1 peel+restore to green; re-run 094800Z+L1+O3; do not nix-build, do not open Rule-14, do not claim AC6, do not push.",
+  "did_not_edit_production_tests_oracles_goals": true,
+  "did_not_edit_042_package": true,
+  "did_not_run_nix_build": true,
+  "did_not_write_authorized": true,
+  "did_not_push": true,
+  "did_not_start_implementation": true,
+  "did_not_claim_ac6": true,
+  "did_not_mark_goal_0020_complete": true,
+  "did_not_open_rule14": true,
+  "recorded_at_utc": "2026-09-01T04:30:00Z"
+}

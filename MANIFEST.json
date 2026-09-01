@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6317,
+  "file_count": 6328,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 165810,
-      "sha256": "d58b17c63d773a8185a41aeb291e59b85d5c8b004f1ae0120c8ea02f14909101"
+      "bytes": 166654,
+      "sha256": "d59beec03fc4b61eb3b4c65be4384c4e2203f77fa3ca6beeb9da0ad45e856cdf"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -30103,6 +30103,61 @@
       "path": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/review.json",
       "bytes": 9552,
       "sha256": "bc855791c937789437d423a72a109abe2d5dc2d126658a7a98f7885bbb67fcb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/DESIGN.md",
+      "bytes": 9417,
+      "sha256": "93796dddee9519e5794baaeef3832bf8468ff449127781d1193f61a78bd02042"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/README.md",
+      "bytes": 1107,
+      "sha256": "a80038c2bdcb3d2e94d33703d4533844cf3591dbc0648e395c6a1ffc78d4bc5a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/SHA256SUMS",
+      "bytes": 421,
+      "sha256": "c7697bf06fa1ff2960c842f3872cbe8d5c8e6960e9d5a3c26bc75752110f7562"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/conclusion.json",
+      "bytes": 1231,
+      "sha256": "1e1c058fe14dc0f6cf5c1fe9ccfb089709432fc6f89fdb7dce664c574bd3b1ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/design.json",
+      "bytes": 4106,
+      "sha256": "94fe4ce0484ece6d3f037dda526a4172ebfc8bd7fa5012e754897a7f35958fc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design/probes/reconstruction-probe.json",
+      "bytes": 3302,
+      "sha256": "7f57f4911f81bd698d346863a49d10f27595c2f4b60bc6546275893420d091df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/README.md",
+      "bytes": 2143,
+      "sha256": "1a64a291b5981b47aa4ca65aedc5916312f09d9e1290da6ba7e7c9e0daf27d1b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/REVIEW.md",
+      "bytes": 15724,
+      "sha256": "9e7c9e259e680851ffdfeda4112fad89edb045fa077e1a9b5048fbe7fd43dbc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "d6c9a836699c61340e9d9040931a990b64d4670b6eeb59628bfda7a1c0cbc03d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/conclusion.json",
+      "bytes": 4767,
+      "sha256": "e1d8abee9c8d2550400a1de8fd2967403f72e37aedd767e6c5e87af0c01a35c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T043000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design-review/review.json",
+      "bytes": 7879,
+      "sha256": "5e1ce9cacb243194692c6eb27e7ed05c0e40ad14a9b3c6f4227bfef76a986d02"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

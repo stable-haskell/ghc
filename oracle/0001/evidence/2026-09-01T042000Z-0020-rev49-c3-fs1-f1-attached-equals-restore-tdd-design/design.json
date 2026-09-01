@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "kind": "f1-attached-equals-restore-tdd-design",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T042000Z-0020-rev49-c3-fs1-f1-attached-equals-restore-tdd-design",
+  "authorization_consumed": "2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review",
+  "parent_head": "8425c8d",
+  "parent_head_full": "8425c8dfd6eebc72b13f9a81e9589976da9500d1",
+  "production_tdd_parent": "aac89ba59519eaf65c16e88b0ea1840670eb1875",
+  "named_partial_fix_surface": "attached -ghcversion-file=/abs reconstruction must restore =; wrap-path (absolutize then stabilize) must not leave a mangled $out token",
+  "o3_named_surface_unchanged": "rts-1.0.3 absolute include / forced -include ghcversion UsageFile channel for 199 only",
+  "preferred_option": "O1",
+  "preferred_option_summary": "Peel one leading = from attached remainder; abs_val(payload); rebuild prefix+sep+resolved at the single reconstruction emit in absolutize_non_optp_path_args",
+  "rejected": ["O2_longest_prefix", "O3_parse_mangled_in_o3_inject", "O4_distinct_ghcversion_file_equals_prefix"],
+  "causal_site": "nix/optp_out_stable.py:absolutize_non_optp_path_args attached loop prefix + abs_val(rem)",
+  "transform_order": "absolutize_non_optp_path_args then stabilize_out_rooted_includes_and_outdirs when shadow_exec or cabal_make",
+  "n_remap_seeds_in_scope": 199,
+  "explicit_noncoverage": {
+    "minority_seeds_n": 34,
+    "stage1_nonhi_channels_n": 88,
+    "does_not_claim_ac6": true,
+    "does_not_close_root_frontier": true,
+    "does_not_edit_rebase_relative_path_args": true
+  },
+  "touched_path_allowlist": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py"
+  ],
+  "protected_paths": [
+    "goals/**",
+    "docs/adr/**",
+    "oracle/**/expected/**",
+    "nix/paths_out_placeholder.py",
+    "tests/provenance/test_l1_rts_headers_inject_I_134500Z.py",
+    "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py",
+    "tests/provenance/test_optp_stage2_cabal_syntax_h2010_ghcversion_file_equals_abs_094800Z.py",
+    "package.conf (read-only)",
+    "GHC/Cabal upstream trees"
+  ],
+  "failing_first_tests": [
+    "test_failing_first_absolutize_restores_equals_on_attached_abs_ghcversion_file",
+    "test_failing_first_wrap_path_leaves_no_mangled_out_ghcversion_token"
+  ],
+  "positive_tests": [
+    "attached_abs_restores_equals",
+    "split_form_unchanged",
+    "already_relative_attached_shadow_kept",
+    "wrap_path_o3_single_relative_ghcversion_file",
+    "l1_coexist_on_wrap_path"
+  ],
+  "negative_boundary_tests": [
+    "I_abs_no_equals_unchanged",
+    "unrelated_attached_odir_hidir_package_db_restore_equals",
+    "package_env_sentinel_no_double_equals",
+    "foreign_foo_equals_abs_unchanged",
+    "non_out_ghcversion_file_restored_not_rewritten_by_o3"
+  ],
+  "expected_red_on_parent_8425c8d": "absolutize drops =; wrap-path stabilize injects relative -ghcversion-file and leaves mangled -ghcversion-file/$out token",
+  "expected_green_after_impl": "attached = restored; wrap-path one relative ghcversion-file; 094800Z L1 O3 still green; no nix-build",
+  "resource_budget": {
+    "unit_suite_wall_soft_s": 60,
+    "unit_suite_wall_hard_s": 180,
+    "temp_shadow_disk_soft_mib": 20,
+    "temp_shadow_disk_hard_mib": 100,
+    "network": "disabled",
+    "nix_build_in_tdd_step": false,
+    "rule14_in_tdd_step": false
+  },
+  "rollback": "Revert O1 reconstruction commit(s) and the new test file; re-run 094800Z + L1 + O3",
+  "supporting_evidence": [
+    "2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review",
+    "probes/reconstruction-probe.json"
+  ],
+  "self_permissions": {
+    "design_only": true,
+    "implementation_permitted": false,
+    "fix_permitted": false,
+    "test_edit_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "review_must_decide": [
+    "design_accepted",
+    "test_edit_permitted",
+    "implementation_permitted",
+    "fix_permitted",
+    "exact_surface_and_allowlist",
+    "local_no_nix_tdd_permitted"
+  ]
+}
