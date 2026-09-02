@@ -29,6 +29,15 @@ CONFIGURE_WIRE = ROOT / (
 )
 PREV = WIRE / "prev_optp_out_stable.py"
 REV8_PREV = CONFIGURE_WIRE / "prev_optp_out_stable.py"
+# 2026-09-02T073000Z TEST-REPAIR: LIVE_SHA pinned nix/optp_out_stable.py as of
+# commit 1bc406a; the live file has since moved forward through legitimate
+# revisions. Re-anchored to an immutable frozen copy of that exact commit
+# instead of the live, ever-moving file. See
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+LIVE_AT_1BC406A = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_1bc406a.py"
+)
 LIVE_SHA = (
     "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
@@ -104,7 +113,10 @@ class Stage2ConfigurePinTests(unittest.TestCase):
     def test_live_sha_and_configure_prev(self) -> None:
         self.assertTrue(PROPOSED.is_file())
         self.assertTrue(PREV.is_file())
-        self.assertEqual(_sha256(LIVE), LIVE_SHA)
+        # Re-anchored (2026-09-02T073000Z TEST-REPAIR): was
+        # assertEqual(_sha256(LIVE), LIVE_SHA). The feature-marker assertIns
+        # below stay checked against the real live file.
+        self.assertEqual(_sha256(LIVE_AT_1BC406A), LIVE_SHA)
         self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), CONFIGURE_REV_SHA)
         self.assertIn("is_configure_optp_only_probe", LIVE.read_text(encoding="utf-8"))

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6551,
+  "file_count": 6567,
   "files": [
     {
       "path": ".envrc",
@@ -31250,6 +31250,81 @@
       "sha256": "9f1280ee597696a41d571decb22d7c0da3754902a2e0a101652b18f9f7a882d2"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/README.md",
+      "bytes": 32199,
+      "sha256": "c6d2ef133ae0497b8e0015a9e2322acf891437559e1737068ad33aa6e869918d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md",
+      "bytes": 23550,
+      "sha256": "02c86acc48cf4c5074eee64c7cb07fbde46a35674607c63137126166e1184b90"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/frozen-snapshots/native_ghc_at_cb13b8d.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/frozen-snapshots/optp_out_stable_at_1bc406a.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/frozen-snapshots/optp_out_stable_at_8fba538.py",
+      "bytes": 147101,
+      "sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/GREEN-corrected.log",
+      "bytes": 6668,
+      "sha256": "e6faa3ef4bfe055c4d7a311f57202340dde0c24c2627a0207c5ba903b213b8aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/GREEN.log",
+      "bytes": 6351,
+      "sha256": "8d51e31676a2f55a64bfa604aa8785be9ae313743f3792ade0e51a7bc803e5e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/RED-correction-mode-less.log",
+      "bytes": 1370,
+      "sha256": "a9ea9b8c8ff89bdd6dacabf3037d1f734c8c78561483447a8bfa4544a372e7ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/RED.log",
+      "bytes": 16385,
+      "sha256": "587caa7b21b1dd0f787352b25b14565a434946100983fb3af3c4f493ed22ff44"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/make-check-final.log",
+      "bytes": 141299,
+      "sha256": "11fcb485524ec232f9958c7c76b1769d6040887a9fd0f8f9ef589072aff4f917"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/make-check-pre-correction.log",
+      "bytes": 141281,
+      "sha256": "fdf00ca507c50e40f242fc3a6ba46149a2fd4f175a090965d32eebaa24b46065"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/make-check-repair.log",
+      "bytes": 147967,
+      "sha256": "a47f6532813909190275916ffad59eb4853cbcf55b55c43750edc9ce335adb31"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-baseline-pre-change.log",
+      "bytes": 110016,
+      "sha256": "b76456eac3d02c4c221398d43c18d0c472191202c65e9d1b4da311c4630442e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-post-change.log",
+      "bytes": 116269,
+      "sha256": "80177010f6912a9930a4f048465b1321a0ddf68f9daa56d7df408c33c6ed078f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-post-correction.log",
+      "bytes": 116585,
+      "sha256": "d9e56276be9e0a4a21455d026960cdc3f4f25f08d10e508d6d4fa94c81083ef8"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32338,6 +32413,11 @@
       "path": "tests/provenance/test_optp_stage2_diag.py",
       "bytes": 6667,
       "sha256": "a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py",
+      "bytes": 24850,
+      "sha256": "9856d5bc56ff9bac9506740b5672684820ed3d6b33b35e9bd54e0ae1d76286b8"
     },
     {
       "path": "tests/provenance/test_optp_stage2_hpc_bin_app_include_attached_101500Z.py",

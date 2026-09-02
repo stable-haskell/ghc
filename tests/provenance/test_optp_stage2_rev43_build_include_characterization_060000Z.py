@@ -33,6 +33,22 @@ REV42_SHA = (
 REV43_SHA = (
     "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3"
 )
+# 2026-09-02T073000Z TEST-REPAIR: REV43_SHA pins nix/optp_out_stable.py as of
+# commit 8fba538 ("Lift freeze after review-346; implement Rev43 build/include
+# materialize."), the commit that landed both the Rev43 feature and this test
+# file. The live file has since moved forward through many legitimate
+# revisions, so it no longer matches REV43_SHA -- expected, not a regression.
+# Re-anchored to an immutable frozen copy of that exact commit instead of the
+# live, ever-moving file. The actual regression coverage --
+# self.mod (loaded from HELPER, i.e. always the current live file, in
+# setUpClass) really does materialize real header bytes into the rewritten
+# -I shadow -- is unaffected: it is exercised below by the behavioral
+# assertions, which stay against the live helper. See
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+REV43_LIVE_AT_8FBA538 = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_8fba538.py"
+)
 SHADOW = ".p-det-optp-out-stable"
 REVIEW_HEAD = "e5587841a1d23b1775a9126b87c3a7fe19e42611"
 
@@ -141,8 +157,13 @@ class Rev43BuildIncludeCharacterization060000ZTests(unittest.TestCase):
                 self.assertFalse((shadow / "EventConfig.h").is_file())
 
     def test_rev43_materializes_headers_into_transformed_i_shadow(self) -> None:
-        live_sha = hashlib.sha256(HELPER.read_bytes()).hexdigest()
-        self.assertEqual(live_sha, REV43_SHA)
+        # Re-anchored (2026-09-02T073000Z TEST-REPAIR): was
+        # self.assertEqual(hashlib.sha256(HELPER.read_bytes()).hexdigest(), REV43_SHA).
+        # self.mod below still always loads the current, live HELPER
+        # (setUpClass), so the behavioral materialization assertions that
+        # follow keep exercising real, current production code.
+        frozen_sha = hashlib.sha256(REV43_LIVE_AT_8FBA538.read_bytes()).hexdigest()
+        self.assertEqual(frozen_sha, REV43_SHA)
         with tempfile.TemporaryDirectory(prefix="rev43-pos-") as td:
             td_p = Path(td)
             out = td_p / "out"

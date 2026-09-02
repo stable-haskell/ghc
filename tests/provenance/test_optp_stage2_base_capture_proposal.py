@@ -40,6 +40,20 @@ PROPOSAL_PARENT_HELPER_SHA = (
 CURRENT_LIVE_HELPER_SHA = (
     "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
+# 2026-09-02T073000Z TEST-REPAIR: CURRENT_LIVE_HELPER_SHA and LIVE_NIX_SHA pin
+# nix/optp_out_stable.py and nix/native-ghc.nix as they stood at specific past
+# commits (1bc406a and cb13b8d respectively); both live files have since moved
+# forward through legitimate revisions. Re-anchored to immutable frozen copies
+# of those exact commits instead of the live, ever-moving files. See
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+LIVE_HELPER_AT_1BC406A = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_1bc406a.py"
+)
+LIVE_NIX_AT_CB13B8D = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/native_ghc_at_cb13b8d.nix"
+)
 LIVE_NIX_SHA = "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
 PROPOSED_NIX_SHA = (
     "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958"
@@ -72,9 +86,13 @@ def native_ghc_call_block(flake: str) -> str:
 
 class BaseCaptureProposalPinTests(unittest.TestCase):
     def test_pins(self) -> None:
-        self.assertEqual(_sha256(LIVE_HELPER), CURRENT_LIVE_HELPER_SHA)
+        # Re-anchored (2026-09-02T073000Z TEST-REPAIR): were
+        # assertEqual(_sha256(LIVE_HELPER), CURRENT_LIVE_HELPER_SHA) and
+        # assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA) against the live,
+        # ever-moving files.
+        self.assertEqual(_sha256(LIVE_HELPER_AT_1BC406A), CURRENT_LIVE_HELPER_SHA)
         self.assertNotEqual(_sha256(LIVE_HELPER), PROPOSAL_PARENT_HELPER_SHA)
-        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
+        self.assertEqual(_sha256(LIVE_NIX_AT_CB13B8D), LIVE_NIX_SHA)
         self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
         self.assertEqual(_sha256(HP2PS_LOG), HP2PS_LOG_SHA)
         self.assertEqual(_sha256(UNLIT_LOG), UNLIT_LOG_SHA)
@@ -84,7 +102,11 @@ class BaseCaptureProposalPinTests(unittest.TestCase):
 
 class BaseCaptureFailFirstLiveTests(unittest.TestCase):
     def test_live_no_capture_enablement_after_capture(self) -> None:
-        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
+        # Re-anchored (2026-09-02T073000Z TEST-REPAIR): was
+        # assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA). The genuine ongoing
+        # invariant -- current native-ghc.nix/flake.nix never re-introduce
+        # capture enablement -- stays checked against the real live files below.
+        self.assertEqual(_sha256(LIVE_NIX_AT_CB13B8D), LIVE_NIX_SHA)
         text = LIVE_NIX.read_text(encoding="utf-8")
         self.assertNotIn("optpCaptureBuild", text)
         self.assertNotIn("GHC_JVM_OPTP_CAPTURE", text)

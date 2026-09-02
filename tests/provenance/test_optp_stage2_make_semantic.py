@@ -28,6 +28,20 @@ PREV = WIRE / "prev_optp_out_stable.py"
 CAPTURE = ROOT / (
     "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire"
 )
+# 2026-09-02T073000Z TEST-REPAIR: LIVE_SHA pinned nix/optp_out_stable.py as of
+# commit 1bc406a (2026-08-23, "Wire base install-step --abi-hash semantic fix
+# and record first realization."). The live file has since moved forward
+# through many legitimate revisions (most recently the host-link C3 serial-jobs
+# extension), so it no longer matches LIVE_SHA -- that is expected, not a
+# regression. Re-anchored to an immutable frozen copy of that exact commit
+# (`git show 1bc406a:nix/optp_out_stable.py`) instead of the live, ever-moving
+# file, so this stays a permanent fact about that historical revision rather
+# than a pin that rots on every future edit. See
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+LIVE_AT_1BC406A = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_1bc406a.py"
+)
 LIVE_SHA = (
     "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
@@ -258,7 +272,8 @@ def _unlit_capture_argv(macros: Path, out: Path, cwd: Path) -> list[str]:
 class MakeSemanticPinTests(unittest.TestCase):
     def test_hashes(self) -> None:
         self.assertTrue(PREV.is_file())
-        self.assertEqual(_sha256(LIVE), LIVE_SHA)
+        # Re-anchored (2026-09-02T073000Z TEST-REPAIR): was assertEqual(_sha256(LIVE), LIVE_SHA).
+        self.assertEqual(_sha256(LIVE_AT_1BC406A), LIVE_SHA)
         self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
         self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))

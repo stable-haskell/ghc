@@ -145,14 +145,32 @@ def load_shape():
     return _load(SHAPE_PROPOSED)
 
 
+# 2026-09-02T090000Z TEST-REPAIR: CONFIGURE_HELPER_SHA (= INSTALL_ABI_HASH_HELPER_SHA
+# = de900dd4...) pins nix/optp_out_stable.py as it stood at commit 1bc406a. The
+# live helper has since advanced through legitimate revisions (most recently the
+# C3-HOST-LINK serial-jobs extension), so equality against the LIVE file rots by
+# construction. Re-anchored to the immutable frozen copy of that exact commit,
+# byte-verified against `git show 1bc406a:nix/optp_out_stable.py`. Every
+# assertNotEqual below still runs against the LIVE helper -- those are the real
+# ongoing invariants and are deliberately untouched. See
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+HELPER_AT_1BC406A = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_1bc406a.py"
+)
+
+
 class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA)
+        # Re-anchored 2026-09-02T090000Z: was assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA).
+        self.assertEqual(_sha256(HELPER_AT_1BC406A), CONFIGURE_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), _sha256(BASE_PROPOSED))
         self.assertEqual(_sha256(BASE_PROPOSED), BASE_SEMANTIC_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(INSTALL_ABI_PROPOSED))
+        # Re-anchored 2026-09-02T090000Z: was assertEqual(_sha256(HELPER), _sha256(INSTALL_ABI_PROPOSED));
+        # states the permanent fact that the 1bc406a helper equalled that proposal.
+        self.assertEqual(_sha256(HELPER_AT_1BC406A), _sha256(INSTALL_ABI_PROPOSED))
         self.assertEqual(_sha256(INSTALL_ABI_PROPOSED), INSTALL_ABI_HASH_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), _sha256(MAKE_PROPOSED))
         self.assertEqual(_sha256(MAKE_PROPOSED), MAKE_SEMANTIC_HELPER_SHA)

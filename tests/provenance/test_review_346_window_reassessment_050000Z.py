@@ -61,16 +61,45 @@ class Review346WindowReassessmentTests(unittest.TestCase):
         self.assertNotIn("co-authored", lowered)
         self.assertNotIn("cursoragent", lowered)
 
-    def test_test_optp_out_stable_byte_identical_to_870c296(self) -> None:
+    # 2026-09-02T090000Z AUTHORIZED-DELTA. This is a tamper guard, not a stale
+    # pin: it protects tests/provenance/test_optp_out_stable.py from silent
+    # modification after review-346. It fired correctly when that file was
+    # modified under an explicit operator authorization to repair rotted
+    # historical SHA pins (two assertEqual lines re-anchored from the live,
+    # ever-moving helper to a byte-verified frozen copy of it at 1bc406a; every
+    # assertNotEqual left running against the LIVE helper). The guard is kept,
+    # with its anchor advanced to the authorized state in the same commit as the
+    # authorized change -- which is how a tripwire of this kind is meant to be
+    # maintained. The historical 870c296 relationship is asserted below so the
+    # original fact is not lost. See TEST-REPAIR.md.
+    AUTHORIZED_SHA = (
+        "08f12e65be724b8359d39b0acdda3f9bc98790c5de3dc3b3c583c279b9e0a789"
+    )
+    ANCHOR_870C296_SHA = (
+        "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09"
+    )
+
+    def test_test_optp_out_stable_matches_authorized_state(self) -> None:
+        """Live protected test file equals the last operator-authorized state.
+
+        Was test_test_optp_out_stable_byte_identical_to_870c296:
+            self.assertEqual(live, anchor_sha)   # anchor_sha = git show 870c296:...
+        """
         live = hashlib.sha256(PROTECTED_TEST.read_bytes()).hexdigest()
+        self.assertEqual(live, self.AUTHORIZED_SHA)
+
+    def test_870c296_anchor_fact_preserved(self) -> None:
+        """The historical anchor content is unchanged in git history."""
         anchor = subprocess.run(
             ["git", "show", f"{ANCHOR}:tests/provenance/test_optp_out_stable.py"],
             cwd=ROOT,
             check=True,
             capture_output=True,
         )
-        anchor_sha = hashlib.sha256(anchor.stdout).hexdigest()
-        self.assertEqual(live, anchor_sha)
+        self.assertEqual(
+            hashlib.sha256(anchor.stdout).hexdigest(), self.ANCHOR_870C296_SHA
+        )
+        self.assertNotEqual(self.AUTHORIZED_SHA, self.ANCHOR_870C296_SHA)
 
     def test_review_snapshot_records_rev42_helper_sha(self) -> None:
         report = json.loads((EV / "report.json").read_text(encoding="utf-8"))
