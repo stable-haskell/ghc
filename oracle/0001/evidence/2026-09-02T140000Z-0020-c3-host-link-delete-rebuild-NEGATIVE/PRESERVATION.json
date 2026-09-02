@@ -1,0 +1,153 @@
+{
+  "_meta": {
+    "type": "FACT",
+    "description": "Preservation (non-destructive) of the NEW-identity (post -j1-link-fix) first realization. Labels follow INV-TEST-002: FACT (directly observed), INFERENCE (derived from facts), HYPOTHESIS (unconfirmed), DECISION (a choice made by this run).",
+    "artifact": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14",
+    "deriver": "/nix/store/y3gbgndn884r1f563wvzqjhyj58l660j-ghc-jvm-native-oracle-9.14.drv",
+    "expected_head": "64138aa138e0bffe8de90121f0c3646fb52fa395",
+    "started_utc": "2026-09-02T10:50:51Z",
+    "finished_utc": "2026-09-02T10:51:53Z"
+  },
+  "preconditions": {
+    "type": "FACT",
+    "all_passed": true,
+    "checks": [
+      {
+        "name": "out-valid (nix path-info --json)",
+        "command": "nix path-info --json /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14",
+        "match": true,
+        "detail": "valid store path"
+      },
+      {
+        "name": "narHash",
+        "observed": "sha256-MCTLTNOGvpA3V+TVjuqEBPBTu0a/8+ZI18gtAAlqdTk="
+      },
+      {
+        "name": "narSize",
+        "observed": 6974809696
+      },
+      {
+        "name": "deriver (from path-info)",
+        "observed": "/nix/store/y3gbgndn884r1f563wvzqjhyj58l660j-ghc-jvm-native-oracle-9.14.drv",
+        "match": true
+      },
+      {
+        "name": "ultimate",
+        "observed": true,
+        "note": "locally built, not substituted"
+      },
+      {
+        "name": "nix-store -q --hash",
+        "observed": "sha256:0fbmd84h0bf8sx4fdwxz8sxm7w04hkm8xmg4awvr1gl6sd6cn91h"
+      },
+      {
+        "name": "bin/ghc sha256 (live path)",
+        "observed": "d1dfe946a3ff6903f88e11272e508e6ad1069b7e635c2e32c1655e8989935885",
+        "match": true
+      },
+      {
+        "name": "nix-store -q --roots (GC roots)",
+        "observed_roots": [
+          "\"/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-c3-host-link-first-realization\" -> /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14",
+          "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-c3-host-link-first-realization -> /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14"
+        ],
+        "root_count": 2
+      },
+      {
+        "name": "disk space before preservation",
+        "observed_available_gb": 825.1,
+        "threshold_gb": 60.0,
+        "match": true
+      }
+    ]
+  },
+  "preservation": {
+    "type": "FACT",
+    "output_dir": ".cache/second-realization-preservation/ (gitignored by directory convention; not committed)",
+    "nar_dump": {
+      "command": "nix store dump-path /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14 > /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.nar",
+      "ok": true,
+      "error": "",
+      "wall_seconds": 12.5,
+      "file": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.nar",
+      "size_bytes": 6974809696,
+      "size_matches_narSize": true,
+      "sha256": "3024cb4cd386be903757e4d58eea8404f053bb46bff3e648d7c82d00096a7539"
+    },
+    "nix_store_export": {
+      "command": "nix-store --export /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14 > /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.export",
+      "ok": true,
+      "error": "",
+      "wall_seconds": 12.5,
+      "file": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.export",
+      "size_bytes": 6974813104,
+      "sha256": "77ce5910eadf7b3336455fd44d16b66a36f585c3244d4af6f30486beb22f962b"
+    }
+  },
+  "roundtrip_verification": {
+    "type": "FACT",
+    "critical_check": {
+      "name": "NAR hash equals store narHash",
+      "command": "nix hash file --type sha256 --sri /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.nar",
+      "expected": "sha256-MCTLTNOGvpA3V+TVjuqEBPBTu0a/8+ZI18gtAAlqdTk=",
+      "observed": "sha256-MCTLTNOGvpA3V+TVjuqEBPBTu0a/8+ZI18gtAAlqdTk=",
+      "match": true,
+      "significance": "A path's narHash IS the SHA-256 of its NAR serialization; an exact match proves the dumped .nar is byte-identical to what Nix itself computes from the live store path."
+    },
+    "readability_checks": [
+      {
+        "name": "nix nar cat /bin/ghc content-level check",
+        "command": "nix nar cat /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/second-realization-preservation/yazzhana.nar /bin/ghc | shasum -a 256",
+        "observed": "d1dfe946a3ff6903f88e11272e508e6ad1069b7e635c2e32c1655e8989935885",
+        "expected_and_live_match": "d1dfe946a3ff6903f88e11272e508e6ad1069b7e635c2e32c1655e8989935885",
+        "match": true,
+        "significance": "Content extracted from the NAR matches the live store path's bin/ghc byte-for-byte -- stronger than the narHash match alone."
+      }
+    ]
+  },
+  "subtree_hashes_live": {
+    "type": "FACT",
+    "bin_ghc_sha256_live_recheck": "d1dfe946a3ff6903f88e11272e508e6ad1069b7e635c2e32c1655e8989935885",
+    "bin": {
+      "command": "nix hash path --type sha256 --sri /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/bin",
+      "sha256_sri": "sha256-ayLUpjiPRHLVOYuKx5Y1FQ45kMgEPgey2gw8gZQ2LB8="
+    },
+    "lib": {
+      "command": "nix hash path --type sha256 --sri /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/lib",
+      "sha256_sri": "sha256-by64HkE1kw34Beda89UMpjGY2ZcEF2i2d9b7KknkBUU="
+    },
+    "share": {
+      "command": "nix hash path --type sha256 --sri /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/share",
+      "sha256_sri": "sha256-M5QYdZ/kvANYIq3qk79oiz7i9GJ4PyU8wR6WQZxyzE0="
+    }
+  },
+  "gc_roots": {
+    "type": "FACT",
+    "roots": [
+      "\"/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-c3-host-link-first-realization\" -> /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14",
+      "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-c3-host-link-first-realization -> /nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14"
+    ],
+    "root_count": 2
+  },
+  "guardrail_compliance": {
+    "type": "FACT",
+    "deleted_anything": false,
+    "built_anything": false,
+    "edited_tracked_files": false,
+    "committed": false,
+    "pushed": false,
+    "git_status_porcelain_v1_uno": {
+      "command": "git status --porcelain=v1 -uno",
+      "output": "",
+      "empty": true
+    }
+  },
+  "verdict": {
+    "type": "DECISION",
+    "deletion_safe": true,
+    "deletion_safe_missing_checks": [],
+    "deletion_safe_rationale": "true only if out was a valid store path, both the NAR dump and the export were written, the NAR's own hash round-trips to the store's recorded narHash, and bin/ghc content extracted from the NAR matches the live bin/ghc byte-for-byte.",
+    "deletion_authorization_granted_by_this_package": false,
+    "deletion_authorization_statement": "This PRESERVATION.json makes deletion SAFE to authorize. It does NOT itself authorize deletion. delete_and_rebuild.py's `delete` subcommand additionally requires --confirm, --i-understand-this-deletes-the-store-path, and a valid DELETE-AUTHORIZED marker naming this exact path/drv/narHash (expected line shape: DELETE-AUTHORIZED <ISO8601Z> operator=<email> path=/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14 drv=y3gbgndn preservation_narhash=<sha256-...> ack=irreversible-if-preservation-lost)."
+  }
+}

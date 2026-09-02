@@ -1,0 +1,26 @@
+{
+  "_spdx": "SPDX-License-Identifier: Apache-2.0",
+  "schema_version": 1,
+  "kind": "root2-build-o-primary-measurement",
+  "not_an_oracle": true,
+  "why_this_record_exists": "A hypothesis-register sweep found that the load-bearing Root 2 measurement (GHC/Cmm/Info/Build.o differing between two realizations) had NO primary record anywhere in the repository. It was computed by the coordinator in-session and relayed to several agents, all of which correctly marked it UNVERIFIED-BY-THIS-CORRECTION because they were citing a conversation, not a file. This record is the missing primary measurement, re-derived live at the time of writing.",
+  "measurement_utc": "2026-09-02T12:30:57Z",
+  "label": "FACT",
+  "method": "sha256 and byte length of the same relative path in both realizations of drv y3gbgndn884r1f563wvzqjhyj58l660j-ghc-jvm-native-oracle-9.14.drv at declared out yazzhana403rr18mkgi5939d83d2mjrr; first realization restored from its preserved NAR (round-trip verified), second read live from the store.",
+  "relative_path": "stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Info/Build.o",
+  "first_realization": {
+    "source": ".cache/second-realization-compare/first-tree/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Info/Build.o",
+    "sha256": "df866a0ba341918026055ae16738f2641aa601feb79a88d84fb9979f505249ac",
+    "bytes": 193656
+  },
+  "second_realization": {
+    "source": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Info/Build.o",
+    "sha256": "80bdd8944244b2039f07103fd62ec5e4a5572eb9eae67d2e42a1d95eb13532a0",
+    "bytes": 193336
+  },
+  "delta_bytes": -320,
+  "significance": "This is a MODULE object, not a merged or archived aggregate. Its difference is upstream of the linker and upstream of ar/ld -r, so it cannot be explained by link order (H2, fixed) and exonerates ld64. The merged HSghc-9.14.o and libHSghc-9.14.a deltas are propagation from it.",
+  "root2_seed_proxy_result": "NOT CONFIRMED by opposed-seed proxy (agent-scratch/2026-09-02-proxy-root2/). Opposed seeds produce two clean gap-free unique sequences; the real build shares one atomically-incremented UniqSupply across a --make -j session, giving run-varying GAPS. The standard GHC determinism idiom (determ002-determ022) therefore cannot model this class.",
+  "ac6": false,
+  "push": false
+}

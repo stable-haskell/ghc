@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "c3-host-link-first-realization-outcome",
+  "record_provenance": "MANUAL. The supervisor raised TypeError after the build (path_info_ok called positionally against a keyword-only , scripts/nix_realization_evaluate.py:48) and never wrote this file. nix produced the output and out-link before that point; the build is unaffected. Fields below were recomputed with the same queries the supervisor would have run.",
+  "label": "FACT",
+  "drv": "/nix/store/y3gbgndn884r1f563wvzqjhyj58l660j-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14",
+  "bound_head": "64138aa138e0bffe8de90121f0c3646fb52fa395",
+  "nix_exit": 0,
+  "wall_seconds_approx": 2581,
+  "path_info_valid": true,
+  "path_info_probe": "nix path-info (default store); never --store local",
+  "nar_hash": "sha256-MCTLTNOGvpA3V+TVjuqEBPBTu0a/8+ZI18gtAAlqdTk=",
+  "bin_ghc_sha256": "d1dfe946a3ff6903f88e11272e508e6ad1069b7e635c2e32c1655e8989935885",
+  "host_link_traces": 10,
+  "linking_lines": 27,
+  "harvest_proof_holds": true,
+  "harvest_proof_note": "agent-scratch/2026-09-02-harvest-proof/POST_FIX_PROOF.json: 8 linked-by-9.14 all PROVEN with jobs_after=-j1; 19 linked-by-9.8.4 all correctly trace-free; 2 c_main_no_hpt (hp2ps, unlit). Pre-fix control frvy7jwa gives proof_holds=false.",
+  "supervisor_defect_recorded": true,
+  "valid_realization": true,
+  "ac6": false,
+  "push": false
+}

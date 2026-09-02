@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 10724,
-      "sha256": "a0c61a2a1aa6df6fc7c848b75ec760e1e351a680ecb1e7c170273b4cb8d14543"
+      "bytes": 11210,
+      "sha256": "916ae32c035787af038df0c8ac61cf3e532263159b633ae1699864b69820a2b0"
     },
     {
       "path": "README.md",
@@ -27881,8 +27881,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/README.md",
-      "bytes": 993,
-      "sha256": "c46a5d4a821cf4293448ee19198aa96d4ae8512bbb7000664ce1c974b3ffa994"
+      "bytes": 2624,
+      "sha256": "1c82559ea05432a13bd4771738c96fe510733430e019d23b61febd5d3d4154bd"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/SHA256SUMS",
@@ -27896,8 +27896,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json",
-      "bytes": 6968,
-      "sha256": "1d20641147fd5024e623f3a4db28653012b3c12415909c62332c16cfdad16f11"
+      "bytes": 13220,
+      "sha256": "85f6866726882f4fb692570e7d905b067005f93502d34c6dddbc909640704120"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/controls-from-253-and-local.json",
@@ -28271,8 +28271,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/README.md",
-      "bytes": 1025,
-      "sha256": "7ea453564c719b69aa3d889afc2f0fdb6fc2ec8e7408ec842ef6dec0ae629225"
+      "bytes": 2216,
+      "sha256": "08409c70f77a573080589acff9c16127d67d8200580a31800400d970f8ae3ba5"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/SHA256SUMS",
@@ -28286,8 +28286,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json",
-      "bytes": 5590,
-      "sha256": "04905c3655ae0e2cbaf062448346c546b6ab84ca075585081c98e38862876d05"
+      "bytes": 7976,
+      "sha256": "74b0970d9d5f5013fb14ec615b6a20f324fdcf842b4dd44f7b783d53468b9076"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/experiment-summary.json",
@@ -28326,8 +28326,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/REVIEW.md",
-      "bytes": 1427,
-      "sha256": "75496ec424dbf71cc7d0b0e8db934a756154ca9fbe57e6cdbdf51eeb22099c29"
+      "bytes": 2414,
+      "sha256": "80fe9572c6668c0620b56c1ba22e3d9cc6143cb0053fb3a0cb425935d5057aac"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/SHA256SUMS",
@@ -28336,8 +28336,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/conclusion.json",
-      "bytes": 3928,
-      "sha256": "21a716426c19d6beb8096da94ba4f75a401a6e63e83b5f268ff8229d6f360e0a"
+      "bytes": 5959,
+      "sha256": "a5ee01d1575310e2cc55e0b11c43abc703b9394f2aa27b4e57783e8a6eade1f4"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/review.json",

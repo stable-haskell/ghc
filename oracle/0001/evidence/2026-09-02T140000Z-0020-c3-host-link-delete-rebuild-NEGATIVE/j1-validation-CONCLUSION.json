@@ -1,0 +1,115 @@
+{
+  "experiment": "INV-TEST-002 flip-rate validation for the proposed AC6 route H6 (\"coerce -j1 for all host compiles yields determinism\"), gated by H9 (zero-draw fallacy)",
+  "date": "2026-09-02",
+  "coordinator_directive_honored": "Stopped fixture iteration on explicit coordinator instruction after 5 fixture generations were attempted without arm A ever flipping. This report follows outcome (b) as defined by the coordinator: no fixture flipped, so the experiment cannot bound the -j1 route in either direction. supports_j1_route is null, not false and not true.",
+
+  "fixture_reproduces_mechanism": false,
+
+  "n_trials": {
+    "note": "No pre-stated single N was ever reached because arm A never showed the phenomenon needed to justify committing to a full N-trial confirmatory run against a fixed fixture (per the task's own escape hatch: 'if arm A shows no flips, your fixture failed to reproduce the mechanism'). What actually happened is 3 separate small batches on 3 different fixture shapes, all fixed-path (see methodology note), all 0 flips. Totals below are the true, non-inflated trial counts -- they must not be read as one coherent N=29 sample, since each batch used a different module-graph shape/scale.",
+    "total_valid_fixed_path_trials_run": 29,
+    "total_arm_b_trials_run": 0
+  },
+
+  "arm_a_flip_count": 0,
+  "arm_b_flip_count": null,
+  "clopper_pearson_upper_bound_arm_b": null,
+  "clopper_pearson_note": "Not computed. A Clopper-Pearson bound on arm B's flip rate is only meaningful once arm A has demonstrated the fixture can exhibit the mechanism at all (task's own escape hatch: 'A fixture that cannot flip under -j proves nothing about -j1'). Arm B was never run in batch form for any fixture -- running it now, with arm A clean, would only produce a second clean arm that tells us nothing, and the coordinator's case-(b) framing explicitly says not to do this.",
+
+  "supports_j1_route": null,
+  "supports_j1_route_reason": "Inconclusive. Every fixture tried (5 generations, 3 of which received multi-trial fixed-path flip testing) produced zero .o/.hi content flips under real --make -j, so this experiment provides no evidence for or against H6/the -j1 route in either direction. It neither confirms that -j1 is safe nor shows that -j is unsafe at this scale. The most likely explanation, per the coordinator's own framing, is contention depth: the confirmed real defect (proxy-root2/CONCLUSION.json) surfaced at module #711 of an 891-module session (~3,000+ modules' worth of accumulated Unique consumption by that point); the largest fixture tried here was 71 modules (70 leaves + Main). A 70-module session simply may not accumulate enough concurrent UniqSupply contention/gap-drift for any Unique-keyed container (SRT/CAF Set, join-point decision) to cross an order-flip threshold. This would mean the only faithful cheap-enough test does not exist at this scale, and bounding the -j1 route responsibly requires either (a) a much larger synthetic module graph (many hundreds of modules, approaching the real session's scale, which raises the fixture's own cost non-trivially), or (b) accepting that only the real multi-hour oracle build can exercise the mechanism, which changes the cost calculus for validating the -j1 route before committing to it.",
+
+  "fixtures_tried": [
+    {
+      "generation": 1,
+      "dir": "fixture-src",
+      "gen_fixture_args": "N=40 leaf modules, ndeps in {1,2} via a fixed chain rule (i>3: 1 dep, i>7: 2nd dep), single (non-parameterized) cafA/cafB/cafC triple per module, Main imports all 40",
+      "leaf_module_count": 40,
+      "flags": "--make -j8/-j1 -O2 -fobject-determinism",
+      "per_trial_wall_time_s": "~3.6 (-j8), ~4.4 (-j1), single-draw timing only",
+      "methodology_issue_found_here": "Initial 4-trial batch (sanityA_1..sanityA_4) used a freshly NUMBERED directory per trial and showed 4/4 DIFFERENT fingerprints -- this was NOT a real flip: it is the H1 build-dir-nonce mechanism (source/.hi self-paths embedding the directory name), confirmed by re-running with a single FIXED path (deleted and recreated in place each trial), which collapsed to 1/1 fingerprint across trials. This confound is why every trial batch reported below uses the fixed-path control.",
+      "valid_trials_fixed_path": {
+        "arm": "A (-j8)",
+        "n": 4,
+        "flips": 0,
+        "all_identical_fingerprint": "74d997e0eb35d28f7197a87c759327d53eaf27463c905d03f4a399d559aed26b"
+      },
+      "arm_b_trials": 0
+    },
+    {
+      "generation": 2,
+      "dir": "fixture-src2",
+      "gen_fixture_args": "N=100 leaf modules, ndeps=4, ncaf=8 (parameterized cafA/B/C x8 per module)",
+      "leaf_module_count": 100,
+      "flags": "--make -j10 -O2 -fobject-determinism",
+      "per_trial_wall_time_s": "~39.6",
+      "trials_run": 1,
+      "note": "Single draw only, run to measure timing (too slow at this scale for a multi-trial batch within the runtime budget: 39.6s/trial x N=300 would be ~3.3 hours). No flip comparison is possible with a single draw. Not counted as a valid arm."
+    },
+    {
+      "generation": 3,
+      "dir": "fixture-src3",
+      "gen_fixture_args": "N=60 leaf modules, ndeps=3, ncaf=3",
+      "leaf_module_count": 60,
+      "flags": "--make -j10/-j1, -O1 and -O2 variants, -fobject-determinism",
+      "per_trial_wall_time_s": "~8.5 (-j10 -O2), ~8.9 (-j10 -O1), ~11.6 (-j1 -O1)",
+      "trials_run": 3,
+      "note": "3 single-draw timing runs only (one per flag combination), no repeated trials, no fingerprint comparison performed. Not counted as a valid arm; used only to size the fixture for the next generation."
+    },
+    {
+      "generation": 4,
+      "dir": "fixture-src4",
+      "gen_fixture_args": "N=45 leaf modules, ndeps=3, ncaf=3",
+      "leaf_module_count": 45,
+      "flags_batch": "run_trials.sh: --make -j10 -O1 -fobject-determinism (fixed-path, results-sanity/)",
+      "flags_manual_singledraw": "--make -j10 -O2 (trial-fixed4) and --make -j1 -O1 (trial-fixed4b), both single-draw timing only, not counted",
+      "per_trial_wall_time_s": "~7.6-8.6",
+      "valid_trials_fixed_path": {
+        "arm": "A (-j10)",
+        "n": 10,
+        "flips": 0,
+        "all_identical_fingerprint": true
+      },
+      "arm_b_trials": 0,
+      "caveat": "run_trials.sh hardcodes -O1 regardless of the fixture's own manually-timed -O2 config -- so this batch ran at -O1, a less aggressive optimisation level than fixture-src4's own timing test used. Flagged as a real inconsistency, not silently normalized away."
+    },
+    {
+      "generation": 5,
+      "dir": "fixture-src5",
+      "gen_fixture_args": "N=70 leaf modules, ndeps=4, ncaf=5",
+      "leaf_module_count": 70,
+      "flags_batch": "run_trials.sh: --make -j10 -O1 -fobject-determinism (fixed-path, results-sanity2/)",
+      "flags_manual_singledraw": "--make -j10 -O2 (trial-fixed5), single-draw timing only, not counted",
+      "per_trial_wall_time_s": "~17.5 (-O2 single draw), batch trials somewhat faster at -O1",
+      "valid_trials_fixed_path": {
+        "arm": "A (-j10)",
+        "n": 15,
+        "flips": 0,
+        "all_identical_fingerprint": "7a7084317be2a2752dcad3f137d0cd3b76a3f011da650112daec1a3a52d043d1"
+      },
+      "arm_b_trials": 0,
+      "caveat": "Same -O1-hardcoding issue as generation 4."
+    }
+  ],
+
+  "largest_valid_arm_a_trial_batches": [
+    {"fixture": "fixture-src (gen1)", "modules": 40, "n": 4, "flips": 0},
+    {"fixture": "fixture-src4 (gen4)", "modules": 45, "n": 10, "flips": 0},
+    {"fixture": "fixture-src5 (gen5)", "modules": 70, "n": 15, "flips": 0}
+  ],
+
+  "what_this_does_and_does_not_show": {
+    "does_show": "A fixed-path methodology is required to avoid a spurious 'flip' from build-directory-path embedding (H1 mechanism), independent of and confounding the UniqSupply-contention mechanism under test -- this is itself worth recording so a future attempt does not repeat the false-positive.",
+    "does_not_show": "Whether -j1 bounds the real defect's flip rate at all. Zero flips across 29 small-fixture trials (none exceeding 70 modules, vs. the real session's ~891 modules / confirmed defect at module #711) is consistent with either (i) the mechanism genuinely requiring much deeper contention than this scale provides, or (ii) the mechanism being real but rare even at full scale and this scale being statistically too small a sample -- these two explanations are NOT distinguished by this experiment, and no Clopper-Pearson bound can honestly be quoted from a fixture that has not been shown to exhibit the phenomenon."
+  },
+
+  "recommendation": "Do not treat this experiment as support for the -j1 route (H6) in either direction. The proposed next cheap step, if the coordinator wants one, would be a single much-larger synthetic module graph (several hundred modules, deliberately including denser cross-module CAF/SRT reference chains than generations 1-5 used) run for a handful of arm-A draws ONLY, purely to re-test fixture_reproduces_mechanism at higher contention depth, before committing to any multi-hour real-build validation of the AC6 route. This report does not attempt that step -- it was explicitly out of scope per the coordinator's stop instruction.",
+
+  "guardrails": {
+    "no_nix_build_or_store_writes": true,
+    "every_compile_wrapped_in_timeout_60": true,
+    "writes_confined_to": "agent-scratch/2026-09-02-j1-validation/",
+    "tracked_files_untouched": true,
+    "compiler_used": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/bin/ghc"
+  }
+}

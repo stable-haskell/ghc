@@ -1,0 +1,77 @@
+{
+  "experiment": "INV-TEST-002 root2 (Unique-seed hypothesis for the GHC.Cmm.Info.Build Core flip)",
+  "date": "2026-09-02",
+  "target": "compiler/GHC/Cmm/Info/Build.hs, compiled as part of the ghc-9.14 library (stage2 host build)",
+  "root2_confirmed": false,
+  "diverging_pass": null,
+  "diverging_pass_reason": "The join-point flip was never reproduced across a real A/B pair in this experiment, so no pass can be legitimately named as the divergence point. -dverbose-core2core was run once (seedA-verbose/) as supplementary context: the text 'cafAnal3' (and the join point around it) is absent from every intermediate CoreToDo dump (ds-preopt, ds, spec, float-out, float-in, call-arity, dmdanal, worker-wrapper, cpranal, cse, exitify) and present only in the final -ddump-simpl output, so the join-point-vs-duplicate decision is made inside the Simplifier phase itself (GHC's continuation-duplication heuristic, e.g. mkDupableAlt-style logic), consistent with the adversarial review's framing. This narrows the search space for a future bisection but is not itself a diverging-pass finding, since seedA-verbose has no seedB-verbose counterpart that disagrees.",
+
+  "argv_recovery": {
+    "method": "Cabal LocalBuildInfo replay, not raw build-log capture",
+    "why_not_raw_log": "$out/stage2/logs/host/aarch64-apple-darwin/ghc-9.14 is a Cabal --make progress log ('[711 of 891] Compiling GHC.Cmm.Info.Build') with no argv; GHC's own .hi self-recomp flag record was not populated ('-fwrite-if-self-recomp-flags' was not enabled in this build), so the .hi file could not yield the argv either.",
+    "tool": "helper/RenderLbiArgv.hs, adapted from oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/helper/RenderLbiArgv.hs, run against $out's own preserved stage2/build/host/aarch64-apple-darwin/ghc-9.14/setup-config via Cabal-3.17.0.1 (the exact Cabal version that wrote it) loaded from $out's own package.conf.d, compiled with the exact host GHC that built stage2",
+    "host_compiler_used": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc (a self-hosted GHC 9.14; this is the literal binary $out's e4-host-ghc wrapper invokes, confirmed via the wrapper script and stage2/cache/host-compiler)",
+    "wrapper_injection_replicated": "-fobject-determinism is unconditionally prefixed by e4-host-ghc/bin/optp_out_stable.py (ghc_argv_after_transform, inject_object_determinism=True by default) for every host compile; this was added explicitly to both seed argvs to stay faithful to the real invocation.",
+    "argv_count": 88,
+    "argv_file": "argv/ghc-9.14.argv.txt",
+    "cross_check": "The same render was independently repeated against the first-tree's own preserved setup-config (argv/ghc-9.14-firsttree.argv.txt); the two argvs are byte-identical apart from the -package-db path (which we had locally patched to strip a self-referential ghc-9.14.conf entry, see below), confirming the LBI-derived flags are derivation-invariant across the two realizations.",
+    "known_gap": "Cabal's componentGhcOptions gives the whole-library invocation's flags, not a literal single-file argv; the real build calls `ghc --make` once with all 828 module names, not `ghc -c Build.hs`. We compiled Build.hs alone in GHC one-shot mode (-c) against copies of the other 827 already-built .hi files, which is module-content-equivalent for Core generation (a module's simplification depends only on its own source, its transitive .hi dependencies, compiler flags, and the live UniqSupply state -- not on how sibling modules were invoked) but is NOT process-state-equivalent: in the real --make session Build.hs is module 711/891 and inherits whatever position a shared, cross-thread UniqSupply counter has reached by then, which -dinitial-unique/-dunique-increment (session-global start/step for a *fresh* one-shot compile) cannot replicate. See verdict below."
+  },
+
+  "one_shot_mode_finding": {
+    "note": "Undocumented (to us) but load-bearing finding: GHC 9.14 one-shot compilation (-c, no --make) does NOT consult -i search-path entries for resolving imports of other modules in the same unit. It only searches -odir/-hidir. Verified with a minimal 2-module isolated repro (mini-i-test, since removed after confirming; see build/ for the retained show-iface evidence). Confirmed by rejecting the initial approach (pointing -i at a separate hi-copy while -odir pointed elsewhere) and fixing it by making the writable -odir/-hidir itself a full copy of the build tree's 828 .hi files that GHC then overwrites Build.hi/Build.o into in place.",
+    "package_db_collision": "$out's own cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d already has ghc-9.14.conf registered (the finished self-referential package), even though it is also the -package-db used while ghc-9.14's own modules are being compiled. Under --make this is harmless (the target module list makes GHC treat those modules as home modules without consulting the package DB by name). Under one-shot -c it is not harmless: GHC resolves 'GHC.Cmm.CLabel' etc. against the package DB first, finds the hidden, already-registered ghc-9.14 package, and errors 'member of the hidden package ghc-9.14' instead of falling through to home-unit .hi lookup. Fixed by using a local writable copy of the package db with ghc-9.14.conf removed (ghc-pkg recache); the only casualty is haddock-api (not on our -package-id list), which is harmless."
+  },
+
+  "seed_pair": {
+    "seedA": "-dinitial-unique=0 -dunique-increment=1",
+    "seedB": "-dinitial-unique=16777215 -dunique-increment=-1",
+    "source": "compiler/GHC/Driver/Session.hs ~1934-1936 in the pinned source (/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source), GHC's own documented opposed-pair testing flags"
+  },
+
+  "experiments": [
+    {
+      "id": "A_vs_B",
+      "description": "Build.hs recompiled with copies of the live second-realization's 828 build-tree .hi files, under seedA and seedB, -ddump-simpl -dsuppress-uniques.",
+      "dirs": ["seedA/", "seedB/"],
+      "diff_file": "seedA-vs-seedB.dump-simpl.diff",
+      "result": "5471-line dumps are identical except: the dump timestamp header, one string literal embedding our own seedA/seedB scratch path (an artifact of our own directory layout, not the real build), and a single strictness-signature internal tag ('Str=b{smYB->S}' vs 'Str=b{s181xE->S}') that -dsuppress-uniques does not fully scrub. The join point ($j) around the $sunion/cafAnal3 specialisation is present, identically, in both dumps (71 'jump $j' occurrences each, byte-identical cafAnal3/cafAnal4/cafAnal5 block). No join-point flip."
+    },
+    {
+      "id": "C_vs_D",
+      "description": "Same as A_vs_B but recompiled against copies of the first-tree's 828 build-tree .hi files instead (the realization whose *own*, preserved Build.hi -- see reference_evidence below -- shows the OTHER (no-join-point, duplicated-continuation) Core shape).",
+      "dirs": ["seedC/", "seedD/"],
+      "diff_file": "seedC-vs-seedD.dump-simpl.diff",
+      "result": "Same outcome as A_vs_B: seedC and seedD dumps are identical (cosmetic-only diff), AND -- critically -- both still show the WITH-join-point shape, not the no-join-point shape that the first-tree's own preserved Build.hi actually has. Swapping in the other realization's dependency .hi files did not flip the decision either."
+    }
+  ],
+
+  "reference_evidence": {
+    "description": "Independent re-derivation of the adversarial review's claim, done here by running --show-iface (via the same host GHC) on each realization's own preserved Build.hi, before any recompilation.",
+    "first_tree_build_o": {
+      "path": ".cache/second-realization-compare/first-tree/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Info/Build.o",
+      "size_bytes": 193656,
+      "sha256": "df866a0ba341918026055ae16738f2641aa601feb79a88d84fb9979f505249ac"
+    },
+    "live_second_realization_build_o": {
+      "path": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Info/Build.o",
+      "size_bytes": 193336,
+      "sha256": "80bdd8944244b2039f07103fd62ec5e4a5572eb9eae67d2e42a1d95eb13532a0"
+    },
+    "confirmed": "First-tree's Build.hi ABI hash (4c2303d456156935c2b7bbab5d2962bc) differs from live-second's (724da867d8b1b60e5d9d9cef9fb2dc7c); --show-iface diff (build/first-tree.show-iface.txt vs build/live-second.show-iface.txt) shows the exact join-point-vs-duplicate shape difference in the cafAnal3 (OldFact/NewFact CAFfyLabel) unfolding described by the adversarial review, matching its 'cafAnal3' callout.",
+    "note_on_usages": "We did not independently re-verify the review's 'no usage line differs' claim beyond noting both .hi's usages lists reference the same dependency modules; a full byte-for-byte usages diff was out of scope for this pass."
+  },
+
+  "verdict": {
+    "root2_as_literally_specified": "NOT CONFIRMED. Recompiling GHC.Cmm.Info.Build.hs in isolation, against real build-tree .hi copies from either realization, under GHC's own documented opposed-pair Unique-seed test flags (-dinitial-unique=0/-dunique-increment=1 vs -dinitial-unique=16777215/-dunique-increment=-1), produces byte-for-byte identical Core (mod suppressed uniques) in both trials. The join point never flips.",
+    "why_this_does_not_fully_settle_the_underlying_mechanism": "A one-shot, fresh compile only lets us vary the *starting point and step* of a UniqSupply that is otherwise consumed strictly sequentially and single-threadedly for this one module. The real production build compiles Build.hs as module 711 of 891 inside one `ghc --make -j...` session with a single shared, atomically-incremented UniqSupply counter; under -j, other modules' concurrent getUniqueM calls interleave with Build.hs's own, so the *actual* Unique integers Build.hs's binders receive have run-to-run-varying gaps that neither -dinitial-unique=0 nor =16777215 can reproduce (both of our seeds still hand Build.hs a clean, gap-free monotonic run, just walked in opposite directions -- which is exactly why both landed on the same outcome: IntMap/UniqFM traversal order is preserved under either direction of a gap-free sequence). This is a plausible, better-scoped mechanism than a generic 'interface load order' guess, but it is INFERENCE, not something we reproduced experimentally here (doing so would require an actual multi-module -j `--make` session, which is out of this task's single-module/well-under-5-minutes scope).",
+    "fallback_label": "Per the task's own escape hatch, this is reported as a genuine non-confirmation: the dependence is -j-only (parallel scheduling within the real --make session), but the mechanism looks more specific than 'interface load order' -- it is most plausibly intra-session UniqSupply value/gap drift from concurrent module compilation, not a difference in the .hi *content* GHC.Cmm.Info.Build reads (experiment C_vs_D directly rules out dependency-.hi-content as sufficient on its own: even first-tree's own .hi files, recompiled in isolation, do not reproduce first-tree's own no-join-point shape)."
+  },
+
+  "guardrails": {
+    "no_nix_build_or_store_writes": true,
+    "all_scratch_writes_confined_to": "agent-scratch/2026-09-02-proxy-root2/ (two small transient directories, /tmp/bogus_i_test and /tmp/bogus_odir, were created during exploratory -i behavior testing before this constraint was fully internalized; both were removed before this report was written)",
+    "timeouts_used": "every ghc invocation wrapped in `timeout 280` (well under 5 minutes); all one-shot single-module compiles completed in well under a minute",
+    "tracked_files_untouched": true
+  }
+}

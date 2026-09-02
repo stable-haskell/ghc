@@ -3,7 +3,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 8e51f9516d39968bcf46521fb1a9e66cd0c65ffad53104c2a158ce9eba6efa94  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-a0c61a2a1aa6df6fc7c848b75ec760e1e351a680ecb1e7c170273b4cb8d14543  Makefile
+916ae32c035787af038df0c8ac61cf3e532263159b633ae1699864b69820a2b0  Makefile
 471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03  README.md
 6a8671a7ce9783a2962e491f37c6872268fb6df3d0de6235ebe79f89a1d18f1c  artifacts/cabal-install-317/manifest.json
 498704da06cbdd1566a985359a8e1f89f2bc8d6f2167aec32510a157b8efedf3  artifacts/native-ghc/manifest.json
@@ -5573,10 +5573,10 @@ a169aac593b08f1ee433cc5fa2bd5f1ad2881fb7a45bacd1d9c2e2d1e4980afc  oracle/0001/ev
 0bc9ab5e5d6c6207f8c2e9ba19cdddc04fbb61ffafcf1dbbce32fb6a5c00d733  oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/SHA256SUMS
 72cd99c1c9007cdee2b0de7121f9a8d9db680bc4408332efed5c85bacbb437b7  oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/conclusion.json
 e4455359bafb8e604cc4283d913af5d90c01ba6df0797fb7137a802ba3096de3  oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/review.json
-c46a5d4a821cf4293448ee19198aa96d4ae8512bbb7000664ce1c974b3ffa994  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/README.md
+1c82559ea05432a13bd4771738c96fe510733430e019d23b61febd5d3d4154bd  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/README.md
 c69ffb97d2b663b44a4b5c77ad5e9bcff14447d8718457bddee10ea7fa2aad7f  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/SHA256SUMS
 93b6067b13e86d84884762f5b6779c4e7298c0e3c01bf23f9b8f886146a9e432  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/channel-map.json
-1d20641147fd5024e623f3a4db28653012b3c12415909c62332c16cfdad16f11  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json
+85f6866726882f4fb692570e7d905b067005f93502d34c6dddbc909640704120  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json
 cb825d85492f497a8fc9b2109dfac37f3ad530047b91d19a9ffcdc22346cde74  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/controls-from-253-and-local.json
 0cc6678413d5d453fafa5ac8c094a14f964b24500bbd5e19f597d6cdffcc0fde  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/experiment-summary.json
 c83c355832071d6ec48badd2386bac4b6e10961a3445cfdab3508bb99e5a67fa  oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/extended-independent-roots.json
@@ -5651,10 +5651,10 @@ a1dd6b5c165a1282e16dfb08d83ad612d311465460607a5bf8a7b94402e99147  oracle/0001/ev
 85407ebc708db1289e84a95c2f4557986cab827fdd67ef1ded980e1ba4331fb1  oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/SHA256SUMS
 a2aaeae0ec1176ed1bc6038cbb71262c087e4b3cea8c0a12f5e8a14f3d2a1ff4  oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/conclusion.json
 908094aee93dcd658fcd85e84c6fafec9368981a9c4557b7c7bb35eeaa1f0fc9  oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/review.json
-7ea453564c719b69aa3d889afc2f0fdb6fc2ec8e7408ec842ef6dec0ae629225  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/README.md
+08409c70f77a573080589acff9c16127d67d8200580a31800400d970f8ae3ba5  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/README.md
 f1b172307d0c5f304c860cdd3b23dc26525c3bfd6537be49a8321540efe5b9ff  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/SHA256SUMS
 bd7bee38461658990e04b2d85b44217e7fb4c970895acf56488a4540cff5cb83  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/binary-path-flip-control.json
-04905c3655ae0e2cbaf062448346c546b6ab84ca075585081c98e38862876d05  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json
+74b0970d9d5f5013fb14ec615b6a20f324fdcf842b4dd44f7b783d53468b9076  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json
 996da0ec25210f66611806a0c18d5e1fc47216aef1d5bd9be12f200d8d1289e5  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/experiment-summary.json
 1c8d82db230e5a9eeee6befe203b1d0752319eafaea9476a062b07bd9521a46d  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/independent-path-abi-analysis.json
 67204119873a6c30fcdacc1a2baaf34336912e88518253a240c37bd39f471c4b  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/ProbePathSitesAndHashes.hs
@@ -5662,9 +5662,9 @@ bd7bee38461658990e04b2d85b44217e7fb4c970895acf56488a4540cff5cb83  oracle/0001/ev
 a0245a220a3c85670a0ff6534078058835c63d7c386669cfbe16d56ff50b2889  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/compile-paths.log
 9f9834a6f57864917be076b7ae7f7590b7df2d7ca9291939ed72fddcdbf84fcc  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/compile-srcloc.log
 4ea080d3a41de9291bcae6f8597c079960bc921c9209fc2c117a868234074f5f  oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/srcloc-fingerprint-control.txt
-75496ec424dbf71cc7d0b0e8db934a756154ca9fbe57e6cdbdf51eeb22099c29  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/REVIEW.md
+80fe9572c6668c0620b56c1ba22e3d9cc6143cb0053fb3a0cb425935d5057aac  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/REVIEW.md
 869656800581f1b790d00928a0d9dfd8a223d92fdc138ab7ba90b231791090cf  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/SHA256SUMS
-21a716426c19d6beb8096da94ba4f75a401a6e63e83b5f268ff8229d6f360e0a  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/conclusion.json
+a5ee01d1575310e2cc55e0b11c43abc703b9394f2aa27b4e57783e8a6eade1f4  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/conclusion.json
 f9f1806e3acffce7dbf54972d5f03c928788379c247b70f477b0fecb4883415c  oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/review.json
 713a35c095c97d6ae6cbf6957d048176551c1d5d69f2a7b5483cb01045cb165a  oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/README.md
 ece5e2e0525b2a5840e7e168470058931919ba48aab0889c6831b4f69d8c3d31  oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/SHA256SUMS

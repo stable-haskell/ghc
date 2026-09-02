@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-09-02T100000Z-0020-c3-host-link-first-realization/supervise.py", line 112, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-09-02T100000Z-0020-c3-host-link-first-realization/supervise.py", line 88, in main
+    ok, detail = (path_info_ok(EXPECTED_OUT) if Path(EXPECTED_OUT).exists()
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: path_info_ok() missing 1 required keyword-only argument: 'run'
