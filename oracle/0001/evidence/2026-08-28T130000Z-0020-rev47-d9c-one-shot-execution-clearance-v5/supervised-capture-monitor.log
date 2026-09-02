@@ -1,0 +1,43 @@
+LAUNCH_ARGV ['/Applications/Xcode.app/Contents/Developer/usr/bin/python3', 'scripts/d9c_live_attribution_probe.py', '--evidence-dir', 'oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5']
+START 2026-08-28T11:29:42Z
+PID 67973 PGID 67973
+END 2026-08-28T11:29:46Z
+EXIT 2
+total 76
+drwxr-xr-x  21 angerman staff  672 Aug 28 20:29 .
+drwxr-xr-x 297 angerman staff 9504 Aug 28 20:11 ..
+-rw-r--r--   1 angerman staff 1915 Aug 28 20:28 adversarial-clearance-review.json
+-rw-r--r--   1 angerman staff 1430 Aug 28 20:29 artifact-hashes.json
+-rw-r--r--   1 angerman staff 1047 Aug 28 20:29 attribution-probe-result.json
+-rw-r--r--   1 angerman staff    0 Aug 28 20:28 AUTHORIZED
+-rw-r--r--   1 angerman staff    3 Aug 28 20:28 authorized.json
+-rw-r--r--   1 angerman staff 2838 Aug 28 20:28 binding-record.json
+-rw-r--r--   1 angerman staff  129 Aug 28 20:29 bounded-discovery-trace.json
+-rw-r--r--   1 angerman staff 1268 Aug 28 20:28 exact-bindings.json
+-rw-r--r--   1 angerman staff 2470 Aug 28 20:28 execution-review-deny-by-default.json
+-rw-r--r--   1 angerman staff 2633 Aug 28 20:28 execution-review.json
+-rw-r--r--   1 angerman staff  844 Aug 28 20:28 first-adversarial-clearance-acceptance-record.json
+-rw-r--r--   1 angerman staff 2071 Aug 28 20:15 green-test-output.txt
+-rw-r--r--   1 angerman staff  592 Aug 28 20:28 green-test-summary.json
+-rw-r--r--   1 angerman staff 7271 Aug 28 20:11 probe-contract.json
+-rw-r--r--   1 angerman staff  245 Aug 28 20:29 process-shape-snapshot.json
+-rw-r--r--   1 angerman staff 1189 Aug 28 20:29 README.md
+-rw-r--r--   1 angerman staff 1348 Aug 28 20:29 SHA256SUMS
+-rw-r--r--   1 angerman staff 1957 Aug 28 20:28 slice-record.json
+-rw-r--r--   1 angerman staff  511 Aug 28 20:11 standing-goal-0020-limits.json
+-rw-r--r-- 1 angerman staff 1915 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-clearance-review.json
+-rw-r--r-- 1 angerman staff 1430 Aug 28 20:29 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
+-rw-r--r-- 1 angerman staff 1047 Aug 28 20:29 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attribution-probe-result.json
+-rw-r--r-- 1 angerman staff    3 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/authorized.json
+-rw-r--r-- 1 angerman staff 2838 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+-rw-r--r-- 1 angerman staff  129 Aug 28 20:29 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/bounded-discovery-trace.json
+-rw-r--r-- 1 angerman staff 1268 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json
+-rw-r--r-- 1 angerman staff 2470 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
+-rw-r--r-- 1 angerman staff 2633 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
+-rw-r--r-- 1 angerman staff  844 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/first-adversarial-clearance-acceptance-record.json
+-rw-r--r-- 1 angerman staff 2071 Aug 28 20:15 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-output.txt
+-rw-r--r-- 1 angerman staff  592 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-summary.json
+-rw-r--r-- 1 angerman staff 7271 Aug 28 20:11 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json
+-rw-r--r-- 1 angerman staff  245 Aug 28 20:29 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/process-shape-snapshot.json
+-rw-r--r-- 1 angerman staff 1957 Aug 28 20:28 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/slice-record.json
+-rw-r--r-- 1 angerman staff  511 Aug 28 20:11 oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json

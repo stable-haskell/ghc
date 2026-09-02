@@ -1,0 +1,47 @@
+{
+  "Dummy_bignum": {
+    "src": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-bignum-1.4/Dummy.hi",
+    "bytes": 3038,
+    "sha256": "93f32bb83eb34a651e69f98d8939d0a4a2c316069be738c156dac8bc5063fd9a",
+    "show_iface_rc": 0,
+    "no_detailed_info": false,
+    "has_cpp_options": true,
+    "has_flags_fingerprint": true
+  },
+  "Dummy_prim": {
+    "src": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-prim-0.13.1/Dummy.hi",
+    "bytes": 3025,
+    "sha256": "0cb2ea27a8a7f9dbf974dd6656abe614d9577b25d17cc8c2ce501d0cd55c4332",
+    "show_iface_rc": 0,
+    "no_detailed_info": false,
+    "has_cpp_options": true,
+    "has_flags_fingerprint": true
+  },
+  "Data.Maybe": {
+    "src": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/lib/base-4.22.0.0/Data/Maybe.hi",
+    "bytes": 3244,
+    "sha256": "1d9b87bddcc0a4f7130a9e659216d96a7023f69ce6f598bcee8b4e5771c755a5",
+    "show_iface_rc": 0,
+    "no_detailed_info": false,
+    "has_cpp_options": true,
+    "has_flags_fingerprint": true
+  },
+  "Id": {
+    "src": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Types/Id.hi",
+    "bytes": 51642,
+    "sha256": "a7759e6e3ffb74c86d26836497924bcf8e2f780923cba5622f1537c539fae858",
+    "show_iface_rc": 0,
+    "no_detailed_info": false,
+    "has_cpp_options": true,
+    "has_flags_fingerprint": true
+  },
+  "Paths_Cabal": {
+    "src": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+    "bytes": 12588,
+    "sha256": "3ec2d91d239192c3e7a63db62d48feba6fd7cea3191fcde84b8a43d6fa08ec5c",
+    "show_iface_rc": 0,
+    "no_detailed_info": false,
+    "has_cpp_options": true,
+    "has_flags_fingerprint": true
+  }
+}

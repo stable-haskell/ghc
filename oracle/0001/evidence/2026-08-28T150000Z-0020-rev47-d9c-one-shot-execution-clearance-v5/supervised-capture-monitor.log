@@ -1,0 +1,6 @@
+preflight hold: HOLD_PREFLIGHT_INCONCLUSIVE: sandbox_config: sandbox not true in effective nix show-config ('false')
+LAUNCH_ARGV ['/Applications/Xcode.app/Contents/Developer/usr/bin/python3', 'scripts/d9c_live_attribution_probe.py', '--evidence-dir', 'oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5']
+START 2026-08-28T11:59:48Z
+PID 32729 PGID 32729
+END 2026-08-28T11:59:48Z
+EXIT 2

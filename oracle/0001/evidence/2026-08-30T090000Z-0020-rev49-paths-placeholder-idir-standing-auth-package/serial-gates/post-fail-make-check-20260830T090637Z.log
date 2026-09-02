@@ -1,0 +1,779 @@
+handoff validation passed
+goals: 21
+files: 4845
+source verification passed
+profile stable-ghc-9.14
+ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
+test_adversarial_review_report_digest (test_0001_contract.Goal0001ContractTests) ... ok
+test_contaminated_pre_freeze_capture_is_not_expected (test_0001_contract.Goal0001ContractTests) ... ok
+test_f13_binary_is_not_bound_and_expected_0001_absent (test_0001_contract.Goal0001ContractTests) ... ok
+test_goal_0000_artifact_manifest_is_existing_source_manifest (test_0001_contract.Goal0001ContractTests) ... ok
+test_hrp002_source_observes_derefweak_not_finalizer (test_0001_contract.Goal0001ContractTests) ... ok
+test_matrix_ids_match_contract (test_0001_contract.Goal0001ContractTests) ... ok
+test_named_oracle_sources_exist (test_0001_contract.Goal0001ContractTests) ... ok
+test_no_silent_program_exclusions (test_0001_contract.Goal0001ContractTests) ... ok
+test_pins_match_profile (test_0001_contract.Goal0001ContractTests) ... ok
+test_runner_has_write_expected_preflight (test_0001_contract.Goal0001ContractTests) ... ok
+test_schema_forbids_silent_oracle_keys (test_0001_contract.Goal0001ContractTests) ... ok
+test_seeds_are_integers (test_0001_contract.Goal0001ContractTests) ... ok
+test_src_and_evidence_are_protected (test_0001_contract.Goal0001ContractTests) ... ok
+test_stack006_observation_matches_matrix (test_0001_contract.Goal0001ContractTests) ... ok
+test_stack006_source_throws_after_effect_and_retries (test_0001_contract.Goal0001ContractTests) ... ok
+test_extra_deny_patterns (test_env.EnvSanitizeTests) ... ok
+test_strips_tokens_and_keeps_path (test_env.EnvSanitizeTests) ... ok
+test_107000Z_measurements_record_supervision_failure (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_107000Z_supervise_script_has_documented_readline_defect (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_agent_supervisor_polls_without_blocking_readline (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_fixed_h2010_supervise_delegates_to_agent_supervisor (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_0001_acceptance_criteria_not_weakened (test_goal_graph.GoalGraphTests) ... ok
+test_0020_is_inserted_without_renumbering_0000_0019 (test_goal_graph.GoalGraphTests) ... ok
+test_0020_review_146_recorded (test_goal_graph.GoalGraphTests) ... ok
+test_0020_review_196_reserved_at_45 (test_goal_graph.GoalGraphTests) ... ok
+test_allowing_oracle_src_is_rejected (test_leases.LeaseTests) ... ok
+test_normalize_and_overlap (test_leases.LeaseTests) ... ok
+test_oracle_0001_src_and_evidence_are_protected (test_leases.LeaseTests) ... ok
+test_overlapping_active_lease_rejected (test_leases.LeaseTests) ... ok
+test_path_in_prefixes (test_leases.LeaseTests) ... ok
+test_cabal_index_state_is_classified_not_used (test_manifest.ManifestContractTests) ... ok
+test_canonical_history_since_review_146_has_no_forbidden_attribution (test_manifest.ManifestContractTests) ... ok
+test_committed_manifest_passes_without_hash_requirement (test_manifest.ManifestContractTests) ... ok
+test_empty_01_index_stamp_is_hashed_empty_tar (test_manifest.ManifestContractTests) ... ok
+test_flake_lock_gitlab_owner_fails (test_manifest.ManifestContractTests) ... ok
+test_flake_nix_hash_matches_handoff_manifest (test_manifest.ManifestContractTests) ... ok
+test_forbidden_gitlab_origin_in_source_entry_fails (test_manifest.ManifestContractTests) ... ok
+test_ghc_origin_is_stable_haskell (test_manifest.ManifestContractTests) ... ok
+test_gitlab_ghc_origin_is_forbidden (test_manifest.ManifestContractTests) ... ok
+test_handoff_validate_passes (test_manifest.ManifestContractTests) ... ok
+test_hash_mismatch_fails_closed (test_manifest.ManifestContractTests) ... ok
+test_skip_dir_names_use_relative_parts (test_manifest.ManifestContractTests) ... ok
+test_used_cabal_index_state_without_hash_fails_closed (test_manifest.ManifestContractTests) ... ok
+test_ghc_oracle_env_unbound_is_rejected (test_oracle.OracleSmokeGuardTests) ... ok
+test_host_cache_override_is_rejected (test_oracle.OracleSmokeGuardTests) ... ok
+test_missing_native_ghc_fails_closed (test_oracle.OracleSmokeGuardTests) ... ok
+test_oracle_0001_missing_compiler_fails_closed (test_oracle.OracleSmokeGuardTests) ... ok
+test_oracle_sources_exist (test_oracle.OracleSmokeGuardTests) ... ok
+test_resolve_oracle_ghc_rejects_host_cache_and_unbound (test_oracle.OracleSmokeGuardTests) ... ok
+test_resolve_oracle_ghc_uses_committed_manifest (test_oracle.OracleSmokeGuardTests) ... ok
+test_runners_do_not_default_to_host_cache (test_oracle.OracleSmokeGuardTests) ... ok
+test_write_expected_preflight_refuses_dirty_existing_and_failures (test_oracle.OracleSmokeGuardTests) ... ok
+test_credentials_unavailable_in_child (test_runner.RunnerTests) ... ok
+test_denylist_edit_is_invalid_scope (test_runner.RunnerTests) ... ok
+test_malformed_report_fails (test_runner.RunnerTests) ... ok
+test_overlapping_lease_rejected (test_runner.RunnerTests) ... ok
+test_success_fake_agent (test_runner.RunnerTests) ... ok
+test_log_cap (test_supervisor.SupervisorTests) ... ok
+test_no_output (test_supervisor.SupervisorTests) ... ok
+test_process_cap (test_supervisor.SupervisorTests) ... ok
+test_sigterm_handler_pattern_reaps_child (test_supervisor.SupervisorTests) ... ok
+test_success (test_supervisor.SupervisorTests) ... ok
+test_timeout (test_supervisor.SupervisorTests) ... ok
+test_wait_process_group_gone_after_kill (test_supervisor.SupervisorTests) ... ok
+test_attribution_error_fail_closed_on_observer_exception (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_refused_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_unavailable_fail_closed_without_observer (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancel_plan_never_targets_external_pids (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancellation_reaps_owned_client_process_group (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_count_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_completed_child_skips_observer_and_terminate (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+
+----------------------------------------------------------------------
+Ran 75 tests in 134.756s
+
+OK
+test_document_is_self_contained_and_accessible (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.052s
+
+OK
+test_wire11_measurements_classified_infrastructure_invalid (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationEvidenceTests) ... ok
+test_hand_promoted_note_rejected (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests) ... ok
+test_ok_true_without_heartbeat_in_logs_rejected (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests) ... ok
+test_wire10_committed_launch_verification_audits (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests) ... ok
+test_wire11_audit_fails (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests) ... ok
+test_wire11_logs_have_no_done_footer (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.003s
+
+OK
+test_authorized_gate_required (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_closes_p1_06_planning (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_preflight_probe_launch_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_caps_no_output_is_1200 (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_contract_schema_version_2_at_frozen_design_path (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_explicitly_not_rev47_oracle_drv (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_max_jobs_and_cores (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_runner_module_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_supervision_deadlines_absent_at_frozen_design_path (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_wall_less_than_oracle_14400 (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_sidecar_schema_fields_present (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_v3_contract_has_supervision_deadlines (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_classify_builder_window_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_diagnostic_caps_180_not_oracle (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_exact_client_argv_uses_stimulus_drv_not_rev47 (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_no_output_lte_wall (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_p1_03_blocks_execution_in_findings (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_pinned_drv_path_required_before_execution (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_preflight_output_absent_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_preflight_requires_output_absent (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_sidecar_includes_builder_window_classification (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_stimulus_build_phase_45_seconds (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_classify_builder_window_no_builder_when_zero_polls (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_classify_builder_window_ok (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_classify_builder_window_token_failure (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_parse_drv_token_extracts_store_hash (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_parse_drv_token_rejects_non_store_drv (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_launch_hold_output_present (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_launch_hold_without_authorized (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_launch_ok_with_authorized_and_absent_output (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_output_absent_hold_when_output_present (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_output_absent_inconclusive_on_store_query_failure (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_preflight_output_absent_proven_when_path_info_missing (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_resolve_pinned_client_argv_hold_when_unpinned (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_resolve_pinned_client_argv_offline_exact_drv (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_run_supervised_attribution_probe_delegates_without_nix (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_run_supervised_attribution_probe_never_calls_supervise_on_hold (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_sidecar_includes_all_required_fields (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_write_attribution_probe_result_roundtrip (tests.provenance.test_d9c_live_attribution_probe_impl.D9cLiveAttributionProbeImplTests) ... ok
+test_parse_drv_token_rejects_non_base32_hash_letters (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_preflight_output_absent_inconclusive_on_generic_path_info_failure (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_preflight_requires_empty_authorized_and_empty_companion (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_preflight_requires_empty_authorized_json_companion (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_probe_complete_sidecar_uses_recorder_telemetry_not_defaults (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_recording_observer_characterizes_first_poll_unavailable_race (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_resolve_pinned_client_argv_rejects_token_path_mismatch (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_run_supervised_receives_recording_observer (tests.provenance.test_d9c_live_attribution_probe_p1_regressions.D9cLiveAttributionProbeP1RegressionTests) ... ok
+test_all_ok_poll_yields_ok_worst_state_and_classification (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_execution_preflight_hold_without_passing_resource_check (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_external_builder_polls_exclude_daemon_itself (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_preflight_accepts_darwin_exact_path_not_valid_wording (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_preflight_rejects_broad_does_not_exist_without_invalid_store_wording (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_probe_emits_bounded_discovery_trace_and_process_shape_snapshot (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_run_supervised_hold_on_false_execution_review (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_run_supervised_permitted_with_execution_review_fixture (tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions.D9cLiveAttributionProbeP1Audit2RegressionTests) ... ok
+test_bound_execution_review_permits_when_fully_bound (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_derive_outcome_attribution_stop_before_builder_failure (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_derive_outcome_supervisor_stop_before_builder_failure (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_external_signal_safety_never_verified_from_cancel_plan (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_launch_argv_requires_adjacent_substitute_false (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_preflight_rejects_multiple_nix_store_outputs (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_probe_always_emits_artifacts_after_first_poll_failure (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_run_supervised_hold_on_stale_execution_review (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_stale_generic_execution_review_holds (tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions.D9cP1Audit3RegressionTests) ... ok
+test_build_default_preserves_explicit_empty_launch_env (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_direct_helpers_sanitize_subprocess_env_when_none (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_full_default_preflight_subprocesses_receive_sanitized_env (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_hook_evaluation_fail_fast_on_resource_hold (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_output_absent_queries_receive_launch_env (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_resolve_subprocess_env_preserves_explicit_empty_mapping (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightEnvPropagationTests) ... ok
+test_check_probe_closed_closure_fails_on_nonzero (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_closed_closure_passes_capture_output_to_runner (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_closed_closure_requires_offline_recursive_output (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_no_concurrent_heavy_job_allows_nix_show_config (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_no_concurrent_heavy_job_detects_live_supervise_pid (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_no_concurrent_heavy_job_detects_nix_build (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_no_concurrent_heavy_job_detects_nix_build_argv (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_no_concurrent_heavy_job_fails_when_ps_unavailable (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_resources_fails_disk_soft_threshold (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_resources_fails_memory_hard_cap (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_resources_fails_memory_stop_threshold (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_resources_fails_when_memory_unavailable (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_accepts_show_config_true (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_does_not_use_static_nix_conf (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_fails_when_effective_false_even_with_option_query (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_fails_when_show_config_unavailable (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_requires_option_when_pinned_and_fails_without (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_sandbox_config_uses_pinned_option_in_show_config_argv (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_stripped_env_rejects_unsanitized_credentials (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_check_probe_stripped_env_requires_usable_path (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_contract_binds_integrated_implementation_commit (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_default_deps_closed_closure_uses_capture_output_with_subprocess_run (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_default_execution_preflight_deps_are_concrete (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_physical_memory_fails_closed_without_compressor_counter (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_preflight_probe_execution_fails_closed_on_default_hook_failure (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_preflight_probe_execution_passes_with_passing_default_hooks (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_preflight_probe_execution_rejects_contract_hook_drift (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_run_supervised_passes_sanitized_launch_env_to_child (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_sanitize_probe_launch_env_none_strips_from_os_environ (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_sanitize_probe_launch_env_strips_ssh_and_provider_keys (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_verify_execution_preflight_contract_matches_probe_contract (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_verify_execution_review_accepts_bound_integrated_commit (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_verify_execution_review_requires_integrated_implementation_commit (tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests) ... ok
+test_cli_never_creates_permission_files (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... preflight hold: HOLD_EXECUTION_REVIEW: missing review
+ok
+test_cli_rejects_contract_override (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+                                     [--contract-path CONTRACT_PATH]
+d9c_live_attribution_probe.py: error: unrecognized arguments: --contract /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json
+ok
+test_cli_rejects_missing_evidence_directory (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+                                     [--contract-path CONTRACT_PATH]
+d9c_live_attribution_probe.py: error: evidence directory does not exist: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpv757eqk9/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3
+ok
+test_cli_requires_evidence_dir_argument (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+                                     [--contract-path CONTRACT_PATH]
+d9c_live_attribution_probe.py: error: the following arguments are required: --evidence-dir
+ok
+test_cli_validates_before_probe_call (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+                                     [--contract-path CONTRACT_PATH]
+d9c_live_attribution_probe.py: error: evidence directory must be under oracle/0001/evidence
+ok
+test_makefile_run_target_requires_evidence_dir (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_preflight_execution_holds_on_partial_dual_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_run_supervised_holds_on_stale_preflight_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_accepts_exact_allowed_child (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_evidence_root (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_mismatched_basename (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_missing_path (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_nested_child (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_outside_oracle (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_symlink_escape (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_accepts_dual_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_partial_probe_commit_only (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_stale_implementation_evidence_id (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_stale_preflight_commit (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_requires_preflight_commit (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_contract_binding_record_matches_frozen_denial_record_hash (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_execution_clearance_adversarial_review_denies_clearance (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_execution_clearance_evidence_has_no_permission_markers (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_execution_clearance_findings_record_operator_blockers (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_frozen_v2_contract_path_hash_matches_denial_record (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_local_sha256sums_and_artifact_hashes_verify (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_proposed_execution_review_fails_verify_while_permission_false (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_proposed_execution_review_structural_fields_present (tests.provenance.test_d9c_live_attribution_probe_execution_clearance_evidence.D9cExecutionClearanceEvidenceTests) ... ok
+test_ambiguous_daemon_candidates_remain_refused (tests.provenance.test_d9c_bounded_sampler_design.AttributionFailClosedDesignTests) ... ok
+test_bounded_sampler_entry_point_exists (tests.provenance.test_d9c_bounded_sampler_design.BoundedSamplerDesignTests) ... ok
+test_non_nix_client_group_child_included_without_broad_args (tests.provenance.test_d9c_bounded_sampler_design.BoundedSamplerDesignTests) ... ok
+test_per_pid_nix_args_query_is_post_topology_exact_identity (tests.provenance.test_d9c_bounded_sampler_design.BoundedSamplerDesignTests) ... ok
+test_sampler_emits_structured_discovery_trace_with_topology (tests.provenance.test_d9c_bounded_sampler_design.BoundedSamplerDesignTests) ... ok
+test_sampler_uses_topology_snapshot_without_system_wide_args (tests.provenance.test_d9c_bounded_sampler_design.BoundedSamplerDesignTests) ... ok
+test_allowed_basenames_constant_is_finite_exact_set (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_is_nix_worker_comm_uses_normalization (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_nix_base32_alphabet_constant_matches_normative_set (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_literal_nix (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_literal_nix_build (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_literal_nix_daemon (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_store_path_nix (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_store_path_nix_build (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_accepts_store_path_nix_daemon (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_evil_nix_daemon_near_miss (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_extra_path_component (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_hash_containing_e (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_hash_containing_o (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_hash_containing_t (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_hash_containing_u (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_nix_daemon_evil_near_miss (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_non_store_path (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_short_store_hash (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_normalize_rejects_uppercase_store_hash (tests.provenance.test_d9c_bounded_sampler_design.CommNormalizationDesignTests) ... ok
+test_external_daemon_builder_descendants_in_complete_tree_not_signals (tests.provenance.test_d9c_bounded_sampler_design.CompleteTreeTopologyDesignTests) ... ok
+test_args_fallback_rejects_nonmatching_truncated_prefix (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_args_fallback_rejects_unrelated_comm_with_spoofed_argv0 (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_client_query_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_comm_discovery_skips_non_nix_processes (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_darwin_packed_exact_prefix_recovers_canonical_path (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests)
+Positive: truncated ``/nix/store/…`` comm is an exact prefix of valid argv0. ... ok
+test_discovery_comm_drift_from_args_query_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_duplicate_nix_pid_in_comm_discovery_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_duplicate_topology_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_exact_identity_rejects_different_store_path_same_pid_lstart_uid (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_group_topology_parser_preserves_spaced_comm (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_invalid_comm_discovery_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_legacy_observe_accepts_nix_custom_bounded_rejects (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_malformed_comm_discovery_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_malformed_topology_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_observer_cross_poll_identity_drift_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_per_pid_response_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_post_topology_accepts_unchanged_daemon_exact_canonical (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests)
+Valid unchanged daemon: discovery path matches single post-topology args query. ... ok
+test_post_topology_refuses_different_canonical_same_truncated_prefix (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests)
+Discovery full path A vs post-topology args path B (same trunc) refuses. ... ok
+test_post_topology_refuses_inplace_exec_same_pid_uid_lstart (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests)
+In-place exec: discovery path A, post-topology args path B, same UID/lstart. ... ok
+test_sampler_multiple_daemon_matches_refused_e2e (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_sampler_zero_daemon_matches_unavailable_e2e (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_step1_comm_discovery_failure_never_unbound_local (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_step3_group_scan_malformed_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_step3_group_scan_members_used_when_topology_omits_child (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_topology_full_canonical_path_mismatch_refused_five_commands (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests)
+Topology full store path must equal discovery and post-topology args paths. ... ok
+test_topology_unions_child_started_between_snapshots (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests) ... ok
+test_bounded_cancel_plan_never_signals_external_pids (tests.provenance.test_d9c_bounded_sampler_design.ObserveOnlyCancelPreservationTests) ... ok
+test_make_observer_uses_bounded_sampler_result_not_broad_sample (tests.provenance.test_d9c_bounded_sampler_design.ObserverEndToEndDesignTests) ... ok
+test_observer_associates_store_path_daemon_with_builder_tree (tests.provenance.test_d9c_bounded_sampler_design.ObserverEndToEndDesignTests) ... ok
+test_sampler_detects_daemon_missing_from_topology_unavailable (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_sampler_detects_incomplete_required_fields_error (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_sampler_detects_lstart_identity_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_sampler_detects_nix_candidate_disappearance_unavailable (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_sampler_detects_normalized_comm_identity_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_sampler_detects_post_topology_daemon_identity_drift_refused (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests)
+Topology uid/lstart must match the post-topology args identity query. ... ok
+test_sampler_detects_uid_identity_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.SamplerFailClosedDesignTests) ... ok
+test_eval_drv_path_matches_contract_pin (tests.provenance.test_d9c_attribution_probe_stimulus_recipe.D9cAttributionProbeStimulusRecipeTests) ... ok
+test_flake_exposes_d9c_attribution_probe_stimulus (tests.provenance.test_d9c_attribution_probe_stimulus_recipe.D9cAttributionProbeStimulusRecipeTests) ... ok
+test_probe_contract_pins_evaluated_drv_path (tests.provenance.test_d9c_attribution_probe_stimulus_recipe.D9cAttributionProbeStimulusRecipeTests) ... ok
+test_stimulus_nix_sleep_45_and_output (tests.provenance.test_d9c_attribution_probe_stimulus_recipe.D9cAttributionProbeStimulusRecipeTests) ... ok
+test_stimulus_recipe_does_not_reference_rev47 (tests.provenance.test_d9c_attribution_probe_stimulus_recipe.D9cAttributionProbeStimulusRecipeTests) ... ok
+
+----------------------------------------------------------------------
+Ran 198 tests in 4.536s
+
+OK
+test_frozen_v2_contract_hash_at_design_path (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_load_probe_contract_validates_enforcement_and_deadlines (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_probe_contract_schema_version_3 (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_probe_contract_supervision_deadlines_fields (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_probe_contract_supervision_enforcement_fields (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_validate_d9c_supervision_deadlines_from_contract (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_validate_d9c_supervision_enforcement_from_contract (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_validate_d9c_supervision_enforcement_requires_execution_evidence_id (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_validate_rejects_mismatched_work_plus_cleanup (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests) ... ok
+test_cleanup_stage_error_aggregation (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_cleanup_timeout_requires_group_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_keyboard_interrupt_cleanup_telemetry (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_ninth_admission_rejected_before_popen (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_no_killpg_after_first_popen_wait (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_observe_communication_complete_has_no_side_effects (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_partial_deadline_contract_structured_error (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_final_hook_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_combined_capture_overflow_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_empty_output_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_malformed_rows_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_mixed_valid_and_malformed_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_oversized_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_parse_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_preflight_ps_row_overflow_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_stream_read_error_real_closed_pipe (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_strict_deadline_elapsed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EighthReviewExecutorTests) ... ok
+test_cleanup_synthesizes_only_when_original_none (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_concurrent_retain_race_with_barrier_preserves_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_group_observe_fake_clock_not_progressing (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_kqueue_registration_failure_closes_kqueue (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_preflight_leases_is_file_deadline_before_read (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_shutdown_returns_true_when_daemon_terminated (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_stdout_close_failure_still_closes_stderr (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ok
+test_authorized_gate_companion_body_crossing_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifteenthReviewExecutorTests) ... ok
+test_authorized_gate_marker_body_crossing_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifteenthReviewExecutorTests) ... ok
+test_same_tick_retain_preserves_slot_during_production_try_finalize (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifteenthReviewExecutorTests) ... ok
+test_command_deadline_1000_5_not_poll_1002 (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_continuous_overflow_cleanup_within_hard_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_empty_explicit_contract_fails_closed_on_launch (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_invalid_explicit_contract_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_leader_exits_grandchild_inherits_pipes_both_pids_group_proof (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_real_subprocess_executor_emits_zero_resource_warnings (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests)
+Regression gate: ResourceWarning via Popen.__del__ must not fire. ... ok
+test_reap_uses_popen_wait_not_waitpid (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_stream_read_error_attaches_executor_telemetry (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_success_mandatory_reaped_and_closed_pipes (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_zero_post_hard_deadline_waits (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FifthReviewExecutorTests) ... ok
+test_authorized_gate_is_file_false_crossing_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourteenthReviewExecutorTests) ... ok
+test_kqueue_registration_close_failure_recorded_on_executor_result (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourteenthReviewExecutorTests) ... ok
+test_probe_contract_hash_read_crossing_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourteenthReviewExecutorTests) ... ok
+test_same_tick_retain_preserves_slot_during_production_drain (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourteenthReviewExecutorTests) ... ok
+test_bounded_executor_exception_invokes_cleanup (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_bounded_executor_prelaunch_timeout_fake_clock (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_continuous_stdout_stderr_writers_beyond_pipe_capacity (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_dispatch_delay_preserves_command_deadline_not_poll_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_grandchild_inheriting_executor_pipes_same_child_reaped (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_live_heavy_build_processes_nonzero_ps_returns_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_output_absent_first_query_deadline_hold_fake_clock (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_output_absent_second_query_deadline_hold_fake_clock (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_read_one_chunk_eagain_distinct_from_eof (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_run_checked_requires_preflight_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_sample_ps_rows_bounded_requires_command_budget (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.FourthReviewExecutorTests) ... ok
+test_already_returncoded_drain_no_deadlock (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.NinthReviewExecutorTests) ... ok
+test_autonomous_drain_releases_slot_without_deadlock (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.NinthReviewExecutorTests) ... ok
+test_classify_preflight_ps_rejects_mixed_rows_directly (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.NinthReviewExecutorTests) ... ok
+test_group_live_retains_slot_and_record (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.NinthReviewExecutorTests) ... ok
+test_popen_failure_releases_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.NinthReviewExecutorTests) ... ok
+test_bounded_executor_closed_pipes_complete (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_poll_not_none_after_cleanup (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_reaps_child_on_timeout (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_reaps_direct_child_after_timeout (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_reaps_with_descendant_holding_pipes (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_stderr_overflow_fail_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_bounded_executor_stdout_overflow_fail_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_budget_telemetry_persisted_on_observer_poll (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_decreasing_timeouts_across_commands_on_shared_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_eight_candidates_twelve_commands_ok (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_injected_subprocess_run_cannot_bypass_bounded_ps (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_late_poll_cannot_extend_past_launch_plus_105 (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_make_observer_requires_supervision_deadlines (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_malformed_comm_discovery_fails_closed_with_budget_telemetry (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_ninth_candidate_overflow_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_observer_requires_supervision_deadlines (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_one_candidate_five_command_poll_succeeds (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_parser_deadline_exceeded_during_row_scan (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_ps_output_byte_overflow_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_ps_output_row_overflow_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_real_blocking_subprocess_times_out_and_reaps_pid (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_remaining_call_seconds_is_deadline_minus_now_only (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_run_preflight_subprocess_requires_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_thirteenth_command_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests) ... ok
+test_check_probe_closed_closure_respects_preflight_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_invalid_contract_blocks_supervised_launch (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_output_absent_first_nix_query_timeout_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_output_absent_second_nix_query_timeout_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_preflight_subprocess_timeout_before_supervised_launch (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_run_supervised_d9c_check_never_unbounded_fallback_observer (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.PreflightDeadlineTests) ... ok
+test_bounded_executor_source_has_no_internal_ps_observer (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_delayed_observer_cannot_exceed_hard_deadline_or_succeed_with_descendant (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_forced_unreaped_retention_later_reap_zero_unraisable (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_live_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_live_heavy_build_processes_catches_subprocess_error_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_original_eio_and_cleanup_runtime_error_telemetry (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_permission_error_not_group_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_runtime_get_type_hints_preflight_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_sha256sums_excludes_itself_and_artifact_hashes (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_sigkill_before_first_popen_wait_on_leader_exit (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SeventhReviewExecutorTests) ... ok
+test_preflight_check_closed_closure_hook_failure_after_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixteenthReviewExecutorTests) ... ok
+test_preflight_check_no_concurrent_heavy_job_hook_failure_after_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixteenthReviewExecutorTests) ... ok
+test_preflight_check_resources_hook_failure_after_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixteenthReviewExecutorTests) ... ok
+test_preflight_check_sandbox_config_hook_failure_after_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixteenthReviewExecutorTests) ... ok
+test_preflight_check_stripped_env_hook_failure_after_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixteenthReviewExecutorTests) ... ok
+test_artifact_hashes_includes_sha256sums_excludes_self (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_explicit_empty_contract_fails_closed_supervision_deadlines (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_leader_child_group_signal_before_reap (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_none_contract_loads_default_supervision_deadlines (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_nonzero_ps_returns_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_pipe_eof_then_sleep_times_out_not_success (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_preflight_deadline_exceeded_copies_executor_result (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_real_stream_read_error_without_mocking_communicate (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_returncode_seven (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_returncode_signal_death (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_returncode_zero (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_sha256sums_excludes_itself_and_artifact_hashes (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_unraisablehook_resource_warning_gate (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.SixthReviewExecutorTests) ... ok
+test_build_default_execution_preflight_deps_requires_deadline (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.Slice1RegressionGuardTests) ... ok
+test_parent_integration_commit_recorded_for_slice (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.Slice1RegressionGuardTests) ... ok
+test_admission_denied_while_slot_held_by_incomplete_child (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_already_returncoded_cleanup_sends_zero_signals (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_cleanup_stage_errors_aggregate_anchor_poll_failure (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_cleanup_stage_errors_aggregate_wait_failure (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_concurrent_retain_during_drain_preserves_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_fake_clock_communicate_fails_closed_without_spin (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_preflight_disk_usage_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_preflight_lease_read_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_reserve_slot_lock_contention_bounded (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_verify_failure_after_popen_keeps_counted_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ok
+test_kqueue_registration_preserves_original_when_close_raises (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ThirteenthReviewExecutorTests) ... ok
+test_run_bounded_subprocess_has_no_finally_try_finalize (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ThirteenthReviewExecutorTests) ... ok
+test_stdout_detach_failure_still_detaches_stderr (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ThirteenthReviewExecutorTests) ... ok
+test_wait_drained_fake_clock_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ThirteenthReviewExecutorTests) ... ok
+
+----------------------------------------------------------------------
+Ran 142 tests in 15.374s
+
+OK
+test_complete_lease_cleanup_atomic_without_conflicting_claims (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_complete_lease_cleanup_refuses_under_lease_signal_claim (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_launch_registration_close_failure_cleans_pending_kqueue (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+test_retain_incomplete_rejects_active_daemon_signal_claim (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_retain_incomplete_rejects_active_lease_cleanup (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_retain_incomplete_rejects_anchor_close_claimed (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_retain_incomplete_rejects_sole_wait_claimed (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests) ... ok
+ok
+test_bounded_admission_denial_after_post_popen_enrich (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests)
+Production path: enrich at post-Popen boundary, then retain incomplete. ... ok
+test_launch_pending_kqueue_survives_sync_cleanup_until_daemon_succeeds (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests) ... ok
+test_pending_kqueue_blocks_slot_complete_until_daemon_closes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests) ... ok
+test_retain_refuses_unenriched_unrelated_for_each_identity_field (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests) ... ok
+test_cleanup_helper_refuses_mock_returncode_mutation (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests) ... ok
+test_enrich_refuses_already_bound_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests) ... bound
+other
+ok
+test_launch_in_progress_held_until_retain_completes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests) ... ok
+test_partial_lease_uses_update_not_enrich (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests) ... ok
+test_anchor_close_failure_retains_slot_without_false_closed (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+ok
+test_cli_defaults_to_exact_v4_contract_source (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_cli_rejects_v3_contract_path_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+                                     [--contract-path CONTRACT_PATH]
+d9c_live_attribution_probe.py: error: evidence directory basename must match required_execution_evidence_id
+ok
+test_duplicate_lease_activation_rejects (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_injected_mapping_mismatch_holds_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_killpg_claim_token_wrong_owner_and_stale_token_refuse_release (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_modified_client_argv_impure_rejected_in_launch_checks (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_resolved_contract_path_ambiguity_uses_resolved_path_only (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests) ... ok
+test_resolved_data_mutation_does_not_retarget_bound_bytes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests)
+Mutating a returned .data dict must not change later bytes-derived views. ... ok
+test_verify_execution_review_rejects_mismatched_mapping_with_resolved (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifthAdversarialRemediationTests)
+Direct verify: mismatched contract mapping fails even when hash binds raw_bytes. ... ok
+test_bind_proc_to_reserved_slot_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_close_pending_kqueue_bounded_constant_clock_reaper_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_close_pending_kqueue_bounded_negligible_clock_lease_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_exited_unwaited_returncode_none_binding_refused_no_leak (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_harness_reserve_popen_retain_binds_via_launch_bind_pending (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_launch_bind_failure_after_slot_removed_reaps_exact_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_launch_on_reserved_slot_enriches_exact_proc_immediately (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_lease_close_pending_registration_uses_shared_bounded_routine (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_release_during_popen_interleaving_refuses_and_reaps_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_release_slot_refuses_pending_kqueue_slot_and_keeps_registered (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourteenthAdversarialRemediationTests) ... ok
+test_derive_probe_outcome_absent_telemetry_probe_refused (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_derive_probe_outcome_complete_positive_probe_success (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_derive_probe_outcome_false_field_telemetry_probe_refused (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_derive_probe_outcome_partial_telemetry_probe_refused (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_derive_probe_outcome_wrong_type_telemetry_probe_refused (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_drain_once_skips_wait_close_while_lease_cleanup_active (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_durable_daemon_killpg_claim_blocks_lease_activation (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+P0-1: daemon killpg claim refuses lease activation until released. ... ok
+test_durable_lease_killpg_claim_blocks_daemon_sole_wait_until_release (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+P0-1: after lease killpg claim, sole-wait/anchor-close refused until release. ... ok
+test_killpg_claim_barrier_baseexception_releases_claim (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+Barrier BaseException must release signal claim before re-raise. ... ok
+test_leader_exited_production_path_one_wait_no_post_wait_drain (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_lifecycle_inaccurate_mocked_cleanup_leaves_slot_uncompensated (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+P1: production must not auto-release slots after mocked incomplete cleanup. ... ok
+test_null_observer_rejected_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests) ... ok
+test_preflight_execution_hashes_resolved_v4_not_v3 (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+P0-3: verify_execution_review must hash the resolved V4 contract path. ... ok
+test_real_bounded_executor_cleanup_releases_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FourthAdversarialRemediationTests)
+P1: real _run_owned_cleanup releases slot; no orphan-slot compensation. ... ok
+test_bind_proc_still_refuses_exited_unwaited_foreign_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Negative boundary: explicit foreign bind of exited-unwaited child stays refused. ... ok
+test_launch_binds_own_child_that_exits_before_bind (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Failing-first: /usr/bin/true exiting in the after-Popen window must still bind unreaped. ... ok
+test_launch_still_binds_live_slow_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ok
+test_owned_process_group_lease_forced_hook_true_boundary (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+OwnedProcessGroupLease: forced after-Popen exit must prove identity and finalize. ... ok
+test_owned_process_group_lease_refuses_reaped_child_identity (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Adjacent negative: reaping before verify must not be treated as success. ... ok
+test_preflight_resources_survive_forced_post_popen_exit_window (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Exact preserved path: check_resources must not raise LaunchBindingError. ... ok
+test_run_bounded_subprocess_forced_hook_true_e2e (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Production E2E: forced after-Popen exit window must still complete normally. ... ok
+test_zombie_anchor_registration_close_failure_keeps_pending (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+ESRCH zombie path must not suppress kqueue close failure or claim closed. ... ok
+test_identity_verification_failure_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests) ... other
+ok
+test_launch_registration_close_multi_failure_then_retry (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests) ... ok
+test_slot_proc_matches_rejects_unenriched_slot_with_unrelated_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests) ... ok
+test_external_sigterm_restore_failure_escapes_with_signum_and_telemetry (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests)
+SIGTERM + restore failure → SystemExit(128+signum) with stage errors. ... ok
+test_registration_failure_kqueue_close_truthful_and_retryable (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests) ... ok
+test_retain_incomplete_rejects_after_clear_vs_removal_race (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests)
+Same reaper: clear_lease_cleanup_active then daemon removal → retain fails. ... ok
+test_retain_incomplete_rejects_released_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests) ... ok
+test_retain_incomplete_rejects_wrong_reaper_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests) ... ok
+ok
+test_telemetry_exception_plus_restore_failure_preserves_exact_original (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SeventhAdversarialRemediationTests)
+Existing telemetry exception identity preserved; restore errors merged. ... ok
+test_enrich_refuses_foreign_bind_while_launch_in_progress (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SixteenthAdversarialRemediationTests) ... foreign
+ok
+test_post_popen_failure_outside_bind_retains_and_reaps_exact_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SixteenthAdversarialRemediationTests) ... ok
+test_anchor_close_sets_closed_only_after_kqueue_success_fail_once (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SixthAdversarialRemediationTests)
+Fail-once kqueue: first close raises, slot stays open; retry succeeds. ... ok
+ok
+test_byte_distinct_parsed_equal_contract_no_second_read_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.SixthAdversarialRemediationTests)
+Resolved object must flow launch boundary; no V4 reread / mapping rebuild. ... ok
+test_plan_owned_client_cancel_external_daemon_builders_never_signaled (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorCancelPlanTests) ... ok
+test_fail_closed_observer_stops_stable_supervision_safely (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_d9c_check_missing_token_uses_fail_closed_observer (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_d9c_check_selects_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_invalid_cleanup_policy_rejects_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_stable_missing_observer_uses_fail_closed_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_stable_policy_delegates_to_stable_wrapper (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_run_supervised_stable_policy_rejects_before_popen (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_v4_contract_append_only_fields (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_validate_d9c_required_cleanup_policy_rejects_missing_stable (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorContractWiringTests) ... ok
+test_exact_exit_status_seven (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExitStatusTests) ... ok
+test_exact_exit_status_zero (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExitStatusTests) ... ok
+test_launch_gap_sigterm_pending_then_cleaned (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExitStatusTests) ... ok
+test_signal_death_exit_status_preserved (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExitStatusTests) ... ok
+test_external_sigint_handler_pattern_with_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExternalSigtermTests) ... ok
+test_external_sigterm_handler_pattern_stable_under_repeated_runs (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExternalSigtermTests) ... ok
+test_external_sigterm_handler_pattern_with_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorExternalSigtermTests) ... ok
+test_stable_path_never_uses_forbidden_pid_signal_apis (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorForbiddenSignalTests) ... ok
+test_esrch_means_group_gone (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorGroupProbeTests) ... ok
+test_killpg_statuses_surface_on_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorGroupProbeTests) ... ok
+test_permission_error_not_group_gone (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorGroupProbeTests) ... ok
+test_probe_error_distinct_from_permission (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorGroupProbeTests) ... ok
+test_identity_mismatch_before_term_kill_fails_closed (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorIdentityTests) ... ok
+test_identity_mismatch_via_production_launch_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorIdentityTests) ... ok
+test_incomplete_cleanup_telemetry_fails_closed_when_group_not_gone (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorIncompleteTelemetryTests) ... ok
+test_parent_integration_commit_recorded (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorIntegrationCommitTests) ... ok
+test_leader_absent_group_still_live_client_cleanup_false (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaderAbsentTests) ... ok
+test_darwin_leader_exit_with_live_descendant_via_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaderExitIntegrationTests) ... ok
+test_owned_process_group_lease_ast_has_no_raw_ps_or_wall_sleep (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_owned_process_group_lease_has_no_preexec_fn (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_owned_process_group_lease_has_no_proc_poll (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_owned_process_group_lease_source_has_no_time_import (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_reaper_drain_has_no_proc_poll (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_stable_supervisor_has_no_pthread_sigmask_block (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaseHygieneTests) ... ok
+test_kqueue_unavailable_anchor_absence_refuses_client_cleanup_success (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorMalformedPolicyTests) ... ok
+test_kqueue_unavailable_fails_closed_before_supervision_proceeds (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorMalformedPolicyTests) ... ok
+test_normal_echo_exit_client_cleanup_true_no_descendant_resources (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorNormalExitTests) ... ok
+test_one_cleanup_on_keyboard_interrupt_in_observer (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorObserverInterruptTests) ... ok
+test_one_cleanup_on_system_exit_in_observer (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorObserverInterruptTests) ... ok
+test_daemon_claim_wins_interleaving_lease_zero_signals_one_wait (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorOwnerAwareInterleavingTests)
+Retained incomplete slot: daemon claims sole wait before lease activation. ... ok
+test_lease_wins_interleaving_daemon_no_wait_close_signals_before_wait (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorOwnerAwareInterleavingTests)
+Lease owns cleanup: daemon skips wait/close; lease signals only pre-wait. ... ok
+test_cleanup_deadline_at_hard_end_never_borrows_p0_03_window (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_finalize_stage_baseexception_recorded_via_production_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_missed_descendant_count_one_still_term_kill_before_wait (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_on_child_started_callback_failure_exactly_one_wait (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_real_zombie_child_in_owned_group_is_reaped (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_run_supervised_d9c_check_uses_v4_typed_timeline_not_goal_defaults (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_v4_probe_contract_loads_with_exact_execution_id (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorP0RemediationTests) ... ok
+test_run_supervised_d9c_stable_ast_never_calls_proc_poll_wait_communicate (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorReapInvariantTests) ... ok
+test_stable_path_never_calls_proc_poll_and_one_lease_wait_after_killpg (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorReapInvariantTests) ... ok
+test_drain_owned_client_reaper_respects_absolute_deadline (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorReaperDrainDeadlineTests) ... ok
+test_real_subprocess_emits_zero_resource_warnings (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorResourceWarningTests) ... ok
+test_created_sleeper_cleaned_locally_even_if_body_fails (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSleeperLocalCleanupTests) ... ok
+test_run_stable_callback_failure_cleans_exact_owned_pgid (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSleeperLocalCleanupTests) ... ok
+test_artifact_hashes_includes_sha256sums_excludes_self (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSliceEvidenceTests) ... ok
+test_execution_v4_binding_record_matches_contract (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSliceEvidenceTests) ... ok
+test_sha256sums_excludes_itself_and_artifact_hashes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSliceEvidenceTests) ... ok
+test_concurrent_sole_wait_on_exited_leader_waits_once (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSoleWaitArbitrationTests) ... ok
+test_sole_wait_claim_is_exclusive_under_slot_lock (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorSoleWaitArbitrationTests) ... ok
+test_term_ignored_then_kill_on_trap_sigterm_script (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTermThenKillTests) ... ok
+test_fake_clock_clamps_term_and_cleanup_deadlines (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+test_timeline_boundaries_from_t0 (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+test_work_deadline_at_105_triggers_stable_cleanup (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+test_no_signal_after_first_popen_wait (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorWaitOrderingTests) ... ok
+test_superseded_by_fifteenth (tests.provenance.test_d9c_p0_slice2_stable_supervisor.ThirteenthAdversarialRemediationTests) ... skipped 'superseded by FifteenthAdversarialRemediationTests'
+test_d9c_check_leader_exit_reaps_group_before_return (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests) ... ok
+test_d9c_check_wires_stable_owned_client_supervisor (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests) ... ok
+test_owned_process_group_lease_has_no_pid_fallback_or_raw_ps (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests) ... ok
+test_run_supervised_d9c_stable_ast_has_no_proc_poll_wait_communicate (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests) ... ok
+test_stable_supervisor_module_present (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests) ... ok
+test_parent_integration_commit_recorded (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentRedCharacterizationCommitTests) ... ok
+
+----------------------------------------------------------------------
+Ran 141 tests in 41.292s
+
+OK (skipped=1)
+test_full_proof_set_verified_absent_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_history_only_absent_still_requires_identity_prior (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_history_only_live_descendant_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests)
+P0 regression: recorded identity absent + history-only live → not gone. ... ok
+test_lease_binds_history_union_into_proof_set (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_telemetry_names_claim_builder_set_not_full_tree (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_alive_but_identity_observer_failure_unverifiable_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_alive_matching_identity_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_cancel_plan_external_pids_are_identity_union_history_proof_set (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+external_pids proof set = recorded identities ∪ observer history. ... ok
+test_evidence_sha256sums_matches_siblings_excludes_self_refs (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+P1: evidence-local checksums match siblings; document self-exclusions. ... ok
+test_lease_unverifiable_never_sets_tree_gone_true (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_calledprocesserror_is_unverifiable_without_positive_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_maps_permission_and_oserror_unverifiable (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_permission_error_on_kill_is_alive (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_process_lookup_error_is_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_via_ps_positive_no_such_process_is_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_unverifiable_liveness_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+P0: PermissionError/OSError-class unverifiable must not yield gone=True. ... ok
+test_verified_absent_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_contract_still_marks_p0_03_open (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_prove_api_exists (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_stable_cleanup_telemetry_requires_daemon_owned_builder_set_gone_field (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_wait_process_group_gone_is_leader_only (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_empty_external_set_is_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_identity_mismatch_reuse_blocks_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_lease_records_union_pids_and_priors_from_binding (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_lease_unbound_record_never_marks_gone_true (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_missing_identity_priors_fail_closed (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_pid_gone_with_prior_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_still_alive_matching_identity_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_supervisor_always_records_even_when_binding_missing (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_unbound_plan_is_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_bind_external_builders_instrumented_before_finalize (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_builder_identity_from_mapping_canonicalizes_comm (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests)
+Mapping path canonicalizes store-path comm (does not call default_identity_of). ... ok
+test_canonicalize_builder_comm_is_shared_production_function (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_observer_multi_poll_unions_pids_and_freezes_first_seen_priors (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_store_path_vs_normalized_comm_still_alive_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_supervisor_binds_before_finalize_ast_call_order (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 0.308s
+
+OK
+test_builder_set_binding_does_not_populate_tree (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_builder_set_gone_does_not_imply_tree_gone (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests)
+Builders absent while associated daemon still alive → tree not gone. ... ok
+test_contract_still_marks_p0_03_open (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_escaped_pid_retained_via_prior_union (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_lease_tree_bind_and_prove_roundtrip (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_lease_tree_telemetry_distinct_from_builder_set (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_lease_tree_unbound_never_gone (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_missing_tree_identity_prior_never_gone (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_observer_accumulates_tree_union_including_daemon_and_escape (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_reuse_blocks_tree_gone (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_slice3_builder_set_success_status_unchanged (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_supervisor_binds_tree_before_finalize (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_tree_pid_set_includes_daemon_descendants_and_excludes_client_pgid (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_tree_prove_api_exists_and_is_distinct_from_builder_set (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_tree_success_status_is_not_builder_set_status (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+test_unverifiable_tree_member_never_gone (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.300s
+
+OK
+test_finalize_operation_deadline_respects_final_evidence_reserve (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_from_t0_matches_contract_105_75_180 (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_hard_split_proof_helper_reports_enforced (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_timeline_uses_full_cleanup_reserve_not_plus_fifteen (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_v5_append_only_defaults_live_false_and_hard_split_true (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_003500Z_denial_untouched_hash (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_blocker_matrix_exists_and_marks_105_75_180_open_pre_remediation (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_d9c_impl_p1_06_still_open_blocks_launch (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_slice4_does_not_claim_p0_03_fixed (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_v4_deadlines_are_105_75_180_with_final_reserve_2 (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_v4_immutable_hard_split_still_false (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.133s
+
+OK
+test_171500Z_capture_bytes_untouched_by_active_binding_upgrade (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests) ... ok
+test_stale_active_package_with_pre_remediation_probe_hash_is_refused (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests)
+Seam: verify_one_shot_execution_review rejects disk≠package probe hash. ... ok
+test_superseded_171500Z_runner_hashes_immutable_while_active_tracks_disk (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests) ... ok
+test_authorized_marker_only_after_clearance (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_bound_commits_and_runner_hashes (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_committed_code_surface_head_matches_embedded_hashes (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_darwin_ps_remediation_pins_committed_sampler_and_invalidation (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests)
+Clearance fingerprints must bind the committed sampler, not a mid-edit hash. ... ok
+test_evidence_id_and_schema6_contract (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_exact_bindings_are_external_only_no_self_embedded_digest (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_exact_v5_parent_bytes_and_003500Z_denial (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_operational_obligations_and_code_surfaces (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_prior_non_binary_clearance_records_are_invalidated (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_resource_envelope_and_budget_bound (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_serial_check7_ready7_and_slice1_bound_in_package (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_staged_diff_binding_requires_binary_command (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_deny_fixture_and_live_review_start_denied (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_deny_mode_rejects_clearance_or_launchable_true (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_exactly_one_attempt_scope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_outcome_obligations_remain_open (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_require_permitted_rejects_deny_defaults (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_attempt_caps_reject_above_standing_envelope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_client_argv_offline_max_jobs_cores_no_rebuild (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_constants_match_agents_rule_14 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_json_and_contract_bind_14400_3600 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 0.394s
+
+OK
+check: validation, source pins, and foundation tests passed

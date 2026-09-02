@@ -1,0 +1,6 @@
+{
+  "polls_while_client_alive": 0,
+  "reason": "no_discovery_trace_recorded",
+  "schema_version": 1,
+  "status": "unavailable"
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T053500Z-0020-rev49-paths-placeholder-sibling-launch-review",
+  "subject": "2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package",
+  "bound_head": "d1712d4",
+  "drv": "/nix/store/cwd3zgsbrbp6b1l9kvxd3l7836nhgzb2-ghc-jvm-native-oracle-9.14.drv",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "p0": [],
+  "p1": [
+    "Option A load remains soft if apply_paths stays None; sibling+harvest mitigate; fail-closed still open."
+  ],
+  "p2": [
+    "Report hs vs bin harvest fields distinctly if sticky .hs regenerates.",
+    "Bare module-name Paths argv residual unconfirmed; harvest will catch."
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 2,
+  "harvest_criteria_adequate": true,
+  "rule14_validation_recommended": true,
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "text": "ACCEPT one supervised nix build .#native-ghc of cwd3zgsb. Durable supervise. Harvest eeee in Paths_*.hs/.hi/.o. Not AC6. No push."
+}

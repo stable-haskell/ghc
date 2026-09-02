@@ -1,0 +1,1 @@
+AUTHORIZED standing-auth wire 19 check-rebuild drv=4wma2186 parent=bedccea nix-build --check

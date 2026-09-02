@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_supervised_capture_outcome_record",
+  "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "clearance_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
+  "attempt_budget": 1,
+  "attempt_index": 1,
+  "probe_exit_code": 2,
+  "preflight_hold": true,
+  "hold_detail": "HOLD_PREFLIGHT_INCONCLUSIVE: sandbox_config: sandbox not true in effective nix show-config ('false')",
+  "does_not_infer_success": true,
+  "claims_p0_03_fixed": false,
+  "claims_d9c_impl_p1_06_closed": false,
+  "p0_03_status": "open_outcome_based_until_capture",
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "preserved_artifacts": [
+    "attribution-probe-result.json",
+    "bounded-discovery-trace.json",
+    "process-shape-snapshot.json",
+    "supervised-capture-monitor.log"
+  ],
+  "attribution_probe_result_sha256": "cffbeaa8f5be9865d10358e64b04e85edd88d096014bd27e6b0bd1158254e086",
+  "sidecar_outcome": "execution-preflight-hold",
+  "note": "One supervised capture attempt completed under clearance. Preflight held before nix build. Incomplete probe artifacts preserved. No success inference; P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture."
+}

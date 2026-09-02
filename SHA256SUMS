@@ -452,6 +452,7 @@ e95380d4198913612deca8d416e4c7db5e020d5180ddedbe3d0927f8a9a1c739  oracle/0001/ev
 805095ff82a8048f8ac641fb4d3879b31f7c5f282710da72cad0d6533ef1954c  oracle/0001/evidence/2026-08-21T020800Z-0020-e4-ghc14-compiler-review/task.json
 524af90e1d0404675a92a23d47fe91f64bfd80e482e1002e59f3dbd83844f805  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/README.md
 4a108be0129df503f8f4074180e1203f86ce270faed2d841dd8e13584c40c2fe  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/SHA256SUMS
+4e004a0ac0d4179f1afe77eeb7b01e584bd30760aa5649b0b2cb5e194811b0b4  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/__pycache__/cabal-e4-host-ghc-wrapper.cpython-312.pyc
 6f7c3e8754ba020f2f63c50d073e46cd70f2d19c936fbbf5d906c23eb17d3cd9  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/cabal-e4-host-ghc-wrapper.py
 399bff89b078fa08adff259b1fdc516115581f973ae6b6693f1ffe4d3e681651  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/experiment/caseA-build.log
 c85aae7bea3f144d23894683fad86432d84ad493d421a03338f73600dc667a53  oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/experiment/caseA-host.log
@@ -477,6 +478,7 @@ ce4b9c5986321207bdb29617fa64555e14a341e382cdd9bc6e6923d8a3179c9f  oracle/0001/ev
 41dad90dc25eb3ad85445dcc0aed91f52c1c119ff2e7af58d38020fdcbdd378a  oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/task.json
 1d6cd35b7ffdf4831b5e6cf74952248ae87e7b674f69b670d8f36ccdc7cfe881  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/README.md
 5df84f84e1681cd6e217730a43e9dcdc3fddec4f4dda09c9a32c6752dbd127c3  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/SHA256SUMS
+4392fa924544d404b0f978f406737bf1af69737a88d7c4531910a30183a12890  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/__pycache__/cabal-e4-host-ghc-farm.cpython-312.pyc
 155f9181dac937b1262fdd05e26960fdba0c6a64324c34987c8f075cc9b65c02  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/cabal-e4-host-ghc-farm.py
 0146d877770843616252c26b33e01a946d3272257a302a8033715803235191da  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/compile-host-ghc.log
 1c79b45d065f8626e46393ee4cf62a4e0cb7b2e2c6cc6ca4e4f54b37cfbb6f4f  oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/compile-units.txt
@@ -916,21 +918,51 @@ de87ee76c190cd2b25f8c20926063b6c3c642cfd452ced2410659b600ad391d6  oracle/0001/ev
 f9794e4cdbe738d1682add942e2d7c4c274f835e16caf922404c0df0323f6581  oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/task.json
 25b4cf20c3633cd5d06423eb061eefb4f5ef51ff7b43feefe726ddc1e55fc9c7  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/README.md
 edf0734be22ab8770e47b9c5c747f7b87c47a57a8d894a0a44df6fadc2b859b1  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/SHA256SUMS
+53fe1e089cd572110e98fd06b01f2726cff9f09d53847f725b2c4ea6a8cbfd46  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/__pycache__/proposed_wrapper_script.cpython-312.pyc
+80f6e42b0e874155284ca001f47f5c32cceacf7ce8756cfac5dcfbc8f1defa88  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Data.Maybe.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Data.Maybe.show-iface.stderr.txt
+0e17976c3e6a50dd93908d8aff83fd985cb7b93dfe14a22e553aa3aaed6f0eca  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_bignum.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_bignum.show-iface.stderr.txt
+4150d123e810a9e78816002f966bc6f0cf2ea1a9838511d609d94fdfb44cc550  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_prim.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_prim.show-iface.stderr.txt
+dfc8f73cdf4aa4b858a2099f4b9a267aff6ee95fcfb5e4095fd77c83951b5def  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Id.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Id.show-iface.stderr.txt
+1fa6f80cac7ac1a80e9fb0f4f4737cc3329ffa1f488afda50ad8da7a852621f5  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Paths_Cabal.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Paths_Cabal.show-iface.stderr.txt
+6dd9fc9fcf108b527bba2e99a82a9b61b1a4134e96a5db40a3b90ead65366977  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/index.json
+75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/wrap-check.txt
+75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/wrap-first.txt
+de635b7791e0415ce9f6f7fc25eda10e28e9593497a5fd629cfa1442a9262ca7  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Data.Maybe.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Data.Maybe.show-iface.stderr.txt
+ee807c42006ad411c053800a379cc3c43e53615a51256b1bec81a9717fafda30  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_bignum.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_bignum.show-iface.stderr.txt
+63b19364f87e95a8db666a98320640ddef52f550c86bdc7c26dc608d1312192c  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_prim.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_prim.show-iface.stderr.txt
+b8faefb38bba7d5828a5a0f2adbc37df87604d136cf0b5297c8b6f1cc448c764  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Id.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Id.show-iface.stderr.txt
+de797849c3d3d09dbee64f31015ae3f1efbf92f88623180fef4adddcd8c79403  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Paths_Cabal.hi.iface.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Paths_Cabal.show-iface.stderr.txt
+9e4d20a0e33ce4c9226fba87fb22e8e97566f7bc3873a17633d8dfd2fc8d1a83  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/index.json
+75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/wrap-ghc.txt
 ce874d792c75757653b84a4878d285e22d6411b6348546e2b51679d3b614fafb  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/ghc914-fwrite.options.txt
 a608f99d42e0457c5359f052e45ae6747ed70490346d4f6a3f03d56c78839d6b  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/ghc984-fwrite.stderr.txt
 bc51d8d678e73151cca8bd24da6ddf5f04457d2e2f29426930173ae1a45c45ac  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/hypothesis.json
 cc1ede18ddf7ec7d539bce9b6f7aa5ebf47a87e801160285bda00f4d99ea7701  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/measurements.json
+bc2fe7409b88214c9b0e25e1c636454e635dff82122b6e60aa9059de201e979b  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/nix-build.log
+0b37cb393a683b95b958addc6d6f55983603fed19079ee2328aa4696b42ebe2b  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/nix-rebuild.log
 8b0dcb2052a05f3b5c19f0f49307a5edb986cbcfa9949e8361eef4145dfe034e  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.json
 a608f99d42e0457c5359f052e45ae6747ed70490346d4f6a3f03d56c78839d6b  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.stderr.txt
 084f7ac23e6d8c8ca5da0abff44a9b8ef2a34a518d31e9fb964002d41b84de51  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md
 cc673a24133d2e464649de8dd4d01058d094748a5cafbfe12f54d4ab531e2bac  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposed_live_wiring.diff
 3b072268e558ab4d93c21c484dea363b4a0505c4073b25d5c3e9d66c5f4f8963  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposed_wrapper_script.py
+9cf49caef1ef605348c2b5049d2b404ad1cbaa458e811495b5cdab95a1af5291  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/rebuild-wrapper.log
 0a21d3842b7844035b5dd25c6db62db33e177c662a3f432eb6f7d29e21c535ad  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Driver.Flags.codeGenFlags.hs
 b3a4688b017e81b8f7234809f08d917cb9e7b2b213af217ccb805537cd5c02b1  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Iface.Flags.IfaceDynFlags.hs
 97ee715b65f1f80e198089fc24d70b6ff83b1cabb38e4cfaf08d4230e5d5427f  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs
 3423e58dced33d9c24990bb09a359c977f1b88c0b6d42993cf80462e2bfe91d5  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Iface.Recomp.mkSelfRecomp.hs
 eb1921b03d34b341012764e6b7a5dabdef16df6ce7ba63a6fd68e9ff98fc08b8  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_build.py
 8e56766a7cce01a4248540fb3288405010f0d8ac4ed1ae2e1c52747ca9aefb25  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_rebuild.py
+47468a6682bd3aada3222bce1edaf8f6ba5fd9d941fd785235ac92db6e817b9c  oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/wrapper.log
 bd6ae56f18d0519541e42fa0022cbbbbac08660dd48494541b49a34e077e6476  oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/README.md
 897991b9e7186dc346fd176207e922c94c30546b14ebf8923525a9f54c22a26a  oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/SHA256SUMS
 70ba79385315cd7580f4aed9efaddff836ddf0ec925af42a59ee92ccf64252ef  oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/coordinator-verify.json
@@ -1070,6 +1102,7 @@ bbabfa20d94ce21e58a398d1ef7d99656968390a90ed67aa791ad102fa84411a  oracle/0001/ev
 5245b89acb46d14e55a84ac90af9286b6f2f6165829b3e65062cd93b8a947c37  oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/task.json
 512e35ca6c483ba74fb12462251373d38b11cdb72b5a7ccb30ecd2e73f126503  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/README.md
 35ab4dabf392578d28f15ad473b992970efda83eda7a241636992e0b3bc0a215  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/SHA256SUMS
+e9121c22ae5902f784b3c30ebc3830ea5d485962b6fc608e9eba4d8e0622d0a5  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/__pycache__/fingerprint_strings.cpython-312.pyc
 847374bfdca4c0a0a18e699eb772c014d37c4e6bcf6ef4d95cf6c59a3928a3e8  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/candidates.json
 b31810303507907a6bb39c4fb8c3bb78fd83c406429bd3a8b4bc9aa6dd980954  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/conclusion.json
 4db2fc3ff77b908de7a066c3f0dc6c8ef28484090dd7e33019e9301036b03159  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/fingerprint_strings.py
@@ -1089,6 +1122,7 @@ f200df566668bdd8b13ceb85cc2752ebe719fe6ec3dc14c4271767fa596eb637  oracle/0001/ev
 1f6481d4be535acf73fd5959394766053a19fc1d5313116ea878c33fbfd9fbda  oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/task.json
 7debcce309bd3ec32c661be5ce3c56da8685e2cb377a48fe1e636638517e52ed  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/README.md
 72748a3b5e5b5ca819d89e27df54c9a45c634e0dffbb9dfe726bc52b11bc9463  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/SHA256SUMS
+6590ecee2a0c8513a9504019185c1fa990f8b12c65c95db476ef75f97812619e  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 82fc67e87925ac5b39c63ffcc8d6f0d35d5493e59ce456e0e928d65087565f48  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/conclusion.json
 9684a9375b424bcf3f28896e3d8d15d34463303a012d0d0da3ab87073d03f5c9  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/hypothesis.json
 82c2976b3063967d223c3312f21d592fff23df5c930cecd8c3a514a2f5362f30  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/measurements.json
@@ -1160,6 +1194,7 @@ a5da475507064d130afb917f28d62a4bf454c7bb1616284ec79dc52a23378d6e  oracle/0001/ev
 d634b37bdceaf1e3c798f29a581d280cb2260e2cc3febb5cc0fe361e68bad3ca  oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/wrapper.log
 6dbea7ebd4f58ffd86db49862596eb50798324b22d09825da3e11288ba2cd1a2  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/README.md
 e21688d3a7ac4dda042a722292f76874ff5e405d39f0b1f887051fec90090849  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/SHA256SUMS
+3bb822dea4a2d9fdc749eeff0898788a909e54188833898daf3af4e5075224f7  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 9242596e42f88254e73c06351e993a7357233310c6e781947e8ec422707ec58f  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/conclusion.json
 b99079a7f91f6021307549bb54b99be8bd3aa636edda56ce1f0ee973f5de0d09  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/hypothesis.json
 cee62269d8e6610a94580d6e5a2a4560c59526dae0228242ef556ebe46e41ada  oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/measurements.json
@@ -1282,6 +1317,7 @@ b8dc3be9ea0e5693be2baca729602f79175e04c17ebef04d9b7f22924dd690ea  oracle/0001/ev
 aa0f9b6822c50d03746bd0a0cb800246ac29550a90b3a4f65a6646d882d2bfc9  oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/task.json
 056d26a970321a4af49bda05d282eb98677e76b63d36e2eb041f19c98b099dd8  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/README.md
 30f75b086466b40088685ce699a63b089b21ecbcdd76598e1335981675926fc4  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/SHA256SUMS
+497b1604ef137ecdfbd04bd05f84cfefb1ef2d591079f87b988140cfb269d374  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 6f08d7fa4081853c2834c7a908cf6c650bf4950af784a972afd7d8eeb69ad3c7  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/CmdLine.processArgs-full-excerpt.hs
 1f9557dda14c35c733007a8cd146d5e0afe48b3d144f06dd861f2224c0aca91e  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/GHC.Driver.CmdLine.processArgs.hs
 86a9954367323ada44ad68172927e8db4cfa63e6b44e2cc47be5baee99e9558a  oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/missing-rsp-processArgs.txt
@@ -1341,6 +1377,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 04b56c4c26bfda5e411dd21e08d69896f372d7c198d0fa009ef2eb2b1c71e0d1  oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/wrapper.log
 376a75fe4435978e8460d220fe7393610f48525dc19e6b793dec0d6c70b04c78  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/README.md
 0ac05a15e815233e9c4f192976fb8544074cb7493bcf2b9466d6f3e3263b87d9  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/SHA256SUMS
+d61362ba1e5cbf261f4630a88fe847c1d01db87ab1c2d2718b7f4056fd1f0687  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/.gitkeep
 9d4671e820499403844b954f17f9dd9dfc3740de10681ee6919645c26b89bc88  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/project-optP-flags.txt
 300b2d23d72155bee577348ce96dbbc0e52e77c4255c60fd5e08b403a933d81a  oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/proposed-fail-closed.stderr.txt
@@ -1408,6 +1445,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 fcaf6f0eca5356e8cc5c185657a7c228066fc5ee119bd02b6cdd58825ff7e229  oracle/0001/evidence/2026-08-22T350000Z-0020-p-det-optp-stage2-diag-shape-off/README.md
 f78b453ded079fa738b47ba2c6f844cadc9c84f1a30061abfbe50dfa1ca6f0cf  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/README.md
 c84f8ab77c3e323552994b817bd42bc94844f6f59493bb7a9f1df526577bee12  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/SHA256SUMS
+38375061e401a155238dc0a596948816ca14a29a61272a44fc2ea7011a5b181f  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 206b79bfb482181c806835341739b8b4dc2da7b328340e2e0840d102a8b390c6  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/captured/wrap-probe-shape.txt
 762aaf3dae78db64561b31eb97b8bf93c3513f986dac20b6fbfc496220c1dec6  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/hypothesis.json
 1cdf79e88f5174fc50373dcce15736470c321b631934c7e3f3e0fbc2dd2acb4e  oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposal.md
@@ -1416,7 +1454,9 @@ c84f8ab77c3e323552994b817bd42bc94844f6f59493bb7a9f1df526577bee12  oracle/0001/ev
 d9ef82e90b47067ce10a7c0cc1ec1c79659d16ba8a3ed19b44891b8b213b9235  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/SHA256SUMS
 eeb87d3b95570f638010d47eb75a4d9303bf9dca52395748fd132d8649a7903e  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/report.json
 dab4606bac87d432087877d8e1e6808127d944791a0e1710836e7cde7aaba145  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/task.json
+96fe761edb5f24f9abc213205c89d6100ed5682c436d2d9bb2044a51e95a3779  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED.consumed
 a9b12415d5716a7be99a548fb203be2e116213570d035c69e4856a416cb027bd  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/README.md
+870521c7f0570380114ad398be81425665f9bd85f37cf6b51daa065968147c1d  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/__pycache__/prev_optp_out_stable.cpython-312.pyc
 f9ef65eef528d488f9e58731bbd2af53f18a8e1a7c3eda7851abfe7ff1ab5f1b  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/aborted-preflight.md
 075a129351c692ab7676ca5c06b594f21b87b2fb18c39b2990aff8b9c8477873  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/SHA256SUMS
 1166786bb132e50bbbe24feb025e8d108b461f0904984c2a1f92d9743798a998  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/cabal-7125-hp2ps-unlit.txt
@@ -1467,6 +1507,7 @@ e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958  oracle/0001/ev
 ccb28db951b89837894ccb68d40d71765f93da51db14a1ae80350b937980c5dd  oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/README.md
 782c4f092925ce0de14bb40dbefa9576c2d66c52af1b2107a95fa9a68cb65627  oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json
 fe1a33ad516bf301d81f1e5c777a82ae1a5af56cad2b3648b58b781da82ee1a4  oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/task.json
+64a1d89f1720ceaf8f9b8270a8d75ea4aab84e96f97cf189265bc67bdcd3baa4  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED.consumed
 bd93b84239155f1d9f930318de8a6b1990af996f6ccc0fecf35d518b93a8170f  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/README.md
 ef77ad683af2dd13ff2b6d8ad1f70066558a8d94a8f2ae2bcfe8c2b27dee384e  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/SHA256SUMS
 ce65544e937d7b968e7be625e839f48b3c030409cdd2c8eb0eb9a9e57c169b78  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/hr4ymp0qa767z3ijpbaf185v1lnsg0yw/hp2ps-0.1-hp2ps.log
@@ -1477,6 +1518,7 @@ a9d741c4026f00cf55d4f08574dcc52b4ce7774562e5e914672411c81599cc8b  oracle/0001/ev
 1d020d11b75e7e33de3175ebfffef63c6f22acd169881b370e2f25f0c18aa481  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/measurements.json
 61e55eb686cd0e9d2825e8d0d7cdf92586ef2a98d72edf0de943bfa1d40ab534  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/nix-build.log
 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/prev_native_ghc.nix
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/supervise.stdout
 1b8c66a9c969e279db960e92af358c63be45dd91ef236ae79bf1e44ff2db7403  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/supervise_nix_build.py
 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/wired_native_ghc.nix
 20e0b08589ddf162ac5df3e69244a359c04de7bf7191a4d5fd759abc837dece3  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/wrapper.log
@@ -1489,7 +1531,9 @@ b87ab5e18187174c8b16303f4e38ee668ac81be9da34408f069c75d6a14734c4  oracle/0001/ev
 e0da5377c3e9d184160d9afd5f03de65f546bc9bc59dff2b6809859470e098a1  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/README.md
 f2fad629b5569392f6197391627be22d423ab93b0f48541e8a83130818f027b7  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/report.json
 74fe33f6c583a258f01eb7ded1858108751c88ec2145840e9e1edd718bca6051  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/task.json
+04efc382c5d3c394cffc8844e0e2ce345933e56469c5dd3968c3c515c44490b4  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/AUTHORIZED.consumed
 fcd2dd8b33545d14031863e7b04ec4aeaae474a2a4bffc7655160598467a69d6  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/README.md
+9084907c20ccdee69d232e133063ec349048cc64f24cf8636212d242634e7da8  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/__pycache__/prev_optp_out_stable.cpython-312.pyc
 6500007a74f17237d166ea02388ee38eca4f1aa1ba7d5f6dcc561a21b752079f  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/base-4.22.0.0.log
 c314f4c16f5f3d1332e74eca1b8cd6358d6d454ce0281c4620ea33aca730f54d  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/hp2ps-0.1-hp2ps.log
 4f2389cca794fda297a62b02974d54cf853acad0b419f1a19f3783e632b43f61  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/unlit-0.1-unlit.log
@@ -1507,6 +1551,7 @@ d8632b156acc8f7f0ede9d2bbb3b11a3d3d2918cc27a91f37d9df0ccfe905d9a  oracle/0001/ev
 fcd0fe3ec2a466140561aa34e4196d49dfdc952f5f4fb24691a7ff7e970801e8  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/README.md
 d2ab14259a6f31de044bef60f66bb54f49ba30e0feeb8d5923630f90530afe22  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/report.json
 f44c31ef2c37c6abdf3483b6f923d7281ae29c9520bf17fccf67a0911b0aadf7  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/task.json
+077cd984cb536fb7f7ac5ab20cbfd32ea08a77fec710681d205d6c3a7c1b634f  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/AUTHORIZED.consumed
 4c76c8b8cdc8f4996db3027468d0224ec2f2c77cee5ad563f7e1bd443e522949  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/README.md
 e9d8c5e047edfeaa9e507ebe9148fcab45acd8ad00eed0ccf0c4e6052e1488e8  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/aborted-preflight.md
 693d473c709fc2dba441a910c32c3592a5ef6cc65fa1e307c69b84f02718e12f  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/attribution-scan.md
@@ -1532,6 +1577,7 @@ a39ab5bfc5a5359798cf59b850f8a40fea3845f42d64144c7f2365bb843dae3d  oracle/0001/ev
 a43d24e9449c13233a1cb8c6ec19e0ae7ead967f664a21a08a37ac74e808bda3  oracle/0001/evidence/2026-08-22T520000Z-0020-p-det-optp-stage2-base-semantic-review/README.md
 9e484dbeb0031018d752b5387952f6120dc8cc680c16a4c080d427bbb60456d1  oracle/0001/evidence/2026-08-22T520000Z-0020-p-det-optp-stage2-base-semantic-review/report.json
 7ce039d097f4544d32191165f197787cb11e84a8aa66952f4ec80c04b6922e20  oracle/0001/evidence/2026-08-22T520000Z-0020-p-det-optp-stage2-base-semantic-review/task.json
+906148e3c706d19315e7c0fdba24b7835bbfdea47484258ce4d4ab325de0e974  oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/AUTHORIZED.consumed
 dbc7bf657eb02ab051939f80bd975e34d1e2155d281191eba9a70c2d829a7f21  oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/README.md
 e4cf3c22b2aebe97738f36671ef04094ba3ad81f46596557e4dbda77709756b8  oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/captured/pgcg3a3n/stage2-cabal-logs/base-4.22.0.0.log
 82e932ddbbb0ee4eda7552014a6b14593a10681baac2cf890f94a8c73c1227d8  oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/captured/pgcg3a3n/stage2-cabal-logs/hp2ps-0.1-hp2ps.log
@@ -1567,6 +1613,7 @@ dfb4aaa7461f2dfa587231cf4bbaa5715a961f6b5118b0a1025749a2cae3bb36  oracle/0001/ev
 690a7508815202184a7b9ea7b28ea819dddc424575065f466bb0c977fbad7446  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/README.md
 b57ac0f09995a592354a57b4dac6370d84a230bab973280e55303960edc65c03  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/SHA256SUMS
 687d9e65445d5c2dc44cf79b804f46f621b53e672d1bc500ce30fde147e69b91  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/report.json
+fb91811d2500b51d48801e5fbdcb16581c9ea9b1166aa3b8c1530e458345432a  oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/AUTHORIZED.consumed
 21290846364d786cc3bf8e615e530291a9b5bf357f749cff9c4be8200e31199a  oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/README.md
 60ae05658beb0a490bdee3dae5bec8cc0649b0b1ab0d4ef48237400a823f02a7  oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/SHA256SUMS
 3d4176551b9ff6055e18cf5fece3dce2423ce578acf742f8ebd7577ff0a598b8  oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/base-install-optp-argv-capture.txt
@@ -1588,6 +1635,7 @@ d9a2f1e20a2c23883663d88fc2bbe558f17b10817392b68a8f36b43cc825b0fa  oracle/0001/ev
 51470700b0d995861e5d2f04665fbf37dabf010850d4e9f78ddd65113b9a1a54  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/README.md
 aa977743aae225fe5a5d9ed12752112a56a85d71a4bcec7b0aa88c2ff0e15dee  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/report.json
 a2a995620e96bb2465f1e4498accdb07f515c27700ec15f26ee33033939bb888  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/task.json
+05145b5b08c0d6e3548cc9ca858d712127ddf33fca4f7018113998326153ae44  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/AUTHORIZED.consumed
 a87baf47774b1beb0681c27dc74a88f3f8b7f47bc643c88e3c6f7b59bb6fdeee  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/README.md
 f8b8f6876bb8e26e04bc6616614c07b6c2b9235faf0a45352b85a2a7bf585cf7  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/diagnosis.md
 370de89b8936bce641ff8e59c0a2ca0ce1f36dedd2c24da471b4ecbee0bc4876  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/measurements.json
@@ -1607,6 +1655,7 @@ d086c8049101febc366aa800766b5b2d941780b34d5d389dedc78d2620bdc8b1  oracle/0001/ev
 73a8718c3289c52ccf1259506e39a6ee923cec774eacf846b539cc155c9d93a1  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/README.md
 81f16c6facede36a57ec73f58fe4c64216aff0b771c2b8e791b2675555fa0d97  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/report.json
 2fa78f5330bc11c5a683ab4c938a40092dd3ef1ec7add2416ace4389a377a071  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/task.json
+0048077b12d22049b1db5ae83271411abdd1a68a57a88c26127c716b6c0e8149  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/AUTHORIZED.consumed
 cee54832bb7325e0bd2b8f21423586448e5a695fb09009d8f36795c92fc865f6  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/README.md
 15e484bf51543927cc905e3accda0d7281d373c5cf30980970eebce2e75a26e2  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/SHA256SUMS
 e25e366099f32094c5c4dfa027989d6a839b70cd6ab530012af0d408a92da44d  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/captured/bql5hykw/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1636,6 +1685,7 @@ e62ccdb72bcc0cfb6c46b8dbf02b2d2f1420c73c63a3d17f62a5561476bb35d1  oracle/0001/ev
 a26334071fe2aa74a92fcd6adbd19717bb181ef41f90b9331e4aca252a236aa9  oracle/0001/evidence/2026-08-22T690000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-review/README.md
 3389fe3d1682d555f6191d69585137277e0ab8569b23d30f421f3329cac92c50  oracle/0001/evidence/2026-08-22T690000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-review/SHA256SUMS
 04fbddc29bf10f19a91c9a0f5524593f73c58979134a6be7492e4008f71a8c39  oracle/0001/evidence/2026-08-22T690000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-review/report.json
+2e0706e057f0a88c047b9d55e48157a018586d4f369903ce1e98bce7042aca5e  oracle/0001/evidence/2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire/AUTHORIZED.consumed
 861c70b496e013a5b2113808a6e7b0cb865ac42014616eaa25d21365e9566523  oracle/0001/evidence/2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire/README.md
 87589ec38816ffc53cd73a98a761cc2c6719b50a532af1104a2550d25774b924  oracle/0001/evidence/2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire/SHA256SUMS
 53bb69a0bd22950e1986ca44375e865f3116e71d0bd570456908388cea304568  oracle/0001/evidence/2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire/captured/5qbzcn4a/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1661,6 +1711,7 @@ da5c929b35c7cade5e1946b256d986fd193c5d9d00f007e37d698d879b1c695f  oracle/0001/ev
 64cd9cc4d4d4d6472e5b095bb1a204f2450a6a281a86e191409b4da7b5dff4b7  oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/README.md
 fbcec33202921f71a97e1f5a46e24173b60983eb80859ec0f7d3978087c22d26  oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/SHA256SUMS
 ad68291961bf0f666e3420074d669e3f311f668c68b694257078aacda999cfc0  oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/report.json
+46414be5a3d79b6715e2ea7ea9e02bd39a5668c90bc9bf0da9f7df51e05d2394  oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/AUTHORIZED.consumed
 46608d75dfa0619b7dc43ec847a3eb0bbd82d8a28eacd97202df40490b7e765f  oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/README.md
 f8bebff2c50ad1b9bc3d28645943e89780820b43e436d1216e4188f1cc82b445  oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/SHA256SUMS
 8ebdae46097fb59e07f5b7dc5621126fd98e6a2697451c68dbbb0be56a3a738c  oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/captured/d3402mv6/stage2-logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1685,6 +1736,7 @@ d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17  oracle/0001/ev
 6f2c32669eac441e31bfd24eff7e60189ef571a20a90cf56727cc49fda231096  oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/README.md
 d47c43b7cfb53e9762e2186361219d36ab40abadeed007e0807dcf569701a7ef  oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/SHA256SUMS
 d1f99eaa2b85326e5a51ac8ed1393ab59fbf567c94c9f3a873812d89c88db1ee  oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/report.json
+42a8bcf470429542316b57df9a729ff9d5a1a3b39039e268458cc9d5ac9f09c4  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/AUTHORIZED.consumed
 8fcf5d172ea61a29332ea11951b350c70e82d13837dad7cd57a25e091dcd63ae  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/README.md
 2d95c0bf846979945f418e26ece9f9eab0ab9cbf634c95fb9d9ee7d216be10bd  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/SHA256SUMS
 9366dc639c6a592ec9ebacaa22a775ae55c9bffba2c6de714741f64f91a43f8c  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/captured/4jzinf6sip7nyywmfx3j96v5rpbc197v-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d
@@ -1703,6 +1755,7 @@ ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c  oracle/0001/ev
 63a13943fa2735e0bbd871dba7bb887d67ca81f97ad911f1b054302635efce24  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/wrapper.log
 ace0ed26e7e31971b73a03f4e2b9df9986d4e2664219034709db183248a2900d  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/README.md
 5026208e439ade6b8b25293ed543069a5e0f35f4300eedd8117b6b223fafe3e7  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/SHA256SUMS
+b1e326f86be7fac304ec2fd17337bd6ab2c1c5f72fb816d44f87d87085ef179a  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 f2b2bd9a17242d4ee41da8c7fdfca191a8381a512e3171fd141d3b68a9869aa8  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/hypothesis.json
 d8f5fb7ff3d81b51b94e46273b7d305b469b87e84c3829ff5052dcc3883b91d3  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/measurements.json
 2c2151d94215f99dedbcaa5c209c15883700a89e7fd118cdbae478df6fbcce27  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/proposal.md
@@ -1714,8 +1767,10 @@ b8104def3cff1fd906866d05c6804912e0e584dc1da8166b0ce62553b454ef0a  oracle/0001/ev
 4202c4b9b5997de4657616b8ee87be4d051aa908f58818af57220a914a614551  oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/README.md
 ae022605f210a98985cf9aceb218b53ac4785c3fb06646209535ca6efe8d57e1  oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/SHA256SUMS
 61214af0a47f865ed4981fe938f53b52cce370c0a06a42fe59692705cc499673  oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/report.json
+2ff0a3eb892ebedb91c64f7f3640a0e24baf96f82f2d867873a2d0c4af58100c  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/AUTHORIZED.consumed
 90ab9b5955f4e43537a8a40236122bc52dbe78736bc783096dc48da67ed136aa  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/README.md
 be25267be462d1cbc1bc4f3af9a66b7846400c28249ba4ab3dc3a46ece18f2e8  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/SHA256SUMS
+94d091e54e3364610c767470086b04337f89a572e52b8d1039bb72bf6703b446  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/__pycache__/prev_optp_out_stable.cpython-312.pyc
 95bf30acf23a51a24e558f9d424b3ccf91da8fa986fd2173abcbb6e317bc8a34  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
 9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
 dc09b5ef18b72adcd787859a6c1864a3f7d3e911609deb5a45fc2b44e4bc47c0  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d
@@ -1736,6 +1791,7 @@ f57d64d188786dac07ff3bb21a1f0cd1c1e48eaa4eac2b07782c2d448acd8252  oracle/0001/ev
 078d8846191394f02e5a5f58d1c02ad180098391083f1d131e4534dff83ef6b8  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/README.md
 8315b5dfd94538a2c63a55b6421c113075e163dff4a1d9e39e4669fdd1c68983  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/SHA256SUMS
 48f06bd6e88c35d283b4aaa6bb96e1ae20d58120ebb8d3dac0cfac1d2209f358  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/report.json
+b77f4ec6dfb203f4fced7892948ce0743bde8f7f9c5dfeeae569a0e6b93b7a35  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/AUTHORIZED.consumed
 a3ac4dbc920cb33d096269ff6228fe92935a28c2e80e3d5827e149d5b276fe0b  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/README.md
 c6ad8695b598650eb601caae92a97c32090626e12a265a823baff6c510628972  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/abort-record.md
 4d1a131ba7f3019f59e411ea719804503e6ba50512d734b034b005d229c8ed70  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/diagnosis.md
@@ -1758,6 +1814,7 @@ d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374  oracle/0001/ev
 cde228314459ece70d7bca97d3abbf04e25743507418b2ba0a4f99849bfe2fb7  oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/report.json
 ddcc4876b3f48887ce81c21f0d30a9356eab536425712529c27eac261baf9a0b  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/README.md
 a2da74e84cf9a1db7fa21064bcb850a484ddecb5441291d4b2418ad8350c7e78  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/report.json
+2aca7b4fb586c6b764df5775cb8468c3a3778b1ee7f975e306b554b701aeeaa0  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/AUTHORIZED.consumed
 2b26547070318330bd98d8d9f0e083f79f4ee3e9ed8a2c7eb478946845a6c5b1  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/README.md
 978e5584378d829f0d64963cb8b998a2d5909f98c2e6a990c7ff0727bb386533  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/diagnosis.md
 a7269d2fffd32c288b9f69d059ecd195e318438d1e92bccbe3196ceccc04373d  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/measurements.json
@@ -1771,6 +1828,7 @@ ae360914aebb410d3ad917ffe332205d957474fc86a95e06130e26292d6732d6  oracle/0001/ev
 123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_flake.nix
 3c4582821c42821c26f907f7a21ec1650c9dbee5999ad1683cc8814b1b795ac5  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_native_ghc.nix
 3df2b25c873b22c630c1d7b9f27cf6e4ec18e98064515a26653722a2850b3928  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wrapper.log
+9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED.consumed
 57c69d9b70ccafccd5f0ffa68b3bca59b3fcabfed5fad695900386d90bc49328  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/README.md
 7fcfb2e3642f26db870bab87252e4e60c4d57ce9813cc6adc30cb293cf3247ab  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/SHA256SUMS
 9c10ce3cae99030a9d04ad3ab792c84ed884bc2252c284bf7400f886149359e5  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/captured/cabal-syntax-optp-combined-capture.txt
@@ -1798,6 +1856,7 @@ fe3001a0f7202353a4c122b3cdfc2be44cd63c2df319d5d8987244d3ced52c38  oracle/0001/ev
 e313481cbe4cdb804842a40ebd791425490f1d217bfe71fa89e7ade993d0b5c6  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/README.md
 e2255d92e5263975e95d8e6fc46ba35caa8c9d69accf39e1d357f4797c6d6112  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/SHA256SUMS
 6c440f2ec23abe0ff276ef3ea724ff513d4b4076163a242bc15fea2b10e5a1a7  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/report.json
+29063302ecd95d69aef9555c708835e5efe9d33d4db9e5e09df3f90863dfda7b  oracle/0001/evidence/2026-08-23T790000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-wire/AUTHORIZED.consumed
 5ca5bf3e9f7b4c588fb1e87719293682387e9e05630fac767a2a536784ad5faf  oracle/0001/evidence/2026-08-23T790000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-wire/README.md
 a63207aa1b1a0498f2d328ab76cab091f382f1a93e783fd7c790b99cce37e487  oracle/0001/evidence/2026-08-23T790000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-wire/SHA256SUMS
 bcb76eda784573a6ee278e398aea61e6bf33a58fd71d81e30969a9207494c3fc  oracle/0001/evidence/2026-08-23T790000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-wire/captured/12kacb1jhz22hd2al6ja2mrlwghlh5il/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1824,6 +1883,7 @@ bcb98ddac8ec66d76c5be27a8a993d779f856e760c07b1d430dfbc8788fd4403  oracle/0001/ev
 790ebe7df0e4a2e559468d44b79a771179fdea3501f1cc41bca06ca32faed87c  oracle/0001/evidence/2026-08-23T820000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-review/README.md
 77cbbcd8707eb921b62c0e653b8425ce3b76bef7b949b35f6b11f17ec124812e  oracle/0001/evidence/2026-08-23T820000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-review/SHA256SUMS
 3d902a019b49d687234a5fc4e090680670e91e6d06fdb81abd7b720153efce35  oracle/0001/evidence/2026-08-23T820000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-review/report.json
+caa5a923fc9a29e2f5fef3b360725766392147ea96681ba89141f3fff48cc75e  oracle/0001/evidence/2026-08-23T830000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-wire/AUTHORIZED.consumed
 bef3a9b71bacced9684143837da97daca9e13903a5c62915fc4c167fdea192eb  oracle/0001/evidence/2026-08-23T830000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-wire/README.md
 625513b99cbe3d7079cfb520cee66bc277a2f8a01bc9846c7bafcf97b2c803fd  oracle/0001/evidence/2026-08-23T830000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-wire/SHA256SUMS
 2d62970bb020a8d66b9d52fa19059d859ebd942b16e3e49a3e7955e1ac8ce52d  oracle/0001/evidence/2026-08-23T830000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-wire/captured/346c8c7smrxhp7j79prayicx74vmscgh/stage2-logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1847,6 +1907,7 @@ b5de399553f1c612b2ee3892334abb7390202ba6ed4d59d35825047ecbaa7296  oracle/0001/ev
 df49c9757b1e6dce9acafa20d1d2c933191e4b60c5af7f857ce3fc14d391a263  oracle/0001/evidence/2026-08-23T850000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-review/README.md
 a32e4c1522fcb7e9bb910b185c2371e3b4cbafd03e7e196cd538b6df9ae43d68  oracle/0001/evidence/2026-08-23T850000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-review/SHA256SUMS
 5a91388e9200a1fa4640b6a2020ef64a817128450a86405d1ca7833b99e3ffe9  oracle/0001/evidence/2026-08-23T850000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-review/report.json
+85a9baa2dd72eaea64d196f17df68baa8e4ea7b3758c5bc6bbf20b6262ddb79f  oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/AUTHORIZED.consumed
 acd6a0beb452ba63415eb1e22f3d66a8f7dcb0758bcd428f6094cf0449ec9ed3  oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/README.md
 95e855c786e6031159bd036e78ef69da64ad033676662c6c15447ad6b5df40d6  oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/SHA256SUMS
 b0a9ceb5fbb3ed138530094d1459eab16ba15dbb41c73422682c8ebf3cbcc0b9  oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/captured/cabal-syntax-optp-h2010-probe-trace-capture.txt
@@ -1873,6 +1934,7 @@ d4d15554ddad529a7296147e07edd947f65a56d4b73f8f692b69edc39c03f109  oracle/0001/ev
 ab943b889116071865e56a28f8f4eaff86b53bba4114479699ea8b07c6680a2f  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/README.md
 e3d3839a005ffa8d1c8499620d5538de725cc2808c9e5e0a21c9f28c63d93116  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/SHA256SUMS
 2351fbd9cc2226f00794c05079c7a1f76e0a27888b090104e280112100da03d3  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/report.json
+199691fcc266874df9100984f85b48439486c563c2f9d8429224b4aa94299e5e  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/AUTHORIZED.consumed
 1df46c6eeab7e7c6007d7e957e0ec04c392e155c8d0b2366797ac7d7855c4974  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/README.md
 49b0d4d9275a3e263db0580075d1a81c97a0cdb08e82a56bb9f5a11b1ded41b0  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/SHA256SUMS
 995db01c290ae388f6f6153ef8cb28cb3cc1b6018a3b9e0f151f6efe1e07984a  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/captured/kv818iqszddsifhygi7xc1zpbdbd225a/stage2/logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1904,6 +1966,7 @@ d1cc1226efec139290ed60f189bde10869bbc18f0e2a75fb0339e79b73c8c2f4  oracle/0001/ev
 3f741b5809266b9c19e6c432963efbd5631f1983363feece73fb43a956e7a892  oracle/0001/evidence/2026-08-23T930000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-security-review/README.md
 dde7c273da3a7d28a302e01bf1342392674a7d8c147cf5f107631542153a1fc0  oracle/0001/evidence/2026-08-23T930000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-security-review/SHA256SUMS
 c9d4fb9655d1d1ff4dacdb972adc7ba367048860cde06e79864d08991269c1c2  oracle/0001/evidence/2026-08-23T930000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-security-review/report.json
+2abeaa40c0f6f0d7e26bfec7a8e27c02b5220c35572ba482862106f4a09e94d0  oracle/0001/evidence/2026-08-23T940000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-wire/AUTHORIZED.consumed
 70ebff146788631923067f9ff676b0e12ba2d9af7a95a0667552470636837c4e  oracle/0001/evidence/2026-08-23T940000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-wire/README.md
 7742a68fe8b8a22c819c96fa3e9f696c7332005c24c4887d410cb743e82a64aa  oracle/0001/evidence/2026-08-23T940000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-wire/SHA256SUMS
 3069cfae47f8effff00c8a760e22b3596f6130d008fdd87d4a53d2c3e4347c87  oracle/0001/evidence/2026-08-23T940000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-wire/captured/xcgj3blfvrmkwcqg4ra07ls7l45ihh1c-ghc-jvm-native-oracle-9.14/stage1/logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -1931,6 +1994,7 @@ bd53dc654313dab0abd9e457c18102ca8c0d2ca222b5a2513582fb1002bcde2a  oracle/0001/ev
 6e1b5dd2f2a2fd980c90dbeb14a9b8411bf899d9735855f6cbb6d29ba55ec427  oracle/0001/evidence/2026-08-23T960000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-review/README.md
 e5e17706036e01244fc9feac98b71ed5f8dd1cd494ef95ef193cbf43edafd094  oracle/0001/evidence/2026-08-23T960000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-review/SHA256SUMS
 f841727bedf5da417988dab562ce1a7460c49672fd301c787caecf06d7cbe5db  oracle/0001/evidence/2026-08-23T960000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-review/report.json
+b752569ac0466333c77145c6dbaddc265d69c43aa5842c344934ae8254873382  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/AUTHORIZED.consumed
 5547298066eca9b7d5fca2da0c0fe5c8a02f442018377f2fd8a37deb45de35b1  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/README.md
 45a81497323a13ec888fa6623da705e735e3a16e30926a599f4ed92b21116a78  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/SHA256SUMS
 3a0acac13e64f03e81c80ae24e9bf142fabdf0b97fbb1e1044290133396d0623  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/captured/libffi-clib-stage2-host-optp-capture.txt
@@ -1950,6 +2014,7 @@ a98c1cc51f43a12408e0ee542d5c0abdaceebaaed7a2d4bd9e1326e8a713dfdc  oracle/0001/ev
 7152032d8f2dee9b6d57b6083a118189d7bcf63b132a31c961b3cdbfbcd8f256  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wrapper.log
 f9adadcfc6df0d12bf50d6e3cc51c0cc8d75e996d33bd17ca1f067fac18f31dd  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/README.md
 16dc643ec3284f12412797ff8a1dde791036d7041a15fa856654e30d0370655d  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/SHA256SUMS
+9c8524a06ba14e4c12de0bcc25de39f7fe480ab853e83b146534f26dd0ac5db5  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/__pycache__/proposed_optp_out_stable.cpython-312.pyc
 95e83fa2cfe7bd904ed92f8534bdbcb2c31261dcd90c3a0f8c28ea87804e363a  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/control-flow.md
 0a1d3c37a8b89129e4ccac5c1c509187db22f18dc11c05270773614839f35827  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/hypothesis.json
 5df0b381fd5cb2984cd2cb12b50da98dc5f9d5c47c25b21ab1713850466d2a21  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/measurements.json
@@ -1963,6 +2028,7 @@ f56837e72f7d4c0c3127d4002744ca512304c880715e17dac57de2a14c271898  oracle/0001/ev
 505ae6b157021f6b2776b85b00d51878f6d6d9849e66d6fac6734dba77c94a21  oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/attribution-assessment.md
 6adb7e3098d14e9fe49962c69f7e288ce0a71bdd09d4adecf979c6591dae4e95  oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/h2010-no-output-abort-class-review.md
 12793d006f10b99b78cb38c0270c1f669a8dd105240252ed783491eb9ab68932  oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/report.json
+75c66791f5a9792e581bb2c1658f9862c77099ce366aff248e2cdd803e5aeef8  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/AUTHORIZED.consumed
 e6166b511bc4bd04e3f785c0617c39157edf0507d2e05ff606da2ff40fe9559d  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/README.md
 b8b1667fcf5caf1f5a0778dcee49e35fa4c8c67390127f6b0bd83c2cb5da849a  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/diagnosis.md
 999794b541547aca3815d2cf56b7fc9cf4a8dcde4b96f7b76f3ecb4edda82e18  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/host-starvation.md
@@ -1977,6 +2043,7 @@ da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2  oracle/0001/ev
 123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/wired_flake.nix
 5481fc07681495cb111ad863689d15e7dde14f10c8665696ddda1a94e434047c  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/wired_native_ghc.nix
 c454e61942cab2481f518a9ea1fe4e0ac12e7c5d7b9097b717a14c7211f84248  oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/wrapper.log
+0720335d1be3205a5e0610c7e6f458fb549f90ccc1af5c2c600e84397cab979f  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/AUTHORIZED.consumed
 7144191e496a1ce066dc7a044cc9568ea7835f5ccf1c26f899eb6ccfa7adbe7d  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/README.md
 f927530572166689553d3a5be680231252f2737569951782b4fa51440eb6eb4c  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/captured/fs0w5p55qhp8q398hlvng739mp38zvjg-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
 368a8a8092995b46bacb191d0458d934de9a30abffbb8fa5294b7b9236bf95cc  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/diagnosis.md
@@ -1994,10 +2061,12 @@ db753bc772ad74b1a7f04e609979f913efdaa31b7b3388fcda741ef98f01fb59  oracle/0001/ev
 d344ee16cae680a2548224bd5b534f29ca2aacbf420f4288a259f35d59c8e72c  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/wired_native_ghc.nix
 89e67ff9761bb95aef65f2cd505b6c073b0ee8f23c7893c4de559fb26b3ca778  oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry/wrapper.log
 d12fc6883c94bfd729c3edca010d8cfe0a5d29abfcc1728c8d3d4732b145a20f  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/README.md
+39fa37b0399d53790f40647801c0f6876e69f532817dab12def4a3a1a3a1f273  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/__pycache__/base_optp_out_stable.cpython-312.pyc
 594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/base_optp_out_stable.py
 f0fa90054f1d92c6a0d8e95bdae005f4e054956163cd856053ab5431e428b563  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/measurements.json
 2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/proposed_optp_out_stable.py
 5a2f161d39594a6dbeec488c56a84962e2cdee49e56bd2cb8a6164c8bc284394  oracle/0001/evidence/2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel/root-cause.md
+1535ab0d61052b2b8f5737876fa736518f00bb9c5c1dc8925594d857d86b6bea  oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/AUTHORIZED.consumed
 d896e236d22d1a1efca1934382b250c683678443644e0756ddd07cd12fa06507  oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/README.md
 97202894f36d779ab1abaffa9e6abfd4f07150c1aad10d28e9e83374c32d0bb5  oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/capture.drv.path
 b60c0e5a866aac2e89477ed112fc1ec249673ba70ab27f45272c212bf9403801  oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2030,6 +2099,7 @@ da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2  oracle/0001/ev
 2950469169e96891a885dcaf59446475554ebd246f37c5df812ad5fe4ed311a1  oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/diagnosis.md
 b9e5210ff6a92353856f5d7c178df38f00ec431473104f0027562bfad649c30e  oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/measurements.json
 e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e  oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/proposed_optp_out_stable.py
+cc986f2ec75f6053825a2b4658a7a3bcebb7a70eb7edd353f102ccb227c90cbe  oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire/AUTHORIZED.consumed
 0d179919c943cf96ddfefd0a2f78723ddc5824cf424b90870c04660813c793de  oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire/README.md
 6c6e9343c208c57377fd6cbeabdf4d22beb88ed7161fc00c4d983b23426c479a  oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire/capture.drv.path
 856f513fecdd93fe8d8355d0eb36285ceb122a96b0caf0592a7c5c48cb2a1876  oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire/captured/w5dazzd4ldvsc1zidnqshl2n0x5fzcwq-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2054,6 +2124,7 @@ e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e  oracle/0001/ev
 46462bac480884c30b8884a2bac7d43f710047d8522988e0f5644d0d539013cb  oracle/0001/evidence/2026-08-24T081200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-package-env-absolutize/diagnosis.md
 230fa35255e3045857fbf4a5c4de700387b5db1c545da49ff3801af7883f1323  oracle/0001/evidence/2026-08-24T081200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-package-env-absolutize/measurements.json
 b8c58f6f51ce0d61cfb1b5fc59432d181fe9dadd0bf8b3be25bb09b1576b2d86  oracle/0001/evidence/2026-08-24T081200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-package-env-absolutize/proposed_optp_out_stable.py
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/AUTHORIZED.consumed
 23db2166b903a2331bb5be9dd84be47d15a9b323020e466dd544279f67264175  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/README.md
 db373060ec9f7999e9fea3517887a05c6e0ea84c349beb6c4cdf4dee21d016fa  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/capture.drv.path
 884c13b347a6dc648d0485a10e4b834aad4250ddcb0d20b77b5c93bc6c70c7d6  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/captured/dg6z8sa98jb32di7vpyms1fdwf3d75gl-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2071,6 +2142,7 @@ e98403b71ff74f47717f74fe9451694a2c7dc2db50261093c4b83044965f5cbb  oracle/0001/ev
 123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/wired_flake.nix
 c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/wired_native_ghc.nix
 28c7461cefae428913b5ee559e88c33582d22619f5e988969927978bfa41b4f3  oracle/0001/evidence/2026-08-24T082400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-2/wrapper.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-24T090500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-3/AUTHORIZED.consumed
 e7b200bb091fe60672c0ebb63202fed3cec34efba69afd2465c8f633ead26c3b  oracle/0001/evidence/2026-08-24T090500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-3/README.md
 dfe3d3efa1f363a337af919ed451159d1da1b92c20560434da56f213d096e881  oracle/0001/evidence/2026-08-24T090500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-3/capture.drv.path
 56127a4c4c6e6f9105c9dde438ea27e3113bccc4c8fe5c14019f22776832c9da  oracle/0001/evidence/2026-08-24T090500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-3/captured/vylqy83kd4rdb7sjvczdbdakmbdxffja-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2098,6 +2170,7 @@ d859bfcf51916e8d38556f230f8ec7159bb848b940ee9b7c88d656c8bb5f6892  oracle/0001/ev
 01a4b8ab8e65aa6fa83aed17ef76d37b7afe0f4cde56de9200fb7b134b994d7c  oracle/0001/evidence/2026-08-24T094800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-ghcversion-file-equals-abs/diagnosis.md
 9eefc09a5ffcfee3247c18124dcc0c6bf3c628ae741a1cf2cc82e3e346c7af4b  oracle/0001/evidence/2026-08-24T094800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-ghcversion-file-equals-abs/measurements.json
 77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c  oracle/0001/evidence/2026-08-24T094800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-ghcversion-file-equals-abs/proposed_optp_out_stable.py
+3acdbf5ed5f9f919ae6d759f05a041fe0104e0dee8fbfff13d1006c1f966c32a  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/AUTHORIZED.consumed
 3c41638eea59102660c89570c11411cdcf306754c41ec9020915e60994dbf587  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/README.md
 6884e4d8785a6cb28c91a50116e7d8d4ab408174fbb22a697f1f3d7efbecdff6  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/capture.drv.path
 77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/live_optp_out_stable.py
@@ -2115,6 +2188,7 @@ f1f7dc5bb9d2a966878b27fa234c53da8911543d9a2f1712232b1a1d74ba98ee  oracle/0001/ev
 123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/wired_flake.nix
 c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/wired_native_ghc.nix
 64740a5b0c61129d3e58f4db2df87902182771201dd53ea6b7f3c5bb24c49a34  oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/wrapper.log
+785639099628592c5ceb0dbe9aeae6c87004dc887bb7f304e83b235d0e4b2567  oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/AUTHORIZED.consumed
 3cb748abb77576f9aac79bee9f856d6128c84155cf37270970949c93161718e9  oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/README.md
 6884e4d8785a6cb28c91a50116e7d8d4ab408174fbb22a697f1f3d7efbecdff6  oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/capture.drv.path
 68f73b41cc810a72822683b15822b9a6e1094e99d105b6f47a247f50be9b7730  oracle/0001/evidence/2026-08-24T100800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-5/captured/9nf1byvgr7y0n33j4ypd0gaj2p0f1al1-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2138,6 +2212,7 @@ c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/ev
 77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c  oracle/0001/evidence/2026-08-24T101500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-shorthand/base_optp_out_stable.py
 81a0ccb1b37911d98c33a8c3d4a51186b807f76ac32634e1cf9382b85217f5bc  oracle/0001/evidence/2026-08-24T101500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-shorthand/measurements.json
 0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1  oracle/0001/evidence/2026-08-24T101500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-shorthand/proposed_optp_out_stable.py
+20e4e69c76b5ca799027c9300c4262d6e44691ed1b980188e1f70ada5e032fe2  oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/AUTHORIZED.consumed
 1fa3f40c7fd8b575d0940d7e1a3a1026df1302b0b9d414b9e9d94c3463e6adaf  oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/README.md
 c61422fd421ac45c7d7c8fbb2a5bbb7958e5da943cb0e87bc55092481bf32089  oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/capture.drv.path
 430e7c50eb7eb14c0cea4463562053cfd30f535ce93088457af7043618e413d6  oracle/0001/evidence/2026-08-24T102900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-6/captured/yada0jxhy5707rpipy5k7f2fz828yqky-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2160,6 +2235,7 @@ ec08acbff5f23f339abb2856e8143fa6e8c1cfabf9e473440092f0874193b653  oracle/0001/ev
 0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1  oracle/0001/evidence/2026-08-24T103000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-separate/base_optp_out_stable.py
 61cdcf1c54c31729db656603d1ad98551a695ecfd2af4ee8a1d3d1b222536ed3  oracle/0001/evidence/2026-08-24T103000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-separate/measurements.json
 2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b  oracle/0001/evidence/2026-08-24T103000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-separate/proposed_optp_out_stable.py
+0e336b8803910a67fe2d17f4eba3b6e3c5d2b8542e311d286ee4b59633f866c4  oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/AUTHORIZED.consumed
 071c09c2fdb471525356d87b166f00729753b85f9966cc96a1f706920267159f  oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/README.md
 4733f1f50bc15ed69058da2d1b37512cb61c2352116972a2732cfd9f5f99545b  oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/capture.drv.path
 430e7c50eb7eb14c0cea4463562053cfd30f535ce93088457af7043618e413d6  oracle/0001/evidence/2026-08-24T113200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-7/captured/4kanp7za1rnp5gy7ydm32nmhv1sshaba-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2183,6 +2259,7 @@ c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/ev
 2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b  oracle/0001/evidence/2026-08-24T120900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-attached/base_optp_out_stable.py
 a1afa4a1e9b7099285462f26974b5c2eac352b31872b89f3ccc28075c5bac29d  oracle/0001/evidence/2026-08-24T120900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-attached/measurements.json
 8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe  oracle/0001/evidence/2026-08-24T120900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-include-isrc-attached/proposed_optp_out_stable.py
+c2b3b3c5b07c77c208fac97eb0f930b8981d6d2cdf49a7e548ebadf6a79c8c9d  oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/AUTHORIZED.consumed
 a3651bbbf3ddd99d391abddde696a985e51095b59a5be3b245f07a9fbada12d6  oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/README.md
 f862462c01c7a0a6da440fe59d38c39677383ee6fdf1b36ba6392a78d54b8b25  oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/capture.drv.path
 cf547c87c46aebe2999a1268d5e4c0a920754cf8f2c078728feb72e560fb18a5  oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/captured/jxbgprfwdfxapc8q7mc1vb8xs18n0ysw-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2204,6 +2281,7 @@ c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/ev
 8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe  oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/base_optp_out_stable.py
 a0cceb3d1dff03d663177543c6c36ee46091dbebaca422e4948fd35faf82836f  oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/measurements.json
 ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33  oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/proposed_optp_out_stable.py
+6668a1894d1e882e124ecbe740545c29c2535ae20bb0643cecf133171ddd1049  oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/AUTHORIZED.consumed
 6c3ce63b0de43fb81c5e8f1920dd88810c24fcb1e1533fbb4cf9bcae71a2bcda  oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/README.md
 19922608834323e1c57c7cc6c91b791e6719736a803e44ca52b8449dc8ec657a  oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/capture.drv.path
 9143933eb4f271ff39fd23816c176924527d01b8d930a56eb86f44085f2d09cd  oracle/0001/evidence/2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9/captured/947g00875vccy3dm0m8r6babdzn0pag2-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
@@ -2227,6 +2305,7 @@ b2cf87ec5e9652cd1985ac354a4784b15207a00722d8f478fc321de00120bc4d  oracle/0001/ev
 ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33  oracle/0001/evidence/2026-08-25T101500Z-0020-p-det-optp-stage2-hpc-bin-app-include-attached/base_optp_out_stable.py
 f7f92b3fd926c4a74ccdb302ee0a716d56a6b50fb1510dad7a82f5e1fb3adc44  oracle/0001/evidence/2026-08-25T101500Z-0020-p-det-optp-stage2-hpc-bin-app-include-attached/measurements.json
 2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b  oracle/0001/evidence/2026-08-25T101500Z-0020-p-det-optp-stage2-hpc-bin-app-include-attached/proposed_optp_out_stable.py
+b69ff7db233fe2b90b2f6068e32aa8555af658aa563c6a22249d33f56a5b0f29  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/AUTHORIZED.consumed
 3eca9a6e510d5b39ebd41e0cb602ee79a4f5838b3ef437bb58d8c2091e667edc  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/README.md
 1d983faa4658d94ea7c6304c17c2eb734641955b7579370ef2c49e2335fd5db0  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/captured/hpc-bin-0.69-hpc.log
 cb533cf869e5780199b482adba86d271bb5cc43c70cf73dc6b6e077f7296a123  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/diagnosis.md
@@ -2243,6 +2322,7 @@ c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/ev
 2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/wired_optp_out_stable.py
 d9aed044dc909467a189ac381bd37db7a706643be42e6cc49cb1e3252b9a7dd1  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/wrapper.log
 12c5c7b6c89e745c5c2606ce7a778db77662677acc6fdf9ee3e3cf487781374a  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/ARTIFACT-CHECKS.md
+62d836d7c5eb8d98f0b984926cf1ac90129cfd6640d7a84e56b7372851b85551  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/AUTHORIZED.consumed
 deb6375bb88ab9da8e731f91a3ed42c5277bc92b5b9e7070e653165b53d25eb3  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/README.md
 dfb18668e5aab8a7e9188c159a220fa289ba606eb5b55d30641219c769ca86eb  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/decision.json
 c4261570814bede860592e7791b6bdbfbb5cd7a104a6098bc541256e1536d116  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/launch-verification-complete.json
@@ -2258,17 +2338,20 @@ a81def3bd30943a651051cbe3f716397cec0b10bd050bcdd65218756b65cf6ed  oracle/0001/ev
 2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/base_optp_out_stable.py
 ecab32b73a224a6234471679635ff7ee58e5d3b532a12b188f58d1272e76ea24  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/measurements.json
 a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/proposed_optp_out_stable.py
+716abc9eb1669b1474d44846f08f7a4e6796163409cbb96e11ac5214cc774088  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/AUTHORIZED.consumed
 47e167f1718904a066f80bfd97fb2a77db81df73ba07d03cabeb1eda165e8798  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/README.md
 7f0b179a3f77c78fabe519be01c3955841814720213f38bd686cbe35cabb9e03  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/attribution-scan.md
 5116ab8aa42d02c31128c8087272d17a557842ce2f4a48b9717ec4406b413a16  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnosis.md
 81d5655d58e21a7a53769402a799e8cf449986ce930884ca60d620fedac7a2d3  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnostic-untrusted-README.md
 3e9d2526aa381cef2aec93dc7f310cd895276eb0d06708c32cde37a572d1415f  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/launch-verification.json
 dbfe3aad4bb27f40c474287898c16c0673d455e1396ae3404bb686efb074b088  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/measurements.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/nix-build.log
 dc24b522bec594f262c0b54259558da70005cc22327f18a72d7b234a2aba3cfc  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/nix-build.stderr.log
 a034d3048034661726851eea7ff3c0a4d0ed77b97b7912e84e6da9a6bae29bdc  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.pid
 f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.stdout
 09a8caf8015337a742606a319e1046c56f9b7a33a5197ad2f3c31c96c93ba437  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise_nix_build.py
 f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/wrapper.log
+f5138cc6e687fa9a0167e030f9e65114df318751a917f63dd114ea86558c97c1  oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/AUTHORIZED.consumed
 93ea2c4ae4627666e0b5629d5856fea9c2457d9d5147782a3614f03b47b4d42f  oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/CHECK-SEMANTICS.md
 9ba2249cfb59ca11757c8c1b0bfdc3ec5fdf865f4c0d345487794d6d4b7cadbd  oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/IDENTITIES.txt
 e1d34e6023ebc586d9b8947feb156f369e0353a9887cf63225840a8563f014a2  oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/README.md
@@ -2330,6 +2413,7 @@ f770e754f62b6aab795b6ffd09763a5311147b239d9f7b4226bcf53e268ba5ad  oracle/0001/ev
 8d81edd86aea7934239c690e95bcf066db1746036c363d3421dc2385071d736a  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/README.md
 f7502950935bf4f1aae5450d0cd7530c41dcdb399c4687c9033dc56bd4ba1f4c  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/attribution-assessment.md
 939b0032a3cc6d29d31e928aedfaf9b22b0855dee7aa2a2b72b938bc2430d26a  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/report.json
+3bb917650de3f47204e64ec9fea0509336d760573177e11fd340a149fb1fcbd4  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/AUTHORIZED.consumed
 0958ae3f5ce5f98f4a7230690247f93b31b5de7499062a2162795994a6409c3f  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/README.md
 583dc933619790a41228634806b9a6fc2a719ba2c7c02fc666d1e136f274aaf3  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/diagnosis.md
 1d054676ec18ac467e8a8b4847b6a11bc54b735bcf0d7542074f3f42fdb5d92c  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/launch-verification.json
@@ -2341,12 +2425,14 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 e0eedc98921364b50308fd1a30091d582a96fa725721dec563324b86e55fac68  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/supervise_nix_build.py
 0cc307cf51fc795b3851e6bea7785be9a9884ed5f749aabd57d0b6cf29053d13  oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/wrapper.log
 095f9f441141289897d677b50b7af587712b9cf4912a9b2b2c4c0a93526d57fe  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/README.md
+cbdf7aa19f9a6a430a732edeabb5059522a370fe4e950e8d1b24400028958437  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/__pycache__/base_optp_out_stable.cpython-312.pyc
 a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/base_optp_out_stable.py
 9e00bd8e8b9611b7afa0e165c81bd4936e5979fc916d64a3f7434758caaeb1b4  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/diagnosis.md
 e6a18682ed1be796061c9734a57fe1c99a43e5b9dbd532316ba7e6cfb4e798ee  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/libffi-clib-package.log
 13f5a3e94e78ca76500dbc4ea3f8be72f0eaf1b7a77fbf64ddc07e5c5b909bb5  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/measurements.json
 782c0079570a97f2ef110bfdf0558cef93b961fde758318d6a2851c487b5fbdb  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/offline-ghc-odir-placement.txt
 14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b  oracle/0001/evidence/2026-08-25T123900Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative/proposed_optp_out_stable.py
+e07cf2b8b4ae7ceeb16548388928850f2f0ef7f39fc47aab965dd455da4c3632  oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/AUTHORIZED.consumed
 e1bd85e751c5eb99fab1c42dca63b9e6b61ae8ccb5662ebbe5fcd6bfde831144  oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/README.md
 2d0cd67c21908db3163a941f878e06193e56e480a500e29d8a05fd75baa0174e  oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/diagnosis.md
 51d11a3f1dd5b30fb349b91f3e242c2c91dcb5f76baf221c7f8a2b2421439bb3  oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/launch-verification.json
@@ -2361,9 +2447,12 @@ e8be1f183094a0d54b87729c9858a11fbd308d610273f005aec01cbcb53116e2  oracle/0001/ev
 14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/base_optp_out_stable.py
 c90f802ee5a9ee61290bbf067dd2fdfb6e90c0a8876dd2cc1941a2425b8167b9  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/diagnosis.md
 437f1061f52ccf94f1392c176c2fa1f29e1637d93885c6abb881133293ffc2dd  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/measurements.json
+2e843bb74ea96180da84baf462fe46a083cdac3b3696f825f00549e65715f484  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/AUTHORIZED.consumed
 8bbcae15e8e3b7d15ca77e6ae7af927d614067f25cd697011dae98442fd76569  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/README.md
 928b7710d126d1ef28a075f9de9fc37353b209775e0175d8d91b5d614375f752  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/launch-verification.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/nix-build.log
 59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/nix-build.stderr.log
+ada8aa4cc8f2c86979899df0fa7716d508090c2bef9f403815da940a08f5e633  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.pid
 658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.stdout
 0d70dac5d5da1b61672e02874ee464977304985c64cf1c8a22eba5aa15933205  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise_nix_build.py
 658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/wrapper.log
@@ -2372,9 +2461,12 @@ d6701d83a2f02cb5770fe29bfb80ce923d8c449541fee3e4e6718c018048a16d  oracle/0001/ev
 171640006a5b3186c28ec04995c9a83cb008b9a50aac733d09714f5f56a32bea  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/diagnosis.md
 5d7e4e366520010c52d5586572fd62ee5f8c710a4c69face7168a25f36d610f3  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/measurements.json
 59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/wire-14-nix-build.stderr.log
+a702a9eef607710a63d6281dbdeeb3a279800024c5a05ec37bc4589b906454ff  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/AUTHORIZED.consumed
 9af368a9859a512f602f372a06de20d84b75476fed27fa1445c4604a692f22d9  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/README.md
 ee70eaeb5df23bab21aca2237ae11086a5ec6e7612c19792522fc71de0dd68bc  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/launch-verification.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/nix-build.log
 c027ac359710a3353504432a5c6c45ddeb17c5d504119637de95fd360765ce90  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/nix-build.stderr.log
+fc54e4e23855607fcdcd20ac0e24de1c5590b264541b65b127fa8ed07b83462b  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/supervise.pid
 b26351ab2cb55ac94f432a84bf97bf0eea8ed46db3bc1277cbe1a2e2a6b5bd90  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/supervise.stdout
 37873fb137067d04be2ffa267d39186ac762ed5e92eea4443ee6dbf282c9b861  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/supervise_nix_build.py
 b26351ab2cb55ac94f432a84bf97bf0eea8ed46db3bc1277cbe1a2e2a6b5bd90  oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/wrapper.log
@@ -2387,6 +2479,7 @@ c027ac359710a3353504432a5c6c45ddeb17c5d504119637de95fd360765ce90  oracle/0001/ev
 368c1c3a430c4b4b8531b25711b176d67b57fcbca2063cc3079f426022df78c6  oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/decision.json
 b99a5d1f6baaf382892e1fcd6c0914e72587e4163707e07c372d25ef95879c0d  oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/package-only-replay.md
 2e26e79beacaf296ab594c7eea386179756bf9054cbb22604d804045e730cee4  oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/rev36-37-38-cabal-shape-check.md
+ad8752ee5edd70ddf02aff01a9f481c3a1a866432c5434e872002eecbf83c495  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/AUTHORIZED.consumed
 53f65b68b94ab343879eb5e5a46523fd759840e3507d2d2b6c4bf819ff7280a3  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/CAPTURE-ANALYSIS.md
 4ad19ddbff8668c0102fbecebb97f1883d7e07bfa15d9540496ba72660d30978  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/README.md
 06d04c294e497a4772c211fcbd50b7ea535e3d25a1bf6530f0ddda9828e730fb  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/capture-analysis-decision.json
@@ -2395,12 +2488,15 @@ b99a5d1f6baaf382892e1fcd6c0914e72587e4163707e07c372d25ef95879c0d  oracle/0001/ev
 c099d50a2bd4826a06718c7dab0d4c44f85fffb2b0c8519fc039af5409721c30  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/decision.json
 705091e521edc64cd143efbaefb274616d8aec4677ea240d803f016504d2d512  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/hsc2hs-ghc-82272-excerpt.txt
 85cf3f81173cdd0b9886f12eed4832ae384fb11690a05b96307e2700a447e3a6  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/launch-verification.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/nix-build.log
 728d62bd8742b6dc371e002d2d20cf8a9a292d765ef82b860c7a6a284c7827e5  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/nix-build.stderr.log
+70a367d90a88a340d110dbe3058ea60225c13637955d7d2fc5194ec38e94e745  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/supervise.pid
 bd42f42a1655928507878e77ab96e11a68f15a495ce975a896c1dbed1e9fef78  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/supervise.stdout
 140c66ebed8d97fc1f722bf25eeddbd347442eebd30f1495603a3416d34b1553  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/supervise_nix_build.py
 bd42f42a1655928507878e77ab96e11a68f15a495ce975a896c1dbed1e9fef78  oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/wrapper.log
 cec9edacd6f0e25dc1618b6ec9402d9a0ce9fd69d431bfd1e48086d49cff3116  oracle/0001/evidence/2026-08-25T174500Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset/README.md
 0d30430c7f142f0dd998360a8a0d656e3e5222cf4be007b02e1551069b6e5b75  oracle/0001/evidence/2026-08-25T174500Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset/decision.json
+7e039118b1aa7b8165c7c5224a9e77b0d220ff3b64576c79c873ca24ec2d50c6  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/AUTHORIZED.consumed
 d87a5e7d5c29f8ee203d4c3f9f82210e9ac8652903757065ce32196245c5c982  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/OPTPOUT-ANALYSIS.md
 27d7de9ee093e3efc2b0d59adf7c396335895699a503bb89cf9e4c367c2a78c0  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/README.md
 a5cb2bfd7474515e65f2819d0a141dc0b5450cf5c1c95a7ebeaaf0352888620a  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/decision.json
@@ -2410,6 +2506,7 @@ fd4e4f92d7d5261164bc16351fe9825969bfd2d094c510db9d6c35348e2268df  oracle/0001/ev
 edf68824d0af37f45b08eaf89695e09b9c65cc1926def075ef57dd81993f642e  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/launch-verification.json
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/nix-build.log
 e5f11b021e2b4cd1395df76c4e63ed0e48775f28237ce0d9de72df1d1638ce4b  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/nix-build.stderr.log
+fd6bdb65e0432bb80e871b282c070481afd03a0ebbbd8b870826897cb03e8aeb  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/supervise.pid
 586753b91f9262f1726e236ef5dbdaed9b3ecc60dc8a923c192f3febfa129369  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/supervise.stdout
 4f452a658738ff6d643307ad76d135ba5d463c56d9f6cf4b222e686ba93691b8  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/supervise_nix_build.py
 586753b91f9262f1726e236ef5dbdaed9b3ecc60dc8a923c192f3febfa129369  oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/wrapper.log
@@ -2552,6 +2649,7 @@ db906ef7053611de4f0228e05db0c8ac136b5ca6804c7627d8a37ce2a30ed0d4  oracle/0001/ev
 4608d1cecb94a477db8edaed2bd109691872ef8d882385d5734ee9eb534f5f0e  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/strict-one-var.json
 f1d2b5bb79be037ae65a6200e9d341e593b759b0505d38ce11a6354f17fd1c8a  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/forensics/argv-compare.json
 5d237d169da127a038c2adb7badb114b589de56e64c19ed24da2d43c7e0ae942  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/forensics/wrapper-chain.json
+e26242f5b377cd840d0be576fdc131c5a823bb4dd335ca4c35259b88e2b44549  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/helper/__pycache__/optp_out_stable.cpython-312.pyc
 28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/helper/cabal-e1-storedir-wrapper.py
 84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/helper/optp_out_stable.py
 fd3acd8276b36fe730e083ee0923c0f539188bf8142b3636013f2453ddce86f4  oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_objdet_off.iface.txt
@@ -2618,6 +2716,7 @@ fb14c64a4453bc422dd81f16c56f202dbf5a9995f466ec223eb6a8362cb7d6cd  oracle/0001/ev
 848dffe06484441f20bb472a286dd7897788dfe11c9df358b2d7e569d78d0184  oracle/0001/evidence/2026-08-26T031500Z-0020-rev47-d7-src-hash-provenance-adversarial-review/README.md
 50636786e4c82e4800dbb65b2535dddbae404f65ec4dd73c3fab60f0eb3cd647  oracle/0001/evidence/2026-08-26T031500Z-0020-rev47-d7-src-hash-provenance-adversarial-review/findings.json
 ab5cef083f811237c184b3bc33cdb17d2a821dd52b164196b12516e900f0c8c3  oracle/0001/evidence/2026-08-26T031500Z-0020-rev47-d7-src-hash-provenance-adversarial-review/review.json
+74bfaebbf719145838a188dbd8bf63acce7386d8863a66263011fd81cf4c7e69  oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/AUTHORIZED.consumed
 70da688b889cda1d00b26441282e93c8c2a637a736298c6554dd0e3a740d7730  oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/README.md
 a220fe78fe272a7e0b57e9622e96909bb5d04816b1c1d292961bd49d107a1d57  oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/SHA256SUMS
 2c45ba0c6635bf94c73f0cdf6ccfa5308fd6a0711c81386b22bdc035743f4865  oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/conclusion.json
@@ -2674,6 +2773,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 22577f39d8aa5ad6a3fe5d87ed173f74cbcdc033fd43d9fcacf8d45ccd29c0ce  oracle/0001/evidence/2026-08-26T040000Z-0020-rev47-review-gate-48-since-review-346/optp-verification/worktree-path.txt
 2931f7dfe002b45164e1ce3ffa5661fae47069291e851afbfe64a2a376a48f55  oracle/0001/evidence/2026-08-26T040000Z-0020-rev47-review-gate-48-since-review-346/proposed-commit-tag-sequence.json
 86b1198a983d004bdbde160eefe4614ad1a585cda156be3e7df1f88f0d4d0c31  oracle/0001/evidence/2026-08-26T040000Z-0020-rev47-review-gate-48-since-review-346/review.json
+63e5a0c6a1c1eef4582dd89f0eac92e616e77b4b5d70a713a285189776860f0e  oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/AUTHORIZED.consumed
 d2478cbf6a700c401d516e4a09840ebc586d6b8bf8f55c69c9de58e8f08f8761  oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/README.md
 c6595e997265eeb0d8f02ef3da905b30853f211ed8abf2f5d02996f3ad545c2f  oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/artifact-hashes.json
 c380895133e4c1f472d472305fda9c7fb6cdb38a2f0ade086c1bd8bce5e1646c  oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/capture-comparison.json
@@ -2726,6 +2826,7 @@ e3dc5323956a4b590be1a412d33bd94d0bc4cfdee708310b6ca5f792d69e9243  oracle/0001/ev
 43dfdec363587a4805a7d55ea23c1f26dc1fcf4645a2b819214c0bc4eba3525c  oracle/0001/evidence/2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held/artifact-hashes.json
 b61a593772ef1d4929dab3867a88ca9d926ae2f446e3e53f80d766cd59d8bae4  oracle/0001/evidence/2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held/findings.json
 033b2e783ca9bc841ce2b13373ffccde90e32f61d5cb3c56c6750002c29e4dda  oracle/0001/evidence/2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held/review.json
+c001c7f0a8d0d50f09bd4c563ed16aa3bcd8d3cc5f49da6432b0dd4c5aed59b9  oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/AUTHORIZED.consumed
 e72d05df693c01d05095b69944dd39ace7eed7ed0837949780fcf2e04a7a569c  oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/README.md
 d6f179d1bd0d53cd0f6ec9f7f2c46017e3d11bedd60715749b58cdfa2e257283  oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/conclusion.json
 61b40cd4db396386571a1fccf8b2435c386c02f3e2efa1dc66fdc09edea1da2f  oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/launch-command.json
@@ -2754,6 +2855,7 @@ dc7819ac2c65dbab60992bb27f6960c2cb6ec0900257c03ae081fbf2a0ad4315  oracle/0001/ev
 d6eaf0b8621f1db57cdcbf1a8eb522b9e492680c5f50faf28b23a7f82ce701f8  oracle/0001/evidence/2026-08-26T084500Z-0020-rev44-build-lib-include-materialize-adversarial-review/README.md
 8f1a876484fffb2b9b9bdcb05b8656af00b82b0d0c0723b47b71dd5cc612f811  oracle/0001/evidence/2026-08-26T084500Z-0020-rev44-build-lib-include-materialize-adversarial-review/findings.json
 08344b04d8485a8097bf277d5a26e448dd67cf3e4ddc79641b38fb217ba26ced  oracle/0001/evidence/2026-08-26T084500Z-0020-rev44-build-lib-include-materialize-adversarial-review/review.json
+56fb2025ad13fa1836232d4e47f2e9f596c271f59137ff75fe3f33ad8ca9ef63  oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/AUTHORIZED.consumed
 a2006d3fe94495e84d27c429c5ac99ca15be8cd97cdb19e939b38055138a014e  oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/README.md
 bc72eadd9edb724860bf1d7d79704265c83687c574afa48b88a0089a08e5225c  oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/conclusion.json
 67da0fb09c3de2fd8e9999f3bae7676a3fb4f8e23c2e94bcc84c27ace37949ef  oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth/launch-command.json
@@ -2801,6 +2903,7 @@ dfb49fbf3983f48acdc9feb3a1b2e9753e59ef669e1e3e90c81628e509fc7483  oracle/0001/ev
 7f108e734abdac502c45e30fa5acd8ad28c99ec804199f78cd1f97c98234cdbc  oracle/0001/evidence/2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review/README.md
 722b7a42ee314699f7bfb83b281ba80ab20667f3d7074014f212706267394c82  oracle/0001/evidence/2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review/findings.json
 45c7d6ce13e8f7f11abce986f6c1799caaf4a3d6dd999bce50324c5c3cb88bff  oracle/0001/evidence/2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review/review.json
+31a0442afcc0833e144ef060f4fc826fa60c5e03f1ad8986c07b56787286b6fc  oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/AUTHORIZED.consumed
 e5830529f728e693cef1d633e5929bf81a1e1713b45925977b206c5fa8a99f41  oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/README.md
 51c400cd73b8ed4b63d23912edb146449ebff6f3a63bf7aca094efeabef75e1b  oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/conclusion.json
 b8f5c3d9138e998499efcc06b22fe06d242c8aa8885024ad0dc0fb3a4a427f31  oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth/launch-command.json
@@ -2837,6 +2940,7 @@ ddc05acc38cbec543f4d7310d355b6e6c73fc0b569f295b1c1986a92011ce999  oracle/0001/ev
 5b72eed23be69438712c41bec687ce1a76d705edc45aa4f7281585f463926917  oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/README.md
 0e78e6ce86858d842af3d6b6355d0d85d5e3bf25dbc4870131da1e241bd525c9  oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/conclusion.json
 10d26d03b700e97363f89e23f58561ff14e8a89d2802947c7ca5057ec33e490d  oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/findings.json
+edeae77ce1faca9e2f9be338e537d579c69d5fbc3a0ec8f9c4e7a2f36f597d5e  oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/AUTHORIZED.consumed
 46c3eae421c5c2bd6ef3d4f1afa9d37a6aeadcf87db84c0ee857ae1b4dcf1594  oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/README.md
 02568a1405deeaec55489a806d3ae95bf5232cc28834b7ebc3a3e41e4fc75039  oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/conclusion.json
 c1b063468ed46905c4f0e1af54c6e487199fbbdcdc9ce5737b360c9a2b82c663  oracle/0001/evidence/2026-08-26T140000Z-0020-rev46-first-realization-standing-auth/launch-command.json
@@ -2862,6 +2966,7 @@ e4b19e9e01ed9c562e14d2022e5cbe9eb1ab68fe475c1ada3042189478e5f385  oracle/0001/ev
 c6bab460c528df7f6d0e5f674cef49d1cbc2e301baac50c3ac71d0d8bb64f3ef  oracle/0001/evidence/2026-08-26T154500Z-0020-rev47-package-dist-build-hs-incl-adversarial-review/conclusion.json
 d6a667cd4ca80812030237f09018971a626aa37a16bcd49eaf46d32ce890bb56  oracle/0001/evidence/2026-08-26T154500Z-0020-rev47-package-dist-build-hs-incl-adversarial-review/findings.json
 a3d1eb98c8821c2b13b8c34ef10a9b19994283afda6e61f2b5ec0602f8834a26  oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/ARTIFACT-CHECKS.md
+d3880cb8b9731f343017f48c531813b10abb5915dea317a4bdaac8fd5f33a3cd  oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/AUTHORIZED.consumed
 f8a40c95d9691925453147d9c48a6756364bad561bc3cfe66910f6cea4568195  oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/README.md
 5b0651de573fd3501948b6deb37c706873d42209a1a4f85986bdd85e8802ce57  oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/conclusion.json
 3721b9963347f711068537f51429cd2ea9fd13f0a780e57769c087f01b678540  oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/decision.json
@@ -2882,6 +2987,7 @@ ea9f82dc600c9704549bc33af03b1385ebd8ae27bc9c821a2b9bc816744cf5bf  oracle/0001/ev
 9ba578969db06a86694a5906ff2eb29bc6693a0e8a671f8a623a160ab741fec5  oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/conclusion.json
 3cb8494bba6749fb77f3761c8ff3b3ebf3459525610fd1e4b97444b2a181951e  oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/findings.json
 f87a500f86b29c9d27cda3f462ea3638e52fc57953b4f606a34ab1dafc7877ac  oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/review.json
+1843fa00383b292a507196943e3261eed67fd8210f1a8be31ead3e31a569efd3  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/AUTHORIZED.consumed
 766cdf2e83089a8e019a4a381108d3a167f6540cea01760fbad606de1a5bc17d  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/CHECK-SEMANTICS.md
 ff13393bc296d94e58d0ed3216fab934797b590743e3df393ae40bcbc6b52742  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/MONITORING-NOTES.md
 5b6319a58adc3019564e66d09f3b1ec834d444c1ea2fc4993779d118044b8809  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/baseline-capture.log
@@ -3118,6 +3224,7 @@ dd01b655095823debff22f21b7a80b479625c446438ee56caea997b8957cef16  oracle/0001/ev
 fbee34ffe5bfa7c716b4817089e963ccf5411171bc37b8ac85199d55a176431b  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_diagnostics_d5.py
 5205137b38c0474351edb2005bdfb527a59857b6578a8f4b2722d4f2b83882aa  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_diagnostics_d7.py
 20c796a1a021b1e7e0c05343541326cf3c4a06c2b93915916941e4daceb6a0f5  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_forensics.py
+43a0d729e3d3d32e9e2afba47b10648619f0f4b23ccdf5fdfd9ed2effd2c85d6  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise.pid
 316fe706c0bbba459cbc7065917053f49872fabcd2cea9314982f9576b713009  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise.stdout
 5cc7ba6a6d3bff858a5907822452687694eb735980bf1fc76619cf363d0fa463  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise_nix_build.py
 316fe706c0bbba459cbc7065917053f49872fabcd2cea9314982f9576b713009  oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/wrapper.log
@@ -3362,7 +3469,9 @@ c8d2e4ba3d653d206b560745f772208afac056a6ebcdd85dfbc499e3da4a803c  oracle/0001/ev
 d16418f511806e1aa24876a030802f133942efc97029aa31b38331dc6db2c40b  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md
 4dc74f7ef0e874ea5790368bc9203c95b43fc025cf2b3e0a5337b4fccac9ed7d  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
 5c32b193eba876244dcae063bc465c565708200e5c033b2bff7d09ffe51ad487  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
+cffbeaa8f5be9865d10358e64b04e85edd88d096014bd27e6b0bd1158254e086  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attribution-probe-result.json
 4c993ed98bddc417a8d4d9df51aa7a04bcfa0f6114a1add563edad3824e98d45  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+f7da86fc0ec83bce03d30894050b429f7224b9bd71ef3f54bddf7a0816970e6b  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/bounded-discovery-trace.json
 fd93091da972c93346dc3465253e5e13f423e706c76c76a5539a4281740971c1  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json
 a26ef77b4cc39902f1aeaf8b3559fda4a6309e374bdd4508bd450408daab2008  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
 a26ef77b4cc39902f1aeaf8b3559fda4a6309e374bdd4508bd450408daab2008  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
@@ -3373,14 +3482,19 @@ f7c4345367c6bf566eb209db206b966dde57a166e36227a6502d805cb0fd959a  oracle/0001/ev
 e8c0e99cc55c4b6c4e2c7ef7a3fb833e97895561800342f203d34214ea32457c  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-first-adversarial-clearance-acceptance-2026-08-28T140000Z-non-binary-sha.json
 1ccc77f3e954ba7258b3d83287ceca58cfb88e3578b30e64d4c7db62568a8f24  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-first-adversarial-clearance-acceptance-2026-08-28T140000Z-non-binary-sha.json.meta.json
 814dcd02389455da0521864ab228fb5629b9b157063cd1131e6f27836b054059  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json
+1e9736272ac1cca9e99e78a019437127efb954601556d8f35f3c6b58b7145c1a  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/process-shape-snapshot.json
 e0e9e5b7ea35f0fb0e265d66e20b536e10b685cd623285e2770bddc5461ea6ae  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/slice-record.json
 15b3fe37d64318630f5f923b1fdfff17253f62135927dbb123a6ed90f7b7ad97  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/staging-hygiene-record.json
 550f943523bebcbfdbb964d42bb596ae102254b755bdae95ecfeea1bfb101334  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json
+9005461877ed04703a80409281d53b2ef8683cb251da03ef9e68558f8b07fea5  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/supervised-capture-monitor.log
+0ee3c8a9105940eb9860bc2b05f85d0e0867a1594a04844ea950b8a67e14e8fa  oracle/0001/evidence/2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/supervised-capture-outcome.json
 77f4bbb6474d0b7294c4fdfedc63c2e9920d725370019844932b2b0656de31b9  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md
 87ccb40e5ca3866013909384de1d8b74c10bf088fe9a362683b47c80e25cfd18  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
 fa541ba385d5273a7ef57857c7d0da8668dd3964de46fd2a939e67dda0511c91  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
 4199857487a5b64331f90c88af38b19efffca885cd99f82a9d95e2cc10c2c3e6  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attempt-consumed-invalid.json
+cffbeaa8f5be9865d10358e64b04e85edd88d096014bd27e6b0bd1158254e086  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attribution-probe-result.json
 480ca3c8d344f5442c146b285843783cbcfcce0bd63f05c969c89a12eee57a8c  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+f7da86fc0ec83bce03d30894050b429f7224b9bd71ef3f54bddf7a0816970e6b  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/bounded-discovery-trace.json
 d74149ab852602b5cf618b40dafbee1aa2d5f0c9ab8617954691234da4008bc5  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json
 d0cb8afb8934093753f3c38857a230a543248c6d26e66bb791d3f64b211f74dd  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
 d0cb8afb8934093753f3c38857a230a543248c6d26e66bb791d3f64b211f74dd  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
@@ -3391,9 +3505,12 @@ d54115ac2586bb9e553100ad4c7d0f5932e95b4e9118ea7a1011ce770af0da72  oracle/0001/ev
 7150cc53c2aa102118e71e9f399ade0c17b1a976c73b1c851b43ebd6c51f345f  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-first-adversarial-clearance-acceptance-2026-08-28T160000Z-sequencing-defect.json
 5949a8891560e8744828c4f326fd2d53bc9d18dde280d4d769a92094b98b8aae  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-first-adversarial-clearance-acceptance-2026-08-28T160000Z-sequencing-defect.json.meta.json
 0e4406321f9822905a67f2e36a66ea1e042f223c7ef778405665d111ecd7c64e  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json
+1e9736272ac1cca9e99e78a019437127efb954601556d8f35f3c6b58b7145c1a  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/process-shape-snapshot.json
 7c44a64b2d1d10402fc9e465cfa2087e89331e44ff06b16b9f8411c767a82c6b  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/slice-record.json
 598663bcf22783ed2612b889e655cd171c2bc86455cb6cdebeb8686fe452c848  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/staging-hygiene-record.json
 52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json
+472ce69c325fcfd4882d0a013abcea00145e391bc6e4fb8df618c41d3c59f2ac  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/supervised-capture-monitor.log
+c0be47a00d8638283b67c86d273ffe3032ba40b314150c8529fb7497bd1b6033  oracle/0001/evidence/2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/supervised-capture-outcome.json
 6571adae6bad707a8501d6febc26023baaf0acb51814763989f0d778197d12c7  oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md
 0443f95b660121fca699d1b177cbe5b8f50a65e7e9b79d184cc3224cb2adce34  oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
 20798de493d6ec220d8c9c087cf0b60c0dcac6f0f2ac6a1bc732afb8359f1d09  oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
@@ -3821,11 +3938,16 @@ ed399e09be7372d9ae9e4be2d4575a1858bc934e7a220338807a10ba5d83606b  oracle/0001/ev
 e1f074ede27d31089835c49c90b4c0fa6c59f11e5290f71638bfa72559075ffb  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/conclusion.json
 d6a6d102a03d7f7b6d08b01f51f5bcc5c1f8d8f78d19e90441d0fe0c636a95eb  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/decision.json
 b786bf1a8e5ad61b046b5d8559ba2f523bcf6b8963296aef0cdbf6d0685a8506  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/nix-build.log
 ba0178b420739d803ef482df19ed28538747cd9459ae703bcd2b62b18fd41633  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/nix-build.stderr.log
 19d1218c216f86103882d553de27714175944e1e0a721345f082d6c15da1d0b6  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/retry-package.json
+6a8656c525ab7a18ddd2d395d0d262c41d2970a5e6a4fdb8f6a04cd934f0b30b  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-check-20260829T074147Z.log
 212da136a91a060845df406d115a8e2552f4ce5ff462872ec1101a4bb46a1f87  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-check-20260829T074147Z.marker
+8859267e19a2afe37e5652fc3499d9a2e1ffb1baeaf84511e2d5f0d162ce4fe0  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-ready-20260829T075729Z.log
 61872ae66dcf8b665215a266134329805620949937f185338e8c881075253da2  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-ready-20260829T075729Z.marker
+40a7e9d0503c74455f5349de4edecdd2e3ad62cd130d62f98bc0591b01110537  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-check-20260829T091853Z.log
 48bbe50e1df87aec00da5ec24a1169483330659cc3640bfa12ee8c6dad77d67d  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-check-20260829T091853Z.marker
+59ddb34dd7bfdecc899c22348380ab34d92a734b3c6dfdef5e704f8df7f65c18  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-ready-20260829T092332Z.log
 ab2b6c6b7e467e1a7547109c91313df62e70992135fb20f9a1e183166607199b  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-ready-20260829T092332Z.marker
 4e7e43b8c6b0de3cfe173f28c8c21c29815dbfb63c2972d68c314c41b24df82e  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/supervise.pid
 af40e3daa350e688c4a8a8f4b9cd0af8982cad1db83d4da2d53f49c691f6e216  oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/supervise.stdout
@@ -4015,11 +4137,14 @@ e07ec8a0ae08ffc96dabd677eeba5e43c770368772173a4bc526283526553606  oracle/0001/ev
 4ebf4438e748a16e8d81ba5d0e996e2d1fee127a64b18a1fb6bf86ff36f88cdd  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt
 205ba6ae8ccd249c9cae10123acdfd8f47d5be5d5a13bf8316bc0f24f464bb3c  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt
 bd96928a19e7cf5cceeecdf86e55b80ff81ee2baafa6d0951ee6406368142395  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/nix-build.log
 6707b2f652e3193299696f0e896b7ee2450e58aba46ecf4ff8067dbe8a4f5def  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/nix-build.stderr.log
 c985a67d13d3ce52d01caafd0d19a440f26d12c8d27c5ca1603ec9eaef6b46df  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/retry-package.json
 7415c5bffcaf7d3b990f41995eb9b91f36f62051ddb0ae92cbd7a8bc7539064e  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_deep_triage.py
 096a892b04714f10e13587878cc0c38d6840825f014d58dc4b74fd0abb627c6b  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_forensics.py
+9198e7dd47cd14453fc88a86de136fa0650e6530da3fc3666596ffda59828ca9  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-check-20260829T101825Z.log
 a49efa0bb0228c8a943bdaa52837983090c20a32cca50f22e855428cdd9e355e  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-check-20260829T101825Z.marker
+4395c84b04764b62bbf3cbe3a494fbe7b9c72610b37d70b26b612043ca770318  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-ready-20260829T102123Z.log
 9b5f65302ad3667e871b6dd66c87d12245dd7cec67dba099e227b20d14758c4b  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-ready-20260829T102123Z.marker
 cab49a6199fe24252ac3e48745bd0dcd03bfc09cb8ea83507bb59f267f0e177a  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/supervise.pid
 3c7239bcefed793c689195f5fe520965ec25db8086de25ae86c5418cba8a7404  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/supervise.stdout
@@ -4182,6 +4307,7 @@ a508acf4dac2512b41d719fe8a5c8d127a8d43c03311d08e2ff1b2be27c31f29  oracle/0001/ev
 d1aa86b9b2bf7653e075f8fd5ca2f66d30223e93f782e617e839218040c0dfcf  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/SHA256SUMS
 cb87f2a9c28f26823ac7c65886dff772ee0b372da2f99cfc04ff56110bfffb81  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/characterization.json
 6800ca8bd0a3c3efe529e125cd077727a2fe567101dcce19610a0019ae400274  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/combined-run.log
+7614c87e8bd5df7c4b5b95f3675aa681149bbbbe7cc4b819f235ab6f3b107f9a  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/comparison.json
 12bd50a02bd96aa3df93e96fda4fa6c43edae60c21a08f653c40aa5c307cb9cc  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage-run.log
 1f48b5fdd0066017645f47b589529b896d5dbb06694dce930a60da616d663f20  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/contaminants.json
 7aad6120f676f6d22938e35a44c21f142ba7916595c8fb2b41f11ccc1d7f49e7  oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/hi-census-summary.json
@@ -4273,6 +4399,7 @@ ccb81baa1574264e5f1610912dddd4d02ed14eda151d9f63a4d104a1c48ead61  oracle/0001/ev
 3d46f3a358f82fae54840366df6df9fd0161c3d6df66e0db0454b0feee4b76cb  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/conclusion.json
 ed9dba1f4a8ba7690308b29478cc48f68a17258000af86c5df73b414ebee309c  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/harvest_paths_placeholder.py
 1560f1414feec6fb83370b2c338ef7333534cc1b83efb82380b29075c9c085ed  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/nix-build.log
 7ad707cf698c0d3a1dca31c62db93b1125d0a6d1239d9c89fb239da4f2c9897b  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/nix-build.stderr.log
 4bb02f5e98c9f3613c3f669622ed31a9571c2c770c9490fc8ae7d52ce2b1f350  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/nix-log-full.txt
 98060d30e8dc027c1a19d0d212ea5484e4451ab1849d3942f6b31c1501027c80  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/preflight.md
@@ -4284,6 +4411,8 @@ b6bd9784ecb9755cba23009f241c8411e81280d0e5b5340468f41c2e604b6f9e  oracle/0001/ev
 7269f6b9361f08872970ed108291ea65d5e229110d73f7e429f80d5988047c07  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-check-20260830T044606Z.log
 02d15987a752cf990ec897d203c5de32fc3a742ad1979691d5996d7ed3c4e9d2  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-check-20260830T044606Z.marker
 692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-ready-20260830T044941Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise-nohup.out
+2432135e32d01b51682b85dbdaae98989a6742dc53e6feb0849db4de743d9622  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise.pid
 49c5b964a0a037f668fa040fb1ce68a5f734b048aca275022620834d429e3f73  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise.stdout
 5e99bfdf07278ee9638510fdeda9bd044837f03975669c30a4c9c7fc701013a5  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise_nix_build.py
 49c5b964a0a037f668fa040fb1ce68a5f734b048aca275022620834d429e3f73  oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/wrapper.log
@@ -4304,6 +4433,7 @@ f9069002732adc59a6014da8eaf8f185af2aa9b5cf016ebaa76cfa36525889e9  oracle/0001/ev
 37040c1fd437c2173478a483fb6abdfbaf05c1578d440b1a4407a7bd842a2275  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/conclusion.json
 ed9dba1f4a8ba7690308b29478cc48f68a17258000af86c5df73b414ebee309c  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/harvest_paths_placeholder.py
 060575f01d1011dfad6e68494e17ff68baac2dca9a7401f4bab54241c6554425  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/nix-build.log
 1e9e37c9c35584266810f4eacd343a07816fd413a3ad8ba4ee420a9d47447439  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/nix-build.stderr.log
 ae218d81fc2a789db9cd724fe22de30dfe1b8d1e4953f722ffbd86c2f817a710  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/paths-placeholder-harvest.json
 ee522e500a4d15850e5fcc98dcf0b8275b978bd5753772e9346f693e916ba94b  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/preflight.md
@@ -4313,17 +4443,24 @@ f04cb0f95e63075495afd1dc041e0682d7796ec8ec47af058a8b8bacb7801d41  oracle/0001/ev
 cdf4c67b518dec82b6b8afcb489b9d231970f26b4b1e2976e46263e361473460  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-check-20260830T045048Z.marker
 ecc852726176aaecd80b0661f7c969e73f5a5842a577c1c9d7eff35227a68b15  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-ready-20260830T051709Z.log
 8e062502fc258f8d955d53d4726102b91c49df0d3b6652a3e23893576f8cabfb  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-ready-20260830T051709Z.marker
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise-nohup.out
+8a1c0bfce2cd307393c1bc2a5be058854766750c39f265c56c3131d7f6d5719e  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise.pid
 e92667472cf4deddfddd704076a0861173076f890ed082f74f4ffd4c191b52a7  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise.stdout
 8486ac5552f20c83256030cb0db78ff8a52f6671154c31a3c418dbd4ad3dbb4d  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise_nix_build.py
 e92667472cf4deddfddd704076a0861173076f890ed082f74f4ffd4c191b52a7  oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/wrapper.log
 dcc17ea88d8252588ceaa5e2f3a59d905c155bd19ec2451fc4e60d36a4523a1c  oracle/0001/evidence/2026-08-30T051500Z-0020-rev49-paths-placeholder-preshadow-launch-review/README.md
 678ace212b0f6a317cf24efc690a411e6c4e33fedc74560b626be11847247bdf  oracle/0001/evidence/2026-08-30T051500Z-0020-rev49-paths-placeholder-preshadow-launch-review/review.json
+5166e1aae97cbd8b7300a1050db9cb6237e89d47c6b4eaa49cd7e7920e7c6ef8  oracle/0001/evidence/2026-08-30T052000Z-0020-rev49-paths-placeholder-sibling-install-gates/serial-gates/make-check-20260830T064614Z.log
+10af7416305fc464edeec76299b8f8a623316cb8fe855e6792d4f174fbfd37a7  oracle/0001/evidence/2026-08-30T052000Z-0020-rev49-paths-placeholder-sibling-install-gates/serial-gates/make-check-20260830T064614Z.marker
+379efa8cb0fc3bcb9874d69049ff95280f3b64890b1ba3891e6fea5e38455585  oracle/0001/evidence/2026-08-30T052000Z-0020-rev49-paths-placeholder-sibling-install-gates/serial-gates/make-ready-20260830T065658Z.log
+c43340f5d25ca3ff444446d6042501759793b63f6ce3b8c27039813d75773d60  oracle/0001/evidence/2026-08-30T052000Z-0020-rev49-paths-placeholder-sibling-install-gates/serial-gates/make-ready-20260830T065658Z.marker
 2a645caa09c849e02b066ab47d42307ebe7a0a512d0e6047ad084832cb9362c5  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/AUTHORIZED.consumed
 3ac6be74452da3a0c592ed07a7f06e73034a65afc5d8c6f4da0e8e951e0b9acd  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/README.md
 d7b4f23e41e3a0599921562f3cd20e3180fd0abd368b7808e4b0b903a624c4c0  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/attempt-consumed.json
 6a0343d87c020cae228d59bd65c26e694eb4646237f3af3c019da3b537bcfdbc  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/conclusion.json
 cc7a6080a7c49f5c1f78210ceadde6b38e881fb842b1fabaaaeb037793e3622e  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/harvest_paths_placeholder.py
 253e8cb1ee4d18c15ab2d8a598d69a44e227231e6e5a14432d3a1b1a67403c3e  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/nix-build.log
 f08a56162aefcc6dedfb5e7ef361175f0f5d8aabc0b84d5bd298f9f088ead391  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/nix-build.stderr.log
 092074a82ba02fe05a4d8eb6bba18014580bc5e1901c01041e53f55d01976d7f  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/paths-placeholder-harvest.json
 bbcf95a138e3f5b00ea17bf63b4b843213b48ceef0d5a9e21159b6b7faad8403  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/preflight.md
@@ -4332,9 +4469,14 @@ bbcf95a138e3f5b00ea17bf63b4b843213b48ceef0d5a9e21159b6b7faad8403  oracle/0001/ev
 10af7416305fc464edeec76299b8f8a623316cb8fe855e6792d4f174fbfd37a7  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/serial-gates/make-check-20260830T064614Z.marker
 379efa8cb0fc3bcb9874d69049ff95280f3b64890b1ba3891e6fea5e38455585  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/serial-gates/make-ready-20260830T065658Z.log
 c43340f5d25ca3ff444446d6042501759793b63f6ce3b8c27039813d75773d60  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/serial-gates/make-ready-20260830T065658Z.marker
+03864dccedda5ee44dbfce02279720a7765976c21f6368c3483b5a5472ce0d3e  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/serial-gates/post-harvest-make-check-20260830T084054Z.log
+bada80e404ee3fede02b1db838c4fc87f5b35f9689ddeecdccb24b3f3302f6e6  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/serial-gates/post-harvest-make-ready-20260830T084642Z.log
+ef1956ff4324600bc95aebe5d2b159dd0a621cac165b46016c6f71ec7811b312  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/supervise.pid
 41ec384b71d794ef6834f3cdc404d41fb973fd7c6d103d356306712c0c92397a  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/supervise.stdout
 cc6384f9162be5b227e16e43c4c5982cd7df41db7d6ea5bc335301e07af56d6a  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/supervise_nix_build.py
 41ec384b71d794ef6834f3cdc404d41fb973fd7c6d103d356306712c0c92397a  oracle/0001/evidence/2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package/wrapper.log
+96663d40c95dbb7183f8093164eba13c12b80877257c7f217139de7a76537d01  oracle/0001/evidence/2026-08-30T053500Z-0020-rev49-paths-placeholder-sibling-launch-review/README.md
+399dcf3d820eefe34d9bc21b0447844d15e53a8bc45638f75948fe0b494ab51e  oracle/0001/evidence/2026-08-30T053500Z-0020-rev49-paths-placeholder-sibling-launch-review/review.json
 70aaaf82deade34fd21bf3d6dcb72559519326b0299d2aa57b84e48ce898657d  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/AUTHORIZED.consumed
 9f9622026a6f75ad5fa361b77c983ba3f97baf0f26e0d3f4240d32e33a643db4  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/README.md
 d0c34c3c87ec938ea1c0fabbd0aca19c8cb0d9efb51a31b06f9bd0d529c6bcec  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/attempt-consumed.json
@@ -4343,6 +4485,7 @@ d0c34c3c87ec938ea1c0fabbd0aca19c8cb0d9efb51a31b06f9bd0d529c6bcec  oracle/0001/ev
 33f72e02af7e04132ec3480e4d25138845e474d69c25df669f7967f764b5c986  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/harvest_paths_placeholder.py
 0c2383b6e6a10989be1b8a51aaaf943993b9fd35c4f2bd239b8ae2d8e90adc67  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/launch-command.json
 e6a9c4bd4552030a6c5c86c8db2aee2a97ef5defb29c78c32e5bb33a85053978  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/launch-review.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/nix-build.log
 6bb56d7a01ee48fa99ba15feb939834fa2701bdefb0fa3779b3088d895bbb118  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/nix-build.stderr.log
 739c637f24182db0a2ec53c6db34e972469cfd411b1ba3af615af73a79062d33  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/preflight.md
 b104f53139ebd4951737fd5247944c555cfdac496dc055af00abf71b55f48f12  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/retry-package.json
@@ -4350,6 +4493,9 @@ b104f53139ebd4951737fd5247944c555cfdac496dc055af00abf71b55f48f12  oracle/0001/ev
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-check-20260830T084054Z.marker
 bada80e404ee3fede02b1db838c4fc87f5b35f9689ddeecdccb24b3f3302f6e6  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-ready-20260830T084642Z.log
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-ready-20260830T084642Z.marker
+4e4d91be5ec5bb7977fd0d0d9eac7d8c863f5f49788836adc1e0aeb1fc3db3ed  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/post-fail-make-check-20260830T090637Z.log
+2f0678ee56a20b8a5e839ed7928ac9d3b46ff0b796c5cf4c2e118910d6d5c606  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/post-fail-make-ready-20260830T091219Z.log
+f533de51b9b59863915b2e5e6ed7ed5e63b23c09110ed296bb1f7792b5a0ddf9  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise.pid
 ea44dd9cf6dce50c8b28c5f49cec097174ee4f1be26d7e1e37fa2f4ee75ac7b6  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise.stdout
 cc371c51ad620200d018ca22fecd5399f7da33fc6e75db33622dc66cfee118dd  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise_nix_build.py
 ea44dd9cf6dce50c8b28c5f49cec097174ee4f1be26d7e1e37fa2f4ee75ac7b6  oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/wrapper.log
@@ -4369,6 +4515,7 @@ a4c5bfbb380bc3f89ff6bd850521b728f068c3d70501737a987dd749fedbbc6a  oracle/0001/ev
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-check-20260830T090637Z.marker
 2f0678ee56a20b8a5e839ed7928ac9d3b46ff0b796c5cf4c2e118910d6d5c606  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-ready-20260830T091219Z.log
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-ready-20260830T091219Z.marker
+4193f2d5b3366b53b6b1d35cea089943fcc7a481aec1c6b9890dced3eb75ce1e  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise.pid
 bd663ac194b8392ca8c8d296d1270d830ccdbcd77de820af7b8264732cb732b6  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise.stdout
 200ae95742597eb20477e1d34e74d0ec3e19d8ce028b30bad80c36a1da086899  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise_nix_build.py
 bd663ac194b8392ca8c8d296d1270d830ccdbcd77de820af7b8264732cb732b6  oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/wrapper.log
@@ -4384,6 +4531,7 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 409d1d4a57a7247606de4b25c4c0fa96eed914e12ee4720661942d968ce9bdb9  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/nix-build.stderr.log
 a30062c248d0df412938105c596815b11ef2090eaf0f3a2a48e1bece43e5a2a0  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/preflight.md
 9220c15c531fea9abd3a4672590efc1394addf4953a894a9ed8c2839b94030d6  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/retry-package.json
+095e2a38899d64396f004b6be8dafaee3f6bece5d835ddd6f13c1fd117c6d100  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise.pid
 7971119e0d49fcc17129782b3b6366cb01bdbb03c98999a6a026582ef96dbf5e  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise.stdout
 a13bad19ecf100c09d6406464dcd1688245f0e150ca2d7a678d8d3a14a3874f9  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise_nix_build.py
 7971119e0d49fcc17129782b3b6366cb01bdbb03c98999a6a026582ef96dbf5e  oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/wrapper.log
@@ -4402,6 +4550,9 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 4868d04e620a3272efc864b3c3f8a8eb6af8d648d67d6dc057dea83d9dc87a7d  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/nix-build.stderr.log
 d1d64a08a4f6565f37d67776bcdda41963aa1d8503dbb2cc6d003f00668801c7  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/preflight.md
 e6e07fe1820c8ceb43fbf74acc4834dd8440f2799cfd40a6d969be48b21e3e37  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/retry-package.json
+20aad8129b8a3f703eacef50e116fde81720e17ac743aeed9d945c3f0c085d84  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/serial-gates/post-check-make-check-20260830T113506Z.log
+2189745d42f5121f830a1b415003308d0332b0428ed6035ba9541dbeb7c1a80d  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/serial-gates/post-check-make-ready-20260830T114155Z.log
+35571d86d9638aa03ac2edb9cf1badc2d618a5f59ef2cb0f9646b5c798c9e6ef  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise.pid
 66482bafa588549224a574548523d5a0a438ef4a216ba2f7f7a32ffeb9a9cdc4  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise.stdout
 ea01da2a03a7e9c8fb7acf2c553e2878309069ec7f8b9989295f9df20ab0f158  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise_nix_build.py
 66482bafa588549224a574548523d5a0a438ef4a216ba2f7f7a32ffeb9a9cdc4  oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/wrapper.log
@@ -4409,6 +4560,8 @@ d29d473f839e85192b15e1bd351838edc5f2315923addc4ad7d85c9282c6062f  oracle/0001/ev
 5895cf538ff130a57970b236ddb0e2b1d877635d9f03a785ac3ee0c8b4eafd91  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/characterization.json
 cad99d9de704f365dbaef6fe2c61e81283c24882a91fceec7d762efc9c74d47f  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/conclusion.json
 dd103e20add1f4d6b20c2af37aac7c35cfad56d5ac47cb1998c691929c1a1e86  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/hi-byte-census.json
+a2e2fa876dbd2542736ea9307cbd1121883a4b0f2497bfc369af664a8780dcf6  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/serial-gates/make-check-20260830T115138Z.log
+b546fdfc27e086162306bfd70e4cc855eec353abfadd771282a547ef4c2f61fe  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/serial-gates/make-ready-20260830T115909Z.log
 b8fee85b27cb5590b576f2fce24bf568f23f424bd3b8be1426469d325b85e9be  oracle/0001/evidence/2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization/stage1-show-iface-residual.json
 6a12e0ea4c4dbf7ef122633eeac9a33b9a98a12a9a8b084b2a39b6a8b09faa77  oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/README.md
 ad724d7782a9c7003ec86f4c524bfc985334d9ad23141a27428f510cf10c0b48  oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/causal-edge.json
@@ -4683,6 +4836,7 @@ f08d948a8e3b1d83fbcd9bb0b5e0519147f0d16ccd6f12445fb382744af76307  oracle/0001/ev
 ab9f0cd0ef6d429fd786dc61b5338f4693700c31c9951bebaa7421d6eade0b2c  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/harvest/unittest.stdout
 1451d29d031c586c53f0a01cfc6a006a83424f073ee04350ed47186c0b2e1bd5  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/harvest_l1_usagefile.py
 a524f17a5e7a102379e6e8c7a516ef3a6f7e235370a8bebbf8a0cb543c9a9ccb  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/launch-command.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/nix-build.log
 1f6cc55151a79fe3de977fc65ae25d8c542926a61d0e95854372669b95b66452  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/nix-build.stderr.log
 bb4794a51dd8e53a97b9cdf956e0973489c39be7c5a065c91310ef3259204b0b  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/preflight.md
 1d01e72f2615980c67aa9f3a1397afb247734d401b642220e4492f97f6c0c183  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/preserved-baseline-out.txt
@@ -4696,6 +4850,7 @@ df7ba56926dfa81440c9fe4e674c1f8f6e5ddc53769c8dd3a07c9930ffc1eeb4  oracle/0001/ev
 7b77c454d56a11ee248363ca77125e98c37141a4b6fac0ce6dc6a25a97102754  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260830T170000Z.marker
 5b66e846d8dbb24ebb70b107963096596ed87c611f797cf2199ed30a159598b9  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/serial-gates/post-fail-make-check-20260830T190700Z.log
 c101348cb243e28d3e71491da0121f05adfa813cc1a1578eaba71f933be6ab00  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/serial-gates/post-fail-make-check-20260830T191700Z.log
+cd138eeee3a56fa7f53c538495a2502a94d991dd9fc1b971fa7dad4933aa4372  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/supervise.pid
 86129233176e84e093249c6923ca49638517686fad4274f9be6748f320e623ed  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/supervise.stdout
 a081316bbba9629120b0563af3dfeb4d50b1fb9d720bc1444a7cb746a569ab9b  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/supervise_nix_build.py
 86129233176e84e093249c6923ca49638517686fad4274f9be6748f320e623ed  oracle/0001/evidence/2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package/wrapper.log
@@ -4737,6 +4892,7 @@ dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  oracle/0001/ev
 7de6c20fd0df33c421508969d985fe0d47232c559628ad054b5266d357341c21  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/post-harvest-make-check-20260830T210200Z.log
 350f9d68572b625b0bb61bd25fb599ccfb85db56c7fe942ee7d48295b89ff381  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/post-success-make-check-20260830T205300Z.log
 350f9d68572b625b0bb61bd25fb599ccfb85db56c7fe942ee7d48295b89ff381  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/post-success-make-ready-20260830T205300Z.log
+08af8411ea26217e5f402807695e9f9007dabcf24d0d1cb94ff8e251790cc96b  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise.pid
 b756bf3d2d60ea8efb061e516704cf7e2d6812a2e3796348c54a7a1967a85643  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise.stdout
 973114ce6ee194305a07fc4d10e3df5cae6ad811e9dc418522b84f360589cf7c  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise_nix_build.py
 b756bf3d2d60ea8efb061e516704cf7e2d6812a2e3796348c54a7a1967a85643  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/wrapper.log
@@ -5613,6 +5769,7 @@ dc428e1ee7304bd57c8990bd53a6feb62760853de9566dca94478490d838eb23  oracle/0001/ev
 7625243b9d14ef827580ac21f2d8e09285d5ea34460283c548fcdd0be448d075  oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/store-presence.json
 d455570604a66f76a6c51118f58474657152632928def18ad4a90ac8eb484637  oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/review.json
 791d85b8896e7f1e62838e0b392aaeba559ac3c981751035c5c35798ff7ab06a  oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/AUTHORIZED.consumed
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/AUTHORIZED.swept-2026-09-02
 b5bb604027ed2d5dd1c3eb34a8ddd9f6e2f66b5fcb30d7e1eebbbb01fdf51cea  oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/README.md
 567801e5dcba9887e6c5e259d0963c26b4eebc938657df05e1dacc2d6b34a213  oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/SHA256SUMS
 9f6f89a988903bee8d59a9671ff1b1c96dad0d6245de3253d557881b4ee65789  oracle/0001/evidence/2026-09-01T022000Z-0020-rev49-c3-fs1-option-a-standing-auth-package/attempt-consumed.json
@@ -6262,6 +6419,7 @@ a47f6532813909190275916ffad59eb4853cbcf55b55c43750edc9ce335adb31  oracle/0001/ev
 b76456eac3d02c4c221398d43c18d0c472191202c65e9d1b4da311c4630442e3  oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-baseline-pre-change.log
 80177010f6912a9930a4f048465b1321a0ddf68f9daa56d7df408c33c6ed078f  oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-post-change.log
 d9e56276be9e0a4a21455d026960cdc3f4f25f08d10e508d6d4fa94c81083ef8  oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/logs/native-ghc-recipe-post-correction.log
+b57bde0f0297302c707dcbc744b5830098779d025271b72ef78459f727f5abfe  oracle/0001/evidence/2026-09-02T090000Z-0020-authorized-marker-sweep/SWEPT.md
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

@@ -1,0 +1,10 @@
+{
+  "cancel_plan": null,
+  "drv_token": "",
+  "first_poll_unavailable_race": false,
+  "observer_budget_telemetry": null,
+  "polls_while_client_alive": 0,
+  "reason": "no_process_rows_recorded",
+  "schema_version": 1,
+  "status": "unavailable"
+}
