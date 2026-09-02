@@ -141,5 +141,50 @@
       "label": "HYPOTHESIS",
       "text": "Haskeline\u2019s 26 independent differing .hi share the same local fingerprint class as Encoder."
     }
-  ]
+  ],
+  "correction_2026-09-02": {
+    "label": "CORRECTION",
+    "correction_utc": "2026-09-02T12:13:00Z",
+    "policy": "Additive per INV-TEST-002 / this evidence tree's errata convention: nothing above (verdict, facts, inferences, H1/H2) is deleted or rewritten. This block restores H1 and marks the intermediate reclassification of it superseded.",
+    "status": "H1_RESTORED; INTERMEDIATE_RECLASSIFICATION_SUPERSEDED",
+    "supersedes": "The reclassification recorded in oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json (field errata_to_255000Z: \"Retract Unique/iface nondeterminism wording for independents; replace with unexcluded source_under_out + UsageFile dual manifestation of absolute $out\"; unique_nondeterminism_established: false), accepted with errata by oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/conclusion.json. Neither package is deleted; both now carry their own dated \"superseded_2026-09-02\" cross-reference to this correction.",
+    "facts": [
+      {
+        "id": "C1",
+        "label": "FACT",
+        "text": "A delete-and-rebuild (not a same-drv `nix-build --check` comparison) of the identical native-GHC oracle derivation at the identical declared $out, performed as part of an adversarial review dated 2026-09-02, came back negative: bin/ghc d1dfe946\u2026 \u2192 feb75525\u2026, and lib/ differed too. Because this is a delete-and-rebuild, the scratch-path / equal-length-rewrite mechanism that oracle/0001/evidence/2026-09-01T010000Z-.../conclusion.json investigated (which requires a `--check`/`--rebuild` scratch build) structurally cannot apply \u2014 both realizations build at the canonical $out. UNVERIFIED-BY-THIS-CORRECTION: the exact hash values are taken from the review that authorized this correction; not independently re-derived by the agent writing this correction (no build was run to make this documentation-only correction)."
+      },
+      {
+        "id": "C2",
+        "label": "FACT",
+        "text": "Root 1 named by that review, independently verified by this correction by direct source read: compiler/GHC/Tc/Gen/Export.hs:663 (checked at .cache/ghc-native/src/compiler/GHC/Tc/Gen/Export.hs, the source tree this repository builds from) sorts export-warning spans with `sortBy (\\(n1,_,_) (n2,_,_) -> n1 `compare` n2) export_warn_spans` inside `aggregate_warnings`. `Name`'s `Ord` instance (.cache/ghc-native/src/compiler/GHC/Types/Name.hs:597-598,642-643) is `cmpName n1 n2 = n_uniq n1 `nonDetCmpUnique` n_uniq n2` \u2014 named nonDet for a reason: it compares Uniques, which are allocation-order- and therefore `-j`-dependent. Warning order, and hence any ABI/fingerprint hash downstream of it, is `-j`-dependent by construction. The review reports this observed on base:Data.Enum, ABI 8aa3866f\u2026 \u2192 acc960d4\u2026 (UNVERIFIED-BY-THIS-CORRECTION, taken from the authorizing review, not independently reproduced here)."
+      },
+      {
+        "id": "C3",
+        "label": "FACT",
+        "text": "Root 2 named by that review: a Core-level join-point-vs-duplication flip in GHC.Cmm.Info.Build (Build.o 193,656 \u2192 193,336 bytes), outside -fobject-determinism's guarantee (documented as a Unique-renaming pass before the Cmm pipeline, not a guarantee over Cmm-pipeline decisions themselves). UNVERIFIED-BY-THIS-CORRECTION: not independently re-derived by the agent writing this correction; taken from the authorizing review."
+      }
+    ],
+    "inferences": [
+      {
+        "id": "CI1",
+        "label": "INFERENCE",
+        "text": "This package's own F8 (Format + host MonthDay: UsageFile $out token count 0, restore/neg do not move hashes) already showed at the time this package was written that a pure $out-path-string explanation cannot cover 3 of the 5 independent roots. The 2026-09-01T010000Z reclassification reinterpreted the same F1-F10 evidence via an unexcluded source_under_out path-string hypothesis without positively excluding Unique-order sensitivity as the alternative; it is now superseded by Root 1 (C2 above), which is a positive, source-verified mechanism producing exactly this package's symptom (equal .hs, equal .o, differing .hi/ABI, F2) without invoking any $out path string. This restores this package's original H1 reading of its own F1-F12: the same family as the Unique/-j1 investigations."
+      },
+      {
+        "id": "CI2",
+        "label": "INFERENCE",
+        "text": "The individual FACTs recorded in the 2026-09-01T010000Z/011000Z packages (equal-length path fingerprint behavior, UsageFile restore/neg results for Encoder/Foreign) are not disputed by this correction and remain on record unmodified in those packages. Only their central verdict \u2014 that Unique/iface nondeterminism is therefore not established, and that H1 should be retracted \u2014 is withdrawn."
+      }
+    ],
+    "hypotheses": [
+      {
+        "id": "CH1",
+        "label": "HYPOTHESIS",
+        "text": "H1 is CONFIRMED as the correct classification (real, intermittent -j-dependent Unique-order nondeterminism, not a Cabal argv/$out path bug) for the class of ABI/fingerprint divergence this package characterized. Whether Root 1 specifically (as opposed to a sibling Unique-order-dependent sort/fold elsewhere on the path to mi_mod_hash/mi_iface_hash) is the exact mechanism for each of the 5 named independent roots (Format, host MonthDay, build/build MonthDay, Encoder, Foreign) individually remains UNVERIFIED \u2014 no per-module causal trace from any of the 5 back to Export.hs's sortBy was performed by this correction, nor is one recorded in the authorizing review as reaching that specificity. What is restored is the classification, not a proven per-module chain."
+      }
+    ],
+    "does_not_authorize": "No implementation, fix, Rule-14, build, TDD-design-step, AC6, or push is authorized by this correction. fix_surface_named remains false. This is a classification correction only, made without running any build (documentation-only task).",
+    "preserved_unmodified": "252000Z/254000Z/256000Z errata (host-ghc UUID/codesign not broadened; package-db/cabal/setup channels open) are untouched by this correction."
+  }
 }

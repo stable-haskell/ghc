@@ -21,3 +21,20 @@
 ## Next permitted step
 
 Bounded read-only causal control: prove or falsify `source_under_out` as ABI/`mi_mod_hash` input with restore/neg discipline comparable to UsageFile→iface. Keep naming/TDD/impl closed. No Rule-14/build/AC6/push.
+
+## Superseded — 2026-09-02T12:13:00Z
+
+This review's acceptance of "retract 255000Z H1 Unique/iface nondeterminism"
+(and its "forbidden: reasserting Unique/iface nondeterminism" item) is
+**superseded, not deleted**. Both this review and its subject compared a
+`nix-build` output to a `nix-build --check` output; that instrument was
+later shown (`oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/`)
+to manufacture spurious self-referential differences on this host. A
+delete-and-rebuild — immune to that mechanism — done as part of an
+adversarial review dated 2026-09-02 came back negative and identified a
+real, source-verified Unique-order-dependent defect
+(`compiler/GHC/Tc/Gen/Export.hs:663`, `Ord Name` via `nonDetCmpUnique`)
+independent of any `$out` path string. 255000Z's H1 is restored. See
+`oracle/0001/evidence/2026-08-31T255000Z-…/conclusion.json`
+`correction_2026-09-02` for full detail. All other dispositions in this
+review are unaffected.

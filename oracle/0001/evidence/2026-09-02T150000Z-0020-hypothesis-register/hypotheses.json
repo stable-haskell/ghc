@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-09-02",
+  "scope": "Goal 0020 (native GHC oracle reproducibility, AC6) hypothesis register",
+  "labeling_convention": "Status follows this repo's INV-TEST-002 (AGENTS.md:77): every claim below is additionally tagged FACT / INFERENCE / HYPOTHESIS / DECISION at the granularity it was actually established, not just given a single CONFIRMED/REFUTED/OPEN/SUPERSEDED verdict for the whole entry.",
+  "read_only": true,
+  "notes": [
+    "This register was built by re-deriving each claim from primary evidence (source citations, hashes, test files, Makefile targets) rather than trusting the seed summary handed to the compiling agent. Several seed claims turned out to be imprecise or unverifiable as literally stated; corrections are recorded inline, not silently applied.",
+    "Several evidence files (notably oracle/0001/evidence/2026-08-31T255000Z-.../conclusion.json and agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json) were edited by a concurrent agent WHILE this register was being compiled, adding additive 'correction_2026-09-02' blocks. This register reflects their state as read; a live-updating source may have moved further since."
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "statement": "Same-derivation `nix-build --check` / `nix build --rebuild` on aarch64-darwin is an unsound AC6 instrument for self-referential outputs: Nix builds --check into a `makeFallbackPath` scratch path and blind-rewrites only the hash part of the output bytes afterward, so any hash a tool computed over those bytes during the build (GHC `mi_iface_hash` over `UsageFile` paths, Mach-O `LC_UUID`, code-signature `cdhash`) is stale by construction, manufacturing a spurious diff even for a build that is otherwise fully deterministic.",
+      "status": "CONFIRMED",
+      "inv_test_002_label": "FACT",
+      "evidence": [
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/README.md", "note": "Full mechanism writeup, 4 numbered results, all labeled FACT; cites Nix 2.35.2 src/libstore/unix/build/derivation-builder.cc:417-430,1131 and chroot-derivation-builder.cc:7-25 / darwin-derivation-builder.hh:7 for why Darwin always takes the scratch-path branch."},
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/selfref/CONCLUSION.json", "note": "Probe A/B/C/D: A≡C at canonical path (byte-identical), --check (B) fails and its own recomputed scratch-path sha256 (17328a67...) matches an independent 3-way forward derivation of Nix's makeFallbackPath formula."},
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/usagefile/CONCLUSION.json", "note": "Probe E: E1≡E3 byte-identical M.hi; --check (E2) diverges in exactly interface-hash and flag-hash, 7/9 other show-iface fields equal -- proof the stored hash reflects pre-rewrite scratch bytes."},
+        {"path": "compiler/GHC/Iface/Recomp/Flags.hs:56-62,84,138-165 (pinned at .cache/ghc-native/src/compiler/GHC/Iface/Recomp/Flags.hs)", "note": "ifaceCppIncludes / Note [path flags and recompilation] citations, independently re-checked against pinned source rev 2c2ebfa8a18a017f023d3681efc98e6731281abd."}
+      ],
+      "validation_method": "Run the committed nix/phase0-selfref-probe.nix and nix/phase0-usagefile-probe.nix fixtures (`nix eval --impure -f nix/phase0-*.nix <attr>.drvPath`, then one build) -- a 5-second proxy, not a full oracle build. Probe C (delete real output, rebuild at identical $out) vs probe B (same-drv --check) is the discriminating pair.",
+      "regression_test": {
+        "exists": true,
+        "path": "tests/provenance/test_phase0_ac6_check_unsoundness_recipe.py",
+        "asserts": "Pins the fixture recipe text (nix/phase0-selfref-probe.nix, nix/phase0-usagefile-probe.nix) and the recorded drv paths / CONCLUSION.json values verbatim so neither can silently drift; does not itself re-run Nix.",
+        "wired_into_check": true,
+        "makefile_target": "phase0-ac6-check-unsoundness-check (Makefile:27-28), included in `check:` (Makefile:48)"
+      },
+      "fix": "Measurement change, not a build change: AC6 is now evaluated by preserve/delete/rebuild-at-identical-$out (a real second clean build) instead of same-drv --check. Adopted in oracle/0001/evidence/2026-09-02T010000Z-.../ and exercised end-to-end in oracle/0001/evidence/2026-09-02T100000Z-0020-c3-host-link-first-realization/.",
+      "supersedes": null,
+      "superseded_by": null
+    },
+    {
+      "id": "H2",
+      "statement": "GHC `--make` links an executable by collecting objects from the Home Package Table in compile-completion order (not declared/topological order), so under `-j` the link order -- and hence the linked binary's bytes -- is a scheduling race.",
+      "status": "CONFIRMED (mechanism and fix-activation); end-to-end byte-identical reproducibility post-fix is NOT yet established",
+      "inv_test_002_label": "FACT (mechanism); INFERENCE (that the fix alone is sufficient for AC6)",
+      "evidence": [
+        {"path": "compiler/GHC/Driver/Pipeline.hs:413", "note": "`linkables <- hptCollectObjects hpt` (pinned source, confirmed by direct read)."},
+        {"path": "compiler/GHC/Unit/Home/PackageTable.hs:245-249", "note": "`hptCollectObjects` is a bare `foldr` over an IORef-backed map that is only ever extended by insertion order during upsweep, per its own doc comment at lines 5-7."},
+        {"path": "compiler/GHC/Driver/Make.hs:826-845", "note": "Parallel upsweep inserts each HomeModInfo into the HPT/HUG as soon as its worker thread finishes compiling (semaphore-bounded scheduler) -- insertion order is therefore compile-completion order under `-j`."},
+        {"path": "agent-scratch/2026-09-02-linkorder-experiment/CONCLUSION.json", "note": "Synthetic 2-module fixture: 20/20 runs under bare `-j` produced 2 distinct link orders (13x A,B,Main / 7x B,A,Main) and 20 distinct SHA-256 linked-binary hashes; 20/20 runs under `-j1` produced 1 order, 1 hash. `-fobject-determinism` alone does NOT fix order (still 2/5 orders under -j) but does collapse each order to one hash."},
+        {"path": "agent-scratch/2026-09-02-phase1-macho-identity/IDENTITY.json + agent-scratch/2026-09-02-phase1-comparison/object-file-comparison.json", "note": "Real pre-fix oracle pair at /nix/store/frvy7jwa...: all 8047 .o/.a inputs to bin/ghc/hpc/hsc2hs byte-identical; the three linked binaries still differ, first diff at the Mach-O LC_UUID load-command offset (0x748) -- consistent with identical objects fed to ld64 in a different order, not with any object-code content difference."},
+        {"path": "nix/optp_out_stable.py:411 (is_host_make_link_invocation), :4461-4473 (finalize_ghc_argv), :476 (host_link_serial_jobs_trace_emit)", "note": "Fix: detects a host --make invocation that both compiles and links (make-mode, has -o, no -no-link/-shared) and forces -j1 for that invocation only."},
+        {"path": "agent-scratch/2026-09-02-harvest-proof/POST_FIX_PROOF.json vs PROOF.json", "note": "Proof the fix fires: post-fix run shows 8/8 host-link passes carrying an OptPHostLinkSerialJobsTrace v1 line with jobs_after=-j1 preceding every `Linking <path>` log line; pre-fix control gives proof_holds=false."}
+      ],
+      "unverified_claims_in_seed": [
+        "The '1,410-symbol two-module swap' detail: exhaustive grep for '1410', '1,410', 'symbol swap' found no matching evidence file anywhere in the tree. UNVERIFIED -- likely a description from outside the committed evidence, or a misremembered detail; drop or re-source before relying on it."
+      ],
+      "validation_method": "Cheap: rerun the 2-module linkorder-experiment fixture (N repeated links under -j vs -j1, compare SHA-256 set cardinality). Expensive/decisive: preserve, delete, rebuild the real oracle drv at its identical $out and diff bin/ghc.",
+      "regression_test": {
+        "exists": true,
+        "path": "tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py",
+        "asserts": "Unit-level: the is_host_make_link_invocation predicate, the -j1 coercion, and unconditional trace emission. Does NOT assert end-to-end byte-identity of a real linked executable across two realizations.",
+        "wired_into_check": true,
+        "makefile_target": "host-link-serial-jobs-check (Makefile:30-31), included in `check:` (Makefile:48)"
+      },
+      "fix": "Implemented and committed: nix/optp_out_stable.py, commit 3aafa1e. Confirmed active by trace evidence. NOT confirmed sufficient: a fresh post-fix delete-and-rebuild pair at the same $out (/nix/store/yazzhana...) still differs (bin/ghc d1dfe946... first realization vs feb75525... second realization) -- see H4/H8/H9. The residual is attributed (not yet independently reproduced) to Unique-order-dependent decisions unrelated to link scheduling.",
+      "supersedes": null,
+      "superseded_by": null
+    },
+    {
+      "id": "H3",
+      "statement": "Export-warning aggregation in the renamer sorts warning spans with `Ord Name`, whose instance compares Uniques (`nonDetCmpUnique`), so the printed warning order -- and hence the interface/ABI hash computed over it -- is allocation-order- (and therefore `-j`-) dependent. (This is 'Root 1' in the 2026-09-02 correction chain; formerly the withdrawn seed H8's retracted explanation, now restored.)",
+      "status": "CONFIRMED",
+      "inv_test_002_label": "FACT",
+      "evidence": [
+        {"path": "compiler/GHC/Tc/Gen/Export.hs:663 (pinned .cache/ghc-native/src/compiler/GHC/Tc/Gen/Export.hs)", "note": "`sortBy (\\(n1,_,_) (n2,_,_) -> n1 \\`compare\\` n2) export_warn_spans` inside aggregate_warnings, confirmed by direct read."},
+        {"path": "compiler/GHC/Types/Name.hs:597-598,642-643", "note": "`cmpName n1 n2 = n_uniq n1 \\`nonDetCmpUnique\\` n_uniq n2`; `instance Ord Name where compare = cmpName`. Haddock on the instance itself: 'this instance is implemented via nonDetCmpUnique... the ordering is not stable across deserialization or rebuilds... For a deterministic lexicographic ordering, use stableNameCmp.'"},
+        {"path": "compiler/GHC/Types/Name.hs:603-606", "note": "stableNameCmp compares (NameSort, OccName) -- no Unique consulted."},
+        {"path": "agent-scratch/2026-09-02-proxy-root1/CONCLUSION.json", "note": "Controlled fixture, empirically confirms the mechanism: one module compiled under two opposed Unique seeds (-dinitial-unique=0/+1 vs -dinitial-unique=16777215/-1). Warning order flipped Bounded2,minBound2,maxBound2,foo,bar -> bar,foo,maxBound2,minBound2,Bounded2 (reproducing the shape of the reported base:Data.Enum minBound/maxBound swap); ABI hash 6b4e4b4c... -> 49a38833..., interface hash 8880107d... -> b6bbc3ad...; export-avails hash and every per-declaration fingerprint identical between seeds; a same-seed rerun was byte-identical, isolating the seed as the sole variable."},
+        {"path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json (correction_2026-09-02 block)", "note": "Names this mechanism 'Root 1', independently re-verified by the correction's author against pinned source, and uses it to restore the package's original H1 (real Unique/-j nondeterminism) over an intermediate, now-superseded retraction that blamed --check artifacts instead (see H8)."}
+      ],
+      "validation_method": "Cheap, decisive, already executed: compile a small fixture exporting several warned declarations under two opposed -dinitial-unique/-dunique-increment seeds; diff --show-iface warning order and ABI/interface hash. No full build needed (proxy-root1 fixture, ~seconds).",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "Promote agent-scratch/2026-09-02-proxy-root1/ into a tracked tests/provenance/test_root1_export_warn_order_stableNameCmp.py that (a) pins Export.hs:663's exact source text (recipe-pinning, catches an accidental revert), and (b) once the fix below lands, re-runs the proxy-root1 two-seed compile and asserts warning order and ABI hash are now IDENTICAL across seeds. Add a new Makefile target `root1-export-warn-order-check` and wire it into `check:`."
+      },
+      "fix": "Proposed, not yet landed: agent-scratch/2026-09-02-root1-fix/root1-stable-sort.patch changes Export.hs:663's `n1 \\`compare\\` n2` to `n1 \\`stableNameCmp\\` n2`. Draft test files exist under agent-scratch/2026-09-02-root1-fix/work/ but have not been promoted to the tracked tests/ or testsuite/ tree, and the patch has not been shown to compile/pass end-to-end (no build was run, per guardrails).",
+      "supersedes": "The intermediate 2026-09-01T010000Z reclassification's claim that the withdrawn seed-H8 roots were purely a $out-path-string ('source_under_out') artifact rather than Unique-order nondeterminism.",
+      "superseded_by": null
+    },
+    {
+      "id": "H4",
+      "statement": "A Core-level optimisation decision (a join-point-vs-duplicated-continuation choice) in GHC.Cmm.Info.Build is Unique-order-dependent and lies outside `-fobject-determinism`'s documented guarantee (a Unique-renaming pass that runs *before* the Cmm pipeline, not a guarantee over Cmm-pipeline decisions themselves), so the host-compiled GHC.Cmm.Info.Build.o module object itself can differ in size/content between realizations (reported: 193,656 vs 193,336 bytes). ('Root 2' in the 2026-09-02 correction chain.)",
+      "status": "OPEN / UNVERIFIED -- this is the single most important 'assumed and never independently tested' item in this register",
+      "inv_test_002_label": "HYPOTHESIS (explicitly, and repeatedly, self-labeled UNVERIFIED-BY-THIS-CORRECTION by every document that cites it)",
+      "evidence": [
+        {"path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json (correction_2026-09-02, fact C3)", "note": "States the claim, then: 'UNVERIFIED-BY-THIS-CORRECTION: not independently re-derived by the agent writing this correction; taken from the authorizing review.'"},
+        {"path": "agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json (correction_2026-09-02, fact C2)", "note": "States a second realization pair (base vs .../yazzhana...) found 7 of 8,149 .o/.a files differ, one being GHC/Cmm/Info/Build.o (193,656 -> 193,336 bytes), then: 'UNVERIFIED-BY-THIS-CORRECTION: the exact file count and byte sizes are taken from the authorizing review; not independently re-derived... no build was run.'"},
+        {"path": "agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md:184-196 (§3.2, WITHDRAWN note added 2026-09-02T12:13:00Z)", "note": "Same claim, same caveat, third independent citation of the same unlocated source."},
+        {"path": "docs/users_guide/using-optimisation.rst:1063-1066 (pinned .cache/ghc-native/src/docs/users_guide/using-optimisation.rst)", "note": "Confirmed, exact: '-fobject-determinism... requires an additional renaming pass BEFORE the Cmm pipeline that renames all Uniques deterministically' -- so a Cmm-pipeline-internal decision is legitimately outside its stated guarantee, if such a decision exists. This part of H4's reasoning is independently verified; the decision's existence and the specific byte counts are not."}
+      ],
+      "not_found_in_tree": [
+        "The specific hash 'df866a0b...' from the original seed description: exhaustive repo-wide grep (all file types, .git and .worktrees excluded) finds it nowhere, at any point during this investigation.",
+        "The 'authorizing review' package itself (with the d1dfe946->feb75525 pair, the 7/8149-file diff, and the Root 1/Root 2 writeup as primary content) could not be located as its own directory/package anywhere under oracle/0001/evidence/ or agent-scratch/ by three independent searches (this agent, and two dispatched sub-agents). Only its conclusions, quoted, appear -- in three separate places, each disclaiming independent verification.",
+        "compare_second.py (agent-scratch/2026-09-02-second-realization/) exists but has not been run against the current live store path; no raw object-diff artifact for the d1dfe946/feb75525 pair exists in the tree."
+      ],
+      "adjacent_but_distinct_confirmed_finding": {
+        "statement": "A mechanistically different, independently confirmed Unique-order defect exists in the SAME source module (GHC.Cmm.Info.Build), but at a different locus: the STAGE1 objects (built by the bootstrap GHC 9.8.4, not the host 9.14 compiler H4 is about) show buildSRT/oneSRT (`Set.toList filtered` ordering) driven by GHC-9.8.4's Ord (IdLabel n _ _) -> compare n -> cmpName -> nonDetCmpUnique, producing a proven 2-byte SRT-slot transposition in GHCi/Message.o and a 9-byte string-table drift in GHC/Platform/NoRegs.o. This is FACT, has a landed regression test, but is a DIFFERENT claim (stage1/bootstrap-emitted label ordering, not stage2/host object SIZE from a join-point decision) from H4 as seeded.",
+        "evidence": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/locus.md",
+        "regression_test": {
+          "exists": true,
+          "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_locus_003000Z.py",
+          "wired_into_check": false,
+          "makefile_target": "native-ghc-recipe (Makefile:77) -- NOT in `check:`"
+        }
+      },
+      "validation_method": "Cheapest available: the yazzhana pair's first realization is preserved as a hash-verified NAR (agent-scratch/2026-09-02-second-realization/PRESERVATION.json, .cache/second-realization-preservation/yazzhana.nar) and the current live store path is (as of this investigation) still the rebuilt second realization -- run compare_objects.py (already exists, agent-scratch/2026-09-02-phase1-comparison/compare_objects.py) between the two preserved trees, extract GHC/Cmm/Info/Build.o from each side, and independently confirm or refute the 193,656/193,336-byte claim with `nm`/`objdump`/`otool` diffing (no new build required).",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "After the validation step above independently confirms (or refutes) the byte-size claim: if confirmed, add a recipe-pinning test analogous to test_optp_stage2_rev49_t1b_check_stage1_macho_locus_003000Z.py naming the exact join-point/duplication site in GHC.Cmm.Info.Build; if refuted, formally REFUTE H4 in this register and in the evidence tree (do not leave three documents citing an unverifiable claim as load-bearing)."
+      },
+      "fix": "None proposed and none possible until the mechanism is independently verified -- there is currently no known code locus to patch.",
+      "supersedes": null,
+      "superseded_by": null
+    },
+    {
+      "id": "H5",
+      "statement": "Approximately 152 files under stage1/ and stage2/ of a full native-GHC oracle realization embed the ephemeral Nix build-directory nonce (/nix/var/nix/builds/nix-<pid>-<rand>), with zero occurrences under bin/, lib/, share/, cabal-store/ -- making the AC6 full-NAR-equality clause structurally unreachable with the current build recipe, independent of which method (--check or delete-and-rebuild) is used to measure it.",
+      "status": "PARTIALLY CONFIRMED -- the split (0 under bin/lib/share, 56 stage1 + 96 stage2 = 152) is corroborated across two independent narrative documents, but the underlying scan is not committed as a reproducible artifact",
+      "inv_test_002_label": "FACT (as narrated); no primary machine-checkable artifact found",
+      "evidence": [
+        {"path": "agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md:165 (§3.2 table) and :38 ('about 153', executive summary)", "note": "Full basename histogram (config 64, setup-config 62, package.cache 4, plan.json/improved-plan/elaborated-plan/solver-plan/source-hashes 2 each, ghc-boot-9.14.conf/ghc-9.14.conf/config.status/config.log 2 each, unix-* 4) against a 28,880-file, 6,967,935,257-byte full realization. Note the internal inconsistency: line 38 says 'about 153', line 165 gives the exact figure 152 -- treat 152 (the fully itemized figure) as authoritative and 153 as an imprecise executive-summary rounding, not a second measurement."},
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/README.md (result 2)", "note": "Independently cites '152 files under stage1/+stage2/, 0 elsewhere' as already measured by PLAN.md §3.2, and demonstrates the mechanism on a trivial selfref-nonce proxy (nonce.txt differs, path.txt/path.sha256 identical, between two delete-and-rebuild realizations)."},
+        {"path": "agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json (nonce_census block)", "note": "Independent cross-check on a real full-tree comparison found only 8 of the expected 152 files landed in its own nonce_class bucket -- explained (not contradicted): the comparator's regex mask only catches PLAIN-TEXT nonce occurrences; most of the 152-file population are Cabal Binary-serialized caches that also encode the nonce STRING'S LENGTH as a separate binary integer field, which a differing-length replacement nonce (19 vs 20 characters, observed) breaks in a way a literal-text regex cannot mask. Directly verified on one file (stage1/cache/build-compiler, same size, first diff at an 8-byte binary length field). This is a tool-classifier limitation, not a refutation of the 152 count."}
+      ],
+      "no_primary_artifact_found": "No committed scan script or raw file list reproducing the exact 152 was found under oracle/0001/evidence/** or agent-scratch/** (searched for 'byte-level scan', the literal nonce string, and file counts). The count currently rests on prose in two evidence documents, not a checked-in artifact.",
+      "validation_method": "Re-run a byte-level scan (grep -rl for the literal build-dir nonce, or equivalent) over an already-preserved NAR/output tree (several exist, e.g. .cache/second-realization-preservation/yazzhana.nar) and diff the basename histogram and stage1/stage2/bin/lib/share split against PLAN.md:165. Cheap -- no new build.",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "Commit the scan script (e.g. scripts/census_build_dir_nonce.py) plus its pinned output (152-entry relative-path list and basename histogram) as an evidence artifact, and add tests/provenance/test_build_dir_nonce_census.py that re-runs the scan offline against a checked-in/preserved tree fixture and asserts the exact count and split. Wire into native-ghc-recipe at minimum; consider check if the scan is fast enough against a small fixture."
+      },
+      "fix": "None -- measurement artifact of the current build recipe, explicitly treated by PLAN.md as an accepted, currently-unfixable limitation on the full-NAR AC6 clause (Phase 2, out of current scope). The binary-SHA-256 and lib/share-subtree AC6 clauses are unaffected (0 nonce files there).",
+      "supersedes": null,
+      "superseded_by": null
+    },
+    {
+      "id": "H6",
+      "statement": "Pinning everything to `-j1` yields determinism: the bootstrap-built half of the tree (always C3 `-j1`) has been byte-identical in every pair examined, while `-jN` halves flip intermittently.",
+      "status": "REFUTED AS STATED -- superseded by the 'zero-draw lesson' (H9); the real lever is Unique-supply-order sensitivity, which `-j1` stabilizes for SOME paths (GHC's own link order, H2/H3) but not for others (a Cmm-pipeline decision, H4/Root 2, which is documented as outside -fobject-determinism's guarantee regardless of job count)",
+      "inv_test_002_label": "INFERENCE, drawn from a single sample and since corrected; the evidence's own authors relabel their generalization as withdrawn",
+      "evidence": [
+        {"path": "agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json", "note": "Pair 1 (frvy7jwa, pre-H2-fix): stage1 (2655 .o + 62 .a, C3 -j1) AND stage2 (5188 .o + 142 .a, host -fobject-determinism) both 100% byte-identical (0 diffs); only the three LINKED executables differed -- this is the source of H6's original claim, but it is a single n=1 sample and, per H2, is fully explained by link-ORDER varying under -j (not object CONTENT), so it does not actually distinguish stage1 vs stage2 determinism at all."},
+        {"path": "agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json (correction_2026-09-02)", "note": "Pair 2 (yazzhana, post-H2-fix): 7 of 8,149 .o/.a files differ, INCLUDING a genuine module object (GHC/Cmm/Info/Build.o, host/stage2-compiled, nominally protected by -fobject-determinism) -- directly falsifying the generalization that object-level determinism holds for the non-bootstrap half of the build."},
+        {"path": "agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md:225-266 (§3.4 'The zero-draw lesson')", "note": "Explicit, dated (2026-09-02T12:13:00Z) correction stating the flip count observed across the three pairs examined so far has been 0, 2, and ~5 -- and that treating a zero-flip pair as proof of determinism, rather than as one draw from an intermittent process, is exactly the mistake this plan and phase1-comparison's own original conclusion each made once."}
+      ],
+      "coordinator_synthesis": "The apparent 'ld64 is itself nondeterministic given identical inputs' framing in this project's own risk register (PLAN.md line 563, R11) is, on the full evidence, NOT independently established: pair 1's bin/ghc divergence (byte-identical .o inputs, still-different binary) is fully accounted for by H2's confirmed link-ORDER race (pair 1 predates the H2 fix); pair 2's divergence includes a genuine upstream object CONTENT difference (H4/Root 2). No instance of 'ld64 producing different output from byte-identical inputs fed in the same order' has actually been demonstrated in this tree -- every observed bin/ghc divergence traces to either H2 (pre-fix) or H4 (post-fix), not to an unexplained third mechanism inside the linker itself.",
+      "validation_method": "See H9 -- this class of claim ('X is deterministic') requires N repeated draws with a computed confidence bound, not a single matching or mismatching pair.",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "Do not add a test asserting 'stage1 is always byte-identical' as a standing property without an N-draw confidence bound (see H9). If retained as a working assumption, the assumption itself should be pinned as HYPOTHESIS with an explicit confidence level, not FACT."
+      },
+      "fix": "None -- this is a corrected mental model, not a code defect.",
+      "supersedes": null,
+      "superseded_by": "H9 (methodological correction) plus the specific mechanisms H2 (pre-fix) and H4 (post-fix, unverified)"
+    },
+    {
+      "id": "H7",
+      "statement": "ghc-iserv's `include-dirs: .` cabal stanza puts a nonce-rooted `-I` path into `ifaceCppIncludes`, leaking the Nix build-directory nonce into one build-tree `.hi` file via the flag-hash channel described under H1.",
+      "status": "OPEN / likely conflated -- downgrade from an implied-confirmed seed item to a genuinely untested hypothesis, with evidence pointing against it",
+      "inv_test_002_label": "HYPOTHESIS -- no document in the tree states this claim as formulated; it appears to be an inference from H1's general mechanism applied speculatively to ghc-iserv specifically",
+      "evidence": [
+        {"path": ".cache/ghc-native/src/utils/ghc-iserv/ghc-iserv.cabal:64 and .cabal.in:64", "note": "`include-dirs: .` is literally present -- FACT, directly read."},
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/usagefile/CONCLUSION.json + README.md (result 4)", "note": "The ifaceCppIncludes/mi_flag_hash mechanism this hypothesis leans on is real, but demonstrated only on a synthetic bare probe (ghc-usagefile fixture), never on ghc-iserv specifically."}
+      ],
+      "evidence_against": [
+        {"path": "H5's own 152-file basename histogram", "note": "No .hi basename appears anywhere in the census of files that DO carry the literal nonce string under stage1/stage2 -- if H7 were literally true (nonce string leaking into a .hi), it should show up there and does not."},
+        {"path": "oracle/0001/evidence/2026-09-02T010000Z-0020-phase0-ac6-check-unsoundness/README.md (result 4, closing paragraph)", "note": "States the live build's Rev42/Rev48 stabilize_out_rooted_includes_and_outdirs step already closes the flag-hash/-I channel project-wide by construction -- which, if true, argues against a live, currently-observable leak for any package built by the standard recipe, ghc-iserv included."}
+      ],
+      "validation_method": "No new build needed: grep a preserved oracle output/NAR for stage2/build/host/*/ghc-iserv-*/build/ghc-iserv/ghc-iserv-tmp/*.hi for the literal nonce string or an $out-rooted -I path, and cross-check its mi_flag_hash/ifaceCppOptions via --show-iface.",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "tests/provenance/test_ghc_iserv_include_dirs_nonce.py asserting (a) ghc-iserv.cabal.in:64 still reads include-dirs: ., and (b) a specific ghc-iserv .hi extracted from a preserved oracle NAR contains neither the nonce string nor an $out-rooted -I path."
+      },
+      "fix": "None -- not confirmed as a real, currently-observed defect.",
+      "supersedes": null,
+      "superseded_by": null
+    },
+    {
+      "id": "H8",
+      "statement": "(Withdrawn, recorded as SUPERSEDED.) The 255000Z 'five independent ABI roots' finding was originally retracted as having been manufactured by nix-build --check ($out path strings baked into fingerprints, rewritten post-build); a later adversarial review re-retracted that retraction: a delete-and-rebuild (a method structurally immune to the --check scratch-path mechanism) still showed the divergence, restoring the original classification as real, intermittent -j-dependent Unique-order nondeterminism -- the same family as H3, adjacent to H4.",
+      "status": "SUPERSEDED (accurately, as seeded) -- full four-stage citation chain recovered",
+      "inv_test_002_label": "DECISION/CORRECTION, additively recorded per this tree's own INV-TEST-002 errata convention",
+      "chain": [
+        {"stage": "Gen 0 -- original (2026-08-31T255000Z)", "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json", "content": "5 independent roots found in a 16-seed minority census; own hypothesis H1: 'Unique- or iface-fingerprint nondeterminism..., same family as prior Unique/-j1 investigations' -- an untested working theory at the time."},
+        {"stage": "Gen 1 -- wrong retraction (2026-09-01T010000Z)", "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json", "content": "Retracts Gen 0's H1 ('unique_nondeterminism_established: false'), replaces with 'unexcluded source_under_out + UsageFile dual manifestation of absolute $out' -- i.e. attributes the roots to a --check/$out artifact, the H1(AC6)-class mechanism, instead."},
+        {"stage": "Gen 1 review -- accepted with errata (2026-09-01T011000Z)", "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/review.json", "content": "Accepts Gen 1's reclassification."},
+        {"stage": "Gen 2 -- correction restoring Gen 0 (2026-09-02T12:13:00Z)", "path": "oracle/0001/evidence/2026-08-31T255000Z-.../conclusion.json (correction_2026-09-02 block, additive)", "content": "A delete-and-rebuild at the identical $out (structurally immune to the --check scratch-path mechanism Gen 1 invoked) still shows bin/ghc and lib/ differing (d1dfe946... -> feb75525...). This positively excludes Gen 1's explanation and restores Gen 0's H1 as CONFIRMED at the classification level, naming Root 1 (=H3, independently re-verified here) and Root 2 (=H4, explicitly left UNVERIFIED-BY-THIS-CORRECTION) as the mechanisms."}
+      ],
+      "evidence_hygiene_flags": [
+        {"issue": "Gen 2's correction claims Gen 1 and its review 'now carry their own dated superseded_2026-09-02 cross-reference to this correction.' Checked directly: neither oracle/0001/evidence/2026-09-01T010000Z-.../conclusion.json nor .../2026-09-01T011000Z-.../review.json contains any such field as of this investigation. This is a false/premature claim inside the correction itself -- a citation-hygiene bug, not a substantive error, but worth fixing so a future reader isn't misled about cross-linkage that doesn't yet exist."},
+        {"issue": "The 'authorizing review' that Gen 2 cites for the d1dfe946->feb75525 pair and for Root 1/Root 2 could not be located as its own discoverable package anywhere in the tree (see H4's not_found_in_tree list) -- Gen 2's restoration of H1, and by extension the entire status of H4, rests on a document three separate investigations (including this one) could not find."}
+      ],
+      "validation_method": "See H4's validation method (independently re-derive the yazzhana-pair object diff from the already-preserved NARs).",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "No test currently pins the 255000Z conclusion or its 2026-09-02 correction; this is a classification record, not a code defect, so the appropriate 'test' is evidence-integrity: add the missing cross-reference fields to Gen 1/Gen 1-review, and either locate/commit the 'authorizing review' or downgrade Gen 2's Root-2 citation from FACT-with-caveat to explicit HYPOTHESIS in its own JSON schema fields."
+      },
+      "fix": "None -- documentation-only correction, no implementation authorized by it.",
+      "supersedes": "Gen 1's 2026-09-01T010000Z reclassification.",
+      "superseded_by": null
+    },
+    {
+      "id": "H9",
+      "statement": "METHODOLOGICAL. A single matching (or single mismatching) delete-and-rebuild pair must never be accepted as proof that a given output class is deterministic (or is not), regardless of how thorough the per-pair object census is -- it is one draw from what has repeatedly turned out to be an intermittent, Unique-order-driven process, and this project's own evidence tree shows this exact fallacy committed twice already.",
+      "status": "CONFIRMED as a real, recurring methodological failure mode in this project's history",
+      "inv_test_002_label": "FACT (that the fallacy occurred, twice, with named instances) / DECISION (the corrective rule proposed below)",
+      "instances_of_the_fallacy": [
+        {"n_trials": 1, "n_flips_observed": 0, "wrongly_generalized_to": "'The compiler side is deterministic; only ld64 is not' (a standing property of the drv)", "path": "agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json, original DECISIVE_ANSWER/overall_outcome (before its own 2026-09-02 correction retracted the generalization, keeping only the pair-specific finding)"},
+        {"n_trials": 1, "n_flips_observed": 0, "wrongly_generalized_to": "PLAN.md §3.2's table prediction 'if real: lib/ fails, bin/ghc still equal (their .o are equal)' -- treated as a safe background assumption for the whole drv", "path": "agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md §3.2, before its own WITHDRAWN note (2026-09-02T12:13:00Z)"}
+      ],
+      "the_three_draws_on_record": {
+        "draw_1_frvy7jwa": {"n_flipped_module_objects": 0, "n_files_compared": 8047},
+        "draw_2_yazzhana": {"n_flipped_module_objects_at_least": 1, "n_files_differing": 7, "n_files_compared": 8149},
+        "draw_3_255000Z_check_pair": {"n_independent_flipped_roots": 5, "n_seeds_examined": 16, "caveat": "measured under --check, an AC6-unsound instrument per H1 -- included for the flip-count pattern only, not as an AC6-valid draw"}
+      },
+      "quantitative_validation_method": "Model each rebuild-vs-rebuild comparison of a given output class as an independent Bernoulli trial with unknown flip probability p. Observing k=0 flips in N trials bounds p from above (Clopper-Pearson, one-sided) at confidence 1-α by p_upper = 1 - α^(1/N); the 'rule of three' approximation is p_upper ≈ 3/N for 95% confidence (α=0.05). Concretely: N=20 (already run for the link-order fixture) only rules out p≥10%; to claim p<1% at 95% confidence with zero observed flips requires N≈300 zero-flip trials; p<0.1% requires N≈3000. On the FULL oracle build (~40-75 minutes per realization), N=300 is >200 CPU-hours and infeasible to justify for a determinism claim. On a cheap proxy fixture (a single-module compile with export warnings, ~1-2 seconds each, as in agent-scratch/2026-09-02-proxy-root1/), N=300-3000 trials is minutes of wall-clock -- the right tool for a frequency estimate is the small fixture, not the full build. Note proxy-root1 itself used only 2 deliberately-opposed seeds plus 1 rerun (N=3): this is correct methodology for an EXISTENCE proof (does the mechanism ever flip?) but must not be read as a FREQUENCY estimate -- a follow-up needs many realistic (not maximally-adversarial) seed draws, e.g. sampling actual -jN scheduling variance, to bound the real-world flip rate.",
+      "regression_test": {
+        "exists": false,
+        "path": null,
+        "wired_into_check": false,
+        "proposal": "(1) tests/provenance/test_root1_flip_rate_confidence.py: run the proxy-root1-style fixture N>=300 times under realistic (not adversarially-opposed) seed/scheduling variance, count flips, compute and log the Clopper-Pearson upper bound, and assert it against a documented threshold (do not silently pass without recording the bound). Wire into a new, explicitly-opt-in `determinism-confidence-check` target (likely too slow for the fast `check` path at N=300+; measure first). (2) A lighter, immediately actionable schema/lint gate: scripts/check_determinism_verdict_schema.py that scans oracle/0001/evidence/**/conclusion.json for any file whose text asserts a determinism/byte-identity verdict as a standing property (e.g. contains 'deterministic', 'byte-identical', 'proof_holds': true generalized beyond one pair) and requires either (a) an accompanying by-construction source citation (the H1/H2 pattern -- a mechanism proven to preclude variation, not merely observed to not vary), or (b) explicit n_trials/n_flips/confidence_bound fields. Fail the lint if neither is present. This is enforceable today without any new build."
+      },
+      "fix": "Process fix, proposed: (a) require the n_trials/confidence-bound discipline above going forward for any 'X is deterministic' claim; (b) treat H6 as the concrete casualty already on record -- it must remain OPEN/REFUTED-AS-STATED, not be re-asserted, until a properly-powered confidence bound exists.",
+      "supersedes": "H6 as originally stated (a single-pair-per-side generalization).",
+      "superseded_by": null
+    }
+  ],
+  "sub_hypotheses": [
+    {"id": "S1", "statement": "An absolute, sandbox/$out-rooted stub path or -outputdir fed into -optP/CPP is what makes the 'flags fingerprint' differ between two builds of the same drv.", "source": "oracle/0001/evidence/2026-08-25T234500Z-.../README.md:96 and 4 successor reviews through 2026-08-26T012500Z", "status": "OPEN in every file that mentions it", "tested": "Never confirmed or formally refuted; the investigation quietly pivots away after 012500Z to the D11-D14 diagnostics (S3) without closing this one out.", "relation": "Sub-mechanism feeding the same investigation as H1; quietly abandoned rather than falsified -- flagged prominently per the task's ask."},
+    {"id": "S2", "statement": "Compile-session state not captured by on-disk autogen files explains a residual .hi divergence.", "source": "oracle/0001/evidence/2026-08-26T023000Z-0020-rev47-d1-d3-diagnostics-adversarial-review/README.md:37, findings.json:53 (H-D3-2)", "status": "OPEN ('open; not proven')", "tested": "Folded into S3's next diagnostic round rather than independently resolved.", "relation": "Direct ancestor of S3."},
+    {"id": "S3", "statement": "Live stage1 GHC argv seals realization-specific $out strings into fingerprintDynFlags CPP path members, producing an unprinted 'flag hash' component of .hi that GHC 9.8.4's --show-iface cannot reveal.", "source": "D11-D14 deep-triage summaries, oracle/0001/evidence/2026-08-26T170000Z-.../deep-triage/diagnostics-d1{1,2,3,4}/", "status": "OPEN across all four; D13/D14 state explicitly 'unresolvable without live argv or -fwrite-if-self-recomp-info'.", "tested": "ASSUMED-AND-UNTESTED as stated -- no live-argv capture or -fwrite-if-self-recomp-info run is recorded.", "relation": "Same lineage as H1, a still-open specific claim not restated by H1-H8."},
+    {"id": "S4", "statement": "(Refutation of a prior implicit assumption.) bin/ghc payload drift is NOT explained by Mach-O UUID/metadata stamping alone; real payload bytes differ.", "source": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev47-check-rebuild-mismatch-adversarial-review/findings.json:18,30", "status": "CONFIRMED REFUTED (the simpler prior assumption)", "tested": "Yes -- directly falsified.", "relation": "Negative result closing off a simpler explanation than H2/H4; worth keeping on record so it is not re-assumed."},
+    {"id": "S5", "statement": "UsageFile/$out self-reference under nix-build --check is the majority (but incomplete) cause of interface-hash-only divergence; --check realizations temporarily assign a different $out, and GHC-recorded usage-file self-references bake that in, locus still unpinned at time of writing.", "source": "oracle/0001/evidence/2026-08-30T114900Z.../README.md through 2026-09-01T035000Z-...-c3-fs1-leading-dash-.../conclusion.json", "status": "PARTIALLY CONFIRMED for a dominant residual class (matches H1's 199/215-seed figure); explicitly insufficient for minority classes.", "tested": "Yes, repeatedly, across several rounds.", "relation": "This is the detailed causal mechanism underlying H1's general statement -- names the specific locus ('temporary/alternate $out during check') more precisely than H1's summary line does."},
+    {"id": "S6", "statement": "SrcLoc/CallStack declaration fingerprints embed the absolute source-file path under $out, so differing (even equal-length) $out roots at compile time diverge mi_mod_hash (source_under_out -> ABI).", "source": "oracle/0001/evidence/2026-09-01T010000Z/011000Z/012000Z/013000Z packages; gate review 2026-09-01T014000Z-0020-review-gate-50-since-review-546/findings.json:11-16,69-72,161,173", "status": "CONFIRMED as a mechanism offline-only (a controlled 9.14 -O fixture, empty UsageFiles); still HYPOTHESIS for whether it explains the LIVE oracle build's actual minority divergences.", "tested": "Partially -- offline fixture yes, live oracle correlation no.", "relation": "This IS the Gen-1 (wrong) retraction chain feeding H8 -- i.e. this is what H8's 'manufactured by --check' phrasing refers to, later itself superseded by H8's Gen-2 correction. Register it as H8's rejected intermediate mechanism, not a live open item."},
+    {"id": "S7", "statement": "Stage1 tool Paths_*.hs (alex/happy/hsc2hs) self-reference $out under Nix --check hash-rewrite, breaking .hi src_hash even though .hs text is rewritten.", "source": "oracle/0001/evidence/2026-08-30T151800Z-.../characterization.json:709,726-727 and 2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/characterization.json:23", "status": "TESTED AND ACCEPTED at design level (verdict ACCEPT in the adjacent 2026-08-30T162500Z adversarial review).", "tested": "Yes.", "relation": "A specific, narrower mechanism of H1/AC6 unsoundness."},
+    {"id": "S8", "statement": "Unprinted ModIface fields (mi_self_recomp_info, mi_deps fields pprDeps omits, putNameLiterally serialization order) cause interface-hash-only divergence with equal printed ABI.", "source": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/DESIGN.md:65-96, REVIEW.md:57", "status": "Ranked candidate list at design time (causal_lever_proven=false); later actually run (2026-08-31T170000Z-...-e4-e2-decode-recompute/conclusion.json) -- still causal_lever_proven=false.", "tested": "Yes, inconclusive -- this specific theory was tested and NOT confirmed as the lever; investigation moved to S5/S6 instead.", "relation": "Distinct from H4 -- about ModIface metadata serialization order, not Core-opt-driven Unique ordering."},
+    {"id": "S9", "statement": "A wrapper-script -ghcversion-file absolutize-before-stabilize ordering bug drops the '=' from an attached -ghcversion-file=$out/... token, then a later inject-when-missing step adds a spurious relative -ghcversion-file while leaving the mangled $out token in argv.", "source": "oracle/0001/evidence/2026-09-01T041000Z-0020-rev49-c3-fs1-leading-dash-rts-o3-tdd-impl-review/REVIEW.md:174-183", "status": "OPEN/labeled-but-unresolved; remediation explicitly deferred.", "tested": "No -- explicit HYPOTHESIS with an acknowledged failure scenario if false.", "relation": "Narrow wrapper-correctness detail feeding the same effort as H2/H5/H7."},
+    {"id": "S10", "statement": "A process-identity/retain_incomplete race in this project's own D9c test supervisor (unrelated to native-GHC build determinism) causes flaky test failures.", "source": "oracle/0001/evidence/2026-09-01T048000Z-0020-rev49-o3-f1-first-realization-harvest-review/REVIEW.md:113, review.json:132", "status": "OPEN, mechanism UNKNOWN.", "tested": "ASSUMED-AND-UNTESTED -- only an INFERENCE that it's unrelated to native-GHC realization is offered; the race itself was never investigated.", "relation": "Orthogonal to build determinism -- flagged because it could silently corrupt gate interpretation (a spurious make ready failure misread as a real regression)."},
+    {"id": "S11", "statement": "Operational risk: raising the no-output supervision timeout window without bound could reintroduce slow-stall detection latency.", "source": "oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/h2010-no-output-abort-class-review.md:40", "status": "OPEN, un-actioned pending an operator decision.", "tested": "No.", "relation": "Operational risk, not a build-determinism hypothesis; noted only because explicitly labeled HYPOTHESIS."},
+    {"id": "P1", "statement": "ld64 (Apple's linker) is itself internally nondeterministic even on byte-identical, identically-ordered inputs -- distinct from H2's link-ORDER race.", "source": "agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md:563 (risk register R11)", "status": "REFUTED / SUPERSEDED by fuller evidence than the risk-register entry had access to", "tested": "Investigated by this register's synthesis (not by either sub-agent alone): no instance of 'ld64 producing different output from byte-identical inputs fed in the SAME order' has actually been demonstrated. Every observed bin/ghc divergence traces cleanly to either H2 (pre-fix, different link ORDER, not content) or H4 (post-fix, genuine object CONTENT difference). No genuine third 'ld64-internal randomness' mechanism is established.", "relation": "Folded into H2 + H4; retire as a standalone risk-register line unless new evidence of same-order/same-content ld64 variance appears."},
+    {"id": "P2", "statement": "Content-addressed (CA) Nix derivations would hide, not fix, the manufactured H1-class divergence: CA builds at a placeholder path, so hashes GHC computed over placeholder bytes stay stale in both builds, giving byte-equal outputs whose .hi are self-inconsistent.", "source": "PLAN.md:521 (Alternatives table)", "status": "ASSUMED AND NEVER TESTED -- flagged prominently.", "tested": "No CA derivation was ever built to check this; pure source-reading inference. It underwrites the plan's decision to reject the CA-build alternative entirely.", "relation": "Load-bearing for a DECISION (reject CA builds) that itself was never empirically checked."},
+    {"id": "P3", "statement": "Build logs may carry wall-clock timestamps as a nondeterminism channel distinct from the build-directory nonce.", "source": "PLAN.md:167 (§3.2 row) and :562 (R10)", "status": "TESTED and effectively REFUTED for the run measured (n_time_class: 0 in agent-scratch/2026-09-02-phase1-comparison/CONCLUSION.json).", "tested": "Yes.", "relation": "Distinct from H5's nonce class; closed, low priority."},
+    {"id": "P4", "statement": "Moving cabal-store/stage1/stage2 into a second derivation output (buildtree) would make the primary out's NAR fully reproducible.", "source": "PLAN.md:442-468 (Phase 2)", "status": "Explicitly 'optional', 'Not in this slice' -- NEVER EXECUTED.", "tested": "No.", "relation": "Sole stated path to closing the full-NAR AC6 clause; zero empirical backing yet, honestly labeled as a plan rather than smuggled in as fact."},
+    {"id": "P5", "statement": "Retiring the large ($out-shadowing) wrapper down to a minimal shim (-fobject-determinism + bootstrap -j1 only) would still build and still reproduce.", "source": "PLAN.md:470-497 (Phase 3, labeled 'Prediction (INFERENCE)')", "status": "Explicitly 'optional', 'Not in this slice' -- NEVER EXECUTED.", "tested": "No.", "relation": "Honestly labeled INFERENCE, but load-bearing for any future recipe simplification and wholly untested."},
+    {"id": "P6", "statement": "The whole Phase-1 recovery method only establishes same-host, same-Nix-version reproducibility, not cross-host reproducibility.", "source": "PLAN.md:558 (R6); Phase L, lines 501-513, explicitly 'rank last; run... if at all', never run.", "status": "Acknowledged caveat, never tested, not gated on.", "tested": "No.", "relation": "A future 'Goal 0020 complete' record based only on the Phase-1 same-host result would be making an implicit generalization this document itself flags as unverified."}
+  ]
+}
