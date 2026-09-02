@@ -1,0 +1,18 @@
+test_mode_less_argv_with_o_is_link_per_parseModeFlags_default (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_mode_less_argv_with_o_is_link_per_parseModeFlags_default)
+CORRECTED per direct verification against the pinned GHC source ... FAIL
+test_mode_less_still_excludes_other_explicit_modes (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_mode_less_still_excludes_other_explicit_modes)
+The "no mode flag" default only applies when truly no mode flag ... ok
+
+======================================================================
+FAIL: test_mode_less_argv_with_o_is_link_per_parseModeFlags_default (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_mode_less_argv_with_o_is_link_per_parseModeFlags_default)
+CORRECTED per direct verification against the pinned GHC source
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 167, in test_mode_less_argv_with_o_is_link_per_parseModeFlags_default
+    self.assertTrue(
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.008s
+
+FAILED (failures=1)

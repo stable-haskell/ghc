@@ -1,0 +1,184 @@
+test_bootstrap_link_shaped_invocation_still_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_bootstrap_link_shaped_invocation_still_coerces)
+Bootstrap (inject_object_determinism=False) coercion is ... ok
+test_host_c_compile_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_c_compile_untouched)
+A host -c compile (no -o, no link) keeps -j exactly as before. ... ok
+test_host_c_with_o_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_c_with_o_untouched)
+-c plus -o (per-module compile naming its .o) is still -c: not ... ok
+test_host_implicit_make_with_o_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_implicit_make_with_o_untouched)
+No literal --make (implicit OneShot default per Mode.hs) is ... ok
+test_host_make_link_jN_spelling_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_jN_spelling_coerces) ... FAIL
+test_host_make_link_j_equals_n_spelling_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_j_equals_n_spelling_coerces) ... FAIL
+test_host_make_link_o_before_make_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_o_before_make_coerces)
+Flag order independence end to end (-o precedes --make). ... FAIL
+test_host_make_link_rsp_contains_j1_not_j (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_rsp_contains_j1_not_j)
+-j lives in the (already-expanded) argv finalize_ghc_argv sees ... FAIL
+test_host_make_link_with_j_coerces_to_j1 (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_with_j_coerces_to_j1)
+THE regression test: a host --make link invocation with -j must ... FAIL
+test_host_no_j_link_invocation_appends_j1 (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_no_j_link_invocation_appends_j1)
+A link invocation with no -j at all still gets -j1 appended ... FAIL
+test_host_no_j_non_link_invocation_fully_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_no_j_non_link_invocation_fully_untouched)
+A host non-link invocation with no -j at all is not routed ... ok
+test_host_no_link_with_o_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_no_link_with_o_untouched) ... ok
+test_host_objdet_still_injected_for_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_objdet_still_injected_for_link) ... ok
+test_host_shared_with_o_untouched (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_shared_with_o_untouched) ... ok
+test_absent_o_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_absent_o_is_not_link) ... ERROR
+test_bare_c_no_o_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_bare_c_no_o_is_not_link) ... ERROR
+test_c_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_c_present_is_not_link) ... ERROR
+test_explicit_make_with_o_and_no_stop_flags_is_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_explicit_make_with_o_and_no_stop_flags_is_link) ... ERROR
+test_flag_order_independent (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_flag_order_independent) ... ERROR
+test_implicit_make_o_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_implicit_make_o_present_is_not_link)
+GHC 2c2ebfa8 GHC.Driver.Session.Mode.DoAbiHash.hs: 'StopBefore ... ERROR
+test_jobs_flag_absence_does_not_change_link_classification (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_jobs_flag_absence_does_not_change_link_classification) ... ERROR
+test_no_link_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_no_link_present_is_not_link) ... ERROR
+test_o_extension_is_not_inspected (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_o_extension_is_not_inspected)
+-o pointing at a .o-looking name is still a link invocation when ... ERROR
+test_shared_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_shared_present_is_not_link) ... ERROR
+
+======================================================================
+ERROR: test_absent_o_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_absent_o_is_not_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 93, in test_absent_o_is_not_link
+    m.is_host_make_link_invocation(["--make", "-j", "Main.hs"])
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_bare_c_no_o_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_bare_c_no_o_is_not_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 122, in test_bare_c_no_o_is_not_link
+    self.assertFalse(m.is_host_make_link_invocation(["-c", "-j", "Main.hs"]))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_c_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_c_present_is_not_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 99, in test_c_present_is_not_link
+    m.is_host_make_link_invocation(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_explicit_make_with_o_and_no_stop_flags_is_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_explicit_make_with_o_and_no_stop_flags_is_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 77, in test_explicit_make_with_o_and_no_stop_flags_is_link
+    m.is_host_make_link_invocation(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_flag_order_independent (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_flag_order_independent)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 85, in test_flag_order_independent
+    m.is_host_make_link_invocation(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_implicit_make_o_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_implicit_make_o_present_is_not_link)
+GHC 2c2ebfa8 GHC.Driver.Session.Mode.DoAbiHash.hs: 'StopBefore
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 136, in test_implicit_make_o_present_is_not_link
+    m.is_host_make_link_invocation(["-j", "-o", "prog", "Main.hs"])
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_jobs_flag_absence_does_not_change_link_classification (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_jobs_flag_absence_does_not_change_link_classification)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 153, in test_jobs_flag_absence_does_not_change_link_classification
+    m.is_host_make_link_invocation(["--make", "-o", "ghc", "Main.hs"])
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_no_link_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_no_link_present_is_not_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 107, in test_no_link_present_is_not_link
+    m.is_host_make_link_invocation(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_o_extension_is_not_inspected (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_o_extension_is_not_inspected)
+-o pointing at a .o-looking name is still a link invocation when
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 147, in test_o_extension_is_not_inspected
+    m.is_host_make_link_invocation(["--make", "-j", "-o", "Main.o", "Main.hs"])
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+ERROR: test_shared_present_is_not_link (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkPredicateTests.test_shared_present_is_not_link)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 115, in test_shared_present_is_not_link
+    m.is_host_make_link_invocation(
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'optp_out_stable_hostlink' has no attribute 'is_host_make_link_invocation'
+
+======================================================================
+FAIL: test_host_make_link_jN_spelling_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_jN_spelling_coerces)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 203, in test_host_make_link_jN_spelling_coerces
+    self.assertNotIn("-j8", args)
+AssertionError: '-j8' unexpectedly found in ['-fobject-determinism', '--make', '-j8', '-o', 'ghc', 'Main.hs']
+
+======================================================================
+FAIL: test_host_make_link_j_equals_n_spelling_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_j_equals_n_spelling_coerces)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 208, in test_host_make_link_j_equals_n_spelling_coerces
+    self.assertNotIn("-j=4", args)
+AssertionError: '-j=4' unexpectedly found in ['-fobject-determinism', '--make', '-j=4', '-o', 'ghc', 'Main.hs']
+
+======================================================================
+FAIL: test_host_make_link_o_before_make_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_o_before_make_coerces)
+Flag order independence end to end (-o precedes --make).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 214, in test_host_make_link_o_before_make_coerces
+    self.assertNotIn("-j", args)
+AssertionError: '-j' unexpectedly found in ['-fobject-determinism', '-j', '-o', 'ghc', '--make', 'Hub.hs', 'Sub.hs']
+
+======================================================================
+FAIL: test_host_make_link_rsp_contains_j1_not_j (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_rsp_contains_j1_not_j)
+-j lives in the (already-expanded) argv finalize_ghc_argv sees
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 225, in test_host_make_link_rsp_contains_j1_not_j
+    self.assertEqual(len(args), 1)
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_host_make_link_with_j_coerces_to_j1 (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_make_link_with_j_coerces_to_j1)
+THE regression test: a host --make link invocation with -j must
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 195, in test_host_make_link_with_j_coerces_to_j1
+    self.assertNotIn("-j", args)
+AssertionError: '-j' unexpectedly found in ['-fobject-determinism', '--make', '-j', '-o', 'ghc', 'Main.hs', 'Hub.hs']
+
+======================================================================
+FAIL: test_host_no_j_link_invocation_appends_j1 (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_host_no_j_link_invocation_appends_j1)
+A link invocation with no -j at all still gets -j1 appended
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py", line 291, in test_host_no_j_link_invocation_appends_j1
+    self.assertIn("-j1", args)
+AssertionError: '-j1' not found in ['-fobject-determinism', '--make', '-o', 'ghc', 'Main.hs']
+
+----------------------------------------------------------------------
+Ran 24 tests in 0.126s
+
+FAILED (failures=6, errors=10)

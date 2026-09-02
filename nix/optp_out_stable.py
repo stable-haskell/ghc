@@ -396,12 +396,128 @@ def is_ghc_jobs_flag(arg: str) -> bool:
 def coerce_bootstrap_serial_jobs(argv: list[str]) -> list[str]:
     """Strip GHC -j* flags and append -j1 (bootstrap Unique/SRT determinism).
 
-    Reviewed C3 surface: only call when inject_object_determinism is False.
-    Host/OBJDET path must not use this. Does not remove cabal.project.common -j.
+    Reviewed C3 surface: only call when inject_object_determinism is False,
+    or (host-link extension, see is_host_make_link_invocation) when the
+    host argv will itself link an executable.
     """
     out = [a for a in argv if not is_ghc_jobs_flag(a)]
     out.append(BOOTSTRAP_SERIAL_JOBS)
     return out
+
+
+_HOST_LINK_ALWAYS_EXCLUDE = frozenset({"-no-link", "-shared"})
+
+
+def is_host_make_link_invocation(argv: list[str]) -> bool:
+    """True for a host (inject_object_determinism=True, GHC 9.14) argv that
+    both compiles and links an executable in one process -- the surface
+    that races on GHC's compile-completion HPT link order under -j
+    (Pipeline.hs:413 hptCollectObjects unsorted; PackageTable.hs:245-249
+    bare foldr in HPT insertion order; demonstrated experimentally in
+    agent-scratch/2026-09-02-linkorder-experiment/CONCLUSION.json).
+
+    Predicate (deliberately narrow; argv is already response-file-expanded,
+    the same argv finalize_ghc_argv receives -- expand_response runs in
+    transform() before this is ever called):
+
+      1. make-mode: either the literal "--make" token is present, OR no
+         primary-mode flag at all is present. GHC 2c2ebfa8
+         GHC/Driver/Session/Mode.hs parseModeFlags (verified directly
+         against the pinned source at
+         /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/ghc/GHC/Driver/Session/Mode.hs,
+         lines ~183-188):
+
+             let mode = case mModeFlag of
+                        Nothing     -> doMakeMode
+                        Just (m, _) -> m
+
+         -- an argv with no primary-mode flag defaults to doMakeMode, and
+         Mode.hs's isCompManagerMode/isLinkMode both include DoMake, so a
+         mode-less invocation goes through the same HPT-based
+         compile-and-link path an explicit --make does; it is squarely
+         inside the defect surface, not outside it. "No primary-mode flag
+         present" is tested via mode_token_set() (the full mode_flags CLI
+         vocabulary already used elsewhere in this file:
+         --make/-c/-M/-E/-C/-S/--run/-unit/--backpack/--interactive/
+         --abi-hash/-e/--frontend plus the help/version/--print-*/query
+         family) with "--make" itself excluded from the "other flag"
+         check. Any OTHER explicit primary-mode flag (including -c, which
+         Mode.hs's setMode merge documents as "-c/--make are allowed
+         together, and mean --make -no-link" -- so -c never actually
+         links, whether or not --make also appears) still excludes.
+      2. a separate "-o <path>" final-link output is present (Session.hs:
+         "o" is SepArg, i.e. always a following token, never attached).
+         Requiring -o is what bounds the fix to executable components
+         (ghc-bin, hpc, hsc2hs, ...): boot-library --make invocations
+         build many modules but name no single -o executable, so they are
+         excluded and keep -j (they dominate build wall-clock and Phase 1
+         evidence already shows their .o/.a outputs byte-identical).
+      3. none of "-no-link", "-shared" is present (checked unconditionally;
+         neither is a Mode.hs primary-mode flag, both are ordinary
+         DynFlags-level flags mode_token_set() does not cover). Cabal's
+         Distribution.Simple.Program.GHC.renderGhcOptions emits a
+         standalone "-no-link" token for a GhcModeMake compile-only
+         component; "-shared" links a dynamic library, not an executable.
+         Deliberately not inspecting the -o value's file extension: GHC
+         decides link-vs-no-link purely from these flags, never from the
+         -o spelling, so guessing from the extension would be both
+         unnecessary and wrong.
+    """
+    if any(tok in _HOST_LINK_ALWAYS_EXCLUDE for tok in argv):
+        return False
+    other_primary_mode_tokens = mode_token_set() - {"--make"}
+    if any(tok in other_primary_mode_tokens for tok in argv):
+        return False
+    return any(argv[i] == "-o" and i + 1 < len(argv) for i in range(len(argv)))
+
+
+def host_link_serial_jobs_trace_emit(before: list[str], after: list[str]) -> None:
+    """Deterministic proof that a host --make link invocation matched by
+    is_host_make_link_invocation actually received -j1, printed once at
+    the point of coercion. -j1 is deterministic by construction only if
+    the link pass actually received it; a matching output hash alone does
+    not prove that (a lucky -j run can coincidentally match), so a real
+    build's log must be independently greppable for this line for every
+    executable link pass. Off by default (no-op, zero cost) unless
+    (formerly env-gated; that gate is removed) unlike the other
+    OptP*Trace mechanisms in this file this is not buffered/flushed (one
+    line per matching invocation; printed immediately, not gated behind
+    the v2 argv-capture subsystem those are part of). Emitted
+    unconditionally: an env-gated proof the recipe never enables is no
+    proof at all.
+    """
+    # 2026-09-02T090000Z: emitted UNCONDITIONALLY. This line is the proof
+    # obligation for the C3-HOST-LINK class: -j1 is deterministic by
+    # construction, but only if the link pass actually received it, and a
+    # lucky -j run is byte-identical to a correct -j1 run. Gating the proof
+    # behind an env var the recipe never sets made a matching hash
+    # unfalsifiable. Content is deterministic (o=<$out path>, jobs_before,
+    # jobs_after), so it cannot perturb reproducibility; cabal captures it
+    # into $out/stage*/logs/**, where the harvest reads it.
+    o_index = next((i for i in range(len(before)) if before[i] == "-o"), None)
+    o_value = (
+        before[o_index + 1] if o_index is not None and o_index + 1 < len(before) else "?"
+    )
+    # 2026-09-02T090000Z: jobs_after is read from the argv actually returned to
+    # the caller, never from the BOOTSTRAP_SERIAL_JOBS constant. An adversarial
+    # review found the constant form made this line a *claim* rather than an
+    # *observation*: it would print jobs_after=-j1 whether or not the coercion
+    # had run, which is exactly the unfalsifiability this trace exists to
+    # prevent. The harvest treats this line as evidence, so it must report
+    # observed state.
+    jobs_before = [a for a in before if is_ghc_jobs_flag(a)]
+    jobs_after = [a for a in after if is_ghc_jobs_flag(a)]
+    print(
+        " ".join(
+            [
+                HOST_LINK_SERIAL_JOBS_TRACE_PREFIX,
+                "o=" + redact_diag_token(o_value),
+                "jobs_before=" + (",".join(jobs_before) if jobs_before else "-"),
+                "jobs_after=" + (",".join(jobs_after) if jobs_after else "-"),
+            ]
+        ),
+        file=sys.stderr,
+    )
 
 # Phases.hs isSourceSuffix (drop 1 $ takeExtension).
 SOURCE_SUFFIXES = frozenset(
@@ -684,6 +800,7 @@ PATH_TRACE_PREFIX = "OptPPathTrace v1"
 H2010_PROBE_TRACE_PREFIX = "OptPH2010ProbeTrace v1"
 LIBFFI_TRACE_PREFIX = "OptPLibffiTrace v1"
 SHADOW_REL_TRACE_PREFIX = "OptPShadowRelTrace v1"
+HOST_LINK_SERIAL_JOBS_TRACE_PREFIX = "OptPHostLinkSerialJobsTrace v1"
 HSC2HS_DIAG_PREFIX = "OptPHsc2hsDiag v1"
 HSC2HS_DIAG_SCHEMA = "OptPHsc2hsDiag v1"
 HSC2HS_DIAG_ENV = "GHC_JVM_OPTP_HSC2HS_DIAG"
@@ -4342,9 +4459,19 @@ def ghc_argv_after_transform(
 
     def finalize_ghc_argv(args: list[str]) -> list[str]:
         # C3: bootstrap (--no-object-determinism) coerces -jN → -j1.
-        if inject_object_determinism:
-            return args
-        return coerce_bootstrap_serial_jobs(args)
+        if not inject_object_determinism:
+            return coerce_bootstrap_serial_jobs(args)
+        # C3 host-link extension: a host --make invocation that will also
+        # link an executable races on GHC's compile-completion HPT link
+        # order under -j (see is_host_make_link_invocation). Bounded to
+        # linking invocations only -- boot-library --make invocations
+        # (no -o) keep -j, since they dominate wall-clock and their
+        # outputs are already byte-identical (Phase 1 evidence).
+        if is_host_make_link_invocation(args):
+            coerced = coerce_bootstrap_serial_jobs(args)
+            host_link_serial_jobs_trace_emit(args, coerced)
+            return coerced
+        return args
 
     if result.passthrough:
         return [*prefix, *finalize_ghc_argv(user_argv)], result.source_dirs, None
