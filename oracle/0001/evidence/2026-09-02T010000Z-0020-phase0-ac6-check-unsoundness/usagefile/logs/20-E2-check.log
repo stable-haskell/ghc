@@ -1,0 +1,4 @@
+checking outputs of '/nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv'...
+note: keeping build directory "/nix/var/nix/builds/nix-76858-421515208"
+error: derivation '/nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv' may not be deterministic: output "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe" differs from "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe.check"
+exit=1

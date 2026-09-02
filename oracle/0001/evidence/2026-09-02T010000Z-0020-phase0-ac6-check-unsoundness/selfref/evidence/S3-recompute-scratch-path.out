@@ -1,0 +1,8 @@
+drv_path            = /nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv
+declared_out        = /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe
+computed_scratch    = /nix/store/9kj72lmy9dx9r648pmhi69g0rwn7jxhd-selfref-hash-probe
+expected_scratch    = /nix/store/9kj72lmy9dx9r648pmhi69g0rwn7jxhd-selfref-hash-probe
+scratch_path_match  = True
+computed_sha256     = 17328a67d536bc0a6255d7a860a48a73c785023eb1e413c72524abd9873f33aa
+expected_sha256     = 17328a67d536bc0a6255d7a860a48a73c785023eb1e413c72524abd9873f33aa
+sha256_match        = True

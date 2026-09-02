@@ -1,0 +1,3 @@
+C narHash: sha256-jmpHxJ7zCPPi1QbVGMfs7WrsU9C5Axv9U89Oz6tYgM8=
+A narHash: sha256-I/drieh8WXmjrC6T1LEzwLMFKKLemmnLo3/jFlrYmhM=
+DIFFERENT (expected, nonce differs)

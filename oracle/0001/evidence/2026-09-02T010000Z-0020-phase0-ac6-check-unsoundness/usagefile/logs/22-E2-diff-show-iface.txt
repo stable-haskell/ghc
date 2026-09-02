@@ -1,0 +1,16 @@
+--- agent-scratch/2026-09-02-phase0-usagefile/evidence/E1-M.hi.txt	2026-09-02 13:00:18.776896397 +0900
++++ agent-scratch/2026-09-02-phase0-usagefile/evidence/E2-check-M.hi.txt	2026-09-02 13:00:27.227399637 +0900
+@@ -5,11 +5,11 @@
+ Way: Wanted ,
+      got    
+ interface M 9084
+-  interface hash: 6508167e08d070bb53531d51cee5a225
++  interface hash: ca8c8098c49ef2d1daaacc9ca3da89be
+   ABI hash: 3ca96b4463449612c4e15dcffef4e03a
+   export-list hash: 386176149aeed96ede11c5c40b26ed90
+   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+-  flag hash: 2f3ec536fb0bb896be46cb6a509dff00
++  flag hash: baae13f669ca721b8188408d2a25959d
+   opt_hash: 955e448e1e1f1ea9605f0387a8af1d2c
+   hpc_hash: 93b885adfe0da089cdf634904fd59f71
+   plugin_hash: ad164012d6b1e14942349d58b1132007

@@ -1,0 +1,5 @@
+path.txt: SAME
+path.sha256: SAME
+nonce.txt: DIFFERENT
+  A: /nix/var/nix/builds/nix-63031-1406970144
+  C: /nix/var/nix/builds/nix-89298-2428261316

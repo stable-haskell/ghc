@@ -1,0 +1,4 @@
+this derivation will be built:
+  /nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv
+building '/nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv'...
+exit=0

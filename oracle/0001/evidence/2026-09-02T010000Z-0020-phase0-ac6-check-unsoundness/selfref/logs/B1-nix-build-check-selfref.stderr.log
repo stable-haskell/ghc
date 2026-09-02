@@ -1,0 +1,4 @@
+warning: unknown setting 'offline'
+checking outputs of '/nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv'...
+note: keeping build directory "/nix/var/nix/builds/nix-68631-4200018880"
+error: derivation '/nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv' may not be deterministic: output "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe" differs from "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe.check"

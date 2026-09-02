@@ -1,0 +1,13 @@
+deleting /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe
+finding garbage collector roots...
+deleting specified paths...
+deleting '/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe'
+deleting unused links...
+note: hard linking is currently saving 0.0 KiB
+1 store paths deleted, 0.1 KiB freed
+exit=0
+ABSENT on disk: OK
+don't know how to build these paths:
+  /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe
+error: path '/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe' is not valid
+path-info-exit=1

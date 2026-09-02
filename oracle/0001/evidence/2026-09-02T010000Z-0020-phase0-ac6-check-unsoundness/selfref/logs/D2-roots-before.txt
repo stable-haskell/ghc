@@ -1,0 +1,1 @@
+/Users/angerman/Projects/zw3rk/jvm-ghc/agent-scratch/2026-09-02-phase0-selfref/result-selfref-nonce -> /nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe

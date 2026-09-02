@@ -1,0 +1,5 @@
+total 8
+dr-xr-xr-x     4 root nixbld     128 Jan  1  1970 .
+drwxrwxr-t 65535 root nixbld 8537888 Sep  2 12:59 ..
+-r--r--r--     1 root nixbld      65 Jan  1  1970 path.sha256
+-r--r--r--     1 root nixbld      63 Jan  1  1970 path.txt

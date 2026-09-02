@@ -1,0 +1,1 @@
+/Users/angerman/Projects/zw3rk/jvm-ghc/agent-scratch/2026-09-02-phase0-selfref/result-selfref -> /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe

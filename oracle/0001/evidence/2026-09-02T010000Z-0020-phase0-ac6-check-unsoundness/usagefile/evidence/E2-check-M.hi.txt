@@ -1,0 +1,48 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface M 9084
+  interface hash: ca8c8098c49ef2d1daaacc9ca3da89be
+  ABI hash: 3ca96b4463449612c4e15dcffef4e03a
+  export-list hash: 386176149aeed96ede11c5c40b26ed90
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: baae13f669ca721b8188408d2a25959d
+  opt_hash: 955e448e1e1f1ea9605f0387a8af1d2c
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 5fcbbebe19c2e0e54e2cc27445b322eb
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  v
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: base-4.19.2.0
+plugin package dependencies:
+orphans: GHC.Base GHC.Float GHC.Prim.Ext
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Functor.Const Data.Functor.Identity Data.Monoid
+                         Data.Semigroup.Internal Data.Type.Ord GHC.Generics GHC.IO.Exception
+                         GHC.RTS.Flags
+import  -/  Prelude cdb3bcad7e4db43703bf928ea9dd689b
+addDependentFile "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe/include/probe.h" 87a81f27240ff6ed3fd5d2ec410de9e0
+addDependentFile "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/../lib/aarch64-osx-ghc-9.8.4/rts-1.0.2/include/ghcversion.h" 31d62eba44e78e070c4557f755d228e1
+82330805d3e29e90757634e51085c163
+  $trModule :: GHC.Types.Module
+  []
+84f2b17befd8b51be1df54ae2c11778c
+  v :: GHC.Types.Int
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

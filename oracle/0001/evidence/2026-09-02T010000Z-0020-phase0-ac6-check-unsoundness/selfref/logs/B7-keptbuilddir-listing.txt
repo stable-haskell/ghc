@@ -1,0 +1,7 @@
+total 12
+drwxr-xr-x 4 _nixbld1 nixbld  128 Sep  2 12:59 .
+drwxr-xr-x 4 root     nixbld  128 Sep  2 13:00 ..
+-rw-r--r-- 1 _nixbld1 nixbld  110 Sep  2 12:59 .attr-0l2nkwhif96f51f4amnlf414lhl4rv9vh8iffyp431v6s28gsr90
+-rw------- 1 _nixbld1 nixbld 4712 Sep  2 12:59 env-vars
+/nix/var/nix/builds/nix-68631-4200018880/.attr-0l2nkwhif96f51f4amnlf414lhl4rv9vh8iffyp431v6s28gsr90
+/nix/var/nix/builds/nix-68631-4200018880/env-vars

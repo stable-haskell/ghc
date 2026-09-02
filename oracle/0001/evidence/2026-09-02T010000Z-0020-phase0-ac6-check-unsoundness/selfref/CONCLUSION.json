@@ -1,0 +1,327 @@
+{
+  "_spdx": "SPDX-License-Identifier: Apache-2.0",
+  "_scope": "Phase 0 (agent-scratch/2026-09-02-reproducibility-recovery-plan/PLAN.md \u00a74) probes A, B, C, D only, over the two trivial fixtures 'selfref' and 'selfref-nonce'. Probe E (GHC .hi UsageFile probe) is explicitly out of scope, owned by a concurrent agent, and was not run or touched by this agent.",
+  "labels_scheme": "INV-TEST-002: FACT (verified directly by this agent against a file, store query, or command output), INFERENCE (follows from FACT), HYPOTHESIS (not tested here).",
+  "environment": {
+    "nix_version": {
+      "value": "nix (Nix) 2.35.2",
+      "label": "FACT",
+      "evidence": "logs/00-nix-version.txt"
+    },
+    "session_start_utc": "2026-09-02T03:59:00Z",
+    "session_end_utc": "2026-09-02T04:02:08Z",
+    "nixpkgs_source": {
+      "flake_ref_used": "git+file:///Users/angerman/Projects/zw3rk/jvm-ghc?ref=refs/heads/master&rev=cd042a5e8ca24b0887111306800996e7c655f915",
+      "note": "Deliberately NOT `builtins.getFlake (toString ./.)` as the plan sketch used: with --impure, toString ./. makes Nix re-copy the entire (dirty, large, concurrently-mutating) working tree into the store as a path input, which was observed to block on 'waiting for another Nix process to finish fetching input path:/Users/angerman/Projects/zw3rk/jvm-ghc...' (a concurrent probe-E agent's own nix invocation). The rev-pinned git+file URL resolves instantly from the already-registered git/tarball cache with no such contention.",
+      "label": "FACT",
+      "evidence": "logs/01-eval-selfref-drv-path-attempt.txt (indirectly), /tmp/nixeval2.log (hang reproduction), /tmp/nixeval3.log (working resolution) [ERRATA 2026-09-02T04:23:00Z: /tmp/nixeval2.log and /tmp/nixeval3.log were outside this package and vulnerable to GC/reboot; both rescued into logs/nixeval2.log and logs/nixeval3.log this session before any further work -- see errata.S1_urgent_rescue for hashes. The /tmp paths above are the ORIGINAL citation as recorded by the prior agent and are left in place per the additive-only rule; logs/nixeval2.log and logs/nixeval3.log are now the durable copies.]"
+    },
+    "nixpkgs_input_out_path": "/nix/store/ykxf7hipn2l20snl20g9fzqnw28ba7ah-source",
+    "nixpkgs_input_nar_hash": "sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=",
+    "nixpkgs_input_matches_flake_lock": {
+      "value": true,
+      "label": "FACT",
+      "detail": "flake.lock nodes.nixpkgs.locked.narHash == sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s= == nix path-info narHash of /nix/store/ykxf7hipn2l20snl20g9fzqnw28ba7ah-source (github:NixOS/nixpkgs/07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a).",
+      "evidence": "flake.lock, logs/00-nixpkgs-source-path-info.json"
+    },
+    "no_network_fetch_occurred": {
+      "value": true,
+      "label": "FACT",
+      "reasoning": "Every nix/nix-build invocation in this run passed --offline (nix build/eval) or NIX_CONFIG=offline=true plus --option substitute false (legacy nix-build, which lacks an --offline flag). Under --offline a missing store path or missing substituter content fails immediately rather than fetching; every command that needed the nixpkgs source or the fixture succeeded, so nothing was fetched. Independently, /nix/store/ykxf7hipn2l20snl20g9fzqnw28ba7ah-source has registrationTime=1787214981 = 2026-08-20T08:36:21Z, 13 days before this session (2026-09-02), i.e. it was already present in the store before this run began.",
+      "evidence": "logs/A1..D5 stderr logs (no 'copying path'/'fetching' lines), logs/00-nixpkgs-source-path-info.json"
+    },
+    "nix_build_legacy_offline_adaptation": {
+      "label": "FACT",
+      "detail": "nix-build (the legacy CLI used for --check) has no --offline flag ('error: unrecognised flag --offline'); used NIX_CONFIG=\"offline = true\" (rejected as 'unknown setting', harmless warning) plus --option substitute false, which is the actual network-fetch guard. No fetch occurred (see no_network_fetch_occurred)."
+    },
+    "sandbox": {
+      "value": "off (sandbox = false in /etc/nix/nix.conf per PLAN.md \u00a71)",
+      "label": "FACT (inherited from PLAN.md verification, not independently re-checked)"
+    },
+    "sandbox_independently_reverified": {
+      "label": "FACT",
+      "value": "false",
+      "command": "nix config show sandbox",
+      "output": "false",
+      "cross_check": "grep -n sandbox /etc/nix/nix.conf -> 'sandbox = false' (line 13), 'sandbox-fallback = false' (line 14)",
+      "note": "Independently re-run in this errata-closure session (2026-09-02T04:23:00Z), not merely inherited from PLAN.md. Confirms the original environment.sandbox.value ('off') above. Per S2 errata instruction: original field's label is left as recorded ('FACT (inherited from PLAN.md verification, not independently re-checked)') since it documents what THAT agent did; this sibling field is the independent re-verification this errata pass performed, and its label is a genuine FACT because this agent personally ran the command and observed the output."
+    }
+  },
+  "fixture": {
+    "path": "agent-scratch/2026-09-02-phase0-selfref/proxy-selfref.nix",
+    "derivations_defined": [
+      "selfref",
+      "selfref-nonce"
+    ],
+    "derivations_run": [
+      "selfref",
+      "selfref-nonce"
+    ],
+    "probe_e_ghc_usagefile": "NOT DEFINED, NOT RUN, NOT TOUCHED \u2014 explicitly out of this agent's slice."
+  },
+  "probe_A_first_realization": {
+    "selfref": {
+      "store_path": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe",
+      "drv_path": "/nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv",
+      "narHash": "sha256-U1Fez6itMvr9Q9y9gCMWijz+TymTGdrM27U4EgtqGjg=",
+      "path_txt_content": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe",
+      "path_sha256_content": "54bde11a34c6ab86cbfca8e62f29dc44217e851adb0069b0e0327e4f01172280",
+      "sha256sum_of_path_txt": "54bde11a34c6ab86cbfca8e62f29dc44217e851adb0069b0e0327e4f01172280",
+      "self_consistent": {
+        "value": true,
+        "label": "FACT",
+        "evidence": "logs/A6-consistency-result.txt"
+      }
+    },
+    "selfref_nonce": {
+      "store_path": "/nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe",
+      "drv_path": "/nix/store/zlllviqjyh9c441cnm8kgrwlxm9py4ny-selfref-hash-nonce-probe.drv",
+      "narHash": "sha256-I/drieh8WXmjrC6T1LEzwLMFKKLemmnLo3/jFlrYmhM=",
+      "nonce_txt_content": "/nix/var/nix/builds/nix-63031-1406970144",
+      "path_txt_content": "/nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe",
+      "path_sha256_content": "0c2922bc4a3f99c692085f20fe1bf36ee83a18a5df22b03f3428a91e41badcc4",
+      "self_consistent": {
+        "value": true,
+        "label": "FACT"
+      }
+    }
+  },
+  "probe_B_check_manufactures_mismatch": {
+    "command": "NIX_CONFIG='offline = true' nix-build --check --keep-failed --impure --option substitute false proxy-selfref.nix -A selfref --no-out-link",
+    "exit_code": 1,
+    "exit_code_label": "FACT",
+    "stderr_deterministic_line": "error: derivation '/nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv' may not be deterministic: output \"/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe\" differs from \"/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe.check\"",
+    "check_dir": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe.check",
+    "check_dir_owner": "root:nixbld, mode dr-xr-xr-x (Nix daemon build-user owned; left in place \u2014 this agent cannot and did not delete it; it is not a registered store path, not a GC root, and negligible in size (~128 bytes of content)).",
+    "check_path_txt_content": {
+      "value": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe",
+      "label": "FACT",
+      "note": "This is the CANONICAL path \u2014 Nix rewrote the scratch-path bytes in path.txt to the canonical hash part after the build."
+    },
+    "check_path_sha256_content": {
+      "value": "17328a67d536bc0a6255d7a860a48a73c785023eb1e413c72524abd9873f33aa",
+      "label": "FACT",
+      "note": "This is the STALE hash \u2014 computed by the builder, inside the sandbox, over the SCRATCH-path bytes (the fallback build path), before Nix's post-build rewrite of $out occurrences to the canonical hash."
+    },
+    "sha256sum_of_check_path_txt_now": "54bde11a34c6ab86cbfca8e62f29dc44217e851adb0069b0e0327e4f01172280",
+    "stale_hash_signature_confirmed": {
+      "value": true,
+      "label": "FACT",
+      "detail": "sha256sum(.check/path.txt) = 54bde11a... (hash of the CANONICAL path text) != .check/path.sha256 = 17328a67... (hash the builder computed over the SCRATCH path text). This is exactly the manufactured-mismatch mechanism PLAN.md \u00a72 predicts: Nix rewrites path.txt post-build but the hash recorded in path.sha256 was computed pre-rewrite, over bytes containing the scratch (fallback) $out, not the canonical $out.",
+      "evidence": "logs/B3-check-path.txt.content.txt, logs/B4-check-path.sha256.content.txt, logs/B5-sha256sum-of-check-pathtxt.txt, logs/B6-signature-result.txt"
+    }
+  },
+  "probe_C_delete_and_rebuild_selfref": {
+    "deletion": {
+      "path_deleted": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe",
+      "basename_guard_check": {
+        "value": "PASSED: basename matched *-selfref-hash-probe, did not contain 'ghc-jvm-native-oracle'",
+        "label": "FACT",
+        "evidence": "logs/C1-pre-delete-selfref.txt"
+      },
+      "out_link_removed_before_delete": {
+        "value": true,
+        "label": "FACT",
+        "evidence": "logs/C2-roots-before.txt, logs/C3-roots-after.txt"
+      },
+      "delete_exit_code": 0,
+      "confirmed_absent_on_disk": true,
+      "confirmed_invalid_in_db": {
+        "value": true,
+        "label": "FACT",
+        "detail": "nix path-info exit 1, 'path ... is not valid'",
+        "evidence": "logs/C4-delete-selfref.log"
+      }
+    },
+    "rebuild": {
+      "command": "nix build --impure -f proxy-selfref.nix selfref -o result-selfref --offline --option substitute false",
+      "exit_code": 0,
+      "resulting_store_path": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe",
+      "same_canonical_path_as_A": {
+        "value": true,
+        "label": "FACT"
+      },
+      "narHash": "sha256-U1Fez6itMvr9Q9y9gCMWijz+TymTGdrM27U4EgtqGjg=",
+      "self_consistent": {
+        "value": true,
+        "label": "FACT",
+        "evidence": "logs/C7-consistency-result.txt"
+      }
+    },
+    "A_narHash": "sha256-U1Fez6itMvr9Q9y9gCMWijz+TymTGdrM27U4EgtqGjg=",
+    "C_narHash": "sha256-U1Fez6itMvr9Q9y9gCMWijz+TymTGdrM27U4EgtqGjg=",
+    "A_equals_C": {
+      "value": true,
+      "label": "FACT",
+      "detail": "Identical store path AND identical narHash after delete-and-rebuild: byte-for-byte reproduction.",
+      "evidence": "logs/C9-narhash-comparison.txt"
+    }
+  },
+  "probe_D_selfref_nonce_delete_and_rebuild": {
+    "A": {
+      "store_path": "/nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe",
+      "narHash": "sha256-I/drieh8WXmjrC6T1LEzwLMFKKLemmnLo3/jFlrYmhM=",
+      "nonce_txt": "/nix/var/nix/builds/nix-63031-1406970144"
+    },
+    "deletion": {
+      "basename_guard_check": {
+        "value": "PASSED: basename matched *-selfref-hash-nonce-probe, did not contain 'ghc-jvm-native-oracle'",
+        "label": "FACT",
+        "evidence": "logs/D1-pre-delete-selfref-nonce.txt"
+      },
+      "out_link_removed_before_delete": {
+        "value": true,
+        "label": "FACT",
+        "evidence": "logs/D2-roots-before.txt, logs/D3-roots-after.txt"
+      },
+      "delete_exit_code": 0,
+      "confirmed_absent_on_disk": true
+    },
+    "C": {
+      "store_path": "/nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe",
+      "same_canonical_path_as_A": {
+        "value": true,
+        "label": "FACT"
+      },
+      "narHash": "sha256-jmpHxJ7zCPPi1QbVGMfs7WrsU9C5Axv9U89Oz6tYgM8=",
+      "nonce_txt": "/nix/var/nix/builds/nix-89298-2428261316",
+      "self_consistent": {
+        "value": true,
+        "label": "FACT",
+        "evidence": "logs/D7-C-consistency.txt"
+      }
+    },
+    "narHash_A_vs_C": {
+      "value": "DIFFERENT (expected \u2014 caused solely by nonce.txt)",
+      "label": "FACT",
+      "evidence": "logs/D9-narhash-comparison.txt"
+    },
+    "file_set_A_vs_C": {
+      "value": "IDENTICAL: {nonce.txt, path.sha256, path.txt}",
+      "label": "FACT",
+      "evidence": "logs/D0-A-filelist.txt, logs/D11-C-filelist.txt"
+    },
+    "files_differing_A_vs_C": {
+      "value": [
+        "nonce.txt"
+      ],
+      "label": "FACT",
+      "detail": "path.txt: SAME (both '/nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe'). path.sha256: SAME (both '0c2922bc4a3f99c692085f20fe1bf36ee83a18a5df22b03f3428a91e41badcc4'). nonce.txt: DIFFERENT ('/nix/var/nix/builds/nix-63031-1406970144' vs '/nix/var/nix/builds/nix-89298-2428261316'), as expected \u2014 each realization gets a fresh Nix build-directory nonce (PLAN.md \u00a72, derivation-builder.cc:393).",
+      "evidence": "logs/D10-file-diff-summary.txt"
+    },
+    "D_expectation_met": {
+      "value": true,
+      "label": "FACT"
+    }
+  },
+  "verdict": {
+    "pass": true,
+    "pass_label": "FACT",
+    "pass_reasoning": "A\u2261C for selfref (same store path, same narHash, both self-consistent). B failed with exit 1 and the exact stale-hash signature (path.txt=canonical-rewritten, path.sha256=hash-over-scratch-bytes, sha256sum(path.txt)!=path.sha256). D: A vs C for selfref-nonce differ in exactly one file, nonce.txt, and nothing else.",
+    "kill_triggered": false,
+    "kill_triggered_label": "FACT",
+    "kill_reasoning": "Neither kill condition fired: C == A on selfref (Nix IS repeatable on this trivial derivation on this host/Nix version), and B DID fail with 'may not be deterministic' (the rewrite theory holds for this Nix on this host)."
+  },
+  "scope_note": "This agent covers only probes A/B/C/D on 'selfref' and 'selfref-nonce'. It does not speak to probe E (GHC .hi UsageFile), which is a separate agent's slice and is not referenced or assumed here.",
+  "guardrail_compliance": {
+    "no_native_ghc_oracle_build": {
+      "value": true,
+      "label": "FACT",
+      "detail": "Only ran nix build/nix-build against agent-scratch/2026-09-02-phase0-selfref/proxy-selfref.nix attributes selfref/selfref-nonce; never referenced nix/native-ghc.nix, the native-ghc flake attribute, or any oracle derivation."
+    },
+    "nix_store_delete_scope": {
+      "value": true,
+      "label": "FACT",
+      "detail": "Exactly two `nix store delete` invocations, each preceded by printing the path and a basename-pattern guard (selfref-hash-probe / selfref-hash-nonce-probe) plus an explicit 'ghc-jvm-native-oracle' exclusion check. Neither oracle path frvy7jwa... nor any other path was ever passed to `nix store delete`."
+    },
+    "tracked_tree_untouched": {
+      "value": true,
+      "label": "FACT",
+      "detail": "git status --porcelain=v1 -uno printed 0 lines before and after this run; no tracked file was created, edited, or staged.",
+      "evidence": "checked at session start and again at session end"
+    },
+    "all_nix_commands_under_timeout_600": {
+      "value": true,
+      "label": "FACT"
+    },
+    "no_commit_no_push_no_make_check": {
+      "value": true,
+      "label": "FACT"
+    }
+  },
+  "errata": {
+    "_meta": {
+      "reviewer_verdict": "ACCEPT-WITH-ERRATA",
+      "errata_closed_utc": "2026-09-02T04:23:00Z",
+      "policy": "All entries below are additive: no field recorded by the original probe run (above) was deleted or silently overwritten. Where the reviewer's errata corrects a claim, the original claim is preserved above and marked superseded here with reasoning."
+    },
+    "S1_urgent_rescue": {
+      "label": "FACT",
+      "status": "RESCUED \u2014 both GC-vulnerable artifact sets were still present on disk when this errata-closure session began, and were copied out first, before any other errata work.",
+      "check_dir_artifacts": {
+        "source_dir": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe.check",
+        "note": "This .check dir's only contents are path.txt and path.sha256 (confirmed via `ls -la`, matches the original probe B2-check-dir-listing.txt exactly) -- there is no separate compiled/binary artifact in the selfref probe (unlike the usagefile probe's M.hi/M.o). Both files copied.'",
+        "copied_to": [
+          "evidence/check-path.txt",
+          "evidence/check-path.sha256"
+        ],
+        "sha256": {
+          "evidence/check-path.txt": "54bde11a34c6ab86cbfca8e62f29dc44217e851adb0069b0e0327e4f01172280",
+          "evidence/check-path.sha256": "3264839b8e6bc10680ec2e3fa9df3dbd3c0185f7b984e9ad2c27f18fe126c584"
+        },
+        "verified_identical_to_store_copy": true
+      },
+      "tmp_nixeval_logs": {
+        "source": [
+          "/tmp/nixeval2.log",
+          "/tmp/nixeval3.log"
+        ],
+        "note": "Cited in environment.nixpkgs_source.evidence above but live outside this package (in /tmp, GC/reboot-vulnerable, not part of any Nix store path). Both were still present and copied verbatim.",
+        "copied_to": [
+          "logs/nixeval2.log",
+          "logs/nixeval3.log"
+        ],
+        "sha256": {
+          "logs/nixeval2.log": "2986ba537f47b8fc3ef17127da9bf29d9d191a79a79edf7f9288a92282d34a35",
+          "logs/nixeval3.log": "de7628e88f40f3c3a9e0101b5d0f17068dd818a7d771f2f9f80e88935e8809f2"
+        },
+        "content_nixeval2_log": "evaluating file '\u00absingle-line hang reproduction, ends mid-line with 'shutting down' + 'error: interrupted by the user' after 'waiting for another Nix process to finish fetching input path:/Users/angerman/Projects/zw3rk/jvm-ghc...'\u00bb (full text preserved verbatim in logs/nixeval2.log)",
+        "content_nixeval3_log": "/nix/store/ykxf7hipn2l20snl20g9fzqnw28ba7ah-source (the working resolution; matches environment.nixpkgs_input_out_path recorded above)",
+        "citation_paths_updated": "environment.nixpkgs_source.evidence (see appended ERRATA note in that field) now points to the rescued logs/ copies in addition to the original /tmp citation."
+      }
+    },
+    "S3_independent_scratch_path_recomputation": {
+      "label": "FACT",
+      "claim_under_test": "Reviewer's independent derivation: Nix's --check scratch path for this .drv/out pair is /nix/store/9kj72lmy9dx9r648pmhi69g0rwn7jxhd-selfref-hash-probe, and sha256('<that path>\\n') equals the stale probe_B_check_manufactures_mismatch.check_path_sha256_content value (17328a67d536bc0a6255d7a860a48a73c785023eb1e413c72524abd9873f33aa) recorded above.",
+      "method": "Reproduced Nix derivation-builder.cc:1722-1732's makeStorePath(\"rewrite:<drv basename>:<out basename>\", <zero sha256>, <name>) using this repo's own working nix32/store-path-digest implementation (nix/tool_paths_out_normalize.py: _nix32_encode, _compress_hash, make_fallback_scratch), imported unmodified (not re-derived by hand) with inputs drv_path=/nix/store/7zbwq52nnph6k6i72gx8yr6ilqnc3izg-selfref-hash-probe.drv, declared_out=/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe (both taken from logs/A1-nix-build-selfref.stdout.log and logs/B1-nix-build-check-selfref.stderr.log respectively).",
+      "script": "evidence/S3-recompute-scratch-path.py",
+      "script_output": "evidence/S3-recompute-scratch-path.out",
+      "result": {
+        "computed_scratch_path": "/nix/store/9kj72lmy9dx9r648pmhi69g0rwn7jxhd-selfref-hash-probe",
+        "scratch_path_matches_reviewer": true,
+        "computed_sha256_of_scratch_path_plus_newline": "17328a67d536bc0a6255d7a860a48a73c785023eb1e413c72524abd9873f33aa",
+        "matches_stale_check_path_sha256_content": true
+      },
+      "conclusion": "MATCHED. Independently reproduced (not merely re-quoted from the reviewer): the reviewer's derived scratch path and its sha256 are byte-for-byte confirmed. probe_B_check_manufactures_mismatch.check_path_sha256_content above is therefore now doubly explained -- once as 'the stale hash computed over scratch-path bytes' (this agent's original FACT) and now independently as the exact digest of Nix's own makeStorePath('rewrite:...') scratch-path formula applied to this .drv/out pair. Upgraded to FACT per INV-TEST-002 (personally verified this run, not inherited)."
+    },
+    "S4_S5_residue_record": {
+      "label": "FACT",
+      "note": "Explicit residue inventory as of errata-closure (2026-09-02T04:23:00Z). None of the following were deleted, modified, or touched beyond read/stat -- this is a record, not a cleanup.",
+      "leftover_check_dir": {
+        "path": "/nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe.check",
+        "status": "present, root:nixbld owned, dr-xr-xr-x, not a registered store path, not a GC root, ~128 bytes of content (path.txt + path.sha256)",
+        "disposition": "harmless, GC-removable at Nix's discretion; not deleted by this agent"
+      },
+      "kept_build_dir": {
+        "path": "/nix/var/nix/builds/nix-68631-4200018880",
+        "status": "present, contains .attr-<hash> and env-vars (4712 bytes), owned by _nixbld1:nixbld",
+        "disposition": "harmless, GC-removable at Nix's discretion; not deleted by this agent"
+      },
+      "registered_gc_roots": {
+        "result-selfref": "agent-scratch/2026-09-02-phase0-selfref/result-selfref -> /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe (confirmed live in `nix-store --gc --print-roots` output)",
+        "result-selfref-nonce": "agent-scratch/2026-09-02-phase0-selfref/result-selfref-nonce -> /nix/store/3dwqwgf3bxl4zsp216nh9qisim6q1s9q-selfref-hash-nonce-probe (confirmed live in `nix-store --gc --print-roots` output)",
+        "disposition": "these two ARE the mechanism keeping the probe_A/probe_C store paths alive; intentionally not removed -- doing so would be a destructive store operation outside this task's read-only-nix-queries rule"
+      }
+    }
+  }
+}

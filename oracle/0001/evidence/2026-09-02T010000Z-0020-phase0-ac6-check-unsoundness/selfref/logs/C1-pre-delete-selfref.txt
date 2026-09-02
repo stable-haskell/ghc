@@ -1,0 +1,4 @@
+About to delete: /nix/store/68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe
+basename=68lbxarcpxlkd481x5fjap54pacdman8-selfref-hash-probe
+GUARD OK: matches expected pattern *-selfref-hash-probe
+guard passed

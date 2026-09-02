@@ -1,0 +1,319 @@
+{
+  "_meta": {
+    "labels": "Per AGENTS.md INV-TEST-002: FACT (verified against a file, store query, or command output captured in this run), INFERENCE (follows deductively from stated FACTs), HYPOTHESIS (plausible, not fully verified).",
+    "task": "PLAN.md \u00a74 Phase 0, probe E only (GHC UsageFile mechanism). Probes A-D (selfref/selfref-nonce) are owned by a concurrent agent and are out of scope here.",
+    "date_utc": "2026-09-02",
+    "working_dir": "agent-scratch/2026-09-02-phase0-usagefile/",
+    "fixture": "agent-scratch/2026-09-02-phase0-usagefile/proxy-usagefile.nix"
+  },
+  "environment": {
+    "nix_version": {
+      "label": "FACT",
+      "value": "nix (Nix) 2.35.2"
+    },
+    "system": {
+      "label": "FACT",
+      "value": "aarch64-darwin"
+    },
+    "ghc_store_path": {
+      "label": "FACT",
+      "value": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+      "note": "= flake's own packages.aarch64-darwin.bootstrap-ghc (= pkgs.haskell.compiler.ghc984 in the flake-pinned nixpkgs); confirmed offline-valid via `nix path-info --offline` before any build; narHash sha256-UA6QCIclqk0IswLH5HR19g4kzNSR6K5BbO+09+mUgT0=; never rebuilt or modified in this run."
+    },
+    "nixpkgs_source": {
+      "label": "FACT",
+      "value": "github:NixOS/nixpkgs/07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+      "store_path": "/nix/store/ykxf7hipn2l20snl20g9fzqnw28ba7ah-source",
+      "note": "Pinned in flake.lock (nixpkgs-unstable), narHash sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=. Reached via `builtins.getFlake \"git+file:///Users/angerman/Projects/zw3rk/jvm-ghc?ref=refs/heads/master&rev=cd042a5e8ca24b0887111306800996e7c655f915\"`, NOT via a bare `path:/abs/path` getFlake (the latter copies/hashes the whole dirty untracked-file-heavy working tree on every eval and is very slow on this repo; the rev-locked git+file form reuses the already-cached git-tracked-only source, confirmed <2s offline). Nothing was fetched: `nix flake metadata --offline` and every eval/build below ran fully offline with --option substitute false."
+    },
+    "no_network_fetch_occurred": {
+      "label": "FACT",
+      "value": true,
+      "note": "Every nix eval/build/store command in this run used --offline and, for builds, --option substitute false. All input .drv dependencies (bash-5.3p15, ghc-9.8.4, stdenv-darwin-no-cc) were verified nix-path-info-valid offline before the first build."
+    }
+  },
+  "derivation": {
+    "drv_path": {
+      "label": "FACT",
+      "value": "/nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv"
+    },
+    "declared_out": {
+      "label": "FACT",
+      "value": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe"
+    },
+    "nativeBuildInputs": {
+      "label": "FACT",
+      "value": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4"
+    },
+    "recipe": "mkdir -p $out/include $out/lib src; echo '#define PROBE 1' > $out/include/probe.h; write CPP-using src/M.hs; ghc -c src/M.hs -I$out/include -odir $out/lib -hidir $out/lib -fforce-recomp; ghc --show-iface $out/lib/M.hi > $out/lib/M.hi.txt"
+  },
+  "E1_first_realization": {
+    "label": "FACT",
+    "out_path": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe",
+    "build_exit_code": 0,
+    "narHash": "sha256-zhxWrMeKDgE5ID3DAq9X7GAUO1eLhrgb2lewyaVNHIw=",
+    "narSize": 4824,
+    "M_hi_sha256": "7b53f7c412cc41a94603b99b4a25f9bef5518af093801e62f8c867917815765d",
+    "M_hi_txt_sha256": "2e939a5580f61cabde691b69a8cece38622ca30023b0f7ac5288d15f2075fa54",
+    "M_hi_size_bytes": 895,
+    "interface_hash": "6508167e08d070bb53531d51cee5a225",
+    "ABI_hash": "3ca96b4463449612c4e15dcffef4e03a",
+    "export_list_hash": "386176149aeed96ede11c5c40b26ed90",
+    "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+    "flag_hash": "2f3ec536fb0bb896be46cb6a509dff00",
+    "opt_hash": "955e448e1e1f1ea9605f0387a8af1d2c",
+    "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+    "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+    "src_hash": "5fcbbebe19c2e0e54e2cc27445b322eb",
+    "usagefile_token": "addDependentFile \"/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe/include/probe.h\" 87a81f27240ff6ed3fd5d2ec410de9e0",
+    "note": "Built directly at the declared/canonical path (first realization, output previously absent). No Nix output rewrite occurred (scratchPath == finalStorePath), so this M.hi is internally consistent by construction: GHC recorded and hashed the same (canonical) path it was compiled with."
+  },
+  "E2_check": {
+    "command": "nix-build --check --keep-failed <drv> --option substitute false --no-out-link",
+    "exit_code": {
+      "label": "FACT",
+      "value": 1
+    },
+    "stderr_signature": {
+      "label": "FACT",
+      "value": "error: derivation '/nix/store/49sdwhr6d41bv1x44zhz2wc8xb920lbs-ghc-usagefile-probe.drv' may not be deterministic: output \"/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe\" differs from \"/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe.check\""
+    },
+    "check_path": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe.check",
+    "check_path_registered_in_nix_db": {
+      "label": "FACT",
+      "value": false,
+      "note": "`nix path-info --offline` on the .check path errors 'is not valid' \u2014 matches PLAN \u00a72 FACT that bmCheck never registers (derivation-builder.cc:1633)."
+    },
+    "check_M_hi_sha256": "36cf3ed4335ca83080b3976e3fc480e792cb3808e69d802c19238ed9ff173f85",
+    "check_M_hi_txt_sha256": "4bcc016a05fbd71d49e399ed1fa5ef12d6ebbe4d71d0d970436080d8b5462e58",
+    "check_M_hi_size_bytes": 898,
+    "field_by_field_vs_E1": {
+      "interface_hash": {
+        "E1": "6508167e08d070bb53531d51cee5a225",
+        "E2_check": "ca8c8098c49ef2d1daaacc9ca3da89be",
+        "equal": false
+      },
+      "ABI_hash": {
+        "E1": "3ca96b4463449612c4e15dcffef4e03a",
+        "E2_check": "3ca96b4463449612c4e15dcffef4e03a",
+        "equal": true
+      },
+      "export_list_hash": {
+        "E1": "386176149aeed96ede11c5c40b26ed90",
+        "E2_check": "386176149aeed96ede11c5c40b26ed90",
+        "equal": true
+      },
+      "orphan_hash": {
+        "E1": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "E2_check": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "equal": true
+      },
+      "flag_hash": {
+        "E1": "2f3ec536fb0bb896be46cb6a509dff00",
+        "E2_check": "baae13f669ca721b8188408d2a25959d",
+        "equal": false
+      },
+      "opt_hash": {
+        "E1": "955e448e1e1f1ea9605f0387a8af1d2c",
+        "E2_check": "955e448e1e1f1ea9605f0387a8af1d2c",
+        "equal": true
+      },
+      "hpc_hash": {
+        "E1": "93b885adfe0da089cdf634904fd59f71",
+        "E2_check": "93b885adfe0da089cdf634904fd59f71",
+        "equal": true
+      },
+      "plugin_hash": {
+        "E1": "ad164012d6b1e14942349d58b1132007",
+        "E2_check": "ad164012d6b1e14942349d58b1132007",
+        "equal": true
+      },
+      "src_hash": {
+        "E1": "5fcbbebe19c2e0e54e2cc27445b322eb",
+        "E2_check": "5fcbbebe19c2e0e54e2cc27445b322eb",
+        "equal": true
+      }
+    },
+    "field_by_field_label": "FACT (values extracted verbatim from `ghc --show-iface` on both sides, captured in evidence/E1-M.hi.txt and evidence/E2-check-M.hi.txt; also logs/22-E2-diff-show-iface.txt)",
+    "usagefile_token_in_check": {
+      "label": "FACT",
+      "value": "addDependentFile \"/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe/include/probe.h\" 87a81f27240ff6ed3fd5d2ec410de9e0",
+      "note": "Byte-identical text to E1's token (same canonical path, same content-hash of probe.h). Confirmed also via `strings -a` on both M.hi binaries (logs/24-E1-strings.txt, logs/25-E2check-strings.txt): every /nix/store path string visible in the .check M.hi is already the CANONICAL path, not a scratch path -- i.e. Nix's post-build hash-part rewrite (outputRewrites, derivation-builder.cc:1260-1261) already ran before the .check output was written to disk."
+    },
+    "check_interface_self_inconsistent": {
+      "label": "FACT",
+      "value": true,
+      "reasoning": "The .check M.hi's embedded UsageFile path text is byte-identical (same string, same probe.h content-hash) to E1's canonical-build M.hi, yet the .check M.hi's recorded 'interface hash' field differs from E1's (ca8c8098... vs 6508167e...). Since the visible/embedded content is textually identical between the two builds after Nix's rewrite, an interface hash computed consistently over that content would have to match E1's -- it does not. This proves the stored interface hash in .check reflects the hash GHC computed AT BUILD TIME over the pre-rewrite (scratch-$out) bytes, which Nix's byte-for-byte RewritingSink pass does not (and cannot) recompute. The .check M.hi therefore carries a stored hash that is stale relative to its own (rewritten) visible content -- self-inconsistent by construction.",
+      "additional_evidence": "M.o (the compiled object code) is byte-identical between E1 and .check (cmp exit 0) -- the divergence is confined to the interface file's serialized metadata (UsageFile path + include-search-path list), not codegen."
+    },
+    "deviation_from_plan_expectation": {
+      "label": "FACT + INFERENCE",
+      "value": "PLAN.md \u00a74 Phase 0 expected 'ABI/src/flags to be EQUAL and only the interface hash to differ.' Observed: flag_hash ALSO differs (ABI/export-list/orphan/opt/hpc/plugin/src all equal; interface hash AND flag hash both differ). INFERENCE: GHC's IfaceDynFlags record (compiler/GHC/Iface/Flags.hs in the ghc-src input, /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source, line 35) has a field `ifacePaths :: [String]` that is fingerprinted into mi_flag_hash; this almost certainly captures the literal `-I$out/include` argument text, which differs between the scratch and canonical builds for the same reason the UsageFile path does. This is a second, independent leakage path for $out into the interface's hash fields, specific to this probe's use of an $out-rooted -I flag (rather than a difference in the underlying mechanism). The check_M_hi is 3 bytes larger than E1's M.hi (898 vs 895); cause not fully traced (HYPOTHESIS: differing serialized length of the ifacePaths string table entry before vs after rewrite) but is consistent with, not contradictory to, the flag-hash finding."
+    }
+  },
+  "E3_delete_and_rebuild": {
+    "label": "FACT",
+    "guardrail_checks_before_delete": {
+      "path_deleted": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe",
+      "basename": "9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe",
+      "matches_probe_name": true,
+      "matches_forbidden_oracle_name_or_hash": false,
+      "out_link_removed_before_delete": true
+    },
+    "store_delete_exit_code": 0,
+    "path_confirmed_absent_after_delete": true,
+    "rebuild_landed_at_same_path": {
+      "value": true,
+      "path": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe"
+    },
+    "narHash_E1": "sha256-zhxWrMeKDgE5ID3DAq9X7GAUO1eLhrgb2lewyaVNHIw=",
+    "narHash_E3": "sha256-zhxWrMeKDgE5ID3DAq9X7GAUO1eLhrgb2lewyaVNHIw=",
+    "narHash_equal": true,
+    "M_hi_sha256_E1": "7b53f7c412cc41a94603b99b4a25f9bef5518af093801e62f8c867917815765d",
+    "M_hi_sha256_E3": "7b53f7c412cc41a94603b99b4a25f9bef5518af093801e62f8c867917815765d",
+    "M_hi_txt_sha256_E1": "2e939a5580f61cabde691b69a8cece38622ca30023b0f7ac5288d15f2075fa54",
+    "M_hi_txt_sha256_E3": "2e939a5580f61cabde691b69a8cece38622ca30023b0f7ac5288d15f2075fa54",
+    "byte_identical": {
+      "M_hi": true,
+      "M_hi_txt": true,
+      "note": "Verified by both sha256 equality and `cmp` (exit 0) against the E1 evidence copies (evidence/E1-M.hi, evidence/E1-M.hi.txt vs the fresh rebuild's lib/M.hi, lib/M.hi.txt)."
+    }
+  },
+  "matches_199_seed_signature": {
+    "label": "FACT",
+    "value": false,
+    "reasoning": "Strict criterion as specified: true iff ABI/src/flags hashes are equal AND only the interface hash differs. Observed: ABI hash equal, src hash equal, but flag hash also differs (not equal). Therefore the strict criterion is not met by this probe. Note this is a narrower miss, not a refutation of the underlying mechanism: ABI hash, src hash, export-list hash, orphan hash, opt_hash, hpc_hash, and plugin_hash are ALL equal between E1 and E2-check, and the interface hash differs for exactly the mechanism the seed census attributes to the 199-file class (a $out-embedded UsageFile/addDependentFile path folded into the interface hash). The additional flag_hash divergence is attributable (see deviation_from_plan_expectation above) to this probe's specific choice of an $out-rooted -I flag, which independently leaks $out into GHC's ifacePaths/flag fingerprint -- a second, closely related but formally distinct channel, not evidence against the UsageFile mechanism itself."
+  },
+  "pass": {
+    "label": "FACT",
+    "value": true,
+    "reasoning": "E3 (delete-and-rebuild) is byte-identical to E1 (sha256 and narHash equal on both M.hi and M.hi.txt) AND E2 (--check) failed (exit 1) with the exact stale-hash 'may not be deterministic' signature, with the .check M.hi shown self-inconsistent relative to its own rewritten content. Both conjuncts required by the task's pass definition are satisfied."
+  },
+  "kill_triggered": {
+    "label": "FACT",
+    "value": false,
+    "reasoning": "Neither kill condition holds: E3 == E1 (delete-and-rebuild did reproduce byte-for-byte), and E2 did fail (exit 1, stale-hash signature). No stop-and-report condition was triggered."
+  },
+  "guardrails_observed": {
+    "no_selfref_files_touched": true,
+    "no_native_ghc_oracle_build_attempted": true,
+    "only_probe_store_path_deleted": true,
+    "forbidden_oracle_path_frvy7jwa_never_referenced_or_deleted": true,
+    "ghc984_dependency_never_deleted_or_rebuilt": true,
+    "every_nix_command_under_timeout_600": true,
+    "every_nix_command_offline_and_substitute_false": true,
+    "git_status_porcelain_uno_empty_at_finish": {
+      "label": "FACT",
+      "value": true,
+      "note": "`git status --porcelain=v1 -uno` produced no output; no tracked file was edited; PLAN.md untouched; no commit made."
+    }
+  },
+  "errata": {
+    "_meta": {
+      "reviewer_verdict": "ACCEPT-WITH-ERRATA",
+      "errata_closed_utc": "2026-09-02T04:23:00Z",
+      "policy": "All entries below are additive: no field recorded by the original probe run (above) was deleted or silently overwritten. Where the reviewer's errata corrects a claim, the original claim is preserved above and marked superseded here with reasoning."
+    },
+    "U3_urgent_rescue": {
+      "label": "FACT",
+      "status": "RESCUED \u2014 the probe-E .check directory was still present, unregistered and root-owned, when this errata-closure session began; the binary M.hi (the primary artifact -- only the .txt dump had been kept previously) was copied out first, before any other errata work.",
+      "source_dir": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe.check",
+      "source_file": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe.check/lib/M.hi",
+      "copied_to": "evidence/E2-check-M.hi",
+      "sha256": "36cf3ed4335ca83080b3976e3fc480e792cb3808e69d802c19238ed9ff173f85",
+      "cross_check": "sha256 matches the already-recorded E2_check.check_M_hi_sha256 field above (36cf3ed4...) verbatim, and matches the source-store copy byte-for-byte (verified with sha256sum on both paths at rescue time).",
+      "size_bytes": 898,
+      "note": "The .check dir also still contains include/probe.h and lib/{M.hi.txt,M.o}, all previously already captured as text/hash in the original record (logs/21-E2-check-SHA256SUMS, evidence/E2-check-M.hi.txt); M.hi was the one binary artifact not yet durably saved outside the ephemeral store scratch dir. It is used below (U2) for direct byte-offset re-verification."
+    },
+    "U1_ifacePaths_attribution_correction": {
+      "status": "SUPERSEDED \u2014 original attribution was WRONG; the underlying conclusion (flag_hash also diverges, second $out-leakage channel distinct from UsageFile/interface-hash) is RIGHT and stands.",
+      "original_claim_preserved_at": "E2_check.deviation_from_plan_expectation (unmodified above)",
+      "original_claim_was": "\"GHC's IfaceDynFlags record ... has a field `ifacePaths :: [String]` ... this almost certainly captures the literal `-I$out/include` argument text\" -- attributes the flag_hash divergence to ifacePaths.",
+      "why_wrong": {
+        "label": "FACT",
+        "verified_against": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source (the ghc-src input named in the original record)",
+        "ifacePaths_definition": "compiler/GHC/Iface/Flags.hs:35  -- field `ifacePaths :: [String]` in the IfaceDynFlags record.",
+        "ifacePaths_value": "compiler/GHC/Iface/Recomp/Flags.hs:84  -- `paths = [ hcSuf ]`, then compiler/GHC/Iface/Recomp/Flags.hs:99  -- `f = IfaceDynFlags mainis safeHs lang exts cpp js cmm paths prof ticky codegen fat_iface debugLevel callerCcFilters` (paths is positional arg 8, matching ifacePaths field 8). ifacePaths is therefore ALWAYS exactly [hcSuf] (the -hcsuf flag, unrelated to -I). It never contains -I/include-path text and cannot be the channel for this probe (which passes no -hcsuf at all, so ifacePaths is a constant across E1/E2 here).",
+        "odir_hidir_excluded_by_design": "compiler/GHC/Iface/Recomp/Flags.hs:138-165, 'Note [path flags and recompilation]': explicitly documents that -osuf, -odir, -hisuf, -hidir, -stubdir, and -i (importPaths) are ALL deliberately omitted from the flag fingerprint, with the stated rationale '...the user must have passed the correct ones...we don't want this to force recompilation.' Confirms task instruction: -odir/-hidir do NOT enter the flag hash."
+      },
+      "correct_attribution": {
+        "label": "FACT",
+        "mechanism": "-I flags enter the flag hash via ifaceCppOptions (NOT ifacePaths): compiler/GHC/Iface/Recomp/Flags.hs:56-62 (Haskell-CPP block of fingerprintDynFlags) -- `cpp = IfaceCppOptions { ifaceCppIncludes = map normalise $ flattenIncludes includePathsMinusImplicit, ifaceCppOpts = picPOpts dflags, ifaceCppSig = opt_P_signature dflags }`, specifically line 58 for ifaceCppIncludes. `includePathsMinusImplicit` derives from DynFlags' includePaths (populated by every -I flag, including this probe's `-I$out/include`), with only the *implicit* quote-include-path (the source file's own directory) stripped -- see the adjacent 'Note [Implicit include paths]'. `f = IfaceDynFlags mainis safeHs lang exts cpp js cmm paths ...` (line 99) places this `cpp` value at ifaceCppOptions (record field 5), which IS fingerprinted into the returned Fingerprint (`computeFingerprint nameio f`, line 100) that becomes mi_flag_hash.",
+        "citations": [
+          "compiler/GHC/Iface/Recomp/Flags.hs:56-62 (ifaceCppOptions/ifaceCppIncludes construction)",
+          "compiler/GHC/Iface/Recomp/Flags.hs:99-100 (IfaceDynFlags construction + computeFingerprint)",
+          "compiler/GHC/Iface/Flags.hs:32 (ifaceCppOptions :: IfaceCppOptions field) and :35 (ifacePaths :: [String] field, for contrast)"
+        ]
+      },
+      "odir_hidir_do_not_enter_flag_hash": {
+        "label": "FACT",
+        "value": true,
+        "citation": "compiler/GHC/Iface/Recomp/Flags.hs:138-165 'Note [path flags and recompilation]', bullet '-osuf, -odir, -hisuf, -hidir' (lines 143-150): 'If GHC decides that it does not need to recompile, then it must have found an up-to-date .hi file and .o file. There is no point recording these flags...'"
+      },
+      "conclusion_status": "The task's overall conclusion (E2_check.deviation_from_plan_expectation.value: flag_hash diverges in addition to interface_hash, a second independent $out-leakage channel specific to this probe's -I$out/include flag) is CORRECT and unchanged. Only the mechanism attribution (which field carries it) was wrong: it is ifaceCppOptions.ifaceCppIncludes, not ifacePaths."
+    },
+    "U2_byte_diff_upgraded_to_fact": {
+      "label": "FACT",
+      "status": "UPGRADED from HYPOTHESIS (original record: 'cause not fully traced (HYPOTHESIS: differing serialized length of the ifacePaths string table entry before vs after rewrite)') to FACT, with mechanism and byte-level verification, and the ifacePaths misattribution in that HYPOTHESIS text also corrected (see U1 -- the mechanism is the two changed Fingerprints re-encoding at different LEB128 lengths, not an ifacePaths string-table entry).",
+      "mechanism": {
+        "word64_leb128_encoding": "compiler/GHC/Utils/Binary.hs:894-896 -- `instance Binary Word64 where put_ = putULEB128; get = getULEB128`. ULEB128 is variable-length: the serialized byte count of a Word64 depends on its numeric value, not fixed at 8 bytes.",
+        "fingerprint_is_two_word64s": "compiler/GHC/Utils/Binary.hs:1864-1866 -- `instance Binary Fingerprint where put_ h (Fingerprint w1 w2) = do put_ h w1; put_ h w2`. A Fingerprint (used for interface_hash and flag_hash, among others) serializes as two back-to-back ULEB128-encoded Word64s.",
+        "consequence": "Because interface_hash AND flag_hash both changed value between E1 and E2-check (see field_by_field_vs_E1 above), their ULEB128 encodings can and did change length, shifting the byte offset of every subsequent field in the serialized .hi -- including the header's own internal pointer table, which records byte offsets of later sections as fixed-width 4-byte big-endian integers early in the file."
+      },
+      "byte_level_reverification": {
+        "label": "FACT \u2014 personally verified this run against evidence/E1-M.hi (895 bytes) and the rescued evidence/E2-check-M.hi (898 bytes, see U3_urgent_rescue)",
+        "method": "xxd -s 0x18 -l 24 on both files, plus `cmp -l` for a full byte-diff census.",
+        "E1_bytes_0x1c_0x27": "00 00 03 7e  00 00 01 b5  00 00 01 aa",
+        "E2_check_bytes_0x1c_0x27": "00 00 03 81  00 00 01 b8  00 00 01 ad",
+        "as_big_endian_u32": {
+          "offset_0x1c": "0x0000037e (894) -> 0x00000381 (897), delta +3",
+          "offset_0x20": "0x000001b5 (437) -> 0x000001b8 (440), delta +3",
+          "offset_0x24": "0x000001aa (426) -> 0x000001ad (429), delta +3"
+        },
+        "matches_task_specified_values": "037e/01b5/01aa -> 0381/01b8/01ad, +3 -- EXACT MATCH, independently reproduced via xxd, not copied from the task description.",
+        "total_differing_bytes_cmp_l": 794,
+        "matches_task_specified_total": "794 differing bytes between 895-byte E1 and 898-byte E2-check -- EXACT MATCH.",
+        "interpretation": "The +3 shift at each of the 3 header pointer fields is consistent with the two changed Fingerprints (interface_hash, flag_hash; 4 Word64s total across both) re-encoding at very slightly longer ULEB128 lengths in the .check build, cascading a constant +3-byte offset shift through the rest of the header's pointer table and everything after it -- which also accounts for the file growing by exactly 3 bytes (895 -> 898) and for the bulk of the file (794/898 bytes, all content at or after the first shifted pointer) reading as 'different' under a byte-for-byte cmp even though the actual semantic content (ABI/export-list/orphan/opt/hpc/plugin/src, per field_by_field_vs_E1 above) is unchanged."
+      },
+      "also_explains_200000Z_package": {
+        "label": "FACT (cross-referenced, read-only, not modified)",
+        "source": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/conclusion.json (tracked file, outside this task's scope -- read only, not edited)",
+        "quote": "inferences[0]: '...Base.hi lengths differ 267400 vs 267399; review F2'",
+        "interpretation": "Same +1-byte-per-changed-Fingerprint LEB128 re-encoding mechanism, at a different (unidentified from here) number of changed Fingerprint fields in that package's Data.Array.Base.hi, producing a 1-byte rather than 3-byte total length delta. Not independently re-traced byte-by-byte in that package's file (out of this task's scope) -- cited as corroborating cross-evidence only."
+      }
+    },
+    "U4_matches_199_seed_signature_dual_reading": {
+      "label": "FACT (both readings independently verified this session)",
+      "status": "The original matches_199_seed_signature.value=false above is CORRECT under the strict literal criterion as originally specified, and is PRESERVED UNCHANGED. That criterion was mis-specified for a bare probe (it implicitly assumed no independent flag-hash channel, which this probe's -I$out/include flag opens -- see U1/U2). Both readings are recorded side by side below; neither overwrites the original.",
+      "reading_a_strict_literal": {
+        "label": "FACT",
+        "value": false,
+        "criterion": "ABI/src/flags hashes EQUAL and ONLY interface hash differs (as literally specified in the original task and in matches_199_seed_signature.reasoning above).",
+        "result": "FALSE -- flag_hash also differs in this probe (baae13f6... vs 2f3ec536...), so the strict criterion is not met."
+      },
+      "reading_b_corrected": {
+        "label": "FACT",
+        "value": "SUPERSET -- consistent with, not contradicting, the 199-seed class",
+        "reasoning": "This bare probe (a standalone -I$out/include CPP flag with no other project-level flag-hash stabilization applied) is a SUPERSET of the 199-seed residual: it opens a second channel (the flag-hash / ifaceCppOptions.ifaceCppIncludes channel, U1/U2 above) that the live build's Rev42/Rev48 `stabilize_out_rooted_includes_and_outdirs` step already closes by construction (it normalizes/derelativizes $out-rooted include and output-dir flags before they reach GHC), leaving only the UsageFile/interface-hash channel that stabilizer step cannot close (because addDependentFile paths are recorded from inside GHC's own CPP/dependent-file tracking, not from the driver's flag list). The bare probe therefore correctly shows BOTH channels open at once; the 199-seed census shows only the channel the stabilizer cannot close, with the channel it CAN close already closed.",
+        "independent_verification_of_199_seed_claim": {
+          "label": "FACT \u2014 personally re-queried this session, not merely re-quoted from the reviewer",
+          "source": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/classification-corrected.json (tracked file, outside this task's scope -- read only, not edited)",
+          "method": "python3: loaded classification-corrected.json, filtered rows where seed_class == 'usagefile_out_selfref_nix_scratch_to_canonical_remap' (the 199-row 'pure UsageFile remap' class per that package's conclusion.json n_usagefile_out_remap_seeds=199), and tabulated each row's differing_printed_hash_fields and equal_printed_hash_fields.",
+          "result": {
+            "n_remap_class_rows": 199,
+            "differing_printed_hash_fields_across_all_199": "exactly ('interface hash',) in all 199 rows -- no other field ever appears as differing",
+            "flags_fingerprint_field_status_across_all_199": "'flags: fingerprint' (that dataset's label for the flag hash) appears in equal_printed_hash_fields in all 199 rows -- never in differing_printed_hash_fields"
+          },
+          "conclusion": "CONFIRMED: 199/199 remap-class rows differ in interface hash ONLY, with flag hash equal in every one -- exactly as the reviewer stated. Independently reproduced by this agent by loading and filtering the dataset directly, not by trusting the reviewer's summary."
+        }
+      }
+    },
+    "U5_gc_root_note": {
+      "label": "FACT",
+      "path": "agent-scratch/2026-09-02-phase0-usagefile/.cache/probe-usagefile-rebuild",
+      "target": "/nix/store/9jnq8c8kzgsg38accsyicf1bmvqvvv8k-ghc-usagefile-probe",
+      "verification": "Confirmed present as a live entry in `nix-store --gc --print-roots` output this session (symlink from .cache/probe-usagefile-rebuild to the E1/E3 probe out path).",
+      "disposition": "This IS the mechanism keeping the E1/E3 probe store path (and thus evidence/E1-M.hi, evidence/E3-M.hi's underlying store contents) alive against GC. Intentionally left in place, not removed -- removing a registered GC root is a destructive store operation outside this task's read-only-nix-queries rule."
+    }
+  }
+}
