@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6747,
+  "file_count": 6750,
   "files": [
     {
       "path": ".envrc",
@@ -32470,6 +32470,11 @@
       "sha256": "9b5b2b7837b3030044ffe66f22864c99cfeed0d195a3daf43c7a2f5b266906bd"
     },
     {
+      "path": "scripts/supervise_nix_realization.py",
+      "bytes": 16649,
+      "sha256": "b15a43f5fd79cbac3a9ce6f6d55ff086be387b0752144bdc1d1a3404237309bc"
+    },
+    {
       "path": "scripts/update_hashes.py",
       "bytes": 2053,
       "sha256": "7360bc87c6053fdc56c73f5961a4555cf5e40b47baf8d6ea444f5d6b230b4eda"
@@ -32978,6 +32983,11 @@
       "path": "tests/provenance/test_nix_path_info_store_local_049000Z.py",
       "bytes": 12557,
       "sha256": "26f5bb146d93fb5ebf8799df497e630338085fcd27f1bf9c542306c7976be8a9"
+    },
+    {
+      "path": "tests/provenance/test_no_live_authorized_markers.py",
+      "bytes": 1995,
+      "sha256": "cfd4ff787f16c192fc87b432a98c5e827ca3a64ea8c5b4928c5afad536f08ee0"
     },
     {
       "path": "tests/provenance/test_opaque_iface_hash_usagefile_out_114900Z.py",
@@ -33723,6 +33733,11 @@
       "path": "tests/provenance/test_stage1_index_units_inject.py",
       "bytes": 10098,
       "sha256": "e1fd0886aaf13435667d27ce6e4806a6bcf3f653f8c54f7639fe1067f18fe14f"
+    },
+    {
+      "path": "tests/provenance/test_supervise_nix_realization.py",
+      "bytes": 16653,
+      "sha256": "96b0a2a71daab89d2098a9f322908313a4150a5a3d3dbcc77b8ba798df7d8441"
     },
     {
       "path": "tests/provenance/test_supervisor_launch_verification.py",
