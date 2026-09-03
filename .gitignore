@@ -25,3 +25,8 @@
 *.tmp
 *.swp
 .DS_Store
+
+# Python bytecode: never tracked. 213 .pyc files were swept into a
+# commit by `git add tests/provenance/` on 2026-09-02; 18 had leaked earlier.
+__pycache__/
+*.pyc
