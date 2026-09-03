@@ -1,0 +1,1 @@
+AUTHORIZED 2026-09-03T06:32:53Z operator=moritz@zw3rk.com rule14=true attempts_permitted=1 drv=/nix/store/9zvzh4aylg7fbrxzkr7096b0bxc9060l-ghc-jvm-native-oracle-9.14.drv expected_out=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14 head=5e3106a061d975389afeaa3381f495df1b1ce07d mode=c3-host-all-third-realization-pair2 no_check=true no_rebuild=true

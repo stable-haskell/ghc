@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "supervisor-v2-outcome",
+  "drv": "/nix/store/9zvzh4aylg7fbrxzkr7096b0bxc9060l-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14",
+  "nix_exit": 0,
+  "stop_reason": null,
+  "wall_seconds": 6673.493574499851,
+  "expected_out_exists": true,
+  "path_info_ok": true,
+  "path_info_detail": "",
+  "path_info_probe": "nix_realization_evaluate.path_info_ok (default store, run=subprocess.run)",
+  "bin_ghc_ok": true,
+  "out_link_target": null,
+  "valid_realization": true,
+  "progress_signals": [
+    "nix_log_bytes",
+    "out:stage*/logs/**/*"
+  ]
+}

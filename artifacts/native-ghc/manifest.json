@@ -3,11 +3,11 @@
   "goal_id": "0020",
   "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
   "ghc_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
-  "nix_derivation": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
-  "nix_output_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
-  "nix_output_hash": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
-  "binary_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc",
-  "binary_sha256": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+  "nix_derivation": "/nix/store/9zvzh4aylg7fbrxzkr7096b0bxc9060l-ghc-jvm-native-oracle-9.14.drv",
+  "nix_output_path": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14",
+  "nix_output_hash": "sha256:11i3ib8jznyvb5wllclpppj288n4vy4mfx8f9aiks8sn56kh1x5d",
+  "binary_path": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "binary_sha256": "4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483",
   "network": "disabled",
   "build_offline": true,
   "project_git_commit_id": "GIT_COMMIT_ID",
@@ -104,5 +104,35 @@
       "identity": "sha256:84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652 (10240 zero-byte tar, 0 members); gzip mtime not pinned; not a drv input; not a Hackage index"
     }
   ],
-  "notes": "Offline native GHC 9.14 oracle from P-GHCBOOT-GITENV at HEAD 47d2a23. --offline nix build .#native-ghc. ghc --info Project Git commit id remains the placeholder GIT_COMMIT_ID (Version.hs quotes). Identity is src narHash + drv/output/binary hashes. Not Goal 0020 complete until isolated review."
+  "notes": "Offline native GHC 9.14 oracle from P-GHCBOOT-GITENV at HEAD 47d2a23. --offline nix build .#native-ghc. ghc --info Project Git commit id remains the placeholder GIT_COMMIT_ID (Version.hs quotes). Identity is src narHash + drv/output/binary hashes. Not Goal 0020 complete until isolated review.",
+  "reproducibility": {
+    "method": "preserve -> delete -> rebuild at the identical declared $out; never nix-build --check, which on aarch64-darwin builds into a makeFallbackPath scratch path and blind-rewrites hash parts afterwards, making it an unsound instrument for a self-referential output",
+    "realizations": 3,
+    "clean_pairs": 2,
+    "binary_sha256_all_realizations": "4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483",
+    "subtree_sha256_sri": {
+      "bin": "sha256-jQC+yIHibPltdNZD9Le2njAljo8WKiWiH4f4X9Y9SGU=",
+      "lib": "sha256-5zE8zOpxILG08rwIy2hpAhQkOyoQ0ziA4Nj5d7IJTAk=",
+      "share": "sha256-M5QYdZ/kvANYIq3qk79oiz7i9GJ4PyU8wR6WQZxyzE0="
+    },
+    "per_pair_differing_files": 248,
+    "differing_under_bin_lib_share": 0,
+    "differing_object_or_interface_files": 1,
+    "differing_object_or_interface_detail": "stage2/.../ghc-iserv-9.14-ghc-iserv/build/ghc-iserv/ghc-iserv-tmp/Main.hi (H7: include-dirs: . puts a nonce-rooted -I into ifaceCppIncludes; its .o and the ghc-iserv binary are identical)",
+    "residue_classes": [
+      "build-directory nonce (139)",
+      "autoconf config.log recording live host load",
+      "Cabal Binary caches embedding timestamps",
+      "ghc-iserv .hi (H7)"
+    ],
+    "ac6_binary_sha256_clause": "MET",
+    "ac6_nix_output_hash_clause": "NOT MET -- build-tree nonce/host-state/timestamp residue; reachable only by moving the build tree to a second output",
+    "not_proof": "H9: two clean pairs BOUND the per-pair flip rate; they do not establish zero. Under -j the observed rate was ~0.7, so one clean pair occurs ~30% of the time by chance and two ~9%. Confidence rests on the mechanism (a single worker removes every schedule-dependent input), not on the draws.",
+    "scope": "repeatability on this host, this Nix (2.35.2), this toolchain. Cross-host reproducibility is not claimed.",
+    "supersedes": {
+      "drv": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
+      "out": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
+      "bin": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af"
+    }
+  }
 }

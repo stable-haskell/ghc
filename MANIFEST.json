@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6732,
+  "file_count": 6734,
   "files": [
     {
       "path": ".envrc",
@@ -46,8 +46,8 @@
     },
     {
       "path": "artifacts/native-ghc/manifest.json",
-      "bytes": 4490,
-      "sha256": "498704da06cbdd1566a985359a8e1f89f2bc8d6f2167aec32510a157b8efedf3"
+      "bytes": 6652,
+      "sha256": "5821cbfece76588b628a7f462b96575312a18744483034002d8bbd68d3a0e546"
     },
     {
       "path": "artifacts/native-ghc/runtime-closure.json",
@@ -32226,8 +32226,8 @@
     },
     {
       "path": "schemas/native-ghc-artifact.schema.json",
-      "bytes": 1692,
-      "sha256": "d50b59846554cb9f0363d328fba5e20195c1e83ab96eeaff016dff82c55492d5"
+      "bytes": 4049,
+      "sha256": "484eafd5e9126c3d5a8521be44a84a574b31e05c673541ad7f091ba6006168fe"
     },
     {
       "path": "schemas/profile.schema.json",
@@ -32898,6 +32898,11 @@
       "path": "tests/provenance/test_no_live_authorized_markers.py",
       "bytes": 1995,
       "sha256": "cfd4ff787f16c192fc87b432a98c5e827ca3a64ea8c5b4928c5afad536f08ee0"
+    },
+    {
+      "path": "tests/provenance/test_no_tracked_build_artifacts.py",
+      "bytes": 7103,
+      "sha256": "e59c4047722d7035fdf9b4bcd079db30fa918940f0bef280c1422bc1c81799d4"
     },
     {
       "path": "tests/provenance/test_opaque_iface_hash_usagefile_out_114900Z.py",
@@ -33583,6 +33588,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_hold_census_fix_sufficiency_231000Z.py",
       "bytes": 1504,
       "sha256": "52c3e2cf08204ed5e175e157210d03c0b258c93ae38b75f7e8114ff1514f1131"
+    },
+    {
+      "path": "tests/provenance/test_optp_unit_backpack_host_make_exclusion.py",
+      "bytes": 15893,
+      "sha256": "884bf5d48998a261ca001a967a45a7223fc3521ea71b7c91de7286d526049e71"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

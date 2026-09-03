@@ -19,8 +19,12 @@
     "inputs"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "goal_id": { "const": "0020" },
+    "schema_version": {
+      "const": 1
+    },
+    "goal_id": {
+      "const": "0020"
+    },
     "ghc_rev": {
       "type": "string",
       "minLength": 40,
@@ -30,32 +34,144 @@
       "type": "string",
       "pattern": "^sha256-[A-Za-z0-9+/=]+$"
     },
-    "nix_derivation": { "type": "string", "minLength": 1 },
-    "nix_output_path": { "type": "string", "minLength": 1 },
-    "nix_output_hash": { "type": "string", "minLength": 1 },
-    "binary_path": { "type": "string", "minLength": 1 },
+    "nix_derivation": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nix_output_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nix_output_hash": {
+      "type": "string",
+      "minLength": 1
+    },
+    "binary_path": {
+      "type": "string",
+      "minLength": 1
+    },
     "binary_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "network": { "const": "disabled" },
-    "build_offline": { "const": true },
-    "project_git_commit_id": { "type": "string" },
-    "compiler_version": { "type": "string" },
+    "network": {
+      "const": "disabled"
+    },
+    "build_offline": {
+      "const": true
+    },
+    "project_git_commit_id": {
+      "type": "string"
+    },
+    "compiler_version": {
+      "type": "string"
+    },
     "inputs": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "kind", "identity"],
+        "required": [
+          "id",
+          "kind",
+          "identity"
+        ],
         "properties": {
-          "id": { "type": "string" },
-          "kind": { "type": "string" },
-          "identity": { "type": "string" }
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "identity": {
+            "type": "string"
+          }
         }
       }
     },
-    "notes": { "type": "string" }
+    "notes": {
+      "type": "string"
+    },
+    "reproducibility": {
+      "type": "object",
+      "description": "Evidence that the bound binary reproduces. Added 2026-09-03: the schema could not previously express Goal 0020's central result, so a manifest could bind a binary without recording whether it had ever been shown reproducible.",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "realizations",
+        "clean_pairs",
+        "binary_sha256_all_realizations",
+        "ac6_binary_sha256_clause",
+        "ac6_nix_output_hash_clause",
+        "not_proof",
+        "scope"
+      ],
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "realizations": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "clean_pairs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "binary_sha256_all_realizations": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "subtree_sha256_sri": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "per_pair_differing_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "differing_under_bin_lib_share": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "differing_object_or_interface_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "differing_object_or_interface_detail": {
+          "type": "string"
+        },
+        "residue_classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ac6_binary_sha256_clause": {
+          "enum": [
+            "MET",
+            "NOT MET"
+          ]
+        },
+        "ac6_nix_output_hash_clause": {
+          "type": "string"
+        },
+        "not_proof": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "supersedes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
   }
 }
