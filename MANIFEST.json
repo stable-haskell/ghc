@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 199937,
-      "sha256": "ad476f4bcda210d5b5c84bda7680f4a1684c462b3226f673707d55d2ff56c7f9"
+      "bytes": 202658,
+      "sha256": "7078d787700d93ff205e4e8d357f945a158479322c928eace4acadcdd3f8097a"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -33326,8 +33326,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_host_link_serial_jobs_073000Z.py",
-      "bytes": 24850,
-      "sha256": "9856d5bc56ff9bac9506740b5672684820ed3d6b33b35e9bd54e0ae1d76286b8"
+      "bytes": 28703,
+      "sha256": "0dd5ed2f2791a42bdd9f3c6f56b668eee1fc087a4b162d8b0d0d05a4cad7d5ea"
     },
     {
       "path": "tests/provenance/test_optp_stage2_hpc_bin_app_include_attached_101500Z.py",
@@ -33586,8 +33586,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.py",
-      "bytes": 5279,
-      "sha256": "5951a6a9d408b6b93672b48be5c98a1d4f9a1bcef81dd1db0c06cc0e63de40c8"
+      "bytes": 6614,
+      "sha256": "b077757920bdb216fa922e6489c26829d1213dce1ca433bbd5432ebdef839999"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.py",

@@ -106,8 +106,30 @@ class C3BootstrapSerialJobsTests(unittest.TestCase):
                 inject_object_determinism=True,
             )
         self.assertIn(OBJDET, args)
-        self.assertIn("-j8", args)
-        self.assertNotIn("-j1", args)
+        # 2026-09-02T160000Z C3-HOST-ALL: INVERTED, operator-authorized.
+        #
+        # Original assertions, which were correct for the C3 bootstrap slice:
+        #     self.assertIn("-j8", args)
+        #     self.assertNotIn("-j1", args)
+        #
+        # That slice deliberately bounded -j1 coercion to the bootstrap
+        # (--no-object-determinism) path, leaving the host path on -j. The
+        # bound was later shown insufficient: coercing only host *link* passes
+        # still left a preserve/delete/rebuild at an identical $out differing
+        # (bin/ghc d1dfe946... -> feb755257..., lib/ differing), because
+        # GHC/Cmm/Info/Build.o itself differed -- see oracle/0001/evidence/
+        # 2026-09-02T140000Z-0020-c3-host-link-delete-rebuild-NEGATIVE/.
+        #
+        # Coercion now covers every make-mode host invocation, since that is
+        # where -j has an upsweep to parallelise and therefore where
+        # schedule-dependent Unique consumption occurs. One-shot (-c) and the
+        # query modes remain untouched, asserted elsewhere in this suite.
+        #
+        # This asserts MORE coercion than before, not less. Renaming the test
+        # would lose the link from this argv shape to the accepted slice that
+        # first pinned it, so the name is kept and the change documented here.
+        self.assertNotIn("-j8", args)
+        self.assertIn("-j1", args)
 
     def test_bootstrap_rsp_contains_j1_not_j8(self) -> None:
         m = self.optp

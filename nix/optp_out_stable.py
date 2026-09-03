@@ -408,6 +408,25 @@ def coerce_bootstrap_serial_jobs(argv: list[str]) -> list[str]:
 _HOST_LINK_ALWAYS_EXCLUDE = frozenset({"-no-link", "-shared"})
 
 
+def is_host_make_invocation(argv: list[str]) -> bool:
+    """True for a make-mode GHC argv, whether or not it links.
+
+    Mode test only -- the same one is_host_make_link_invocation applies,
+    without its -o clause. Parallelism is a --make concept: -j selects
+    ParMakeNumProcessors for the upsweep, and one-shot (-c), -E, -S, -M and
+    the query modes have no upsweep to parallelise. Coercing -j1 there would
+    append a flag the invocation cannot use, so C3-HOST-ALL coerces exactly
+    the invocations where -j has an effect.
+    """
+    # Deliberately does NOT exclude -no-link or -shared. Those are link
+    # toggles, not primary modes: `--make -no-link -j <modules>` is Cabal's
+    # executable COMPILE pass, the largest parallel upsweep in the build, and
+    # excluding it would leave the main source of schedule-dependent Unique
+    # consumption uncoerced. Only non-make primary modes are excluded.
+    other_primary_mode_tokens = mode_token_set() - {"--make"}
+    return not any(tok in other_primary_mode_tokens for tok in argv)
+
+
 def is_host_make_link_invocation(argv: list[str]) -> bool:
     """True for a host (inject_object_determinism=True, GHC 9.14) argv that
     both compiles and links an executable in one process -- the surface
@@ -4458,20 +4477,48 @@ def ghc_argv_after_transform(
     prefix = [OBJDET] if inject_object_determinism else []
 
     def finalize_ghc_argv(args: list[str]) -> list[str]:
-        # C3: bootstrap (--no-object-determinism) coerces -jN → -j1.
+        # 2026-09-02T160000Z C3-HOST-ALL: every GHC invocation, bootstrap and
+        # host alike, is coerced to -j1.
+        #
+        # The earlier host-link-only bound (is_host_make_link_invocation, kept
+        # below for the trace predicate) fixed a real defect -- GHC --make links
+        # executables in compile-completion order, so link order raced under -j
+        # -- and the traces prove it fired. It was not sufficient: a
+        # preserve/delete/rebuild at an identical $out still gave bin/ghc
+        # d1dfe946... -> feb755257... and a differing lib/, because
+        # GHC/Cmm/Info/Build.o itself differed (193,656 -> 193,336 B). See
+        # oracle/0001/evidence/2026-09-02T140000Z-...-delete-rebuild-NEGATIVE/.
+        #
+        # Two Unique-order-dependent roots underlie that. Root 1 is confirmed:
+        # Export.hs:662 sorts export warnings via Ord Name -> nonDetCmpUnique,
+        # and warnings are in the ABI fingerprint. Root 2's phenomenon is FACT
+        # but its mechanism is open -- opposed seeds and unique strides both
+        # came back null, ruling out unique_values while leaving
+        # shared_state_order untested.
+        #
+        # -j1 is the bounded response: runPipelines dispatches runSeqPipelines
+        # at n <= 1, one worker in plan order, which removes EVERY
+        # schedule-dependent input a --make compile has -- interleaved
+        # UniqSupply consumption, NameCache/FastString allocation order, and
+        # which home modules happen to be finished when a given module
+        # compiles. It therefore covers shared_state_order whether or not that
+        # is Root 2's mechanism.
+        #
+        # This is reproducible, not principled: it pins the unique sequence
+        # without fixing GHC's sensitivity to it. That is what AC6 needs and no
+        # more. Per H9 a clean realization pair BOUNDS the flip rate; it does
+        # not establish zero. Root 1's stableNameCmp fix belongs upstream.
+        #
+        # OBJDET is still injected for host (prefix above) and the trace still
+        # marks link passes, so the harvest proof is unchanged.
         if not inject_object_determinism:
             return coerce_bootstrap_serial_jobs(args)
-        # C3 host-link extension: a host --make invocation that will also
-        # link an executable races on GHC's compile-completion HPT link
-        # order under -j (see is_host_make_link_invocation). Bounded to
-        # linking invocations only -- boot-library --make invocations
-        # (no -o) keep -j, since they dominate wall-clock and their
-        # outputs are already byte-identical (Phase 1 evidence).
+        if not is_host_make_invocation(args):
+            return args
+        coerced = coerce_bootstrap_serial_jobs(args)
         if is_host_make_link_invocation(args):
-            coerced = coerce_bootstrap_serial_jobs(args)
             host_link_serial_jobs_trace_emit(args, coerced)
-            return coerced
-        return args
+        return coerced
 
     if result.passthrough:
         return [*prefix, *finalize_ghc_argv(user_argv)], result.source_dirs, None

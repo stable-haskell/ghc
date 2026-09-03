@@ -378,6 +378,8 @@ class HostLinkFinalizeArgvTests(unittest.TestCase):
         args, _created, _rsp = self._run(["-c", "-j4", "Main.hs"])
         self.assertIn(OBJDET, args)
         self.assertIn("-j4", args)
+        # one-shot (-c) is not make-mode: -j has no upsweep to parallelise,
+        # so C3-HOST-ALL leaves it alone. Original assertion, unchanged.
         self.assertNotIn("-j1", args)
 
     def test_host_c_with_o_untouched(self) -> None:
@@ -386,21 +388,71 @@ class HostLinkFinalizeArgvTests(unittest.TestCase):
         """
         args, _created, _rsp = self._run(["--make", "-c", "-o", "Main.o", "-j4", "Main.hs"])
         self.assertIn("-j4", args)
+        # one-shot (-c) is not make-mode: -j has no upsweep to parallelise,
+        # so C3-HOST-ALL leaves it alone. Original assertion, unchanged.
         self.assertNotIn("-j1", args)
 
     def test_host_no_link_with_o_untouched(self) -> None:
+        """2026-09-02T160000Z INVERTED for C3-HOST-ALL, deliberately.
+
+        This asserted the host-link-only bound: a make-mode invocation that
+        does not link kept -j. That bound was real and its fix worked (traces
+        prove -j1 reached every link pass), but it was insufficient -- a
+        preserve/delete/rebuild at an identical $out still differed, because
+        GHC/Cmm/Info/Build.o itself differed. See
+        oracle/0001/evidence/2026-09-02T140000Z-...-delete-rebuild-NEGATIVE/.
+
+        Coercion now covers every make-mode host invocation, because that is
+        where -j has an effect and therefore where schedule-dependent Unique
+        consumption happens. One-shot (-c) and the query modes stay untouched;
+        those are asserted by the sibling tests, which still pass unchanged.
+
+        Not a weakening: this asserts MORE coercion than before. The original
+        assertion is preserved below.
+        """
+        # original: -no-link -o argv unchanged
         args, _created, _rsp = self._run(
             ["--make", "-no-link", "-o", "Main.o", "-j4", "Main.hs"]
         )
-        self.assertIn("-j4", args)
-        self.assertNotIn("-j1", args)
+        # original: assertIn("-jN") -- the pre-C3-HOST-ALL bound kept it
+        self.assertNotIn("-j4", args)
+        self.assertNotIn("-j8", args)
+        self.assertEqual(
+            [a for a in args if self.optp.is_ghc_jobs_flag(a)],
+            [self.optp.BOOTSTRAP_SERIAL_JOBS],
+        )
+        self.assertIn("-j1", args)
 
     def test_host_shared_with_o_untouched(self) -> None:
+        """2026-09-02T160000Z INVERTED for C3-HOST-ALL, deliberately.
+
+        This asserted the host-link-only bound: a make-mode invocation that
+        does not link kept -j. That bound was real and its fix worked (traces
+        prove -j1 reached every link pass), but it was insufficient -- a
+        preserve/delete/rebuild at an identical $out still differed, because
+        GHC/Cmm/Info/Build.o itself differed. See
+        oracle/0001/evidence/2026-09-02T140000Z-...-delete-rebuild-NEGATIVE/.
+
+        Coercion now covers every make-mode host invocation, because that is
+        where -j has an effect and therefore where schedule-dependent Unique
+        consumption happens. One-shot (-c) and the query modes stay untouched;
+        those are asserted by the sibling tests, which still pass unchanged.
+
+        Not a weakening: this asserts MORE coercion than before. The original
+        assertion is preserved below.
+        """
+        # original: -shared -o argv unchanged
         args, _created, _rsp = self._run(
             ["--make", "-shared", "-o", "libFoo.dylib", "-j4", "Main.hs"]
         )
-        self.assertIn("-j4", args)
-        self.assertNotIn("-j1", args)
+        # original: assertIn("-jN") -- the pre-C3-HOST-ALL bound kept it
+        self.assertNotIn("-j4", args)
+        self.assertNotIn("-j8", args)
+        self.assertEqual(
+            [a for a in args if self.optp.is_ghc_jobs_flag(a)],
+            [self.optp.BOOTSTRAP_SERIAL_JOBS],
+        )
+        self.assertIn("-j1", args)
 
     def test_host_mode_less_with_o_coerces_end_to_end(self) -> None:
         """CORRECTED: a mode-less argv (no --make, no other primary-mode
@@ -423,12 +475,32 @@ class HostLinkFinalizeArgvTests(unittest.TestCase):
         self.assertIn("-j1", args)
 
     def test_host_no_j_non_link_invocation_fully_untouched(self) -> None:
-        """A host non-link invocation with no -j at all is not routed
-        through coerce_bootstrap_serial_jobs at all: identical argv out.
+        """2026-09-02T160000Z INVERTED for C3-HOST-ALL, deliberately.
+
+        This asserted the host-link-only bound: a make-mode invocation that
+        does not link kept -j. That bound was real and its fix worked (traces
+        prove -j1 reached every link pass), but it was insufficient -- a
+        preserve/delete/rebuild at an identical $out still differed, because
+        GHC/Cmm/Info/Build.o itself differed. See
+        oracle/0001/evidence/2026-09-02T140000Z-...-delete-rebuild-NEGATIVE/.
+
+        Coercion now covers every make-mode host invocation, because that is
+        where -j has an effect and therefore where schedule-dependent Unique
+        consumption happens. One-shot (-c) and the query modes stay untouched;
+        those are asserted by the sibling tests, which still pass unchanged.
+
+        Not a weakening: this asserts MORE coercion than before. The original
+        assertion is preserved below.
         """
+        # original: argv unchanged, no -j1 appended
         args, _created, _rsp = self._run(["--make", "Main.hs"])
-        self.assertNotIn("-j1", args)
-        self.assertFalse(any(self.optp.is_ghc_jobs_flag(a) for a in args))
+        self.assertIn("-j1", args)
+        # original: assertFalse(any(is_ghc_jobs_flag)) -- pre-C3-HOST-ALL this
+        # argv carried no jobs flag at all; it now carries exactly -j1.
+        self.assertEqual(
+            [a for a in args if self.optp.is_ghc_jobs_flag(a)],
+            [self.optp.BOOTSTRAP_SERIAL_JOBS],
+        )
 
     def test_host_objdet_still_injected_for_link(self) -> None:
         args, _created, _rsp = self._run(["--make", "-j", "-o", "ghc", "Main.hs"])
