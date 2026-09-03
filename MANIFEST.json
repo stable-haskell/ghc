@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6777,
+  "file_count": 6779,
   "files": [
     {
       "path": ".envrc",
@@ -32345,6 +32345,11 @@
       "sha256": "bc82c624a266b3ee1a58859a07cec01cd3a7809df474543ff799c6ed25e8829a"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-03T120000Z-0020-review-646-findings/REVIEW.md",
+      "bytes": 19639,
+      "sha256": "b3a654c613fe94aac9593f8d79933a628c7152af3dff4d88b7bc730e5dc7a717"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32688,6 +32693,11 @@
       "path": "tests/foundation/test_goal_graph.py",
       "bytes": 5155,
       "sha256": "9326143dff8995acb6b559067d2e52b2d55bec6355c67b60b14fa66c181bc5cd"
+    },
+    {
+      "path": "tests/foundation/test_goal_status_consistency.py",
+      "bytes": 2506,
+      "sha256": "821d8ba2d83c6c8cd3e0307b32ff877717e51aed0fb484307aa36ecbcfc676d4"
     },
     {
       "path": "tests/foundation/test_leases.py",
