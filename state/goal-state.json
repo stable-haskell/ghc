@@ -298,7 +298,7 @@
       ],
       "goal_file": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
       "prompt_file": "goal-prompts/0020-native-ghc-reproducible-oracle-provenance.goal",
-      "completion_commit": "792d57fb330229fa394a7dd79a17860d9717904e",
+      "completion_commit": "75c6720",
       "artifact_manifest": "artifacts/native-ghc/manifest.json",
       "updated_at": "2026-09-03"
     }

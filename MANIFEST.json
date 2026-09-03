@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6761,
+  "file_count": 6776,
   "files": [
     {
       "path": ".envrc",
@@ -32265,6 +32265,81 @@
       "sha256": "b8853ea872ad2e18df2c664f6a75898fb66e0e9bd3fde94edfda50631c7a9030"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/README.md",
+      "bytes": 6020,
+      "sha256": "eddf5241aabf7f324fa9e96d438b5ea0dc0cd627eaa20a80faf6fefcafd9eee9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/j1-validation-CONCLUSION.json",
+      "bytes": 9525,
+      "sha256": "67a0451ab947881f0a4204d1855b0d484c8c344947d2be548d365f8dbcbd7752"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/linkorder-fixture-CONCLUSION.json",
+      "bytes": 22943,
+      "sha256": "c3fbf07b7caeaddb7d4c8335daf2c8373fce4c0abb0dd5ecadeb6f6de6cd2a81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/proxy-root1-CONCLUSION.json",
+      "bytes": 7499,
+      "sha256": "7ffc4b504313aa6a50091ae601cc46526956f609cf4d08c881a8503b6b8f2529"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/proxy-root2-CONCLUSION.json",
+      "bytes": 11780,
+      "sha256": "d6445a2e8833e61f4078d472533e2db2e213fe6cdf076c5a799ddf78994e640a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/proxy-stride-CONCLUSION.json",
+      "bytes": 14398,
+      "sha256": "7d34b8c2924e570bcf3eb0f189b1010b70dac42374dfbbad5412e7c114e93de1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/root1-ADR-DRAFT.md",
+      "bytes": 15034,
+      "sha256": "3c9edd8aad51c9afb19af8bb646e80323cb1ed722cef5d84dad96d87050ae73c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/root1-REGRESSION-TEST.md",
+      "bytes": 11368,
+      "sha256": "2f4fdef95c5546218ad2bc73d102362aafc190403099505a7f3e54cd7bd4bf51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/root1-UPSTREAM-REPORT.md",
+      "bytes": 11593,
+      "sha256": "5238f355202a38d9cdb6c459c45bbb5af65b72f494c56056a59c0f3147750419"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/root1-stable-sort.patch",
+      "bytes": 712,
+      "sha256": "a4a2c417e7842eb68237cd5db98fc0a7dd003a4b65d9b372f39faf826ec5393b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/root1-tests-provenance/test_export_warn_stable_name_cmp_root1.py",
+      "bytes": 8684,
+      "sha256": "978323f7d015e769280c9b6398a8e1de9435af74f456206062b01c1bcf8c6d36"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/testsuite-determ025/A.hs",
+      "bytes": 898,
+      "sha256": "9aa35e3bd7077d59a108491af81ac1c9babd9f5dc3f0d97ec2915fec2b0fa156"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/testsuite-determ025/Makefile",
+      "bytes": 676,
+      "sha256": "fbeeb642f9134071686f716a6ccea69266bb1b0637bf75667c6783aa259c3f9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/testsuite-determ025/all.T",
+      "bytes": 73,
+      "sha256": "ce011c0117ac8d346a3aa6a3e29d42091a43a6389251e5a82eec401a372e56a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/testsuite-determ025/determ025.stdout",
+      "bytes": 100,
+      "sha256": "e803561a670880a902ecb4cb40e4db58f9c13424ec84cb4b436bec65aa7d31d9"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32551,8 +32626,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10760,
-      "sha256": "e1454ab01a442c98a7edee47745191f81c429ad023c1185c0f33dfd73e05c43e"
+      "bytes": 10727,
+      "sha256": "f27e46fa1af6f722b2c134ff003df460d2005475980116de9d541ec437627539"
     },
     {
       "path": "state/leases.json",
