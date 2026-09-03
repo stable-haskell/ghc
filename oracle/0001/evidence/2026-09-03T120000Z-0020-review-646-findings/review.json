@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "kind": "review-646-cleared-context",
+  "spdx": "Apache-2.0",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fifth_green_found": true,
+  "window": {
+    "from_tag": "review-596",
+    "from_commit": "0625545c4e75f51add91668acab315825c67c03c",
+    "head": "c2ba7b9bf20e2ef7829dc079ae7b31deb090abec",
+    "head_oneline": "c2ba7b9 Sync goal status across state, goal files and INDEX; gate the invariant.",
+    "count_review_596_to_HEAD": 46,
+    "reservation_commit": "5e3e70c5f32f8775c6bd05a97fcba2665a62d249",
+    "count_review_596_to_reservation": 45,
+    "note": "FACT: TASK/RESERVATION said 45; HEAD is one commit past the reservation."
+  },
+  "inv_test_002": "Every claim in findings[].claims and in the attack_priorities answers is labeled FACT, INFERENCE, or HYPOTHESIS.",
+  "verified_from_tree": [
+    "git rev-parse HEAD / review-596; git rev-list --count; git log --oneline review-596..HEAD",
+    "git status --porcelain=v1 -uno empty",
+    "Makefile check deps and native-ghc-recipe module list vs tests/",
+    "sha256 of nix/optp_out_stable.py vs REV*_SHA SkipTest constants",
+    "scripts/verify_native_ghc_provenance.py verify() body",
+    "schemas/native-ghc-artifact.schema.json top-level required vs reproducibility.required",
+    "three C3-HOST-ALL outcome.json files",
+    "sha256 of live store bin/ghc matching artifacts/native-ghc/manifest.json binary_sha256",
+    "H9 wording in goals/0020, manifest not_proof, nix/optp_out_stable.py:4565-4566",
+    "255000Z correction_2026-09-02 and 010000Z superseded_2026-09-02 blocks",
+    "nix/optp_out_stable.py:4541-4546 link-order not sufficient",
+    "oracle/0001/evidence/2026-09-02T130000Z-0020-root2-build-o-primary-measurement/MEASUREMENT.json",
+    "scripts/agent_env.py and run_agent.py sanitize_env",
+    "greps: skipUnless, SkipTest Rev, | tail, sun.misc, jdk.internal, Unsafe, JNI, flip rate, peak_rss"
+  ],
+  "taken_from_record": [
+    "RESERVATION.md attack list (priorities 1-7 and the four named greens) used as the attack plan, then re-derived",
+    "commit messages a555a44, 7047796, 839d269, e4dbab9, 9c2b5c7, 75c6720 used as file pointers",
+    "095000Z provenance review P1/P2 list re-opened against the live tree"
+  ],
+  "not_used": [
+    "agent-scratch/review-646/grok-out.json",
+    "conversation-only measurements without a tree file"
+  ],
+  "constraints_held": {
+    "read_only": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_nix_build": true,
+    "no_nix_store_delete": true,
+    "no_subagents": true,
+    "writes_only_under": "agent-scratch/review-646/",
+    "porcelain_v1_uno": "empty"
+  },
+  "attack_priorities": {
+    "1_fifth_green": {
+      "fifth_green_found": true,
+      "distinct_from": [
+        "make check skipping new tests",
+        "background exit from tail",
+        "skipUnless that cannot fail",
+        "gates green from runs predating the commit under test"
+      ],
+      "fifth_class": "SHA-gated class-level unittest.SkipTest: live helper SHA != frozen rev SHA skips the whole class; unittest treats skip as non-failure so make check stays green after legitimate helper evolution.",
+      "evidence": "FACT: live helper sha256 4dc4e509e351af66ccfcf952a5dfbaa3e135cb3fff1eb13cef4fd4dfca77ae35 != REV43_SHA d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3. Wired via Makefile:92 native-ghc-recipe -> Makefile:63 check. Sibling characterization file was re-anchored; materialize file was not.",
+      "named_four_remaining": {
+        "class1": "remaining: F1/O3/unit_backpack tests unwired (P1-2)",
+        "class2_tail": "negative: no | tail in scripts/ or evidence *.{sh,py}",
+        "class3_skipUnless_never_fail": "negative remaining: Root 1 file now assertTrue(EV.exists()); leftover skipUnless is GHC/outs absent",
+        "class4_predating_gates": "remaining: GATES.json is for 839d269 not HEAD c2ba7b9 (P2-4)"
+      },
+      "finding_ids": ["P1-1", "P1-2", "P2-4"]
+    },
+    "2_snapshot_pins": {
+      "generalised_three_rederived": true,
+      "remaining": [
+        "P1-1 SkipTest is a snapshot pin that stops guarding after one instead of blocking",
+        "P2-1 32 unwired live-helper SHA equality pins",
+        "P2-2 test_0001_contract whole-file sources/manifest.json SHA",
+        "P1-2 unit_backpack pin unwired so it cannot trip"
+      ]
+    },
+    "3_summary_only_claims": {
+      "named_build_o_example": "FACT: primary record now at 2026-09-02T130000Z-0020-root2-build-o-primary-measurement/MEASUREMENT.json",
+      "remaining": ["P1-3 standing tripwire overclaim", "P1-4 schema reproducibility not top-level required", "P2-5 per-realization hashes only boolean+README+untracked scratch"]
+    },
+    "4_retracted_root_causes": {
+      "link_order_sufficient_for_bin_ghc": "negative. FACT: nix/optp_out_stable.py:4541-4546 'was not sufficient'.",
+      "255000Z_check_reclassification": "negative as current explanation. FACT: 255000Z correction_2026-09-02 restores H1; 010000Z superseded_2026-09-02 marks the retraction superseded. --check/makeFallbackPath remains valid as instrument diagnosis (Phase 0), not as Unique-root explanation."
+    },
+    "5_h9": {
+      "two_clean_pairs_imply_zero_flip_rate": "negative",
+      "evidence": "FACT: manifest.json:130 not_proof; goals/0020:256-259; optp_out_stable.py:4565-4566 all say two pairs BOUND the rate and do not establish zero."
+    },
+    "6_security": {
+      "secrets_in_tree": "negative on pattern grep",
+      "Unsafe_JNI_private_JVM": "negative: no sun.misc / jdk.internal / JNI / System.load in *.{java,py,nix,hs}; no Java in window diff",
+      "network_in_tests": "negative: URL strings are identity/denylist asserts, not live fetches",
+      "sanitized_subagent_env": "FACT: run_agent.py:194 sanitize_env. P2-6: supervise_nix_realization.py Popen inherits env."
+    },
+    "7_resources": {
+      "three_realizations_peak_rss": "absent",
+      "three_realizations_process_counts": "absent",
+      "wall_seconds_present": [6673.493574499851, 3257.6185571670067, 2912.570281165885],
+      "disclosed_in_goal_completion": true,
+      "severity": "P2",
+      "rationale": "FACT: outcome.json has no peak_rss/nproc; supervisor does not sample them. Disclosed. Wall under 4h cap. Cannot prove 88% RSS / 24-descendant caps were held."
+    }
+  },
+  "findings": [
+    {
+      "id": "P1-1",
+      "severity": "P1",
+      "title": "Fifth green-that-was-not: SHA-gated SkipTest silences wired Rev43 materialize after helper evolution",
+      "cite": "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py:179-180",
+      "also_cite": [
+        "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py:25",
+        "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py:42-44",
+        "Makefile:63",
+        "Makefile:92"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "Live nix/optp_out_stable.py sha256 is 4dc4e509e351af66ccfcf952a5dfbaa3e135cb3fff1eb13cef4fd4dfca77ae35."},
+        {"label": "FACT", "text": "REV43_SHA is d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3; setUpClass raises SkipTest when they differ."},
+        {"label": "FACT", "text": "The module is named on Makefile native-ghc-recipe (line 92), which is a check dependency (line 63)."},
+        {"label": "FACT", "text": "The characterization sibling was re-anchored to a frozen snapshot and still exercises the live helper; the materialize sibling was not."},
+        {"label": "INFERENCE", "text": "This is a fifth green class: tests are invoked but skip themselves after legitimate evolution, so check stays green without running the materialize coverage."}
+      ],
+      "failure_scenario": "A regression in Rev43 build/include header materialization (empty SHADOW -I for HsBaseConfig.h / EventConfig.h) does not fail make check because the wired materialize class skipped itself when the helper moved past 8fba538. The same SkipTest remains in six unwired rev44-49 files.",
+      "proposed_fix": "Match the characterization sibling: pin historical SHAs only to frozen snapshots; keep behavioral asserts against the live helper; delete the class-level SHA SkipTest. Fail (do not skip) if a named materialize predicate is missing from the live helper."
+    },
+    {
+      "id": "P1-2",
+      "severity": "P1",
+      "title": "Remaining class-1 green: F1, O3, and unit/backpack tests added this window are not in Makefile",
+      "cite": "Makefile:63",
+      "also_cite": [
+        "tests/provenance/test_optp_f1_attached_equals_restore_042000Z.py:1",
+        "commit:7edd4e1539e4e0ba8bbdab315b6901287f23a4a1",
+        "tests/provenance/test_optp_rts_include_ghcversion_usagefile_039000Z.py:1",
+        "commit:aac89ba59519eaf65c16e88b0ea1840670eb1875",
+        "tests/provenance/test_optp_unit_backpack_host_make_exclusion.py:60-65",
+        "commit:5e3106a061d975389afeaa3381f495df1b1ce07d"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "a555a44 put native-ghc-recipe into check because new tests had been skipped by check."},
+        {"label": "FACT", "text": "test_optp_f1_attached_equals_restore_042000Z, test_optp_rts_include_ghcversion_usagefile_039000Z, and test_optp_unit_backpack_host_make_exclusion are absent from Makefile."},
+        {"label": "FACT", "text": "The unit_backpack file states its hermetic half is what trips on an unreviewed exclusion change."},
+        {"label": "INFERENCE", "text": "This is a remaining instance of named class 1, not a fifth class."}
+      ],
+      "failure_scenario": "A regression of F1 attached-equals restore or O3 SHADOW -I / relative -ghcversion-file lands and make check stays green. A Cabal bump that emits -unit on a build path does not trip the pin that 5e3106a said would trip.",
+      "proposed_fix": "Add all three modules to native-ghc-recipe (or a dedicated check target) in the same commit style as a555a44. Keep the hermetic unit_backpack half always-on; keep the Cabal-source half skip-if-absent."
+    },
+    {
+      "id": "P1-3",
+      "severity": "P1",
+      "title": "Standing tripwire overclaim: native-ghc-provenance does not check subtree hashes",
+      "cite": "goals/0020-native-ghc-reproducible-oracle-provenance.md:271-274",
+      "also_cite": [
+        "scripts/verify_native_ghc_provenance.py:105-144",
+        "artifacts/native-ghc/manifest.json:113-117"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "The completion record says every future realization is compared to binary_sha256 and the subtree hashes by make native-ghc-provenance."},
+        {"label": "FACT", "text": "verify() hashes the live binary_path against binary_sha256 and never reads subtree_sha256_sri."},
+        {"label": "INFERENCE", "text": "The standing tripwire as written does not exist for lib/share drift."}
+      ],
+      "failure_scenario": "A future realization keeps bin/ghc bytes and changes lib/ or share/. make native-ghc-provenance stays green. The stop condition 'two clean rebuilds disagree' is not triggered.",
+      "proposed_fix": "Implement subtree SRI checks in verify() against reproducibility.subtree_sha256_sri, with a negative test, or delete the subtree clause from the completion record so the record matches the verifier."
+    },
+    {
+      "id": "P1-4",
+      "severity": "P1",
+      "title": "Schema does not actually require the reproducibility object",
+      "cite": "schemas/native-ghc-artifact.schema.json:7-19",
+      "also_cite": [
+        "schemas/native-ghc-artifact.schema.json:96-109",
+        "oracle/0001/evidence/2026-09-03T080000Z-0020-c3-host-all-pair2-clean/README.md:32-36",
+        "commit:839d269cfdc0eb6ca532022149c5592a09339cc5"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "839d269 and the pair-2 README say the schema gained a required reproducibility object."},
+        {"label": "FACT", "text": "Top-level required omits reproducibility; inner required applies only if the object is present."},
+        {"label": "INFERENCE", "text": "A future manifest can omit the object and still pass jsonschema.validate."}
+      ],
+      "failure_scenario": "A rebound manifest drops reproducibility. make native-ghc-provenance passes (schema + binary sha). The hole 'a manifest could satisfy every check while saying nothing about this goal's central question' is open again.",
+      "proposed_fix": "Add reproducibility to the top-level required array. Add a negative test that omits the object and expects verify() to fail."
+    },
+    {
+      "id": "P2-1",
+      "severity": "P2",
+      "title": "32 unwired tests still pin live helper SHA after the wired reanchor",
+      "cite": "tests/provenance/test_optp_stage2_diag.py:21-26",
+      "also_cite": ["commit:70477968b03bfc5685054e1e1a4c8c207b4b2357"],
+      "claims": [
+        {"label": "FACT", "text": "7047796 re-anchored wired live-helper SHA pins to frozen snapshots."},
+        {"label": "FACT", "text": "32 unwired tests still assertEqual live nix/optp_out_stable.py to a frozen SHA with no reanchor and no SkipTest."},
+        {"label": "FACT", "text": "Wired fail-pins of that shape at HEAD: 0."}
+      ],
+      "failure_scenario": "A legitimate helper change is invisible to check (tests unwired) and fails a manual unittest run for a stale SHA rather than a behavioral miss.",
+      "proposed_fix": "Re-anchor to frozen snapshots as in 7047796, or drop live-file SHA equality. Do not leave a third population of live SHA pins."
+    },
+    {
+      "id": "P2-2",
+      "severity": "P2",
+      "title": "Goal 0000 artifact test pins whole sources/manifest.json SHA",
+      "cite": "tests/foundation/test_0001_contract.py:151-154",
+      "claims": [
+        {"label": "FACT", "text": "The test asserts sha256(sources/manifest.json) == 962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083 (matches today)."},
+        {"label": "INFERENCE", "text": "This is 'state is exactly this file' rather than 'ghc-src rev/narHash still match Goal 0000'."}
+      ],
+      "failure_scenario": "A reviewed pin-bump that adds an unrelated hashed source fails this test even if ghc-src is unchanged.",
+      "proposed_fix": "Assert Goal 0000 identity fields (ghc-src rev/narHash), not the whole-file digest."
+    },
+    {
+      "id": "P2-4",
+      "severity": "P2",
+      "title": "Remaining class-4 green: recorded gates predate HEAD",
+      "cite": "oracle/0001/evidence/2026-09-03T090000Z-0020-completion-gates/GATES.json:7-12",
+      "also_cite": ["commit:c2ba7b9bf20e2ef7829dc079ae7b31deb090abec", "Makefile:51-52"],
+      "claims": [
+        {"label": "FACT", "text": "GATES.json records CHECK_EXIT 0 and tests_run 578 for head_before_completion_commit 839d269."},
+        {"label": "FACT", "text": "HEAD is c2ba7b9, which adds goal-status-consistency-check to check."}
+      ],
+      "failure_scenario": "A broken goal-status-consistency test at HEAD is not covered by the recorded 090000Z green. The completion record's 'gates at the certified HEAD' sentence names a HEAD that is no longer HEAD.",
+      "proposed_fix": "Record a new gate package at the review HEAD, or state that 090000Z certifies e4dbab9/75c6720 only and is not a statement about later commits."
+    },
+    {
+      "id": "P2-5",
+      "severity": "P2",
+      "title": "Per-realization bin/ghc SHA-256 is not in committed outcome.json",
+      "cite": "scripts/supervise_nix_realization.py:386-399",
+      "also_cite": [
+        "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/outcome.json:13",
+        "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/outcome.json:13",
+        "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/outcome.json:13"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "outcome.json records bin_ghc_ok true (exists) and no sha256."},
+        {"label": "FACT", "text": "The hash 4239868a… in READMEs/manifest/untracked scratch. git ls-files has no agent-scratch/2026-09-03-step9 preservation JSON."},
+        {"label": "FACT", "text": "This review hashed the live store bin/ghc and got 4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483, matching the manifest. The current bind is not conversation-only."}
+      ],
+      "failure_scenario": "A later reader cannot re-derive the three-realization identity from the committed realization packages; they must trust README prose or an untracked scratch file. Same class as the Build.o conversation-only measurement, one layer down.",
+      "proposed_fix": "Write bin_ghc_sha256 (and optional subtree SRIs) into outcome.json from the supervisor; commit those objects next to each realization."
+    },
+    {
+      "id": "P2-6",
+      "severity": "P2",
+      "title": "New supervisor launches nix build with unsanitized inherited env",
+      "cite": "scripts/supervise_nix_realization.py:278-279",
+      "also_cite": ["scripts/agent_env.py:72-94", "scripts/run_agent.py:194"],
+      "claims": [
+        {"label": "FACT", "text": "Popen does not pass env=; sanitize_env is not imported."},
+        {"label": "FACT", "text": "The envelope is --offline --option substitute false, which blocks substituter exfil."},
+        {"label": "INFERENCE", "text": "Credentials in the launching shell can still appear in builder env or committed logs if a derivation dumps the environment."}
+      ],
+      "failure_scenario": "A wrapper or builder prints os.environ; a cloud key in the launching shell lands in a committed nix-build.stderr.log.",
+      "proposed_fix": "Pass env=sanitize_env() plus the Nix/PATH keep-list into Popen. Unit-test that a denied key is absent from the child env."
+    },
+    {
+      "id": "P2-7",
+      "severity": "P2",
+      "title": "Three C3-HOST-ALL realizations recorded no peak RSS or process counts",
+      "cite": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/outcome.json:8-19",
+      "also_cite": [
+        "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/outcome.json:8-19",
+        "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/outcome.json:8-19",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:177",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:268-270",
+        "docs/operations/RESOURCE-BUDGETS.md:39"
+      ],
+      "claims": [
+        {"label": "FACT", "text": "Goal 0020 budget requires recording peak RSS, disk, processes, wall time, and log bytes."},
+        {"label": "FACT", "text": "The three outcome.json files have wall_seconds and no peak_rss/nproc. The supervisor does not sample them."},
+        {"label": "FACT", "text": "The completion record discloses this as a deviation."},
+        {"label": "INFERENCE", "text": "P2 not P1: disclosed, wall under 4h, no evidence of a cap breach; also cannot prove the 88% RSS / 24-descendant caps were held."}
+      ],
+      "failure_scenario": "A later realization approaches the RSS hard stop while heartbeats still look healthy (log bytes grow). The cap is not checked because it was never recorded.",
+      "proposed_fix": "Sample peak_rss_bytes and peak_nproc on each supervisor poll; write them into outcome.json; refuse to call a heavy goal complete without those fields."
+    }
+  ],
+  "p0_count": 0,
+  "p1_count": 4,
+  "p2_count": 6,
+  "live_bind_rederived": {
+    "label": "FACT",
+    "path": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "sha256": "4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483",
+    "matches_manifest_binary_sha256": true
+  }
+}

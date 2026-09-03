@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -141,6 +142,41 @@ def verify(manifest_path: Path = MANIFEST) -> list[str]:
         expected = manifest.get("binary_sha256")
         if digest != expected:
             errors.append(f"binary sha256 mismatch got {digest} expected {expected}")
+
+    # review-646 P1-3: Goal 0020's completion record states the standing
+    # tripwire compares every future realization to binary_sha256 *and the
+    # subtree hashes*. This verifier only ever hashed the binary, so the
+    # recorded tripwire was weaker than the record claimed. Checking the
+    # subtrees makes the claim true rather than softening it, and it is the
+    # part that would catch a lib/ regression like the C3-HOST-LINK pair's.
+    # Fails closed: an absent subtree is a named error, never an exception.
+    errors.extend(_verify_subtrees(manifest))
+    return errors
+
+
+def _verify_subtrees(manifest: dict) -> list[str]:
+    """Hash each recorded subtree of the bound output against the manifest."""
+    errors: list[str] = []
+    repro = manifest.get("reproducibility") or {}
+    subtrees = repro.get("subtree_sha256_sri") or {}
+    out = manifest.get("nix_output_path")
+    if not subtrees or not out:
+        return errors
+    for name, expected_sri in sorted(subtrees.items()):
+        sub = Path(out) / name
+        if not sub.exists():
+            errors.append(f"subtree missing {sub}")
+            continue
+        proc = subprocess.run(
+            ["nix", "hash", "path", "--type", "sha256", "--sri", str(sub)],
+            capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            errors.append(f"subtree hash failed {name}: {proc.stderr.strip()[:120]}")
+            continue
+        got = proc.stdout.strip()
+        if got != expected_sri:
+            errors.append(f"subtree {name} sri mismatch got {got} expected {expected_sri}")
     return errors
 
 

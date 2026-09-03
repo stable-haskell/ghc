@@ -16,7 +16,8 @@
     "binary_sha256",
     "network",
     "build_offline",
-    "inputs"
+    "inputs",
+    "reproducibility"
   ],
   "properties": {
     "schema_version": {

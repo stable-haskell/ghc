@@ -32441,8 +32441,8 @@
     },
     {
       "path": "schemas/native-ghc-artifact.schema.json",
-      "bytes": 4049,
-      "sha256": "484eafd5e9126c3d5a8521be44a84a574b31e05c673541ad7f091ba6006168fe"
+      "bytes": 4072,
+      "sha256": "285f5c2afc800dc586a7b5d414bd6be5adc25dc24a01db015629939d08ed2e48"
     },
     {
       "path": "schemas/profile.schema.json",
@@ -32616,8 +32616,8 @@
     },
     {
       "path": "scripts/verify_native_ghc_provenance.py",
-      "bytes": 5343,
-      "sha256": "a8ddc89b4e501bfbc6cb146e6be8df83f584a48e674bf7982a1c7864285ab7f6"
+      "bytes": 6954,
+      "sha256": "87868e86a35ba56d9220a686b7fea52177a01b9b197cf9cc0268dbdfc0ae1562"
     },
     {
       "path": "scripts/verify_sources.py",
