@@ -1,6 +1,6 @@
 # Goal 0020 — Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** foundation remediation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
