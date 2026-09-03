@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check supervise-realization-check
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check no-tracked-build-artifacts-check supervise-realization-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -48,10 +48,13 @@ endif
 no-live-authorized-check: ## Fail if any live AUTHORIZED launch gate remains in the evidence tree
 	@$(PYTHON) -m unittest tests.provenance.test_no_live_authorized_markers -v
 
+no-tracked-build-artifacts-check: ## Fail if the git index carries any build-artifact class (pyc, __pycache__, .DS_Store, stray .o/.hi, swap files, result symlinks)
+	@$(PYTHON) -m unittest tests.provenance.test_no_tracked_build_artifacts -v
+
 supervise-realization-check: ## Unit-test the supervised-realization progress detector and evaluator call site
 	@$(PYTHON) -m unittest tests.provenance.test_supervise_nix_realization -v
 
-check: validate source-verify foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
+check: validate source-verify foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 ready: check review-status resources ## Verify the scaffold is ready for the next goal

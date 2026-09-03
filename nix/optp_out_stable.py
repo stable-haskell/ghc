@@ -417,6 +417,62 @@ def is_host_make_invocation(argv: list[str]) -> bool:
     the query modes have no upsweep to parallelise. Coercing -j1 there would
     append a flag the invocation cannot use, so C3-HOST-ALL coerces exactly
     the invocations where -j has an effect.
+
+    KNOWN LATENT OVER-EXCLUSION, DOCUMENTED NOT FIXED (adversarial
+    review; pinned by
+    tests/provenance/test_optp_unit_backpack_host_make_exclusion.py):
+    `other_primary_mode_tokens` below is `mode_token_set() - {"--make"}`,
+    which includes `-unit` and `--backpack`. Per GHC's own
+    GHC/Driver/Session/Mode.hs (pinned rev 2c2ebfa8), BOTH really do
+    drive an upsweep GHC's compilation manager handles the same way
+    --make does: `--backpack` selects `DoBackpack`, which `Main.hs:221`
+    classifies `CompManager` (the same manager `--make`/`DoMake` uses);
+    `-unit`'s handler (`SepArg (\\s -> addUnit s "-unit")`) never calls
+    `setMode` at all -- an argv with `-unit` tokens and no other
+    primary-mode flag still defaults to `doMakeMode`
+    (`parseModeFlags`: `Nothing -> doMakeMode`), i.e. `-unit` is not
+    really a GHC "primary mode" in the sense the other excluded tokens
+    are. So in principle an argv using either for a real multi-home-unit
+    `--make` build or a Backpack build would wrongly escape `-j1`
+    coercion here.
+
+    VERIFIED NO EXPOSURE TODAY, against the pinned Cabal source
+    (github:stable-haskell/cabal@01d053ac98e93b24f2f93234f0dbf185c63f1a88,
+    realized at /nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source at
+    verification time -- re-verify against the CURRENT pin if it has
+    moved, do not trust this comment blindly):
+      - `-unit` (`ghcOptUnitFiles`, rendered by
+        Distribution.Simple.Program.GHC.renderGhcOptions as
+        `["-unit", "@" ++ unit]`) is set in exactly ONE place in the
+        whole tree: cabal-install's `Distribution.Client.CmdRepl`
+        (`cabal repl`/multi-repl), and that same record literal ALSO
+        sets `ghcOptMode = Flag GhcModeInteractive`, which renders as
+        the literal `--interactive` token. `--interactive` is a genuine
+        `setMode`-driven primary mode and is already (correctly) in
+        `mode_token_set()`, so every argv Cabal actually emits carrying
+        `-unit` is excluded here by `--interactive` alone -- `-unit`'s
+        own membership in the exclusion set changes nothing observable
+        for any argv this recipe's Cabal can produce.
+      - `--backpack` can never be emitted by Cabal's GHC-invocation
+        renderer at all: `Distribution.Simple.Program.GHC.GhcMode` is a
+        closed 5-constructor sum type (`GhcModeCompile | GhcModeLink |
+        GhcModeMake | GhcModeInteractive | GhcModeAbiHash`), and
+        `renderGhcOptions`'s match over `ghcOptMode` (~lines 756-764) is
+        total over exactly those five -- there is no Backpack
+        constructor to add a `["--backpack"]` case for.
+
+    DECISION: document, not remove. Removing `-unit`/`--backpack` from
+    the exclusion here would be behaviorally inert today (per the above)
+    but widens what a review of this predicate has to reason about, and
+    this file's own rule is "no behaviour change without a failing-first
+    test"; there is no failing test to justify one, since nothing
+    reachable through this recipe's pinned Cabal is affected either way.
+    If a future Cabal bump starts setting `ghcOptUnitFiles` outside
+    `CmdRepl`, drops the `GhcModeInteractive` co-occurrence, or adds a
+    Backpack `GhcMode` constructor,
+    test_optp_unit_backpack_host_make_exclusion.py's
+    `PinnedCabalSourceEvidenceTests` trips against the new pinned source
+    and this decision needs a fresh look.
     """
     # Deliberately does NOT exclude -no-link or -shared. Those are link
     # toggles, not primary modes: `--make -no-link -j <modules>` is Cabal's
