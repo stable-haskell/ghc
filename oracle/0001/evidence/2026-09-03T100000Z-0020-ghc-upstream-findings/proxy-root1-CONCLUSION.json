@@ -1,0 +1,95 @@
+{
+  "invariant": "INV-TEST-002",
+  "experiment": "proxy-root1: does export-warning ordering (Export.hs:656-663) flip under opposed -dinitial-unique/-dunique-increment seeds, and does that flip the ABI hash?",
+  "root1_confirmed": true,
+  "verdict_summary": "Confirmed. Two structurally identical compiles of the same source, differing only in Unique-assignment seed, produced different export-warning orderings and different ABI/interface hashes. Nothing else in the interface (export avails hash, per-declaration fingerprints, orphan hash, src hash, opt hash) differed.",
+  "compiler": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/bin/ghc (9.14, aarch64-apple-darwin)",
+  "pinned_source": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+  "fixture": "ProxyRoot1.hs",
+  "seeds": {
+    "A": "-dinitial-unique=0 -dunique-increment=1",
+    "B": "-dinitial-unique=16777215 -dunique-increment=-1"
+  },
+  "results": {
+    "abi_hash_seedA": "6b4e4b4c44f8a9fa8fef6641a5d0c990",
+    "abi_hash_seedB": "49a38833fb8d4b9500dca16ec3be3450",
+    "abi_hash_differs": true,
+    "interface_hash_seedA": "8880107d8d8039067c160cf4a9433d92",
+    "interface_hash_seedB": "b6bbc3adc10d562789aac36ea18cf7e6",
+    "export_avails_hash_seedA": "3e73e26a8e9c2423c4d94e94824e4ecd",
+    "export_avails_hash_seedB": "3e73e26a8e9c2423c4d94e94824e4ecd",
+    "export_avails_hash_identical": true,
+    "warning_order_seedA": ["Bounded2", "minBound2", "maxBound2", "foo", "bar"],
+    "warning_order_seedB": ["bar", "foo", "maxBound2", "minBound2", "Bounded2"],
+    "warning_order_flipped": true,
+    "minBound2_maxBound2_pair_order_flipped": true,
+    "reproducibility_check": "Recompiling seed A independently in a fresh directory (seedA-rerun/) produced a byte-for-byte identical --show-iface dump (diff empty), confirming the seed alone controls the outcome -- no other source of nondeterminism (timestamps, hostnames, etc.) is present in this fixture."
+  },
+  "findings": [
+    {
+      "label": "FACT",
+      "statement": "compiler/GHC/Tc/Gen/Export.hs:661-662 (pinned source) sorts export_warn_spans with `sortBy (\\(n1,_,_) (n2,_,_) -> n1 \\`compare\\` n2)` before grouping and aggregating into the final ExportWarnNames list that is written to the interface's Warnings section."
+    },
+    {
+      "label": "FACT",
+      "statement": "compiler/GHC/Types/Name.hs:598 (pinned source): `cmpName n1 n2 = n_uniq n1 \\`nonDetCmpUnique\\` n_uniq n2`, and line 643: `instance Ord Name where compare = cmpName`. So the sort in aggregate_warnings is exactly a comparison of Uniques."
+    },
+    {
+      "label": "FACT",
+      "statement": "compiler/GHC/Types/Unique.hs:271-283 (pinned source): `nonDetCmpUnique` does a raw numeric compare of the packed Unique word, and the adjacent Note [No Ord for Unique] states the relative order of Uniques is nondeterministic by design -- 'This prevents accidental use', i.e. GHC's own authors flag Ord Unique-derived comparisons as unsafe for deterministic output."
+    },
+    {
+      "label": "FACT",
+      "statement": "compiler/GHC/Types/Name.hs:603-606 (pinned source) defines stableNameCmp, comparing NameSort then OccName (`sort_cmp s1 s2 <> compare occ1 occ2`) -- no Unique is consulted. Its own haddock says 'For a deterministic lexicographic ordering, use stableNameCmp.'"
+    },
+    {
+      "label": "FACT",
+      "statement": "Fixture ProxyRoot1.hs exports `Bounded2(..)` (a 2-method class, mirroring base's Bounded(..) -> minBound/maxBound) plus `foo` and `bar`, each carrying an export-item-level {-# DEPRECATED #-}/{-# WARNING #-} pragma (the same export-warning syntax as testsuite/tests/rename/should_fail/DifferentExportWarnings.hs in the pinned source)."
+    },
+    {
+      "label": "FACT",
+      "statement": "Under seed A the emitted 'Deprecated exports' order was Bounded2, minBound2, maxBound2, foo, bar; under seed B it was bar, foo, maxBound2, minBound2, Bounded2 -- the exact reverse, including the minBound2/maxBound2 pair, reproducing the shape of the observed base:Data.Enum minBound/maxBound swap."
+    },
+    {
+      "label": "FACT",
+      "statement": "ABI hash and interface hash differed between seed A and seed B (6b4e4b4c... vs 49a38833..., and 8880107d... vs b6bbc3ad...) while export avails hash, all per-declaration fingerprints, orphan hash, src hash, opt hash, and hpc hash were byte-identical between the two seeds."
+    },
+    {
+      "label": "FACT",
+      "statement": "Recompiling seed A a second time in an independent directory produced a byte-for-byte identical --show-iface dump, so the only variable between the two runs being compared is the Unique seed."
+    },
+    {
+      "label": "INFERENCE",
+      "statement": "Because export avails hash and all per-declaration fingerprints matched across seeds, and only the Warnings section's order plus the ABI/interface hash differed, the export-warning list order is the proximate, isolated cause of the ABI hash difference in this fixture -- not some other Unique-dependent path (e.g. decl skeleton printing, which is evidently keyed on OccNames/stable structure, not Uniques)."
+    },
+    {
+      "label": "INFERENCE",
+      "statement": "Because -dinitial-unique/-dunique-increment only changes the direction/starting point of Unique assignment and not the program's semantics, and the flip observed here reproduces the same shape (a warning pair from one export item swapping order) reported for base:Data.Enum's Bounded(..), this is a faithful, controlled proxy for the -j (parallel-compile) run-dependence described in Root 1 -- both mechanisms vary Unique assignment while holding source and semantics fixed."
+    },
+    {
+      "label": "INFERENCE",
+      "statement": "Substituting stableNameCmp for compare (i.e. `n1 \\`compare\\` n2` -> `n1 \\`stableNameCmp\\` n2` at Export.hs:662) would make aggregate_warnings's sort key (NameSort, OccName) instead of Unique, which is invariant across recompiles/seeds/parallel schedules for any two distinct top-level exported Names with distinct OccNames (as in this fixture: Bounded2/minBound2/maxBound2/foo/bar all have distinct OccNames) -- so this specific fixture's order-flip would be eliminated by that substitution. This is not independently verified by re-running a patched compiler (guardrails forbid rebuilding the pinned toolchain); it is inferred directly from the cited definitions of stableNameCmp and the fixture's Name properties."
+    },
+    {
+      "label": "HYPOTHESIS",
+      "statement": "The same root cause (Ord Name / Unique-keyed sort in aggregate_warnings) explains the specific base:Data.Enum minBound/maxBound ABI hash flip (8aa3866f... -> acc960d4...) reported by the adversarial review under real -j builds. This experiment shows the mechanism is real and sufficient to flip an ABI hash for this shape of export; it does not itself observe the real jvm-ghc -j build reordering base's actual Data.Enum, which was reported elsewhere and not independently re-run here."
+    }
+  ],
+  "guardrails_observed": {
+    "no_nix_build_or_store_writes": true,
+    "writes_confined_to": "agent-scratch/2026-09-02-proxy-root1/",
+    "compiles_used_timeout": "60s timeout on every ghc invocation",
+    "no_tracked_files_edited": true
+  },
+  "deliverable_files": [
+    "ProxyRoot1.hs",
+    "seedA/ProxyRoot1.hi",
+    "seedB/ProxyRoot1.hi",
+    "seedA-rerun/ProxyRoot1.hi",
+    "show-seedA.txt",
+    "show-seedB.txt",
+    "show-seedA-rerun.txt",
+    "diff-seedA-vs-seedB.txt",
+    "CONCLUSION.json"
+  ]
+}

@@ -1,0 +1,486 @@
+{
+  "_spdx": "SPDX-License-Identifier: Apache-2.0",
+  "_scope": "agent-scratch/2026-09-02-linkorder-experiment: direct demonstration of the hypothesis that GHC --make links executables in compile-completion (HPT insertion) order, so link order (and executable bytes) is a scheduling race under -j. Uses a tiny fixture, not the full jvm-ghc build.",
+  "labels_scheme": "INV-TEST-002: FACT (verified directly by this agent against a file, store query, or command output captured in this run), INFERENCE (follows deductively from stated FACTs), HYPOTHESIS (plausible, not fully verified here).",
+  "environment": {
+    "ghc_under_test": {
+      "value": "/nix/store/frvy7jwa85z98nyr8hn28nzqxpbchf39-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "label": "FACT",
+      "detail": "The live oracle compiler specified by the task, invoked directly (no nix build/nix-build)."
+    },
+    "host_cpu_count": {
+      "value": 10,
+      "label": "FACT",
+      "evidence": "sysctl -n hw.ncpu"
+    },
+    "session_utc": "2026-09-02T06:32:01Z"
+  },
+  "fixture": {
+    "description": "Main.hs imports A and B; A and B are mutually independent (neither imports the other), so GHC's upsweep can compile them concurrently under -j. A.hs and B.hs are structurally identical (805 lines each, 400 simple top-level Int definitions each, summed into aSum/bSum) and differ only in one embedded literal per definition (`mod 7` in A vs `mod 8` in B) plus identifier prefix -- chosen so single-threaded compile times overlap closely (measured 1.7-2.3s each in isolation) while the two modules remain distinguishable in a link-order swap.",
+    "files": {
+      "A.hs": {
+        "sha256": "2780aeeda85106c2ca30abd862def30c6e090ebf4484b979d6805fe61d29394c",
+        "lines": 805
+      },
+      "B.hs": {
+        "sha256": "730888619c53a38ed3e26638c12a33ec79ef0b354af5c699ccc83a6de578bfdb",
+        "lines": 805
+      },
+      "Main.hs": {
+        "sha256": "50334b73a62c6844f0c9439a9c071d8e537c46ab0747d4447882274e3bd450e2",
+        "lines": 7
+      }
+    },
+    "label": "FACT"
+  },
+  "method": {
+    "invocation": "cd <fresh dir with copies of A.hs, B.hs, Main.hs>; timeout 120 ghc --make -v3 -o t [-j|-j1] [-fobject-determinism] Main.hs",
+    "iterations": "20 independent fresh directories at -j (ParMakeNumProcessors, bare -j per cabal.project.common convention), 20 independent fresh directories at -j1; plus a 5+5 supplementary check with -fobject-determinism added.",
+    "hash_extraction": "sha256 (shasum -a 256) of the produced executable `t`.",
+    "link_order_extraction": "Not guessed from source order. Parsed out of the actual `*** Linker:` clang invocation captured by -v3, specifically the .o arguments immediately following `-o t`. Extraction is a whole-file (not line-based) regex over build.log: `-o t((?:\\s+\\.?/?[A-Za-z0-9_.]+\\.o)+)`. Whole-file slurp was required because under -fobject-determinism, -v3 also prints a large 'DetRnM mapping' trace concurrently, and stdout writes from the two sources interleave at sub-line granularity, breaking any line-anchored parse of the '*** Linker:' marker (observed directly in runs-objdet/par-01/build.log around 'sbOt :-> ***Q500 ,Linker:'); the clang invocation text itself remained an intact contiguous run once its own write began, so the whole-file regex recovers the true argument order in both the clean and the interleaved-garbage cases. Spot-checked by re-deriving the order from 3 already-recorded build.log files with the new extractor and confirming identical results to the original per-run extraction.",
+    "label": "FACT"
+  },
+  "results": {
+    "baseline_parallel_minus_j": {
+      "n_runs": 20,
+      "distinct_link_orders": 2,
+      "orders_seen": {
+        "A.o,B.o,Main.o": 13,
+        "B.o,A.o,Main.o": 7
+      },
+      "distinct_sha256": 20,
+      "hash_constant_within_order": false,
+      "note": "Every one of the 20 runs produced a different sha256, including within the same link-order group (13 distinct hashes among the 13 'A.o,B.o,Main.o' runs; 7 distinct hashes among the 7 'B.o,A.o,Main.o' runs). So under plain -j (no -fobject-determinism), link order visibly races (2 distinct orders across 20 runs) but is not the *only* source of byte nondeterminism -- something else also varies run to run even at fixed order.",
+      "label": "FACT",
+      "table": [
+        {
+          "iteration": 1,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "995e7e9e808e05f10eb451d28be105d04173f67659092658a6f14013da324ce6"
+        },
+        {
+          "iteration": 2,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "59e240daad1e4a3522b7288aa1429763b5f067164d36427812ffeb469d46a363"
+        },
+        {
+          "iteration": 3,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "1ec536891ec7d41a0aa14be07253940d4dd8a89ec52c104b13b3e025046c2573"
+        },
+        {
+          "iteration": 4,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "a3a0da7bd447e8df915fa37c231205d1e4c96b80320ffa74873c619c8ce9b4fd"
+        },
+        {
+          "iteration": 5,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "49abcca88fc9eb331c5a41401139848cbd0216256ccd49ea9894c60a39473a0a"
+        },
+        {
+          "iteration": 6,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "9eba4f1a30bae29b1dff52889d59930722bc7cf8b9613d04c8bec3f549c1ad3e"
+        },
+        {
+          "iteration": 7,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "4e9ceb04a7a4cd3e60ebf1caaa8f9d624ab3dea38d1381d9d7ead7b0a41535e8"
+        },
+        {
+          "iteration": 8,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "f74b5461dd87eb8ac3bf9e7d46a81563e64f84eb64d0b099b3a48b97106efc3b"
+        },
+        {
+          "iteration": 9,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "2a28adfb1ee119fb0d16bb82a283f0162f9d989ab4f047d40b453209faf5609a"
+        },
+        {
+          "iteration": 10,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "b0a971aa955c9ee88f57ddd5ef5dd13ab441fead75128ad2df2cdc5abf71dd76"
+        },
+        {
+          "iteration": 11,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "142c7354ec3ffe016d423657d2e1556b4060df8f90c6a0f33860fed06b6a39a0"
+        },
+        {
+          "iteration": 12,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "33ce2901f7073a03214f2dc9c315094cf4531b876096a374d9227b3d42514a11"
+        },
+        {
+          "iteration": 13,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "78c47d266fcc77f88af39d74385fdc033a37d667d9c2e1ee3e210dff0d3b5a80"
+        },
+        {
+          "iteration": 14,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "505a72ac22b4c775dcfef22d22015e9268e4a1003d5cd5e7223ec1d3a984004c"
+        },
+        {
+          "iteration": 15,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "abd39d808d6bcf534595626ebd5fca470ac093168360f5a06462705b2f90d093"
+        },
+        {
+          "iteration": 16,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "af325c483cb4588f96304880495383eea249ed842e9c2c62bbdbe7ac8e31e184"
+        },
+        {
+          "iteration": 17,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "5385e3825ba4c941fea4835d005f3b9541438c90ef6a08ab6cff0c2e93020bbe"
+        },
+        {
+          "iteration": 18,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "58227346496838c94d0d21cec97f824a8548a6c06aa84aad8c994bc1687685ff"
+        },
+        {
+          "iteration": 19,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "f44469ca9dfcc3538a2510798331b4c44706b8c059b57ecbcde4b144e25c510f"
+        },
+        {
+          "iteration": 20,
+          "jobs": "-j",
+          "object_determinism": false,
+          "link_order": "B.o,A.o,Main.o",
+          "sha256": "dd9e60a1f0e0ef4d1a9d3f5b03ec195c5ff84a5a241eeb823678dd4f7b682b6e"
+        }
+      ]
+    },
+    "baseline_sequential_minus_j1": {
+      "n_runs": 20,
+      "distinct_link_orders": 1,
+      "orders_seen": {
+        "A.o,B.o,Main.o": 20
+      },
+      "distinct_sha256": 1,
+      "hash_constant_within_order": true,
+      "note": "All 20 runs: identical link order (source order) and byte-identical executable, despite each run using a fresh, differently-named /var/folders/.../ghcNNNNN_tmp_M_N temp directory for intermediate files -- which rules out embedded temp-path text as a confound for the -j variance above (if temp paths leaked into the binary, -j1 would also show 20 distinct hashes; it does not).",
+      "label": "FACT",
+      "table": [
+        {
+          "iteration": 1,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 2,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 3,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 4,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 5,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 6,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 7,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 8,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 9,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 10,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 11,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 12,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 13,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 14,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 15,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 16,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 17,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 18,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 19,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        },
+        {
+          "iteration": 20,
+          "jobs": "-j1",
+          "object_determinism": false,
+          "link_order": "A.o,B.o,Main.o",
+          "sha256": "0bf501397c84ca0798af38bf11b3f207076c35cec3bb63bf5dc8b9b9ce97ee42"
+        }
+      ]
+    },
+    "object_determinism_supplement": {
+      "purpose": "The task predicts -fobject-determinism does NOT fix the link-order race (it is not a link-order flag) -- and, as a side benefit, controls the extra non-order nondeterminism seen in baseline_parallel_minus_j so order-vs-hash correspondence can be checked cleanly.",
+      "minus_j1_plus_objdet": {
+        "n_runs": 5,
+        "distinct_link_orders": 1,
+        "orders_seen": {
+          "A.o,B.o,Main.o": 5
+        },
+        "distinct_sha256": 1,
+        "table": [
+          {
+            "iteration": 1,
+            "jobs": "-j1",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          },
+          {
+            "iteration": 2,
+            "jobs": "-j1",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          },
+          {
+            "iteration": 3,
+            "jobs": "-j1",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          },
+          {
+            "iteration": 4,
+            "jobs": "-j1",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          },
+          {
+            "iteration": 5,
+            "jobs": "-j1",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          }
+        ]
+      },
+      "minus_j_plus_objdet": {
+        "n_runs": 5,
+        "distinct_link_orders": 2,
+        "orders_seen": {
+          "B.o,A.o,Main.o": 3,
+          "A.o,B.o,Main.o": 2
+        },
+        "distinct_sha256": 2,
+        "hash_constant_within_order": true,
+        "note": "With -fobject-determinism, link order still races under -j (2 distinct orders in 5 runs) -- confirming the flag does not touch link order. Within each order, hash is now perfectly constant: all 3 'B.o,A.o,Main.o' runs -> e4bff6aabb...; both 'A.o,B.o,Main.o' runs -> 47fac42aeb.... That second hash (47fac42aeb...) is bit-identical to all 5 -j1+objdet hashes for the same order, i.e. order alone, not -j vs -j1 scheduling per se, determines the result once object-level nondeterminism is removed.",
+        "table": [
+          {
+            "iteration": 1,
+            "jobs": "-j",
+            "object_determinism": true,
+            "link_order": "B.o,A.o,Main.o",
+            "sha256": "e4bff6aabbe8dc5ec14fecc228dc9c631daadb469091b5ec8505a7646e0a1f36"
+          },
+          {
+            "iteration": 2,
+            "jobs": "-j",
+            "object_determinism": true,
+            "link_order": "B.o,A.o,Main.o",
+            "sha256": "e4bff6aabbe8dc5ec14fecc228dc9c631daadb469091b5ec8505a7646e0a1f36"
+          },
+          {
+            "iteration": 3,
+            "jobs": "-j",
+            "object_determinism": true,
+            "link_order": "B.o,A.o,Main.o",
+            "sha256": "e4bff6aabbe8dc5ec14fecc228dc9c631daadb469091b5ec8505a7646e0a1f36"
+          },
+          {
+            "iteration": 4,
+            "jobs": "-j",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          },
+          {
+            "iteration": 5,
+            "jobs": "-j",
+            "object_determinism": true,
+            "link_order": "A.o,B.o,Main.o",
+            "sha256": "47fac42aeb3a80e443478d67648ba6b3c030b6245de0d55663933ccf39db6994"
+          }
+        ]
+      },
+      "conclusion": "-fobject-determinism does not fix the link-order race (order still varies under -j), matching the prediction. It does, however, remove the extra non-order nondeterminism visible in the plain baseline, which cleanly exposes an exact 1:1 order<->hash correspondence: 2 distinct orders, 2 distinct hashes, no order maps to more than one hash and no hash is shared by two orders.",
+      "label": "FACT (the 10 recorded runs and their order/hash values); INFERENCE (the causal reading 'order alone determines the hash once object determinism is on')"
+    },
+    "order_hash_correspondence": {
+      "value": "Not a strict 1:1 function of order alone in the plain (non -fobject-determinism) build: order predicts *that* the hash differs across the two order groups (no hash is shared between the A.o,B.o,Main.o and B.o,A.o,Main.o groups -- consistent with order mattering), but does not predict a *single* hash per order, because an additional, order-independent source of byte nondeterminism is also present under -j (see baseline_parallel_minus_j.note). Under -fobject-determinism, which suppresses that additional source, order and hash are in exact 1:1 correspondence (object_determinism_supplement.minus_j_plus_objdet).",
+      "label": "FACT",
+      "no_hash_ever_shared_across_the_two_order_groups": {
+        "value": true,
+        "label": "FACT",
+        "detail": "Checked over all 25 -j runs (20 baseline + 5 objdet): the set of sha256 values recorded for 'A.o,B.o,Main.o' and the set recorded for 'B.o,A.o,Main.o' are disjoint."
+      }
+    },
+    "additional_finding_not_in_original_hypothesis": {
+      "text": "Under plain -j (no -fobject-determinism), 20/20 runs produced 20 distinct executable hashes despite only 2 distinct link orders and byte-identical .hs sources every time. -j1 controls for temp-path and filesystem-timing confounds (still fully bit-reproducible despite a fresh temp dir per run) and -fobject-determinism controls for the remaining variance (collapses each order group to one hash). The most plausible remaining explanation is GHC's well-known Unique-supply-driven nondeterminism under parallel compilation (the exact class of problem -fobject-determinism was built to suppress) affecting emitted code/symbol content independently of which module lands where in the link line. This mechanism was not traced in source by this agent and is NOT confirmed here -- it is offered as the most plausible explanation consistent with the controlled sub-experiment, not as a verified fact.",
+      "label": "HYPOTHESIS"
+    }
+  },
+  "hypothesis_confirmed": true,
+  "verdict_text": "CONFIRMED on this fixture. Under -j, link order is not fixed: 2 distinct link orders appeared over 20 independent runs (13x A-then-B, 7x B-then-A), and the two order groups never share a hash (25/25 -j runs across baseline+objdet). Under -j1, order and hash are each invariant: 1 order, 1 hash, over 20 runs. -fobject-determinism does not fix the order race (still 2 orders in 5 -j runs) but, by removing an independent source of object-level nondeterminism, exposes an exact order<->hash bijection (2 orders, 2 hashes, no overlap). This directly demonstrates, on a minimal fixture and without relying on the full jvm-ghc build, that GHC --make's unsorted hptCollectObjects link-input order is a live scheduling race under -j whose outcome changes the linked executable's bytes -- consistent with the source-derived chain (Pipeline.hs:413, PackageTable.hs:245-249, Make.hs upsweep HPT insertion order) and with the previously observed swapped-module-address signature in bin/ghc/hpc/hsc2hs.",
+  "guardrail_compliance": {
+    "no_nix_build_or_store_mutation": {
+      "value": true,
+      "label": "FACT"
+    },
+    "no_tracked_files_edited_no_commits": {
+      "value": true,
+      "label": "FACT",
+      "evidence": "git status --porcelain=v1 -uno (see companion note in report)"
+    },
+    "every_compile_had_a_timeout": {
+      "value": true,
+      "label": "FACT",
+      "detail": "Every ghc --make invocation was wrapped in `timeout 120 ...`; none hit the timeout (all completed in 2-6s)."
+    },
+    "scratch_build_dirs_cleaned": {
+      "value": true,
+      "label": "FACT",
+      "detail": "All 50 runs' compiled artifacts (.hi/.o/executable/source copies) were deleted after recording; result.txt (sha256+order+rc) and build.log (raw -v3 evidence, small) were kept per run under runs/ and runs-objdet/."
+    }
+  }
+}

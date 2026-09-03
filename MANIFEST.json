@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6760,
+  "file_count": 6761,
   "files": [
     {
       "path": ".envrc",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 22479,
-      "sha256": "1fabbc49e22b4b0a4f8f61b80d4e016bf1fd2342d47261192bffd47a3147e8f9"
+      "bytes": 26609,
+      "sha256": "61876a37fc747a8bd7e69d50b6ddc581b5078d382e5ea3222ab4ef079934b66f"
     },
     {
       "path": "goals/INDEX.md",
@@ -32260,6 +32260,11 @@
       "sha256": "97e16a2300642a284dce845479b6f5ee5a6a34678f953d0011355a32b5444fe7"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-03T095000Z-0020-final-provenance-review/REVIEW.md",
+      "bytes": 2756,
+      "sha256": "b8853ea872ad2e18df2c664f6a75898fb66e0e9bd3fde94edfda50631c7a9030"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32546,8 +32551,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10692,
-      "sha256": "bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98"
+      "bytes": 10760,
+      "sha256": "e1454ab01a442c98a7edee47745191f81c429ad023c1185c0f33dfd73e05c43e"
     },
     {
       "path": "state/leases.json",
@@ -32586,8 +32591,8 @@
     },
     {
       "path": "tests/foundation/test_0001_contract.py",
-      "bytes": 8277,
-      "sha256": "3c6da6ec68500b6bec8587b2eb3b015a00e166ff4a13648b0620b0044a2d889c"
+      "bytes": 9038,
+      "sha256": "3f837c7784c6931a1c590e664c25a666e468481bbbd6e28d8080da84ccecb52d"
     },
     {
       "path": "tests/foundation/test_env.py",
@@ -32601,8 +32606,8 @@
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
-      "bytes": 3397,
-      "sha256": "1917f31ba4b1e4e42987e8e050ecce28a3a01f8eaea8887ce7eee55b70063223"
+      "bytes": 5155,
+      "sha256": "9326143dff8995acb6b559067d2e52b2d55bec6355c67b60b14fa66c181bc5cd"
     },
     {
       "path": "tests/foundation/test_leases.py",

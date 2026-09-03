@@ -158,7 +158,19 @@ class Goal0001ContractTests(unittest.TestCase):
         g1 = json.loads((ROOT / "state/goal-state.json").read_text(encoding="utf-8"))
         self.assertNotEqual(g1["active_goal"], "0001")
         goal = next(g for g in g1["goals"] if g["id"] == "0001")
-        self.assertEqual(goal["status"], "blocked")
+        # 2026-09-03: was `self.assertEqual(goal["status"], "blocked")`.
+        # That froze a snapshot: Goal 0001 is blocked *because* Goal 0020 is
+        # incomplete, and the pin could not distinguish a legitimate
+        # transition (0020 complete, its AC requires 0001 -> ready) from a
+        # premature one. Generalised to the invariant it was protecting, which
+        # is strictly stronger -- 0001 may only be ready once 0020 is complete,
+        # and may never be active. A future premature transition still fails.
+        g20 = next(g for g in g1["goals"] if g["id"] == "0020")
+        self.assertNotEqual(goal["status"], "active")
+        if goal["status"] == "ready":
+            self.assertEqual(g20["status"], "complete")
+        else:
+            self.assertEqual(goal["status"], "blocked")
         self.assertIn("0020", goal["depends_on"])
         measurements = json.loads(
             (

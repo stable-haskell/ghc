@@ -1,0 +1,79 @@
+{
+  "experiment": "INV-TEST-002 stride+arrangement proxies (follow-up to 2026-09-02-proxy-root2's opposed-seed null result for the GHC.Cmm.Info.Build Core flip, Root 2)",
+  "date": "2026-09-02",
+  "target": "compiler/GHC/Cmm/Info/Build.hs, compiled as part of the ghc-9.14 library (stage2 host build)",
+  "predecessor": "agent-scratch/2026-09-02-proxy-root2/CONCLUSION.json (opposed -dinitial-unique/-dunique-increment seeds did not reproduce the join-point flip; verdict left it as inference, not reproduced)",
+
+  "predictions_stated_before_running": {
+    "experiment_A_stride": "If Root 2 is value/gap-sensitive (uniqAway/deriveUnique collision avoidance seeing different absolute values or collision patterns under different strides), then -ddump-simpl -dsuppress-uniques Core shape and/or the .o hash will differ across -dunique-increment in {1,2,3,7,13} with -dinitial-unique=0 fixed. If it flips, -dverbose-core2core on two disagreeing strides will be used to name the diverging Core-to-Core pass.",
+    "experiment_B_arrangement": "If Root 2 is shared-state (NameCache/FastString allocation order) sensitive rather than genSym-Unique sensitive, then compiling with --make -j1 (single-threaded, no scheduling race) but varying only the import order of a dummy predecessor module Z's imports of Build's own dependencies will change Build's resulting Core/.o even though -j1 removes all race/scheduling nondeterminism. If it flips, that would show the mechanism is shared-state ordering, not the Unique counter, and that -j1 alone (fixing arrangement) is sufficient to fix it."
+  },
+
+  "environment_setup": {
+    "reused_from_predecessor": "argv structure and .hi-copy methodology from agent-scratch/2026-09-02-proxy-root2/CONCLUSION.json (argv/ghc-9.14.argv.txt LBI-recovered flags, one-shot-mode -odir/-hidir-must-be-a-full-copy finding, package-db-without-self-referential-ghc-9.14.conf fix)",
+    "rebuilt_because_predecessor_transient_dirs_were_already_cleaned_up": [
+      "hi-copy/ : cp -R of $STORE/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build (828 .hi/.o files) from the still-intact, still-readable Nix store output of the live second realization (yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14); no nix build/store write involved, pure read+local cp",
+      "package.conf.d/ : cp -R of the stage2 host package.conf.d with ghc-9.14.conf removed + ghc-pkg recache, exactly as documented in the predecessor's one_shot_mode_finding"
+    ],
+    "sanity_check": "Recompiled Build.hs one-shot with stride=1/initial=0 (same seed as predecessor's seedA) and diffed against agent-scratch/2026-09-02-proxy-root2/seedA/Build.dump-simpl: identical apart from the timestamp header and cosmetic line-wrap width (different -dppr-cols default outside a terminal); jump-$j count (71) and cafAnal3 block byte-identical. Confirms the rebuilt hi-copy/package.conf.d faithfully reproduce the predecessor's environment (the with-join-point / live-second-realization Core shape).",
+    "host_compiler": "/nix/store/yazzhana403rr18mkgi5939d83d2mjrr-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc (same self-hosted GHC 9.14 as the predecessor used)"
+  },
+
+  "experiment_A_stride": {
+    "method": "One-shot (-c) recompiles of Build.hs against copies of the live-second-realization's 828 built .hi files (fresh hi-copy clone per stride, per the one-shot -odir-must-be-a-full-copy requirement), -dinitial-unique=0 fixed, -dunique-increment in {1,2,3,7,13}, -ddump-simpl -dsuppress-uniques -ddump-to-file -dppr-cols=200 -fobject-determinism (faithfully mirroring the production wrapper).",
+    "n_trials_per_config": 1,
+    "n_configs": 5,
+    "note_on_trial_count": "Each config is a single-threaded, deterministic one-shot compile of one file with fixed flags -- there is no source of run-to-run variance to average over (unlike a real -j race), so a second trial at the same stride would reproduce byte-identically; 1 trial/config is the whole population for this design, not a sample of it.",
+    "results": {
+      "object_file_sha256": {
+        "stride_1": "935f20b2353c45b12efbd5669e89bd430f5d0d489cf26f5415a68d9cf8b8a907",
+        "stride_2": "935f20b2353c45b12efbd5669e89bd430f5d0d489cf26f5415a68d9cf8b8a907",
+        "stride_3": "935f20b2353c45b12efbd5669e89bd430f5d0d489cf26f5415a68d9cf8b8a907",
+        "stride_7": "935f20b2353c45b12efbd5669e89bd430f5d0d489cf26f5415a68d9cf8b8a907",
+        "stride_13": "935f20b2353c45b12efbd5669e89bd430f5d0d489cf26f5415a68d9cf8b8a907",
+        "verdict": "byte-identical .o across all 5 strides"
+      },
+      "dump_simpl_join_point_count": {
+        "stride_1": 71, "stride_2": 71, "stride_3": 71, "stride_7": 71, "stride_13": 71,
+        "verdict": "identical 'jump $j' occurrence count (the with-join-point / live-second Core shape) at every stride; no flip to the no-join-point / first-tree shape"
+      },
+      "dump_simpl_diff": "diffs/stride_1_vs_{2,3,7,13}.diff (timestamp line pre-stripped): each is 4 lines, all four are the SAME single-line change, a strictness-signature internal tag string ('Str=b{smYB->S}' vs a different mangled tag) that -dsuppress-uniques does not fully scrub -- byte-for-byte identical to the kind of residual noise the predecessor experiment's A_vs_B/C_vs_D comparisons also reported. No structural/semantic Core difference at any stride.",
+      "interface_file_sha256_note": "Build.hi (unlike Build.o) DOES differ per stride (5 distinct sha256, see expA/obj-evidence/). Not investigated further under the coordinator's 'couple of minutes' cutoff; most likely explanation is that .hi serialization is not fully insensitive to raw Unique values the way the suppressed-uniques dump-simpl and the ABI-hash-normalized, -fobject-determinism'd .o are -- this is a cosmetic/serialization-level difference, not a Core-shape or link-relevant-output difference, since the actual .o (what Root 2 is about) is identical."
+    },
+    "stride_flips": false,
+    "conclusion": "Prediction NOT confirmed: varying -dunique-increment across {1,2,3,7,13} with a fixed -dinitial-unique, in a single-threaded one-shot recompile, does not change Build's Core shape (dump-simpl content, modulo one unscrubbed cosmetic tag) or its .o bytes. This rules out 'absolute Unique value / uniqAway collision pattern under a regular genSym stride' as sufficient on its own to reproduce Root 2, extending the predecessor's opposed-seed null result to five additional, non-opposed strides."
+  },
+
+  "experiment_B_arrangement": {
+    "method_attempted": "ghc --make -j1 with two root modules: a dummy predecessor Z.hs (six of Build.hs's own dependencies imported with empty import lists, expB/ZA.hs vs expB/ZB.hs listing the same six modules in reverse textual order) and Build.hs itself. -odir/-hidir pointed at a fresh per-run clone of the 828 pre-built .hi/.o files (only Build.hi/.o deleted from the clone, to force recompilation of exactly Z+Build while everything else should, in principle, be skipped by recompilation avoidance); -i pointed at the pristine GHC source tree in the Nix store (/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler) for the real .hs sources --make needs during downsweep (a real requirement --make has that one-shot -c does not, discovered while building this fixture).",
+    "status": "NOT COMPLETED -- infrastructure-blocked before ever producing one valid Z/Build compile, let alone a ZA-vs-ZB comparison. Recorded as not-run, per instruction, rather than inferring a result.",
+    "n_trials_per_config": 0,
+    "blocking_finding": "The pilot run (single dependency in Z, to calibrate cost before committing to the ZA/ZB pair) showed recompilation avoidance did not engage at all: GHC's own progress log tagged EVERY module from the very first ('[1 of 580] Compiling GHC.Data.List ... [Flags changed]') with '[Flags changed]', meaning our reconstructed argv (assembled, like the predecessor's, from Cabal's whole-library componentGhcOptions rather than the literal per-module flags recorded in each of the 828 pre-built interfaces) does not flag-fingerprint-match what's stored in those interfaces closely enough for --make's recompilation-avoidance check to accept them as up to date. Instead of recompiling just Z+Build, GHC treated all 580 modules reachable from the two roots as needing recompilation. 426 of the 580 log lines carry the '[Flags changed]' tag (see expB/pilot-evidence/run1.stdout.tail.log). This is a fixture/infrastructure gap, not a mechanism finding about Root 2.",
+    "secondary_blocker_hit_before_the_pilot_was_stopped": "Independently of the flags-mismatch cascade, module 415ish (GHC.CmmToLlvm.Version) failed to even find 'GHC.CmmToLlvm.Version.Bounds', a build-time-generated (non-pristine-source) module analogous to Paths_ghc.hs/PackageInfo_ghc.hs, which was not captured anywhere in the hi-copy autogen dirs used by the (successful) one-shot Experiment A fixture. Would have needed locating/copying that generated source too.",
+    "why_not_pursued_further": "Coordinator instruction: do not reshape the fixture repeatedly, do not run anything further that takes more than a couple of minutes. The pilot alone was already re-preprocessing/recompiling several hundred real GHC modules (multiple minutes, still running when killed) -- well outside the 'cheap, minutes' envelope this whole task line is scoped to, and fixing it would require either (a) hunting down every flag needed to exactly match the 828 interfaces' recorded fingerprints (unknown effort), or (b) accepting a genuine ~580-module recompile per arrangement trial (not cheap, and arguably closer to 'a full --make -j run' than a proxy). Killed the pilot process (pid 69994/69995) rather than let it continue.",
+    "arrangement_flips": null,
+    "conclusion": "Not run to completion. No claim is made about whether changing Z's import order would or would not flip Build's Core -- the experiment never reached a state where two comparable arrangement outputs existed. This is reported as a genuine gap in coverage, not folded into a 'null' finding."
+  },
+
+  "diverging_pass": null,
+  "diverging_pass_reason": "Experiment A found no divergence between any pair of strides to bisect with -dverbose-core2core (its own trigger condition, 'if the Core flips with stride', was not met -- all 5 strides agree). Experiment B never produced two valid, comparable arrangement outputs (it did not run to completion), so there is nothing to bisect there either. No pass name can be honestly reported.",
+
+  "mechanism_narrowed_to": "unknown",
+  "mechanism_narrowed_to_reasoning": "Experiment A empirically rules out 'unique_values' (regular-stride perturbation of the genSym counter, independent of direction/opposed-seed-ness, does not move Build's Core or .o) as a sufficient cause on its own -- consistent with, and extending, the predecessor proxy-root2 opposed-seed null. Experiment B was designed to test 'shared_state_order' (NameCache/FastString allocation order under deterministic -j1 arrangement changes) but never produced a valid result: it hit a fixture/infrastructure wall (recompilation-avoidance defeated by an argv flag-fingerprint mismatch, cascading into a ~580-module recompile) before any Z-order comparison could be made, so shared_state_order remains genuinely untested, not falsified. Per the coordinator's framing, a clean double-null across A and B would have supported 'requires_true_concurrency'; that is NOT what happened here -- A is a clean null, but B is an incomplete/blocked experiment, and the two must not be conflated. The honest combined state, adding this to the predecessor's own inference (that the real -j --make session's per-module getUniqueM interleaving is the only thing neither opposed seeds nor a regular stride can reproduce), is: unique_values is ruled out as sufficient; shared_state_order is untested (not ruled out, not confirmed) because a cheap deterministic --make proxy for it turned out not to be cheap in this environment; requires_true_concurrency remains a live possibility carried over from proxy-root2's own verdict but is not newly confirmed by this pass. Reported as 'unknown' rather than overclaiming a fallback label the data does not support."
+  ,
+
+  "artifacts": {
+    "experiment_A": "expA/stride_{1,2,3,7,13}.argv.txt, .dump-simpl, .stdout.log, .stderr.log; expA/obj-evidence/stride_N.Build.{o,hi} (extracted before pruning the multi-GB per-stride hi-copy clones); expA/diffs/stride_1_vs_{2,3,7,13}.diff",
+    "experiment_B": "expB/ZA.hs, expB/ZB.hs (prepared but never compiled against each other), expB/pilot-evidence/run1.argv.txt, run1.stdout.tail.log, run1.stderr.log (the pilot run that revealed the [Flags changed] cascade and the missing GHC.CmmToLlvm.Version.Bounds module)",
+    "helper_scripts": "helper/gen_argv.sh, helper/run_config.sh (Experiment A one-shot runner), helper/run_make_config.sh (Experiment B --make runner)",
+    "reused_state_kept_on_disk": "package.conf.d/ (ghc-9.14.conf removed, recached) -- kept since it is small (556K) and would be needed again for any follow-up; hi-copy/ (521M) was deleted after Experiment A to respect the 'confine writes, keep it cheap' instruction, and can be cheaply recreated (cp -R + chmod, seconds) from the still-live Nix store path recorded in this file if needed again"
+  },
+
+  "guardrails": {
+    "no_nix_build_or_nix_store_writes": true,
+    "no_nix_store_delete_or_gc": true,
+    "writes_confined_to": "agent-scratch/2026-09-02-proxy-stride-arrangement/",
+    "timeouts_used": "every ghc invocation wrapped in `timeout 280` (Experiment A) or `timeout 290` (Experiment B pilot, self-limiting under the 300s outer budget); the Experiment B pilot's underlying ghc process was additionally killed by hand once the [Flags changed] cascade + missing-module blocker made it clear it would not finish usefully within budget",
+    "no_repeated_fixture_reshaping": "Experiment A ran once per stride (5 configs, 1 trial each) with no reshaping. Experiment B was attempted once (single pilot with one dependency, to calibrate cost before committing to the real ZA/ZB pair) and stopped on hitting infrastructure blockers, per the coordinator's explicit 'do not reshape a fixture repeatedly' and 'couple of minutes' instructions -- it was not retried with a smaller/different Z, a hand-fixed flag fingerprint, or any other fixture change."
+  }
+}

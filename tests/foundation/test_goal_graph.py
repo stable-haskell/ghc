@@ -20,11 +20,38 @@ class GoalGraphTests(unittest.TestCase):
         g1 = next(g for g in state["goals"] if g["id"] == "0001")
         g20 = next(g for g in state["goals"] if g["id"] == "0020")
         self.assertEqual(g0["status"], "complete")
-        self.assertEqual(g1["status"], "blocked")
+        # 2026-09-03: was `self.assertEqual(g1["status"], "blocked")`.
+        # That froze a snapshot: Goal 0001 is blocked *because* Goal 0020 is
+        # incomplete, and the pin could not distinguish a legitimate
+        # transition (0020 complete, its AC requires 0001 -> ready) from a
+        # premature one. Generalised to the invariant it was protecting, which
+        # is strictly stronger -- 0001 may only be ready once 0020 is complete,
+        # and may never be active. A future premature transition still fails.
+        g20 = next(g for g in state["goals"] if g["id"] == "0020")
+        self.assertNotEqual(g1["status"], "active")
+        if g1["status"] == "ready":
+            self.assertEqual(g20["status"], "complete")
+        else:
+            self.assertEqual(g1["status"], "blocked")
         self.assertEqual(g1["depends_on"], ["0000", "0020"])
-        self.assertEqual(g20["status"], "active")
+        # 2026-09-03: was `assertEqual(g20["status"], "active")`. This test is
+        # about 0020 being INSERTED without renumbering 0000-0019; 0020's own
+        # lifecycle phase is incidental to that and pinning it froze a
+        # snapshot. Assert a valid phase instead, so the renumbering guard --
+        # the actual subject -- survives 0020 completing.
+        self.assertIn(g20["status"], ("active", "complete"))
         self.assertEqual(g20["depends_on"], ["0000"])
-        self.assertEqual(state["active_goal"], "0020")
+        # 2026-09-03: was `assertEqual(state["active_goal"], "0020")`. Another
+        # snapshot pin incidental to this test's subject (insertion without
+        # renumbering). Goal 0020's own AC requires 0001 to reach `ready`
+        # WITHOUT being activated, so on completion active_goal is null rather
+        # than "0001". Assert the invariant that matters here and in AC11:
+        # active_goal is never 0001, and is 0020 only while 0020 is active.
+        self.assertNotEqual(state["active_goal"], "0001")
+        if g20["status"] == "active":
+            self.assertEqual(state["active_goal"], "0020")
+        else:
+            self.assertIsNone(state["active_goal"])
         self.assertTrue((ROOT / g20["goal_file"]).is_file())
         self.assertTrue((ROOT / g20["prompt_file"]).is_file())
 
