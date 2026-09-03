@@ -71,22 +71,22 @@
     {
       "id": "derivation-hash",
       "kind": "nix-store",
-      "identity": "sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq"
+      "identity": "sha256:1ydi4bj1y1q0vgm6w60cvad88szafw3am8rrb5a0b4dbv81a6k7i"
     },
     {
       "id": "drv-file-sha256",
       "kind": "sha256",
-      "identity": "d08b85066bd1091442111c3b516969e035b6a8465bc9043c260226f376d7aab5"
+      "identity": "305e8322764d72b96ffe7fe26e51c0fcaa509303cf012aa653757020f3bcae31"
     },
     {
       "id": "output-nar",
       "kind": "nix-store",
-      "identity": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm"
+      "identity": "sha256:11i3ib8jznyvb5wllclpppj288n4vy4mfx8f9aiks8sn56kh1x5d (per-realization; third realization of this drv)"
     },
     {
       "id": "runtime-closure-fingerprint",
       "kind": "sha256",
-      "identity": "47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d"
+      "identity": "a8879c83279829aad607396619849a298afb99e2dd8513102bd6ffa9a75de1d6 (per-realization; third realization of this drv)"
     },
     {
       "id": "git-commit-id-env",
@@ -132,7 +132,12 @@
     "supersedes": {
       "drv": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
       "out": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
-      "bin": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af"
+      "bin": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+      "inputs_derivation-hash": "sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq",
+      "inputs_drv-file-sha256": "d08b85066bd1091442111c3b516969e035b6a8465bc9043c260226f376d7aab5",
+      "inputs_output-nar": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+      "inputs_runtime-closure-fingerprint": "47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d",
+      "note": "The four inputs entries above described the earlier zj7chm3v/fwm0rr1n binding and survived the top-level rebind, so the manifest transiently described two derivations at once. The verifier checked none of them; verify_native_ghc_provenance.py now checks derivation-hash and drv-file-sha256 against the live drv."
     }
   }
 }

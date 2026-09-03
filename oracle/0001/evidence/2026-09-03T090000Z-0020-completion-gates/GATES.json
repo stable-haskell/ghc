@@ -1,0 +1,23 @@
+{
+  "_spdx": "SPDX-License-Identifier: Apache-2.0",
+  "schema_version": 1,
+  "kind": "goal-0020-completion-gates",
+  "not_a_verdict": true,
+  "why": "An adversarial review found no gate record existed for the HEAD being certified, and that make check was RED at 839d269 because three live AUTHORIZED launch gates had been committed after the last gate run. This package records the gates for the HEAD the completion commit references.",
+  "head_before_completion_commit": "839d269cfdc0eb6ca532022149c5592a09339cc5",
+  "CHECK_EXIT": 0,
+  "READY_EXIT": 0,
+  "NATIVE_GHC_PROVENANCE_EXIT": 0,
+  "HASHES_EXIT": 0,
+  "tests_run": 578,
+  "failures": 0,
+  "log_sha256": {
+    "final_check.log": "f63a9409da78905b2580c1667dd4f0e27e8a8c8c8dccca9a8ece3a2f65342828",
+    "final_ready.log": "97e16a2300642a284dce845479b6f5ee5a6a34678f953d0011355a32b5444fe7",
+    "final_prov.log": "2de0adf81dca5a80ed5f7bfb2fa914c87e80426f9f9b105c7f9411775e08bede"
+  },
+  "live_authorized_markers": 0,
+  "label": "FACT",
+  "ac6": "binary clause MET",
+  "push": false
+}

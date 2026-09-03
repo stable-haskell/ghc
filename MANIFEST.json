@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6734,
+  "file_count": 6755,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 11518,
-      "sha256": "21e569a349b6e393a2360b684ffdd2f6358f49c305b166f2da545fdf041ff377"
+      "bytes": 11757,
+      "sha256": "4e5bbf02f7f2281d95e9f4600761f83b75423132162684d06c8e821542b2cf41"
     },
     {
       "path": "README.md",
@@ -46,8 +46,8 @@
     },
     {
       "path": "artifacts/native-ghc/manifest.json",
-      "bytes": 6652,
-      "sha256": "5821cbfece76588b628a7f462b96575312a18744483034002d8bbd68d3a0e546"
+      "bytes": 7476,
+      "sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043"
     },
     {
       "path": "artifacts/native-ghc/runtime-closure.json",
@@ -32133,6 +32133,111 @@
       "path": "oracle/0001/evidence/2026-09-02T150000Z-0020-hypothesis-register/proxy-stride-arrangement-CONCLUSION.json",
       "bytes": 14398,
       "sha256": "7d34b8c2924e570bcf3eb0f189b1010b70dac42374dfbbad5412e7c114e93de1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/AUTHORIZED.consumed",
+      "bytes": 365,
+      "sha256": "bb465a8ca755b0b809bc6e047f08a94a77b35857bafabf9fadef12aac4689312"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/nix-build.stderr.log",
+      "bytes": 278695,
+      "sha256": "bbf120c71e758089d134c5739f068eaa3a819ff7a9aeef025ed1507afd1865d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/outcome.json",
+      "bytes": 651,
+      "sha256": "ef1888d4878bdf01ef6518a49c3c35afff119e7fc36f9650ab34eec97c7a9409"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/supervise.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/supervise.stdout",
+      "bytes": 41754,
+      "sha256": "f9c0576ffb5f01d7a70ba9a7dafa383ede97ab211c0052ae41bd9456bc613a94"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T010000Z-0020-c3-host-all-first-realization/wrapper.log",
+      "bytes": 41754,
+      "sha256": "f9c0576ffb5f01d7a70ba9a7dafa383ede97ab211c0052ae41bd9456bc613a94"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/AUTHORIZED.consumed",
+      "bytes": 375,
+      "sha256": "ac9ffbf3caf628599081549eabe1f08f16920004ef01dc813a914607e51b2579"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/nix-build.stderr.log",
+      "bytes": 278688,
+      "sha256": "7eed5e29d095ad67d88ddef08a47d0c162b95c54c288893dcd378b39290eeddd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/outcome.json",
+      "bytes": 720,
+      "sha256": "46dfe1eecb4912980c912894f97cd62425c75eb5cc97a39f11f48fe9111fbcca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/supervise.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/supervise.stdout",
+      "bytes": 20814,
+      "sha256": "b99c8801332548a4323d1e42ac829e3bf956d6fe1ff0a5d20dd1fcd806459a04"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T060000Z-0020-c3-host-all-second-realization/wrapper.log",
+      "bytes": 20814,
+      "sha256": "b99c8801332548a4323d1e42ac829e3bf956d6fe1ff0a5d20dd1fcd806459a04"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-AC6-BINARY-CLAUSE-MET/README.md",
+      "bytes": 3231,
+      "sha256": "44f447afdc16de21e98a9828825afab498f86392ad7753bdaf8ae18c3b7c2cb5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-AC6-BINARY-CLAUSE-MET/census.json",
+      "bytes": 8730,
+      "sha256": "805090e5dada531154973d4da0681a6570449b2b74fd7f728142028f9eeef1c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/AUTHORIZED.consumed",
+      "bytes": 371,
+      "sha256": "2a0142d6d26b37cbaea37847e75327a1ee46d9927ef33477b9a1e249c07a2909"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/nix-build.stderr.log",
+      "bytes": 278688,
+      "sha256": "0c322c3a80a656f837c93bdf8636be7a11c144034229e3a9eca42ee86fc70ba0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/outcome.json",
+      "bytes": 719,
+      "sha256": "74aa9e21b0036ceb1145afdf8b9e75d1b3f9bc9314effd64d443df46f986d638"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/supervise.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/supervise.stdout",
+      "bytes": 18615,
+      "sha256": "b6d2c0df7112cf22889495863d0466e74e6dc7f7612d6d8f89339b40352686a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T070000Z-0020-c3-host-all-third-realization/wrapper.log",
+      "bytes": 18615,
+      "sha256": "b6d2c0df7112cf22889495863d0466e74e6dc7f7612d6d8f89339b40352686a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-03T080000Z-0020-c3-host-all-pair2-clean/README.md",
+      "bytes": 2587,
+      "sha256": "1f137f7ed5d8a95bab6838971565cf267694450d5c40affc9a3e99d5df8715b1"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

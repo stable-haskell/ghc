@@ -1,0 +1,11 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc' is dirty
+test_committed_manifest_binds_binary (tests.provenance.test_native_ghc_provenance.NativeGhcProvenanceTests.test_committed_manifest_binds_binary) ... ok
+test_mismatched_hash_fails (tests.provenance.test_native_ghc_provenance.NativeGhcProvenanceTests.test_mismatched_hash_fails) ... ok
+test_missing_manifest_fails_closed (tests.provenance.test_native_ghc_provenance.NativeGhcProvenanceTests.test_missing_manifest_fails_closed) ... ok
+test_placeholder_alone_is_not_a_bind (tests.provenance.test_native_ghc_provenance.NativeGhcProvenanceTests.test_placeholder_alone_is_not_a_bind) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.729s
+
+OK
+native GHC provenance passed
