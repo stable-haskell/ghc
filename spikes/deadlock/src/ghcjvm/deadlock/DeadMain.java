@@ -143,28 +143,6 @@ public final class DeadMain {
       System.out.println("R7 observed FAIL of DEAD-005 (STM retry not classified with live TVar root)");
     }
 
-    DeadlockPass.Options all = DeadlockPass.Options.correct();
-    all.deliverAllUnmarked = true;
-    DeadCases.Outcome d2 = DeadCases.dead002(all);
-    System.out.println("R7 DEAD-002-one-participant deliverAllUnmarked " + format(d2));
-    if (!"FAIL".equals(d2.status())) {
-      System.out.println("R7 FAIL: DEAD-002 did not fail when all unmarked waiters are classified");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-002 (one-participant rule removed)");
-    }
-
-    DeadlockPass.Options ignTid = DeadlockPass.Options.correct();
-    ignTid.ignoreThreadHandleRoot = true;
-    DeadCases.Outcome d4 = DeadCases.dead004(ignTid);
-    System.out.println("R7 DEAD-004-threadid ignoreThreadHandleRoot " + format(d4));
-    if (!"FAIL".equals(d4.status())) {
-      System.out.println("R7 FAIL: DEAD-004 did not fail when ThreadId roots are ignored");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-004 (ThreadId-suppress rule removed)");
-    }
-
     System.out.println("r7_unseen=" + unseen);
     return unseen == 0 ? 0 : 2;
   }

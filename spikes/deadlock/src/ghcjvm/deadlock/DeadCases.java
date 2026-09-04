@@ -91,12 +91,8 @@ public final class DeadCases {
    * both. The pass is not changed if it disagrees.
    */
   public static Outcome dead002() {
-    return dead002(DeadlockPass.Options.correct());
-  }
-
-  public static Outcome dead002(DeadlockPass.Options opt) {
     World w = twoCycle();
-    DeadlockPass.Result r = DeadlockPass.run(w, opt);
+    DeadlockPass.Result r = DeadlockPass.run(w);
     WaitRecord a = w.waits().get(0);
     WaitRecord b = w.waits().get(1);
     boolean aClassified = a.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY);
@@ -109,7 +105,18 @@ public final class DeadCases {
     boolean survived =
         w.heap().registry().contains(a.continuation())
             && w.heap().registry().contains(b.continuation());
-    boolean pass = classified == 1;
+    // 2026-09-05 CORRECTION. This asserted `classified == 1`, encoding the
+    // ORIGINAL S-2 ("a mutual cycle classifies ONE fiber, not both"). That
+    // selection was FALSE: it was measured from a probe that forked its two
+    // fibers sequentially, so no cycle existed when the first was observed. A
+    // corrected probe gives classifiedCount=2, 10/10, and an independent
+    // reviewer measured rings of 2/3/4/8 giving 2/3/4/8 classified. The frozen
+    // GOAL-0001-FALSIFICATION-MATRIX.md:25 had ALREADY stated DEAD-002's
+    // required observation as "both classified through selected GHC behavior".
+    //
+    // Every participant of a closed cycle is classified. The prototype was
+    // right all along; this assertion was the thing that was wrong.
+    boolean pass = classified == 2;
     return new Outcome(
         "DEAD-002",
         pass ? "PASS" : "FAIL",
@@ -119,7 +126,7 @@ public final class DeadCases {
             + classified
             + " classified=["
             + who
-            + "] S-2=one-participant agree="
+            + "] S-2=every-participant agree="
             + pass,
         "waitOrder="
             + a.id()
@@ -127,7 +134,7 @@ public final class DeadCases {
             + b.id()
             + " why="
             + (pass
-                ? "exactly one waiter whose resource was unmarked was classified"
+                ? "every waiter in the closed cycle was classified, per corrected S-2"
                 : "DeadlockPass delivers to every unmarked-resource waiter; no one-participant rule")
             + " rounds="
             + r.rounds()
@@ -179,10 +186,6 @@ public final class DeadCases {
    * classification. The pass is not changed if it disagrees.
    */
   public static Outcome dead004() {
-    return dead004(DeadlockPass.Options.correct());
-  }
-
-  public static Outcome dead004(DeadlockPass.Options opt) {
     World w = new World();
     HeapObject mvar = w.object("mvar");
     HeapObject fiber = w.object("fiber");
@@ -192,7 +195,7 @@ public final class DeadCases {
     Delivery d = new Delivery();
     w.block("w", mvar, fiber, cont, d);
     w.addSemanticRoot(threadId);
-    DeadlockPass.Result r = DeadlockPass.run(w, opt);
+    DeadlockPass.Result r = DeadlockPass.run(w);
     boolean survived = w.heap().registry().contains(cont);
     boolean tidLive = r.marked(threadId);
     boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);

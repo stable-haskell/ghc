@@ -54,49 +54,86 @@ This confirms the independent reference model's conservative choices: it selecte
 "clearing is terminal" and refused to guess resurrection. It was right to refuse,
 and right about the answer.
 
-## S-2. A mutual blocked cycle classifies ONE fiber, not both.
+## S-2. A mutual blocked cycle classifies EVERY participant.
+
+**CORRECTED 2026-09-05. The original S-2 said "ONE fiber, not both". That was
+FALSE, and it was measured from a broken probe.**
 
 **Selected.** In a closed cycle of fibers blocked on each other's resources with
-no external writer, the runtime classifies and delivers to ONE participant. The
-others become runnable as a consequence and are not independently classified in
-the same pass.
+no external writer, the runtime classifies and delivers to EVERY participant.
 
-**Measured.** Two fibers, A waiting on B's MVar and B on A's:
+**Measured, with a corrected probe.** Rings of size 2 observed 10/10 as
+`classifiedCount=2`, both fibers receiving `BlockedIndefinitelyOnMVar`. An
+independent reviewer measured rings of 2/3/4/8 giving 2/3/4/8 classified with
+`completed=0`, N=20, stable across four GHC versions.
 
-```
-A=TIMEOUT-no-classification, B=BlockedIndefinitelyOnMVar
-```
+### Why the original was wrong, recorded so the mistake is not repeated
 
-**N = 20, 20/20 identical, bound ~15%.**
+The original probe (`BlockedProfile.hs`, `dead002`) called a helper that forked a
+fiber AND THEN WAITED for its result:
 
-This is NOT what a reasonable engineer would assume. The intuitive reading —
-"both participants in a deadlock cycle are told" — is wrong, and a spike that
-asserted it would have been graded against a false profile. It is exactly the
-kind of thing the measure-don't-assert rule exists for.
-
-**Resolves DEAD-002.** A hybrid that classifies both fibers, or neither, differs
-from the oracle.
-
-## S-3. A live thread handle prevents blocked-indefinitely classification.
-
-**Selected.** While a user-reachable thread handle (`ThreadId`) to a fiber
-exists, that fiber is NOT classified blocked-indefinitely, even when its resource
-is otherwise unreachable. A thread handle is a semantic root for classification
-purposes.
-
-**Measured.** A fiber blocked on an MVar nobody can fill, with `main` holding a
-demonstrably live `ThreadId` across the observation:
-
-```
-tidLive=True, blocked=TIMEOUT      (no exception delivered)
+```haskell
+a <- inFiber (takeMVar mvB >>= putMVar mvA)   -- forks A, then waits up to 3s
+b <- inFiber (takeMVar mvA >>= putMVar mvB)   -- only THEN forks B
 ```
 
-Compare S-2's fiber B, which had no live handle and WAS classified.
+A blocked on `mvB` while B **did not yet exist**. There was no cycle to detect,
+so A could not be classified and timed out; the cycle only formed once B was
+forked. "One participant" was an artifact of sequential construction, not GHC
+behaviour. The corrected probe (`S2Fixed.hs`) forks both fibers BEFORE observing
+either.
 
-**N = 20, 20/20 identical, bound ~15%.**
+**And the frozen falsification matrix already said so.**
+`docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:25` states DEAD-002's required
+observation as "**both classified** through selected GHC behavior". S-2
+contradicted a protected document that had already been read. A measurement that
+contradicts a frozen document is a reason to re-examine the measurement first.
 
-**Resolves DEAD-004.** A hybrid must treat thread handles as roots for this
-classification, and `DEAD-003`'s "no false blocked" property depends on it.
+### What this corrupted
+
+DEAD-002 was regraded FAIL-IMPLEMENTATION against the false S-2, when the
+prototype's `classifiedCount=2` was CORRECT. The contract's one justified repeat
+was then spent modifying a working classifier to match a false target, and its
+negative control now asserts that correct GHC behaviour must fail. See the
+errata; the deadlock verdict is void and the repair must be reverted.
+
+## S-3. WITHDRAWN — unsupported by its own probe.
+
+**WITHDRAWN 2026-09-05. The original S-3 claimed "a live thread handle PREVENTS
+blocked-indefinitely classification". That claim is NOT established, and the
+probe that produced it could not have established it.**
+
+The original probe created the MVar in `main` and passed it to the fiber:
+
+```haskell
+mv  <- newEmptyMVar
+tid <- forkIO (classify (takeMVar mv) >>= putMVar box)
+```
+
+`main` retained `mv` throughout, so the runtime could never declare the fiber
+blocked-indefinitely — `main` might still fill it. The observed `TIMEOUT` was
+caused by main's reference, NOT by the live `ThreadId`. The probe had no control
+distinguishing the two.
+
+A corrected probe places the MVar inside the fiber so nothing else can reach it,
+and compares holding the `ThreadId` against dropping it:
+
+```
+withLiveThreadId=TIMEOUT   withoutIt=TIMEOUT      (8/8 identical)
+```
+
+**Both outcomes are the same.** The thread handle makes no observable difference
+in this construction, so the probe cannot support the claim in either direction.
+
+**Status: UNRESOLVED.** No thread-handle-root profile is selected. Under
+DECISION 2, DEAD-004's required observation is therefore unstateable from frozen
+text; the row discharges its falsification duty on its falsifier alone and is
+recorded NOT-FALSIFIED, contributing no positive confirmation.
+
+Establishing this properly needs a probe that (a) makes the blocked fiber's
+resource unreachable, (b) makes the fiber itself unreachable except through the
+handle, and (c) shows a DIFFERENT outcome with and without the handle. Until such
+a probe exists, nothing is selected here.
 
 ## S-4. STM retry with no possible writer IS classified.
 
