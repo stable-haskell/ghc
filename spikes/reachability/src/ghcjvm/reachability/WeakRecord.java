@@ -72,4 +72,13 @@ public final class WeakRecord {
       finalizerScheduleCount++;
     }
   }
+
+  /**
+   * R7 defect for S-1 / HRP-006: re-activate a cleared record. Clearing is
+   * terminal in the correct configuration; this method exists only so the
+   * remaining-cleared assertion can be seen to fail.
+   */
+  public void reactivateForR7() {
+    state = State.ACTIVE;
+  }
 }

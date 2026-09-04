@@ -25,7 +25,7 @@ public final class SemanticPass {
   private SemanticPass() {}
 
   public static PassResult run(Heap heap) {
-    return run(heap, false, MAX_ROUNDS, true);
+    return run(heap, false, MAX_ROUNDS, true, false);
   }
 
   /**
@@ -34,7 +34,16 @@ public final class SemanticPass {
    *     appear live (HRP-004).
    */
   public static PassResult run(Heap heap, boolean countAdminAsSemantic) {
-    return run(heap, countAdminAsSemantic, MAX_ROUNDS, true);
+    return run(heap, countAdminAsSemantic, MAX_ROUNDS, true, false);
+  }
+
+  /**
+   * @param reactivateClearedIfKeyMarked S-1 / HRP-006 R7 defect: a cleared
+   *     record whose key is later marked becomes retrievable again.
+   */
+  public static PassResult run(
+      Heap heap, boolean countAdminAsSemantic, boolean reactivateClearedIfKeyMarked) {
+    return run(heap, countAdminAsSemantic, MAX_ROUNDS, true, reactivateClearedIfKeyMarked);
   }
 
   /**
@@ -43,11 +52,15 @@ public final class SemanticPass {
    * v2. Does not throw on a partial mark set.
    */
   public static PassResult runWeakScans(Heap heap, int maxScans, boolean clearInactive) {
-    return run(heap, false, maxScans, clearInactive);
+    return run(heap, false, maxScans, clearInactive, false);
   }
 
   private static PassResult run(
-      Heap heap, boolean countAdminAsSemantic, int maxScans, boolean clearInactive) {
+      Heap heap,
+      boolean countAdminAsSemantic,
+      int maxScans,
+      boolean clearInactive,
+      boolean reactivateClearedIfKeyMarked) {
     if (heap.registry().size() > MAX_OBJECTS) {
       throw new IllegalStateException("HRP max objects exceeded: " + heap.registry().size());
     }
@@ -114,6 +127,13 @@ public final class SemanticPass {
       for (WeakRecord w : heap.weaks()) {
         if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {
           w.clearOnce();
+        }
+      }
+    }
+    if (reactivateClearedIfKeyMarked) {
+      for (WeakRecord w : heap.weaks()) {
+        if (w.state() == WeakRecord.State.CLEARED && marked.contains(w.key())) {
+          w.reactivateForR7();
         }
       }
     }

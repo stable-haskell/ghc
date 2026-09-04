@@ -38,18 +38,25 @@ public final class HrpMain {
       }
     }
     if (negative) {
+      int unseen = 0;
       HrpCases.Outcome o = HrpCases.hrp004(true);
-      System.out.println("ADMIN-ROOT-NEGATIVE id=HRP-004 countAdmin=true pass=" + o.pass());
-      System.out.println("observation=" + o.observation());
-      System.out.println("detail=" + o.detail());
+      System.out.println("R7 HRP-004-admin countAdmin=true pass=" + o.pass() + " obs=" + o.observation());
       if (o.pass()) {
-        System.out.println(
-            "R7 FAIL: counting admin roots as semantic did not make the cycle live");
-        System.exit(2);
+        System.out.println("R7 FAIL: counting admin roots as semantic did not make the cycle live");
+        unseen++;
+      } else {
+        System.out.println("R7 observed FAIL of HRP-004 when admin roots are counted");
       }
-      System.out.println(
-          "R7 observed FAIL of 'all inactive' when admin roots are counted (defect visible)");
-      System.exit(0);
+      HrpCases.Outcome h6 = HrpCases.hrp006(true);
+      System.out.println("R7 HRP-006-cleared reactivateCleared=true pass=" + h6.pass() + " obs=" + h6.observation());
+      if (h6.pass()) {
+        System.out.println("R7 FAIL: remaining-cleared still held after reactivate-cleared defect");
+        unseen++;
+      } else {
+        System.out.println("R7 observed FAIL of HRP-006 remaining-cleared (record retrievable again)");
+      }
+      System.out.println("r7_unseen=" + unseen);
+      System.exit(unseen == 0 ? 0 : 2);
     }
 
     Path expected = findProgramsJson();
@@ -105,6 +112,8 @@ public final class HrpMain {
     }
     System.out.println("failed=" + failed + " of " + outcomes.size());
     System.out.println("oracle_disagree=" + oracleDisagree);
+    String joint = failed == 0 ? "PASS" : "FAIL-IMPLEMENTATION";
+    System.out.println("joint=" + joint);
     Path outDir =
         Files.isDirectory(Path.of("spikes/reachability/src"))
             ? Path.of("spikes/reachability/out")

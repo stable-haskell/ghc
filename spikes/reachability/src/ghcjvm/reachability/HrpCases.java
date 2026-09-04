@@ -22,7 +22,7 @@ public final class HrpCases {
     out.add(hrp003());
     out.add(hrp004(false));
     out.add(hrp005());
-    out.add(hrp006());
+    out.add(hrp006(false));
     out.add(hrp007());
     out.add(hrp008());
     out.add(hrp009());
@@ -168,11 +168,16 @@ public final class HrpCases {
   }
 
   /**
-   * HRP-006: finalizer references key/value. Phase 1: dead key schedules
-   * the finalizer once without marking key/value. Phase 2: running the
-   * finalizer as a semantic root can resurrect (represented, not silent).
+   * HRP-006 against S-1. Phase 1: dead key clears the record and schedules
+   * the finalizer once. Phase 2: the finalizer as a semantic root keeps
+   * key/value alive by ordinary reachability; the record STAYS CLEARED
+   * ({@code semanticallyRetrievable()} remains false). Marking is not
+   * {@code deRefWeak}.
+   *
+   * @param reactivateCleared S-1 R7 defect: re-activate the record when the
+   *     key is marked in phase 2.
    */
-  public static Outcome hrp006() {
+  public static Outcome hrp006(boolean reactivateCleared) {
     Heap h = new Heap();
     HeapObject key = h.object("key");
     HeapObject val = h.object("val");
@@ -188,14 +193,32 @@ public final class HrpCases {
             && w.finalizerScheduleCount() == 1
             && !w.semanticallyRetrievable();
     h.addSemanticRoot(fin);
-    PassResult phase2 = SemanticPass.run(h);
-    boolean resurrected = phase2.marked(key) && phase2.marked(val) && phase2.marked(fin);
-    boolean pass = phase1Dead && resurrected;
+    PassResult phase2 = SemanticPass.run(h, false, reactivateCleared);
+    boolean ordinaryLive = phase2.marked(key) && phase2.marked(val) && phase2.marked(fin);
+    boolean stillCleared =
+        !w.semanticallyRetrievable()
+            && w.state() == WeakRecord.State.CLEARED
+            && w.clearCount() == 1
+            && w.finalizerScheduleCount() == 1;
+    boolean pass = phase1Dead && ordinaryLive && stillCleared;
     return new Outcome(
         "HRP-006",
         pass,
-        "phase1Dead=" + phase1Dead + " phase2Resurrect=" + resurrected,
-        "finSched=" + w.finalizerScheduleCount(),
+        "phase1Dead="
+            + phase1Dead
+            + " ordinaryLive="
+            + ordinaryLive
+            + " stillCleared="
+            + stillCleared
+            + " retrievable="
+            + w.semanticallyRetrievable(),
+        "finSched="
+            + w.finalizerScheduleCount()
+            + " clearCount="
+            + w.clearCount()
+            + " reactivateCleared="
+            + reactivateCleared
+            + " S-1=clearing-is-terminal",
         null);
   }
 

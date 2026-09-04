@@ -8,9 +8,9 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Executable DEAD-001..008. A row whose required observation depends on a
- * GHC/blocked profile no frozen document selects is UNRESOLVED — never
- * PASSed against an author-chosen profile (E1 HRP-006 lesson).
+ * Executable DEAD-001..008. DEAD-002/004/005 are graded against
+ * SELECTED-SEMANTICS S-2/S-3/S-4. A disagreement is FAIL, not a prompt
+ * to change the pass.
  */
 public final class DeadCases {
   public static final int RACE_N = 32;
@@ -40,7 +40,7 @@ public final class DeadCases {
     out.add(dead002());
     out.add(dead003(false));
     out.add(dead004());
-    out.add(dead005());
+    out.add(dead005(false));
     out.add(dead006(false));
     out.add(dead007(false));
     out.add(dead008(false));
@@ -87,47 +87,49 @@ public final class DeadCases {
   }
 
   /**
-   * DEAD-002: two-resource cycle. Required observation is "selected GHC
-   * behavior". No frozen document selects a GHC blocked-indefinitely
-   * profile. The §5 hypothesis is executed and recorded, not graded.
+   * DEAD-002 against S-2: a mutual blocked cycle classifies ONE fiber, not
+   * both. The pass is not changed if it disagrees.
    */
   public static Outcome dead002() {
     World w = twoCycle();
     DeadlockPass.Result r = DeadlockPass.run(w);
     WaitRecord a = w.waits().get(0);
     WaitRecord b = w.waits().get(1);
-    boolean bothUnmarked = !r.marked(a.resource()) && !r.marked(b.resource());
-    boolean bothBlocked =
-        a.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY)
-            && b.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    boolean aClassified = a.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    boolean bClassified = b.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    int classified = (aClassified ? 1 : 0) + (bClassified ? 1 : 0);
+    String who =
+        (aClassified ? a.id() : "")
+            + (aClassified && bClassified ? "," : "")
+            + (bClassified ? b.id() : "");
     boolean survived =
         w.heap().registry().contains(a.continuation())
             && w.heap().registry().contains(b.continuation());
-    boolean received = bothBlocked;
-    String silent =
-        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md"
-            + " (no blocked-indefinitely / GHC deadlock profile is pinned);"
-            + " docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md DEAD-002"
-            + " required observation is 'selected GHC behavior'";
+    boolean pass = classified == 1;
     return new Outcome(
         "DEAD-002",
-        "UNRESOLVED",
-        false,
-        silent,
-        "hypothesis_bothBlocked="
-            + bothBlocked
-            + " bothResourcesUnmarked="
-            + bothUnmarked
-            + " continuationSurvived="
-            + survived
-            + " NOT_GRADED",
-        "§5 executed as hypothesis only; grading it would repeat HRP-006."
-            + " received="
-            + received
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "classifiedCount="
+            + classified
+            + " classified=["
+            + who
+            + "] S-2=one-participant agree="
+            + pass,
+        "waitOrder="
+            + a.id()
+            + ","
+            + b.id()
+            + " why="
+            + (pass
+                ? "exactly one waiter whose resource was unmarked was classified"
+                : "DeadlockPass delivers to every unmarked-resource waiter; no one-participant rule")
             + " rounds="
-            + r.rounds(),
+            + r.rounds()
+            + " N=20 bound~=0.15 (S-2 measurement, not this spike)",
         survived,
-        received);
+        classified > 0);
   }
 
   /** DEAD-003: user root → MVar; wait-edge must keep waiter; no false blocked. */
@@ -169,9 +171,8 @@ public final class DeadCases {
   }
 
   /**
-   * DEAD-004: user root → ThreadId. §3 says "according to the selected
-   * semantics". Nothing selects whether ThreadId is a true semantic root
-   * or whether it keeps the MVar live.
+   * DEAD-004 against S-3: a live ThreadId PREVENTS blocked-indefinitely
+   * classification. The pass is not changed if it disagrees.
    */
   public static Outcome dead004() {
     World w = new World();
@@ -185,64 +186,72 @@ public final class DeadCases {
     w.addSemanticRoot(threadId);
     DeadlockPass.Result r = DeadlockPass.run(w);
     boolean survived = w.heap().registry().contains(cont);
-    String silent =
-        "docs/architecture/REACHABILITY-AND-GC.md §3"
-            + " ('user-reachable thread handles according to the selected semantics');"
-            + " docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md pins no ThreadId-root profile";
+    boolean tidLive = r.marked(threadId);
+    boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    boolean pass = tidLive && !blocked;
     return new Outcome(
         "DEAD-004",
-        "UNRESOLVED",
-        false,
-        silent,
-        "probe_threadIdMarked="
-            + r.marked(threadId)
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "tidLive="
+            + tidLive
             + " fiberMarked="
             + r.marked(fiber)
             + " mvarMarked="
             + r.marked(mvar)
             + " blockedDelivered="
-            + d.received(Delivery.Kind.BLOCKED_INDEFINITELY)
-            + " NOT_GRADED",
-        "Two GHC readings exist (ThreadId keeps TSO+MVar vs ThreadId weak)."
-            + " Neither is selected. Representable, ungradeable.",
+            + blocked
+            + " S-3=ThreadId-prevents agree="
+            + pass,
+        "why="
+            + (pass
+                ? "live ThreadId root prevented blocked delivery"
+                : "delivery keys off unmarked resource, not off a live ThreadId/fiber root")
+            + " N=20 bound~=0.15 (S-3 measurement, not this spike)",
         survived,
         d.count() > 0);
   }
 
   /**
-   * DEAD-005: STM retry watch cycle. Required observation is "selected
-   * blocked behavior". No STM profile is frozen.
+   * DEAD-005 against S-4: STM retry with no possible writer IS classified.
+   * Graph is one retrying fiber on a TVar nobody writes (the measured
+   * scenario). {@code keepTvarRoot} is the R7 defect that makes a writer
+   * exist.
    */
-  public static Outcome dead005() {
+  public static Outcome dead005(boolean keepTvarRoot) {
     World w = new World();
-    HeapObject t1 = w.object("tvar1");
-    HeapObject t2 = w.object("tvar2");
-    HeapObject f1 = w.object("fiber1");
-    HeapObject c1 = w.object("cont1");
-    HeapObject f2 = w.object("fiber2");
-    HeapObject c2 = w.object("cont2");
-    w.block("stm1", t1, f1, c1, new Delivery());
-    w.block("stm2", t2, f2, c2, new Delivery());
+    HeapObject tvar = w.object("tvar");
+    HeapObject fiber = w.object("fiber");
+    HeapObject cont = w.object("cont");
+    Delivery d = new Delivery();
+    w.block("stm", tvar, fiber, cont, d);
+    if (keepTvarRoot) {
+      w.addSemanticRoot(tvar);
+    }
     DeadlockPass.Result r = DeadlockPass.run(w);
-    boolean survived =
-        w.heap().registry().contains(c1) && w.heap().registry().contains(c2);
-    String silent =
-        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md DEAD-005"
-            + " ('selected blocked behavior');"
-            + " docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md pins no STM blocked profile";
+    boolean survived = w.heap().registry().contains(cont);
+    boolean classified = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    boolean pass = classified && survived && !keepTvarRoot;
+    if (keepTvarRoot) {
+      pass = false;
+    }
     return new Outcome(
         "DEAD-005",
-        "UNRESOLVED",
-        false,
-        silent,
-        "probe_bothTvarsUnmarked="
-            + (!r.marked(t1) && !r.marked(t2))
-            + " continuationSurvived="
-            + survived
-            + " NOT_GRADED",
-        "STM retry/watch liveness is not selected by any frozen document.",
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "classified="
+            + classified
+            + " tvarMarked="
+            + r.marked(tvar)
+            + " S-4=STM-retry-classified agree="
+            + (!keepTvarRoot && classified),
+        "keepTvarRoot="
+            + keepTvarRoot
+            + " N=20 bound~=0.15 (S-4 measurement, not this spike)",
         survived,
-        false);
+        classified);
   }
 
   /**
