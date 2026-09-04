@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0001",
   "goals": [
     {
       "id": "0000",
@@ -19,7 +19,7 @@
       "id": "0001",
       "slug": "architecture-falsification-spikes",
       "title": "Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0000",
         "0020"
@@ -28,7 +28,7 @@
       "prompt_file": "goal-prompts/0001-architecture-falsification-spikes.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-09-03"
+      "updated_at": "2026-09-04"
     },
     {
       "id": "0002",
