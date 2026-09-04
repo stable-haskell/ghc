@@ -199,12 +199,40 @@ public final class DeadCases {
     boolean survived = w.heap().registry().contains(cont);
     boolean tidLive = r.marked(threadId);
     boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    // 2026-09-05 CORRECTION. This graded DEAD-004 against S-3
+    // ("a live ThreadId PREVENTS blocked-indefinitely classification"). S-3 has
+    // since been WITHDRAWN as unsupported: its probe kept the MVar reachable
+    // from main, so the runtime could never declare the fiber
+    // blocked-indefinitely regardless of the handle, and a corrected probe
+    // shows TIMEOUT both with and without it (8/8). No thread-handle profile is
+    // selected by any frozen document.
+    //
+    // Under DECISION 2 a row whose required observation is unstateable from
+    // frozen text discharges its FALSIFICATION duty on its falsifier alone and
+    // is recorded NOT-FALSIFIED, contributing no positive confirmation. The
+    // falsifier here is "model cannot classify thread-handle roots" -- the
+    // model CAN represent them, so it is not falsified. The row is therefore
+    // UNRESOLVED, not FAIL.
     boolean pass = tidLive && !blocked;
+    // 2026-09-05 CORRECTION. Previously graded PASS/FAIL against S-3
+    // ("a live ThreadId PREVENTS blocked-indefinitely classification"). S-3 is
+    // WITHDRAWN as unsupported: its probe kept the MVar reachable from main, so
+    // the runtime could never declare the fiber blocked-indefinitely regardless
+    // of the handle, and a corrected probe shows TIMEOUT both with and without
+    // it (8/8). No frozen document selects a thread-handle-root profile, so
+    // under DECISION 2 this row is UNRESOLVED with its silent document named --
+    // NOT a PASS. Making it pass by fiat would be exactly the weakening this
+    // goal forbids.
+    String silentDoc =
+        "docs/architecture/SELECTED-SEMANTICS.md S-3 WITHDRAWN"
+            + " (no thread-handle-root profile is selected);"
+            + " docs/architecture/REACHABILITY-AND-GC.md section 3"
+            + " defers to 'the selected semantics'";
     return new Outcome(
         "DEAD-004",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        "UNRESOLVED",
+        false,
+        silentDoc,
         "tidLive="
             + tidLive
             + " fiberMarked="
@@ -213,7 +241,7 @@ public final class DeadCases {
             + r.marked(mvar)
             + " blockedDelivered="
             + blocked
-            + " S-3=ThreadId-prevents agree="
+            + " S-3=WITHDRAWN spec-silent NOT-FALSIFIED unresolved="
             + pass,
         "why="
             + (pass

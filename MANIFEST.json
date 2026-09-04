@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6960,
+  "file_count": 6961,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 12213,
-      "sha256": "da4f6fb89147c3b2935e09410c8e59c8b3cc00957159d915dae798bca2981c01"
+      "bytes": 13844,
+      "sha256": "691e7271f4cbd0fc9af665f0eca5b8198b0639e1ffc5f69f8862271534ceb710"
     },
     {
       "path": "README.md",
@@ -32645,6 +32645,11 @@
       "sha256": "1e84e3a73498d652f587ac9ceaadb1465817c92770466355f6ba83d882fd876f"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T130000Z-0001-errata-deadlock-build-break-and-root-spike-gate/README.md",
+      "bytes": 5504,
+      "sha256": "2abf586e3cc8c411b6559bf1eabe334b2918bcc614927ad3bc327b2f5348cf30"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -33011,8 +33016,8 @@
     },
     {
       "path": "spikes/deadlock/Makefile",
-      "bytes": 1095,
-      "sha256": "b3e62444b2a99f8d476648d5234043096cdd1ceb7259e3021de7b3258036b435"
+      "bytes": 1143,
+      "sha256": "00783df5899e5f024bd47b4a9d68f31587f3d089de325e84d6d0aa66b3f7d448"
     },
     {
       "path": "spikes/deadlock/README.md",
@@ -33026,13 +33031,13 @@
     },
     {
       "path": "spikes/deadlock/out/dead-outcomes.txt",
-      "bytes": 2247,
-      "sha256": "d4ff82cefd17ab48e4b31a36243d4010042f5cc6252e7211b59d0ec5d5f390e0"
+      "bytes": 2464,
+      "sha256": "3d0282edeb7ae50ff411b29211376806b14fabf7bf7cbbf181e1f514b4b127a5"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java",
-      "bytes": 15140,
-      "sha256": "9ed8f9e57b823c27a5b223edec9d9d328b2727e0b3611af1991b5afed37ee6db"
+      "bytes": 16984,
+      "sha256": "8aeb409c494bba62ca4c3061a39282bf99a87c3167e4b1171e41272ce9f158da"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java",
@@ -33111,8 +33116,8 @@
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
-      "bytes": 4038,
-      "sha256": "8bcfdf8a22ce4554b89c5e907085d8e9417b8d17942eeac9c81275ce1cd0dfc7"
+      "bytes": 4039,
+      "sha256": "a5b9beab659dbf7c4ec7882e48606917fb580c388a63902def467877cf3cfb80"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -33316,8 +33321,8 @@
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 13055,
-      "sha256": "c4278aadf31942ca3799fc23bd89185d2fedd5e47cda355b28cdf6cfde90afd1"
+      "bytes": 13086,
+      "sha256": "8d187926f6e255b1e610462396d1acdef3cc7d8cb326359b23bfcef6c0d806ea"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
@@ -33421,78 +33426,78 @@
     },
     {
       "path": "spikes/storage/results/cold.txt",
-      "bytes": 15710,
-      "sha256": "4b8f0a3ba8b9a6efd646d69a2d0f2561c53ee66c4bb34db83aadac644959d895"
+      "bytes": 15698,
+      "sha256": "50df919dda2f4761072b8258e63c0cc6281893cc2249d4151ce828d888f8bbdf"
     },
     {
       "path": "spikes/storage/results/dce-control.txt",
-      "bytes": 4124,
-      "sha256": "056d70fcf8995e4dd2bc260b3db2625bc1a60be7d4bfb1caca5a0a2245d1385d"
+      "bytes": 4121,
+      "sha256": "cb89718c485f2b090661da53dafdfe9a7db614c11b982ca1bdc42a0f51f1fa10"
     },
     {
       "path": "spikes/storage/results/footprint.txt",
       "bytes": 2500,
-      "sha256": "861ef3afd2a1e671064026356d6beefdf812621b4602bc502112cb1a843253a9"
+      "sha256": "c9cb0b2be39eca239b92b26e1b475dbb99d26f2d01cf5665efccb345b323fe49"
     },
     {
       "path": "spikes/storage/results/guard-selftest.txt",
       "bytes": 1668,
-      "sha256": "d1bf5189293748db133a6172c82cacdd5512988edba2546d4e7d1d9b7cce0100"
+      "sha256": "f3789967164745e24869455a4a446e956fb7a031262b6eed30eb7794e6413f2c"
     },
     {
       "path": "spikes/storage/results/host-config.txt",
       "bytes": 4372,
-      "sha256": "edcf749785ff80da6efdf273603c98678e49f9fbaae578689fdaf4e51c7c2e6d"
+      "sha256": "87089bc45ba9238693475d8324327a5f5792cd340abedcc3099252a1829f7881"
     },
     {
       "path": "spikes/storage/results/interpreter-crosscheck.txt",
-      "bytes": 15927,
-      "sha256": "1a28dc0d5867765a036fa4911451ca2364959f1615af96895b0d6f17093c89d0"
+      "bytes": 15917,
+      "sha256": "c6171a54e9a10f6595510c5015de9906a6239ecebfd35a29fa156f0678c940e5"
     },
     {
       "path": "spikes/storage/results/raw-warmed.tsv",
-      "bytes": 163425,
-      "sha256": "d2421792b40234d8bdea079adfc399fffc75b6ded29eb22d19d82437c0734126"
+      "bytes": 163015,
+      "sha256": "0e74e7bd368f17bfa728b64ec9150bf9df5cafc229dfa9bbd9db0556f6572322"
     },
     {
       "path": "spikes/storage/results/scaling-probe.txt",
-      "bytes": 3139,
-      "sha256": "f64709a00e877867b4a6e4fe10b16a876151dc82fc5f731ce2640da8488a1b42"
+      "bytes": 3138,
+      "sha256": "4dcc5ecbecd5cdbdede9e164c321956f935bec0cc01001edb432c6ce95d9d885"
     },
     {
       "path": "spikes/storage/results/secondary-probes.txt",
-      "bytes": 3802,
-      "sha256": "010b3dc19e5fbe3cca0ca898bb1da8be3c9b46a3fcfedb4fe233ed4d8ad075c1"
+      "bytes": 3801,
+      "sha256": "15a81c8500e2848b3540422bebeba86ccf4c0cdabca49452c9d2b47b15d3229a"
     },
     {
       "path": "spikes/storage/results/storage-measurements.txt",
-      "bytes": 12122,
-      "sha256": "8649963dbb1678eeb8ef976bfd73c0a09b62ff2fad915b71d8454f5ea310b200"
+      "bytes": 12126,
+      "sha256": "6d709c41baae8fc8e4284b4fcf75f4f58565a8c94fff758a2bb4e1755a30bc24"
     },
     {
       "path": "spikes/storage/results/warmed-jvm1.txt",
-      "bytes": 37925,
-      "sha256": "b4bde0058c926fda38c7216393937e10dcda18986fd44ceeb8360c99fef91aa0"
+      "bytes": 37839,
+      "sha256": "f9371dc834665318f98f29f5dbb70665eb966301a545a9fbd6577b2e76c3b078"
     },
     {
       "path": "spikes/storage/results/warmed-jvm2.txt",
-      "bytes": 37920,
-      "sha256": "267cfd0409274d8397fe21476b6be7956cb7b284ef03ecf071f9a4b8540b2dd7"
+      "bytes": 37791,
+      "sha256": "56555f3ebb8af488059c717d13267e10257d916f6212d7155efa553a5d52bac6"
     },
     {
       "path": "spikes/storage/results/warmed-jvm3.txt",
-      "bytes": 37813,
-      "sha256": "5f3518583961a9cf962ab230dcf6cd77369a0ebdd5ed7a511df3c736ea32ed53"
+      "bytes": 37793,
+      "sha256": "cf2d56302103bf9ecdca4f70b2337ef225bf19156c56e5faccd909bb50c04df3"
     },
     {
       "path": "spikes/storage/results/warmed-jvm4.txt",
-      "bytes": 37810,
-      "sha256": "3f399374c75e8f499fa795529c048eec3aae02f6b729292b477a7916f7a515af"
+      "bytes": 37784,
+      "sha256": "52294d87e63d3a74fbdf7db1c9ade46453dfeb696d40772eddda42e6b4d0cc1d"
     },
     {
       "path": "spikes/storage/results/warmed-jvm5.txt",
-      "bytes": 37942,
-      "sha256": "639676d9cca0b0b10316e4725f1e2e90ec0db47e22512c82f5e8f5552c2f3790"
+      "bytes": 37793,
+      "sha256": "41ef771b103da6c80910f2bb5e087f4cb84e44477b63cedef27f9ea34a11b513"
     },
     {
       "path": "spikes/storage/src/ghcjvm/storage/Bench.java",

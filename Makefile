@@ -60,6 +60,34 @@ no-tracked-build-artifacts-check: ## Fail if the git index carries any build-art
 supervise-realization-check: ## Unit-test the supervised-realization progress detector and evaluator call site
 	@$(PYTHON) -m unittest tests.provenance.test_supervise_nix_realization -v
 
+spikes-build-check: ## Compile and run every spike through ITS OWN gate target
+	@# 2026-09-05. Added after a reachability change (Defect.java) broke
+	@# spikes/deadlock's pinned source list and shipped under TWO consecutive
+	@# `make ready 0`, because no root target compiled or ran any spike.
+	@#
+	@# NOT yet a prerequisite of `check`. An adversarial review established that
+	@# spikes/ffi FFI-005 fails a GRADED assertion in 4 of 85 runs (~4.7%) on a
+	@# start-order race, so wiring this into the root gate now would convert a
+	@# spike-local flake into a repo-wide one -- red roughly 1 run in 21. It also
+	@# dirties the tree every invocation, because some spikes write tracked
+	@# result files containing PIDs and SIGSEGV addresses. Wire it in after
+	@# FFI-005 is repaired and the tracked-artifact question is settled.
+	@#
+	@# Each spike is run through its OWN gate target, not a guessed one: a first
+	@# version used `test || run`, which ran `run` for ffi/stack/storage (skipping
+	@# ffi's bytecode `forbidden` gate) and `test` for reachability (skipping the
+	@# 18 R7 controls and the mutation harness). It also swallowed a red `test`
+	@# whenever a spike had both targets.
+	@set -e; for d in spikes/*/; do \
+	  [ -f "$$d/Makefile" ] || continue; \
+	  if   grep -qE '^check:'  "$$d/Makefile"; then g=check; \
+	  elif grep -qE '^verify:' "$$d/Makefile"; then g=verify; \
+	  elif grep -qE '^test:'   "$$d/Makefile"; then g=test; \
+	  else echo "NO GATE TARGET: $$d"; exit 2; fi; \
+	  echo "== $$d ($$g)"; \
+	  $(MAKE) -C "$$d" $$g || { echo "SPIKE GATE FAILED: $$d ($$g)"; exit 2; }; \
+	done; echo "spikes: all gates passed"
+
 check: validate source-verify foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 

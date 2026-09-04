@@ -5,6 +5,7 @@ OUT := out
 DEAD_SRC := $(shell find src -name '*.java')
 REACH_SRC := ../reachability/src
 REACH_TYPES := \
+	$(REACH_SRC)/ghcjvm/reachability/Defect.java \
 	$(REACH_SRC)/ghcjvm/reachability/EdgeKind.java \
 	$(REACH_SRC)/ghcjvm/reachability/Heap.java \
 	$(REACH_SRC)/ghcjvm/reachability/HeapObject.java \
