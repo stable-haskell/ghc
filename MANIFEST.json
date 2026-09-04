@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6932,
+  "file_count": 6936,
   "files": [
     {
       "path": ".envrc",
@@ -148,6 +148,11 @@
       "path": "docs/architecture/RTS-SEMANTICS.md",
       "bytes": 4541,
       "sha256": "b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f"
+    },
+    {
+      "path": "docs/architecture/SELECTED-SEMANTICS.md",
+      "bytes": 7117,
+      "sha256": "58b91b96c4adca6d88d4a2e2784f953873a18b7fe8694dd3b50ae0a95dc94549"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -32533,6 +32538,21 @@
       "path": "oracle/0001/evidence/2026-09-05T040000Z-0001-e7-classfile-joint-verdict/jvm-outcomes.txt",
       "bytes": 1383,
       "sha256": "b98a790d589365ea1da2451a0fc5897eb845c5232d67359f6fee3abd7bb2159e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T050000Z-0001-selected-semantics-oracle-captures/BlockedProfile.hs",
+      "bytes": 1926,
+      "sha256": "5718d77e363ccaea2a7e91674efd8c4e52463ac07be409023ff0bfa3b23e740c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T050000Z-0001-selected-semantics-oracle-captures/FinalizerProfile.hs",
+      "bytes": 2299,
+      "sha256": "7be77c16b725e66de6a678c43c0cdecb793d4da60da0b7afc53ccab0a01d0df7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T050000Z-0001-selected-semantics-oracle-captures/README.md",
+      "bytes": 4252,
+      "sha256": "74456bc5bc9bc2fca656b0efc1746da9d098a74ece01a535e83f30d2300416fd"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
