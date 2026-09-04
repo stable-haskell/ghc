@@ -27,11 +27,39 @@ class GoalGraphTests(unittest.TestCase):
         # premature one. Generalised to the invariant it was protecting, which
         # is strictly stronger -- 0001 may only be ready once 0020 is complete,
         # and may never be active. A future premature transition still fails.
+# SUPERSEDED 2026-09-04: the 'may never be active' clause above is no
+# longer in force -- see the 2026-09-04 note below. The rest stands.
         g20 = next(g for g in state["goals"] if g["id"] == "0020")
-        self.assertNotEqual(g1["status"], "active")
-        if g1["status"] == "ready":
+        # 2026-09-04: was an unconditional `may never be active`. That was the
+        # second snapshot pin on this line. The 2026-09-03 generalisation
+        # correctly replaced a `blocked` pin because it could not distinguish a
+        # legitimate transition from a premature one -- but `never active`
+        # inherits the same flaw one level up: Goal 0001 must eventually become
+        # active or it can never be worked on. Goal 0020's own forbidden list
+        # scoped "No Goal 0001 activation" to Goal 0020's execution, and Goal
+        # 0020 is complete. Generalised to the invariant being protected: 0001
+        # may be active only once 0020 is complete AND its frozen criteria and
+        # interface/ownership map are committed. A premature activation still
+        # fails.
+        if g1["status"] == "active":
             self.assertEqual(g20["status"], "complete")
-        else:
+            self.assertTrue(
+                (ROOT / "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map" / "FREEZE-CRITERIA.md").is_file(),
+                "0001 active without committed frozen criteria",
+            )
+            self.assertTrue(
+                (ROOT / "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map" / "INTERFACE-OWNERSHIP-MAP.md").is_file(),
+                "0001 active without committed interface/ownership map",
+            )
+        # 2026-09-04 (revised): stating the invariant directly instead of
+        # enumerating post-0020 phases. The enumeration form was itself a
+        # snapshot: `complete` and `failed-gate` are both live values of the
+        # status enum for a hard gate, and both fell into the `else` and
+        # asserted "blocked". That would have gone red the day Goal 0001
+        # finished -- re-creating, one status later, the exact loop this
+        # change exists to end. `blocked` is the ONLY status permitted while
+        # 0020 is incomplete; every other value is legal once it is complete.
+        if g20["status"] != "complete":
             self.assertEqual(g1["status"], "blocked")
         self.assertEqual(g1["depends_on"], ["0000", "0020"])
         # 2026-09-03: was `assertEqual(g20["status"], "active")`. This test is
@@ -47,11 +75,25 @@ class GoalGraphTests(unittest.TestCase):
         # WITHOUT being activated, so on completion active_goal is null rather
         # than "0001". Assert the invariant that matters here and in AC11:
         # active_goal is never 0001, and is 0020 only while 0020 is active.
-        self.assertNotEqual(state["active_goal"], "0001")
+        if state["active_goal"] == "0001":
+            self.assertEqual(g1["status"], "active")
         if g20["status"] == "active":
             self.assertEqual(state["active_goal"], "0020")
-        else:
-            self.assertIsNone(state["active_goal"])
+        elif state["active_goal"] is not None:
+            # 2026-09-04: was `assertIsNone(state["active_goal"])`. A third
+            # snapshot pin on this test: it held only while no goal after 0020
+            # had started, and it blocked Goal 0001 from ever being activated.
+            # The invariant actually being protected is that active_goal, when
+            # set, names a goal that really is active -- so a stale or bogus
+            # active_goal still fails here.
+            self.assertEqual(
+                next(
+                    g["status"]
+                    for g in state["goals"]
+                    if g["id"] == state["active_goal"]
+                ),
+                "active",
+            )
         self.assertTrue((ROOT / g20["goal_file"]).is_file())
         self.assertTrue((ROOT / g20["prompt_file"]).is_file())
 

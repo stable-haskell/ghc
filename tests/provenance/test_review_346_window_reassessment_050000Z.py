@@ -72,8 +72,14 @@ class Review346WindowReassessmentTests(unittest.TestCase):
     # authorized change -- which is how a tripwire of this kind is meant to be
     # maintained. The historical 870c296 relationship is asserted below so the
     # original fact is not lost. See TEST-REPAIR.md.
+    # 2026-09-04 AUTHORIZED-DELTA. Advanced again, same procedure as the
+    # 2026-09-02 entry above: the guard fired on an operator-authorized change
+    # -- adding the Goal 0001 corpus-lifecycle guard at line 248, one of 26
+    # sites generalised when Goal 0001 was activated -- and its anchor is
+    # advanced to the authorized state in the same commit as that change. The
+    # tripwire is kept, not removed.
     AUTHORIZED_SHA = (
-        "08f12e65be724b8359d39b0acdda3f9bc98790c5de3dc3b3c583c279b9e0a789"
+        "2a180723c1d9fa2f72c3286af3de2d9d302a8bc0c04220982e904b74e742ad25"
     )
     ANCHOR_870C296_SHA = (
         "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09"

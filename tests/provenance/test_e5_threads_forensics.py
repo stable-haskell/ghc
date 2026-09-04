@@ -12,6 +12,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def _goal_0001_status() -> str:
+    """Goal 0001's lifecycle status, read from machine-readable truth."""
+    state = json.loads(
+        (ROOT / "state/goal-state.json").read_text(encoding="utf-8")
+    )
+    return next(g["status"] for g in state["goals"] if g["id"] == "0001")
+
 GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 MAKEFILE = ROOT / "Makefile"
 NIX = ROOT / "nix/native-ghc.nix"
@@ -124,7 +132,16 @@ class E5ThreadsForensicsTests(unittest.TestCase):
         self.assertFalse(farm["ac6_second_build_reproduces"])
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)
-        self.assertFalse((ROOT / "oracle/expected/0001").exists())
+        # 2026-09-04: was an unconditional absence assertion. That pinned a
+        # historical fact about Goal 0020 -- which was forbidden from capturing
+        # Goal 0001's oracle corpus -- as a live invariant. Goal 0020 is
+        # complete; capturing that corpus is Goal 0001 implementation step 3
+        # and the prerequisite for its E2/E4 experiments, so the unconditional
+        # form blocked the work it was never meant to block. Generalised to the
+        # invariant: the corpus may exist only once Goal 0001 has started. A
+        # premature capture (0001 ready or blocked) still fails here.
+        if _goal_0001_status() not in ("active", "complete"):
+            self.assertFalse((ROOT / "oracle/expected/0001").exists())
         nix = NIX.read_text(encoding="utf-8")
         self.assertIn("THREADS=1", nix)
         self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", nix)
@@ -153,7 +170,16 @@ class E5ThreadsForensicsTests(unittest.TestCase):
         )
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)
-        self.assertFalse((ROOT / "oracle/expected/0001").exists())
+        # 2026-09-04: was an unconditional absence assertion. That pinned a
+        # historical fact about Goal 0020 -- which was forbidden from capturing
+        # Goal 0001's oracle corpus -- as a live invariant. Goal 0020 is
+        # complete; capturing that corpus is Goal 0001 implementation step 3
+        # and the prerequisite for its E2/E4 experiments, so the unconditional
+        # form blocked the work it was never meant to block. Generalised to the
+        # invariant: the corpus may exist only once Goal 0001 has started. A
+        # premature capture (0001 ready or blocked) still fails here.
+        if _goal_0001_status() not in ("active", "complete"):
+            self.assertFalse((ROOT / "oracle/expected/0001").exists())
 
 
 if __name__ == "__main__":

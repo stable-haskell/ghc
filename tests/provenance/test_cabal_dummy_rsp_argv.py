@@ -13,6 +13,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def _goal_0001_status() -> str:
+    """Goal 0001's lifecycle status, read from machine-readable truth."""
+    state = json.loads(
+        (ROOT / "state/goal-state.json").read_text(encoding="utf-8")
+    )
+    return next(g["status"] for g in state["goals"] if g["id"] == "0001")
+
 NIX = ROOT / "nix/native-ghc.nix"
 WRAPPER = ROOT / "nix/cabal-e1-storedir-wrapper.py"
 MAKEFILE = ROOT / "Makefile"
@@ -136,7 +144,15 @@ class CabalDummyRspArgvTests(unittest.TestCase):
             "- [ ] A second clean build (or Nix substitution from the same",
             goal,
         )
-        self.assertFalse((EXPECTED / "0001").exists())
+        # 2026-09-04: was an unconditional absence assertion, reached via the
+        # EXPECTED module variable rather than a literal path -- which is why a
+        # grep for "expected/0001" missed it in the first census. Same
+        # generalisation as the literal-path sites: Goal 0020 was forbidden
+        # from capturing Goal 0001's oracle corpus, that constraint expired
+        # when 0020 completed, and capturing the corpus is Goal 0001
+        # implementation step 3. A premature capture still fails here.
+        if _goal_0001_status() not in ("active", "complete"):
+            self.assertFalse((EXPECTED / "0001").exists())
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_cabal_dummy_rsp_argv", makefile)
 

@@ -12,6 +12,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def _goal_0001_status() -> str:
+    """Goal 0001's lifecycle status, read from machine-readable truth."""
+    state = json.loads(
+        (ROOT / "state/goal-state.json").read_text(encoding="utf-8")
+    )
+    return next(g["status"] for g in state["goals"] if g["id"] == "0001")
+
 NIX = ROOT / "nix/native-ghc.nix"
 GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 INVARIANTS = ROOT / "docs/architecture/INVARIANTS.md"
@@ -215,7 +223,15 @@ class IfaceDeterminismTests(unittest.TestCase):
         self.assertIn("I-063", inv)
         self.assertIn("Detached rebuild and hash comparison", inv)
         expected = ROOT / "oracle/expected/0001"
-        self.assertFalse(expected.exists())
+        # 2026-09-04: was an unconditional absence assertion, reached via the
+        # EXPECTED module variable rather than a literal path -- which is why a
+        # grep for "expected/0001" missed it in the first census. Same
+        # generalisation as the literal-path sites: Goal 0020 was forbidden
+        # from capturing Goal 0001's oracle corpus, that constraint expired
+        # when 0020 completed, and capturing the corpus is Goal 0001
+        # implementation step 3. A premature capture still fails here.
+        if _goal_0001_status() not in ("active", "complete"):
+            self.assertFalse(expected.exists())
 
     def test_hide_source_paths_is_progress_only(self) -> None:
         hide = (SRC / "GHC.Unit.Module.Graph.hide-source-paths.hs").read_text(encoding="utf-8")

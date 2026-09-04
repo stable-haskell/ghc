@@ -13,6 +13,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def _goal_0001_status() -> str:
+    """Goal 0001's lifecycle status, read from machine-readable truth."""
+    state = json.loads(
+        (ROOT / "state/goal-state.json").read_text(encoding="utf-8")
+    )
+    return next(g["status"] for g in state["goals"] if g["id"] == "0001")
+
 NIX = ROOT / "nix/native-ghc.nix"
 HACKAGE = ROOT / "nix/hackage-tarballs.nix"
 FAIL = (
@@ -97,7 +105,16 @@ class HpcInjectHappyResidualTests(unittest.TestCase):
         self.assertNotIn("hide-installed", nix)
         self.assertNotIn("STAGE1_CABAL_BUILD", nix)
         self.assertNotIn("hpc/0.7.0.2/hpc.cabal", nix)
-        self.assertFalse((ROOT / "oracle/expected/0001").is_dir())
+        # 2026-09-04: was an unconditional absence assertion. That pinned a
+        # historical fact about Goal 0020 -- which was forbidden from capturing
+        # Goal 0001's oracle corpus -- as a live invariant. Goal 0020 is
+        # complete; capturing that corpus is Goal 0001 implementation step 3
+        # and the prerequisite for its E2/E4 experiments, so the unconditional
+        # form blocked the work it was never meant to block. Generalised to the
+        # invariant: the corpus may exist only once Goal 0001 has started. A
+        # premature capture (0001 ready or blocked) still fails here.
+        if _goal_0001_status() not in ("active", "complete"):
+            self.assertFalse((ROOT / "oracle/expected/0001").is_dir())
         self.assertTrue((ROOT / "artifacts/native-ghc/manifest.json").is_file())
 
 
