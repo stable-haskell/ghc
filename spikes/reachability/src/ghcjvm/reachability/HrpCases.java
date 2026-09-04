@@ -370,7 +370,7 @@ public final class HrpCases {
     return new Outcome(
         "HRP-008",
         pass,
-        "N=" + n + " stable=" + stable + " rule-of-three-bound~=" + (3.0 / n),
+        "N=" + n + " stable=" + stable + " rule-of-three-bound=N/A-VACUOUS",
         "mechanism=admin-retained ordinary Java fields; host GC cannot change the classified graph"
             + " VACUITY=System.gc() cannot perturb a strongly held graph; the N=32 loop is a"
             + " determinism check on a pure function and its 3/N bounds nothing about host GC",

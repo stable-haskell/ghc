@@ -98,12 +98,21 @@ public final class HrpMain {
     List<HrpCases.Outcome> outcomes = HrpCases.runAll();
     int failed = 0;
     int oracleDisagree = 0;
+    int vacuousCount = 0;
     List<String> lines = new ArrayList<>();
     for (HrpCases.Outcome o : outcomes) {
+      // 2026-09-05. A row whose detail carries VACUITY= is emitted as
+      // pass=VACUOUS, not pass=true. HRP-007 and HRP-008 assert things that
+      // cannot fail -- registry().size() on a strongly-held ArrayList cannot
+      // change, and System.gc() cannot perturb a strongly-held graph -- so
+      // recording them as passes overstated the evidence in the one place a
+      // machine reads. The prose label was already honest; this makes the field
+      // agree with it.
+      boolean vacuous = o.detail() != null && o.detail().contains("VACUITY=");
       String line =
           o.id()
               + " pass="
-              + o.pass()
+              + (vacuous ? "VACUOUS" : String.valueOf(o.pass()))
               + " obs="
               + o.observation()
               + (o.oracleFrozen() == null ? "" : " oracle_shape=" + o.oracleFrozen())
@@ -138,13 +147,23 @@ public final class HrpMain {
           }
         }
       }
-      if (!o.pass()) {
+      if (o.detail() != null && o.detail().contains("VACUITY=")) {
+        vacuousCount++;
+      } else if (!o.pass()) {
         failed++;
       }
     }
-    System.out.println("failed=" + failed + " of " + outcomes.size());
+    int graded = outcomes.size() - vacuousCount;
+    System.out.println(
+        "failed=" + failed + " graded=" + graded + " vacuous=" + vacuousCount
+            + " of " + outcomes.size());
     System.out.println("oracle_disagree=" + oracleDisagree);
-    String joint = failed == 0 ? "PASS" : "FAIL-IMPLEMENTATION";
+    // A joint carrying vacuous rows cannot be a clean PASS: those rows
+    // contribute no confirmation, and the bound is target-defined (the
+    // WeakReference prohibition makes a non-vacuous tracer-side assertion
+    // inadmissible, not merely absent).
+    String joint =
+        failed != 0 ? "FAIL-IMPLEMENTATION" : (vacuousCount > 0 ? "PASS-WITH-BOUND" : "PASS");
     System.out.println("joint=" + joint);
     Path outDir =
         Files.isDirectory(Path.of("spikes/reachability/src"))

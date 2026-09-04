@@ -33221,8 +33221,8 @@
     },
     {
       "path": "spikes/reachability/out/hrp-outcomes.txt",
-      "bytes": 2092,
-      "sha256": "7c76b3619f41e8d9b7302583f9bd8cdc496e3b1515d269b84a7a7b1757dc0783"
+      "bytes": 2101,
+      "sha256": "4d862e24031bd6cefcd4f92db973f038ac698ec33bbcc8f3b732b070bbae812a"
     },
     {
       "path": "spikes/reachability/out/r7-mutation-report.txt",
@@ -33306,13 +33306,13 @@
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/HrpCases.java",
-      "bytes": 23516,
-      "sha256": "58d432f894dafbdb0732fb9e5826dc3eae392ef40fc23dceceece9647db42823"
+      "bytes": 23514,
+      "sha256": "92c92f98aa9a318c2bf14c577753e0c9c204fe11926d7d5ea8065424826f2246"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/HrpMain.java",
-      "bytes": 10462,
-      "sha256": "f77a80b92e5e50fe8f719395563fe2f0899edf10d64df8cd94431e4801348a5d"
+      "bytes": 11619,
+      "sha256": "d128f34425e16a21426ef7e6a2a88d06f924f3e1c8d35dbe594f8051751f7eab"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/PassResult.java",
