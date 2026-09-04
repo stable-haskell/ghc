@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6964,
+  "file_count": 6966,
   "files": [
     {
       "path": ".envrc",
@@ -32650,6 +32650,16 @@
       "sha256": "2abf586e3cc8c411b6559bf1eabe334b2918bcc614927ad3bc327b2f5348cf30"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/README.md",
+      "bytes": 3405,
+      "sha256": "adf3bfd5dab7b0264a9757cfd76665a6491910f36d92b5880f4450a96993f43e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/ffi-cases.txt",
+      "bytes": 15214,
+      "sha256": "9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -33111,13 +33121,13 @@
     },
     {
       "path": "spikes/ffi/results/ffi-cases.txt",
-      "bytes": 15047,
-      "sha256": "1e84e3a73498d652f587ac9ceaadb1465817c92770466355f6ba83d882fd876f"
+      "bytes": 15214,
+      "sha256": "9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f"
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
-      "bytes": 4038,
-      "sha256": "8bcfdf8a22ce4554b89c5e907085d8e9417b8d17942eeac9c81275ce1cd0dfc7"
+      "bytes": 4039,
+      "sha256": "6039539fc2ccaac9d8619ded81380b4823c9f4e23d22866a79259f195948746f"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -33131,13 +33141,13 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases.java",
-      "bytes": 25067,
-      "sha256": "0de6f772b8e0240a1f2bfee7fe82958c8f9a04f7fd72a1ec95abf966a936e135"
+      "bytes": 26125,
+      "sha256": "89ca96e5f247016bd2795b9c8280b62f4bc28476063e428470d6ccbd9a25122b"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases2.java",
-      "bytes": 38696,
-      "sha256": "04e4f6692540f5eaa6bbe9dff9c3f7ce5cf775dcbcc401b3c983309dfe2de0bf"
+      "bytes": 39981,
+      "sha256": "2bcaff783ffbd7b48275a8e78470867934a9a26d567aa4c203c08cf18b2a4b08"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Chk.java",

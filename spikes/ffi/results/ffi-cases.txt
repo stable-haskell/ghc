@@ -59,7 +59,7 @@ FFI-005 native_call_returned_because_other_fiber_ran=ok
 FFI-005 other_fiber_progressed=ok
 FFI-005 other_fiber_ran_while_caller_in_foreign_frame=ok
 FFI-005 capability_handed_to_other_fiber=ok
-FFI-005 determinism_basis=the native call cannot return until fiber B writes the flag, so B's progress is a causal precondition of the observation, not a race
+FFI-005 determinism_basis=A counts down a latch after pushForeign; B awaits it before acquiring. B writing the flag is a causal precondition of r=1, not of bRanWhileAInForeign. Without the rendezvous B can win the start race, take the capability, write the flag and leave before A enters.
 FFI-005 control[safeCallKeepsCapability]=fired observed=r=-1,progress=1,bRanWhileAInForeign=false,capHeldByB=true
 FFI-006 observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=true
 FFI-006 call_ran_its_full_budget_no_other_fiber_could_unblock_it=ok
@@ -143,6 +143,7 @@ FFI-010 platform_identity_stable_across_deschedule=ok
 FFI-010 virtual_thread_rendezvous=tidStable=true,tlsPreserved=false,err=none
 FFI-010 virtual_threads_cannot_back_a_bound_fiber=ok
 FFI-010 control[boundFiberOnVirtualThread]=fired observed=tidStable=true,tlsPreserved=false,err=none
+GATE forced_failure=FAILED
 
 ## per-case outcome
 FFI-001 = PASS
@@ -173,5 +174,5 @@ controls_vacuous = 0
 
 ## tally
 {PASS=8, PASS-WITH-BOUND=2}
-failed_assertions_by_case = {}
-joint_ffi = PASS-WITH-BOUND
+failed_assertions_by_case = {GATE=1}
+joint_ffi = FAIL-IMPLEMENTATION

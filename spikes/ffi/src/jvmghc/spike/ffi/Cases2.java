@@ -255,12 +255,20 @@ final class Cases2 {
 
     // ------------------------------------------------------------- FFI-007
 
+    /**
+     * These interruptible probes call {@code Rt.enter} without
+     * {@code cap.acquire}, so {@code pushForeign} takes no lock. Spinning on
+     * {@code ArrayDeque.isEmpty()} therefore has no happens-before edge.
+     * A counts down after {@code pushForeign}; B awaits that latch before
+     * {@code throwTo} / interrupt — the same pin as {@code unsafeLongCall}.
+     */
     static String interruptibleCooperative() throws Throwable {
         Rt.Fiber a = Rt.newFiber("A");
         final int[] r = {-2};
         final long[] elapsedUs = {-1};
         final String[] delivered = {"none"};
         final String[] throwResult = {"none"};
+        final CountDownLatch aInCall = new CountDownLatch(1);
 
         try (Arena arena = Arena.ofShared()) {
             MemorySegment cancel = arena.allocate(Native.I32);
@@ -269,6 +277,7 @@ final class Cases2 {
                 try {
                     Rt.enter(a);
                     Rt.pushForeign(a, Rt.CallKind.INTERRUPTIBLE, cancel);
+                    aInCall.countDown();
                     long t0 = System.nanoTime();
                     r[0] = (int) Native.poll_cancel.invoke(cancel, 3_000_000L);
                     elapsedUs[0] = (System.nanoTime() - t0) / 1000L;
@@ -277,14 +286,23 @@ final class Cases2 {
                     Rt.leave();
                 } catch (Throwable t) {
                     r[0] = -3;
+                    aInCall.countDown();
                 }
             }, "fiber-A");
             Thread tb = new Thread(() -> {
-                long deadline = System.nanoTime() + 5_000_000_000L;
-                while (a.foreignFrames.isEmpty() && System.nanoTime() < deadline) Thread.onSpinWait();
-                throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
+                try {
+                    if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                        return;
+                    }
+                    throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
+                } catch (InterruptedException e) {
+                    // leave throwResult as none
+                }
             }, "fiber-B");
             ta.start();
+            if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                r[0] = -4;
+            }
             tb.start();
             ta.join();
             tb.join();
@@ -300,11 +318,13 @@ final class Cases2 {
         final String[] delivered = {"none"};
         final String[] throwResult = {"none"};
         final boolean[] pendingWhenCallReturned = {false};
+        final CountDownLatch aInCall = new CountDownLatch(1);
 
         Thread ta = new Thread(() -> {
             try {
                 Rt.enter(a);
                 Rt.pushForeign(a, Rt.CallKind.INTERRUPTIBLE, null);
+                aInCall.countDown();
                 r[0] = (int) Native.sleep_us.invoke(250_000L);
                 pendingWhenCallReturned[0] = a.pendingAsync != null;
                 Rt.popForeign(a);
@@ -312,14 +332,23 @@ final class Cases2 {
                 Rt.leave();
             } catch (Throwable t) {
                 r[0] = -3;
+                aInCall.countDown();
             }
         }, "fiber-A");
         Thread tb = new Thread(() -> {
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (a.foreignFrames.isEmpty() && System.nanoTime() < deadline) Thread.onSpinWait();
-            throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
+            try {
+                if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                    return;
+                }
+                throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
+            } catch (InterruptedException e) {
+                // leave throwResult as none
+            }
         }, "fiber-B");
         ta.start();
+        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+            r[0] = -4;
+        }
         tb.start();
         ta.join();
         tb.join();
@@ -332,10 +361,12 @@ final class Cases2 {
         final long[] ms = {-1};
         final boolean[] wasInterrupted = {false};
         final Rt.Fiber a = Rt.newFiber("A");
+        final CountDownLatch aInCall = new CountDownLatch(1);
         Thread ta = new Thread(() -> {
             try {
                 Rt.enter(a);
                 Rt.pushForeign(a, Rt.CallKind.INTERRUPTIBLE, null);
+                aInCall.countDown();
                 long t0 = System.nanoTime();
                 r[0] = (int) Native.sleep_us.invoke(250_000L);
                 ms[0] = (System.nanoTime() - t0) / 1_000_000L;
@@ -344,14 +375,23 @@ final class Cases2 {
                 Rt.leave();
             } catch (Throwable t) {
                 r[0] = -3;
+                aInCall.countDown();
             }
         }, "fiber-A");
         Thread tb = new Thread(() -> {
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (a.foreignFrames.isEmpty() && System.nanoTime() < deadline) Thread.onSpinWait();
-            if (!Defects.skipJavaInterrupt) ta.interrupt();
+            try {
+                if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                    return;
+                }
+                if (!Defects.skipJavaInterrupt) ta.interrupt();
+            } catch (InterruptedException e) {
+                // skip interrupt
+            }
         }, "fiber-B");
         ta.start();
+        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+            r[0] = -4;
+        }
         tb.start();
         ta.join();
         tb.join();

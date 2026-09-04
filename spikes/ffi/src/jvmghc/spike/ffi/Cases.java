@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** FFI-001 .. FFI-005. */
 final class Cases {
@@ -464,7 +466,17 @@ final class Cases {
 
     // ------------------------------------------------------------- FFI-005
 
-    /** Returns "r=<native result>,progress=<B progress>,bInForeign=<bool>". */
+    /**
+     * Safe long-call probe.
+     *
+     * A enters the foreign frame and counts down a latch before B may run
+     * (same pin as {@code Cases2.unsafeLongCall}). Without it, B can win
+     * {@code ta.start(); tb.start()}, take the capability, write the flag
+     * and leave before A pushes the frame. The native call then returns
+     * immediately with {@code bRanWhileAInForeign=false}, and the
+     * {@code safeCallKeepsCapability} control reports
+     * {@code VACUOUS-assertion-still-held}.
+     */
     static String safeLongCall(long budgetUs) throws Throwable {
         Rt.Capability cap = new Rt.Capability("cap-s");
         Rt.Fiber a = Rt.newFiber("A");
@@ -472,6 +484,7 @@ final class Cases {
         final int[] nativeResult = {-2};
         final boolean[] sawAInForeign = {false};
         final boolean[] capHeldByB = {false};
+        final CountDownLatch aInCall = new CountDownLatch(1);
 
         try (Arena arena = Arena.ofShared()) {
             MemorySegment flag = arena.allocate(Native.I32);
@@ -482,17 +495,22 @@ final class Cases {
                     Rt.enter(a);
                     cap.acquire(a);
                     Rt.pushForeign(a, Rt.CallKind.SAFE, null);
+                    aInCall.countDown();
                     nativeResult[0] = (int) Native.block_until.invoke(flag, 1, budgetUs);
                     Rt.popForeign(a);
                     cap.release(a);
                     Rt.leave();
                 } catch (Throwable t) {
                     nativeResult[0] = -3;
+                    aInCall.countDown();
                 }
             }, "fiber-A");
 
             Thread tb = new Thread(() -> {
                 try {
+                    if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                        return;
+                    }
                     Rt.enter(b);
                     cap.acquire(b);
                     sawAInForeign[0] = !a.foreignFrames.isEmpty();
@@ -507,6 +525,9 @@ final class Cases {
             }, "fiber-B");
 
             ta.start();
+            if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                nativeResult[0] = -4;
+            }
             tb.start();
             ta.join();
             tb.join();
@@ -524,8 +545,10 @@ final class Cases {
                 out.contains("bRanWhileAInForeign=true"));
         Chk.ok("FFI-005", "capability_handed_to_other_fiber", out.contains("capHeldByB=true"));
         Chk.note("FFI-005", "determinism_basis",
-                "the native call cannot return until fiber B writes the flag, so B's "
-                + "progress is a causal precondition of the observation, not a race");
+                "A counts down a latch after pushForeign; B awaits it before acquiring. "
+                + "B writing the flag is a causal precondition of r=1, not of "
+                + "bRanWhileAInForeign. Without the rendezvous B can win the start race, "
+                + "take the capability, write the flag and leave before A enters.");
 
         Defects.safeCallKeepsCapability = true;
         String ctl = safeLongCall(300_000L);
