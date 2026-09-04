@@ -2,21 +2,29 @@
 package ghcjvm.reachability;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
  * RTS semantic-reachability pass over ordinary Java objects.
  *
- * Administrative Java references (the heap registry, weak-record fields)
- * are not inserted into the initial mark set. Ephemeron values are
- * activated only when their key is already marked (see
- * docs/architecture/REACHABILITY-AND-GC.md §5).
+ * Administrative Java references (the heap registry, weak-record fields,
+ * declared administrative roots, ADMIN_ONLY edges) are not inserted into the
+ * initial mark set and are not followed. Ephemeron values are activated only
+ * when their key is already marked (see docs/architecture/REACHABILITY-AND-GC.md
+ * section 5, as amended 2026-09-05 by A-09).
  *
  * Frozen bounds from oracle/0001/contract.json: 1024 rounds, 10000 objects.
  *
  * Not {@link java.lang.ref.WeakReference}: that would be INADMISSIBLE as
  * ephemeron proof.
+ *
+ * <p>Every deviation from the specified pass is a {@link Defect} passed in as
+ * data. The shipped path is {@code Set.of()}; nothing in this file branches on
+ * anything else.
  */
 public final class SemanticPass {
   public static final int MAX_ROUNDS = 1024;
@@ -25,7 +33,7 @@ public final class SemanticPass {
   private SemanticPass() {}
 
   public static PassResult run(Heap heap) {
-    return run(heap, false, MAX_ROUNDS, true, false);
+    return run(heap, Set.of());
   }
 
   /**
@@ -34,7 +42,7 @@ public final class SemanticPass {
    *     appear live (HRP-004).
    */
   public static PassResult run(Heap heap, boolean countAdminAsSemantic) {
-    return run(heap, countAdminAsSemantic, MAX_ROUNDS, true, false);
+    return run(heap, countAdminAsSemantic ? Set.of(Defect.ADMIN_ROOTS_SEMANTIC) : Set.of());
   }
 
   /**
@@ -43,7 +51,31 @@ public final class SemanticPass {
    */
   public static PassResult run(
       Heap heap, boolean countAdminAsSemantic, boolean reactivateClearedIfKeyMarked) {
-    return run(heap, countAdminAsSemantic, MAX_ROUNDS, true, reactivateClearedIfKeyMarked);
+    Set<Defect> d = new HashSet<>();
+    if (countAdminAsSemantic) {
+      d.add(Defect.ADMIN_ROOTS_SEMANTIC);
+    }
+    if (reactivateClearedIfKeyMarked) {
+      d.add(Defect.REACTIVATE_CLEARED_IF_KEY_MARKED);
+    }
+    return run(heap, d);
+  }
+
+  /** The pass to the full fixed point under the given R7 defect set. */
+  public static PassResult run(Heap heap, Set<Defect> defects) {
+    int scans = defects.contains(Defect.SINGLE_WEAK_SCAN) ? 1 : MAX_ROUNDS;
+    boolean enforce = !defects.contains(Defect.SINGLE_WEAK_SCAN);
+    return run(heap, defects, scans, true, enforce);
+  }
+
+  /**
+   * The pass with the fixed point declared to fit in {@code maxRounds}. Throws
+   * when it does not. This is the entry point that exercises the round cap on a
+   * graph small enough to stay inside the contract's chain bound, so the cap is
+   * an assertion rather than an unexercised {@code throw}.
+   */
+  public static PassResult runBounded(Heap heap, int maxRounds, Set<Defect> defects) {
+    return run(heap, defects, maxRounds, true, true);
   }
 
   /**
@@ -52,33 +84,56 @@ public final class SemanticPass {
    * v2. Does not throw on a partial mark set.
    */
   public static PassResult runWeakScans(Heap heap, int maxScans, boolean clearInactive) {
-    return run(heap, false, maxScans, clearInactive, false);
+    return runWeakScans(heap, maxScans, clearInactive, Set.of());
+  }
+
+  /** {@link #runWeakScans(Heap, int, boolean)} under an R7 defect set. */
+  public static PassResult runWeakScans(
+      Heap heap, int maxScans, boolean clearInactive, Set<Defect> defects) {
+    return run(heap, defects, maxScans, clearInactive, false);
   }
 
   private static PassResult run(
       Heap heap,
-      boolean countAdminAsSemantic,
+      Set<Defect> defects,
       int maxScans,
       boolean clearInactive,
-      boolean reactivateClearedIfKeyMarked) {
-    if (heap.registry().size() > MAX_OBJECTS) {
+      boolean enforceRoundCap) {
+    if (!defects.contains(Defect.NO_OBJECT_CAP) && heap.registry().size() > MAX_OBJECTS) {
       throw new IllegalStateException("HRP max objects exceeded: " + heap.registry().size());
     }
-    for (HeapObject o : heap.registry()) {
-      for (HeapObject.Edge e : o.edges()) {
-        if (e.kind() == EdgeKind.UNCLASSIFIED) {
-          throw new UnclassifiedFieldException(o, e);
+    if (!defects.contains(Defect.IGNORE_UNCLASSIFIED)) {
+      for (HeapObject o : heap.registry()) {
+        for (HeapObject.Edge e : o.edges()) {
+          if (e.kind() == EdgeKind.UNCLASSIFIED) {
+            throw new UnclassifiedFieldException(o, e);
+          }
         }
       }
     }
 
+    boolean followAdmin = defects.contains(Defect.FOLLOW_ADMIN_EDGES_AS_STRONG);
     Set<HeapObject> marked = new HashSet<>();
     for (HeapObject r : heap.semanticRoots()) {
-      traceStrong(r, marked);
+      traceStrong(r, marked, followAdmin);
     }
-    if (countAdminAsSemantic) {
+    if (defects.contains(Defect.ADMIN_ROOTS_SEMANTIC)) {
       for (HeapObject r : heap.adminRetained()) {
-        traceStrong(r, marked);
+        traceStrong(r, marked, followAdmin);
+      }
+    }
+    if (defects.contains(Defect.ADMIN_ROOTS_IN_MARK_SET)) {
+      for (HeapObject r : heap.adminRoots()) {
+        traceStrong(r, marked, followAdmin);
+      }
+    }
+    if (defects.contains(Defect.WEAK_FIELDS_ARE_SEMANTIC_ROOTS)) {
+      for (WeakRecord w : heap.weaks()) {
+        traceStrong(w.key(), marked, followAdmin);
+        traceStrong(w.value(), marked, followAdmin);
+        if (w.finalizer() != null) {
+          traceStrong(w.finalizer(), marked, followAdmin);
+        }
       }
     }
 
@@ -87,8 +142,9 @@ public final class SemanticPass {
     while (changed && scans < maxScans) {
       scans++;
       changed = false;
-      for (WeakRecord w : heap.weaks()) {
-        if (w.state() != WeakRecord.State.ACTIVE) {
+      for (WeakRecord w : weakOrder(heap, defects)) {
+        if (w.state() != WeakRecord.State.ACTIVE
+            && !defects.contains(Defect.PROCESS_CLEARED_RECORDS)) {
           continue;
         }
         // 2026-09-05 (A-09). Was `marked.contains(w.key()) &&
@@ -102,35 +158,48 @@ public final class SemanticPass {
         // ("conditional value/finalizer") and that the pseudocode is a
         // self-declared hypothesis yielding to that normative classification.
         //
-        // Progress is now measured on the conditional targets rather than on
-        // the value alone, so the loop still terminates: a round is productive
-        // only when it actually marks something new.
+        // The literal reading is retained as Defect.LITERAL_VALUE_ONLY_GUARD so
+        // that HRP-A09 can be seen to fail under it (R7).
         if (marked.contains(w.key())) {
           boolean anyUnmarked =
-              !marked.contains(w.value())
-                  || (w.finalizer() != null && !marked.contains(w.finalizer()));
+              defects.contains(Defect.LITERAL_VALUE_ONLY_GUARD)
+                  ? !marked.contains(w.value())
+                  : !marked.contains(w.value())
+                      || (w.finalizer() != null && !marked.contains(w.finalizer()));
           if (anyUnmarked) {
-            traceStrong(w.value(), marked);
-            if (w.finalizer() != null) {
-              traceStrong(w.finalizer(), marked);
+            // Progress is measured on the mark set itself rather than on the
+            // guard, so the loop terminates for every defect combination and
+            // still records exactly the rounds the specified pass records: for
+            // the shipped path `anyUnmarked` implies at least one new mark, so
+            // this is the same predicate.
+            int before = marked.size();
+            if (!defects.contains(Defect.DROP_VALUE_ACTIVATION)) {
+              traceStrong(w.value(), marked, followAdmin);
             }
-            changed = true;
+            if (w.finalizer() != null && !defects.contains(Defect.DROP_FINALIZER_ACTIVATION)) {
+              traceStrong(w.finalizer(), marked, followAdmin);
+            }
+            changed |= marked.size() > before;
           }
         }
       }
     }
-    if (changed && maxScans >= MAX_ROUNDS) {
+    if (changed && enforceRoundCap && !defects.contains(Defect.NO_ROUND_CAP)) {
       throw new IllegalStateException("HRP max fixed-point rounds exceeded: " + scans);
     }
 
-    if (clearInactive) {
+    if (clearInactive && !defects.contains(Defect.NEVER_CLEAR)) {
       for (WeakRecord w : heap.weaks()) {
-        if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {
+        if (defects.contains(Defect.REPEAT_FINALIZATION)) {
+          if (!marked.contains(w.key())) {
+            w.clearRepeatForR7();
+          }
+        } else if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {
           w.clearOnce();
         }
       }
     }
-    if (reactivateClearedIfKeyMarked) {
+    if (defects.contains(Defect.REACTIVATE_CLEARED_IF_KEY_MARKED)) {
       for (WeakRecord w : heap.weaks()) {
         if (w.state() == WeakRecord.State.CLEARED && marked.contains(w.key())) {
           w.reactivateForR7();
@@ -140,7 +209,21 @@ public final class SemanticPass {
     return new PassResult(marked, scans);
   }
 
-  private static void traceStrong(HeapObject start, Set<HeapObject> marked) {
+  /**
+   * Section 5 fixes no enumeration order for {@code allActiveWeakRecords}, so
+   * both of these are conforming. HRP-A09 runs the same graph under both and
+   * requires the same answer.
+   */
+  private static List<WeakRecord> weakOrder(Heap heap, Set<Defect> defects) {
+    if (!defects.contains(Defect.REVERSE_WEAK_ORDER)) {
+      return heap.weaks();
+    }
+    List<WeakRecord> ws = new ArrayList<>(heap.weaks());
+    Collections.reverse(ws);
+    return ws;
+  }
+
+  private static void traceStrong(HeapObject start, Set<HeapObject> marked, boolean followAdmin) {
     ArrayDeque<HeapObject> work = new ArrayDeque<>();
     work.add(start);
     while (!work.isEmpty()) {
@@ -149,7 +232,7 @@ public final class SemanticPass {
         continue;
       }
       for (HeapObject.Edge e : o.edges()) {
-        if (e.kind() == EdgeKind.STRONG) {
+        if (e.kind() == EdgeKind.STRONG || (followAdmin && e.kind() == EdgeKind.ADMIN_ONLY)) {
           work.add(e.target());
         }
       }

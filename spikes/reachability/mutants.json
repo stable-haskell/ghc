@@ -1,0 +1,198 @@
+[
+ {
+  "id": "R01",
+  "desc": "delete the finalizer traceStrong (finalizer never activated)",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "            if (w.finalizer() != null && !defects.contains(Defect.DROP_FINALIZER_ACTIVATION)) {\n              traceStrong(w.finalizer(), marked, followAdmin);\n            }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R02",
+  "desc": "revert dc46016: shipped guard becomes the literal value-only reading",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "              defects.contains(Defect.LITERAL_VALUE_ONLY_GUARD)\n                  ? !marked.contains(w.value())\n                  : !marked.contains(w.value())\n                      || (w.finalizer() != null && !marked.contains(w.finalizer()));\n",
+    "new": "              !marked.contains(w.value());\n"
+   }
+  ]
+ },
+ {
+  "id": "R03",
+  "desc": "traceStrong follows ADMIN_ONLY edges as strong",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "        if (e.kind() == EdgeKind.STRONG || (followAdmin && e.kind() == EdgeKind.ADMIN_ONLY)) {",
+    "new": "        if (e.kind() == EdgeKind.STRONG || e.kind() == EdgeKind.ADMIN_ONLY) {"
+   }
+  ]
+ },
+ {
+  "id": "R04",
+  "desc": "remove the round-cap throw",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "    if (changed && enforceRoundCap && !defects.contains(Defect.NO_ROUND_CAP)) {\n      throw new IllegalStateException(\"HRP max fixed-point rounds exceeded: \" + scans);\n    }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R05",
+  "desc": "remove the clearing-loop ACTIVE guard",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "        } else if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {",
+    "new": "        } else if (!marked.contains(w.key())) {"
+   }
+  ],
+  "equivalent": true,
+  "equivalent_argument": "clearOnce() returns immediately when state==CLEARED, so calling it on a cleared record has no effect; dropping the caller's ACTIVE test changes no behaviour. Killable only together with R12 (see R15)."
+ },
+ {
+  "id": "R06",
+  "desc": "remove the MAX_OBJECTS throw",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "    if (!defects.contains(Defect.NO_OBJECT_CAP) && heap.registry().size() > MAX_OBJECTS) {\n      throw new IllegalStateException(\"HRP max objects exceeded: \" + heap.registry().size());\n    }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R07",
+  "desc": "remove the UNCLASSIFIED fail-closed throw",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "          if (e.kind() == EdgeKind.UNCLASSIFIED) {\n            throw new UnclassifiedFieldException(o, e);\n          }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R08",
+  "desc": "never clear inactive weak records",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "    if (clearInactive && !defects.contains(Defect.NEVER_CLEAR)) {",
+    "new": "    if (false) {"
+   }
+  ]
+ },
+ {
+  "id": "R09",
+  "desc": "drop the weak value activation",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "            if (!defects.contains(Defect.DROP_VALUE_ACTIVATION)) {\n              traceStrong(w.value(), marked, followAdmin);\n            }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R10",
+  "desc": "always reverse the weak-list enumeration order",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "    if (!defects.contains(Defect.REVERSE_WEAK_ORDER)) {\n      return heap.weaks();\n    }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R11",
+  "desc": "weak loop no longer skips CLEARED records",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "        if (w.state() != WeakRecord.State.ACTIVE\n            && !defects.contains(Defect.PROCESS_CLEARED_RECORDS)) {\n          continue;\n        }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R12",
+  "desc": "clearOnce loses its idempotence guard",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/WeakRecord.java",
+    "old": "    if (state == State.CLEARED) {\n      return;\n    }\n",
+    "new": ""
+   }
+  ],
+  "equivalent": true,
+  "equivalent_argument": "clearOnce() has exactly one caller and that caller already tests state==ACTIVE, so the early return is never taken; removing it changes no behaviour. Killable only together with R05 (see R15)."
+ },
+ {
+  "id": "R13",
+  "desc": "admin roots always seeded as semantic (positive control)",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "    if (defects.contains(Defect.ADMIN_ROOTS_SEMANTIC)) {",
+    "new": "    if (true) {"
+   }
+  ]
+ },
+ {
+  "id": "R14",
+  "desc": "adminRetained() returns nothing",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/Heap.java",
+    "old": "    List<HeapObject> out = new ArrayList<>(registry);\n    for (WeakRecord w : weaks) {\n      out.add(w.key());\n      out.add(w.value());\n      if (w.finalizer() != null) {\n        out.add(w.finalizer());\n      }\n    }\n    return out;",
+    "new": "    return new ArrayList<>();"
+   }
+  ]
+ },
+ {
+  "id": "R15",
+  "desc": "BOTH exactly-once guards removed (R05+R12 together)",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/SemanticPass.java",
+    "old": "        } else if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {",
+    "new": "        } else if (!marked.contains(w.key())) {"
+   },
+   {
+    "file": "ghcjvm/reachability/WeakRecord.java",
+    "old": "    if (state == State.CLEARED) {\n      return;\n    }\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R16",
+  "desc": "HRP-004 loses its administrative object and ADMIN_ONLY edges",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/HrpCases.java",
+    "old": "    adm.addEdge(EdgeKind.ADMIN_ONLY, k1);\n    adm.addEdge(EdgeKind.ADMIN_ONLY, k2);\n    h.addAdminRoot(adm);\n",
+    "new": ""
+   }
+  ]
+ },
+ {
+  "id": "R17",
+  "desc": "HRP-004(b) continuation edge reclassified ADMIN_ONLY -> STRONG",
+  "edits": [
+   {
+    "file": "ghcjvm/reachability/HrpCases.java",
+    "old": "    cont.addEdge(EdgeKind.ADMIN_ONLY, res);",
+    "new": "    cont.addEdge(EdgeKind.STRONG, res);"
+   }
+  ]
+ }
+]

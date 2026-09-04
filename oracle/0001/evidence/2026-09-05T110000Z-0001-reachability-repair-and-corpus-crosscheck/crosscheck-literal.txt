@@ -1,0 +1,5 @@
+policy=literal_pseudocode graphs=32 agree=29 disagree=3
+  DISAGREE random-013 tracerOnly=[w3] modelOnly=[]
+  DISAGREE random-020 tracerOnly=[w1] modelOnly=[]
+  DISAGREE random-021 tracerOnly=[w2] modelOnly=[]
+rule_of_three_bound~=0.094 (agreement bounds a disagreement rate; it does NOT establish zero)

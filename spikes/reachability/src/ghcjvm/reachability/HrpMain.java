@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
 
 /**
  * Drives the shipped {@link SemanticPass}. Modes:
@@ -16,7 +19,11 @@ import java.util.Map;
  *   <li>default: run HRP-001..010; compare HRP-001..003 against frozen
  *       {@code oracle/expected/0001/programs.json}; exit 0 iff all matrix
  *       cases pass. Oracle disagreement is a FINDING, not an edit.</li>
- *   <li>{@code --reintroduce-admin-roots}: R7 defect; HRP-004 must FAIL</li>
+ *   <li>{@code --reintroduce-admin-roots} (alias {@code --negative}): the R7
+ *       gate. Every declared {@link Defect} is injected into the row whose
+ *       assertion guards it; that row must FAIL with the defect on and PASS with
+ *       it off. Reports {@code r7_unseen} (assertions never observed failing)
+ *       and {@code r7_unrestored}, and exits non-zero unless both are 0.</li>
  * </ul>
  */
 public final class HrpMain {
@@ -30,33 +37,58 @@ public final class HrpMain {
 
   private HrpMain() {}
 
+  /** One R7 negative control: a defect set, the row it targets, and the case. */
+  private record Control(
+      String name, String row, Set<Defect> defects, Function<Set<Defect>, HrpCases.Outcome> run) {}
+
+  private static final List<Control> R7_CONTROLS = List.of(
+      new Control("drop-value-activation", "HRP-001",
+          Set.of(Defect.DROP_VALUE_ACTIVATION), HrpCases::hrp001),
+      new Control("weak-fields-are-semantic-roots", "HRP-002",
+          Set.of(Defect.WEAK_FIELDS_ARE_SEMANTIC_ROOTS), HrpCases::hrp002),
+      new Control("never-clear", "HRP-002",
+          Set.of(Defect.NEVER_CLEAR), HrpCases::hrp002),
+      new Control("single-weak-scan", "HRP-003",
+          Set.of(Defect.SINGLE_WEAK_SCAN), HrpCases::hrp003),
+      new Control("reverse-weak-order", "HRP-003",
+          Set.of(Defect.REVERSE_WEAK_ORDER), HrpCases::hrp003),
+      new Control("admin-roots-semantic", "HRP-004",
+          Set.of(Defect.ADMIN_ROOTS_SEMANTIC), HrpCases::hrp004),
+      new Control("admin-roots-in-mark-set", "HRP-004",
+          Set.of(Defect.ADMIN_ROOTS_IN_MARK_SET), HrpCases::hrp004),
+      new Control("follow-admin-edges-as-strong", "HRP-004",
+          Set.of(Defect.FOLLOW_ADMIN_EDGES_AS_STRONG), HrpCases::hrp004),
+      new Control("repeat-finalization", "HRP-005",
+          Set.of(Defect.REPEAT_FINALIZATION), HrpCases::hrp005),
+      new Control("process-cleared-records", "HRP-006",
+          Set.of(Defect.PROCESS_CLEARED_RECORDS), HrpCases::hrp006),
+      new Control("reactivate-cleared-if-key-marked", "HRP-006",
+          Set.of(Defect.REACTIVATE_CLEARED_IF_KEY_MARKED), HrpCases::hrp006),
+      new Control("drop-admin-retention", "HRP-007",
+          Set.of(Defect.DROP_ADMIN_RETENTION), HrpCases::hrp007),
+      new Control("drop-admin-retention-mid-loop", "HRP-008",
+          Set.of(Defect.DROP_ADMIN_RETENTION), HrpCases::hrp008),
+      new Control("no-round-cap", "HRP-009",
+          Set.of(Defect.NO_ROUND_CAP), HrpCases::hrp009),
+      new Control("no-object-cap", "HRP-009",
+          Set.of(Defect.NO_OBJECT_CAP), HrpCases::hrp009),
+      new Control("ignore-unclassified", "HRP-010",
+          Set.of(Defect.IGNORE_UNCLASSIFIED), HrpCases::hrp010),
+      new Control("literal-value-only-guard", "HRP-A09",
+          Set.of(Defect.LITERAL_VALUE_ONLY_GUARD), HrpCases::hrpA09),
+      new Control("drop-finalizer-activation", "HRP-A09",
+          Set.of(Defect.DROP_FINALIZER_ACTIVATION), HrpCases::hrpA09));
+
   public static void main(String[] args) throws Exception {
     boolean negative = false;
     for (String a : args) {
-      if ("--reintroduce-admin-roots".equals(a)) {
+      if ("--reintroduce-admin-roots".equals(a) || "--negative".equals(a)) {
         negative = true;
       }
     }
     if (negative) {
-      int unseen = 0;
-      HrpCases.Outcome o = HrpCases.hrp004(true);
-      System.out.println("R7 HRP-004-admin countAdmin=true pass=" + o.pass() + " obs=" + o.observation());
-      if (o.pass()) {
-        System.out.println("R7 FAIL: counting admin roots as semantic did not make the cycle live");
-        unseen++;
-      } else {
-        System.out.println("R7 observed FAIL of HRP-004 when admin roots are counted");
-      }
-      HrpCases.Outcome h6 = HrpCases.hrp006(true);
-      System.out.println("R7 HRP-006-cleared reactivateCleared=true pass=" + h6.pass() + " obs=" + h6.observation());
-      if (h6.pass()) {
-        System.out.println("R7 FAIL: remaining-cleared still held after reactivate-cleared defect");
-        unseen++;
-      } else {
-        System.out.println("R7 observed FAIL of HRP-006 remaining-cleared (record retrievable again)");
-      }
-      System.out.println("r7_unseen=" + unseen);
-      System.exit(unseen == 0 ? 0 : 2);
+      System.exit(runNegative());
+      return;
     }
 
     Path expected = findProgramsJson();
@@ -129,6 +161,59 @@ public final class HrpMain {
     }
     System.out.println("artifact " + report + " sha256=" + hex);
     System.exit(failed == 0 ? 0 : 1);
+  }
+
+  /**
+   * FREEZE-CRITERIA R7. Every declared defect must be OBSERVED to fail the
+   * assertion that guards it, and the assertion must be observed to pass again
+   * when the defect is removed. {@code r7_unseen} counts assertions never seen
+   * failing: an assertion never observed failing is not yet a test.
+   */
+  private static int runNegative() {
+    int unseen = 0;
+    int unrestored = 0;
+    TreeSet<String> rows = new TreeSet<>();
+    TreeSet<String> defectsExercised = new TreeSet<>();
+    for (Control c : R7_CONTROLS) {
+      HrpCases.Outcome on = c.run().apply(c.defects());
+      HrpCases.Outcome off = c.run().apply(Set.of());
+      rows.add(c.row());
+      for (Defect d : c.defects()) {
+        defectsExercised.add(d.name());
+      }
+      System.out.println(
+          "R7 " + c.row() + " " + c.name()
+              + " defect_on_pass=" + on.pass() + " defect_off_pass=" + off.pass()
+              + " obs=" + on.observation());
+      if (on.pass()) {
+        System.out.println(
+            "R7 FAIL: " + c.row() + " did not fail under " + HrpCases.names(c.defects()));
+        unseen++;
+      } else {
+        System.out.println("R7 observed FAIL of " + c.row() + " under " + c.name());
+      }
+      if (!off.pass()) {
+        System.out.println("R7 FAIL: " + c.row() + " does not pass with the defect removed");
+        unrestored++;
+      }
+    }
+    TreeSet<String> undeclared = new TreeSet<>();
+    for (Defect d : Defect.values()) {
+      if (!defectsExercised.contains(d.name())) {
+        undeclared.add(d.name());
+      }
+    }
+    if (!undeclared.isEmpty()) {
+      System.out.println("R7 FAIL: declared defects with no control: " + undeclared);
+      unseen += undeclared.size();
+    }
+    System.out.println(
+        "r7_controls=" + R7_CONTROLS.size()
+            + " r7_rows_covered=" + rows.size() + " " + rows
+            + " r7_defects=" + Defect.values().length);
+    System.out.println("r7_unrestored=" + unrestored);
+    System.out.println("r7_unseen=" + unseen);
+    return unseen == 0 && unrestored == 0 ? 0 : 2;
   }
 
   static Path findProgramsJson() {

@@ -1,0 +1,2 @@
+policy=with_value graphs=32 agree=32 disagree=0
+rule_of_three_bound~=0.094 (agreement bounds a disagreement rate; it does NOT establish zero)

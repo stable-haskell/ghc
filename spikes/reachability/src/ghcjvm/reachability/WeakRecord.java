@@ -74,6 +74,24 @@ public final class WeakRecord {
   }
 
   /**
+   * R7 defect for HRP-005: clear and schedule the finalizer AGAIN, with no
+   * exactly-once guard. Exists only so the exactly-once assertion can be seen
+   * to fail.
+   *
+   * <p>Note for reviewers: exactly-once is protected by TWO redundant guards --
+   * this early return, and the caller's {@code state() == ACTIVE} test. Removing
+   * either ALONE changes no behaviour, so neither is killable as a single-point
+   * mutation. That is why this method, which removes both at once, exists.
+   */
+  public void clearRepeatForR7() {
+    state = State.CLEARED;
+    clearCount++;
+    if (finalizer != null) {
+      finalizerScheduleCount++;
+    }
+  }
+
+  /**
    * R7 defect for S-1 / HRP-006: re-activate a cleared record. Clearing is
    * terminal in the correct configuration; this method exists only so the
    * remaining-cleared assertion can be seen to fail.
