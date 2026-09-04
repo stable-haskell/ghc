@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Plan — make GHC properly reproducible
+
+Independent stream. Companion to `STATUS.md` (state of play) and
+`ghc-determinism.goal` (the prompt). Items are ordered; 3 gates 4 gates 5.
+
+Legend: **[R]** ready now, no blocker. **[B]** blocked, blocker named.
+
+---
+
+## 1. File Root 1 upstream — `Ord Name` in `Export.hs:662`  **[R]**
+
+Everything needed already exists in the evidence package.
+
+- Report: `root1-UPSTREAM-REPORT.md`. ADR: `root1-ADR-DRAFT.md`.
+- Patch: `root1-stable-sort.patch` (`compare` -> `stableNameCmp`, one line, no
+  new import, verified to apply).
+- Test: `testsuite-determ025/` in GHC's own `determ002`-`determ022` idiom.
+  `root1-REGRESSION-TEST.md` explains why a plain double-compile cannot catch
+  this class — read it before proposing a simpler test.
+
+**Acceptance.** Patch applies to a current upstream checkout; `determ025`
+fails without it and passes with it; the report names `Note [No Ord for
+Unique]` explicitly, since that note is the strongest argument that this is a
+defect and not a design choice.
+
+**Outward-facing.** Draft, show the operator, send only on approval.
+
+## 2. File Root 3 upstream — `--make` link order  **[R]**
+
+- Defect: `hptCollectObjects` unsorted (`Pipeline.hs:413`); bare `foldr` in HPT
+  insertion order (`PackageTable.hs:245-249`); upsweep inserts on completion
+  (`Make.hs:1087`).
+- Evidence: `linkorder-fixture-CONCLUSION.json` — 20 runs at `-j`, 2 orders, 20
+  hashes; 20 at `-j1`, 1 order, 1 hash.
+- Fix: canonical sort of `linkables` in `link'`, or a canonical order out of
+  `hptCollectObjects`.
+
+Worth stating in the report: `-fobject-determinism` does **not** fix the order
+race, but it collapses within-order variation to an exact order-hash bijection.
+That is a useful diagnostic and an argument that ordering is the last hop.
+
+**Acceptance.** A fixture that fails at `-j` without the patch and passes with
+it. Note honestly that a small fixture may lack contention depth — the real
+defect surfaced at module #711 of 891.
+
+## 3. Unblock Root 2 — fix the LBI argv replay  **[B: prerequisite for 4 and 5]**
+
+**The blocker.** The reconstructed argv did not flag-fingerprint-match the 828
+prebuilt interfaces, so `[Flags changed]` cascaded into ~580 recompiles,
+destroying the arrangement the experiment was trying to observe.
+
+Known and load-bearing from `proxy-root2-CONCLUSION.json`:
+- Cabal's `componentGhcOptions` yields the whole-library invocation's flags,
+  not a literal single-file argv. The real build is one `ghc --make` over 891
+  modules, not `ghc -c Build.hs`.
+- GHC 9.14 one-shot `-c` does **not** consult `-i` search paths for modules of
+  the same unit; it searches only `-odir`/`-hidir`. The working shape is a
+  writable `-odir`/`-hidir` that is a full copy of the 828 `.hi` files.
+- `$out`'s own stage2 `package.conf.d` has `ghc-9.14.conf` registered. Harmless
+  under `--make`; fatal under `-c` ("member of the hidden package ghc-9.14").
+  Use a local writable package db with that entry removed plus `ghc-pkg
+  recache`.
+- The wrapper unconditionally prefixes `-fobject-determinism`; any faithful
+  replay must include it.
+- `-fwrite-if-self-recomp-flags` was **not** enabled in this build, so the
+  `.hi` files cannot yield the argv either.
+
+**Acceptance.** A replay that recompiles the target module with **zero**
+`[Flags changed]` on the other 827. Until that holds, item 4 cannot produce a
+trustworthy result.
+
+## 4. Test `shared_state_order`  **[B: on 3]**
+
+The only surviving Root 2 hypothesis: `NameCache` / `FastString` allocation
+order. `-dinitial-unique` cannot reach it, because FastString uniques do not
+come from `genSym` — which is exactly why the seed and stride proxies returned
+nulls.
+
+Narrowing already available: `-dverbose-core2core` shows `cafAnal3` absent from
+every intermediate `CoreToDo` dump and present only in final `-ddump-simpl`,
+placing the decision inside the **Simplifier's continuation-duplication
+heuristic** (`mkDupableAlt`-style logic).
+
+**Acceptance.** Either name the diverging pass with an A/B pair that disagrees,
+or record an honest null. A null here is a real result: it eliminates the last
+cheap hypothesis and forces bisection of the Simplifier heuristic.
+
+## 5. Fix and regression-test whatever root 4 names  **[B: on 4]**
+
+Only after a mechanism is named. A test must fail if the defect returns, and
+must be wired into a gate rather than an ungated target — an unwired test is
+indistinguishable from no test, and this repo has 124 provenance modules that
+never execute to prove it.
+
+---
+
+## Not in scope
+
+- Patching the pinned source that Goal 0020 binds. That moves the `ghc-src`
+  identity the goal exists to fix. ADR and stop.
+- The Nix-output-hash clause of AC6. Build-tree residue is a jvm-ghc recipe
+  question, not a GHC determinism question.
+- Cross-host reproducibility. Nothing here claims it.

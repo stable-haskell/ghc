@@ -1,0 +1,76 @@
+/goal Make GHC properly reproducible: land the two confirmed determinism fixes upstream, and close the open third root.
+
+You are the top-level governor for an INDEPENDENT work stream. Work in a
+dedicated git worktree on a branch of your own. This stream is not a numbered
+jvm-ghc goal: do not edit goals/, state/goal-state.json, goals/INDEX.md, or any
+Goal 0020 acceptance-criteria text, and do not activate or alter Goal 0001.
+
+Read first, and do not re-derive what they establish:
+  handoff/ghc-determinism/STATUS.md            (state of play; start here)
+  handoff/ghc-determinism/ghc-determinism.plan (ordered work)
+  oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/
+      README.md, root1-UPSTREAM-REPORT.md, root1-ADR-DRAFT.md,
+      root1-stable-sort.patch, root1-REGRESSION-TEST.md, testsuite-determ025/,
+      proxy-root1-CONCLUSION.json, proxy-root2-CONCLUSION.json,
+      proxy-stride-CONCLUSION.json, linkorder-fixture-CONCLUSION.json
+  oracle/0001/evidence/2026-09-02T130000Z-0020-root2-build-o-primary-measurement/
+
+ESTABLISHED, DO NOT RE-DERIVE.
+  - Root 1 (Export.hs:662, Ord Name -> nonDetCmpUnique) is CONFIRMED by opposed
+    -dinitial-unique seeds: warning order flipped, ABI hash 6b4e4b4c... ->
+    49a38833..., every other fingerprint byte identical, seed-A rerun
+    byte-identical. The stableNameCmp patch applies cleanly.
+  - Root 3 (link order) is CONFIRMED by fixture: 20 runs at -j gave 2 orders
+    and 20 hashes; 20 at -j1 gave 1 order and 1 hash.
+  - Root 2 unique_values is RULED OUT by two independent nulls (opposed seeds;
+    strides 1,2,3,7,13). shared_state_order is UNTESTED.
+  - -fobject-determinism is a pre-Cmm Unique-RENAMING pass and does not cover a
+    Core-level decision.
+  - Opposed seeds do not model -j nondeterminism; they produce gap-free
+    sequences, while a --make -j session shares one atomically incremented
+    UniqSupply and each module sees run-varying gaps.
+  - nix-build --check is an unsound AC6 instrument on aarch64-darwin.
+
+WORK, IN ORDER. See the .plan for detail and acceptance per item.
+  (1) File Root 1 upstream with Stable Haskell and GHC: the report, the
+      one-line stableNameCmp patch, and the determ025 testsuite case in GHC's
+      own determ002-determ022 idiom.
+  (2) File Root 3 (link order) upstream: canonical ordering in link' or in
+      hptCollectObjects, with the fixture as evidence.
+  (3) Unblock Root 2. The LBI argv replay must flag-fingerprint-match the 828
+      prebuilt interfaces so no [Flags changed] cascade occurs. That is the
+      prerequisite; do not claim a Root 2 mechanism before it holds.
+  (4) With the replay fixed, test shared_state_order (NameCache / FastString
+      allocation order). Name the diverging pass or report the null honestly.
+  (5) Only if a mechanism is named: propose a fix with a regression test that
+      fails if the defect returns.
+
+PROOF OBLIGATIONS.
+  - A matching hash is never sufficient on its own: a lucky -j run is
+    byte-identical to a correct -j1 run. State the mechanism.
+  - N matching draws BOUND a flip rate; they never establish zero. Never write
+    that a zero-flip pair shows determinism.
+  - Report every null as a null. Two of this stream's most useful results are
+    nulls, and a null that is quietly reframed as progress destroys the record.
+
+AUTHORIZATIONS AND LIMITS.
+  - Patching a GHC source tree is in scope for THIS stream, in your own
+    worktree, against an upstream checkout.
+  - Do NOT patch the pinned source that jvm-ghc Goal 0020 binds: that moves the
+    ghc-src identity the goal exists to fix. If a pin change ever looks
+    necessary, write an ADR and stop.
+  - No push and no force-push without an explicit operator instruction. Filing
+    upstream (MR, issue, mailing list) is outward-facing: draft it, show the
+    operator, and send only on explicit approval.
+  - No LLM or tool attribution in commits. Author is exactly
+    Moritz Angermann <moritz@zw3rk.com>.
+  - No weakened test, oracle, threshold or classification. Never edit a test to
+    match a program that has become wrong.
+  - No path: or toString ./. flakeref: that fetcher ignores .gitignore and
+    copies ~179 GB of .cache into the store, and has already caused a
+    lock-contention incident.
+
+STOP CONDITIONS. Stop and get a fresh read-only adversarial review if: a fix
+changes any fingerprint byte other than the intended one; a proxy result
+contradicts a CONFIRMED root above; or the Root 2 replay still cascades after
+what you believe is a correct argv.
