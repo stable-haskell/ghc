@@ -242,3 +242,64 @@ interface/ownership map are contract, not enforcement. Until they are
 mechanically checked, path discipline for delegated writers rests on the task
 prompt, which has already failed once in this project when a delegate reverted
 files outside its scope.
+
+---
+
+## 5. CORRECTION 2026-09-04 — this document defers to the pre-existing contract
+
+**This section supersedes any threshold, seed, or verdict vocabulary stated
+above.**
+
+`docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md` ("Goal 0001 experiment contract
+(frozen)") and `docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md` already existed,
+already frozen and governor-owned, when sections 1-4 above were written. They
+were not consulted. That was an error: it created a second, partially
+conflicting source of truth for exactly the values a freeze exists to fix.
+
+The pre-existing contract WINS on every point of overlap. Specifically:
+
+- **Direct-call fuel is 64.** Section 1's E5 marked it PIN-FROM-INVENTORY and
+  invented a derivation rule from measured JDK stack parameters. That rule is
+  WITHDRAWN. The measured JDK facts (Temurin 25.0.3+9 LTS, ThreadStackSize 2048,
+  StackShadowPages 20, StackReservedPages 1) remain useful provenance and are
+  retained as such, but they do not set the bound. 64 does.
+- **Seeds are pinned already**: reachability random graphs 20260820, classfile
+  adversarial 20260821, storage microbench 20260822. Section 2's "seeds recorded
+  at activation" is withdrawn.
+- **Other pinned thresholds** that sections 1-4 did not know about and must not
+  contradict: HRP max fixed-point rounds 1024, HRP max chain length 64, HRP max
+  objects 10000, random graphs 32, Java accelerator max frames 256, Haskell
+  logical stack limit 10000, method code max 65535, constant pool max 65535,
+  split block max bytes 8000, storage iterations 100000, storage wall seconds 120.
+- **E7's N = 30 is withdrawn as a pinned threshold.** The contract sets no
+  repeat count. N remains a quantity that must be REPORTED with its bound under
+  R2, not a threshold this document may set.
+- **Verdict vocabulary is the contract's five values**, per joint
+  (reachability, deadlock, stack, ffi, classfile, storage): `PASS`,
+  `PASS-WITH-BOUND`, `FAIL-IMPLEMENTATION`, `FAIL-ARCHITECTURE`, `UNRESOLVED`.
+  Section 1's PASS/FAIL and section 3's "null" are withdrawn as a vocabulary. A
+  null result is reported as `UNRESOLVED`, which the contract already defines as
+  "evidence insufficient; dependents stay blocked" — the property section 3 was
+  reaching for, already present.
+- The contract's rule "A performance result cannot turn a semantic failure into
+  PASS-WITH-BOUND" is stronger and more specific than section 0's R5. R5 stands
+  as a general principle; the contract's sentence governs.
+
+**What sections 0-4 still contribute**, being additive rather than conflicting:
+
+- R1-R7, the method rules, in particular R2 (N draws bound a rate at ~3/N and
+  never establish zero) and R7 (every assertion negative-controlled). These are
+  the lessons Goal 0020 paid for and the contract does not state them.
+- The per-experiment falsifiable questions E1-E8, which map onto the contract's
+  joints rather than replacing them.
+- §4's honest account of what is NOT frozen, which remains accurate and is not
+  covered elsewhere: the corpus was captured on 2026-09-04 (now frozen, see
+  `2026-09-04T190000Z-0001-oracle-corpus-capture/`); clang remains unpinned in
+  flake.nix; JMH absent; `scripts/doctor.py` does not check for java;
+  `state/leases.json` holds no leases.
+
+**The mandatory cases live in the falsification matrix**, with IDs: HRP-001
+through HRP-010 (reachability and weak pointers), DEAD-001 through DEAD-008
+(blocked-indefinitely), and the STACK series. The captured oracle corpus already
+carries HRP-001, HRP-002, HRP-003, STACK-001 and STACK-006, so the corpus and
+the matrix use one shared vocabulary. Use those IDs; do not invent new ones.

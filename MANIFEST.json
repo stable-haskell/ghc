@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6793,
+  "file_count": 6798,
   "files": [
     {
       "path": ".envrc",
@@ -41,8 +41,8 @@
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
-      "bytes": 13161,
-      "sha256": "b2918ff3a58bef59cc16d203f17cd3ac8bdb18907fc8a85e5b6583779e78cc74"
+      "bytes": 16825,
+      "sha256": "41b65d50e747f5700058923994549908a94317044bbde545e2be54f6354685bf"
     },
     {
       "path": "agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md",
@@ -53,6 +53,11 @@
       "path": "agent-scratch/goal-0001/TASK-INTERFACE-MAP.md",
       "bytes": 3525,
       "sha256": "f5bd822a8197015daa943156e52daff539704311e6dfd9fdabc05119194bdc8f"
+    },
+    {
+      "path": "agent-scratch/goal-0001/TASK-SPIKE-REACHABILITY.md",
+      "bytes": 5628,
+      "sha256": "3fa1d52f762ccaa0d4c847ca4f61c6f0107e2cd7ca324b0a1bb0d3a5a8135de3"
     },
     {
       "path": "artifacts/cabal-install-317/manifest.json",
@@ -32395,6 +32400,11 @@
       "sha256": "b45cff9a81656b8b92269dc1b3759c8da3c58047bbe497428b7506178a9686fe"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map/CORRECTION.md",
+      "bytes": 2204,
+      "sha256": "f8cf8435a2a6a23a7e869ae093f01a335d728fe006f65b7bdb7b96f8ba105ef2"
+    },
+    {
       "path": "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map/FREEZE-CRITERIA.md",
       "bytes": 13161,
       "sha256": "b2918ff3a58bef59cc16d203f17cd3ac8bdb18907fc8a85e5b6583779e78cc74"
@@ -32413,6 +32423,16 @@
       "path": "oracle/0001/evidence/2026-09-04T150000Z-0001-activation-guard-generalisation/README.md",
       "bytes": 5436,
       "sha256": "96f7ecebaf0916f418705a52fda7c80c689c8041d6f7202d17f3abb95fb74a9f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T190000Z-0001-oracle-corpus-capture/README.md",
+      "bytes": 3588,
+      "sha256": "b730c90a6d38c09c1e113fcef903e6e19cf3da32135950d0e9b7034cc628f59b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T190000Z-0001-oracle-corpus-capture/programs.json.captured",
+      "bytes": 1143,
+      "sha256": "57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -32443,6 +32463,11 @@
       "path": "oracle/README.md",
       "bytes": 321,
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
+    },
+    {
+      "path": "oracle/expected/0001/programs.json",
+      "bytes": 1143,
+      "sha256": "57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56"
     },
     {
       "path": "oracle/expected/smoke.json",

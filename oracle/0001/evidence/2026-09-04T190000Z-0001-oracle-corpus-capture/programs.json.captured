@@ -1,0 +1,45 @@
+{
+  "profile_id": "stable-ghc-9.14",
+  "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+  "flags": [
+    "-O0"
+  ],
+  "cases": [
+    {
+      "id": "WeakKeyLive",
+      "source": "oracle/0001/src/WeakKeyLive.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(\"HRP-001\",1,True,True)\n"
+    },
+    {
+      "id": "WeakKeyDeadCycle",
+      "source": "oracle/0001/src/WeakKeyDeadCycle.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(\"HRP-002\",True)\n"
+    },
+    {
+      "id": "WeakChain",
+      "source": "oracle/0001/src/WeakChain.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(\"HRP-003\",True,True)\n"
+    },
+    {
+      "id": "DeepRec",
+      "source": "oracle/0001/src/DeepRec.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(\"STACK-001\",200)\n"
+    },
+    {
+      "id": "NodupOnce",
+      "source": "oracle/0001/src/NodupOnce.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(\"STACK-006\",1,True,True)\n"
+    }
+  ]
+}
