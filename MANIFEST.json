@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6785,
+  "file_count": 6791,
   "files": [
     {
       "path": ".envrc",
@@ -38,6 +38,21 @@
       "path": "README.md",
       "bytes": 5369,
       "sha256": "471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03"
+    },
+    {
+      "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
+      "bytes": 13161,
+      "sha256": "b2918ff3a58bef59cc16d203f17cd3ac8bdb18907fc8a85e5b6583779e78cc74"
+    },
+    {
+      "path": "agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md",
+      "bytes": 19827,
+      "sha256": "55b6bc363e98bc038fedc71dc7ba75b946f76903944fd0da7fa33afa021b6dd6"
+    },
+    {
+      "path": "agent-scratch/goal-0001/TASK-INTERFACE-MAP.md",
+      "bytes": 3525,
+      "sha256": "f5bd822a8197015daa943156e52daff539704311e6dfd9fdabc05119194bdc8f"
     },
     {
       "path": "artifacts/cabal-install-317/manifest.json",
@@ -32378,6 +32393,21 @@
       "path": "oracle/0001/evidence/2026-09-04T000000Z-0020-review-646-p1-gates/README.md",
       "bytes": 3596,
       "sha256": "b45cff9a81656b8b92269dc1b3759c8da3c58047bbe497428b7506178a9686fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map/FREEZE-CRITERIA.md",
+      "bytes": 13161,
+      "sha256": "b2918ff3a58bef59cc16d203f17cd3ac8bdb18907fc8a85e5b6583779e78cc74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map/INTERFACE-OWNERSHIP-MAP.md",
+      "bytes": 19827,
+      "sha256": "55b6bc363e98bc038fedc71dc7ba75b946f76903944fd0da7fa33afa021b6dd6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T120000Z-0001-activation-freeze-and-map/README.md",
+      "bytes": 5739,
+      "sha256": "b78136f134f7b5334f3c024ee7161ab2ab77b62fb3b53009ff78775899e37bf4"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
