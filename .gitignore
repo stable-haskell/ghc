@@ -30,3 +30,14 @@
 # commit by `git add tests/provenance/` on 2026-09-02; 18 had leaked earlier.
 __pycache__/
 *.pyc
+
+# Agent working records. These are large (235 MB, dominated by a 201 MB
+# j1-validation tree) and their findings are already distilled into committed
+# evidence packages under oracle/0001/evidence/. They are also what makes
+# `git status --porcelain` non-empty, which scripts/run_oracle_0001.py treats as
+# a dirty tree and refuses --write-expected on. Goal 0001 deliberates in
+# agent-scratch/goal-0001/, which stays tracked.
+/.poll-out.txt
+/adv-rev-*/
+/agent-scratch/*
+!/agent-scratch/goal-0001/
