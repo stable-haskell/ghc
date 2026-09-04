@@ -1,0 +1,7 @@
+JVM-001 status=PASS spec=determined obs=pairs=4018 methods=3 maxCode=7999 splitBlockMax=8000 overBlock=false libErr=0 xverify=true detail=noSplit=false seed=20260821 xdetail=ghcjvm.split.J001=ok
+JVM-002 status=PASS spec=determined obs=cases=2004 methods=3 maxCode=8000 overBlock=false libErr=0 xverify=true detail=noSplit=false maxCasesPerBlock=1995
+JVM-003 status=PASS spec=determined obs=symbols=16370 classes=2 maxPool=16378 poolMax=65535 overPool=false xverify=true detail=noShard=false maxFieldsPerClass=16367
+JVM-004 status=PASS spec=determined obs=depth=34 methods=35 libErr=0 xverify=true emitError=false detail=badStack=false xdetail=ghcjvm.split.J004=ok emitMsg=
+JVM-005 status=PASS spec=determined obs=N=30 mismatches=0 rule-of-three-bound~=0.1 pathsDiffer=true structuralHits=0 fp0=ef40f1f38f5647f54cd92ed14278ae400ae2f3ca34f2cbd2aec446cd9c1ce14d detail=path_a=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-a path_b=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-b embedPath=false structural=[] seed=20260821 usedPath0=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-a/j005-0 usedPath1=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-b/j005-1
+JVM-006 status=PASS spec=determined obs=rejected=true emitted=false xverifyAccept=false reason=malformed: unclassified-op detail=skipReject=false
+joint=PASS

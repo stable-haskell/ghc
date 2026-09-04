@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6915,
+  "file_count": 6932,
   "files": [
     {
       "path": ".envrc",
@@ -32525,6 +32525,16 @@
       "sha256": "861ef3afd2a1e671064026356d6beefdf812621b4602bc502112cb1a843253a9"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T040000Z-0001-e7-classfile-joint-verdict/README.md",
+      "bytes": 4510,
+      "sha256": "eca80445ff023771f733b84d4c1b5485e6ccf50dedabb95e5136ed89043df250"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T040000Z-0001-e7-classfile-joint-verdict/jvm-outcomes.txt",
+      "bytes": 1383,
+      "sha256": "b98a790d589365ea1da2451a0fc5897eb845c5232d67359f6fee3abd7bb2159e"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32813,6 +32823,81 @@
       "path": "sources/manifest.json",
       "bytes": 9582,
       "sha256": "962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083"
+    },
+    {
+      "path": "spikes/classfile/Makefile",
+      "bytes": 748,
+      "sha256": "365c9df7a1b67955435312b0a8e6b26e6b56d3861c571cb419e120a498b138b5"
+    },
+    {
+      "path": "spikes/classfile/README.md",
+      "bytes": 362,
+      "sha256": "c86d3e487c39179c7cdfcead089357289b09ecf350925825d52dcf82e6f29b0e"
+    },
+    {
+      "path": "spikes/classfile/REPORT.md",
+      "bytes": 5191,
+      "sha256": "833e786fec2bdbf0d6e5819f13d01851d65d58be492fbe4ffcd0ee5a9181b537"
+    },
+    {
+      "path": "spikes/classfile/out/jvm-outcomes.txt",
+      "bytes": 1383,
+      "sha256": "b98a790d589365ea1da2451a0fc5897eb845c5232d67359f6fee3abd7bb2159e"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Emitter.java",
+      "bytes": 5073,
+      "sha256": "dd6d54c94b83bd6ef50a9fd216b80dc656dd7c25c1b8256ca74e4635f551ba6e"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Generator.java",
+      "bytes": 1854,
+      "sha256": "2e102df895c4c4f0ea6f58f1beac8099004f4389e671a20c8b70579580a1958c"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Ir.java",
+      "bytes": 2203,
+      "sha256": "6b7dc965f85f2f67e0324d8834221f4a51925324a58709f9ecaa926212e72466"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/JvmCases.java",
+      "bytes": 10863,
+      "sha256": "7ceb2263f8923fed861f58c7f8d86360b295b7c6e5dc58a4a021387294fead1f"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/JvmMain.java",
+      "bytes": 6149,
+      "sha256": "34e325c13b36531f1dd65fc8dd64ad2404a4bd52cad6b922cf41aa99cd8d4b63"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Limits.java",
+      "bytes": 738,
+      "sha256": "885310bb8da37d0a1d7eb00c4a7db989daa2d30d82a893905d154f654525f82b"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/LoadCheck.java",
+      "bytes": 431,
+      "sha256": "1faef95a7ba701f258f4dda62b5e96467a7b4ec47913c69326e10220a1ed64b9"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Options.java",
+      "bytes": 791,
+      "sha256": "fb6eee4306f7e0c56d2b61611d6b4714f132e6a2e10fa44b332a27969d6b5048"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Splitter.java",
+      "bytes": 8496,
+      "sha256": "198b225910b5993194e549f948684f0293117e67e1f01035abbf5597290af125"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Structural.java",
+      "bytes": 1653,
+      "sha256": "52458da03afecd3a066408f4cd8c1581e3ec92d2aa40b34586f5adb0300307a8"
+    },
+    {
+      "path": "spikes/classfile/src/ghcjvm/classfile/Verifiers.java",
+      "bytes": 4498,
+      "sha256": "a2f08fad9ee3958aeca948f1e8c7eac2dcafee0dc26e7aab2c072c19e80df005"
     },
     {
       "path": "spikes/deadlock/Makefile",
