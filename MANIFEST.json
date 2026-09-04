@@ -32531,8 +32531,8 @@
     },
     {
       "path": "scripts/agent_env.py",
-      "bytes": 3123,
-      "sha256": "706d7697b472627dba7cf6d117a736cca7516e20fb8125d2624cff0c5f0861d8"
+      "bytes": 3085,
+      "sha256": "cadb9985274636bf3db1694fc3637ee823bbdb788d8a90126e420ad7569a0d66"
     },
     {
       "path": "scripts/agent_leases.py",
@@ -32751,8 +32751,8 @@
     },
     {
       "path": "tests/foundation/test_env_nix_toolchain.py",
-      "bytes": 3278,
-      "sha256": "16a510fc6f3d6a3ac988e39a43fe73b630d104b77e294c6541becae0f002b0d7"
+      "bytes": 5236,
+      "sha256": "deb314ecf79cd583bd0b33cf19173e88ebd9a28de33a88e6e119422558d8a661"
     },
     {
       "path": "tests/foundation/test_evidence_supervise_no_output.py",

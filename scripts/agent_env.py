@@ -48,26 +48,6 @@ KEEP = {
     "TEMP",
     "NIX_PATH",
     "NIX_SSL_CERT_FILE",
-    # 2026-09-04: the Nix cc/bintools wrapper variables. Without these the
-    # Goal 0001 oracle capture failed on all five programs with
-    # "ld: library not found for -liconv" -- NIX_LDFLAGS is what carries the
-    # -L .../libiconv-*/lib entry that -liconv resolves through on
-    # aarch64-darwin. Verified by controlled experiment: identical compile
-    # succeeded with them and failed with only these removed. The sanitizer
-    # strips credentials and ambient influence; it must not disassemble the
-    # pinned toolchain. Several libiconv builds coexist in the store, so which
-    # one NIX_LDFLAGS names is a provenance fact, not an incidental.
-    "NIX_LDFLAGS",
-    "NIX_LDFLAGS_FOR_TARGET",
-    "NIX_CFLAGS_COMPILE",
-    "NIX_CFLAGS_COMPILE_FOR_TARGET",
-    "NIX_CC",
-    "NIX_CC_WRAPPER_TARGET_HOST_",
-    "NIX_BINTOOLS",
-    "NIX_BINTOOLS_WRAPPER_TARGET_HOST_",
-    "NIX_APPLE_SDK_VERSION",
-    "NIX_DONT_SET_RPATH",
-    "NIX_ENFORCE_NO_NATIVE",
     "DEVELOPER_DIR",
     "SDKROOT",
     "SSL_CERT_FILE",
@@ -81,6 +61,23 @@ KEEP = {
     "SHLVL",
     "_",
 }
+
+
+# 2026-09-04: kept by PREFIX, not by exact name. The Nix cc/bintools wrapper
+# markers are salted with the target triple --
+# NIX_CC_WRAPPER_TARGET_HOST_arm64_apple_darwin,
+# NIX_BINTOOLS_WRAPPER_TARGET_HOST_arm64_apple_darwin -- so an exact-match set
+# cannot name them, and a first attempt that added the bare stems silently kept
+# NIX_LDFLAGS while still dropping the markers. The wrapper only APPLIES
+# NIX_LDFLAGS when its marker is present, so that fixed nothing: the Goal 0001
+# oracle capture still failed with "ld: library not found for -liconv".
+# Controlled: NIX_LDFLAGS present with both markers removed -> exit 1 and that
+# exact error; markers present -> exit 0.
+#
+# These variables are the pinned toolchain's identity, not ambient influence.
+# Deny patterns are still evaluated FIRST, so a NIX_-prefixed name matching
+# SECRET/API_KEY/TOKEN/PASSWORD is still stripped.
+KEEP_PREFIXES = ("NIX_", "LC_")
 
 
 def matches_deny(name: str, patterns: tuple[str, ...] | list[str]) -> bool:
@@ -104,7 +101,7 @@ def sanitize_env(
     for key, value in src.items():
         if matches_deny(key, patterns):
             continue
-        if key in KEEP or key.startswith("LC_"):
+        if key in KEEP or key.startswith(KEEP_PREFIXES):
             out[key] = value
     if home is not None:
         out["HOME"] = home
