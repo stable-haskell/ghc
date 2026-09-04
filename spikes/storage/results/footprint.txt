@@ -1,0 +1,48 @@
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = footprint
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## retained-heap estimate per node
+## method: allocate N nodes, retain them, System.gc() (a HINT, not a
+## guarantee), read Runtime used-heap delta; smallest of 5 trials.
+## Reported at N and as the marginal cost between N and 2N, because the
+## used-heap delta is quantised by the collector's own accounting.
+## This is a heap-delta estimate, not an object-layout query. No Unsafe,
+## no JOL, no private JVM API is used to obtain it.
+
+FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B/node	marginal=24.04 B/node
+FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
+
+SINK                  = 17925233899
+jvm_invocation_wall_s = 0.637
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+## why the slab figure exceeds its logical 8 bytes per node
+# The arena is one flat int[]. At -Xms1g -Xmx1g the ergonomic
+# G1HeapRegionSize is 1048576 bytes (see results/host-config.txt), and an
+# int[] holding 100000 two-word nodes is 800016 bytes, which is more than
+# half a region, so G1 allocates it as a humongous object occupying whole
+# regions. Observed humongous-region counts during the probe:
+  count_of_gcs x transition:      81 0->0
+  count_of_gcs x transition:       5 1->0
+  count_of_gcs x transition:      15 1->1
+  count_of_gcs x transition:       4 2->0
+  count_of_gcs x transition:      15 2->2

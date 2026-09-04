@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6885,
+  "file_count": 6915,
   "files": [
     {
       "path": ".envrc",
@@ -32510,6 +32510,21 @@
       "sha256": "1d32f6adbddb41b8d91d3636ebf55428071e6fd69f9f5ba2d39e3148b0fa1a9e"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T033000Z-0001-e8-storage-joint-verdict/README.md",
+      "bytes": 5794,
+      "sha256": "507d473b6318e2f6e11a199f358edd13fc25936069d507fe9157b47edc5cb73c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T033000Z-0001-e8-storage-joint-verdict/VERDICT.md",
+      "bytes": 5388,
+      "sha256": "4d8df7354b3f60c3b552a42642cb967bc80a039812e22564c236c6c329c4e8e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T033000Z-0001-e8-storage-joint-verdict/footprint.txt",
+      "bytes": 2500,
+      "sha256": "861ef3afd2a1e671064026356d6beefdf812621b4602bc502112cb1a843253a9"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -33158,6 +33173,141 @@
       "path": "spikes/stack/src/jvmghc/spike/stack/probe/SafePointApi.java",
       "bytes": 1006,
       "sha256": "b6bd280bfdbbc6f6e3489a6d05bcd804dc559ec8cfc55ea6c0cb10adae65f051"
+    },
+    {
+      "path": "spikes/storage/.gitignore",
+      "bytes": 7,
+      "sha256": "181314065df2f2fdaf920b1a8b5311daa216a2d6489a06ada5b49cc514d89417"
+    },
+    {
+      "path": "spikes/storage/Makefile",
+      "bytes": 12548,
+      "sha256": "f762280eb287ce916c713ef1bbdd76589ce182dc231c823430b34fd2bce6c9be"
+    },
+    {
+      "path": "spikes/storage/README.md",
+      "bytes": 11569,
+      "sha256": "8f384133456336b64a749a1e41ceb104f787fa4affdeaa3bb6ecc82cb98983a6"
+    },
+    {
+      "path": "spikes/storage/VERDICT.md",
+      "bytes": 5388,
+      "sha256": "4d8df7354b3f60c3b552a42642cb967bc80a039812e22564c236c6c329c4e8e2"
+    },
+    {
+      "path": "spikes/storage/results/cold.txt",
+      "bytes": 15710,
+      "sha256": "4b8f0a3ba8b9a6efd646d69a2d0f2561c53ee66c4bb34db83aadac644959d895"
+    },
+    {
+      "path": "spikes/storage/results/dce-control.txt",
+      "bytes": 4124,
+      "sha256": "056d70fcf8995e4dd2bc260b3db2625bc1a60be7d4bfb1caca5a0a2245d1385d"
+    },
+    {
+      "path": "spikes/storage/results/footprint.txt",
+      "bytes": 2500,
+      "sha256": "861ef3afd2a1e671064026356d6beefdf812621b4602bc502112cb1a843253a9"
+    },
+    {
+      "path": "spikes/storage/results/guard-selftest.txt",
+      "bytes": 1668,
+      "sha256": "d1bf5189293748db133a6172c82cacdd5512988edba2546d4e7d1d9b7cce0100"
+    },
+    {
+      "path": "spikes/storage/results/host-config.txt",
+      "bytes": 4372,
+      "sha256": "edcf749785ff80da6efdf273603c98678e49f9fbaae578689fdaf4e51c7c2e6d"
+    },
+    {
+      "path": "spikes/storage/results/interpreter-crosscheck.txt",
+      "bytes": 15927,
+      "sha256": "1a28dc0d5867765a036fa4911451ca2364959f1615af96895b0d6f17093c89d0"
+    },
+    {
+      "path": "spikes/storage/results/raw-warmed.tsv",
+      "bytes": 163425,
+      "sha256": "d2421792b40234d8bdea079adfc399fffc75b6ded29eb22d19d82437c0734126"
+    },
+    {
+      "path": "spikes/storage/results/scaling-probe.txt",
+      "bytes": 3139,
+      "sha256": "f64709a00e877867b4a6e4fe10b16a876151dc82fc5f731ce2640da8488a1b42"
+    },
+    {
+      "path": "spikes/storage/results/secondary-probes.txt",
+      "bytes": 3802,
+      "sha256": "010b3dc19e5fbe3cca0ca898bb1da8be3c9b46a3fcfedb4fe233ed4d8ad075c1"
+    },
+    {
+      "path": "spikes/storage/results/storage-measurements.txt",
+      "bytes": 12122,
+      "sha256": "8649963dbb1678eeb8ef976bfd73c0a09b62ff2fad915b71d8454f5ea310b200"
+    },
+    {
+      "path": "spikes/storage/results/warmed-jvm1.txt",
+      "bytes": 37925,
+      "sha256": "b4bde0058c926fda38c7216393937e10dcda18986fd44ceeb8360c99fef91aa0"
+    },
+    {
+      "path": "spikes/storage/results/warmed-jvm2.txt",
+      "bytes": 37920,
+      "sha256": "267cfd0409274d8397fe21476b6be7956cb7b284ef03ecf071f9a4b8540b2dd7"
+    },
+    {
+      "path": "spikes/storage/results/warmed-jvm3.txt",
+      "bytes": 37813,
+      "sha256": "5f3518583961a9cf962ab230dcf6cd77369a0ebdd5ed7a511df3c736ea32ed53"
+    },
+    {
+      "path": "spikes/storage/results/warmed-jvm4.txt",
+      "bytes": 37810,
+      "sha256": "3f399374c75e8f499fa795529c048eec3aae02f6b729292b477a7916f7a515af"
+    },
+    {
+      "path": "spikes/storage/results/warmed-jvm5.txt",
+      "bytes": 37942,
+      "sha256": "639676d9cca0b0b10316e4725f1e2e90ec0db47e22512c82f5e8f5552c2f3790"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Bench.java",
+      "bytes": 18781,
+      "sha256": "d47b9381be8cdcef49da23473321b33aac5d8d4982a0d2e62eecd6fd176f0837"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Fixture.java",
+      "bytes": 1621,
+      "sha256": "cce62d6b64e682fba150b0b6a3d92b4c01dee8d7fb79282f8554db66278b435d"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/HostNode.java",
+      "bytes": 808,
+      "sha256": "cf25a59d52ad96bfe7e4971374d9d8bf896e904da8017b2825437d0f2faacd0a"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Params.java",
+      "bytes": 2273,
+      "sha256": "cf1079f484bf1815fbb77b234542c313fe74906b716526bb8097296c5b937355"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Slab.java",
+      "bytes": 1935,
+      "sha256": "da515db12f324d92ceec4309e089ec2988e174d866852e3a2f48750c73db0ecd"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Stats.java",
+      "bytes": 1614,
+      "sha256": "e0bb6543c522744b669d59ab4ed5b856a71d6a05df020aceec94afa736d7084e"
+    },
+    {
+      "path": "spikes/storage/src/ghcjvm/storage/Workload.java",
+      "bytes": 10301,
+      "sha256": "d6c7f77a37afa84a9c72350621cbbb36c85414eb6283b000936120eb802c1c47"
+    },
+    {
+      "path": "spikes/storage/summarize.py",
+      "bytes": 10482,
+      "sha256": "db4d0de06b2a748875587423e1e2d45849e4a9e43c07d4ca885765320de433bf"
     },
     {
       "path": "state/goal-state.json",

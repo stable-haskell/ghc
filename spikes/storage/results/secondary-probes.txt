@@ -1,0 +1,63 @@
+# STOR-001 SECONDARY PROBES. Not headline results.
+# The headline runs use -Xms1g -Xmx1g. Two costs are invisible at that
+# configuration, so each is measured on its own and recorded here.
+
+## probe 1: first-touch page faults on freshly committed heap
+# At -Xms1g -Xmx1g the whole measured phase fits in one young generation, so
+# the host allocation path touches never-faulted pages on every rep.
+# -XX:+AlwaysPreTouch commits and touches the heap before the run.
+
+--- extra flags: ''
+host/alloc-chain          N=100   min=    7.305  p25=   10.614  med=   10.800  p75=   10.965  p95=   13.134  max=   13.628  mean=   10.554  sd=   1.393
+GC	host/alloc-chain	0	0
+slab/alloc-chain          N=100   min=    1.150  p25=    1.156  med=    1.160  p75=    1.185  p95=    2.130  max=    2.173  mean=    1.267  sd=   0.293
+GC	slab/alloc-chain	0	0
+slab-fresh/alloc-chain    N=100   min=    1.746  p25=    1.815  med=    1.973  p75=    2.240  p95=    2.591  max=    3.247  mean=    2.057  sd=   0.291
+GC	slab-fresh/alloc-chain	0	0
+GC	host/access-seq	0	0
+GC	slab/access-seq	0	0
+GC	host/access-shuf	0	0
+GC	slab/access-shuf	0	0
+GC	host/write-ref	0	0
+GC	slab/write-handle	0	0
+
+--- extra flags: '-XX:+AlwaysPreTouch'
+host/alloc-chain          N=100   min=    5.919  p25=   10.940  med=   11.107  p75=   11.361  p95=   11.798  max=   12.874  mean=   10.480  sd=   1.862
+GC	host/alloc-chain	0	0
+slab/alloc-chain          N=100   min=    0.939  p25=    0.945  med=    0.950  p75=    1.000  p95=    1.722  max=    1.957  mean=    1.034  sd=   0.214
+GC	slab/alloc-chain	0	0
+slab-fresh/alloc-chain    N=100   min=    1.040  p25=    1.046  med=    1.063  p75=    1.076  p95=    1.135  max=    1.621  mean=    1.073  sd=   0.062
+GC	slab-fresh/alloc-chain	0	0
+GC	host/access-seq	0	0
+GC	slab/access-seq	0	0
+GC	host/access-shuf	0	0
+GC	slab/access-shuf	0	0
+GC	host/write-ref	0	0
+GC	slab/write-handle	0	0
+
+## probe 2: a heap small enough that reclamation actually happens
+# -Xms64m -Xmx64m. Watch gc_collections and the p95/max tail, not the median.
+
+host/alloc-chain          N=100   min=    3.107  p25=    5.948  med=    5.978  p75=    6.145  p95=   37.256  max=   48.804  mean=    8.488  sd=   8.793
+GC	host/alloc-chain	7	23
+slab/alloc-chain          N=100   min=    0.942  p25=    0.947  med=    0.949  p75=    0.960  p95=    1.708  max=    1.753  mean=    1.027  sd=   0.222
+GC	slab/alloc-chain	0	0
+slab-fresh/alloc-chain    N=100   min=    1.035  p25=    1.044  med=    1.118  p75=    1.287  p95=    1.772  max=   41.135  mean=    2.649  sd=   7.135
+GC	slab-fresh/alloc-chain	4	14
+host/access-seq           N=100   min=    3.772  p25=    3.788  med=    3.815  p75=    3.876  p95=    4.005  max=    4.368  mean=    3.851  sd=   0.099
+GC	host/access-seq	0	0
+slab/access-seq           N=100   min=    1.123  p25=    1.193  med=    3.588  p75=    3.963  p95=    4.151  max=    4.326  mean=    2.808  sd=   1.308
+GC	slab/access-seq	0	0
+host/access-shuf          N=100   min=   14.481  p25=   16.825  med=   19.713  p75=   20.081  p95=   20.958  max=   24.373  mean=   18.606  sd=   1.967
+GC	host/access-shuf	0	0
+slab/access-shuf          N=100   min=    7.990  p25=    8.024  med=    8.054  p75=    8.080  p95=    8.651  max=   10.847  mean=    8.177  sd=   0.467
+GC	slab/access-shuf	0	0
+host/write-ref            N=100   min=    6.659  p25=    7.300  med=    7.716  p75=    8.543  p95=    9.425  max=    9.987  mean=    7.946  sd=   0.895
+GC	host/write-ref	0	0
+slab/write-handle         N=100   min=    1.383  p25=    1.392  med=    1.394  p75=    1.398  p95=    1.416  max=    1.534  mean=    1.398  sd=   0.016
+GC	slab/write-handle	0	0
+
+## probe 3: garbage-collection log for one headline-configuration run
+
+[0.007s][info][gc] Using G1
+[0.131s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 53M->8M(1024M) 5.116ms

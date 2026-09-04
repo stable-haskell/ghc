@@ -1,0 +1,55 @@
+# STOR-001 dead-code-elimination control.
+# Two identical counted loops over the same arena in the same method:
+# one accumulator is returned, checked against Fixture.sum() and sunk,
+# the other is dropped on the floor. Repeated in 10 separate JVMs
+# because the outcome is NOT stable across processes.
+
+--- invocation 1
+control/sum-consumed      N=100   min=    0.773  p25=    0.773  med=    0.774  p75=    0.775  p95=    0.777  max=    0.810  mean=    0.775  sd=   0.006
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=77416	discarded_med_ns=42	ratio=1843.24
+
+--- invocation 2
+control/sum-consumed      N=100   min=    0.629  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.633  max=    0.702  mean=    0.632  sd=   0.009
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
+
+--- invocation 3
+control/sum-consumed      N=100   min=    0.773  p25=    0.774  med=    0.774  p75=    0.775  p95=    0.810  max=    1.061  mean=    0.783  sd=   0.039
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=77417	discarded_med_ns=42	ratio=1843.26
+
+--- invocation 4
+control/sum-consumed      N=100   min=    0.628  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.634  max=    1.064  mean=    0.638  sd=   0.055
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
+
+--- invocation 5
+control/sum-consumed      N=100   min=    0.628  p25=    0.631  med=    0.858  p75=    0.862  p95=    0.895  max=    1.519  mean=    0.797  sd=   0.145
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=85833	discarded_med_ns=41	ratio=2093.49
+
+--- invocation 6
+control/sum-consumed      N=100   min=    0.773  p25=    0.774  med=    0.774  p75=    0.775  p95=    0.778  max=    0.820  mean=    0.775  sd=   0.006
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=77417	discarded_med_ns=42	ratio=1843.26
+
+--- invocation 7
+control/sum-consumed      N=100   min=    0.629  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.640  max=    0.776  mean=    0.632  sd=   0.015
+control/sum-discarded     N=100   min=    0.628  p25=    0.630  med=    0.630  p75=    0.630  p95=    0.632  max=    0.799  mean=    0.632  sd=   0.017
+DCE	consumed_med_ns=63000	discarded_med_ns=62959	ratio=1.00
+
+--- invocation 8
+control/sum-consumed      N=100   min=    0.628  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.632  max=    0.664  mean=    0.631  sd=   0.005
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=63041	discarded_med_ns=41	ratio=1537.59
+
+--- invocation 9
+control/sum-consumed      N=100   min=    0.628  p25=    0.630  med=    0.773  p75=    0.774  p95=    0.778  max=    0.822  mean=    0.721  sd=   0.071
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=77334	discarded_med_ns=42	ratio=1841.29
+
+--- invocation 10
+control/sum-consumed      N=100   min=    0.629  p25=    0.629  med=    0.630  p75=    0.630  p95=    0.631  max=    0.776  mean=    0.632  sd=   0.015
+control/sum-discarded     N=100   min=    0.628  p25=    0.629  med=    0.630  p75=    0.630  p95=    0.631  max=    0.778  mean=    0.633  sd=   0.021
+DCE	consumed_med_ns=62959	discarded_med_ns=62959	ratio=1.00

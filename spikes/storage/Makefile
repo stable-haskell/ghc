@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: Apache-2.0
+# Goal 0001 STOR-001 storage microbenchmark.
+#
+# This joint has NO pass criterion. There is no gate here and no threshold to
+# beat. Every target records numbers together with the conditions that produced
+# them. Nothing in this directory ranks the two representations or waives a
+# semantic result.
+
+SRC      := $(shell find src -name '*.java')
+BUILD    := build
+RESULTS  := results
+JAVA     ?= java
+JAVAC    ?= javac
+
+# Frozen parameters. NOT chosen here, NOT calibrated here. Read straight out of
+# the frozen contract so a drift in either direction is impossible to hide.
+CONTRACT     := ../../oracle/0001/contract.json
+CONTRACT_SHA := $(shell shasum -a 256 $(CONTRACT) | cut -d' ' -f1)
+ITERATIONS   := $(shell python3 -c "import json;print(json.load(open('$(CONTRACT)'))['thresholds']['storage_iterations'])")
+WALL_SECONDS := $(shell python3 -c "import json;print(json.load(open('$(CONTRACT)'))['thresholds']['storage_wall_seconds_max'])")
+SEED         := $(shell python3 -c "import json;print(json.load(open('$(CONTRACT)'))['seeds']['storage_microbench'])")
+
+PARAMS := --iterations=$(ITERATIONS) --seed=$(SEED) --wall-seconds=$(WALL_SECONDS) \
+          --contract-path=oracle/0001/contract.json --contract-sha256=$(CONTRACT_SHA)
+
+# One fixed heap for every measured run, so the collector is not silently
+# resized between configurations. Recorded in results/host-config.txt.
+JFLAGS := -Xms1g -Xmx1g
+
+# Five separate JVM invocations, because JIT decisions and heap layout differ
+# between processes and a single process is a single sample of that.
+JVM_RUNS := 1 2 3 4 5
+
+CONFIGS := host/alloc-chain slab/alloc-chain slab-fresh/alloc-chain \
+           host/access-seq slab/access-seq host/access-shuf slab/access-shuf \
+           host/write-ref slab/write-handle
+
+.PHONY: help all build forbidden selftest env warmed cold interp scaling dce probes footprint summary run check clean
+
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+	  | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+
+all: check ## Build, check forbidden mechanisms, run every measurement
+
+build: $(BUILD)/.stamp ## Compile the harness
+
+$(BUILD)/.stamp: $(SRC)
+	@mkdir -p $(BUILD)
+	$(JAVAC) -Xlint:all -d $(BUILD) $(SRC)
+	@touch $@
+
+forbidden: build ## Fail if any forbidden mechanism appears in the BYTECODE
+	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' \
+	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/all.javap
+	@! grep -v '// String' $(BUILD)/all.javap \
+	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|VarHandle|MethodHandles|System\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume|interrupt|interrupted)|\bnative\b' \
+	  || (echo "FORBIDDEN MECHANISM REFERENCED IN BYTECODE" && exit 1)
+	@echo "bytecode references no Unsafe / JNI / private JVM API / StackWalker /"
+	@echo "Thread.stop|suspend|resume|interrupt / System.load*. The slab is a plain int[]."
+
+selftest: build ## Prove the checksum guard and the structural walk actually throw
+	@mkdir -p $(RESULTS)
+	@$(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench selftest $(PARAMS) \
+	  > $(RESULTS)/guard-selftest.txt 2>&1
+	@grep -E '^SELFTEST' $(RESULTS)/guard-selftest.txt
+	@echo "  wrote $(RESULTS)/guard-selftest.txt"
+
+env: build ## Record host, JDK and resolved-VM-flag configuration
+	@mkdir -p $(RESULTS)
+	@{ \
+	  echo '# STOR-001 host and toolchain configuration'; \
+	  echo '# A number without its conditions is not a measurement. These are the'; \
+	  echo '# conditions for every file in this directory.'; \
+	  echo; \
+	  echo '## frozen inputs (extracted from the contract, not chosen here)'; \
+	  echo "contract_path         = oracle/0001/contract.json"; \
+	  echo "contract_sha256       = $(CONTRACT_SHA)"; \
+	  echo "storage_iterations    = $(ITERATIONS)"; \
+	  echo "storage_microbench_seed = $(SEED)"; \
+	  echo "storage_wall_seconds_max = $(WALL_SECONDS)"; \
+	  echo; \
+	  echo '## host'; \
+	  echo "uname                 = $$(uname -srm)"; \
+	  echo "cpu_brand             = $$(sysctl -n machdep.cpu.brand_string)"; \
+	  echo "hw_ncpu               = $$(sysctl -n hw.ncpu)"; \
+	  echo "hw_physicalcpu        = $$(sysctl -n hw.physicalcpu)"; \
+	  echo "hw_logicalcpu         = $$(sysctl -n hw.logicalcpu)"; \
+	  echo "hw_memsize_bytes      = $$(sysctl -n hw.memsize)"; \
+	  echo "hw_pagesize           = $$(sysctl -n hw.pagesize)"; \
+	  echo "hw_l1dcachesize       = $$(sysctl -n hw.l1dcachesize 2>/dev/null || echo n/a)"; \
+	  echo "hw_l2cachesize        = $$(sysctl -n hw.l2cachesize 2>/dev/null || echo n/a)"; \
+	  echo "machine_state         = shared developer laptop, not an isolated bench host"; \
+	  echo; \
+	  echo '## jdk (pinned: flake.nix packages.jdk = pkgs.temurin-bin-25)'; \
+	  echo "java_resolved_path    = $$(command -v $(JAVA))"; \
+	  echo "java_home             = $$JAVA_HOME"; \
+	  $(JAVA) -version 2>&1 | sed 's/^/java_version_line     = /'; \
+	  echo "javac_version         = $$($(JAVAC) -version 2>&1)"; \
+	  echo "java_flags_used       = $(JFLAGS)"; \
+	  echo; \
+	  echo '## resolved VM flags that change what these numbers mean'; \
+	  $(JAVA) $(JFLAGS) -XX:+PrintFlagsFinal -version 2>/dev/null \
+	    | grep -E ' (UseG1GC|UseSerialGC|UseParallelGC|UseZGC|UseCompressedOops|UseCompressedClassPointers|UseTLAB|TieredCompilation|MaxHeapSize|InitialHeapSize|ObjectAlignmentInBytes|AlwaysPreTouch|UseStringDeduplication|G1HeapRegionSize) ' \
+	    | sed 's/^/  /'; \
+	  echo; \
+	  echo '## harness self-report'; \
+	  $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench env $(PARAMS); \
+	} > $(RESULTS)/host-config.txt 2>&1
+	@cat $(RESULTS)/host-config.txt
+
+warmed: build ## Warmed measurements: 30 warmup reps discarded, 100 measured, x5 JVMs
+	@mkdir -p $(RESULTS)
+	@for r in $(JVM_RUNS); do \
+	  echo "  warmed JVM invocation $$r/5"; \
+	  $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
+	    > $(RESULTS)/warmed-jvm$$r.txt 2>&1 || exit 1; \
+	done
+	@grep -h '^RAW' $(RESULTS)/warmed-jvm*.txt > /dev/null 2>&1 || true
+	@for r in $(JVM_RUNS); do \
+	  awk -v jvm=$$r '/^RAW/{print jvm "\t" $$2 "\t" $$3 "\t" $$4 "\t" $$5}' \
+	    $(RESULTS)/warmed-jvm$$r.txt; \
+	done > $(RESULTS)/raw-warmed.tsv
+	@echo "  wrote $(RESULTS)/raw-warmed.tsv ($$(wc -l < $(RESULTS)/raw-warmed.tsv) rows)"
+
+cold: build ## Cold measurements: one fresh JVM per configuration, zero warmup
+	@mkdir -p $(RESULTS)
+	@{ \
+	  echo '# STOR-001 COLD measurements.'; \
+	  echo '# Each block is a fresh JVM in which that configuration is the FIRST and'; \
+	  echo '# ONLY loop executed, so rep 0 is genuinely interpreted/C1 code. Cold and'; \
+	  echo '# warmed numbers are reported separately and are never mixed.'; \
+	  for c in $(CONFIGS); do \
+	    echo; echo "=== $$c"; \
+	    $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench cold $$c $(PARAMS) || exit 1; \
+	  done; \
+	} > $(RESULTS)/cold.txt 2>&1
+	@grep -E '^COLD' $(RESULTS)/cold.txt | head -5
+	@echo "  wrote $(RESULTS)/cold.txt"
+
+interp: build ## Interpreter cross-check: same checksums with the JIT switched off
+	@mkdir -p $(RESULTS)
+	@{ \
+	  echo '# STOR-001 interpreter cross-check (-Xint, C1 and C2 disabled).'; \
+	  echo '# Dead-code-elimination evidence: every rep asserts its checksum against'; \
+	  echo '# Fixture.sum(), a value the timed loop never computes. If these runs and'; \
+	  echo '# the JIT-compiled runs both complete, the compiled loop produced the same'; \
+	  echo '# value as the interpreted loop. Timings here are NOT results.'; \
+	  for c in $(CONFIGS); do \
+	    echo; echo "=== $$c"; \
+	    $(JAVA) $(JFLAGS) -Xint -cp $(BUILD) ghcjvm.storage.Bench cold $$c $(PARAMS) || exit 1; \
+	  done; \
+	} > $(RESULTS)/interpreter-crosscheck.txt 2>&1
+	@echo "  wrote $(RESULTS)/interpreter-crosscheck.txt"
+
+scaling: build ## Scaling probe: 1x/2x/4x iterations, dead-code-elimination evidence
+	@mkdir -p $(RESULTS)
+	@$(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench scaling $(PARAMS) \
+	  > $(RESULTS)/scaling-probe.txt 2>&1
+	@grep -E '^SCALE' $(RESULTS)/scaling-probe.txt
+	@echo "  wrote $(RESULTS)/scaling-probe.txt"
+
+footprint: build ## Retained-heap estimate per node for each representation
+	@mkdir -p $(RESULTS)
+	@{ \
+	  $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench footprint $(PARAMS) || exit 1; \
+	  echo; \
+	  echo '## why the slab figure exceeds its logical 8 bytes per node'; \
+	  echo '# The arena is one flat int[]. At $(JFLAGS) the ergonomic'; \
+	  echo '# G1HeapRegionSize is 1048576 bytes (see results/host-config.txt), and an'; \
+	  echo '# int[] holding 100000 two-word nodes is 800016 bytes, which is more than'; \
+	  echo '# half a region, so G1 allocates it as a humongous object occupying whole'; \
+	  echo '# regions. Observed humongous-region counts during the probe:'; \
+	  $(JAVA) $(JFLAGS) -Xlog:gc+heap=info -cp $(BUILD) ghcjvm.storage.Bench footprint $(PARAMS) \
+	    2>&1 | grep -i 'Humongous regions' | awk '{print $$NF}' | sort | uniq -c \
+	    | sed 's/^/  count_of_gcs x transition: /'; \
+	} > $(RESULTS)/footprint.txt 2>&1
+	@grep -E '^FOOTPRINT' $(RESULTS)/footprint.txt
+	@echo "  wrote $(RESULTS)/footprint.txt"
+
+# Whether the JIT deletes an unconsumed loop is not stable across processes,
+# so the control is repeated across separate JVM invocations and the outcome
+# of each one is recorded.
+DCE_RUNS := 1 2 3 4 5 6 7 8 9 10
+
+dce: build ## Control experiment x10 JVMs: the same loop, result consumed vs discarded
+	@mkdir -p $(RESULTS)
+	@{ \
+	  echo '# STOR-001 dead-code-elimination control.'; \
+	  echo '# Two identical counted loops over the same arena in the same method:'; \
+	  echo '# one accumulator is returned, checked against Fixture.sum() and sunk,'; \
+	  echo '# the other is dropped on the floor. Repeated in 10 separate JVMs'; \
+	  echo '# because the outcome is NOT stable across processes.'; \
+	  for r in $(DCE_RUNS); do \
+	    echo; echo "--- invocation $$r"; \
+	    $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench dce $(PARAMS) \
+	      | grep -E '^control/|^DCE' || exit 1; \
+	  done; \
+	} > $(RESULTS)/dce-control.txt 2>&1
+	@echo "  eliminated in $$(grep -c 'ratio=[0-9]\{2,\}' $(RESULTS)/dce-control.txt) of 10 invocations"
+	@echo "  wrote $(RESULTS)/dce-control.txt"
+
+probes: build ## Secondary probes: what the headline heap configuration hides
+	@mkdir -p $(RESULTS)
+	@{ \
+	  echo '# STOR-001 SECONDARY PROBES. Not headline results.'; \
+	  echo '# The headline runs use $(JFLAGS). Two costs are invisible at that'; \
+	  echo '# configuration, so each is measured on its own and recorded here.'; \
+	  echo; \
+	  echo '## probe 1: first-touch page faults on freshly committed heap'; \
+	  echo '# At $(JFLAGS) the whole measured phase fits in one young generation, so'; \
+	  echo '# the host allocation path touches never-faulted pages on every rep.'; \
+	  echo '# -XX:+AlwaysPreTouch commits and touches the heap before the run.'; \
+	  for f in "" "-XX:+AlwaysPreTouch"; do \
+	    echo; echo "--- extra flags: '$$f'"; \
+	    $(JAVA) $(JFLAGS) $$f -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
+	      | grep -E '^host/alloc-chain|^slab/alloc-chain|^slab-fresh/alloc-chain|^GC' || exit 1; \
+	  done; \
+	  echo; \
+	  echo '## probe 2: a heap small enough that reclamation actually happens'; \
+	  echo '# -Xms64m -Xmx64m. Watch gc_collections and the p95/max tail, not the median.'; \
+	  echo; \
+	  $(JAVA) -Xms64m -Xmx64m -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
+	    | grep -E '^host/|^slab/|^slab-fresh/|^GC' || exit 1; \
+	  echo; \
+	  echo '## probe 3: garbage-collection log for one headline-configuration run'; \
+	  echo; \
+	  $(JAVA) $(JFLAGS) -Xlog:gc -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
+	    | grep -E '^\[' || echo '(no collection recorded during the whole invocation)'; \
+	} > $(RESULTS)/secondary-probes.txt 2>&1
+	@echo "  wrote $(RESULTS)/secondary-probes.txt"
+
+summary: ## Assemble results/storage-measurements.txt from the raw rows
+	@python3 summarize.py $(RESULTS) $(ITERATIONS) $(SEED) $(WALL_SECONDS) $(CONTRACT_SHA) \
+	  > $(RESULTS)/storage-measurements.txt
+	@cat $(RESULTS)/storage-measurements.txt
+
+run: env selftest warmed cold interp scaling dce probes footprint summary ## Every measurement, then the summary
+
+check: build forbidden run ## Build, bytecode check, measure. There is no pass gate here.
+	@echo
+	@echo "STOR-001 recorded measurements. This joint has NO pass criterion:"
+	@echo "nothing here selects an architecture or waives a semantic result."
+
+clean: ## Remove build output and results
+	rm -rf $(BUILD) $(RESULTS)

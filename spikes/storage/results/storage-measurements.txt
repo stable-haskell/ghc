@@ -1,0 +1,168 @@
+# STOR-001 storage microbenchmark - RECORDED MEASUREMENTS
+#
+# THIS JOINT HAS NO PASS CRITERION. Per the frozen contract, E8 informs
+# fallback tradeoffs only. Nothing below ranks the two representations,
+# selects an architecture, or waives any semantic result from E1-E7.
+# Explicitly prohibited by the frozen criteria and not done here:
+#   - selecting an architecture on this benchmark alone
+#   - using speed to waive any of E1-E7
+#   - running before the correctness artifacts are frozen
+#
+## frozen inputs (read from the contract, not calibrated here)
+contract_path            = oracle/0001/contract.json
+contract_sha256          = 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+storage_iterations       = 100000
+storage_microbench_seed  = 20260822
+storage_wall_seconds_max = 120
+
+## units
+# All timing values are nanoseconds per op (ns/op).
+# op = one node allocated (alloc), one node visited (access), or one link
+# field stored and read back (write). Iterations per rep = storage_iterations.
+# Reps are whole passes over all storage_iterations nodes.
+
+## warmed, pooled over all JVM invocations
+# 5 JVM invocations x measured reps each, 30 warmup reps discarded per
+# configuration per JVM. Pooled sample below; per-JVM medians follow, because
+# process-to-process variation is not visible in a pooled sample.
+
+host/alloc-chain          N=500   min=    5.181  p25=    9.382  med=   10.715  p75=   11.093  p95=   11.691  max=   60.112  mean=   10.362  sd=   2.847
+slab/alloc-chain          N=500   min=    0.935  p25=    0.942  med=    0.948  p75=    0.958  p95=    1.710  max=    2.526  mean=    1.023  sd=   0.230
+slab-fresh/alloc-chain    N=500   min=    1.722  p25=    1.790  med=    1.877  p75=    2.013  p95=    2.349  max=    3.738  mean=    1.938  sd=   0.217
+host/access-seq           N=500   min=    2.808  p25=    3.206  med=    3.780  p75=    3.840  p95=    4.063  max=    5.882  mean=    3.612  sd=   0.374
+slab/access-seq           N=500   min=    0.933  p25=    1.127  med=    2.000  p75=    3.328  p95=    3.998  max=    4.243  mean=    2.257  sd=   1.174
+host/access-shuf          N=500   min=   14.328  p25=   14.566  med=   16.489  p75=   16.686  p95=   19.867  max=   33.433  mean=   16.402  sd=   2.032
+slab/access-shuf          N=500   min=    7.765  p25=    8.002  med=    8.290  p75=    9.672  p95=   13.465  max=   19.396  mean=    9.169  sd=   1.925
+host/write-ref            N=500   min=    5.414  p25=    6.913  med=    7.500  p75=    8.530  p95=    9.844  max=   12.830  mean=    7.699  sd=   1.216
+slab/write-handle         N=500   min=    1.378  p25=    1.389  med=    1.393  p75=    1.432  p95=    1.714  max=    2.643  mean=    1.476  sd=   0.165
+
+## warmed, distribution of the 5 per-JVM medians (cross-process variance)
+
+host/alloc-chain          N=5     min=    9.317  p25=    9.447  med=   10.966  p75=   10.987  p95=   11.194  max=   11.194  mean=   10.382  sd=   0.919
+slab/alloc-chain          N=5     min=    0.943  p25=    0.943  med=    0.947  p75=    0.948  p95=    0.953  max=    0.953  mean=    0.947  sd=   0.004
+slab-fresh/alloc-chain    N=5     min=    1.834  p25=    1.837  med=    1.850  p75=    1.869  p95=    1.929  max=    1.929  mean=    1.864  sd=   0.039
+host/access-seq           N=5     min=    3.220  p25=    3.237  med=    3.256  p75=    3.796  p95=    3.840  max=    3.840  mean=    3.470  sd=   0.319
+slab/access-seq           N=5     min=    1.328  p25=    1.812  med=    2.288  p75=    2.386  p95=    2.426  max=    2.426  mean=    2.048  sd=   0.471
+host/access-shuf          N=5     min=   14.804  p25=   16.450  med=   16.484  p75=   16.491  p95=   16.528  max=   16.528  mean=   16.152  sd=   0.754
+slab/access-shuf          N=5     min=    8.013  p25=    8.017  med=    8.037  p75=    8.598  p95=    9.659  max=    9.659  mean=    8.465  sd=   0.713
+host/write-ref            N=5     min=    6.935  p25=    7.095  med=    7.453  p75=    7.611  p95=    8.060  max=    8.060  mean=    7.431  sd=   0.444
+slab/write-handle         N=5     min=    1.390  p25=    1.391  med=    1.391  p75=    1.392  p95=    1.708  max=    1.708  mean=    1.454  sd=   0.142
+
+## garbage collection observed during each measured phase, per JVM invocation
+# The two representations are NOT symmetric here and the asymmetry is the
+# point of recording it: the slab performs no reclamation at all (reset() is
+# a cursor store), so its allocation figure excludes every cost a collector
+# would have to pay. Read the host allocation numbers together with this table.
+
+configuration             jvm1:coll/ms  jvm2:coll/ms  jvm3:coll/ms  jvm4:coll/ms  jvm5:coll/ms
+host/alloc-chain               0/0           0/0           0/0           0/0           0/0    
+slab/alloc-chain               0/0           0/0           0/0           0/0           0/0    
+slab-fresh/alloc-chain         0/0           0/0           0/0           0/0           0/0    
+host/access-seq                0/0           0/0           0/0           0/0           0/0    
+slab/access-seq                0/0           0/0           0/0           0/0           0/0    
+host/access-shuf               0/0           0/0           0/0           0/0           0/0    
+slab/access-shuf               0/0           0/0           0/0           0/0           0/0    
+host/write-ref                 0/0           0/0           0/0           0/0           0/0    
+slab/write-handle              0/0           0/0           0/0           0/0           0/0    
+
+## cold, one fresh JVM per configuration, ZERO warmup reps
+# rep 0 is the first execution of that loop in that process. These are
+# reported separately from the warmed numbers and are never mixed with them.
+
+host/alloc-chain          reps(ns/op) =    33.377     12.517     12.051      8.742     12.140
+slab/alloc-chain          reps(ns/op) =    37.507      6.779      6.562      6.413      6.645
+slab-fresh/alloc-chain    reps(ns/op) =    38.429      8.649      7.752      7.598      7.494
+host/access-seq           reps(ns/op) =    10.419      4.933      5.714      5.283      4.913
+slab/access-seq           reps(ns/op) =    17.388      5.823      5.462      3.665      1.863
+host/access-shuf          reps(ns/op) =    36.264     38.202     21.608     19.958     18.835
+slab/access-shuf          reps(ns/op) =    20.120     16.568     12.788     12.588     12.121
+host/write-ref            reps(ns/op) =    29.848     14.385     12.264     12.289      9.994
+slab/write-handle         reps(ns/op) =    24.225      4.898      4.106      4.675      3.791
+
+## dead-code-elimination control: identical loop, consumed vs discarded, 10 JVMs
+
+DCE	consumed_med_ns=77416	discarded_med_ns=42	ratio=1843.24
+DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
+DCE	consumed_med_ns=77417	discarded_med_ns=42	ratio=1843.26
+DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
+DCE	consumed_med_ns=85833	discarded_med_ns=41	ratio=2093.49
+DCE	consumed_med_ns=77417	discarded_med_ns=42	ratio=1843.26
+DCE	consumed_med_ns=63000	discarded_med_ns=62959	ratio=1.00
+DCE	consumed_med_ns=63041	discarded_med_ns=41	ratio=1537.59
+DCE	consumed_med_ns=77334	discarded_med_ns=42	ratio=1841.29
+DCE	consumed_med_ns=62959	discarded_med_ns=62959	ratio=1.00
+
+# the discarded loop was eliminated in 8 of 10 JVM
+# invocations, and survived in the rest. Whether an unconsumed loop is
+# deleted is therefore NOT stable across processes at this configuration,
+# which is why the harness never relies on the JIT having kept a loop and
+# instead asserts every rep's checksum against an independently known
+# value. These draws bound the elimination rate only loosely and
+# establish neither 'always' nor 'never'.
+
+## scaling probe: ns/op at 1x, 2x and 4x the frozen iteration count
+
+SCALE	host/alloc-chain        	1x=  9.235 ns/op	2x= 13.598 ns/op	4x=  7.351 ns/op	total_2x/1x= 2.94	total_4x/1x= 3.18
+SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/11 ms	4x=0 coll/0 ms
+SCALE	slab/alloc-chain        	1x=  0.787 ns/op	2x=  0.793 ns/op	4x=  0.955 ns/op	total_2x/1x= 2.01	total_4x/1x= 4.85
+SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab-fresh/alloc-chain  	1x=  2.191 ns/op	2x=  2.029 ns/op	4x=  1.984 ns/op	total_2x/1x= 1.85	total_4x/1x= 3.62
+SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-seq         	1x=  3.876 ns/op	2x=  3.887 ns/op	4x=  3.331 ns/op	total_2x/1x= 2.01	total_4x/1x= 3.44
+SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-seq         	1x=  2.330 ns/op	2x=  1.490 ns/op	4x=  1.222 ns/op	total_2x/1x= 1.28	total_4x/1x= 2.10
+SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-shuf        	1x= 20.389 ns/op	2x= 24.590 ns/op	4x= 24.838 ns/op	total_2x/1x= 2.41	total_4x/1x= 4.87
+SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-shuf        	1x=  7.884 ns/op	2x= 12.455 ns/op	4x= 14.902 ns/op	total_2x/1x= 3.16	total_4x/1x= 7.56
+SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/write-ref          	1x=  5.067 ns/op	2x=  7.091 ns/op	4x=  6.584 ns/op	total_2x/1x= 2.80	total_4x/1x= 5.20
+SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/write-handle       	1x=  1.713 ns/op	2x=  1.511 ns/op	4x=  1.627 ns/op	total_2x/1x= 1.76	total_4x/1x= 3.80
+SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+
+# Reading this: an eliminated loop keeps its TOTAL time flat, so its
+# total_4x/1x would sit near 1.00 and its ns/op would fall by about 4x.
+# The smallest total_4x/1x observed is 2.10 (slab/access-seq), so no
+# configuration is anywhere near the signature of an eliminated loop.
+#
+# Configurations that still scale sub-linearly (total_4x/1x < 3.5):
+#   host/access-seq = 3.44
+#   host/alloc-chain = 3.18
+#   slab/access-seq = 2.10
+# This is NOT elimination. For the allocation configurations the objects
+# are proven present by the untimed structural walk, which counts every
+# node and re-derives the payload sum after the measured phase; for the
+# access and write configurations every rep's checksum is asserted
+# against a value the loop never computes. Two candidate causes were
+# tested for the host allocation case and neither accounts for it:
+#   - reclamation: the SCALEGC rows show the collections that actually
+#     occurred during each phase, which are typically none;
+#   - first-touch page faults: -XX:+AlwaysPreTouch (secondary probe 1)
+#     moves the host allocation median by a variable, incomplete amount.
+# The cause was not isolated. It is recorded as an open observation and
+# no root cause is asserted for it.
+
+## retained-heap estimate per node
+
+FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B/node	marginal=24.04 B/node
+FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
+
+## secondary probes
+# results/secondary-probes.txt records two costs the headline heap
+# configuration hides: first-touch page faults on freshly committed heap,
+# and the behaviour at a heap small enough that reclamation actually runs.
+# results/interpreter-crosscheck.txt records the same checksum assertions
+# passing with the JIT switched off (-Xint).
+
+## what these numbers do not establish
+# - No ranking, no selection, no recommendation is made from them.
+# - The slab comparand has no reclamation, no object header, no write barrier,
+#   and cannot hold a host reference without a side table it does not have.
+#   It is strictly less capable than the host-object representation, so its
+#   figures are lower bounds for a reduced object, not costs for an equivalent one.
+# - One host, one JDK build, one heap size, one collector configuration, one
+#   object shape, one graph shape. Nothing here generalises beyond that.
+# - No 'never slower than' or 'always within' claim is made. N reps bound a
+#   rate at roughly 3/N and never establish zero, so such a claim is not
+#   available from this sample and is not made.

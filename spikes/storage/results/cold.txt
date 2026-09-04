@@ -1,0 +1,346 @@
+# STOR-001 COLD measurements.
+# Each block is a fresh JVM in which that configuration is the FIRST and
+# ONLY loop executed, so rep 0 is genuinely interpreted/C1 code. Cold and
+# warmed numbers are reported separately and are never mixed.
+
+=== host/alloc-chain
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, host/alloc-chain runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	host/alloc-chain	0	3337666	33.377
+COLD	host/alloc-chain	1	1251708	12.517
+COLD	host/alloc-chain	2	1205125	12.051
+COLD	host/alloc-chain	3	874167	8.742
+COLD	host/alloc-chain	4	1213958	12.140
+
+host/alloc-chain [cold]   N=5     min=    8.742  p25=   12.051  med=   12.140  p75=   12.517  p95=   33.377  max=   33.377  mean=   15.765  sd=   9.962
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.091
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== slab/alloc-chain
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, slab/alloc-chain runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	slab/alloc-chain	0	3750709	37.507
+COLD	slab/alloc-chain	1	677875	6.779
+COLD	slab/alloc-chain	2	656167	6.562
+COLD	slab/alloc-chain	3	641291	6.413
+COLD	slab/alloc-chain	4	664500	6.645
+
+slab/alloc-chain [cold]   N=5     min=    6.413  p25=    6.562  med=    6.645  p75=    6.779  p95=   37.507  max=   37.507  mean=   12.781  sd=  13.823
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.103
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== slab-fresh/alloc-chain
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, slab-fresh/alloc-chain runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	slab-fresh/alloc-chain	0	3842875	38.429
+COLD	slab-fresh/alloc-chain	1	864875	8.649
+COLD	slab-fresh/alloc-chain	2	775208	7.752
+COLD	slab-fresh/alloc-chain	3	759834	7.598
+COLD	slab-fresh/alloc-chain	4	749375	7.494
+
+slab-fresh/alloc-chain [cold]  N=5     min=    7.494  p25=    7.598  med=    7.752  p75=    8.649  p95=   38.429  max=   38.429  mean=   13.984  sd=  13.672
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.097
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== host/access-seq
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, host/access-seq runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	host/access-seq	0	1041875	10.419
+COLD	host/access-seq	1	493292	4.933
+COLD	host/access-seq	2	571375	5.714
+COLD	host/access-seq	3	528291	5.283
+COLD	host/access-seq	4	491250	4.913
+
+host/access-seq [cold]    N=5     min=    4.913  p25=    4.933  med=    5.283  p75=    5.714  p95=   10.419  max=   10.419  mean=    6.252  sd=   2.352
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.094
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== slab/access-seq
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, slab/access-seq runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	slab/access-seq	0	1738834	17.388
+COLD	slab/access-seq	1	582250	5.823
+COLD	slab/access-seq	2	546209	5.462
+COLD	slab/access-seq	3	366458	3.665
+COLD	slab/access-seq	4	186250	1.863
+
+slab/access-seq [cold]    N=5     min=    1.863  p25=    3.665  med=    5.462  p75=    5.823  p95=   17.388  max=   17.388  mean=    6.840  sd=   6.105
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.090
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== host/access-shuf
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, host/access-shuf runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	host/access-shuf	0	3626416	36.264
+COLD	host/access-shuf	1	3820166	38.202
+COLD	host/access-shuf	2	2160750	21.608
+COLD	host/access-shuf	3	1995833	19.958
+COLD	host/access-shuf	4	1883500	18.835
+
+host/access-shuf [cold]   N=5     min=   18.835  p25=   19.958  med=   21.608  p75=   36.264  p95=   38.202  max=   38.202  mean=   26.973  sd=   9.442
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.095
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== slab/access-shuf
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, slab/access-shuf runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	slab/access-shuf	0	2012000	20.120
+COLD	slab/access-shuf	1	1656750	16.568
+COLD	slab/access-shuf	2	1278834	12.788
+COLD	slab/access-shuf	3	1258750	12.588
+COLD	slab/access-shuf	4	1212125	12.121
+
+slab/access-shuf [cold]   N=5     min=   12.121  p25=   12.588  med=   12.788  p75=   16.568  p95=   20.120  max=   20.120  mean=   14.837  sd=   3.447
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.095
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== host/write-ref
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, host/write-ref runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	host/write-ref	0	2984834	29.848
+COLD	host/write-ref	1	1438542	14.385
+COLD	host/write-ref	2	1226416	12.264
+COLD	host/write-ref	3	1228875	12.289
+COLD	host/write-ref	4	999417	9.994
+
+host/write-ref [cold]     N=5     min=    9.994  p25=   12.264  med=   12.289  p75=   14.385  p95=   29.848  max=   29.848  mean=   15.756  sd=   8.029
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.108
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+
+=== slab/write-handle
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = cold
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## cold: fresh JVM, slab/write-handle runs first, ZERO warmup reps
+## rep 0 is the first execution of this loop in this JVM
+
+COLD	slab/write-handle	0	2422500	24.225
+COLD	slab/write-handle	1	489750	4.898
+COLD	slab/write-handle	2	410584	4.106
+COLD	slab/write-handle	3	467500	4.675
+COLD	slab/write-handle	4	379125	3.791
+
+slab/write-handle [cold]  N=5     min=    3.791  p25=    4.106  med=    4.675  p75=    4.898  p95=   24.225  max=   24.225  mean=    8.339  sd=   8.892
+
+SINK                  = 261316597315
+jvm_invocation_wall_s = 0.099
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no

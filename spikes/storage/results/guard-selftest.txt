@@ -1,0 +1,32 @@
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = selftest
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## self-test: the dead-code-elimination guards must actually fire
+
+SELFTEST	checksum-guard	PASS	threw: host/alloc-chain: checksum 535265652 != expected 535265653
+SELFTEST	structural-walk	PASS	threw: structural verification failed: host/alloc-chain: chain length 0 != 1000
+SELFTEST	slab-structural-walk	PASS	threw: structural verification failed: slab/alloc-chain: no arena published
+SELFTEST	positive-control	PASS	a correct run is accepted
+
+SINK                  = 535265652
+jvm_invocation_wall_s = 0.043
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no

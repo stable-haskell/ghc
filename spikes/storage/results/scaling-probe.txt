@@ -1,0 +1,47 @@
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# This joint has NO pass criterion. These numbers rank nothing,
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = scaling
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+## scaling probe (dead-code-elimination evidence, NOT a headline result)
+## a loop the JIT deleted does not get slower with more iterations
+
+SCALE	host/alloc-chain        	1x=  9.235 ns/op	2x= 13.598 ns/op	4x=  7.351 ns/op	total_2x/1x= 2.94	total_4x/1x= 3.18
+SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/11 ms	4x=0 coll/0 ms
+SCALE	slab/alloc-chain        	1x=  0.787 ns/op	2x=  0.793 ns/op	4x=  0.955 ns/op	total_2x/1x= 2.01	total_4x/1x= 4.85
+SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab-fresh/alloc-chain  	1x=  2.191 ns/op	2x=  2.029 ns/op	4x=  1.984 ns/op	total_2x/1x= 1.85	total_4x/1x= 3.62
+SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-seq         	1x=  3.876 ns/op	2x=  3.887 ns/op	4x=  3.331 ns/op	total_2x/1x= 2.01	total_4x/1x= 3.44
+SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-seq         	1x=  2.330 ns/op	2x=  1.490 ns/op	4x=  1.222 ns/op	total_2x/1x= 1.28	total_4x/1x= 2.10
+SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-shuf        	1x= 20.389 ns/op	2x= 24.590 ns/op	4x= 24.838 ns/op	total_2x/1x= 2.41	total_4x/1x= 4.87
+SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-shuf        	1x=  7.884 ns/op	2x= 12.455 ns/op	4x= 14.902 ns/op	total_2x/1x= 3.16	total_4x/1x= 7.56
+SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/write-ref          	1x=  5.067 ns/op	2x=  7.091 ns/op	4x=  6.584 ns/op	total_2x/1x= 2.80	total_4x/1x= 5.20
+SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/write-handle       	1x=  1.713 ns/op	2x=  1.511 ns/op	4x=  1.627 ns/op	total_2x/1x= 1.76	total_4x/1x= 3.80
+SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+
+SINK                  = 300286860570333
+jvm_invocation_wall_s = 5.174
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
