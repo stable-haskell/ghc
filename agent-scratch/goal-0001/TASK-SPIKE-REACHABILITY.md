@@ -110,3 +110,20 @@ and `git status --porcelain=v1 -uno` in your worktree.
 
 Report a partial result honestly rather than a complete-looking one. "Three of
 seven mandatory cases implemented, two pass, one falsifies" is a good report.
+
+---
+
+## LEASE AMENDMENT (2026-09-04, after dispatch)
+
+`spikes/reachability/reference/` is NOT yours. A separate agent is writing the
+independent reference model there, concurrently, in its own worktree. Do not
+create, read, or reconstruct that subtree.
+
+Your lease is `spikes/reachability/` EXCLUDING `reference/`. Put the tracer and
+the HRP cases anywhere else under your prefix.
+
+This is not bookkeeping. E1's comparison is only meaningful if the model and the
+tracer were authored without sight of each other; if you write both, or write
+yours to match what you imagine theirs does, the comparison proves only that a
+bug agrees with itself, and the review will treat it as a finding rather than as
+evidence.

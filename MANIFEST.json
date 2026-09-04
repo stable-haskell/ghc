@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6798,
+  "file_count": 6810,
   "files": [
     {
       "path": ".envrc",
@@ -56,8 +56,13 @@
     },
     {
       "path": "agent-scratch/goal-0001/TASK-SPIKE-REACHABILITY.md",
-      "bytes": 5628,
-      "sha256": "3fa1d52f762ccaa0d4c847ca4f61c6f0107e2cd7ca324b0a1bb0d3a5a8135de3"
+      "bytes": 6340,
+      "sha256": "2fb912f368cdc866e3c7a887f599fa894214421e2c1e66e98d53e69dc8456eac"
+    },
+    {
+      "path": "agent-scratch/goal-0001/TASK-SPIKE-STACK.md",
+      "bytes": 4965,
+      "sha256": "46e2db5a3869e2e8c2d39901019869cad4d2fb809b83e98686642036b2f61c6d"
     },
     {
       "path": "artifacts/cabal-install-317/manifest.json",
@@ -32435,6 +32440,11 @@
       "sha256": "57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-04T210000Z-0001-e1-reference-model-and-spec-findings/README.md",
+      "bytes": 6415,
+      "sha256": "60ee746554b71fdc25f2175278700f2962ba1a76183190fb2fc131a1814b42a6"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32723,6 +32733,56 @@
       "path": "sources/manifest.json",
       "bytes": 9582,
       "sha256": "962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083"
+    },
+    {
+      "path": "spikes/reachability/reference/README.md",
+      "bytes": 4429,
+      "sha256": "dbfb5b261b1c37f0d25146c6d59cf0191cd8d86b6b74bc7fa818a1b9c8ec6191"
+    },
+    {
+      "path": "spikes/reachability/reference/ambiguities.py",
+      "bytes": 8898,
+      "sha256": "6d66d2f3e1d16bdfb9d7c9451ad1041d2ffd787c7054c0edaf8e61dd329a37d2"
+    },
+    {
+      "path": "spikes/reachability/reference/cases.py",
+      "bytes": 18739,
+      "sha256": "6141ff44e5ba868e1894a4d355ffcc74b9022fe0d35c34d6fefb658012f47657"
+    },
+    {
+      "path": "spikes/reachability/reference/cli.py",
+      "bytes": 3309,
+      "sha256": "b58985c0e546399e69be9b283a9674798cb0e212ca316b4a549df77d5e4f81c5"
+    },
+    {
+      "path": "spikes/reachability/reference/generate.py",
+      "bytes": 7379,
+      "sha256": "458f9815b9ea73fb98d9efc935bd2abeaaee5e717bdb60a9e49c9e268e86328e"
+    },
+    {
+      "path": "spikes/reachability/reference/invariants.py",
+      "bytes": 21378,
+      "sha256": "4a52f285f3797c0b8e3887ba4812ec541c147cf11dcefa0676e9d9bd90edea59"
+    },
+    {
+      "path": "spikes/reachability/reference/model.py",
+      "bytes": 29386,
+      "sha256": "b929f1bd09a9e689bf02b42ee3ee5d31dfa4f985dac3514fcc9b15990e0c1aea"
+    },
+    {
+      "path": "spikes/reachability/reference/negative_controls.py",
+      "bytes": 6167,
+      "sha256": "b3b32df356d3fc336edc57b1db93b6cde4f5432cc9f6ae15d3c16227444231ca"
+    },
+    {
+      "path": "spikes/reachability/reference/runner.py",
+      "bytes": 9841,
+      "sha256": "d3541f32e56b83332931e9d6b62891825ab352dd8aa2a9bc5f4be2af61678dfa"
+    },
+    {
+      "path": "spikes/reachability/reference/test_reference_model.py",
+      "bytes": 11681,
+      "sha256": "a58096e57d526bcf17de097a13c762863682a24e28fac8c43bb96b7d94fcb253"
     },
     {
       "path": "state/goal-state.json",
