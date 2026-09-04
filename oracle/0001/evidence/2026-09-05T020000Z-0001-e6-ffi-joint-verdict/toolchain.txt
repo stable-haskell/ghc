@@ -1,0 +1,14 @@
+## toolchain actually used
+cc_resolved_path      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+cc_version            = clang version 21.1.8
+cc_target             = arm64-apple-darwin
+cc_installed_dir      = /nix/store/6kn9qvn44svacm5n7w8drhn2ajs539b2-clang-21.1.8/bin
+cc_pinned_in_flake    = NO (recorded finding: clang is not a flake input)
+cflags                = -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla
+compile_library       = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -dynamiclib -fPIC -o build/libspike.dylib native/spike.c
+compile_c_oracle      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -o build/oracle native/oracle.c build/libspike.dylib
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+java_version          = openjdk version "25.0.3" 2026-04-21 LTS
+javac_version         = javac 25.0.3
+java_flags            = --enable-native-access=ALL-UNNAMED -Djdk.virtualThreadScheduler.parallelism=1 -Djdk.virtualThreadScheduler.maxPoolSize=1
+uname                 = Darwin 25.5.0 arm64

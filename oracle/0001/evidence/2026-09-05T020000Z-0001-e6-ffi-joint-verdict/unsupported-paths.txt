@@ -1,0 +1,54 @@
+# UNSUPPORTED paths. Not graded. Each runs in its own JVM because
+# the outcome may be a fatal VM error.
+--- mode=stale-stub
+UAF stale-stub before-close=42
+UAF stale-stub arena-closed=true stub-scope-alive=false
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x000000011bad82b0, pid=53624, tid=4867
+#
+# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
+# Problematic frame:
+# v  ~StubRoutines::upcall_stub_load_target 0x000000011bad82b0
+#
+# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
+#
+# An error report file with more information is saved as:
+# build/hs_err_child_53624.log
+[0.132s][warning][os] Loading hsdis library failed
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/adoptium/adoptium-support/issues
+#
+exit=0
+--- mode=reinterpret
+UAF reinterpret arena-closed=true
+UAF reinterpret read-after-free=0x0
+UAF reinterpret write-after-free=ok
+exit=0
+--- mode=wrong-layout
+UAF wrong-layout linked=true size=16 correct-size=24
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x0000000102f1f6a8, pid=53714, tid=3843
+#
+# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
+# Problematic frame:
+# C  [libspike.dylib+0x36a8]  spike_sum_s+0x14
+#
+# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
+#
+# An error report file with more information is saved as:
+# build/hs_err_child_53714.log
+[0.145s][warning][os] Loading hsdis library failed
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/adoptium/adoptium-support/issues
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+exit=0
