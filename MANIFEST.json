@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6810,
+  "file_count": 6826,
   "files": [
     {
       "path": ".envrc",
@@ -32445,6 +32445,21 @@
       "sha256": "60ee746554b71fdc25f2175278700f2962ba1a76183190fb2fc131a1814b42a6"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-04T220000Z-0001-e1-reachability-joint-verdict/README.md",
+      "bytes": 4443,
+      "sha256": "e96c643d174f69b4670bd729ad7b287e28814658b9a3fc56deb6e49feb123763"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T220000Z-0001-e1-reachability-joint-verdict/reference-model-summary.txt",
+      "bytes": 739,
+      "sha256": "8fe7431b34f68f5461146c1edbed741cf604e839495323a6d43f8112dbe88095"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-04T220000Z-0001-e1-reachability-joint-verdict/tracer-hrp-outcomes.txt",
+      "bytes": 1197,
+      "sha256": "c9ad5654be831248556add7166638713af308fa5c6d0784c4f4fd7896cefb826"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32735,6 +32750,26 @@
       "sha256": "962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083"
     },
     {
+      "path": "spikes/reachability/Makefile",
+      "bytes": 620,
+      "sha256": "f6f746ec0068d4c7b8e19313c4060dc50cadc5912fb7944a6b9372d1040447e8"
+    },
+    {
+      "path": "spikes/reachability/README.md",
+      "bytes": 789,
+      "sha256": "a09da4243f5e9e71059b5241c39dc36c0c4c873223dd8c09f4addb2c2a1b2350"
+    },
+    {
+      "path": "spikes/reachability/REPORT.md",
+      "bytes": 7783,
+      "sha256": "b7a8dcdc2019013b44b2e090906d320014a2a7125ad2bbba7deb20be3d15680a"
+    },
+    {
+      "path": "spikes/reachability/out/hrp-outcomes.txt",
+      "bytes": 1197,
+      "sha256": "c9ad5654be831248556add7166638713af308fa5c6d0784c4f4fd7896cefb826"
+    },
+    {
       "path": "spikes/reachability/reference/README.md",
       "bytes": 4429,
       "sha256": "dbfb5b261b1c37f0d25146c6d59cf0191cd8d86b6b74bc7fa818a1b9c8ec6191"
@@ -32783,6 +32818,51 @@
       "path": "spikes/reachability/reference/test_reference_model.py",
       "bytes": 11681,
       "sha256": "a58096e57d526bcf17de097a13c762863682a24e28fac8c43bb96b7d94fcb253"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/EdgeKind.java",
+      "bytes": 471,
+      "sha256": "1a6b828e3fe2402602bf7512bbcdf4e320f25efc15f21207d72bb4366d4c789d"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/Heap.java",
+      "bytes": 1633,
+      "sha256": "3d0bcb2f2a6bf4ef03ba21c209910c794cc0dcf372335f228b3808adc21f0e61"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/HeapObject.java",
+      "bytes": 759,
+      "sha256": "261d34e0430753a0d8e9a3c94400726151c98834e2b37b1b9ad57135fedd53d2"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/HrpCases.java",
+      "bytes": 11623,
+      "sha256": "6c62719c5b71c7ff65220dbc472fa35647ef8f1532c774badd4af4b752dcf7be"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/HrpMain.java",
+      "bytes": 5932,
+      "sha256": "950a84e8adfad1dfa445d2096a165d6096504637215b5fb181578dd4bfc94316"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/PassResult.java",
+      "bytes": 594,
+      "sha256": "b9c42ced5d69d8acbf2706d21f211dc041d39b5d689fa8b8ad0fe1b9eda731b6"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/SemanticPass.java",
+      "bytes": 3664,
+      "sha256": "3626cf61d7883cc73353163604e4cd742284a8fdc8f424346b56f413d4563ff3"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java",
+      "bytes": 353,
+      "sha256": "bb03c0b4e7b3ebee9782266f042af32220c199cc0548e79f92c8d0c827ca2f85"
+    },
+    {
+      "path": "spikes/reachability/src/ghcjvm/reachability/WeakRecord.java",
+      "bytes": 1616,
+      "sha256": "31de1980aeaa592e8f64f6e798ffb1972cc51e9cf1bbd6ee6915a957fee392c0"
     },
     {
       "path": "state/goal-state.json",

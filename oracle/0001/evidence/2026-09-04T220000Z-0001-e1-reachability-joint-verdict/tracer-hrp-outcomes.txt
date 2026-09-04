@@ -1,0 +1,10 @@
+HRP-001 pass=true obs=("HRP-001",1,True,True) oracle_shape=("HRP-001",1,True,True) detail=keyMarked=true valueMarked=true retrievable=true
+HRP-002 pass=true obs=("HRP-002",True) oracle_shape=("HRP-002",True) detail=keyMarked=false valueMarked=false retrievable=false rounds=1
+HRP-003 pass=true obs=("HRP-003",True,True) oracle_shape=("HRP-003",True,True) detail=v1=true v2=true rounds=3 onePassMissesV2=true onePassV1=true onePassV2=false
+HRP-004 pass=true obs=allInactive=true detail=countAdmin=false anyMarked=false anyRetrievable=false rounds=1
+HRP-005 pass=true obs=clearCount=1 finalizerScheduleCount=1 detail=liveVal=true deadVal=false
+HRP-006 pass=true obs=phase1Dead=true phase2Resurrect=true detail=finSched=1
+HRP-007 pass=true obs=recordsAvailable=true stillInactive=true detail=mechanism=admin registry holds ordinary Java fields; host GC cannot drop them
+HRP-008 pass=true obs=N=32 stable=true rule-of-three-bound~=0.09375 detail=mechanism=admin-retained ordinary Java fields; host GC cannot change the classified graph
+HRP-009 pass=true obs=chain=64 allActivated=true rounds=65 detail=maxRounds=1024
+HRP-010 pass=true obs=failedClosed=true detail=HRP-010 unclassified field on a -> b

@@ -1,0 +1,10 @@
+HRP-001  determined                    value activated/retained
+HRP-002  determined                    key/value semantically inactive
+HRP-003  determined A-03               fixed point activates v1 then v2
+HRP-004  determined                    all inactive
+HRP-005  determined A-06               weak transitions exactly once
+HRP-006  AMBIGUOUS  A-01,A-02,A-08     profile-specific finalizer/resurrection result
+HRP-007  determined A-05               no premature loss because admin refs retain records
+HRP-008  determined                    semantics independent of host timing
+HRP-009  determined A-07               fixed point terminates within bounded resources
+HRP-010  determined                    validation/runtime fails closed
