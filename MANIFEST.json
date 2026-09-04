@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6792,
+  "file_count": 6793,
   "files": [
     {
       "path": ".envrc",
@@ -32531,8 +32531,8 @@
     },
     {
       "path": "scripts/agent_env.py",
-      "bytes": 2123,
-      "sha256": "90b53188a623bf79de0f258e98ca155131e24ce0da5afe5c3d2fb484d4b4faf3"
+      "bytes": 3123,
+      "sha256": "706d7697b472627dba7cf6d117a736cca7516e20fb8125d2624cff0c5f0861d8"
     },
     {
       "path": "scripts/agent_leases.py",
@@ -32748,6 +32748,11 @@
       "path": "tests/foundation/test_env.py",
       "bytes": 1419,
       "sha256": "658c6ceed1e08322f1187b1c5f88eeb3325941c6cb811c01aeccffef1476a98c"
+    },
+    {
+      "path": "tests/foundation/test_env_nix_toolchain.py",
+      "bytes": 3278,
+      "sha256": "16a510fc6f3d6a3ac988e39a43fe73b630d104b77e294c6541becae0f002b0d7"
     },
     {
       "path": "tests/foundation/test_evidence_supervise_no_output.py",

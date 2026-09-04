@@ -48,6 +48,28 @@ KEEP = {
     "TEMP",
     "NIX_PATH",
     "NIX_SSL_CERT_FILE",
+    # 2026-09-04: the Nix cc/bintools wrapper variables. Without these the
+    # Goal 0001 oracle capture failed on all five programs with
+    # "ld: library not found for -liconv" -- NIX_LDFLAGS is what carries the
+    # -L .../libiconv-*/lib entry that -liconv resolves through on
+    # aarch64-darwin. Verified by controlled experiment: identical compile
+    # succeeded with them and failed with only these removed. The sanitizer
+    # strips credentials and ambient influence; it must not disassemble the
+    # pinned toolchain. Several libiconv builds coexist in the store, so which
+    # one NIX_LDFLAGS names is a provenance fact, not an incidental.
+    "NIX_LDFLAGS",
+    "NIX_LDFLAGS_FOR_TARGET",
+    "NIX_CFLAGS_COMPILE",
+    "NIX_CFLAGS_COMPILE_FOR_TARGET",
+    "NIX_CC",
+    "NIX_CC_WRAPPER_TARGET_HOST_",
+    "NIX_BINTOOLS",
+    "NIX_BINTOOLS_WRAPPER_TARGET_HOST_",
+    "NIX_APPLE_SDK_VERSION",
+    "NIX_DONT_SET_RPATH",
+    "NIX_ENFORCE_NO_NATIVE",
+    "DEVELOPER_DIR",
+    "SDKROOT",
     "SSL_CERT_FILE",
     "JAVA_HOME",
     "GHC0",
