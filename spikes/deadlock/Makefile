@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+JAVA ?= java
+JAVAC ?= javac
+OUT := out
+DEAD_SRC := $(shell find src -name '*.java')
+REACH_SRC := ../reachability/src
+REACH_TYPES := \
+	$(REACH_SRC)/ghcjvm/reachability/EdgeKind.java \
+	$(REACH_SRC)/ghcjvm/reachability/Heap.java \
+	$(REACH_SRC)/ghcjvm/reachability/HeapObject.java \
+	$(REACH_SRC)/ghcjvm/reachability/PassResult.java \
+	$(REACH_SRC)/ghcjvm/reachability/SemanticPass.java \
+	$(REACH_SRC)/ghcjvm/reachability/UnclassifiedFieldException.java \
+	$(REACH_SRC)/ghcjvm/reachability/WeakRecord.java
+
+.PHONY: help compile test negative
+
+help: ## Spike driver
+	@echo "compile    javac --release 25 (deadlock + read-only reachability types)"
+	@echo "test       DEAD-001..008; UNRESOLVED rows are not PASS"
+	@echo "negative   R7: reintroduce defects; named assertions must FAIL"
+
+compile: $(DEAD_SRC) $(REACH_TYPES)
+	mkdir -p $(OUT)
+	$(JAVAC) --release 25 -d $(OUT) $(REACH_TYPES) $(DEAD_SRC)
+
+test: compile
+	$(JAVA) -Xverify:all -cp $(OUT) ghcjvm.deadlock.DeadMain
+
+negative: compile
+	$(JAVA) -Xverify:all -cp $(OUT) ghcjvm.deadlock.DeadMain --negative
