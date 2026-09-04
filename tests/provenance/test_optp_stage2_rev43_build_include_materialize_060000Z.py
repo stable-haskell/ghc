@@ -42,6 +42,18 @@ INCLUDE_REL = (
 REV43_SHA = (
     "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3"
 )
+# 2026-09-03 review-646 P1-1: REV43_SHA pins nix/optp_out_stable.py as of
+# commit 8fba538 (Rev43 build/include materialize). The live file has since
+# moved forward through legitimate revisions, so it no longer matches
+# REV43_SHA -- expected, not a regression. Re-anchored to the immutable
+# frozen copy of that exact commit. Regression coverage is the behavioral
+# materialize assertions below, which load HELPER (the live file) in
+# setUpClass. See the characterization sibling and
+# oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/TEST-REPAIR.md.
+REV43_LIVE_AT_8FBA538 = ROOT / (
+    "oracle/0001/evidence/2026-09-02T073000Z-0020-host-link-order-serial-jobs/"
+    "frozen-snapshots/optp_out_stable_at_8fba538.py"
+)
 FP_RE = re.compile(r"flags:\s*fingerprint:\s*(\S+)")
 SHADOW = ".p-det-optp-out-stable"
 WIRE19_DUMMY = {
@@ -175,12 +187,23 @@ def _transform_library(mod, out: Path, cwd: Path, include_abs: str) -> object:
 class Rev43BuildIncludeMaterialize060000ZTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        # Always load the live helper. Behavioral tests below exercise current
+        # production materialize, not the frozen 8fba538 snapshot.
         cls.mod = _load()
-        if _sha256(HELPER) != REV43_SHA:
-            raise unittest.SkipTest("Rev43 helper not wired")
 
-    def test_live_helper_is_rev43(self) -> None:
-        self.assertEqual(_sha256(HELPER), REV43_SHA)
+    def test_frozen_snapshot_is_rev43(self) -> None:
+        # Re-anchored (2026-09-03 review-646 P1-1). Original:
+        #     if _sha256(HELPER) != REV43_SHA:
+        #         raise unittest.SkipTest("Rev43 helper not wired")
+        #     self.assertEqual(_sha256(HELPER), REV43_SHA)
+        # That skip fired once the live helper moved past 8fba538, so make
+        # check invoked this module, skipped the class, and stayed green
+        # while covering nothing. Historical SHA is pinned to the frozen
+        # snapshot. self.mod is still loaded from HELPER (live) in
+        # setUpClass; behavioral materialize assertions keep exercising
+        # current production code.
+        frozen_sha = hashlib.sha256(REV43_LIVE_AT_8FBA538.read_bytes()).hexdigest()
+        self.assertEqual(frozen_sha, REV43_SHA)
 
     def test_forensics_build_include_has_hsbase_and_event_config(self) -> None:
         inc = _copy_forensics_include(Path(tempfile.mkdtemp(prefix="rev43-hdr-")))
@@ -213,7 +236,16 @@ class Rev43BuildIncludeMaterialize060000ZTests(unittest.TestCase):
                     (inc / name).read_bytes(),
                 )
 
-    def test_build_include_nested_subdir_headers_not_copied(self) -> None:
+    def test_build_include_nested_subdir_headers_are_copied(self) -> None:
+        """Live helper walks nested headers (L1 134500Z os.walk).
+
+        Original Rev43-flat assertion, preserved below as a comment
+        (not as an executable assertion):
+            self.assertFalse((shadow / "nested" / "extra.h").exists())
+        That bound was true of 8fba538 (flat iterdir) and became false when
+        materialize_include_tree started recursing. This module now exercises
+        the live helper, so nested regular .h files must appear in SHADOW.
+        """
         with tempfile.TemporaryDirectory(prefix="rev43-nest-") as td:
             td_p = Path(td)
             out = td_p / "out"
@@ -230,8 +262,24 @@ class Rev43BuildIncludeMaterialize060000ZTests(unittest.TestCase):
                 str(out),
                 str(cwd),
             )
-            shadow = next(s for s in _i_shadow_paths(argv, cwd) if s.name != SHADOW)
-            self.assertFalse((shadow / "nested" / "extra.h").exists())
+            shadow = next(
+                s
+                for s in _i_shadow_paths(argv, cwd)
+                if (s / "HsBaseConfig.h").is_file()
+            )
+            # review-646 P1 follow-up (Fable P3-1): without this guard the
+            # assertion below can pass vacuously. _i_shadow_paths does
+            # cwd / argv[i+1], and Path(cwd) / "/abs" == "/abs", so if the
+            # helper ever stopped rewriting the build/include -I, the
+            # predicate would select the SOURCE dir -- which also holds the
+            # nested/extra.h this test just wrote. Pin that the selected
+            # path really is the shadow.
+            self.assertTrue(str(shadow).startswith(str(cwd / SHADOW)))
+            self.assertTrue((shadow / "nested" / "extra.h").is_file())
+            self.assertEqual(
+                (shadow / "nested" / "extra.h").read_bytes(),
+                b"/* nested */\n",
+            )
 
     def test_non_out_include_paths_unchanged(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rev43-nonout-") as td:
