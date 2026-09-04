@@ -70,7 +70,7 @@ repeat
   changed := false
 
   for weak in allActiveWeakRecords:
-    if weak.key is marked and weak.value is not marked:
+    if weak.key is marked and any conditional target of weak is not marked:
       traceStrong(weak.value)
       activate any semantics-required finalizer reachability
       changed := true
@@ -94,6 +94,39 @@ After the fixed point:
 - host GC later reclaims objects.
 
 The actual GHC weak-pointer algorithm and public behavior are the oracle. The pseudocode is a hypothesis, not proof.
+
+**AMENDMENT 2026-09-05 (A-09).** The guard above previously read
+`if weak.key is marked and weak.value is not marked`. That conjunct is
+ANTI-MONOTONE -- marking more can make it false -- and the finalizer activation
+sits inside it while this section fixes no enumeration order for
+`allActiveWeakRecords`. Two conforming implementations could therefore disagree
+about whether a finalizer is activated, so the section did not define a unique
+fixed point, and line 87's "After **the** fixed point" presupposed a uniqueness
+it did not provide.
+
+Witness, not argument: pinned corpus graph `random-004`, node `w5`, activated
+under two enumeration orders and not a third; and a minimal non-degenerate
+witness `R->K`, `wa=(K,V,finalizer FA)`, `wb=(K,V,no finalizer)`, where forward
+marks `FA` and reverse does not. The divergence reaches `deRefWeak`: with
+`FA->K2` and `wc=(K2,V2)`, one order leaves `wc` live and the other CLEARS it,
+which also contradicted line 90's "finalizers are scheduled exactly once" being
+well-defined.
+
+Resolved to the KEY-CONDITIONED reading, which restores monotonicity and a
+unique fixed point. The licence is the sentence directly above: section 4 is a
+normative classification and classes value and finalizer as ONE class
+("conditional value/finalizer"), so one class takes one activation condition;
+this pseudocode is a self-declared hypothesis and yields to it.
+
+Verified executably over the pinned 32-graph corpus: key-conditioned agrees with
+the independent tracer 32/32 under ALL enumeration orders, while the literal
+reading gave 31/32, 30/32 and 30/32. Under the literal reading the E1 PASS
+condition ("matches the independent reference model") was not merely unmet, it
+was not a WELL-DEFINED PREDICATE.
+
+Invalidated by: a GHC-behaviour capture showing real GHC strands a finalizer when
+the value is already marked -- the sentence above makes GHC the oracle, and such
+an observation would beat this textual argument outright.
 
 ## 6. Critical test cases
 

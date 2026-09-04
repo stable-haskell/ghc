@@ -141,8 +141,8 @@
     },
     {
       "path": "docs/architecture/REACHABILITY-AND-GC.md",
-      "bytes": 6369,
-      "sha256": "6155ca598b22a5c3aee94b5bc65b42f92b38880e7eba54537dedc64a551c1f7a"
+      "bytes": 8347,
+      "sha256": "b01b968c262d5192b257500795fc081d50ce193b679778d92f9b39e7e39bce64"
     },
     {
       "path": "docs/architecture/RTS-SEMANTICS.md",
@@ -33151,8 +33151,8 @@
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/SemanticPass.java",
-      "bytes": 3664,
-      "sha256": "3626cf61d7883cc73353163604e4cd742284a8fdc8f424346b56f413d4563ff3"
+      "bytes": 4817,
+      "sha256": "4d089aaa619f7eb59c5cc191494feac5bfc1f57d5c8b6a631d4b45805c63a1ef"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java",

@@ -78,12 +78,31 @@ public final class SemanticPass {
         if (w.state() != WeakRecord.State.ACTIVE) {
           continue;
         }
-        if (marked.contains(w.key()) && !marked.contains(w.value())) {
-          traceStrong(w.value(), marked);
-          if (w.finalizer() != null) {
-            traceStrong(w.finalizer(), marked);
+        // 2026-09-05 (A-09). Was `marked.contains(w.key()) &&
+        // !marked.contains(w.value())`, the literal reading of the section 5
+        // pseudocode. That conjunct is anti-monotone and the finalizer
+        // activation sits inside it, so with no fixed enumeration order the
+        // pass was non-confluent: whether a finalizer was activated depended on
+        // the order weak records happened to be visited. REACHABILITY-AND-GC.md
+        // section 5 has been amended to the key-conditioned reading, on the
+        // grounds that section 4 classes value and finalizer as ONE class
+        // ("conditional value/finalizer") and that the pseudocode is a
+        // self-declared hypothesis yielding to that normative classification.
+        //
+        // Progress is now measured on the conditional targets rather than on
+        // the value alone, so the loop still terminates: a round is productive
+        // only when it actually marks something new.
+        if (marked.contains(w.key())) {
+          boolean anyUnmarked =
+              !marked.contains(w.value())
+                  || (w.finalizer() != null && !marked.contains(w.finalizer()));
+          if (anyUnmarked) {
+            traceStrong(w.value(), marked);
+            if (w.finalizer() != null) {
+              traceStrong(w.finalizer(), marked);
+            }
+            changed = true;
           }
-          changed = true;
         }
       }
     }
