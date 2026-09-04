@@ -19,6 +19,25 @@ import java.util.concurrent.TimeUnit;
 public final class Main {
 
     public static void main(String[] args) throws Throwable {
+        if (args.length >= 1 && "--ffi006-repeats".equals(args[0])) {
+            Path lib = Path.of(args[1]);
+            int n = Integer.parseInt(args[2]);
+            boolean rendezvous = args.length < 4 || !"--no-rendezvous".equals(args[3]);
+            Native.init(lib);
+            int flips = 0;
+            for (int i = 0; i < n; i++) {
+                String o = Cases2.unsafeLongCall(400_000L, rendezvous);
+                boolean retain = Cases2.retentionHolds(o);
+                System.out.println("run=" + i + " retain=" + retain + " rendezvous=" + rendezvous + " " + o);
+                if (!retain) {
+                    flips++;
+                }
+            }
+            System.out.println("N=" + n + " flips=" + flips
+                    + " rule-of-three-bound~=" + (3.0 / n)
+                    + " rendezvous=" + rendezvous);
+            return;
+        }
         Path lib = Path.of(args[0]);
         Path oracleOut = Path.of(args[1]);
         Path results = Path.of(args[2]);

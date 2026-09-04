@@ -22,7 +22,7 @@ JFLAGS := --enable-native-access=ALL-UNNAMED \
           -Djdk.virtualThreadScheduler.parallelism=1 \
           -Djdk.virtualThreadScheduler.maxPoolSize=1
 
-.PHONY: help all build native java run check forbidden determinism uaf-demo clean
+.PHONY: help all build native java run check forbidden determinism uaf-demo repeats repeats-unordered clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -125,6 +125,17 @@ uaf-demo: build ## Run the UNSUPPORTED-path probes out of process and record the
 	    echo "exit=$$?"; \
 	  done; \
 	} > $(RESULTS)/unsupported-paths.txt 2>&1; cat $(RESULTS)/unsupported-paths.txt
+
+# N retention observations of FFI-006 (rendezvous pinned). Does not claim zero.
+N_REPEATS ?= 30
+
+repeats: build ## FFI-006 retention N times; print flips and ~3/N
+	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
+	  --ffi006-repeats $(LIB) $(N_REPEATS)
+
+repeats-unordered: build ## Same N without the rendezvous (diagnosis)
+	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
+	  --ffi006-repeats $(LIB) $(N_REPEATS) --no-rendezvous
 
 check: build forbidden run ## Full gate
 

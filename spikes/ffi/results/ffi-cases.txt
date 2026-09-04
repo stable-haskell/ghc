@@ -69,7 +69,10 @@ FFI-006 observation_not_vacuous_samples_taken=ok
 FFI-006 release_variant_observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
 FFI-006 retention_is_a_runtime_choice_both_ways=ok
 FFI-006 control[unsafeCallReleasesCapability]=fired observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
-FFI-006 SPEC-GAP=no frozen document states what an unsafe call must do with the capability. RTS-SEMANTICS.md section 4 defers to a 'safe/unsafe/interruptible policy' it does not state; COMPATIBILITY-CONTRACT.md section 4 says the platform profile lists 'safe/unsafe/interruptible behavior'; profiles/initial-profile.json names the platform profile 'pure+ffm-darwin-aarch64' and lists no such behaviour, and no document defining that profile exists in the tree. The word 'declared' in the required observation therefore has no referent.
+FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 S-5=SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: unsafe RETAINS the capability; safe RELEASES it; interruptible DEFERS cancellation to call return.
+FFI-006 agrees_with_S-5_unsafe_retains=ok
 FFI-006 critical_call_blocks_a_jvm_safepoint=ok
 FFI-006 ordinary_downcall_does_not_block_a_jvm_safepoint=ok
 FFI-006 control[criticalOptionOnALongCall]=fired observed=gc-blocked-at-least-100ms
@@ -90,7 +93,8 @@ FFI-007 java_interrupt_did_not_abort_the_native_call=ok
 FFI-007 control[interruptibleIgnoresCancel]=fired observed=r=0,throwTo=defect-cancel-not-signalled,delivered=ThreadKilled,shortened=false
 FFI-007 control[skipJavaInterrupt]=fired observed=r=1,interruptObserved=false,callRanToCompletion=true
 FFI-007 BOUND=an interruptible foreign call is cancellable only when the callee cooperates through a channel the caller owns. For arbitrary native code the only available result is deferral to call return, and a native call that never returns wedges its fiber. No mechanism short of force-killing native code changes that, and force-killing is exactly the falsifier.
-FFI-007 SPEC-NOTE=no frozen document selects which of these results the platform profile declares. The required observation asks only that the result be explicit, which is a property of the result and is established here; the choice of declared behaviour belongs to the platform profile that does not exist.
+FFI-007 S-5=SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled.
+FFI-007 agrees_with_S-5_defer_to_call_return=ok
 FFI-008 use_after_close_read=ok
 FFI-008 closed_segment_downcall=ok
 FFI-008 native_side_never_entered=ok
@@ -149,10 +153,10 @@ FFI-004 = PASS
 FFI-004 basis: required observation names no external policy: absence of deadlock and absence of root loss are both directly observable.
 FFI-005 = PASS
 FFI-005 basis: required observation is self contained: other fibers progress. The capability model is RTS-SEMANTICS.md section 1's, not invented here.
-FFI-006 = UNRESOLVED
-FFI-006 basis: controllability demonstrated in both directions; conformance to a declared policy ungradeable because no document declares one. Silent document: the platform-profile definition required by COMPATIBILITY-CONTRACT.md section 4 for profiles/initial-profile.json's 'pure+ffm-darwin-aarch64'.
+FFI-006 = PASS
+FFI-006 basis: S-5 declares unsafe RETAINS (other fibers on the capability do not progress). Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned rendezvous (A in the foreign frame before B may run). The start-order race (B completing before A enters) is the established cause of the 1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM.
 FFI-007 = PASS-WITH-BOUND
-FFI-007 basis: explicit, deterministic, documented results in all three regimes and no force-kill; bounded by the deferral limitation above.
+FFI-007 basis: S-5 declares deferral-to-call-return for arbitrary native code; observed (pending async until popForeign/safePoint; Java interrupt does not abort the downcall). Bound: a never-returning native call wedges its fiber; cooperative cancel exists only through a caller-owned channel. Goal 0015 inherits the related process-wide GC stall of Linker.Option.critical.
 FFI-008 = PASS
 FFI-008 basis: required observation fully stated by the matrix and contract; no policy document is consulted.
 FFI-009 = PASS-WITH-BOUND
@@ -161,11 +165,11 @@ FFI-010 = PASS
 FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved over the maximal scope. The finding that a virtual thread cannot carry a bound fiber is recorded as a design constraint, not a failure.
 
 ## negative controls
-controls = 17
-controls_observed_failing = 17
+controls = 18
+controls_observed_failing = 18
 controls_vacuous = 0
 
 ## tally
-{PASS=7, UNRESOLVED=1, PASS-WITH-BOUND=2}
+{PASS=8, PASS-WITH-BOUND=2}
 failed_assertions_by_case = {}
-joint_ffi = UNRESOLVED
+joint_ffi = PASS-WITH-BOUND

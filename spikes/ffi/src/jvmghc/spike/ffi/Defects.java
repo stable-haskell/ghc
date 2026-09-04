@@ -26,6 +26,12 @@ final class Defects {
     static boolean safeCallKeepsCapability = false;
     /** FFI-006: release the capability across a call declared unsafe. */
     static boolean unsafeCallReleasesCapability = false;
+    /**
+     * FFI-006: let fiber B run to completion before A enters the unsafe
+     * call. That is the start-order race the retention observation used
+     * to be; the graded path pins a rendezvous instead.
+     */
+    static boolean bCompletesBeforeAEntersCall = false;
     /** FFI-007: do not honour the cancel request on an interruptible frame. */
     static boolean interruptibleIgnoresCancel = false;
     /** FFI-007: do not actually send the Java interrupt, making the

@@ -14,7 +14,15 @@ final class Cases2 {
 
     // ------------------------------------------------------------- FFI-006
 
-    static String unsafeLongCall(long budgetUs) throws Throwable {
+    /**
+     * Unsafe long-call probe.
+     *
+     * {@code rendezvous}: A enters the foreign frame and counts down a latch
+     * before B or the observer may run (FFI-010-shaped pin). Without it, B
+     * can complete before A acquires the capability — that is the 1-in-18
+     * retention flip, a start-order race, not a cold JVM.
+     */
+    static String unsafeLongCall(long budgetUs, boolean rendezvous) throws Throwable {
         Rt.Capability cap = new Rt.Capability("cap-u");
         Rt.Fiber a = Rt.newFiber("A");
         Rt.Fiber b = Rt.newFiber("B");
@@ -22,6 +30,7 @@ final class Cases2 {
         final long[] progressAtReturn = {-1};
         final int[] samples = {0};
         final boolean[] holderAlwaysA = {true};
+        final CountDownLatch aInCall = new CountDownLatch(1);
 
         try (Arena arena = Arena.ofShared()) {
             MemorySegment flag = arena.allocate(Native.I32);
@@ -32,6 +41,7 @@ final class Cases2 {
                     Rt.enter(a);
                     cap.acquire(a);
                     Rt.pushForeign(a, Rt.CallKind.UNSAFE, null);
+                    aInCall.countDown();
                     nativeResult[0] = (int) Native.block_until.invoke(flag, 1, budgetUs);
                     progressAtReturn[0] = b.progress;
                     Rt.popForeign(a);
@@ -39,11 +49,17 @@ final class Cases2 {
                     Rt.leave();
                 } catch (Throwable t) {
                     nativeResult[0] = -3;
+                    aInCall.countDown();
                 }
             }, "fiber-A");
 
             Thread tb = new Thread(() -> {
                 try {
+                    if (rendezvous && !Defects.bCompletesBeforeAEntersCall) {
+                        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                            return;
+                        }
+                    }
                     Rt.enter(b);
                     cap.acquire(b);
                     b.progress++;
@@ -56,6 +72,15 @@ final class Cases2 {
             }, "fiber-B");
 
             Thread obs = new Thread(() -> {
+                try {
+                    if (rendezvous && !Defects.bCompletesBeforeAEntersCall) {
+                        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                            return;
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                }
                 long deadline = System.nanoTime() + 5_000_000_000L;
                 while (a.foreignFrames.isEmpty() && System.nanoTime() < deadline) Thread.onSpinWait();
                 while (!a.foreignFrames.isEmpty() && System.nanoTime() < deadline) {
@@ -64,16 +89,46 @@ final class Cases2 {
                 }
             }, "observer");
 
-            ta.start();
-            obs.start();
-            tb.start();
-            ta.join();
-            tb.join();
-            obs.join();
+            if (Defects.bCompletesBeforeAEntersCall) {
+                tb.start();
+                tb.join();
+                ta.start();
+                obs.start();
+                ta.join();
+                obs.join();
+            } else if (rendezvous) {
+                ta.start();
+                if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                    nativeResult[0] = -4;
+                }
+                obs.start();
+                tb.start();
+                ta.join();
+                tb.join();
+                obs.join();
+            } else {
+                ta.start();
+                obs.start();
+                tb.start();
+                ta.join();
+                tb.join();
+                obs.join();
+            }
         }
         return "r=" + nativeResult[0] + ",progressAtReturn=" + progressAtReturn[0]
                 + ",samples=" + (samples[0] > 0 ? "nonzero" : "zero")
                 + ",holderAlwaysA=" + holderAlwaysA[0];
+    }
+
+    static String unsafeLongCall(long budgetUs) throws Throwable {
+        return unsafeLongCall(budgetUs, true);
+    }
+
+    static boolean retentionHolds(String out) {
+        return out.startsWith("r=-1,")
+                && out.contains("progressAtReturn=0")
+                && out.contains("holderAlwaysA=true")
+                && out.contains("samples=nonzero");
     }
 
     static void ffi006() throws Throwable {
@@ -97,20 +152,23 @@ final class Cases2 {
                 rel.startsWith("r=1,") && rel.contains("progressAtReturn=1"));
         Chk.control("FFI-006", "unsafeCallReleasesCapability", rel.startsWith("r=-1,"), rel);
 
-        Chk.note("FFI-006", "SPEC-GAP",
-                "no frozen document states what an unsafe call must do with the capability. "
-                + "RTS-SEMANTICS.md section 4 defers to a 'safe/unsafe/interruptible policy' "
-                + "it does not state; COMPATIBILITY-CONTRACT.md section 4 says the platform "
-                + "profile lists 'safe/unsafe/interruptible behavior'; "
-                + "profiles/initial-profile.json names the platform profile "
-                + "'pure+ffm-darwin-aarch64' and lists no such behaviour, and no document "
-                + "defining that profile exists in the tree. The word 'declared' in the "
-                + "required observation therefore has no referent.");
-        Chk.verdict("FFI-006", "UNRESOLVED",
-                "controllability demonstrated in both directions; conformance to a declared "
-                + "policy ungradeable because no document declares one. Silent document: "
-                + "the platform-profile definition required by COMPATIBILITY-CONTRACT.md "
-                + "section 4 for profiles/initial-profile.json's 'pure+ffm-darwin-aarch64'.");
+        Defects.bCompletesBeforeAEntersCall = true;
+        String race = unsafeLongCall(400_000L);
+        Defects.bCompletesBeforeAEntersCall = false;
+        Chk.note("FFI-006", "b_first_start_order", race);
+        Chk.control("FFI-006", "bCompletesBeforeAEntersCall", retentionHolds(race), race);
+
+        Chk.note("FFI-006", "S-5",
+                "SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: "
+                + "unsafe RETAINS the capability; safe RELEASES it; "
+                + "interruptible DEFERS cancellation to call return.");
+        Chk.ok("FFI-006", "agrees_with_S-5_unsafe_retains", retentionHolds(out));
+        Chk.verdict("FFI-006", "PASS",
+                "S-5 declares unsafe RETAINS (other fibers on the capability do not progress). "
+                + "Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned "
+                + "rendezvous (A in the foreign frame before B may run). The start-order "
+                + "race (B completing before A enters) is the established cause of the "
+                + "1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM.");
     }
 
     /**
@@ -324,14 +382,20 @@ final class Cases2 {
                 + "the only available result is deferral to call return, and a native call "
                 + "that never returns wedges its fiber. No mechanism short of force-killing "
                 + "native code changes that, and force-killing is exactly the falsifier.");
-        Chk.note("FFI-007", "SPEC-NOTE",
-                "no frozen document selects which of these results the platform profile "
-                + "declares. The required observation asks only that the result be explicit, "
-                + "which is a property of the result and is established here; the choice of "
-                + "declared behaviour belongs to the platform profile that does not exist.");
+        Chk.note("FFI-007", "S-5",
+                "SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL "
+                + "RETURN; an in-flight call into arbitrary native code is not cancelled.");
+        Chk.ok("FFI-007", "agrees_with_S-5_defer_to_call_return",
+                non.contains("throwTo=deferred-no-cancellation-channel")
+                        && non.contains("stillPendingWhenCallReturned=true")
+                        && non.contains("delivered=ThreadKilled")
+                        && ji.contains("callRanToCompletion=true"));
         Chk.verdict("FFI-007", "PASS-WITH-BOUND",
-                "explicit, deterministic, documented results in all three regimes and no "
-                + "force-kill; bounded by the deferral limitation above.");
+                "S-5 declares deferral-to-call-return for arbitrary native code; observed "
+                + "(pending async until popForeign/safePoint; Java interrupt does not abort "
+                + "the downcall). Bound: a never-returning native call wedges its fiber; "
+                + "cooperative cancel exists only through a caller-owned channel. Goal 0015 "
+                + "inherits the related process-wide GC stall of Linker.Option.critical.");
     }
 
     // ------------------------------------------------------------- FFI-008
