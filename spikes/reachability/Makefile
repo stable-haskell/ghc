@@ -30,4 +30,16 @@ negative: compile
 mutants: compile
 	python3 r7-mutants.py
 
-verify: test negative mutants
+crosscheck: test ## Third-party corpus cross-check: tracer vs the independent reference model
+	@# 2026-09-05. The comparison FREEZE-CRITERIA E1 requires. It was previously a
+	@# one-shot run by the supervisor with no target, so no gate could ever repeat
+	@# it -- and it is the single artefact that moves this joint off UNRESOLVED.
+	@# Inputs are regenerated from the model's own CLI each run, so a change to
+	@# either side is caught rather than compared against a stale snapshot.
+	@mkdir -p $(OUT)/xcheck
+	@cd reference && python3 cli.py corpus            > ../$(OUT)/xcheck/corpus.json
+	@cd reference && python3 cli.py corpus-decisions  > ../$(OUT)/xcheck/decisions.json
+	@$(JAVAC) --release 25 -cp $(OUT) -d $(OUT)/xcheck CorpusCross.java Json.java
+	@java -cp "$(OUT):$(OUT)/xcheck" CorpusCross $(OUT)/xcheck/corpus.json $(OUT)/xcheck/decisions.json with_value
+
+verify: test negative crosscheck mutants

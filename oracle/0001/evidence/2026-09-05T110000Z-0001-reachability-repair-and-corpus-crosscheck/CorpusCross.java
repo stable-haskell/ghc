@@ -72,8 +72,21 @@ public final class CorpusCross {
     System.out.println("policy=" + policy + " graphs=" + graphs.size()
         + " agree=" + agree + " disagree=" + disagree);
     for (String b : bad) System.out.println("  DISAGREE " + b);
-    double bound = graphs.isEmpty() ? 1.0 : 3.0 / graphs.size();
-    System.out.printf("rule_of_three_bound~=%.3f (agreement bounds a disagreement rate; it does NOT establish zero)%n", bound);
+    // 2026-09-05. Report the INFORMATIVE bound, not just the naive one. A graph
+    // with no true roots yields the empty set on both sides, so it agrees
+    // trivially and is not a draw. Counting those inflates the apparent power.
+    int trivial = 0;
+    for (Map<String,Object> g : graphs)
+      if (Json.strList(g.get("true_roots")).isEmpty()) trivial++;
+    int informative = graphs.size() - trivial;
+    double naive = graphs.isEmpty() ? 1.0 : 3.0 / graphs.size();
+    double real  = informative == 0 ? 1.0 : 3.0 / informative;
+    System.out.printf("trivial_empty_vs_empty=%d informative=%d%n", trivial, informative);
+    System.out.printf("rule_of_three_bound naive~=%.3f informative~=%.3f "
+        + "(agreement bounds a disagreement rate; it does NOT establish zero)%n", naive, real);
+    System.out.println("NOT covered: one pass per graph (so HRP-005 exactly-once and "
+        + "HRP-006 terminality have no model-agreement evidence), one enumeration mode, "
+        + "one of eight SEMANTIC_DECISION_KEYS, and no power over the admin-edge axis.");
     System.exit(disagree == 0 ? 0 : 2);
   }
 }

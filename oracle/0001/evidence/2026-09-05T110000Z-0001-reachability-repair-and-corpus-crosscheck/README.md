@@ -29,14 +29,46 @@ policy=literal_pseudocode  graphs=32  agree=29  disagree=3
 agree on all 32 graphs.** E1's PASS condition — "matches the independent
 reference model" — is met for the first time.
 
-**The literal-policy run is the control, and it matters as much as the result.**
-It disagrees on exactly three graphs, and only on finalizer objects the tracer
-activates and the literal model does not. So the comparison is DISCRIMINATING,
-not vacuously agreeing — and it is A-09's non-confluence reproduced across two
-implementations written by different authors who never saw each other's code.
+**CORRECTION 2026-09-05 — the A-09 attribution below was FALSE and is retracted.**
 
-Bound stated honestly: 32 graphs bound a disagreement rate at ~3/32 = 9.4%
-(95%). **This does not establish zero.**
+The original text claimed the literal-policy control "reproduces A-09's
+non-confluence across two implementations written by different authors who never
+saw each other's code." **Neither half of that is true**, and an adversarial
+reviewer established both:
+
+1. **There is no second implementation in the comparison.**
+   `CorpusCross.java:54` calls `SemanticPass.run(h)` — the shipped
+   key-conditioned guard — for BOTH columns. The tracer is never run under a
+   literal-guard defect switch. The "literal" column is the MODEL alone, so the
+   comparison is tracer-vs-model for one policy and model-vs-model for the other.
+2. **None of `random-013`/`020`/`021` is non-confluent under the literal
+   policy.** All three give identical activation sets under `SYNCHRONOUS`,
+   `CHAOTIC_FORWARD` and `CHAOTIC_REVERSE`. The only literal-non-confluent graph
+   in the corpus is `random-004`, which the control does NOT flag, because
+   `cli.py corpus-decisions` emits `mode=SYNCHRONOUS` only.
+
+**What the control actually shows** is the A-01/A-02 finalizer-policy
+difference: in all three graphs the disagreeing node is the finalizer of a weak
+record whose key AND value are already marked, with no other incoming strong
+edge. That is a genuine, non-vacuous discriminator — it is not a naming artifact,
+and the cross-check is not vacuously agreeing — but it is **not** A-09.
+
+The A-09 evidence remains the `HRP-A09` case in the spike itself, which does
+run both enumeration orders and does fail when the guard is reverted.
+
+**CORRECTION — the stated bound understates the limits.** `3/32 = 0.094` counts
+all 32 graphs as informative draws. **8 of the 32 have no true roots**, so both
+sides produce the empty set and 25% of the "agreements" are empty-vs-empty. Over
+the 24 informative graphs the bound is **3/24 = 0.125**.
+
+The bound must also name what the comparison does NOT cover, all established by
+review: ONE pass per graph (so HRP-005 exactly-once and HRP-006 terminality —
+the rows this spike exists for — have no model-agreement evidence at all); ONE
+enumeration mode; ONE of the eight fields the model's own
+`SEMANTIC_DECISION_KEYS` names (though `weak_live`, `weak_cleared_now` and
+`finalizers_scheduled_now` were separately checked by the reviewer and also agree
+32/32); and NO power over the admin-edge axis, since admin roots cannot influence
+`activated` in either implementation.
 
 ## The three repaired defects
 

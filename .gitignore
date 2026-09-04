@@ -41,3 +41,9 @@ __pycache__/
 /adv-rev-*/
 /agent-scratch/*
 !/agent-scratch/goal-0001/
+
+# Cross-check inputs are REGENERATED from the reference model's CLI on every
+# `make -C spikes/reachability crosscheck`. Tracking them would reintroduce the
+# defect this target exists to avoid: an artifact that cannot match its own
+# checksum after a run. The evidence is the comparison result, not its inputs.
+/spikes/*/out/xcheck/

@@ -1,0 +1,21 @@
+BASELINE   suite=0 gate=0 green
+R01    suite=1 gate=2 KILLED   by=suite,gate   delete the finalizer traceStrong (finalizer never activated)
+R02    suite=1 gate=2 KILLED   by=suite,gate   revert dc46016: shipped guard becomes the literal value-only reading
+R03    suite=1 gate=2 KILLED   by=suite,gate   traceStrong follows ADMIN_ONLY edges as strong
+R04    suite=1 gate=2 KILLED   by=suite,gate   remove the round-cap throw
+R05    suite=0 gate=0 SURVIVED by=-            remove the clearing-loop ACTIVE guard  [EQUIVALENT MUTANT: clearOnce() returns immediately when state==CLEARED, so calling it on a cleared record has no effect; dropping the caller's ACTIVE test changes no behaviour. Killable only together with R12 (see R15).]
+R06    suite=1 gate=2 KILLED   by=suite,gate   remove the MAX_OBJECTS throw
+R07    suite=1 gate=2 KILLED   by=suite,gate   remove the UNCLASSIFIED fail-closed throw
+R08    suite=1 gate=2 KILLED   by=suite,gate   never clear inactive weak records
+R09    suite=1 gate=2 KILLED   by=suite,gate   drop the weak value activation
+R10    suite=1 gate=2 KILLED   by=suite,gate   always reverse the weak-list enumeration order
+R11    suite=1 gate=2 KILLED   by=suite,gate   weak loop no longer skips CLEARED records
+R12    suite=0 gate=0 SURVIVED by=-            clearOnce loses its idempotence guard  [EQUIVALENT MUTANT: clearOnce() has exactly one caller and that caller already tests state==ACTIVE, so the early return is never taken; removing it changes no behaviour. Killable only together with R05 (see R15).]
+R13    suite=1 gate=2 KILLED   by=suite,gate   admin roots always seeded as semantic (positive control)
+R14    suite=0 gate=2 KILLED   by=gate         adminRetained() returns nothing
+R15    suite=1 gate=2 KILLED   by=suite,gate   BOTH exactly-once guards removed (R05+R12 together)
+R16    suite=0 gate=2 KILLED   by=gate         HRP-004 loses its administrative object and ADMIN_ONLY edges
+R17    suite=1 gate=2 KILLED   by=suite,gate   HRP-004(b) continuation edge reclassified ADMIN_ONLY -> STRONG
+
+mutants=17 killed=15 survived=2 ['R05', 'R12']
+unexpected=0 []
