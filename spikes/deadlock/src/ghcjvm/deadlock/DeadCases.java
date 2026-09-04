@@ -91,8 +91,12 @@ public final class DeadCases {
    * both. The pass is not changed if it disagrees.
    */
   public static Outcome dead002() {
+    return dead002(DeadlockPass.Options.correct());
+  }
+
+  public static Outcome dead002(DeadlockPass.Options opt) {
     World w = twoCycle();
-    DeadlockPass.Result r = DeadlockPass.run(w);
+    DeadlockPass.Result r = DeadlockPass.run(w, opt);
     WaitRecord a = w.waits().get(0);
     WaitRecord b = w.waits().get(1);
     boolean aClassified = a.delivery().received(Delivery.Kind.BLOCKED_INDEFINITELY);
@@ -175,6 +179,10 @@ public final class DeadCases {
    * classification. The pass is not changed if it disagrees.
    */
   public static Outcome dead004() {
+    return dead004(DeadlockPass.Options.correct());
+  }
+
+  public static Outcome dead004(DeadlockPass.Options opt) {
     World w = new World();
     HeapObject mvar = w.object("mvar");
     HeapObject fiber = w.object("fiber");
@@ -184,7 +192,7 @@ public final class DeadCases {
     Delivery d = new Delivery();
     w.block("w", mvar, fiber, cont, d);
     w.addSemanticRoot(threadId);
-    DeadlockPass.Result r = DeadlockPass.run(w);
+    DeadlockPass.Result r = DeadlockPass.run(w, opt);
     boolean survived = w.heap().registry().contains(cont);
     boolean tidLive = r.marked(threadId);
     boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);

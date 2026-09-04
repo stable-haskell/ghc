@@ -1,176 +1,80 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Writer A — blocked-indefinitely spike report (Goal 0001 / E2)
+# Deadlock repair — one justified FAIL-IMPLEMENTATION repeat
 
-**Joint:** `deadlock`
-**Verdict:** `UNRESOLVED`
-**Worktree:** `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0001-spike-deadlock`
-**Branch:** `agent/grok/0001-spike-deadlock`
-**HEAD (unchanged):** `2c90c77050fde0174d5da0d274bee2acc300cfe9`
+**Joint:** `deadlock` = **PASS**
+**Worktree:** `/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0001-deadlock-repair`
+**Branch:** `agent/grok/0001-deadlock-repair`
+**HEAD (unchanged):** `ed54e41bc7875b705d7e75aee084516ec9a5c297`
 **Commit:** none. Push: none.
 
-Labels follow INV-TEST-002.
+S-2/S-3 assertions (`classifiedCount == 1`, `tidLive && !blocked`) were not
+rewritten to match a broken classifier.
 
 ---
 
-## Why the joint is UNRESOLVED
+## The two changes (in `DeadlockPass`)
 
-**Fact.** E2 PASS needs both halves: classification **and** a continuation
-that still exists and can receive its exception. E2’s two-resource cycle
-row is DEAD-002, whose required observation is “selected GHC behavior”.
+1. **S-2 one-participant.** Eligible waiters (unmarked resource, and — under
+   S-3 — unmarked fiber) are grouped into connected components: two waiters
+   are linked if one physically holds the other's resource. A component of
+   size 1 (DEAD-001, DEAD-005) classifies that waiter. A component of size
+   ≥ 2 classifies **only the last waiter in `World.waits()` insertion
+   order**. That choice is **deterministic** (ArrayList index; no RNG).
+   Observed: `classified=[w2]` (w1 first, w2 last). R7
+   `deliverAllUnmarked` classifies both (`classifiedCount=2`).
 
-**Fact.** No frozen document pins a GHC blocked-indefinitely / ThreadId /
-STM profile. That is the same class of gap that left E1 UNRESOLVED on
-HRP-006 (tracer PASSed a resurrection profile it chose; the independent
-model refused to grade).
+2. **S-3 ThreadId/fiber root.** After wait-edge tracing, a waiter whose
+   **fiber is already marked** is not classified, even if its resource is
+   unmarked. A live `ThreadId` with a STRONG edge to the fiber marks the
+   fiber, so blocked-indefinitely is suppressed. R7
+   `ignoreThreadHandleRoot` restores resource-only delivery
+   (`blockedDelivered=true`).
 
-**Decision.** DEAD-002, DEAD-004, and DEAD-005 are **UNRESOLVED** with the
-silent document named. They are not PASSed against an author-chosen
-profile. The joint is therefore `UNRESOLVED`. Dependents stay blocked.
-
-This is not `FAIL-ARCHITECTURE`: DEAD-001’s falsifier (continuation Java
-reference prevents detection) was **not** observed in the correct
-configuration, and DEAD-008’s native-frame table **is** enumerable
-without JNI/Unsafe/stack inspection.
-
-There is no independent DEAD reference model (the E1 model declined the
-wait-resource half). This slice cannot discharge an E1-style comparison
-PASS.
+Continuations remain in the registry (E2 second half). Classification is
+not done by destroying them.
 
 ---
 
-## Paths created (lease: `spikes/deadlock/` only)
+## All eight rows (restored suite, two runs identical)
 
-| Path | Role |
-|---|---|
-| `spikes/deadlock/src/ghcjvm/deadlock/World.java` | Heap + wait/native tables |
-| `spikes/deadlock/src/ghcjvm/deadlock/WaitRecord.java` | resource→waiter (not a STRONG edge) |
-| `spikes/deadlock/src/ghcjvm/deadlock/NativeFrame.java` | enumerable registered foreign root |
-| `spikes/deadlock/src/ghcjvm/deadlock/Delivery.java` | single-slot continuation delivery |
-| `spikes/deadlock/src/ghcjvm/deadlock/WaitState.java` | CAS wait-queue protocol |
-| `spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java` | §5 wait-resource half on `SemanticPass` |
-| `spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java` | DEAD-001..008 |
-| `spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java` | suite + `--negative` |
-| `spikes/deadlock/Makefile` | compile / test / negative |
-| `spikes/deadlock/README.md` | how to run |
-| `spikes/deadlock/out/` | generated classes + `dead-outcomes.txt` |
-
-Reachability types are **read-only** (`../reachability/src/...` compiled
-onto this spike’s classpath). `spikes/reachability/` including
-`reference/` was not modified.
-
----
-
-## Commands and exits
-
-JDK: Temurin 25, `java -Xverify:all`.
-
-```
-make -C spikes/deadlock negative    # NEG_EXIT=0
-make -C spikes/deadlock test        # TEST1_EXIT=0
-make -C spikes/deadlock test        # TEST2_EXIT=0 (same outcomes)
-```
-
-Artifact `spikes/deadlock/out/dead-outcomes.txt`
-sha256 `bfc400f74105cdfacb009745486722eda9cf54183b6ae62ec46592b5db3ef1b7`
-(identical on both test runs).
-
----
-
-## Per-case outcomes
-
-| ID | spec | status | observation (short) | silent document |
-|---|---|---|---|---|
-| DEAD-001 | determined | PASS | `mvarIndependent=false blockedDelivered=true continuationSurvived=true` | — |
-| DEAD-002 | silent | UNRESOLVED | §5 hypothesis `bothBlocked=true` **NOT_GRADED** | `docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md` (no blocked-indefinitely profile); matrix DEAD-002 “selected GHC behavior” |
-| DEAD-003 | determined | PASS | `falseBlocked=false waiterLive=true continuationReceivedAsync=true` | — |
-| DEAD-004 | silent | UNRESOLVED | ThreadId-as-root probe **NOT_GRADED** | `docs/architecture/REACHABILITY-AND-GC.md` §3 “according to the selected semantics”; contract pins no ThreadId-root profile |
-| DEAD-005 | silent | UNRESOLVED | STM watch cycle probe **NOT_GRADED** | matrix DEAD-005 “selected blocked behavior”; contract pins no STM profile |
-| DEAD-006 | determined | PASS | N=32 bad=0 lost=0 notReceived=0; `DeadlockPass.takeDeadlock` vs `WaitRecord.tryWake` on the same wait-record | — |
-| DEAD-007 | determined | PASS | N=32 notOne=0 fiberLost=false; mechanism=single-slot `Delivery.offer`; winner identity **NOT_GRADED** | — |
-| DEAD-008 | determined | PASS | `enumerable=true resourceLive=true prematureDead=false` | — |
-
-`determined_fail=0` `unresolved=3 of 8`.
-
----
-
-## Continuation survival (E2 second half)
-
-**DEAD-001 (determined).** After classification the continuation is still
-in the heap registry and receives `BLOCKED_INDEFINITELY` (`deliveries=1`).
-Classification was not obtained by destroying it.
-
-**DEAD-002 (ungradeable classification, survival still recorded).** Both
-continuations remain in the registry and both receive a blocked
-exception under the §5 *hypothesis*. That is evidence for the second
-half, not a PASS of “selected GHC behavior”.
-
-**DEAD-003.** Continuation stays live via wait-edge and then receives
-`ASYNC` (positive “can still receive its exception”).
-
----
-
-## R7 — fail, then restore
-
-`make -C spikes/deadlock negative` (`--negative`):
-
-| assertion | defect | observed |
+| ID | status | vs S-2/S-3 |
 |---|---|---|
-| DEAD-001 MVar not independently live | `continuationJavaRoot` (follow ADMIN_ONLY as STRONG) | `status=FAIL mvarIndependent=true blockedDelivered=false` |
-| DEAD-003 no false blocked | `ignoreWaitEdge` | `status=FAIL falseBlocked=true` |
-| DEAD-006 one valid transition | naive `WaitState` on the wait-record | `status=FAIL bad=32` (`takeDeadlock` and `tryWake` both report success) |
-| DEAD-007 exactly one path | unbounded delivery list | `status=FAIL notOne=32` |
-| DEAD-008 registered root live | `skipNativeRegistry` | `status=FAIL prematureDead=true resourceLive=false` |
+| DEAD-001 | PASS | blocked delivered; continuation kept |
+| DEAD-002 | PASS | `classifiedCount=1 classified=[w2]` agrees S-2 |
+| DEAD-003 | PASS | `falseBlocked=false` — no regression |
+| DEAD-004 | PASS | `tidLive=true blockedDelivered=false` agrees S-3 |
+| DEAD-005 | PASS | STM retry classified (S-4) |
+| DEAD-006 | PASS | CAS one-transition |
+| DEAD-007 | PASS | single-slot delivery |
+| DEAD-008 | PASS | native root enumerable |
 
-`r7_unseen=0`. Restored `make test`: DEAD-001/003/006/007/008 `status=PASS`.
+`determined_fail=0 unresolved=0 of 8` `joint=PASS`
 
----
-
-## R2 — DEAD-006 / DEAD-007
-
-N = 32, seed `20260820` (the only frozen contract seed: reachability
-random graphs; **no deadlock-specific seed exists**). Rule-of-three bound
-on a disagreement rate: **~3/32 ≈ 0.09375 (95%)**. That bound is weak.
-
-**Mechanisms (named, structural):**
-
-- DEAD-006: each wait-record holds a `WaitState`. `DeadlockPass` claims
-  it with `takeDeadlock()` before offering `BLOCKED_INDEFINITELY`;
-  `WaitRecord.tryWake()` claims it with `wake()` before offering `WAKE`.
-  `compareAndSet(BLOCKED, *)` — both cannot succeed. The suite builds a
-  real blocked-fiber graph and interleaves pass vs wake; it does not
-  call `WaitState` as a standalone gadget.
-- DEAD-007: single-slot `Delivery.offer` — a second offer returns false.
-
-Matching runs are not a zero-rate claim. Async-vs-blocked *winner* is
-not graded (no frozen document selects the order).
+Artifact `out/dead-outcomes.txt` sha256
+`62bfa5ba371b50369fba78006d3f94d21d2569a178727ae179bf477139204a2c`
 
 ---
 
-## Architecture falsifiers (not observed in the correct configuration)
+## R7 (`r7_unseen=0`)
 
-- **DEAD-001** “continuation’s Java reference prevents detection”:
-  observed **only** under R7 defect. Correct pass: MVar unmarked,
-  blocked delivered, continuation retained.
-- **DEAD-008** “native roots are not enumerable”: the native-frame
-  **table** is enumerable (`natives=1`). No JNI, Unsafe, or Java-stack
-  walk. Skipping the table (R7) causes premature death.
+| rule | defect | observed |
+|---|---|---|
+| S-2 one-participant | `deliverAllUnmarked` | DEAD-002 `classifiedCount=2` FAIL |
+| S-3 ThreadId suppress | `ignoreThreadHandleRoot` | DEAD-004 `blockedDelivered=true` FAIL |
+
+Prior R7s (001, 003, 005–008) still observed FAIL.
 
 ---
 
 ## Porcelain
 
-`git status --porcelain=v1 -uno` (tracked changes):
+`git status --porcelain=v1 -uno`:
 
 ```
-(empty)
+ M spikes/deadlock/out/dead-outcomes.txt
+ M spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java
+ M spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java
+ M spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java
 ```
 
-`git status --porcelain=v1`:
-
-```
-?? spikes/deadlock/
-```
-
-HEAD was not advanced. No writes under `spikes/reachability/`,
-`spikes/stack/`, `goals/`, `docs/adr/`, `oracle/expected/`, or
-`oracle/0001/`.
+No writes outside `spikes/deadlock/`.
