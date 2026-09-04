@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6945,
+  "file_count": 6946,
   "files": [
     {
       "path": ".envrc",
@@ -32588,6 +32588,11 @@
       "path": "oracle/0001/evidence/2026-09-05T080000Z-0001-ffi-regrade-verdict/ffi-cases.txt",
       "bytes": 14839,
       "sha256": "381cbc3d91fe455a4f4d9244ab2b1c9a75905a2ee5eb713fb74d64be54f03f13"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T090000Z-0001-errata-red-gate-commit/README.md",
+      "bytes": 3344,
+      "sha256": "aefc960ff2ba19587c090eaf2b4f907a2ce5a0f6656dc2e7397405624c3aa342"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

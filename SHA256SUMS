@@ -6515,6 +6515,7 @@ b98a790d589365ea1da2451a0fc5897eb845c5232d67359f6fee3abd7bb2159e  oracle/0001/ev
 62bfa5ba371b50369fba78006d3f94d21d2569a178727ae179bf477139204a2c  oracle/0001/evidence/2026-09-05T070000Z-0001-deadlock-repair-verdict/dead-outcomes.txt
 fe66737cb2166ccef1046b69bf0aca19a6777f0243a56d6b0a0b8ae5869da167  oracle/0001/evidence/2026-09-05T080000Z-0001-ffi-regrade-verdict/README.md
 381cbc3d91fe455a4f4d9244ab2b1c9a75905a2ee5eb713fb74d64be54f03f13  oracle/0001/evidence/2026-09-05T080000Z-0001-ffi-regrade-verdict/ffi-cases.txt
+aefc960ff2ba19587c090eaf2b4f907a2ce5a0f6656dc2e7397405624c3aa342  oracle/0001/evidence/2026-09-05T090000Z-0001-errata-red-gate-commit/README.md
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
