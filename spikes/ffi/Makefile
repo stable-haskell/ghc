@@ -22,7 +22,7 @@ JFLAGS := --enable-native-access=ALL-UNNAMED \
           -Djdk.virtualThreadScheduler.parallelism=1 \
           -Djdk.virtualThreadScheduler.maxPoolSize=1
 
-.PHONY: help all build native java run check forbidden determinism uaf-demo repeats repeats-unordered clean
+.PHONY: help all build native java run check forbidden determinism uaf-demo repeats repeats-unordered gate-fail clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -137,7 +137,12 @@ repeats-unordered: build ## Same N without the rendezvous (diagnosis)
 	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
 	  --ffi006-repeats $(LIB) $(N_REPEATS) --no-rendezvous
 
-check: build forbidden run ## Full gate
+# Prove the gate: Main must exit non-zero when a graded assertion fails.
+gate-fail: build $(RESULTS)/c-oracle.txt ## Expect non-zero (used as a proof, not a green gate)
+	$(JAVA) $(JFLAGS) -Dffi.forceFail=true -cp $(BUILD) jvmghc.spike.ffi.Main \
+	  $(LIB) $(RESULTS)/c-oracle.txt $(RESULTS) $(RESULTS)/toolchain.txt
+
+check: build forbidden run ## Full gate; Main exits non-zero on joint/assertion failure
 
 clean: ## Remove build output
 	rm -rf $(BUILD) $(RESULTS)

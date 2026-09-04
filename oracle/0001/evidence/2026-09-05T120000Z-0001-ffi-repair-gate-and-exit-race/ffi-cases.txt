@@ -1,0 +1,177 @@
+# Goal 0001 FFM falsification spike (FFI-001 .. FFI-010)
+# Graded, deterministic observations only. Timing- and
+# environment-dependent numbers are in ffi-measurements.txt.
+
+## toolchain actually used
+cc_resolved_path      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+cc_version            = clang version 21.1.8
+cc_target             = arm64-apple-darwin
+cc_installed_dir      = /nix/store/6kn9qvn44svacm5n7w8drhn2ajs539b2-clang-21.1.8/bin
+cc_pinned_in_flake    = NO (recorded finding: clang is not a flake input)
+cflags                = -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla
+compile_library       = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -dynamiclib -fPIC -o build/libspike.dylib native/spike.c
+compile_c_oracle      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -o build/oracle native/oracle.c build/libspike.dylib
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+java_version          = openjdk version "25.0.3" 2026-04-21 LTS
+javac_version         = javac 25.0.3
+java_flags            = --enable-native-access=ALL-UNNAMED -Djdk.virtualThreadScheduler.parallelism=1 -Djdk.virtualThreadScheduler.maxPoolSize=1
+uname                 = Darwin 25.5.0 arm64
+
+## observations
+FFI-001 oracle_keys=34
+FFI-001 disagreeing_keys=ok
+FFI-001 layout_source=C offsetof/sizeof read back through spike_layout
+FFI-001 struct_has_c_padding=ok
+FFI-001 hfa_returned_by_value=ok
+FFI-001 indirect_return_struct=ok
+FFI-001 control[wrongStructLayout]=fired observed=sum_s(c=c02b000000000000,java=40effe5000000000)
+FFI-001 control[wrongAbiClass(out-of-process)]=fired observed=DID-NOT-REJECT:child-died-exit-134
+FFI-001 FINDING=FFM links a downcall against the layout the caller supplies and has no access to the C declaration, so it cannot detect a wrong layout. The same-size wrong-offset control returns a wrong value; the wrong-size control changes the AAPCS64 argument class and was observed to kill the JVM with SIGSEGV inside spike_sum_s. Layout correctness is therefore a toolchain obligation on the compiler, not a property the platform enforces. This is the same guarantee C itself gives, and it is not a supported path, but it must be an explicit obligation of the goal that generates layouts.
+FFI-002 stub_scope_alive_during_call=true
+FFI-002 upcall_result=ok
+FFI-002 upcall_reached_registered_root=ok
+FFI-002 upcall_ran_on_caller_fiber=ok
+FFI-002 upcall_ran_on_caller_thread=ok
+FFI-002 capability_held_across_upcall=ok
+FFI-002 no_upcall_exception=ok
+FFI-002 stub_alive_during_call=ok
+FFI-002 root_survives_owner_arena_close=ok
+FFI-002 root_gone_after_unregister=ok
+FFI-002 control[dropRootBeforeDowncall]=fired observed=assertion-failed-as-required
+FFI-003 upcall_result=ok
+FFI-003 attached_before_entering_haskell=ok
+FFI-003 attached_fiber_is_bound_and_foreign=ok
+FFI-003 attached_fiber_distinct_from_caller=ok
+FFI-003 no_upcall_exception=ok
+FFI-003 ran_off_the_caller_thread=ok
+FFI-003 confined_stub_from_foreign_thread=returned:5
+FFI-003 FINDING=an upcall stub created in a CONFINED arena was entered successfully from a thread the JVM had never seen. Arena confinement constrains memory access, not upcall entry, so a confined arena gives no protection at the callback boundary. Combined with FFI-009's out-of-process result, the obligation is that callback entry points must never be owner-scoped stubs.
+FFI-003 control[skipAttach]=fired observed=assertion-failed-as-required
+FFI-004 runs=200
+FFI-004 depth=8
+FFI-004 failed_runs=ok
+FFI-004 rate_bound_95pct=no failure in N=200 bounds the per-run failure rate at about 3/200 = 0.015; it does not establish zero
+FFI-004 structural_argument=capability ownership is tested by fiber identity, so re-entry by the current owner returns immediately and no wait can occur; the nonReentrantCapability control shows the wait is real without it
+FFI-004 control[nonReentrantCapability]=fired observed=deadlock: non-reentrant capability acquire timed out at depth 8
+FFI-004 control[upcallClobbersRoots]=fired observed=root loss: depth 0 sees 1 roots, expected 9
+FFI-005 observed=r=1,progress=1,bRanWhileAInForeign=true,capHeldByB=true
+FFI-005 native_call_returned_because_other_fiber_ran=ok
+FFI-005 other_fiber_progressed=ok
+FFI-005 other_fiber_ran_while_caller_in_foreign_frame=ok
+FFI-005 capability_handed_to_other_fiber=ok
+FFI-005 determinism_basis=the native call cannot return until fiber B writes the flag, so B's progress is a causal precondition of the observation, not a race
+FFI-005 control[safeCallKeepsCapability]=fired observed=r=-1,progress=1,bRanWhileAInForeign=false,capHeldByB=true
+FFI-006 observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=true
+FFI-006 call_ran_its_full_budget_no_other_fiber_could_unblock_it=ok
+FFI-006 no_other_fiber_progressed_during_call=ok
+FFI-006 capability_never_left_the_calling_fiber=ok
+FFI-006 observation_not_vacuous_samples_taken=ok
+FFI-006 release_variant_observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
+FFI-006 retention_is_a_runtime_choice_both_ways=ok
+FFI-006 control[unsafeCallReleasesCapability]=fired observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
+FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 sample_after_teardown=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 control[sampleHolderAfterTeardown]=fired observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 S-5=SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: unsafe RETAINS the capability; safe RELEASES it; interruptible DEFERS cancellation to call return.
+FFI-006 agrees_with_S-5_unsafe_retains=ok
+FFI-006 critical_call_blocks_a_jvm_safepoint=ok
+FFI-006 ordinary_downcall_does_not_block_a_jvm_safepoint=ok
+FFI-006 control[criticalOptionOnALongCall]=fired observed=gc-blocked-at-least-100ms
+FFI-006 FINDING=an unsafe-style call modelled with Linker.Option.critical stalls every other thread in the JVM for the duration of the call, because no safepoint can be reached. An ordinary downcall does not. So the safe/unsafe choice on the JVM is not only about the Haskell capability: an unsafe long call stalls host GC process-wide. Threshold 100 ms is a wide margin over the measured baseline, not a calibrated number.
+FFI-007 cooperative=r=1,throwTo=cancel-requested,delivered=ThreadKilled,shortened=true
+FFI-007 cooperative_cancel_requested=ok
+FFI-007 cooperative_native_reported_cancellation=ok
+FFI-007 cooperative_call_shortened=ok
+FFI-007 cooperative_exception_delivered_at_safe_point=ok
+FFI-007 non_cooperative=r=1,throwTo=deferred-no-cancellation-channel,delivered=ThreadKilled,stillPendingWhenCallReturned=true
+FFI-007 non_cooperative_result_is_explicit=ok
+FFI-007 non_cooperative_call_completed_normally=ok
+FFI-007 delivery_deferred_past_the_call=ok
+FFI-007 deferred_exception_delivered_after_the_call=ok
+FFI-007 java_interrupt=r=1,interruptObserved=true,callRanToCompletion=true
+FFI-007 java_interrupt_actually_arrived=ok
+FFI-007 java_interrupt_did_not_abort_the_native_call=ok
+FFI-007 control[interruptibleIgnoresCancel]=fired observed=r=0,throwTo=defect-cancel-not-signalled,delivered=ThreadKilled,shortened=false
+FFI-007 control[skipJavaInterrupt]=fired observed=r=1,interruptObserved=false,callRanToCompletion=true
+FFI-007 BOUND=an interruptible foreign call is cancellable only when the callee cooperates through a channel the caller owns. For arbitrary native code the only available result is deferral to call return, and a native call that never returns wedges its fiber. No mechanism short of force-killing native code changes that, and force-killing is exactly the falsifier.
+FFI-007 S-5=SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled.
+FFI-007 agrees_with_S-5_defer_to_call_return=ok
+FFI-008 use_after_close_read=ok
+FFI-008 closed_segment_downcall=ok
+FFI-008 native_side_never_entered=ok
+FFI-008 confined_cross_thread_access=ok
+FFI-008 double_close=ok
+FFI-008 out_of_bounds=ok
+FFI-008 shared_close_rounds=32
+FFI-008 shared_close_readers_per_round=4
+FFI-008 shared_close_no_unexpected_or_missing_rejection=ok
+FFI-008 shared_close_no_torn_read=ok
+FFI-008 shared_close_every_reader_rejected=ok
+FFI-008 rate_bound_95pct=no unsafe outcome in 128 reader runs bounds the rate at about 3/128 = 0.02344; zero is not established. The structural reason is that shared-arena close performs a JVM thread handshake before unmapping, so a racing access is rejected, not served.
+FFI-008 unsupported_path_reinterpret=DID-NOT-REJECT:returned-a-value
+FFI-008 FINDING=the arena-scoped path is safe in every case above, but MemorySegment.ofAddress(..).reinterpret(..) rebuilds a segment over freed memory with no liveness check at all: out of process it READ and then WROTE freed memory and exited 0, silently. Those two restricted calls must therefore never appear on a path that handles guest-visible memory; `make forbidden` enforces that by scanning the bytecode of every class except the out-of-process probe.
+FFI-008 control[dontCloseArena]=fired observed=assertion-failed-as-required
+FFI-008 control[useLiveSegmentInRejectedCall]=fired observed=assertion-failed-as-required
+FFI-009 observed=live=42,late=-2147483648,rejectedDelta=64,acceptedDelta=1,tokenLive=false,gateAlive=true
+FFI-009 callback_worked_before_close=ok
+FFI-009 late_callback_rejected_with_sentinel=ok
+FFI-009 every_late_call_rejected=ok
+FFI-009 no_late_call_entered_haskell=ok
+FFI-009 token_revoked=ok
+FFI-009 entry_point_still_mapped_no_freed_code_entered=ok
+FFI-009 late_calls=64
+FFI-009 rate_bound_95pct=all 64 late calls were rejected; that bounds a stale-entry rate at about 3/64 = 0.0469 and does not establish zero. The structural reason it cannot happen is that the address handed to native code is a stub in Arena.global(), which is never unmapped, and authority is a token in a live map; there is no moment at which the entry point refers to freed memory.
+FFI-009 unsupported_path_stale_stub=DID-NOT-REJECT:child-died-exit-134
+FFI-009 context_free_signature=live=42,late=-2147483648,rejectedDelta=64,acceptedDelta=1,stubStillMapped=true
+FFI-009 context_free_callback_worked_before_close=ok
+FFI-009 context_free_late_callback_rejected=ok
+FFI-009 context_free_every_late_call_rejected=ok
+FFI-009 context_free_no_late_call_entered_haskell=ok
+FFI-009 context_free_stub_never_unmapped=ok
+FFI-009 BOUND=a C callback signature with no user-data word cannot carry a token, so the only revocable shape is one stub per callback in Arena.global(), which is never unmapped. Revocation then costs one permanently retained upcall stub per distinct callback ever registered. A program that registers callbacks dynamically and without bound accumulates stubs without bound. FFM offers no way to unmap a stub that native code may still call, so this is a platform limitation, not an implementation choice.
+FFI-009 control[skipRevokeOnClose(context-free)]=fired observed=live=42,late=42,rejectedDelta=0,acceptedDelta=2,stubStillMapped=true
+FFI-009 control[skipRevokeOnClose]=fired observed=live=42,late=42,rejectedDelta=0,acceptedDelta=2,tokenLive=true,gateAlive=true
+FFI-009 control[publishRawStub(out-of-process)]=fired observed=DID-NOT-REJECT:child-died-exit-134
+FFI-010 downcalls_in_bound_scope=256
+FFI-010 native_thread_id_identical_across_all_downcalls=ok
+FFI-010 native_thread_local_state_preserved=ok
+FFI-010 scope_definition=the scope graded here is the maximal one a runtime could promise: the whole life of a bound fiber pinned to one dedicated platform thread. A smaller scope would make the observation easier, so the choice cannot flatter the result.
+FFI-010 rate_bound_95pct=identity held across 256 downcalls, bounding a per-call drift rate at about 3/256 = 0.0117; zero is not established by counting. The structural reason is that a platform thread is one OS thread for its whole life.
+FFI-010 platform_thread_rendezvous=tidStable=true,tlsPreserved=true,err=none
+FFI-010 platform_identity_stable_across_deschedule=ok
+FFI-010 virtual_thread_rendezvous=tidStable=true,tlsPreserved=false,err=none
+FFI-010 virtual_threads_cannot_back_a_bound_fiber=ok
+FFI-010 control[boundFiberOnVirtualThread]=fired observed=tidStable=true,tlsPreserved=false,err=none
+
+## per-case outcome
+FFI-001 = PASS
+FFI-001 basis: required observation is stated in full by the matrix and contract: agreement with a C oracle. No policy document is consulted.
+FFI-002 = PASS
+FFI-002 basis: operationalised from RTS-SEMANTICS.md sections 4 and 7 plus the goal's 'stable pointers and root/lifetime registration'. No silent document.
+FFI-003 = PASS
+FFI-003 basis: RTS-SEMANTICS.md section 4 states the rule verbatim: 'Bound callback threads attach before entering Haskell.' Determined, not chosen.
+FFI-004 = PASS
+FFI-004 basis: required observation names no external policy: absence of deadlock and absence of root loss are both directly observable.
+FFI-005 = PASS
+FFI-005 basis: required observation is self contained: other fibers progress. The capability model is RTS-SEMANTICS.md section 1's, not invented here.
+FFI-006 = PASS
+FFI-006 basis: S-5 declares unsafe RETAINS (other fibers on the capability do not progress). Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned rendezvous (A in the foreign frame before B may run). The start-order race (B completing before A enters) is the established cause of the 1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM.
+FFI-007 = PASS-WITH-BOUND
+FFI-007 basis: S-5 declares deferral-to-call-return for arbitrary native code; observed (pending async until popForeign/safePoint; Java interrupt does not abort the downcall). Bound: a never-returning native call wedges its fiber; cooperative cancel exists only through a caller-owned channel. Goal 0015 inherits the related process-wide GC stall of Linker.Option.critical.
+FFI-008 = PASS
+FFI-008 basis: required observation fully stated by the matrix and contract; no policy document is consulted.
+FFI-009 = PASS-WITH-BOUND
+FFI-009 basis: required observation fully stated by the matrix and contract, and met: no late callback entered, in either callback shape. Bounded by the permanently retained stub that a context-free C signature forces, which the FFI goal that builds real callback registration inherits.
+FFI-010 = PASS
+FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved over the maximal scope. The finding that a virtual thread cannot carry a bound fiber is recorded as a design constraint, not a failure.
+
+## negative controls
+controls = 19
+controls_observed_failing = 19
+controls_vacuous = 0
+
+## tally
+{PASS=8, PASS-WITH-BOUND=2}
+failed_assertions_by_case = {}
+joint_ffi = PASS-WITH-BOUND

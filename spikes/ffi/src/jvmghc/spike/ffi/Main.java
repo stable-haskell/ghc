@@ -36,6 +36,7 @@ public final class Main {
             System.out.println("N=" + n + " flips=" + flips
                     + " rule-of-three-bound~=" + (3.0 / n)
                     + " rendezvous=" + rendezvous);
+            System.exit(flips == 0 ? 0 : 1);
             return;
         }
         Path lib = Path.of(args[0]);
@@ -82,7 +83,11 @@ public final class Main {
         Cases2.ffi009(64, staleStub);
         Cases2.ffi010(256);
 
-        write(results, oracleOut, toolchain, lib);
+        if (Boolean.getBoolean("ffi.forceFail")) {
+            Chk.ok("GATE", "forced_failure", false);
+        }
+        int code = write(results, oracleOut, toolchain, lib);
+        System.exit(code);
     }
 
     interface BoolProbe { boolean run(); }
@@ -144,7 +149,8 @@ public final class Main {
             "FFI-001", "FFI-002", "FFI-003", "FFI-004", "FFI-005",
             "FFI-006", "FFI-007", "FFI-008", "FFI-009", "FFI-010");
 
-    private static void write(Path results, Path oracleOut, Path toolchain, Path lib)
+    /** @return 0 iff joint is a PASS variant and no graded assertion failed */
+    private static int write(Path results, Path oracleOut, Path toolchain, Path lib)
             throws IOException {
         List<String> out = new ArrayList<>();
         out.add("# Goal 0001 FFM falsification spike (FFI-001 .. FFI-010)");
@@ -197,5 +203,8 @@ public final class Main {
         Files.write(results.resolve("ffi-measurements.txt"), meas);
 
         System.out.println(String.join("\n", out));
+        boolean passVariant = "PASS".equals(joint) || "PASS-WITH-BOUND".equals(joint);
+        boolean anyFailed = Chk.failed.values().stream().anyMatch(v -> v > 0);
+        return (passVariant && !anyFailed) ? 0 : 1;
     }
 }

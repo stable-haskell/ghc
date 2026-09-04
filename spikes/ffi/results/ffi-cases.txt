@@ -71,6 +71,8 @@ FFI-006 retention_is_a_runtime_choice_both_ways=ok
 FFI-006 control[unsafeCallReleasesCapability]=fired observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
 FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
 FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 sample_after_teardown=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 control[sampleHolderAfterTeardown]=fired observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
 FFI-006 S-5=SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: unsafe RETAINS the capability; safe RELEASES it; interruptible DEFERS cancellation to call return.
 FFI-006 agrees_with_S-5_unsafe_retains=ok
 FFI-006 critical_call_blocks_a_jvm_safepoint=ok
@@ -165,8 +167,8 @@ FFI-010 = PASS
 FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved over the maximal scope. The finding that a virtual thread cannot carry a bound fiber is recorded as a design constraint, not a failure.
 
 ## negative controls
-controls = 18
-controls_observed_failing = 18
+controls = 19
+controls_observed_failing = 19
 controls_vacuous = 0
 
 ## tally

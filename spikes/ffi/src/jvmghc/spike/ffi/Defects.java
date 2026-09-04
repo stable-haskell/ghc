@@ -32,6 +32,11 @@ final class Defects {
      * to be; the graded path pins a rendezvous instead.
      */
     static boolean bCompletesBeforeAEntersCall = false;
+    /**
+     * FFI-006: sample cap.holder() after A has already left the call window
+     * (the torn exit the old observer could see). Retention may still hold.
+     */
+    static boolean sampleHolderAfterTeardown = false;
     /** FFI-007: do not honour the cancel request on an interruptible frame. */
     static boolean interruptibleIgnoresCancel = false;
     /** FFI-007: do not actually send the Java interrupt, making the

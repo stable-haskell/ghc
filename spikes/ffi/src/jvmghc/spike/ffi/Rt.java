@@ -76,6 +76,8 @@ final class Rt {
         private final ReentrantLock lock = new ReentrantLock();
         private final Condition free = lock.newCondition();
         private Fiber holder;
+        /** True only while the unsafe-call observation window is open. */
+        private boolean inCall;
         volatile long handoffs;
 
         Capability(String name) { this.name = name; }
@@ -119,6 +121,38 @@ final class Rt {
             lock.lock();
             try {
                 if (holder == f) { holder = null; free.signalAll(); }
+            } finally { lock.unlock(); }
+        }
+
+        /**
+         * Open the FFI-006 observation window. Must be called after acquire
+         * (and after pushForeign). {@code inCall} and {@code holder} are only
+         * mutated under this lock.
+         */
+        void enterCallWindow() {
+            lock.lock();
+            try { inCall = true; } finally { lock.unlock(); }
+        }
+
+        /**
+         * Close the observation window BEFORE popForeign/release. An observer
+         * that reads {@code inCall} and {@code holder} in one critical section
+         * therefore cannot see {@code inCall && holder != A} from teardown.
+         */
+        void leaveCallWindow() {
+            lock.lock();
+            try { inCall = false; } finally { lock.unlock(); }
+        }
+
+        /**
+         * @return 1 if still in the window and held by {@code f}, 0 if the
+         *     window is closed, -1 if in the window but not held by {@code f}.
+         */
+        int sampleCallWindow(Fiber f) {
+            lock.lock();
+            try {
+                if (!inCall) return 0;
+                return holder == f ? 1 : -1;
             } finally { lock.unlock(); }
         }
     }

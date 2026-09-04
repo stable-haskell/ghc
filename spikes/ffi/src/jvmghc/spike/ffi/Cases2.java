@@ -41,14 +41,19 @@ final class Cases2 {
                     Rt.enter(a);
                     cap.acquire(a);
                     Rt.pushForeign(a, Rt.CallKind.UNSAFE, null);
+                    cap.enterCallWindow();
                     aInCall.countDown();
                     nativeResult[0] = (int) Native.block_until.invoke(flag, 1, budgetUs);
                     progressAtReturn[0] = b.progress;
+                    // Close the observation window before pop/release so the
+                    // observer cannot sample holder after teardown.
+                    cap.leaveCallWindow();
                     Rt.popForeign(a);
                     cap.release(a);
                     Rt.leave();
                 } catch (Throwable t) {
                     nativeResult[0] = -3;
+                    cap.leaveCallWindow();
                     aInCall.countDown();
                 }
             }, "fiber-A");
@@ -82,10 +87,15 @@ final class Cases2 {
                     return;
                 }
                 long deadline = System.nanoTime() + 5_000_000_000L;
-                while (a.foreignFrames.isEmpty() && System.nanoTime() < deadline) Thread.onSpinWait();
-                while (!a.foreignFrames.isEmpty() && System.nanoTime() < deadline) {
+                while (System.nanoTime() < deadline) {
+                    int s = cap.sampleCallWindow(a);
+                    if (s == 0) {
+                        break;
+                    }
                     samples[0]++;
-                    if (cap.holder() != a) holderAlwaysA[0] = false;
+                    if (s < 0) {
+                        holderAlwaysA[0] = false;
+                    }
                 }
             }, "observer");
 
@@ -114,6 +124,9 @@ final class Cases2 {
                 tb.join();
                 obs.join();
             }
+        }
+        if (Defects.sampleHolderAfterTeardown && cap.holder() != a) {
+            holderAlwaysA[0] = false;
         }
         return "r=" + nativeResult[0] + ",progressAtReturn=" + progressAtReturn[0]
                 + ",samples=" + (samples[0] > 0 ? "nonzero" : "zero")
@@ -157,6 +170,12 @@ final class Cases2 {
         Defects.bCompletesBeforeAEntersCall = false;
         Chk.note("FFI-006", "b_first_start_order", race);
         Chk.control("FFI-006", "bCompletesBeforeAEntersCall", retentionHolds(race), race);
+
+        Defects.sampleHolderAfterTeardown = true;
+        String torn = unsafeLongCall(400_000L);
+        Defects.sampleHolderAfterTeardown = false;
+        Chk.note("FFI-006", "sample_after_teardown", torn);
+        Chk.control("FFI-006", "sampleHolderAfterTeardown", retentionHolds(torn), torn);
 
         Chk.note("FFI-006", "S-5",
                 "SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: "
