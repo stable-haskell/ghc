@@ -40,6 +40,28 @@ crosscheck: test ## Third-party corpus cross-check: tracer vs the independent re
 	@cd reference && python3 cli.py corpus            > ../$(OUT)/xcheck/corpus.json
 	@cd reference && python3 cli.py corpus-decisions  > ../$(OUT)/xcheck/decisions.json
 	@$(JAVAC) --release 25 -cp $(OUT) -d $(OUT)/xcheck CorpusCross.java Json.java
-	@java -cp "$(OUT):$(OUT)/xcheck" CorpusCross $(OUT)/xcheck/corpus.json $(OUT)/xcheck/decisions.json with_value
+	@java -cp "$(OUT):$(OUT)/xcheck" CorpusCross $(OUT)/xcheck/corpus.json $(OUT)/xcheck/decisions.json with_value chaotic_forward
 
-verify: test negative crosscheck mutants
+crosscheck-control: crosscheck ## R7 for the cross-check itself: a defect the OLD comparison could not see must fail the widened one
+	@# 2026-09-05. The activation-only comparison agreed 32/32 and was nearly
+	@# powerless: `activated` is the least fixed point of a monotone operator, so
+	@# it is identical under every enumeration order and a tracer can get the weak
+	@# bookkeeping entirely wrong while still agreeing on it. Defect.NEVER_CLEAR is
+	@# exactly such a defect. This target REQUIRES it to fail the widened check,
+	@# and requires `activated` to still agree -- if activation moved, the defect
+	@# would be caught by the old comparison too and would prove nothing about the
+	@# widening.
+	@if java -cp "$(OUT):$(OUT)/xcheck" CorpusCross $(OUT)/xcheck/corpus.json \
+	    $(OUT)/xcheck/decisions.json with_value chaotic_forward NEVER_CLEAR \
+	    > $(OUT)/xcheck/control.log 2>&1; then \
+	  echo "CONTROL DID NOT FIRE: widened cross-check passed under Defect.NEVER_CLEAR"; \
+	  exit 1; \
+	fi
+	@grep -q '^    activated agree=32 disagree=0' $(OUT)/xcheck/control.log || { \
+	  echo "CONTROL PROVES NOTHING: activation moved under NEVER_CLEAR, so the"; \
+	  echo "old activation-only comparison would have caught it too"; \
+	  grep '^    activated' $(OUT)/xcheck/control.log; exit 1; }
+	@echo "crosscheck-control fired: NEVER_CLEAR fails the widened check while"
+	@echo "  activated agree=32 disagree=0 -- invisible to the activation-only comparison"
+
+verify: test negative crosscheck crosscheck-control mutants

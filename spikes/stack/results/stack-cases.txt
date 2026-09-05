@@ -18,7 +18,7 @@ STACK-002  PASS
     PASS  mutual recursion result correct at every n
     PASS  direct calls in the SCC are bounded, not unbounded
     PASS  accelerator depth within frozen cap
-    NEG  OBSERVED-FAILING  unboundedAccel: bounded SCC direct-call depth :: with the bounce removed the accelerator gives depth 501 at n=500 and 2001 at n=2000; bounded gives {500=65, 1000=65, 2000=65}
+    NEG  OBSERVED-FAILING  unboundedAccel: bounded SCC direct-call depth :: with the bounce removed the accelerator gives depth 501 at n=500 and a host java.lang.StackOverflowError at n=2000; bounded gives {500=65, 1000=65, 2000=65}
     accelerator max Java frames by SCC depth: {500=65, 1000=65, 2000=65}
 
 STACK-003  PASS

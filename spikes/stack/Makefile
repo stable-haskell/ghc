@@ -42,7 +42,22 @@ determinism: build ## Run twice and require byte-identical results
 	@cp results/stack-cases.txt results/run-b.txt
 	@diff -u results/run-a.txt results/run-b.txt && echo "deterministic across two runs"
 
-check: build forbidden run ## Full gate
+negative: build ## R7 for the exit wiring: a red joint MUST make this spike exit non-zero
+	@# 2026-09-05. Until today this spike had no System.exit at all, so `make
+	@# check` returned 0 on `JOINT stack: FAIL-ARCHITECTURE` and every "verified,
+	@# exit 0" claim about it was empty. This target injects a deliberate
+	@# FAIL-ARCHITECTURE case as data and REQUIRES the non-zero exit.
+	@if $(JAVA) -Xss1m -cp $(BUILD) jvmghc.spike.stack.Main $(BUILD) \
+	    --r7-force-red > $(BUILD)/forced-red.log 2>&1; then \
+	  echo "CONTROL DID NOT FIRE: a FAIL-ARCHITECTURE joint still exited 0"; \
+	  grep '^JOINT' $(BUILD)/forced-red.log; exit 1; \
+	fi
+	@grep -q '^JOINT stack: FAIL-ARCHITECTURE' $(BUILD)/forced-red.log || { \
+	  echo "CONTROL FIRED FOR THE WRONG REASON: expected a FAIL-ARCHITECTURE joint"; \
+	  grep '^JOINT' $(BUILD)/forced-red.log; exit 1; }
+	@echo "negative control fired: FAIL-ARCHITECTURE joint exits non-zero"
+
+check: build forbidden run negative ## Full gate
 
 clean: ## Remove build output
 	rm -rf $(BUILD) results

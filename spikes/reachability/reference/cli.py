@@ -35,6 +35,16 @@ from runner import Runner
 
 POLICIES = (FinalizerPolicy.LITERAL_PSEUDOCODE, FinalizerPolicy.WITH_VALUE)
 
+#: 2026-09-05.  Every mode the model implements, emitted so a cross-check can
+#: compare against the one the OTHER implementation actually runs.  The tracer
+#: mutates its mark set inside the weak loop (SemanticPass.java, the
+#: traceStrong calls in the record loop), which is CHAOTIC_FORWARD, not
+#: SYNCHRONOUS.  Round counts are mode-dependent by Mode's own docstring, so a
+#: cross-check that reads only the SYNCHRONOUS decisions can compare the
+#: activation set but NOT the round count.  Emitting all three costs one pass
+#: per mode and lets the reader pick the comparable one.
+MODES = (Mode.SYNCHRONOUS, Mode.CHAOTIC_FORWARD, Mode.CHAOTIC_REVERSE)
+
 
 def emit_cases() -> dict[str, object]:
     return {
@@ -66,12 +76,13 @@ def emit_corpus_decisions() -> dict[str, object]:
             "3/32 = 9.4% (95%); it does not establish zero"
         ),
         "decisions": {
-            str(policy): [
-                semantic_pass(
-                    g, finalizer_policy=policy, mode=Mode.SYNCHRONOUS
-                ).as_dict()
-                for g in graphs
-            ]
+            str(policy): {
+                str(mode): [
+                    semantic_pass(g, finalizer_policy=policy, mode=mode).as_dict()
+                    for g in graphs
+                ]
+                for mode in MODES
+            }
             for policy in POLICIES
         },
     }

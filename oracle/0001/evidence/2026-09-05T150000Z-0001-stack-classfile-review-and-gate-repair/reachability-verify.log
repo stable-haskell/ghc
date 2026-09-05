@@ -1,0 +1,104 @@
+make: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/reachability'
+mkdir -p out
+javac --release 25 -d out src/ghcjvm/reachability/HeapObject.java src/ghcjvm/reachability/HrpCases.java src/ghcjvm/reachability/UnclassifiedFieldException.java src/ghcjvm/reachability/EdgeKind.java src/ghcjvm/reachability/PassResult.java src/ghcjvm/reachability/Heap.java src/ghcjvm/reachability/Defect.java src/ghcjvm/reachability/SemanticPass.java src/ghcjvm/reachability/HrpMain.java src/ghcjvm/reachability/WeakRecord.java
+java -Xverify:all -cp out ghcjvm.reachability.HrpMain
+frozen_oracle_path=/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/expected/0001/programs.json
+HRP-001 pass=true obs=("HRP-001",1,True,True) oracle_shape=("HRP-001",1,True,True) detail=keyMarked=true valueMarked=true retrievable=true
+HRP-001 oracle_agree=true spike=("HRP-001",1,True,True) frozen_file=("HRP-001",1,True,True)
+HRP-002 pass=true obs=("HRP-002",True) oracle_shape=("HRP-002",True) detail=keyMarked=false valueMarked=false retrievable=false rounds=1
+HRP-002 oracle_agree=true spike=("HRP-002",True) frozen_file=("HRP-002",True)
+HRP-003 pass=true obs=("HRP-003",True,True) oracle_shape=("HRP-003",True,True) detail=v1=true v2=true rounds=3 onePassMissesV2=true onePassV1=true onePassV2=false
+HRP-003 oracle_agree=true spike=("HRP-003",True,True) frozen_file=("HRP-003",True,True)
+HRP-004 pass=true obs=allInactive=true adminEdgeNotFollowed=true detail=defects=none anyMarked=false anyRetrievable=false rounds=1 adminEdges=2 resourceMarked=false
+HRP-005 pass=true obs=clearCount=1 finalizerScheduleCount=1 detail=liveVal=true deadVal=false
+HRP-006 pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=true clearedStaysOut=true retrievable=false detail=finSched=1 clearCount=1 defects=none S-1=clearing-is-terminal
+HRP-007 pass=VACUOUS obs=recordsAvailable=true stillInactive=true detail=registry=5/5 adminRetained=9/9 mechanism=admin registry holds ordinary Java fields; host GC cannot drop them VACUITY=assertion true by construction on the shipped path; see javadoc
+HRP-008 pass=VACUOUS obs=N=32 stable=true rule-of-three-bound=N/A-VACUOUS detail=mechanism=admin-retained ordinary Java fields; host GC cannot change the classified graph VACUITY=System.gc() cannot perturb a strongly held graph; the N=32 loop is a determinism check on a pure function and its 3/N bounds nothing about host GC
+HRP-009 pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=true detail=maxRounds=1024 maxObjects=10000 roundCap="HRP max fixed-point rounds exceeded: 3" objectCap="HRP max objects exceeded: 10001"
+HRP-010 pass=true obs=failedClosed=true detail=HRP-010 unclassified field on a -> b
+HRP-A09 pass=true obs=confluent=true finalizerActivated=true wcSurvives=true detail=forward{FA=true V2=true wc=ACTIVE} reverse{FA=true V2=true wc=ACTIVE} forwardMarked=[FA, K, K2, R, V, V2] reverseMarked=[FA, K, K2, R, V, V2] guard=key-conditioned note=not-a-frozen-matrix-row; tests the 2026-09-05 A-09 amendment
+failed=0 graded=9 vacuous=2 of 11
+oracle_disagree=0
+joint=PASS-WITH-BOUND
+artifact out/hrp-outcomes.txt sha256=4d862e24031bd6cefcd4f92db973f038ac698ec33bbcc8f3b732b070bbae812a
+java -Xverify:all -cp out ghcjvm.reachability.HrpMain --reintroduce-admin-roots
+R7 HRP-001 drop-value-activation defect_on_pass=false defect_off_pass=true obs=("HRP-001",1,True,False)
+R7 observed FAIL of HRP-001 under drop-value-activation
+R7 HRP-002 weak-fields-are-semantic-roots defect_on_pass=false defect_off_pass=true obs=("HRP-002",False)
+R7 observed FAIL of HRP-002 under weak-fields-are-semantic-roots
+R7 HRP-002 never-clear defect_on_pass=false defect_off_pass=true obs=("HRP-002",False)
+R7 observed FAIL of HRP-002 under never-clear
+R7 HRP-003 single-weak-scan defect_on_pass=false defect_off_pass=true obs=("HRP-003",True,False)
+R7 observed FAIL of HRP-003 under single-weak-scan
+R7 HRP-003 reverse-weak-order defect_on_pass=false defect_off_pass=true obs=("HRP-003",True,True)
+R7 observed FAIL of HRP-003 under reverse-weak-order
+R7 HRP-004 admin-roots-semantic defect_on_pass=false defect_off_pass=true obs=allInactive=false adminEdgeNotFollowed=false
+R7 observed FAIL of HRP-004 under admin-roots-semantic
+R7 HRP-004 admin-roots-in-mark-set defect_on_pass=false defect_off_pass=true obs=allInactive=false adminEdgeNotFollowed=true
+R7 observed FAIL of HRP-004 under admin-roots-in-mark-set
+R7 HRP-004 follow-admin-edges-as-strong defect_on_pass=false defect_off_pass=true obs=allInactive=true adminEdgeNotFollowed=false
+R7 observed FAIL of HRP-004 under follow-admin-edges-as-strong
+R7 HRP-005 repeat-finalization defect_on_pass=false defect_off_pass=true obs=clearCount=2 finalizerScheduleCount=2
+R7 observed FAIL of HRP-005 under repeat-finalization
+R7 HRP-006 process-cleared-records defect_on_pass=false defect_off_pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=true clearedStaysOut=false retrievable=false
+R7 observed FAIL of HRP-006 under process-cleared-records
+R7 HRP-006 reactivate-cleared-if-key-marked defect_on_pass=false defect_off_pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=false clearedStaysOut=false retrievable=true
+R7 observed FAIL of HRP-006 under reactivate-cleared-if-key-marked
+R7 HRP-007 drop-admin-retention defect_on_pass=false defect_off_pass=true obs=recordsAvailable=false stillInactive=true
+R7 observed FAIL of HRP-007 under drop-admin-retention
+R7 HRP-008 drop-admin-retention-mid-loop defect_on_pass=false defect_off_pass=true obs=N=32 stable=false rule-of-three-bound=N/A-VACUOUS
+R7 observed FAIL of HRP-008 under drop-admin-retention-mid-loop
+R7 HRP-009 no-round-cap defect_on_pass=false defect_off_pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=false objectCapFailsClosed=true
+R7 observed FAIL of HRP-009 under no-round-cap
+R7 HRP-009 no-object-cap defect_on_pass=false defect_off_pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=false
+R7 observed FAIL of HRP-009 under no-object-cap
+R7 HRP-010 ignore-unclassified defect_on_pass=false defect_off_pass=true obs=failedClosed=false
+R7 observed FAIL of HRP-010 under ignore-unclassified
+R7 HRP-A09 literal-value-only-guard defect_on_pass=false defect_off_pass=true obs=confluent=false finalizerActivated=false wcSurvives=false
+R7 observed FAIL of HRP-A09 under literal-value-only-guard
+R7 HRP-A09 drop-finalizer-activation defect_on_pass=false defect_off_pass=true obs=confluent=true finalizerActivated=false wcSurvives=false
+R7 observed FAIL of HRP-A09 under drop-finalizer-activation
+r7_controls=18 r7_rows_covered=11 [HRP-001, HRP-002, HRP-003, HRP-004, HRP-005, HRP-006, HRP-007, HRP-008, HRP-009, HRP-010, HRP-A09] r7_defects=17
+r7_unrestored=0
+r7_unseen=0
+policy=with_value mode=chaotic_forward graphs=32 agree=32 disagree=0 missing=0
+per-key agreement (of 32):
+    activated agree=32 disagree=0
+    rounds agree=32 disagree=0
+    weak_live agree=32 disagree=0
+    weak_cleared_now agree=32 disagree=0
+    finalizers_scheduled_now agree=32 disagree=0
+    finalizers_scheduled_total agree=32 disagree=0
+    weak_cleared_total agree=32 disagree=0
+    productive_rounds DERIVED-from-rounds identity holds=32 broken=0
+model mode-invariance of activated: modes=[synchronous, chaotic_forward, chaotic_reverse] agree=64 disagree=0
+trivial_empty_vs_empty=8 informative=24
+rule_of_three_bound naive~=0.094 informative~=0.125 (agreement bounds a disagreement rate; it does NOT establish zero)
+NOT covered: one pass per graph, so HRP-005 exactly-once across SUCCESSIVE passes and HRP-006 terminality of clearing still have no model-agreement evidence -- a single pass cannot re-clear a record. No power over the admin-edge axis: the corpus generator emits admin_roots but the tracer's answer is compared only where both sides already agree admin edges are unfollowed.
+order-sensitivity control: reversing the weak list changed rounds on 7 of 32 graphs; activated disagreements under reversal=0 (activation is order-invariant; the round count is NOT, which is why the harness must pin the order before comparing it)
+crosscheck-control fired: NEVER_CLEAR fails the widened check while
+  activated agree=32 disagree=0 -- invisible to the activation-only comparison
+python3 r7-mutants.py
+BASELINE   suite=0 gate=0 green
+R01    suite=1 gate=2 KILLED   by=suite,gate   delete the finalizer traceStrong (finalizer never activated)
+R02    suite=1 gate=2 KILLED   by=suite,gate   revert dc46016: shipped guard becomes the literal value-only reading
+R03    suite=1 gate=2 KILLED   by=suite,gate   traceStrong follows ADMIN_ONLY edges as strong
+R04    suite=1 gate=2 KILLED   by=suite,gate   remove the round-cap throw
+R05    suite=0 gate=0 SURVIVED by=-            remove the clearing-loop ACTIVE guard  [EQUIVALENT MUTANT: clearOnce() returns immediately when state==CLEARED, so calling it on a cleared record has no effect; dropping the caller's ACTIVE test changes no behaviour. Killable only together with R12 (see R15).]
+R06    suite=1 gate=2 KILLED   by=suite,gate   remove the MAX_OBJECTS throw
+R07    suite=1 gate=2 KILLED   by=suite,gate   remove the UNCLASSIFIED fail-closed throw
+R08    suite=1 gate=2 KILLED   by=suite,gate   never clear inactive weak records
+R09    suite=1 gate=2 KILLED   by=suite,gate   drop the weak value activation
+R10    suite=1 gate=2 KILLED   by=suite,gate   always reverse the weak-list enumeration order
+R11    suite=1 gate=2 KILLED   by=suite,gate   weak loop no longer skips CLEARED records
+R12    suite=0 gate=0 SURVIVED by=-            clearOnce loses its idempotence guard  [EQUIVALENT MUTANT: clearOnce() has exactly one caller and that caller already tests state==ACTIVE, so the early return is never taken; removing it changes no behaviour. Killable only together with R05 (see R15).]
+R13    suite=1 gate=2 KILLED   by=suite,gate   admin roots always seeded as semantic (positive control)
+R14    suite=0 gate=2 KILLED   by=gate         adminRetained() returns nothing
+R15    suite=1 gate=2 KILLED   by=suite,gate   BOTH exactly-once guards removed (R05+R12 together)
+R16    suite=0 gate=2 KILLED   by=gate         HRP-004 loses its administrative object and ADMIN_ONLY edges
+R17    suite=1 gate=2 KILLED   by=suite,gate   HRP-004(b) continuation edge reclassified ADMIN_ONLY -> STRONG
+
+mutants=17 killed=15 survived=2 ['R05', 'R12']
+unexpected=0 []
+artifact out/r7-mutation-report.txt
+make: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/reachability'

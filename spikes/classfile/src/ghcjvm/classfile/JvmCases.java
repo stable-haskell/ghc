@@ -7,7 +7,16 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Executable JVM-001..006. Frozen pins are read from {@link Limits}, never retuned. */
+/**
+ * Executable JVM-001..006. Frozen pins are read from {@link Limits}, never retuned.
+ *
+ * <p>VERDICT RULE: a row's verdict is a function of what was OBSERVED, never of
+ * which R7 defect flag was switched on. A control that reads its own flag
+ * ({@code pass = !noSplit && ...}) reports FAIL whether or not the defect had
+ * any effect, so it measures nothing: neutering the defect leaves it green.
+ * Each row therefore names the first observation that is wrong -- its
+ * falsifier -- and the R7 driver asserts that specific falsifier.
+ */
 public final class JvmCases {
   public record Outcome(
       String id,
@@ -15,9 +24,16 @@ public final class JvmCases {
       boolean specDetermined,
       String silentDocument,
       String observation,
-      String detail) {}
+      String detail,
+      /** The observation that made this row fail, or null when it passed. */
+      String falsifier) {}
 
   private JvmCases() {}
+
+  private static Outcome outcome(String id, String falsifier, String observation, String detail) {
+    return new Outcome(
+        id, falsifier == null ? "PASS" : "FAIL", true, null, observation, detail, falsifier);
+  }
 
   public static List<Outcome> runAll(Path pathA, Path pathB, Path loadCp, Path srcDir)
       throws Exception {
@@ -31,27 +47,58 @@ public final class JvmCases {
     return out;
   }
 
+  /**
+   * Falsifier shared by the two splitting rows (JVM-001 straight-line,
+   * JVM-002 tableswitch). First wrong observation wins.
+   */
+  private static String splitFalsifier(Compiled c) {
+    if (c.emitError != null) {
+      return "emit-error";
+    }
+    if (c.plan.rejected) {
+      return "plan-rejected";
+    }
+    if (c.v == null) {
+      return "no-classes-emitted";
+    }
+    if (c.overBlock()) {
+      return "over-split-block";
+    }
+    if (c.methodCount() <= 1) {
+      return "not-split";
+    }
+    return verifyFalsifier(c.v, true);
+  }
+
+  /** Falsifier for the verification observations common to every emitting row. */
+  private static String verifyFalsifier(Verifiers.Report v, boolean checkPool) {
+    if (v.libraryErrors > 0) {
+      return "library-verify-error";
+    }
+    if (v.parseErrors > 0) {
+      return "unparseable-class";
+    }
+    if (v.anyOverMethod) {
+      return "over-method-code";
+    }
+    if (checkPool && v.anyOverPool) {
+      return "over-pool";
+    }
+    if (!v.xverifyAccept) {
+      // A class the JVM never saw is not a class the JVM rejected.
+      return v.xverifyNotFound ? "jvm-class-not-found" : "jvm-refused";
+    }
+    return null;
+  }
+
   public static Outcome jvm001(boolean noSplit, Path dest, Path loadCp) throws Exception {
     Options opt = Options.correct();
     opt.noSplit = noSplit;
     Compiled c = compile(Generator.jvm001(), opt, dest.resolve("j001"), loadCp);
-    boolean splitOk = !c.overBlock() && c.methodCount() > 1;
-    boolean ver =
-        c.plan.rejected == false
-            && c.v != null
-            && c.v.libraryErrors == 0
-            && c.v.xverifyAccept
-            && !c.v.anyOverMethod
-            && !c.v.anyOverPool;
-    boolean pass = !noSplit && splitOk && ver;
-    if (noSplit) {
-      pass = false;
-    }
-    return new Outcome(
+    String falsifier = splitFalsifier(c);
+    return outcome(
         "JVM-001",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "pairs="
             + Generator.jvm001().straightPairs()
             + " methods="
@@ -64,6 +111,8 @@ public final class JvmCases {
             + c.overBlock()
             + " libErr="
             + (c.v == null ? -1 : c.v.libraryErrors)
+            + " parseErr="
+            + (c.v == null ? -1 : c.v.parseErrors)
             + " xverify="
             + (c.v != null && c.v.xverifyAccept),
         "noSplit=" + noSplit + " seed=" + Limits.SEED + " xdetail=" + (c.v == null ? "" : c.v.xverifyDetail));
@@ -74,22 +123,10 @@ public final class JvmCases {
     opt.noSplit = noSplit;
     Ir ir = Generator.jvm002();
     Compiled c = compile(ir, opt, dest.resolve("j002"), loadCp);
-    boolean splitOk = !c.overBlock() && c.methodCount() > 1;
-    boolean ver =
-        c.v != null
-            && c.v.libraryErrors == 0
-            && c.v.xverifyAccept
-            && !c.v.anyOverMethod
-            && !c.v.anyOverPool;
-    boolean pass = !noSplit && splitOk && ver;
-    if (noSplit) {
-      pass = false;
-    }
-    return new Outcome(
+    String falsifier = splitFalsifier(c);
+    return outcome(
         "JVM-002",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "cases="
             + ir.switchCases()
             + " methods="
@@ -100,6 +137,8 @@ public final class JvmCases {
             + c.overBlock()
             + " libErr="
             + (c.v == null ? -1 : c.v.libraryErrors)
+            + " parseErr="
+            + (c.v == null ? -1 : c.v.parseErrors)
             + " xverify="
             + (c.v != null && c.v.xverifyAccept),
         "noSplit=" + noSplit + " maxCasesPerBlock=" + Splitter.maxSwitchCasesPerBlock());
@@ -110,22 +149,26 @@ public final class JvmCases {
     opt.noShard = noShard;
     Ir ir = Generator.jvm003();
     Compiled c = compile(ir, opt, dest.resolve("j003"), loadCp);
-    boolean sharded = c.emitted.size() > 1;
-    boolean ver =
-        c.v != null
-            && c.v.libraryErrors == 0
-            && c.v.xverifyAccept
-            && !c.v.anyOverPool
-            && !c.v.anyOverMethod;
-    boolean pass = !noShard && sharded && ver;
-    if (noShard) {
-      pass = false;
+    // BOUND: maxFieldsPerClass() is a conservative cap (4 pool entries per
+    // field plus 64), so the unsharded class here holds ~16381 pool entries
+    // and never approaches POOL_MAX=65535. The observable claim this row can
+    // falsify is therefore "the splitter shards past the cap", witnessed by
+    // the emitted class count -- not "the JVM saw an oversized pool".
+    String falsifier;
+    if (c.emitError != null) {
+      falsifier = "emit-error";
+    } else if (c.plan.rejected) {
+      falsifier = "plan-rejected";
+    } else if (c.v == null) {
+      falsifier = "no-classes-emitted";
+    } else if (c.emitted.size() <= 1) {
+      falsifier = "not-sharded";
+    } else {
+      falsifier = verifyFalsifier(c.v, true);
     }
-    return new Outcome(
+    return outcome(
         "JVM-003",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "symbols="
             + ir.symbols().size()
             + " classes="
@@ -136,6 +179,8 @@ public final class JvmCases {
             + Limits.POOL_MAX
             + " overPool="
             + (c.v != null && c.v.anyOverPool)
+            + " parseErr="
+            + (c.v == null ? -1 : c.v.parseErrors)
             + " xverify="
             + (c.v != null && c.v.xverifyAccept),
         "noShard=" + noShard + " maxFieldsPerClass=" + Splitter.maxFieldsPerClass());
@@ -146,18 +191,17 @@ public final class JvmCases {
     opt.badStack = badStack;
     Ir ir = Generator.jvm004();
     Compiled c = compile(ir, opt, dest.resolve("j004"), loadCp);
-    boolean ver =
-        c.emitError == null
-            && c.v != null
-            && c.v.libraryErrors == 0
-            && c.v.xverifyAccept
-            && !c.v.anyOverMethod;
-    boolean pass = ver;
-    return new Outcome(
+    String falsifier;
+    if (c.emitError != null) {
+      falsifier = "emit-error";
+    } else if (c.v == null) {
+      falsifier = "no-classes-emitted";
+    } else {
+      falsifier = verifyFalsifier(c.v, false);
+    }
+    return outcome(
         "JVM-004",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "depth="
             + ir.nestDepth()
             + " methods="
@@ -200,22 +244,23 @@ public final class JvmCases {
         mismatches++;
       }
     }
-    boolean pass =
-        !embedPath
-            && pathsDiffer
-            && structural.isEmpty()
-            && mismatches == 0
-            && n == 30;
-    if (embedPath) {
-      pass = false;
+    String falsifier;
+    if (n != 30) {
+      falsifier = "wrong-N"; // frozen pin guard, not a calibration knob
+    } else if (!pathsDiffer) {
+      falsifier = "paths-not-distinct";
+    } else if (!structural.isEmpty()) {
+      falsifier = "structural-hit";
+    } else if (mismatches > 0) {
+      falsifier = "fingerprint-mismatch";
+    } else {
+      falsifier = null;
     }
     String pathAabs = pathA.toAbsolutePath().toString();
     String pathBabs = pathB.toAbsolutePath().toString();
-    return new Outcome(
+    return outcome(
         "JVM-005",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "N="
             + n
             + " mismatches="
@@ -251,39 +296,57 @@ public final class JvmCases {
     Splitter.Result plan = Splitter.plan(ir, opt);
     List<Emitter.Emitted> em = Emitter.emit(plan);
     boolean emitted = !em.isEmpty();
-    boolean xAccept = false;
+    Verifiers.Report v = null;
     if (emitted) {
-      Path d = dest.resolve("j006");
-      Verifiers.Report v = Verifiers.check(em, d, loadCp);
-      xAccept = v.xverifyAccept;
+      v = Verifiers.check(em, dest.resolve("j006"), loadCp);
     }
-    if (xAccept) {
-      return new Outcome(
-          "JVM-006",
-          "FAIL",
-          true,
-          null,
-          "emitted=" + emitted + " xverifyAccept=true FAIL-ARCHITECTURE",
-          "invalid class reached JVM");
+    String falsifier;
+    if (!emitted) {
+      // The malformed IR never became bytes. That is the claim.
+      falsifier = plan.rejected ? null : "no-classes-emitted";
+    } else if (v.xverifyAccept) {
+      falsifier = "FAIL-ARCHITECTURE-jvm-accepted-invalid-class";
+    } else if (v.xverifyNotFound) {
+      // The bytes never reached the JVM, so its ClassNotFoundException says
+      // nothing about them. Scoring that as a rejection is how this row used
+      // to claim -Xverify:all coverage it never had.
+      falsifier = "emitted-invalid-not-loaded";
+    } else if (v.libraryErrors == 0) {
+      falsifier = "emitted-invalid-no-library-error";
+    } else if (!v.xverifyRejected) {
+      falsifier = "emitted-invalid-jvm-verdict-unclear";
+    } else {
+      falsifier = "emitted-invalid-jvm-refused";
     }
-    boolean pass = !skipReject && plan.rejected && !emitted;
-    if (skipReject) {
-      pass = false;
-    }
-    return new Outcome(
+    return outcome(
         "JVM-006",
-        pass ? "PASS" : "FAIL",
-        true,
-        null,
+        falsifier,
         "rejected="
             + plan.rejected
             + " emitted="
             + emitted
-            + " xverifyAccept="
-            + xAccept
+            + " libErr="
+            + (v == null ? -1 : v.libraryErrors)
+            + " jvmLoaded="
+            + (v != null && v.xverifyAccept)
+            + " jvmNotFound="
+            + (v != null && v.xverifyNotFound)
+            + " jvmRefused="
+            + (v != null && v.xverifyRejected)
+            + " refusalStage="
+            + (v == null ? "n/a" : v.xverifyStage)
             + " reason="
-            + plan.reason,
-        "skipReject=" + skipReject);
+            + plan.reason
+            + (v != null && v.xverifyAccept ? " FAIL-ARCHITECTURE" : ""),
+        "skipReject="
+            + skipReject
+            + " xdetail="
+            + (v == null ? "" : v.xverifyDetail)
+            + " note="
+            + (!emitted
+                ? "nothing was emitted, so no JVM refusal was exercised"
+                : "the truncated bytes are refused by the JVM class parser (ClassFormatError);"
+                    + " this row does not exercise the bytecode verifier"));
   }
 
   static final class Compiled {

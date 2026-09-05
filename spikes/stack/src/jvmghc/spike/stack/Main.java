@@ -39,6 +39,19 @@ public final class Main {
         all.add(run("STACK-011", Cases2::stack011));
         all.add(run("STACK-012", Cases2::stack012));
 
+        // R7 control for the exit wiring itself, injected as DATA. `make negative`
+        // requires this run to exit non-zero; if the verdict ever stops reaching
+        // the exit code again, that target goes red. The shipped path never
+        // passes this flag, and the forced run writes a SEPARATE artifact so it
+        // cannot overwrite the real one.
+        boolean forceRed = false;
+        for (String a : args) if (a.equals("--r7-force-red")) forceRed = true;
+        if (forceRed) {
+            Chk c = new Chk("R7-FORCED-RED");
+            c.arch("deliberate FAIL-ARCHITECTURE: exit-code wiring control", false);
+            all.add(c);
+        }
+
         for (Chk c : all) out.append(c.render()).append('\n');
 
         Map<String, Integer> tally = new LinkedHashMap<>();
@@ -60,7 +73,22 @@ public final class Main {
         System.out.print(text);
         Path results = Path.of("results");
         Files.createDirectories(results);
-        Files.writeString(results.resolve("stack-cases.txt"), text);
+        Files.writeString(
+            results.resolve(forceRed ? "r7-forced-red.txt" : "stack-cases.txt"), text);
+
+        // 2026-09-05. THE VERDICT MUST REACH THE EXIT CODE. Until now this spike
+        // had no System.exit at all: `make check` returned 0 for every semantic
+        // outcome, including `JOINT stack: FAIL-ARCHITECTURE`, so every recorded
+        // "verified, exit 0" claim about this spike was empty. `run` below also
+        // converts a thrown case into UNRESOLVED, so not even a crash escaped.
+        // This is the same defect that was found in spikes/ffi.
+        //
+        // Exit non-zero on the three verdicts that are not a green result.
+        // UNRESOLVED is one of them: a null is a result, and a result that
+        // cannot be stated must not be reported to a gate as success.
+        // The artifact is written FIRST, so a red run still leaves its evidence.
+        boolean green = joint.equals("PASS") || joint.equals("PASS-WITH-BOUND");
+        System.exit(green ? 0 : 1);
     }
 
     private static Chk run(String id, Callable<Chk> body) {

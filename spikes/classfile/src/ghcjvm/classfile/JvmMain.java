@@ -117,34 +117,60 @@ public final class JvmMain {
     Path pathB = dest.resolve("b");
     int unseen = 0;
 
-    unseen += expectFail("JVM-001-split", JvmCases.jvm001(true, dest.resolve("n001"), loadCp));
-    unseen += expectFail("JVM-002-switch", JvmCases.jvm002(true, dest.resolve("n002"), loadCp));
-    unseen += expectFail("JVM-003-shard", JvmCases.jvm003(true, dest.resolve("n003"), loadCp));
-    unseen += expectFail("JVM-004-stack", JvmCases.jvm004(true, dest.resolve("n004"), loadCp));
-    unseen += expectFail("JVM-005-path", JvmCases.jvm005(true, pathA, pathB, loadCp, srcDir));
+    // Each row must fail for its OWN reason. Asserting only status==FAIL
+    // accepts a row that failed because its defect flag was set rather than
+    // because the defect had an effect.
+    unseen +=
+        expectFail(
+            "JVM-001-split",
+            JvmCases.jvm001(true, dest.resolve("n001"), loadCp),
+            "over-split-block");
+    unseen +=
+        expectFail(
+            "JVM-002-switch",
+            JvmCases.jvm002(true, dest.resolve("n002"), loadCp),
+            "over-split-block");
+    unseen +=
+        expectFail(
+            "JVM-003-shard", JvmCases.jvm003(true, dest.resolve("n003"), loadCp), "not-sharded");
+    unseen +=
+        expectFail(
+            "JVM-004-stack", JvmCases.jvm004(true, dest.resolve("n004"), loadCp), "emit-error");
+    unseen +=
+        expectFail(
+            "JVM-005-path",
+            JvmCases.jvm005(true, pathA, pathB, loadCp, srcDir),
+            "fingerprint-mismatch");
     JvmCases.Outcome d6 = JvmCases.jvm006(true, dest.resolve("n006"), loadCp);
-    System.out.println("R7 JVM-006-reject " + format(d6));
     if (d6.observation().contains("FAIL-ARCHITECTURE")) {
+      System.out.println("R7 JVM-006-reject " + format(d6));
       System.out.println("R7 FAIL-ARCHITECTURE: invalid class accepted by JVM");
       unseen++;
-    } else if (!"FAIL".equals(d6.status())) {
-      System.out.println("R7 FAIL: JVM-006 did not fail when skipReject");
-      unseen++;
     } else {
-      System.out.println("R7 observed FAIL of JVM-006 (emitted before reject restored)");
+      // The invalid bytes must reach disk and be refused by a JVM that read
+      // them. "emitted-invalid-not-loaded" (ClassNotFoundException) fails here.
+      unseen += expectFail("JVM-006-reject", d6, "emitted-invalid-jvm-refused");
     }
 
     System.out.println("r7_unseen=" + unseen);
     return unseen == 0 ? 0 : 2;
   }
 
-  private static int expectFail(String name, JvmCases.Outcome o) {
+  private static int expectFail(String name, JvmCases.Outcome o, String expectedFalsifier) {
     System.out.println("R7 " + name + " " + format(o));
     if (!"FAIL".equals(o.status())) {
-      System.out.println("R7 FAIL: " + name + " did not fail with the defect reintroduced");
+      System.out.println(
+          "R7 NOT-FIRED: " + name + " did not fail with the defect reintroduced;"
+              + " the control measures nothing");
       return 1;
     }
-    System.out.println("R7 observed FAIL of " + name);
+    if (!expectedFalsifier.equals(o.falsifier())) {
+      System.out.println(
+          "R7 WRONG-FALSIFIER: " + name + " failed on " + o.falsifier()
+              + " but the defect should show as " + expectedFalsifier);
+      return 1;
+    }
+    System.out.println("R7 observed FAIL of " + name + " falsifier=" + o.falsifier());
     return 0;
   }
 
@@ -155,6 +181,7 @@ public final class JvmMain {
         + " spec="
         + (o.specDetermined() ? "determined" : "silent")
         + (o.silentDocument() == null ? "" : " silent_document=" + o.silentDocument())
+        + (o.falsifier() == null ? "" : " falsifier=" + o.falsifier())
         + " obs="
         + o.observation()
         + " detail="

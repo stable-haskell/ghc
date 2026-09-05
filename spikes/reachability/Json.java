@@ -31,17 +31,39 @@ public final class Json {
     for(Object o:(List<Object>)root.get("graphs")) out.add((Map<String,Object>)o);
     return out;
   }
+  /**
+   * Full decision records for one (policy, mode), keyed by graph name.
+   *
+   * <p>2026-09-05. Was {@code decisions(json, policy)}, which projected each
+   * record down to its {@code activated} set and discarded the other seven
+   * SEMANTIC_DECISION_KEYS before the comparison could see them. The mode level
+   * is new for the same reason: the tracer runs CHAOTIC_FORWARD and round
+   * counts are mode-dependent, so a reader pinned to SYNCHRONOUS cannot compare
+   * them.
+   */
   @SuppressWarnings("unchecked")
-  static Map<String,Set<String>> decisions(String json, String policy){
+  static Map<String,Map<String,Object>> records(String json, String policy, String mode){
     Map<String,Object> root=(Map<String,Object>)parse(json,new int[]{0});
     Map<String,Object> d=(Map<String,Object>)root.get("decisions");
-    Map<String,Set<String>> out=new LinkedHashMap<>();
-    Object arr=d.get(policy);
-    if(arr==null) throw new IllegalArgumentException("no policy "+policy+" in "+d.keySet());
+    Object byMode=d.get(policy);
+    if(byMode==null) throw new IllegalArgumentException("no policy "+policy+" in "+d.keySet());
+    Map<String,Object> m=(Map<String,Object>)byMode;
+    Object arr=m.get(mode);
+    if(arr==null) throw new IllegalArgumentException("no mode "+mode+" in "+m.keySet());
+    Map<String,Map<String,Object>> out=new LinkedHashMap<>();
     for(Object o:(List<Object>)arr){ Map<String,Object> e=(Map<String,Object>)o;
-      out.put((String)e.get("graph"), new TreeSet<>(strList(e.get("activated")))); }
+      out.put((String)e.get("graph"), e); }
     return out;
   }
+  /** The modes present for {@code policy}, so a caller can check all of them. */
+  @SuppressWarnings("unchecked")
+  static Set<String> modes(String json, String policy){
+    Map<String,Object> root=(Map<String,Object>)parse(json,new int[]{0});
+    Map<String,Object> d=(Map<String,Object>)root.get("decisions");
+    return new LinkedHashSet<>(((Map<String,Object>)d.get(policy)).keySet());
+  }
+  /** A JSON number read back as an int; the parser stores every number as a double. */
+  static int asInt(Object o){ return (int) Math.round((Double) o); }
   @SuppressWarnings("unchecked")
   static List<String> strList(Object o){ List<String> r=new ArrayList<>();
     if(o instanceof List) for(Object x:(List<Object>)o) r.add((String)x); return r; }

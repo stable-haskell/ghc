@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6966,
+  "file_count": 6972,
   "files": [
     {
       "path": ".envrc",
@@ -32660,6 +32660,36 @@
       "sha256": "9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md",
+      "bytes": 12393,
+      "sha256": "031809346b4d2dc86913b544808b7e2265070a9a43cf96a3acb750b653f42c85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-after-widening.log",
+      "bytes": 4641,
+      "sha256": "e4bf48e447b69730c1f6398dccad1f7ee8388e533f6a9ce4127962b103f03c81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-before-widening.log",
+      "bytes": 4683,
+      "sha256": "69044102368342876357b02d42b52c47e1330765cb987b3bbe8f253a4b3f1cb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-never-clear-control.log",
+      "bytes": 9041,
+      "sha256": "343644c6ef524a536378500b47ff5b274480dfa462a41d13b61df7e380d65088"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/reachability-verify.log",
+      "bytes": 10510,
+      "sha256": "4794948f7190298e81bb7801cd3b44ce48c227c5da7a1f3cedebe325eca001d8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/stack-check-after-exit-wiring.log",
+      "bytes": 14386,
+      "sha256": "523be674526e47eb3af38b0c312803ea13b9dd38bd4a6b80b8afa4e49f26c8a1"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -32966,8 +32996,8 @@
     },
     {
       "path": "spikes/classfile/out/jvm-outcomes.txt",
-      "bytes": 1383,
-      "sha256": "b98a790d589365ea1da2451a0fc5897eb845c5232d67359f6fee3abd7bb2159e"
+      "bytes": 1541,
+      "sha256": "6f1b597aaab513dcfcf5b815ebdf81d2f887331e3e7a383df46484b66950e17c"
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/Emitter.java",
@@ -32986,13 +33016,13 @@
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/JvmCases.java",
-      "bytes": 10863,
-      "sha256": "7ceb2263f8923fed861f58c7f8d86360b295b7c6e5dc58a4a021387294fead1f"
+      "bytes": 13999,
+      "sha256": "a5af78d5a901d2dbcbcfed96fc663850540401fab142d8df1a08d42138e781d8"
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/JvmMain.java",
-      "bytes": 6149,
-      "sha256": "34e325c13b36531f1dd65fc8dd64ad2404a4bd52cad6b922cf41aa99cd8d4b63"
+      "bytes": 7063,
+      "sha256": "e15868835dd44a28df73c312549014d7a713ad5a8fcfb1c0b621e7c4831c2da6"
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/Limits.java",
@@ -33001,8 +33031,8 @@
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/LoadCheck.java",
-      "bytes": 431,
-      "sha256": "1faef95a7ba701f258f4dda62b5e96467a7b4ec47913c69326e10220a1ed64b9"
+      "bytes": 2183,
+      "sha256": "1b905b6668fc0eeda3588e5fb0906b6e1687c7ffa8f8f0c7bfb43e765598c02e"
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/Options.java",
@@ -33021,8 +33051,8 @@
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/Verifiers.java",
-      "bytes": 4498,
-      "sha256": "a2f08fad9ee3958aeca948f1e8c7eac2dcafee0dc26e7aab2c072c19e80df005"
+      "bytes": 6739,
+      "sha256": "ac371869c44f942c78ee4caf10499f5dfd0f2901a5ceba997bc9867ce850c6af"
     },
     {
       "path": "spikes/deadlock/Makefile",
@@ -33186,18 +33216,18 @@
     },
     {
       "path": "spikes/reachability/CorpusCross.java",
-      "bytes": 4581,
-      "sha256": "7d47221be99a74210d1473b389d49c04164a65b5eadae8e6b76c5bfaaafdb62c"
+      "bytes": 14174,
+      "sha256": "8c1e860f26259d56b5b8b0bff0f6fd5104687bb711fa5c439007534f0b512ffe"
     },
     {
       "path": "spikes/reachability/Json.java",
-      "bytes": 2814,
-      "sha256": "5795347aa94d58fbc78844d425d4adfaaca1f7c088cb248d8ffec123bdf7a864"
+      "bytes": 4017,
+      "sha256": "280fc118a22fba0260fce1e01598a67b58735ca84ca8565d80306292c858bdc9"
     },
     {
       "path": "spikes/reachability/Makefile",
-      "bytes": 2003,
-      "sha256": "873925bed6c983dc1f09f2597cf015b4cd3fb3bd2c14840e5b7b9f66a900e52d"
+      "bytes": 3496,
+      "sha256": "b1c799222499d10fff32f54ba129bd4f7f887c5b0ba7d70746218f76cb4d0db2"
     },
     {
       "path": "spikes/reachability/README.md",
@@ -33251,8 +33281,8 @@
     },
     {
       "path": "spikes/reachability/reference/cli.py",
-      "bytes": 3309,
-      "sha256": "b58985c0e546399e69be9b283a9674798cb0e212ca316b4a549df77d5e4f81c5"
+      "bytes": 4005,
+      "sha256": "378fff37652373db958926788b2dae863a58c9b120e26eead9f98d8719641fd3"
     },
     {
       "path": "spikes/reachability/reference/generate.py",
@@ -33336,18 +33366,18 @@
     },
     {
       "path": "spikes/stack/.gitignore",
-      "bytes": 7,
-      "sha256": "181314065df2f2fdaf920b1a8b5311daa216a2d6489a06ada5b49cc514d89417"
+      "bytes": 33,
+      "sha256": "3c385a5f925a7413c28121de1a5088603ddd1af69056a1b1af88027110394f3d"
     },
     {
       "path": "spikes/stack/Makefile",
-      "bytes": 2083,
-      "sha256": "dd41cf3464fd71319651618998589a9463613bb04b18c5f2b7156fc258306964"
+      "bytes": 3017,
+      "sha256": "8162a46b9d2dfc9466d02c41edf7316d7da1f989c9a7d6c33c8af15f2d380ad0"
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 13055,
-      "sha256": "c4278aadf31942ca3799fc23bd89185d2fedd5e47cda355b28cdf6cfde90afd1"
+      "bytes": 13086,
+      "sha256": "8d187926f6e255b1e610462396d1acdef3cc7d8cb326359b23bfcef6c0d806ea"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
@@ -33371,8 +33401,8 @@
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Main.java",
-      "bytes": 3424,
-      "sha256": "36b425778fd4e34c66b279deae338420bbdb53c9187ee2421a8e1eb210b10a86"
+      "bytes": 5044,
+      "sha256": "36e44df9406171e5c31bacdb745dc3beb0433d041e5ebffc97039f7bfd007cae"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Progs.java",
