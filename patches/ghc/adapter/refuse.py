@@ -204,6 +204,29 @@ def classify_all(
     return propagate_refusal(out, corpus, dumps)
 
 
+def module_edges(dumps: Path) -> dict[str, set[str]]:
+    """module -> the corpus modules its dump references.
+
+    2026-09-06. The first version of propagate_refusal consumed
+    identity.extract's refs, which are derived from C6Xmod's dump ALONE --
+    C6Xmod is the designated cross-module case, and the bundle documents its
+    ref list as exactly that. Propagation built on it was therefore blind to
+    every other module: C3Clos calling C7Reject.inspect was ACCEPTED, and the
+    original test passed only because it happened to mutate C6Xmod.
+
+    This scans every module's own dump, so the graph covers all callers.
+    """
+    edges: dict[str, set[str]] = {}
+    for mod in identity.MODULES:
+        text = observe.load_text(dump_path(dumps, mod))
+        if text is None:
+            continue
+        for other, _occ in identity.CORPUS_MOD.findall(text):
+            if other != mod and other in identity.MODULES:
+                edges.setdefault(mod, set()).add(other)
+    return edges
+
+
 def propagate_refusal(
     results: list[tuple[str, str, str]],
     corpus: Path,
@@ -219,12 +242,7 @@ def propagate_refusal(
 
     Closed to a fixpoint, so a chain A -> B -> refused refuses A as well as B.
     """
-    _, refs = identity.extract(corpus, dumps)
-    edges: dict[str, set[str]] = {}
-    for src, target in refs:
-        dest = target.split(".", 1)[0]
-        if dest != src:
-            edges.setdefault(src, set()).add(dest)
+    edges = module_edges(dumps)
 
     status = {mod: st for mod, st, _ in results}
     reason: dict[str, str] = {}

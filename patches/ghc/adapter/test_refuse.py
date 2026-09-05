@@ -110,6 +110,28 @@ class RefusalPropagationTests(unittest.TestCase):
                 text += "C6Xmod.viaReject = \\r [x] C7Reject.inspect [x];\n"
             (dest / src.name).write_text(text)
 
+    def _dumps_with_c3_calling_reject(self, dest: Path) -> None:
+        """The caller is C3Clos, NOT C6Xmod.
+
+        identity.extract derives refs from C6Xmod's dump ALONE, so a fix that
+        consumes only those refs is blind to every other module. The first
+        version of this test mutated C6Xmod and passed for that reason.
+        """
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C3Clos-stg.txt":
+                text += "C3Clos.viaReject = \\r [x] C7Reject.inspect [x];\n"
+            (dest / src.name).write_text(text)
+
+    def test_non_c6_module_calling_a_refused_module_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._dumps_with_c3_calling_reject(d)
+            by = {m: (st, msg) for m, st, msg in refuse.classify_all(CORPUS, d)}
+        self.assertEqual(
+            by["C3Clos"][0], "REFUSE",
+            f"C3Clos reaches refused C7Reject yet: {by['C3Clos'][1]}")
+
     def test_module_calling_a_refused_module_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
