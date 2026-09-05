@@ -107,6 +107,52 @@ class ValidateTests(unittest.TestCase):
         bad = canonical.Bundle(self.model.magic, self.model.headers, recs)
         self._assert_only(bad, "R5.1")
 
+    def test_R3_1_digest_is_not_hex(self) -> None:
+        recs = tuple((k, (f[0], "not-a-digest") if (k == "stg" and f and
+                                                    f[0] == "C1Prim") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.1")
+
+    def test_R3_1_duplicate_stg_record(self) -> None:
+        """Found by mutation: disabling the duplicate check produced ZERO
+        failures, so the branch existed with nothing exercising it."""
+        dup = [f for k, f in self.model.records if k == "stg"][0]
+        recs = list(self.model.records)
+        idx = max(i for i, (k, _) in enumerate(recs) if k == "stg")
+        recs.insert(idx + 1, ("stg", dup))
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers,
+                             tuple(recs)), "R3.1")
+
+    def test_R3_1_stg_records_out_of_modules_order(self) -> None:
+        """Also found by mutation: with the duplicate and order checks
+        sharing a comparison, disabling the order half produced ZERO
+        failures. They are independent now, and each has a fixture."""
+        recs = list(self.model.records)
+        idx = [i for i, (k, _) in enumerate(recs) if k == "stg"]
+        recs[idx[0]], recs[idx[1]] = recs[idx[1]], recs[idx[0]]
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers,
+                             tuple(recs)), "R3.1")
+
+    def test_R3_4_verdict_is_not_accept_or_refuse(self) -> None:
+        recs = tuple((k, ("C1Prim", "MAYBE") if (k == "status" and f and
+                                                 f[0] == "C1Prim") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.4")
+
+    def test_R3_2_exports_out_of_sorted_order(self) -> None:
+        recs = list(self.model.records)
+        idx = [i for i, (k, _) in enumerate(recs) if k == "export"]
+        recs[idx[0]], recs[idx[-1]] = recs[idx[-1]], recs[idx[0]]
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers,
+                             tuple(recs)), "R3.2")
+
     def test_R5_1a_flipping_a_refusal_to_accept_is_NOT_detected(self) -> None:
         """The documented limit, asserted so it cannot regress silently.
 
@@ -147,7 +193,15 @@ class ValidateTests(unittest.TestCase):
         self._assert_only(bad, "R3.5")
 
     def test_R5_2_accepted_module_reaches_a_refused_one(self) -> None:
-        bad = _add(self.model, "ref", ("C1Prim", "C7Reject.inspect"))
+        # Inserted in SORTED position, not appended: appending also broke
+        # R3.3's ordering rule once that check existed, and the alone-guard
+        # correctly refused a fixture that perturbed two rules.
+        new = ("ref", ("C1Prim", "C7Reject.inspect"))
+        recs = list(self.model.records)
+        refs = [i for i, (k, _) in enumerate(recs) if k == "ref"]
+        recs.insert(refs[0], new)
+        bad = canonical.Bundle(self.model.magic, self.model.headers,
+                               tuple(recs))
         self._assert_only(bad, "R5.2")
 
     # ---- the guard the freeze demands

@@ -23,6 +23,12 @@ import canonical
 LEAKY = re.compile(r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
                    r"\d{4}-\d{2}-\d{2}T\d{2}:")
 
+#: A canonical digest: 64 lowercase hex, per R3.1.
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+#: The only two verdicts R3.4 defines.
+VERDICTS = ("ACCEPT", "REFUSE")
+
 #: `module.occ` per spec R2.3.
 IDENTITY = re.compile(r"^[A-Za-z][A-Za-z0-9]*\.[A-Za-z$][A-Za-z0-9_'$]*$")
 
@@ -109,6 +115,41 @@ def validate(b: canonical.Bundle) -> Result:
         if tmod not in known:
             r.fail("R3.3", f"ref to {target!r}, whose module {tmod!r} "
                            "is not declared")
+
+    # R3.1/R3.4 shape, and R3.2/R3.3 order. Each of these is a MUST in the
+    # spec that had no code: the AC10 review accepted a non-hex digest, a
+    # MAYBE verdict, shuffled exports and refs, stg records out of modules
+    # order, and a duplicated stg record.
+    seen_stg: list[str] = []
+    for f in _records(b, "stg"):
+        if len(f) < 2:
+            continue
+        if not DIGEST.match(f[1]):
+            r.fail("R3.1", f"module {f[0]!r} digest {f[1]!r} is not "
+                           "64 lowercase hex")
+        if f[0] in seen_stg:
+            r.fail("R3.1", f"module {f[0]!r} has more than one stg digest")
+        seen_stg.append(f[0])
+    del f
+    # Deduped before comparing, so ORDER and DUPLICATION are independent
+    # checks. Comparing the raw list made any duplicate also break the order
+    # comparison by length, so the order check subsumed the duplicate check
+    # and disabling the latter produced zero failures -- found by mutation.
+    ordered = list(dict.fromkeys(m for m in seen_stg if m in known))
+    if ordered and ordered != [m for m in declared if m in set(ordered)]:
+        r.fail("R3.1", "stg records are not in modules order")
+
+    for f in _records(b, "status"):
+        if len(f) > 1 and f[1] not in VERDICTS:
+            r.fail("R3.4", f"module {f[0]!r} verdict {f[1]!r} is not "
+                           f"one of {VERDICTS}")
+
+    exports = [f[0] for f in _records(b, "export") if f]
+    if exports != sorted(exports):
+        r.fail("R3.2", "export records are not sorted")
+    refs = [tuple(f[:2]) for f in _records(b, "ref") if len(f) >= 2]
+    if refs != sorted(refs):
+        r.fail("R3.3", "ref records are not sorted")
 
     # R5.1 — a REFUSE status MUST carry form, reason and source. Previously
     # unenforced: flipping C7Reject to ACCEPT, or stripping the fields from

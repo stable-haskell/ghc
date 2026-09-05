@@ -42,6 +42,19 @@ class SpecCoverageTests(unittest.TestCase):
             span = "\n".join(body[i:end])
             if "*(" not in span:
                 uncited.append(RULE.match(body[i]).group(1))
+                continue
+            # The citation must RESOLVE: every backticked path in it has to
+            # exist. Previously only the presence of "*(" was checked, so a
+            # citation naming a file that does not exist would pass.
+            for ref in re.findall(r"`([A-Za-z0-9_./-]+\.(?:py|txt|md|hs))`", span):
+                cand = [ROOT / ref,
+                        ROOT / "patches/ghc/jstg" / ref,
+                        ROOT / "patches/ghc/adapter" / ref,
+                        ROOT / "patches/ghc/corpus/observed" / ref,
+                        ROOT / "docs/spec" / ref]
+                if not any(c.exists() for c in cand):
+                    uncited.append(f"{RULE.match(body[i]).group(1)}"
+                                   f" (cites missing {ref})")
         self.assertEqual(uncited, [], f"rules with no exercising artifact: {uncited}")
 
     def test_every_applied_corpus_form_is_specified(self) -> None:
@@ -64,9 +77,14 @@ class SpecCoverageTests(unittest.TestCase):
         start = self.text.index("**R4.1**")
         end = self.text.index("**R4.2**")
         table = self.text[start:end]
-        for form in applied:
-            self.assertIn(f"`{form}`", table,
-                          f"corpus applies {form}; R4.1 does not list it")
+        import re as _re
+        listed = set(_re.findall(r"^\| `([^`]+)` \|", table, _re.M))
+        self.assertEqual(
+            listed, applied,
+            "R4.1 must equal the measured corpus BOTH ways; the docstring "
+            "said 'no more, no less' while only one direction was looped — "
+            "a spurious table entry would have passed (AC10 review, "
+            "finding 9)")
 
     def test_reserved_features_match_the_policy(self) -> None:
         """A reserved feature name must be refused, not silently accepted."""

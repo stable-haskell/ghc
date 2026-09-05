@@ -11,7 +11,7 @@ exercising artifact is not in this document; ADR 0009 explains why.
 ## 1. Document and encoding
 
 **R1.1** A JSTG v1 document is UTF-8 text, line-oriented, LF-terminated, with a
-trailing newline. *(`bundle.txt`; `jstg/canonical.py`.)*
+trailing newline. *(`bundle.txt`; `patches/ghc/jstg/canonical.py`.)*
 
 **R1.2** The first line is the magic `GHC-JVM-ADAPTER-BUNDLE-v0` and carries no
 separator. A document whose first line differs is not v1 and MUST be refused
@@ -36,7 +36,13 @@ encoding. *(AC9.)*
 
 ## 2. Headers
 
-**R2.1** Defined keys: `kind`, `not`, `scheme`, `unit`, `modules`. Order is
+**R2.1** Defined keys: `kind`, `not`, `scheme`, `unit`, `modules`. `not`
+records a format this document is explicitly NOT — Goal 0002 emitted
+`not=jstg-v1` to mark its output as not-yet-the-spec. A v1 reader MUST NOT
+treat it as a version claim, and MUST NOT reject a document on its value: it is
+provenance, not semantics. *(The AC10 review noted a v1 reader validating a
+document whose own header says `not=jstg-v1`; that is intended and now stated.)*
+ Order is
 emission order and is canonical. *(`features.KNOWN_HEADERS`; the five headers
 of `bundle.txt`; `test_frozen_bundle_is_accepted`.)*
 
@@ -45,8 +51,13 @@ describes. Every `stg`, `export` and `status` record MUST refer to a module in
 it. *(`modules=C1Prim,...,C7Reject`.)*
 
 **R2.3** `scheme` names the identity scheme. v1 defines `module.occ`: an
-identity is a module name, a `.`, and an occurrence name. *(`scheme=module.occ`;
-`identity.py`.)*
+identity is a module name, a `.`, and an occurrence name. The module part
+carries NO dot in v1 — every corpus module is flat (`C1Prim`, `C6Xmod`), and
+per ADR 0009 v1 specifies what the corpus uses. A dotted module such as
+`Data.List` is therefore refused by a v1 reader, and support for it is part of
+the `hierarchical-modules` feature, reserved in section 6. *(`scheme=module.occ`;
+`validate.IDENTITY`; the AC10 review found this restriction real in the code and
+absent from this rule.)*
 
 **R2.4** A header key that is neither defined in R2.1 nor prefixed `x-` MUST be
 refused. An unrecognised header is not assumed harmless.
@@ -161,6 +172,7 @@ feature; a v1 reader refuses it under R2.6.
 | `concurrency` | exceptions, STM, async, MutVars, weak/stable pointers, threads |
 | `unboxed-shapes` | sums and tuples beyond the 2-sum and 2-tuple |
 | `sized-numerics` | sized ints/words and `Float#` |
+| `hierarchical-modules` | dotted module names, e.g. `Data.List` (R2.3) |
 
 Reserved so a later goal EXTENDS rather than discovers. Each arrives with its
 rules and its fixtures together, in the goal that can exercise it.
