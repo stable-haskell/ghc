@@ -219,12 +219,6 @@ are not counted as refuted, because the supervisor has not yet reproduced them.
 Treating an unreproduced report as fact is the same error in the other
 direction.
 
-## AC8 and AC9 remain unbuildable
-
-There is still no applied GHC overlay. A candidate patch
-(`0001-adapter-export-hook.patch`, 55 lines) exists uncommitted in
-`.worktrees/0002-overlay`; no GHC has been rebuilt against it.
-
 ## What must happen before any criterion returns to DEMONSTRATED
 
 A criterion returns only with a regression test that FAILS against the current

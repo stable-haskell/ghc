@@ -226,7 +226,21 @@ NOT_SIGNATURE = re.compile(r"\\|\bcase\b|\bof\b|[{}]|->")
 #: though Array# is never applied. `=>` is ordinary Haskell, so this was a
 #: false REFUSE on a large class of real modules -- the R3 defect reopened by
 #: the review-4 repair.
-SIG_END = re.compile(r"=(?!>)")
+#
+# 2026-09-06 sixth AC10 review, finding 1. `=(?!>)` exempted `=>` and NOTHING
+# ELSE. The `=` inside a type operator such as GHC.TypeLits' `<=` is followed
+# by a space, so the region still ended early:
+#     f :: (n <= 10) => Proxy n -> Array# [Int] -> Int
+# REFUSED with form=Array#, though Array# is never applied. A Symbol literal
+# containing `=` reproduces it independently.
+#
+# In STG the RHS `=` is always whitespace-delimited -- `[GblId] =` then the
+# body. `<=`, `"a=b"`, `Arity=1` and `Unf=OtherCon` are not: each has a
+# non-space character immediately before the `=`. Requiring space (or a
+# closing bracket) before AND space after distinguishes them structurally
+# rather than by listing operators, which is the denylist shape that has now
+# failed here twice.
+SIG_END = re.compile(r"(?<=[\s\]])=(?=\s)")
 
 
 def _in_type_position(text: str, start: int) -> bool:
@@ -362,8 +376,13 @@ def classify_module(
         raise FileNotFoundError(str(path))
     if header not in text:
         raise ValueError(f"dump {path} missing header {header!r}")
+    # 2026-09-06 sixth AC10 review, finding 4. The dump files capture stderr as
+    # well as stdout, and a GHC warning echoes the offending SOURCE LINE. That
+    # source text was tokenised, so classification depended on unrelated
+    # diagnostics: a warning quoting `... Array# [Int] ...` counted as an
+    # application. Only the STG that follows the banner is classified.
     hs = corpus / f"{module}.hs"
-    return classify_text(module, text, hs)
+    return classify_text(module, text[text.index(header):], hs)
 
 
 def classify_all(

@@ -7,6 +7,9 @@
 ROOT       := $(abspath ../../..)
 CORPUS     := $(ROOT)/oracle/0002/corpus
 OBSERVE_PY := $(ROOT)/patches/ghc/sentinel/observe.py
+# The patched overlay compiler. A missing one is a hard failure, never a
+# silent fallback to the oracle: that would regenerate the wrong phase.
+OVERLAY_GHC ?= $(ROOT)/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/dist/bin/ghc
 ORACLE_GHC ?= /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
 PYTHON     ?= python3
 OBSERVE    := $(PYTHON) $(OBSERVE_PY)
@@ -19,7 +22,7 @@ OUT        := observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
 
-.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty bundle bundle-disabled bundle-empty check clean
+.PHONY: help verify-oracle verify-overlay dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty bundle bundle-disabled bundle-empty check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Goal 0002 corpus STG needles:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,11 +41,24 @@ $(BUILD)/%.hi $(BUILD)/%.o: $(CORPUS)/%.hs | $(BUILD) verify-oracle
 # Compile order: C6Xmod needs C1Prim and C2Data interfaces.
 $(BUILD)/C6Xmod.hi: $(BUILD)/C1Prim.hi $(BUILD)/C2Data.hi
 
-$(OUT)/%-stg.txt: $(CORPUS)/%.hs | $(OUT) $(BUILD) verify-oracle
-	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-from-core \
+# 2026-09-06 sixth AC10 review, finding 2. This rule used to build %-stg.txt
+# with $(ORACLE_GHC) -ddump-stg-from-core, i.e. PRE-unarise, while the pipeline
+# reads POST-unarise. `make dumps` therefore silently reverted the re-base and
+# destroyed the committed AC4/AC6/AC8 evidence, recoverable only by git
+# checkout. Worse, the procedure that PRODUCED that evidence existed nowhere in
+# the tree. Both phases now have a rule.
+$(OUT)/%-stg.txt: $(CORPUS)/%.hs | $(OUT) $(BUILD) verify-overlay
+	$(OVERLAY_GHC) $(GHC_FLAGS) -ddump-adapter-stg \
 	  -i$(BUILD) -i$(CORPUS) -odir $(BUILD) -hidir $(BUILD) $< \
 	  > $@ 2>&1; \
 	R=$$?; echo $$R > $(OUT)/$*.stg.exit; exit $$R
+
+# Pre-unarise, kept because AC8 compares BOTH phases.
+$(OUT)/%-stg-initial.txt: $(CORPUS)/%.hs | $(OUT) $(BUILD) verify-oracle
+	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-from-core \
+	  -i$(BUILD) -i$(CORPUS) -odir $(BUILD) -hidir $(BUILD) $< \
+	  > $@ 2>&1; \
+	R=$$?; echo $$R > $(OUT)/$*.stg-initial.exit; exit $$R
 
 $(OUT)/C5Unar-post.txt: $(CORPUS)/C5Unar.hs | $(OUT) $(BUILD) verify-oracle
 	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-unarised \
@@ -63,8 +79,15 @@ dumps: $(OUT)/C1Prim-stg.txt $(OUT)/C2Data-stg.txt $(OUT)/C3Clos-stg.txt \
 # $(OUT)/C6Xmod-stg.txt must compile after C1/C2 objects exist.
 $(OUT)/C6Xmod-stg.txt: $(BUILD)/C1Prim.hi $(BUILD)/C2Data.hi
 
+verify-overlay: ## The overlay compiler must exist; no silent fallback
+	@test -x "$(OVERLAY_GHC)" || { \
+	  echo "MISSING OVERLAY COMPILER: $(OVERLAY_GHC)" >&2; \
+	  echo "  %-stg.txt is POST-unarise and needs the patched compiler." >&2; \
+	  echo "  Regenerating with the oracle would silently revert the phase." >&2; \
+	  exit 2; }
+
 counts: dumps ## Count one-or-more class needles via observe.py
-	$(OBSERVE) --count $(OUT)/C1Prim-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C1Prim-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'INTSHARP=GHC.Internal.Prim.Int#' \
 	  --needle 'DOUBLESHARP=GHC.Internal.Prim.Double#' \
 	  --needle 'BOXED_INT=GHC.Internal.Types.Int' \

@@ -123,6 +123,24 @@ class RefusalEvasionTests(unittest.TestCase):
             "B2", text, HERE / "fixtures/B2.hs")
         self.assertEqual(status, "ACCEPT", msg)
 
+    def test_type_operator_containing_eq_is_not_a_signature_end(self) -> None:
+        """Sixth AC10 review, finding 1. `<=` contains an `=`.
+
+        SIG_END was `=(?!>)`, which exempted `=>` and nothing else. The `=` of
+        GHC.TypeLits' `<=` is followed by a space, so the region still ended
+        early and every `#`-type after it was scanned as an application.
+        Measured: `f :: (n <= 10) => Proxy n -> Array# [Int] -> Int` REFUSED
+        with form=Array#, though Array# is never applied.
+
+        Sixth consecutive defect in this predicate, each inside the previous
+        fix. The fixture is real -ddump-adapter-stg output.
+        """
+        text = (HERE / "fixtures/typelits-le-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertNotIn("Array#", forms, f"type mention scanned as call: {forms}")
+        status, msg = refuse.classify_text("T3", text, HERE / "fixtures/T3.hs")
+        self.assertEqual(status, "ACCEPT", msg)
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

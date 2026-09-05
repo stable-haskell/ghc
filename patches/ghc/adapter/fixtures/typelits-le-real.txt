@@ -1,0 +1,32 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "T3"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+T3.f
+  :: forall (n :: GHC.Internal.Bignum.Natural.Natural).
+     (n GHC.Internal.Data.Type.Ord.<= 10) =>
+     GHC.Internal.Data.Proxy.Proxy n
+     -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int]
+     -> GHC.Internal.Types.Int
+[GblId, Arity=3, Unf=OtherCon []] =
+    {} \r [irred ds ds1] GHC.Internal.Types.I# [0#];
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+T3.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+
