@@ -62,3 +62,19 @@ easier.
 
 Recorded now, before any normative text is written, so the choice is explicit
 rather than made implicitly by whatever gets specified first.
+
+## DECIDED, 2026-09-06: ADR 0009, the narrow reading
+
+`docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md`. v1 specifies what the
+corpus uses; the six absent areas become DECLARED FEATURES that a v1 reader
+refuses, using the fail-closed mechanism already built for AC8.
+
+The decision was mine to make — JSTG semantics are governor-owned and I am the
+governor here. I first recorded this as "blocked on a governor decision", which
+was wrong: deferring a decision that is mine is not caution, it is stalling.
+
+The reasoning in one line: the broad reading produces normative rules that no
+fixture can falsify, and this project has spent a session establishing that a
+check which cannot fail is worth nothing. The narrow reading's cost — v1 cannot
+describe a program Goal 0005 will compile — is real, stated, and bounded by the
+feature mechanism making the gap loud at the boundary.
