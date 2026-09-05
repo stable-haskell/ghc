@@ -4,8 +4,8 @@
 
 Exit codes:
 
-    0  typechecker control holds AND frontend UNRESOLVED-BY-CONSTRUCTION
-       was measured (plugin ran; no adapter STG; without --frontend the
+    0  typechecker control holds AND the frontend plugin's Core rewrite is
+       present in the adapter dump and absent without --frontend (the
        header is present)
     2  the compiler exists and the demonstration FAILED
     3  the overlay compiler is not built -- NOT a pass, nothing was measured
@@ -28,7 +28,9 @@ _GHC_CANDIDATES = (
 PLUGIN_DIR = Path(__file__).resolve().parent / "plugin"
 HEADER = "GHC-JVM-ADAPTER-STG:"
 TC_TOKEN = "434343##"
-FE_TOKEN = "AC8-FRONTEND-RAN"
+FE_TOKEN = "AC8-FRONTEND-RW-RAN"
+#: The Core rewrite the frontend plugin installs, seen in the adapter dump.
+FE_REWRITE = "515151#"
 
 
 def overlay_ghc() -> Path:
@@ -65,7 +67,7 @@ def main() -> int:
         PLUGIN_DIR / "Ac8TcPlugin.hs",
         PLUGIN_DIR / "Ac8TcDefs.hs",
         PLUGIN_DIR / "Ac8TcTarget.hs",
-        PLUGIN_DIR / "Ac8Frontend.hs",
+        PLUGIN_DIR / "Ac8FrontendRw.hs",
         PLUGIN_DIR / "Ac8FrontendTarget.hs",
     ]
     missing = [p for p in needed if not p.is_file()]
@@ -179,27 +181,27 @@ def main() -> int:
 
         fe_odir = work / "frontend"
         fe_odir.mkdir()
-        shutil.copy2(work / "Ac8Frontend.hs", fe_odir / "Ac8Frontend.hs")
+        shutil.copy2(work / "Ac8FrontendRw.hs", fe_odir / "Ac8FrontendRw.hs")
         shutil.copy2(work / "Ac8FrontendTarget.hs", fe_odir / "Ac8FrontendTarget.hs")
         rc = compile(
             ghc,
             [
                 "-O0", "-c", "-fforce-recomp", "-package", "ghc",
-                str(fe_odir / "Ac8Frontend.hs"),
+                str(fe_odir / "Ac8FrontendRw.hs"),
             ],
             work / "frontend-plugin-compile.log",
             cwd=fe_odir,
         )
         if rc != 0:
             print(work.joinpath("frontend-plugin-compile.log").read_text(), file=sys.stderr)
-            print("AC8 more-plugins FAILED: Ac8Frontend did not compile")
+            print("AC8 more-plugins FAILED: Ac8FrontendRw did not compile")
             return 2
 
         fe_log = work / "frontend-plugin.log"
         rc = compile(
             ghc,
             [
-                "--frontend", "Ac8Frontend",
+                "--frontend", "Ac8FrontendRw",
                 "-package", "ghc",
                 "-ddump-adapter-stg",
                 "-fforce-recomp",
@@ -215,14 +217,20 @@ def main() -> int:
         fe_text = fe_log.read_text(encoding="utf-8")
         print(f"frontend ran token {FE_TOKEN!r} present={FE_TOKEN in fe_text}")
         print(f"frontend adapter header present={HEADER in fe_text}")
+        print(f"frontend rewrite token {FE_REWRITE!r} present={FE_REWRITE in fe_text}")
+        # 2026-09-06 tenth AC10 review, finding 1. This arm used to REQUIRE the
+        # adapter header to be ABSENT, on the false premise that a frontend
+        # plugin cannot produce exported STG. The old fixture never called
+        # GHC.load, so the absence was its own choice -- the arm asserted the
+        # absence of output it had declined to generate, and could not fail.
         if FE_TOKEN not in fe_text:
-            print("AC8 more-plugins FAILED: --frontend did not run Ac8Frontend")
+            print("AC8 more-plugins FAILED: --frontend did not run Ac8FrontendRw")
             return 2
-        if HEADER in fe_text:
-            print(
-                "AC8 more-plugins FAILED: --frontend produced adapter STG; "
-                "UNRESOLVED-BY-CONSTRUCTION no longer holds"
-            )
+        if HEADER not in fe_text:
+            print("AC8 more-plugins FAILED: --frontend produced no adapter STG")
+            return 2
+        if FE_REWRITE not in fe_text:
+            print("AC8 more-plugins FAILED: frontend Core rewrite absent from STG")
             return 2
 
         fe_without = work / "frontend-without.log"
@@ -242,13 +250,23 @@ def main() -> int:
             return 2
         fe_wo = fe_without.read_text(encoding="utf-8")
         print(f"frontend control adapter header present={HEADER in fe_wo}")
+        print(f"frontend control rewrite token {FE_REWRITE!r} "
+              f"present={FE_REWRITE in fe_wo}")
         if HEADER not in fe_wo:
             print("AC8 more-plugins FAILED: frontend control has no adapter STG")
+            return 2
+        # The control that makes the frontend arm mean something: the SAME
+        # target compiled WITHOUT --frontend must not carry the rewrite.
+        # Without this the arm would pass on any module that happens to
+        # contain the token.
+        if FE_REWRITE in fe_wo:
+            print("AC8 more-plugins FAILED: rewrite present without --frontend; "
+                  "the frontend arm proves nothing")
             return 2
 
     print(
         "AC8: typechecker rewrite present with -fplugin, absent without; "
-        "frontend --frontend replaces the pipeline (UNRESOLVED-BY-CONSTRUCTION)"
+        "frontend Core rewrite present under --frontend, absent without"
     )
     return 0
 
