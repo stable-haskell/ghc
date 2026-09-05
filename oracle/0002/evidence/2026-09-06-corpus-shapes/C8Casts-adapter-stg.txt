@@ -1,0 +1,74 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C8Casts"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+C8Casts.addrPair
+  :: (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Addr# #)
+     -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us]
+        case us<TagProper> of tag {
+          __DEFAULT ->
+              case word2Int# [us] of cst_sum {
+              __DEFAULT -> cst_sum<TagProper>;
+              };
+          2# ->
+              case word2Int# [us] of cst_sum {
+              __DEFAULT ->
+              case int2Addr# [cst_sum] of cst_sum {
+              __DEFAULT -> addr2Int# [cst_sum];
+              };
+              };
+        };
+
+C8Casts.widthPair
+  :: (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Int64# #)
+     -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us]
+        case us<TagProper> of tag {
+          __DEFAULT ->
+              case word64ToInt64# [us] of cst_sum {
+              __DEFAULT ->
+              case int64ToInt# [cst_sum] of cst_sum {
+              __DEFAULT -> cst_sum<TagProper>;
+              };
+              };
+          2# ->
+              case word64ToInt64# [us] of cst_sum {
+              __DEFAULT -> int64ToInt# [cst_sum];
+              };
+        };
+
+C8Casts.wordPair
+  :: (# GHC.Internal.Prim.Word# | GHC.Internal.Prim.Word8# #)
+     -> GHC.Internal.Prim.Word#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us]
+        case us<TagProper> of tag {
+          __DEFAULT -> us<TagProper>;
+          2# ->
+              case wordToWord8# [us] of cst_sum {
+              __DEFAULT -> word8ToWord# [cst_sum];
+              };
+        };
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+C8Casts.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+
