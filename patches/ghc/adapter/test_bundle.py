@@ -99,5 +99,44 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(err.getvalue(), "")
 
 
+class BundleContentSensitivityTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F2. The bundle must depend on STG content.
+
+    build_text emits a header, export names, cross-module refs and
+    ACCEPT/REFUSE verdicts. Nothing else from the dumps reaches it, so two
+    corpora whose STG differs -- but whose exports, refs and verdicts agree --
+    bundle IDENTICALLY. That is how a raw-closure primop can pass AC6 while
+    leaving the published AC4 hash untouched.
+
+    A first attempt at this test replaced every dump with name-only stubs and
+    PASSED, but only because the stubs dropped C6Xmod's three ref lines. Refs
+    are content-derived, so that green said nothing about bodies. This version
+    holds exports, refs and verdicts fixed and varies only a body.
+    """
+
+    def _copy_with_extra_binding(self, dest: Path) -> None:
+        """Real dumps, plus one extra local binding in C1Prim.
+
+        The added binding exports nothing, references no other module, and
+        applies an already-allowed primop, so exports, refs and every verdict
+        are unchanged. Only the STG differs.
+        """
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C1Prim-stg.txt":
+                text += "C1Prim.extraLocal = \\r [d] +## [d d];\n"
+            (dest / src.name).write_text(text)
+
+    def test_body_change_changes_the_bundle(self) -> None:
+        real = bundle.build_text(CORPUS, DUMPS)
+        with tempfile.TemporaryDirectory() as td:
+            other = Path(td)
+            self._copy_with_extra_binding(other)
+            mutated = bundle.build_text(CORPUS, other)
+        self.assertNotEqual(
+            real, mutated,
+            "bundle is blind to STG bodies: an added binding left it identical")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@
 
 The bundle is a UTF-8 text serialisation of:
   * the identity set (module.occ exports and C6Xmod refs)
+  * a canonical digest of each module's STG body
   * per-module ACCEPT / REFUSE records from refuse.classify_all
 
 No absolute path, timestamp, pid, or hostname is included. Membership
@@ -56,6 +57,34 @@ def canonical_status_line(mod: str, status: str, msg: str) -> str:
     return "\t".join(bits)
 
 
+#: Any absolute path, scrubbed BEFORE hashing a body. The pinned corpus dumps
+#: carry none today, but a dump regenerated per build would otherwise make the
+#: digest path-dependent and reintroduce exactly the defect AC4 tests for.
+ABSPATH = re.compile(r"(/[A-Za-z0-9._@+-]+){2,}")
+
+
+def body_digest(text: str) -> str:
+    """Canonical digest of one module's STG body.
+
+    2026-09-06 AC10 review, F2. The bundle previously carried NOTHING from the
+    dumps: header, export names, refs and verdicts only. Two corpora agreeing
+    on exports, refs and verdicts bundled byte-identically however much their
+    STG differed, so a raw-closure primop could pass the corpus gate and leave
+    the published hash untouched. F1 and F2 together are what made an accepted
+    `unpackClosure#` invisible.
+
+    Blank lines and trailing whitespace are dropped so that reflowing a dump
+    does not change the digest; absolute paths are scrubbed so it stays
+    canonical.
+    """
+    lines = [
+        ABSPATH.sub("<path>", ln.rstrip())
+        for ln in text.splitlines()
+        if ln.strip()
+    ]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
 def build_text(corpus: Path, dumps: Path) -> str:
     exports, refs = identity.extract(corpus, dumps)
     results = refuse.classify_all(corpus, dumps)
@@ -67,6 +96,11 @@ def build_text(corpus: Path, dumps: Path) -> str:
         f"unit={identity.UNIT}",
         f"modules={','.join(identity.MODULES)}",
     ]
+    for mod in identity.MODULES:
+        text = refuse.observe.load_text(refuse.dump_path(dumps, mod))
+        if text is None:
+            raise FileNotFoundError(str(refuse.dump_path(dumps, mod)))
+        lines.append(f"stg\t{mod}\t{body_digest(text)}")
     for e in exports:
         lines.append(f"export\t{e}")
     for src, dest in refs:
