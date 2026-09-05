@@ -52,3 +52,15 @@ Do not use `PATH` `ghc`. That is bootstrap 9.8.4.
 `make -C patches/ghc/sentinel disabled` then
 `make -C patches/ghc/sentinel check-disabled`. Ordinary `-O0 -c`
 produces no STG dump header. The compiler is the unpatched oracle.
+
+## Slice 5: canonical bundle (AC4 / AC7)
+
+`adapter/bundle.py` writes `GHC-JVM-ADAPTER-BUNDLE-v0`
+(`kind=goal0002-adapter-output`, `not=jstg-v1`). It is not the JSTG v1
+format. Membership and non-emptiness are asserted before hashing.
+`--disabled` writes no bundle file.
+
+```text
+python3 -m unittest discover -s patches/ghc/adapter -v
+make -C patches/ghc/corpus bundle bundle-disabled bundle-empty
+```

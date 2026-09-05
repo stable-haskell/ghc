@@ -10,10 +10,10 @@ there and tests can skip silently.
 | 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | `794d05e7`, strengthened `bdb4e538` |
 | 2 | general backend has no GHC-internal dependency | DEMONSTRATED | `bd94d6ed` |
 | 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED | `0a7af67f` |
-| 4 | byte-identical bundles, 3 builds, distinct paths | IN PROGRESS | slice 5 |
+| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | slice 5 |
 | 5 | deterministic, referentially complete symbols; collisions detected | DEMONSTRATED | `bd94d6ed` |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | `0a7af67f` |
-| 7 | native GHC behaviour green; disabled path non-invasive | IN PROGRESS | slice 5 |
+| 7 | native GHC behaviour green; disabled path non-invasive | DEMONSTRATED | slice 5 |
 | 8 | plugin transformations appear in exported post-plugin output | NOT STARTED | — |
 | 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | see below |
 | 10 | independent review finds no unresolved critical/high | NOT STARTED | — |
@@ -45,7 +45,13 @@ checkout, for the right reason:
   * AC5: a deliberate collision is rejected, a dangling reference is named, an
     empty dump set is `FAIL-CLOSED: EMPTY_INPUT`;
   * AC6: `C7Reject` is refused with source line, form and reason, the other six
-    are ACCEPTED, and an UNKNOWN form is refused as `unclassified-stg-form`.
+    are ACCEPTED, and an UNKNOWN form is refused as `unclassified-stg-form`;
+  * AC4: empty dumps give `EMPTY_INPUT: no corpus STG dumps` and write NO
+    bundle; a partial corpus is refused NAMING the six absent modules, so
+    membership genuinely precedes hashing;
+  * AC7: with the exporter disabled no bundle file is produced, while the
+    ENABLED path on the same input produces one -- without that second half the
+    disabled comparison would be vacuous.
 
 A criterion with no observed failure is not counted here as demonstrated,
 because three Goal 0001 spikes shipped gates that could not fail and every

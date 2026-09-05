@@ -1,0 +1,40 @@
+python3 /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/patches/ghc/sentinel/observe.py --verify-oracle /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+oracle_path=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+oracle_sha256=4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483
+oracle_sha256=MATCH
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C1Prim.hs \
+  > observed/C1Prim-stg.txt 2>&1; \
+R=$?; echo $R > observed/C1Prim.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C2Data.hs \
+  > observed/C2Data-stg.txt 2>&1; \
+R=$?; echo $R > observed/C2Data.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C3Clos.hs \
+  > observed/C3Clos-stg.txt 2>&1; \
+R=$?; echo $R > observed/C3Clos.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C4Rec.hs \
+  > observed/C4Rec-stg.txt 2>&1; \
+R=$?; echo $R > observed/C4Rec.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C5Unar.hs \
+  > observed/C5Unar-stg.txt 2>&1; \
+R=$?; echo $R > observed/C5Unar.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C6Xmod.hs \
+  > observed/C6Xmod-stg.txt 2>&1; \
+R=$?; echo $R > observed/C6Xmod.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-from-core \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C7Reject.hs \
+  > observed/C7Reject-stg.txt 2>&1; \
+R=$?; echo $R > observed/C7Reject.stg.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-unarised \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C5Unar.hs \
+  > observed/C5Unar-post.txt 2>&1; \
+R=$?; echo $R > observed/C5Unar.post.exit; exit $R
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -c -fforce-recomp -dsuppress-uniques -ddump-stg-final \
+  -ibuild -i/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus -odir build -hidir build /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle/oracle/0002/corpus/C3Clos.hs \
+  > observed/C3Clos-final.txt 2>&1; \
+R=$?; echo $R > observed/C3Clos.final.exit; exit $R

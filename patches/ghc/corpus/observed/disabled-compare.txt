@@ -1,0 +1,13 @@
+compare: overlay-disabled compile vs oracle-only (absent overlay)
+C1Prim	absent_exit=0	disabled_exit=0	match=True
+C2Data	absent_exit=0	disabled_exit=0	match=True
+C3Clos	absent_exit=0	disabled_exit=0	match=True
+C4Rec	absent_exit=0	disabled_exit=0	match=True
+C5Unar	absent_exit=0	disabled_exit=0	match=True
+C6Xmod	absent_exit=0	disabled_exit=0	match=True
+C7Reject	absent_exit=0	disabled_exit=0	match=True
+disabled_bundle_exists=False
+enabled_bundle_exists=True
+enabled_nonempty_seven=True
+disabled_export=DISABLED: no bundle written
+exits_match=True

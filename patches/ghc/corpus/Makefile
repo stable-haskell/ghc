@@ -13,12 +13,13 @@ OBSERVE    := $(PYTHON) $(OBSERVE_PY)
 IDENTITY   := $(PYTHON) $(ROOT)/patches/ghc/identity/identity.py
 BOUNDARY   := $(PYTHON) $(ROOT)/patches/ghc/identity/boundary.py
 REFUSE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/refuse.py
+BUNDLE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/bundle.py
 EMIT       := $(ROOT)/patches/ghc/adapter/emit
 OUT        := observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
 
-.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty check clean
+.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty bundle bundle-disabled bundle-empty check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Goal 0002 corpus STG needles:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -212,14 +213,31 @@ cmm-check: refuse ## Adapter emit contains no Cmm-level tokens
 	  > $(OUT)/cmm-check.log 2>&1; \
 	R=$$?; echo $$R > $(OUT)/cmm-check.exit; exit $$R
 
+bundle: dumps ## Canonical adapter bundle; membership before hash
+	$(BUNDLE) build --corpus $(CORPUS) --dumps $(OUT) --out $(OUT)/bundle.txt \
+	  > $(OUT)/bundle.build 2>&1; \
+	R=$$?; echo $$R > $(OUT)/bundle.build.exit; exit $$R
+
+bundle-disabled: | $(OUT) ## Exporter off: no bundle file
+	$(BUNDLE) build --corpus $(CORPUS) --dumps $(OUT) --out $(OUT)/bundle-disabled.txt --disabled \
+	  > $(OUT)/bundle.disabled 2>&1; \
+	R=$$?; echo $$R > $(OUT)/bundle.disabled.exit; exit $$R
+	test ! -f $(OUT)/bundle-disabled.txt
+
+bundle-empty: | $(OUT) ## Empty dumps must not yield a bundle
+	$(BUNDLE) empty --corpus $(CORPUS) --dumps $(OUT)/empty-dumps \
+	  > $(OUT)/bundle.empty 2>&1; \
+	R=$$?; echo $$R > $(OUT)/bundle.empty.exit; \
+	test $$R = 2
+
 cmm-empty: | $(OUT) ## Missing emit root must be non-zero
 	$(BOUNDARY) --repo $(ROOT) --cmm-root patches/ghc/adapter/missing-emit \
 	  > $(OUT)/cmm-empty.log 2>&1; \
 	R=$$?; echo $$R > $(OUT)/cmm-empty.exit; \
 	test $$R = 2
 
-check: verify-oracle selftest-count counts compare-c5 identity identity-complete identity-dangle identity-collide identity-empty boundary boundary-empty refuse-c7 refuse-six refuse refuse-empty refuse-unknown cmm-check cmm-empty ## Needles + identity + refuse + Cmm prohibition
-	@echo "corpus: needles, identity, C7 refuse, six accept, Cmm check"
+check: verify-oracle selftest-count counts compare-c5 identity identity-complete identity-dangle identity-collide identity-empty boundary boundary-empty refuse-c7 refuse-six refuse refuse-empty refuse-unknown cmm-check cmm-empty bundle bundle-disabled bundle-empty ## Needles + identity + refuse + Cmm + bundle
+	@echo "corpus: needles, identity, C7 refuse, six accept, Cmm check, bundle"
 
 clean: ## Remove dumps and compiler products
 	rm -rf $(OUT) $(BUILD)

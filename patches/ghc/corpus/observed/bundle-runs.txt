@@ -1,0 +1,8 @@
+N=3
+bound=~3/N (acceptance floor, not a determinism proof)
+distinct_paths=2
+each_run_full_seven_module_dump=True
+run1	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
+run2	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
+run3	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle-b	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
+hashes_match=True
