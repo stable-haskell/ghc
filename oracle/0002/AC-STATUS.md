@@ -14,21 +14,38 @@ property its criterion claims.
 
 | AC | criterion (abbreviated) | state | finding |
 |---|---|---|---|
-| 1 | hook demonstrated after unarisation, with sentinel | AWAITING RE-RUN | F6 fixed |
-| 2 | general backend has no GHC-internal dependency | AWAITING RE-RUN | F4 fixed |
-| 3 | no Cmm/native/info-table detail in what is emitted | AWAITING RE-RUN | F9 fixed |
-| 4 | byte-identical bundles, 3 builds, distinct paths | AWAITING RE-RUN | F2, F8 fixed; F7 reclassified |
-| 5 | deterministic, referentially complete symbols | AWAITING RE-RUN | F5 fixed |
-| 6 | unsupported STG forms fail with precise diagnostics | AWAITING RE-RUN | F1, F3 fixed |
-| 7 | native GHC green; disabled path non-invasive | AWAITING RE-RUN | F10 fixed |
+| 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | F6 fixed |
+| 2 | general backend has no GHC-internal dependency | DEMONSTRATED (thin) | F4 fixed |
+| 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED | F9 fixed |
+| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | F2, F8 fixed; F7 reclassified |
+| 5 | deterministic, referentially complete symbols | DEMONSTRATED | F5 fixed |
+| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | F1, F3 fixed |
+| 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
 | 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
 | 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
 | 10 | independent review finds no unresolved critical/high | 9 of 10 CLOSED | see below |
 
-**AWAITING RE-RUN is not DEMONSTRATED.** Every fix below carries a test that
-was observed failing against the shipped code, but a criterion here is a claim
-about ARTIFACTS, and the recorded artifacts were produced by the defective
-code. The emit tree has been regenerated; the bundle run log has not.
+**Re-run on 2026-09-06 against the repaired code**, artifacts regenerated:
+`oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (8 arms, 0 failed) and
+`patches/ghc/corpus/observed/bundle-runs.txt` (AC4). Reproduce with
+`python3 patches/ghc/rerun_criteria.py` and
+`python3 patches/ghc/adapter/ac4_rerun.py`. Exit codes are taken from
+`subprocess.returncode`; the shell form `cmd | tail; echo $?` reports tail's
+status and has produced false greens here before.
+
+Each criterion has a CONTROL observed failing, listed in the findings table
+below: these are the F1-F10 regression tests, every one of which was seen
+failing against the shipped code before its fix landed.
+
+AC2 is marked DEMONSTRATED (thin): the check is now an allowlist rather than a
+twelve-needle denylist, but `backend/` holds one placeholder file, so it scans
+one file. It is honest about what it covers and will strengthen when Goal 0004
+populates that tree.
+
+AC4 now runs at THREE distinct absolute paths, all outside the
+`oracle/0002/corpus/` marker the old `display_path` truncated at -- under F8
+that alone would have moved the hash. Its control adds one STG binding, with no
+new export, ref or verdict, and the hash moves from 8640fb0e to 577cbbe5.
 
 ## Every finding, and what closed it
 

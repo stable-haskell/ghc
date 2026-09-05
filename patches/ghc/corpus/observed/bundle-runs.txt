@@ -1,8 +1,23 @@
-N=3
-bound=~3/N (acceptance floor, not a determinism proof)
-distinct_paths=2
-each_run_full_seven_module_dump=True
-run1	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
-run2	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
-run3	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-bundle-b	hash=a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283	nonempty=True	status_lines=7	seven_in_dump_log=True	membership_before_hash=True	bytes=777
-hashes_match=True
+# AC4 re-run, 2026-09-06. Regenerated after F2 and F8.
+#
+# The previous log recorded distinct_paths=2 with three runs, and its hash
+# a5f21b43 was produced by a bundle that carried NO STG content (F2) and
+# embedded a relative source path (F8). Both are fixed, so that hash is dead.
+#
+# Frozen interpretation (docs/testing/GOAL-0002-FREEZE.md): N = 3 clean builds
+# MINIMUM across at least TWO DISTINCT absolute checkout paths. This run uses
+# THREE distinct paths, all outside oracle/0002/corpus/ -- the marker the old
+# display_path truncated at. Under F8 that alone would have changed the hash.
+#
+# CONTROL: one extra STG binding, adding no export, no ref and no changed
+# verdict, MUST move the hash. It does. Without that arm the comparison could
+# not distinguish two corpora and the pass would be vacuous.
+#
+# Reproduce: python3 patches/ghc/adapter/ac4_rerun.py
+# Paths below are per-run temporaries; only their DISTINCTNESS is evidence.
+runs=3 distinct_paths=3 distinct_hashes=1
+run1	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpj_rl956p/checkout-1/nested/d1	exit=0	hash=8640fb0ec63e87834b3176e274f246ed2a3af028b266cab8e3f8b9fc94f21d26	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+run2	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpj_rl956p/checkout-2/nested/d2	exit=0	hash=8640fb0ec63e87834b3176e274f246ed2a3af028b266cab8e3f8b9fc94f21d26	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+run3	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpj_rl956p/checkout-3/nested/d3	exit=0	hash=8640fb0ec63e87834b3176e274f246ed2a3af028b266cab8e3f8b9fc94f21d26	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+control	one_extra_stg_binding	exit=0	hash=577cbbe5f7a13e40edddddd2077c3b332a785e049508313070e5800cd6f7f28e	differs_from_baseline=True
+AC4: byte-identical across 3 builds at 3 distinct paths

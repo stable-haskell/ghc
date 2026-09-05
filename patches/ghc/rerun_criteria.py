@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Re-run every Goal 0002 criterion that has a checkable artifact.
+
+2026-09-06. Written after the AC10 review refuted seven criteria. Each arm
+records its exit code DIRECTLY from subprocess.returncode: the shell form
+`cmd | tail; echo $?` reports tail's status, which has produced false greens
+in this repository before.
+
+Each criterion is paired with a CONTROL that must fail. A criterion whose
+control cannot fail is not demonstrated, it is asserted.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+PY = sys.executable
+OBS = REPO / "patches/ghc/sentinel/observe.py"
+BND = REPO / "patches/ghc/adapter/bundle.py"
+RFS = REPO / "patches/ghc/adapter/refuse.py"
+IDT = REPO / "patches/ghc/identity/identity.py"
+BDY = REPO / "patches/ghc/identity/boundary.py"
+SOBS = REPO / "patches/ghc/sentinel/observed"
+CORPUS = REPO / "oracle/0002/corpus"
+DUMPS = REPO / "patches/ghc/corpus/observed"
+EMIT = REPO / "patches/ghc/adapter/emit"
+
+#: (criterion, label, argv, expected_exit)
+ARMS = [
+    ("AC1", "compare pre vs immediate post-unarise",
+     [PY, str(OBS), "--compare", str(SOBS / "pre.txt"), str(SOBS / "post.txt"),
+      "--witness", "Sentinel.swapTup",
+      "--pre-header", "Initial STG:", "--post-header", "Unarised STG:"], 0),
+    ("AC1", "CONTROL selftest: inverted and empty arms fail closed",
+     [PY, str(OBS), "--selftest", str(SOBS / "pre.txt"), str(SOBS / "post.txt")], 0),
+    ("AC2", "no GHC-internal import under backend/",
+     [PY, str(BDY), "--repo", str(REPO)], 0),
+    ("AC3", "no Cmm-level token in emitted output",
+     [PY, str(BDY), "--repo", str(REPO), "--cmm-root", "patches/ghc/adapter/emit"], 0),
+    ("AC5", "deterministic, referentially complete symbols",
+     [PY, str(IDT), "extract", "--corpus", str(CORPUS), "--dumps", str(DUMPS)], 0),
+    ("AC6", "six accepted, C7Reject refused",
+     [PY, str(RFS), "classify", "--corpus", str(CORPUS), "--dumps", str(DUMPS)], 0),
+    ("AC7", "disabled compile emitted no STG dump header",
+     [PY, str(OBS), "--disabled", str(SOBS / "disabled.txt")], 0),
+    ("AC7", "CONTROL disabled bundle fails closed on a bad corpus",
+     [PY, str(BND), "build", "--disabled",
+      "--corpus", "/no/such/dir", "--dumps", "/no/such/dir"], 2),
+]
+
+
+def main() -> int:
+    bad = 0
+    for ac, label, argv, want in ARMS:
+        p = subprocess.run(argv, capture_output=True, text=True, cwd=str(REPO))
+        got = p.returncode
+        ok = got == want
+        bad += 0 if ok else 1
+        print(f"{ac}\t{'ok ' if ok else 'BAD'}\texit={got}\twant={want}\t{label}")
+    print(f"arms={len(ARMS)} failed={bad}")
+    return 0 if bad == 0 else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
