@@ -7,8 +7,11 @@ records its exit code DIRECTLY from subprocess.returncode: the shell form
 `cmd | tail; echo $?` reports tail's status, which has produced false greens
 in this repository before.
 
-Each criterion is paired with a CONTROL that must fail. A criterion whose
-control cannot fail is not demonstrated, it is asserted.
+AC1, AC4 and AC7 carry explicit CONTROL arms here. AC2, AC3, AC5 and AC6 do
+NOT: their controls are the F1-F10 regression tests in the unit suites, each
+observed failing before its fix. Saying "every criterion is paired with a
+control" in this file was itself an overstatement (second AC10 review, M4) and
+is corrected rather than repeated.
 """
 from __future__ import annotations
 
@@ -44,8 +47,17 @@ ARMS = [
      [PY, str(IDT), "extract", "--corpus", str(CORPUS), "--dumps", str(DUMPS)], 0),
     ("AC6", "six accepted, C7Reject refused",
      [PY, str(RFS), "classify", "--corpus", str(CORPUS), "--dumps", str(DUMPS)], 0),
-    ("AC7", "disabled compile emitted no STG dump header",
-     [PY, str(OBS), "--disabled", str(SOBS / "disabled.txt")], 0),
+    ("AC7", "disabled compile emitted no STG dump header, and a compile ran",
+     [PY, str(OBS), "--disabled", str(SOBS / "disabled.txt"),
+      "--disabled-exit", str(SOBS / "disabled.exit"),
+      "--disabled-product", str(REPO / "patches/ghc/sentinel/build/Sentinel.o"),
+      "--disabled-product", str(REPO / "patches/ghc/sentinel/build/Sentinel.hi")], 0),
+    ("AC7", "CONTROL disabled check fails closed with no compile evidence",
+     [PY, str(OBS), "--disabled", str(SOBS / "disabled.txt")], 2),
+    ("AC7", "CONTROL disabled check fails closed on a missing build product",
+     [PY, str(OBS), "--disabled", str(SOBS / "disabled.txt"),
+      "--disabled-exit", str(SOBS / "disabled.exit"),
+      "--disabled-product", str(REPO / "patches/ghc/sentinel/build/NoSuch.o")], 2),
     ("AC7", "CONTROL disabled bundle fails closed on a bad corpus",
      [PY, str(BND), "build", "--disabled",
       "--corpus", "/no/such/dir", "--dumps", "/no/such/dir"], 2),

@@ -179,12 +179,56 @@ def compare(
     return 0, "differ"
 
 
-def check_disabled(path: Path) -> int:
+def check_disabled(
+    path: Path,
+    exit_file: Path | None = None,
+    products: list[Path] | None = None,
+) -> int:
+    """The disabled path emitted no STG dump AND a compile actually happened.
+
+    2026-09-06 second AC10 review, H2. This asserted only the ABSENCE of dump
+    headers in `path`. An ordinary compile with no dump flags legitimately
+    writes nothing, so `disabled.txt` is 0 bytes -- and the check therefore
+    passed on an empty file, on a missing compile, and on
+    'hello world, nothing to do with ghc'. Verified: exit 0 for all three.
+    Nothing in it established that a compiler had ever run, which is the
+    "control that fires without measuring" pattern this repository keeps
+    hitting.
+
+    Absence of evidence needs evidence of presence beside it, so the recorded
+    compiler exit code and the build products it must have written are now
+    REQUIRED inputs, not optional garnish.
+    """
     text = load_text(path)
     if text is None:
         return 2
+    if exit_file is None or products is None:
+        print(
+            "FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; "
+            "an empty dump alone cannot show a compile ran",
+            file=sys.stderr,
+        )
+        return 2
+    recorded = load_text(exit_file)
+    if recorded is None or recorded.strip() != "0":
+        print(
+            f"FAIL-CLOSED: recorded compiler exit {recorded!r} from {exit_file} "
+            "is not 0; the disabled compile did not succeed",
+            file=sys.stderr,
+        )
+        return 2
+    missing = [str(q) for q in products if not q.is_file()]
+    if missing:
+        print(
+            f"FAIL-CLOSED: disabled compile produced no {missing}; "
+            "an empty dump with no build product is not a compile",
+            file=sys.stderr,
+        )
+        return 2
     hits = [h for h in DUMP_HEADERS if h in text]
     print(f"disabled={path} bytes={len(text.encode('utf-8'))} dump_headers={hits}")
+    print(f"compiler_exit={recorded.strip()} products="
+          f"{[q.name for q in products]} all_present=True")
     if hits:
         print(
             f"FAIL-CLOSED: disabled-path dump still contains {hits}; "
@@ -345,6 +389,10 @@ def main(argv: list[str]) -> int:
                         "remove; required by --compare so an empty POST "
                         "cannot pass trivially")
     p.add_argument("--disabled", type=Path)
+    p.add_argument("--disabled-exit", type=Path, default=None,
+                   help="file holding the disabled compile's recorded exit code")
+    p.add_argument("--disabled-product", type=Path, action="append", default=None,
+                   help="artifact the disabled compile must have written (repeatable)")
     p.add_argument("--selftest", nargs=2, metavar=("PRE", "POST"), type=Path)
     p.add_argument("--count", type=Path, metavar="DUMP")
     p.add_argument("--header", default=PRE_HEADER)
@@ -361,7 +409,7 @@ def main(argv: list[str]) -> int:
     if args.verify_oracle is not None:
         return verify_oracle(args.verify_oracle)
     if args.disabled is not None:
-        return check_disabled(args.disabled)
+        return check_disabled(args.disabled, args.disabled_exit, args.disabled_product)
     if args.selftest is not None:
         return selftest(args.selftest[0], args.selftest[1])
     if args.selftest_count:

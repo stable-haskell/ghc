@@ -79,7 +79,14 @@ selftest: $(OUT)/pre.txt $(OUT)/post.txt ## Positive pair plus inverted/empty co
 	$(OBSERVE) --selftest $(OUT)/pre.txt $(OUT)/post.txt
 
 check-disabled: $(OUT)/disabled.txt ## Disabled path has no STG dump headers
-	$(OBSERVE) --disabled $(OUT)/disabled.txt
+	@# 2026-09-06 H2. --disabled alone passed on an EMPTY file and on
+	@# unrelated text: an ordinary compile writes no stdout, so absence of a
+	@# dump header proved nothing about whether a compiler ran. The recorded
+	@# exit and the build products are now required arguments.
+	$(OBSERVE) --disabled $(OUT)/disabled.txt \
+	  --disabled-exit $(OUT)/disabled.exit \
+	  --disabled-product $(BUILD)/Sentinel.o \
+	  --disabled-product $(BUILD)/Sentinel.hi
 	@# Compiler exit must be 0. Read the recorded file, not a pipeline.
 	@test "$$(cat $(OUT)/disabled.exit)" = "0"
 

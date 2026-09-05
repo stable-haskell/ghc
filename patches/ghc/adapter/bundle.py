@@ -34,8 +34,11 @@ KIND = "goal0002-adapter-output"
 #: RELATIVE path in the bundle was not a leak. The bundle has no legitimate use
 #: for a '/', so any slash is now a leak and the absolute prefixes are kept
 #: only to name the common cases in the diagnostic.
+#: 2026-09-06 second AC10 review, M5. A backslash path (C:\Users\bob,
+#: \\server\share) contains no '/', so the slash rule alone let it through
+#: NO_LEAK. Both spellings are now caught.
 LEAK = re.compile(
-    r"/|\bpid[=:]|\bhostname=|"
+    r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
     r"\d{4}-\d{2}-\d{2}T\d{2}:"
 )
 STATUS_RE = re.compile(r"^status\t([A-Za-z0-9]+)\t(ACCEPT|REFUSE)\b")
@@ -64,6 +67,15 @@ def canonical_status_line(mod: str, status: str, msg: str) -> str:
 #: Any absolute path, scrubbed BEFORE hashing a body. The pinned corpus dumps
 #: carry none today, but a dump regenerated per build would otherwise make the
 #: digest path-dependent and reintroduce exactly the defect AC4 tests for.
+#:
+#: KNOWN LIMITATION, 2026-09-06 (second AC10 review, M5). The {2,} keeps this
+#: from matching a single-segment '/tmp', and it does not scrub a Windows path
+#: or a path containing spaces. Widening it to (/[^\s/]+)+ was rejected: that
+#: also matches a division primop such as '/##', which would scrub real STG
+#: content out of the digest and make two different bodies hash alike -- the F2
+#: defect, reintroduced through its own repair. The pinned dumps contain no '/'
+#: at all (verified), so nothing is scrubbed today; LEAK is the assertion that
+#: fails if a path ever reaches the bundle, and it now covers both spellings.
 ABSPATH = re.compile(r"(/[A-Za-z0-9._@+-]+){2,}")
 
 

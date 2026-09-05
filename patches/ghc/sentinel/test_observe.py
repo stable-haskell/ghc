@@ -52,5 +52,32 @@ class WitnessStrengthTests(unittest.TestCase):
         self.assertNotEqual(rc, 0, f"prose mention accepted as witness: {msg}")
 
 
+class DisabledEvidenceTests(unittest.TestCase):
+    """2026-09-06 second AC10 review, H2."""
+
+    BUILD = HERE / "build"
+
+    def test_no_evidence_fails_closed(self) -> None:
+        self.assertEqual(observe.check_disabled(OBSERVED / "disabled.txt"), 2)
+
+    def test_unrelated_text_without_evidence_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            junk = Path(td) / "j.txt"
+            junk.write_text("hello world, nothing to do with ghc\n")
+            self.assertEqual(observe.check_disabled(junk), 2)
+
+    def test_missing_build_product_fails_closed(self) -> None:
+        self.assertEqual(
+            observe.check_disabled(
+                OBSERVED / "disabled.txt", OBSERVED / "disabled.exit",
+                [self.BUILD / "NoSuch.o"]), 2)
+
+    def test_real_evidence_passes(self) -> None:
+        self.assertEqual(
+            observe.check_disabled(
+                OBSERVED / "disabled.txt", OBSERVED / "disabled.exit",
+                [self.BUILD / "Sentinel.o", self.BUILD / "Sentinel.hi"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
