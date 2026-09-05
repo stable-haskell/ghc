@@ -63,8 +63,26 @@ def save_leases(data: dict[str, Any], path: Path | None = None) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def _strip_rel_prefix(p: str) -> str:
+    """Strip a leading "./" or "/" PREFIX, not a character set.
+
+    2026-09-06 periodic review. This was `p.lstrip("./")`, and lstrip takes a
+    SET of characters: ".gitignore" became "gitignore" and "/etc/passwd" became
+    "etc/passwd". The corruption is already committed in state/leases.json,
+    lease 0001-spikes-in-root-gate, which records "gitignore/".
+
+    The first repair of this did not apply -- it targeted `p.lstrip("./")`
+    while both call sites read `.replace("\\", "/").lstrip("./")` -- and the
+    commit claimed the fix regardless. Found by grepping for the CLASS, which
+    also turned up the second site.
+    """
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/")
+
+
 def normalize_path(p: str) -> str:
-    p = p.replace("\\", "/").lstrip("./")
+    p = _strip_rel_prefix(p.replace("\\", "/"))
     if p in ("", ".", "/"):
         raise ValueError(f"lease path too broad: {p!r}")
     return p.rstrip("/") + "/"
@@ -84,7 +102,7 @@ def allow_sets_overlap(left: list[str], right: list[str]) -> bool:
 
 
 def path_in_prefixes(rel: str, prefixes: list[str]) -> bool:
-    rel_n = rel.replace("\\", "/").lstrip("./")
+    rel_n = _strip_rel_prefix(rel.replace("\\", "/"))
     if rel_n.endswith("/"):
         check = rel_n
     else:
