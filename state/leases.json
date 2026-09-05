@@ -240,6 +240,37 @@
       "started_at": "2026-09-05T14:51:33+00:00",
       "expires_at": "2026-09-06T02:51:33+00:00",
       "status": "completed"
+    },
+    {
+      "run_id": "0002-overlay",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-overlay",
+      "worktree": ".worktrees/0002-overlay",
+      "allow_paths": [
+        "patches/ghc/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "oracle/0002/corpus/",
+        "oracle/0002/evidence/",
+        "docs/testing/GOAL-0002-FREEZE.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T16:01:31+00:00",
+      "expires_at": "2026-09-06T04:01:31+00:00",
+      "status": "active"
     }
   ]
 }
