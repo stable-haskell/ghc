@@ -1,0 +1,61 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "UbxApply"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+UbxApply.swap2
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+     -> (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us] (#,#) [us us];
+
+UbxApply.rot3
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int#,
+        GHC.Internal.Prim.Int# #)
+     -> (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int#,
+           GHC.Internal.Prim.Int# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us us] (#,,#) [us us us];
+
+UbxApply.unitU :: () -> (# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [ds] (##) [];
+
+UbxApply.mkLeft
+  :: GHC.Internal.Prim.Int#
+     -> (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [i]
+        case int2Word# [i] of cst_sum { __DEFAULT -> (#,#) [1# cst_sum]; };
+
+UbxApply.mkRight
+  :: GHC.Internal.Prim.Char#
+     -> (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [c] (#,#) [2# c];
+
+UbxApply.pairD
+  :: GHC.Internal.Prim.Double#
+     -> GHC.Internal.Prim.Double#
+     -> (# GHC.Internal.Prim.Double#, GHC.Internal.Prim.Double# #)
+[GblId, Arity=2, Unf=OtherCon []] =
+    {} \r [x y] (#,#) [x y];
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+UbxApply.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+

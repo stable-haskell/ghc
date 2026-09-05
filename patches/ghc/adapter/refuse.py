@@ -44,15 +44,21 @@ import observe  # noqa: E402
 # bogus `Addr#` application in all seven modules. Over-refusal is safer than
 # under-refusal but it is still wrong, so the scan discriminates explicitly.
 #
-# KNOWN GAP, 2026-09-06. This does not match the unboxed tuple/sum constructor
-# forms -- `(#,#) [b a]` in C5Unar, `(# _| #)`, `(# |_ #)`. They are
-# applications, so by the contract above an unclassified one should be
-# refused, and today they are simply not seen. Widening the token to `\(#..#\)`
-# was tried and rejected for now: on the pinned corpus it also matches TYPE
-# positions such as unpackClosure#'s return type
-# `(# Addr#, ByteArray#, Array# b #)`, which is the same false-positive trap
-# that an earlier over-broad pattern fell into with `Addr#`. Closing this
-# needs type-vs-application context, not a wider regex.
+# Unboxed tuple/sum DataCon APPLICATIONS. GHC's printer spells the
+# constructor name separately from the type:
+#
+#   application:  (##) []     (#,#) [a b]     (#,,#) [a b c]
+#                 (# _| #) [i]   (# |_ #) [c]
+#   type:         (# #)       (# Int#, Int# #)
+#                 (# Addr#, ByteArray#, Array# b #)
+#
+# Measured on real overlay -ddump-adapter-stg / -ddump-stg-from-core
+# (UbxApply, UbxMore, UbxTypeOnly, C5Unar, C7Reject). A blob `\(#..#\)`
+# matches BOTH and is the Addr# trap; `\(\#,*#\)` matches only the
+# DataCon name. C7Reject's return type yields ZERO matches.
+UNBOXED_CON = re.compile(
+    r"(\(\#,*#\)|\(#(?:\s*_\||\s*\|_|\s*\|)+\s*#\))"
+)
 PRIMOP_TOKEN = re.compile(r"([A-Za-z_][A-Za-z0-9_']*#+|[-+*/<>=~]+#+)")
 
 #: The bracket after a token is an ARGUMENT list only if it is not GHC's
@@ -186,6 +192,26 @@ ALLOW_FORMS = {
     "D#",
     "I#",
     "int2Double#",
+    # Unboxed tuple DataCon applications. GHC prints the constructor
+    # name then an argument list; after unarise these are return-position
+    # only (Unarise.hs Note [Post-unarisation invariants] item 2). They
+    # are multi-value products, not heap closures: no info table, no
+    # closure payload. Measured: C5Unar-stg.txt `(#,#) [us us]`;
+    # UbxApply-adapter `(##) []`, `(#,,#) [us us us]`.
+    "(##)",
+    "(#,#)",
+    "(#,,#)",
+    "(#,,,#)",
+    # Unboxed sum DataCon applications, pre-unarise only. Same reachability
+    # as the tuple cons: they pack a tag and fields, they do not inspect
+    # an info table or raw closure. Unarise eliminates them (invariants
+    # item 1). Measured on -ddump-stg-from-core: `(# _| #) [i]`,
+    # `(# |_ #) [c]`, `(# _| | #) [i]`, `(# |_| #) [c]`, `(# | |_ #) [d]`.
+    "(# _| #)",
+    "(# |_ #)",
+    "(# _| | #)",
+    "(# |_| #)",
+    "(# | |_ #)",
 }
 
 ACCEPT_MODULES = (
@@ -373,29 +399,23 @@ def forms_in_dump(text: str) -> list[str]:
     one line break. A token on a `::` line is a type mention, and a following
     `[GblId, ...]` is binder metadata; neither is a call.
     """
-    out: list[str] = []
-    for m in PRIMOP_TOKEN.finditer(text):
-        if _in_type_position(text, m.start()):
-            continue
-        # 2026-09-06 second AC10 review, H3. A `::` ANYWHERE on the line used
-        # to skip the token, and where GHC's pretty-printer breaks a line is a
-        # formatting option (-dppr-cols), not a semantic guarantee: a signature
-        # and its RHS on one line hid the deny form, verified with
-        # `f :: Int = \r [x] unpackClosure# [x];` observing nothing.
-        #
-        # The exemption is now gone entirely. It was added to stop a type
-        # mention matching the NEXT line's binder metadata, and BINDER_META
-        # below already rejects exactly that. Dropping it changes no
-        # observation on the pinned corpus -- verified module by module -- and
-        # makes the one-line signature case visible.
-        rest = text[m.end() :]
-        applied = APPLY_AFTER.match(rest)
-        if applied is None:
-            continue
-        if BINDER_META.match(rest[applied.end() - 1 :]):
-            continue
-        out.append(m.group(1))
-    return out
+    # 2026-09-06 second AC10 review, H3. A `::` ANYWHERE on the line used
+    # to skip the token. BINDER_META already rejects type-mention + next
+    # line's binder metadata, so there is no whole-line `::` exemption.
+    hits: list[tuple[int, str]] = []
+    for rx in (PRIMOP_TOKEN, UNBOXED_CON):
+        for m in rx.finditer(text):
+            if _in_type_position(text, m.start()):
+                continue
+            rest = text[m.end() :]
+            applied = APPLY_AFTER.match(rest)
+            if applied is None:
+                continue
+            if BINDER_META.match(rest[applied.end() - 1 :]):
+                continue
+            hits.append((m.start(), m.group(1)))
+    hits.sort(key=lambda h: h[0])
+    return [form for _, form in hits]
 
 
 def classify_text(

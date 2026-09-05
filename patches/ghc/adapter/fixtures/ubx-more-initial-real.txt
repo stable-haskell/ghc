@@ -1,0 +1,56 @@
+
+==================== Initial STG: ====================
+UbxMore.tup4
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int#,
+        GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+     -> (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int#,
+           GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [ds]
+        case ds of {
+        (#,,,#) a [Occ=Once1] b [Occ=Once1] c [Occ=Once1] d [Occ=Once1] ->
+        (#,,,#) [d c b a];
+        };
+
+UbxMore.sum3a
+  :: GHC.Internal.Prim.Int#
+     -> (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# |
+           GHC.Internal.Prim.Double# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [i] (# _| | #) [i];
+
+UbxMore.sum3b
+  :: GHC.Internal.Prim.Char#
+     -> (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# |
+           GHC.Internal.Prim.Double# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [c] (# |_| #) [c];
+
+UbxMore.sum3c
+  :: GHC.Internal.Prim.Double#
+     -> (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# |
+           GHC.Internal.Prim.Double# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [d] (# | |_ #) [d];
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "UbxMore"#;
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+UbxMore.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+

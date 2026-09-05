@@ -1,0 +1,37 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "UbxTypeOnly"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+UbxTypeOnly.inspect
+  :: forall a b.
+     a
+     -> (# GHC.Internal.Prim.Addr#, GHC.Internal.Prim.ByteArray#,
+           GHC.Internal.Prim.Array# b #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [x] unpackClosure# [x];
+
+UbxTypeOnly.fstU
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+     -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us us] us<TagProper>;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+UbxTypeOnly.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+

@@ -94,6 +94,47 @@ class RefusalEvasionTests(unittest.TestCase):
             "C5Unar", text, ROOT / "oracle/0002/corpus/C5Unar.hs")
         self.assertEqual(status, "ACCEPT", msg)
 
+    def test_ubx_apply_adapter_sees_tuple_constructors(self) -> None:
+        """Real overlay -ddump-adapter-stg: DataCon applications, not types.
+
+        GHC prints `(#,#) [us us]`, `(#,,#) [us us us]`, `(##) []` for
+        applications. The same dump's signatures use `(# Int#, Int# #)`
+        and `(# #)`, which must not appear as forms.
+        """
+        text = (HERE / "fixtures/ubx-apply-adapter-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertIn("(#,#)", forms)
+        self.assertIn("(#,,#)", forms)
+        self.assertIn("(##)", forms)
+        self.assertNotIn("(# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)", forms)
+
+    def test_c7_return_type_tuple_is_not_an_application(self) -> None:
+        """C7Reject's `(# Addr#, ByteArray#, Array# b #)` is a TYPE."""
+        text = (HERE / "fixtures/c7reject-adapter-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertEqual(forms, ["unpackClosure#"], forms)
+        self.assertNotIn("(#,#)", forms)
+        self.assertNotIn("(##)", forms)
+
+    def test_ubx_typeonly_adapter_has_no_tuple_constructor_form(self) -> None:
+        """Type-only module: inspect's return type and fstU's arg type."""
+        text = (HERE / "fixtures/ubx-typeonly-adapter-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertEqual(forms, ["unpackClosure#"], forms)
+
+    def test_ubx_apply_initial_sees_sum_constructors(self) -> None:
+        """Real -ddump-stg-from-core: `(# _| #) [i]` and `(# |_ #) [c]`."""
+        text = (HERE / "fixtures/ubx-apply-initial-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertIn("(# _| #)", forms)
+        self.assertIn("(# |_ #)", forms)
+
+    def test_c5unar_post_unarise_sees_tuple_application(self) -> None:
+        text = (HERE / "fixtures/C5Unar-post-unarise-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertIn("(#,#)", forms)
+        self.assertIn("word2Int#", forms)
+
     def test_deny_form_still_refused_in_post_unarise_output(self) -> None:
         """Allowing word2Int# must not soften the deny path on real output."""
         text = (HERE / "fixtures/C5Unar-post-unarise-real.txt").read_text()
@@ -297,12 +338,10 @@ class RefusalEvasionTests(unittest.TestCase):
         forms_in_dump answers, and the loose approximations of it match the
         type-signature/binder-metadata pairs BINDER_META rightly rejects.
 
-        C5Unar is deliberately absent. Its only application is the unboxed
-        tuple constructor `(#,#) [b a]`, which PRIMOP_TOKEN does not match --
-        a real coverage gap, recorded in refuse.py rather than hidden here.
+        C5Unar is included: `(#,#) [us us]` is now a visible application.
         """
         import observe as _obs
-        for mod in ("C3Clos", "C6Xmod", "C2Data", "C4Rec"):
+        for mod in ("C3Clos", "C6Xmod", "C2Data", "C4Rec", "C5Unar"):
             text = _obs.load_text(refuse.dump_path(DUMPS, mod))
             self.assertTrue(
                 refuse.forms_in_dump(text),
