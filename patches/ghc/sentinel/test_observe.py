@@ -98,6 +98,20 @@ class DisabledEvidenceTests(unittest.TestCase):
                     bad, OBSERVED / "disabled.exit",
                     [self.BUILD / "Sentinel.o", self.BUILD / "Sentinel.hi"]), 2)
 
+    def test_adapter_dump_is_a_leak(self) -> None:
+        """Finding 3: the hook becoming default-on must fail AC7.
+
+        DUMP_HEADERS omitted GHC-JVM-ADAPTER-STG:, so 1225 bytes of real
+        post-stg2stg STG passed the non-invasiveness check with
+        dump_headers=[]. The fixture is genuine output of the built overlay
+        compiler, so this cannot drift from what GHC actually prints.
+        """
+        leak = HERE / "fixtures/adapter-stg-real.txt"
+        self.assertEqual(
+            observe.check_disabled(
+                leak, OBSERVED / "disabled.exit",
+                [self.BUILD / "Sentinel.o"], HERE / "Sentinel.hs"), 2)
+
     def test_real_evidence_passes(self) -> None:
         self.assertEqual(
             observe.check_disabled(

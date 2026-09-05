@@ -73,7 +73,26 @@ BINDER_META = re.compile(r"\[\s*(?:GblId|LclId|[A-Za-z][A-Za-z0-9]*=)")
 #: entry as `unpackClosure#`, and is reachable from ordinary Haskell through
 #: `foreign import prim`. Review 1 listed this under F1 as "also invisible";
 #: F1 was recorded closed without it, which is why the third review found it.
-FOREIGN_HEAD = re.compile(r"(?:^|[\s(])(?:ccall|prim)\s+(\S+)", re.M)
+#
+# 2026-09-06 fourth AC10 review, finding 1. This was
+#     r"(?:^|[\s(])(?:ccall|prim)\s+(\S+)"
+# built against an example the THIRD review invented and never measured. GHC
+# 9.14 actually prints
+#     __primcall main stg_unpackClosurezh [ds_szq]
+#     __ffi_static_ccall_unsafe main:strlen :: [ds_szy ...]
+# where the keyword is preceded by `_`, so neither `^` nor `[\s(]` could
+# match. The R1 repair was a NO-OP against real output: a module using
+# `foreign import prim "stg_unpackClosurezh"` classified ACCEPT on
+# foreign_heads=[]. The fixture in fixtures/foreign-prim-real.txt is genuine
+# compiler output so this cannot drift from reality again.
+# Both spellings are matched. `__primcall`/`__ffi_*` is what GHC 9.14 prints
+# and is the one that matters; the bare `ccall`/`prim` form is kept so the
+# earlier tests still constrain the code and so a printer change cannot
+# silently reopen this. Over-matching here is fail-closed: an unlisted label is
+# refused, never accepted.
+FOREIGN_HEAD = re.compile(
+    r"__(?:primcall|ffi_[A-Za-z_]*)\s+([^\[\n]+?)\s*(?=::|\[)"
+    r"|(?:^|[\s(])(?:ccall|prim)\s+([^\[\n\s]+)", re.M)
 
 #: Foreign/prim entries reaching raw closure or info-table state.
 DENY_FOREIGN = {
@@ -161,6 +180,11 @@ def source_location(hs: Path, form: str) -> str:
     return f"{shown}:{line}"
 
 
+#: Expression syntax. If any of it precedes a `::`, that `::` heads an
+#: expression annotation, not a binder signature.
+NOT_SIGNATURE = re.compile(r"\\|\bcase\b|\bof\b|[{}]|->")
+
+
 def _in_type_position(text: str, start: int) -> bool:
     """True when the token at `start` sits inside a type signature.
 
@@ -179,13 +203,34 @@ def _in_type_position(text: str, start: int) -> bool:
     ci = seg.rfind("::")
     if ci < 0:
         return False
+    # 2026-09-06 fourth AC10 review, finding 2. GHC prints a `::` INSIDE an
+    # expression, as in
+    #     case __ffi_static_ccall_unsafe main:strlen :: [p] of { ... }
+    # and the region rule then ran from that `::` and swallowed the case body,
+    # hiding any deny form in it. R3 replaced a line-granular exemption with a
+    # region-granular one and reopened H3's hole.
+    #
+    # A binder signature is preceded by a name alone. If the text before the
+    # `::` contains expression syntax, this `::` is not a signature.
+    if NOT_SIGNATURE.search(seg[:ci]):
+        return False
     after = seg[ci + 2 :]
     return "=" not in after and "\n[" not in after
 
 
 def foreign_heads(text: str) -> list[str]:
-    """Labels applied through a `ccall`/`prim` operation head."""
-    return FOREIGN_HEAD.findall(text)
+    """Labels applied through a foreign or prim operation head.
+
+    GHC prints the unit before the label (`main stg_unpackClosurezh`,
+    `main:strlen`), so the label is the last `\s`/`:`-separated field.
+    """
+    out: list[str] = []
+    for groups in FOREIGN_HEAD.findall(text):
+        raw = next((g for g in groups if g), "")
+        parts = [q for q in re.split(r"[\s:]+", raw.strip()) if q]
+        if parts:
+            out.append(parts[-1])
+    return out
 
 
 def forms_in_dump(text: str) -> list[str]:

@@ -1,0 +1,63 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3_rzo :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "FPrim"#;
+
+$trModule1_rzm :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2_rzn :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1_rzm];
+
+$trModule4_rzp :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3_rzo];
+
+FPrim.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2_rzn $trModule4_rzp];
+
+FPrim.unpackIt
+  :: forall b.
+     GHC.Internal.Types.Any
+     -> (# GHC.Internal.Prim.Addr#, GHC.Internal.Prim.ByteArray#,
+           GHC.Internal.Prim.Array# b #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [ds_szq] __primcall main stg_unpackClosurezh [ds_szq];
+
+FPrim.useIt :: GHC.Internal.Types.Any -> GHC.Internal.Types.Int
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [x_szs]
+        case __primcall main stg_unpackClosurezh [x_szs] of {
+        (#,,#) _ [Occ=Dead] _ [Occ=Dead] _ [Occ=Dead] ->
+        GHC.Internal.Types.I# [1#];
+        };
+
+FPrim.c_strlen :: GHC.Internal.Prim.Addr# -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [ds_szy]
+        case
+            __ffi_static_ccall_unsafe main:strlen :: [ds_szy
+                                                      GHC.Internal.Prim.realWorld#]
+        of
+        {
+        GHC.Internal.Types.MkSolo# ds2_szC [Occ=Once1] ->
+        ds2_szC<TagProper>;
+        };
+
+FPrim.lenIt :: GHC.Internal.Prim.Addr# -> GHC.Internal.Types.Int
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [p_szD]
+        case
+            __ffi_static_ccall_unsafe main:strlen :: [p_szD
+                                                      GHC.Internal.Prim.realWorld#]
+        of
+        {
+        GHC.Internal.Types.MkSolo# ds1_szH [Occ=Once1] ->
+        GHC.Internal.Types.I# [ds1_szH];
+        };
+
+

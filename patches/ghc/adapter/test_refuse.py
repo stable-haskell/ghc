@@ -79,6 +79,45 @@ class RefusalEvasionTests(unittest.TestCase):
     def _classify(self, body: str):
         return refuse.classify_text("C1Prim", self.HEAD + body, self.HS)
 
+    def test_real_compiler_primcall_is_refused(self) -> None:
+        """R1 done properly: against REAL compiler output, not an invented string.
+
+        2026-09-06 fourth AC10 review, finding 1. The R1 repair matched
+        `ccall`/`prim` preceded by start, whitespace or `(`. GHC 9.14 actually
+        prints `__primcall main stg_unpackClosurezh [x]` and
+        `__ffi_static_ccall_unsafe main:strlen :: [...]`, where the keyword is
+        preceded by `_`. The repair therefore matched NOTHING real, and a
+        module using `foreign import prim "stg_unpackClosurezh"` classified
+        ACCEPT with foreign_heads=[].
+
+        The third review's example was invented and never measured, and I
+        verified the fix against that invention rather than against a compiler.
+        This fixture is the actual -ddump-adapter-stg output of the built
+        overlay compiler, so the test cannot drift from reality again.
+        """
+        text = (HERE / "fixtures/foreign-prim-real.txt").read_text()
+        heads = refuse.foreign_heads(text)
+        self.assertIn("stg_unpackClosurezh", heads, f"heads={heads}")
+        status, msg = refuse.classify_text(
+            "FPrim", text, HERE / "fixtures/FPrim.hs")
+        self.assertEqual(status, "REFUSE", msg)
+        self.assertIn("stg_unpackClosurezh", msg)
+
+    def test_real_compiler_ffi_label_is_seen(self) -> None:
+        text = (HERE / "fixtures/foreign-prim-real.txt").read_text()
+        self.assertIn("strlen", refuse.foreign_heads(text))
+
+    def test_ccall_case_scrutinee_does_not_hide_a_deny_form(self) -> None:
+        """Finding 2: GHC prints `::` INSIDE an expression.
+
+        The signature-region exemption then ran from that `::` and swallowed
+        the case body, so a deny form in it was invisible.
+        """
+        status, msg = self._classify(
+            "C1Prim.f = \\r [p] case __ffi_static_ccall_unsafe main:strlen "
+            ":: [p] of {\n  __DEFAULT -> unpackClosure# [p]; };\n")
+        self.assertEqual(status, "REFUSE", f"ccall case hid it: {msg}")
+
     def test_ccall_rts_closure_entry_is_refused(self) -> None:
         """R1. `ccall`/`prim` heads carry no '#', so PRIMOP_TOKEN saw nothing.
 

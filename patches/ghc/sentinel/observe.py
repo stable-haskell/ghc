@@ -53,7 +53,14 @@ def binders(text: str) -> list[str]:
 PRE_HEADER = "Initial STG:"
 POST_UNARISED_HEADER = "Unarised STG:"
 POST_FINAL_HEADER = "Final STG:"
-DUMP_HEADERS = (PRE_HEADER, POST_UNARISED_HEADER, POST_FINAL_HEADER)
+#: 2026-09-06 fourth AC10 review, finding 3. GHC-JVM-ADAPTER-STG: was absent,
+#: so the AC7 non-invasiveness check could not see the one regression it
+#: exists to catch: the hook becoming default-on, which is one character in
+#: enabledIfVerbose. Verified against the real compiler -- a file holding 1225
+#: bytes of post-stg2stg adapter STG passed with dump_headers=[].
+ADAPTER_HEADER = "GHC-JVM-ADAPTER-STG:"
+DUMP_HEADERS = (
+    PRE_HEADER, POST_UNARISED_HEADER, POST_FINAL_HEADER, ADAPTER_HEADER)
 
 
 def sha256_file(path: Path) -> str:
