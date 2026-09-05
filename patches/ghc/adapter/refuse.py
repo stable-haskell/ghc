@@ -253,6 +253,21 @@ def source_location(hs: Path, form: str) -> str:
 #: not, so an unanticipated operator name cannot defeat it.
 SIG_PREFIX = re.compile(r"\A\s*\(?[^\s()]+\)?(?:\s*\[[^\n]*\])?\s*\Z")
 
+#: A binder signature: a line whose whole prefix is a binder, then `::`.
+#:
+#: 2026-09-06 ninth AC10 review, finding 1. Taking the FIRST `::` in the
+#: segment meant that for a let-bound local it was the ENCLOSING top-level
+#: binder's, whose region had already ended at its `] =`. Local signatures were
+#: therefore unprotected and scanned as expressions: a NOINLINE local typed
+#: `Array# [Int]` produced forms=['I#','Array#'] and REFUSE on a module that
+#: applies no primop.
+#:
+#: Anchoring to line starts and taking the LAST such `::` before the token
+#: picks the innermost enclosing binder. Review 7's regression -- the KIND's
+#: `::` in `forall {k} (a :: k)` -- cannot return, because that `::` is not at
+#: a line start with a binder-shaped prefix.
+BINDER_SIG = re.compile(r"(?:\A|\n)\s*\(?[^\s()]+\)?(?:\s*\[[^\n]*\])?\s*::")
+
 #: A string literal. Blanked (length-preserving) BEFORE any of the rules below
 #: run, so its contents cannot look like syntax.
 #:
@@ -313,7 +328,9 @@ def _in_type_position(text: str, start: int) -> bool:
     # every inferred kind variable, so ordinary Proxy/PolyKinds code was
     # refused. The binder's own `::` is the FIRST one; the RHS `=` still ends
     # the region.
-    ci = seg.find("::")
+    ci = -1
+    for _m in BINDER_SIG.finditer(seg):
+        ci = _m.end() - 2
     if ci < 0:
         return False
     # 2026-09-06 fourth AC10 review, finding 2. GHC prints a `::` INSIDE an
@@ -325,8 +342,11 @@ def _in_type_position(text: str, start: int) -> bool:
     #
     # A binder signature is preceded by a name alone. If the text before the
     # `::` contains expression syntax, this `::` is not a signature.
-    if not SIG_PREFIX.match(seg[:ci]):
-        return False
+    # BINDER_SIG already encodes the binder-prefix shape that SIG_PREFIX
+    # checked, and it is line-anchored, so re-testing the whole segment prefix
+    # here would fail on any segment holding more than one line -- which is
+    # every nested binder. That mistake made the first version of this repair a
+    # no-op: BINDER_SIG matched and SIG_PREFIX then rejected it anyway.
     after = seg[ci + 2 :]
     return SIG_END.search(after) is None and "\n[" not in after
 

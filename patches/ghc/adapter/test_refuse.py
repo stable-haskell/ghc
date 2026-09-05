@@ -186,6 +186,24 @@ class RefusalEvasionTests(unittest.TestCase):
             refuse.classify_text("C1Arrow", text,
                                  HERE / "fixtures/C1Arrow.hs")[0], "ACCEPT")
 
+    def test_local_binder_signature_is_protected(self) -> None:
+        """Ninth AC10 review, finding 1. Nested signatures were unprotected.
+
+        `seg.find("::")` takes the FIRST `::` in the segment, which for a
+        let-bound local is the ENCLOSING top-level binder's -- whose region
+        already ended at its `] =`. Every local binder signature was therefore
+        scanned as an expression. Measured on a NOINLINE local carrying an
+        explicit `Array# [Int]` type: forms=['I#','Array#'], REFUSE, though
+        the module applies no primop and `Array#` is not even in the source
+        (`source=...:0`).
+
+        Ninth consecutive defect in this predicate.
+        """
+        text = (HERE / "fixtures/local-binder-sig-real.txt").read_text()
+        self.assertNotIn("Array#", refuse.forms_in_dump(text))
+        self.assertEqual(
+            refuse.classify_text("A4", text, HERE / "fixtures/A4.hs")[0], "ACCEPT")
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

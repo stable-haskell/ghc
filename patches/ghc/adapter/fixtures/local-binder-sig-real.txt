@@ -1,0 +1,57 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "A4"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+A4.consume [InlPrag=NOINLINE]
+  :: (GHC.Internal.Types.Int
+      -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int])
+     -> GHC.Internal.Types.Int
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [ds] GHC.Internal.Types.I# [1#];
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+A4.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+A4.top
+  :: (GHC.Internal.Types.Int
+      -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int])
+     -> GHC.Internal.Types.Int -> GHC.Internal.Types.Int
+[GblId, Arity=2, Unf=OtherCon []] =
+    {} \r [mk n]
+        let {
+          g [InlPrag=NOINLINE]
+            :: GHC.Internal.Types.Int
+               -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int]
+          [LclId, Arity=1, Unf=OtherCon []] =
+              {mk} \r [m] mk m; } in
+        let {
+          top_sat [Occ=Once1] :: GHC.Internal.Types.Int
+          [LclId] =
+              {g} \u []
+                  let {
+                    top_sat [Occ=Once1] :: GHC.Internal.Types.Int
+                    [LclId] =
+                        {g} \u [] A4.consume g; } in
+                  let {
+                    top_sat [Occ=Once1] :: GHC.Internal.Types.Int
+                    [LclId] =
+                        {g} \u [] A4.consume g;
+                  } in  GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt top_sat top_sat;
+        } in  GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt top_sat n;
+
+
