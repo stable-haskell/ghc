@@ -57,7 +57,32 @@ PRIMOP_TOKEN = re.compile(r"([A-Za-z_][A-Za-z0-9_']*#+|[-+*/<>=~]+#+)")
 
 #: The bracket after a token is an ARGUMENT list only if it is not GHC's
 #: binder-info annotation, which is metadata about the binding, not a call.
-BINDER_META = re.compile(r"\[\s*(GblId|LclId|Occ=|Unf=|Arity=|Str=|Cpr=|Dmd=)")
+#:
+#: 2026-09-06 third AC10 review, R3. This was a fixed KEY LIST, and `InlPrag=`
+#: was missing -- a real key, present three times in this repo's own
+#: C2Data-stg.txt. Once the `::` exemption was removed for H3, any `#`-suffixed
+#: binder carrying an unlisted key read as an application and REFUSED. A key
+#: list is the same shape of defect as the F4 denylist, so the rule is now
+#: structural: STG argument lists are bare atoms, binder info is `key=value`.
+BINDER_META = re.compile(r"\[\s*(?:GblId|LclId|[A-Za-z][A-Za-z0-9]*=)")
+
+#: `ccall`/`prim` operation heads. 2026-09-06 third AC10 review, R1.
+#: PRIMOP_TOKEN requires a `#`, so an StgOpApp spelled as a foreign or prim
+#: call produced NO TOKEN and was accepted in silence.
+#: `ccall stg_unpackClosurezh [x]` reaches the same RTS closure-inspection
+#: entry as `unpackClosure#`, and is reachable from ordinary Haskell through
+#: `foreign import prim`. Review 1 listed this under F1 as "also invisible";
+#: F1 was recorded closed without it, which is why the third review found it.
+FOREIGN_HEAD = re.compile(r"(?:^|[\s(])(?:ccall|prim)\s+(\S+)", re.M)
+
+#: Foreign/prim entries reaching raw closure or info-table state.
+DENY_FOREIGN = {
+    "stg_unpackClosurezh": "info-table-pointer-and-raw-closure-payload",
+}
+
+#: Empty on purpose: every entry is a documented exception. An unlisted label
+#: is refused as unclassified, matching the fail-closed contract above.
+ALLOW_FOREIGN: frozenset[str] = frozenset()
 
 #: An application may wrap across at most one newline; the argument list of a
 #: wrapped call is the next non-empty thing after the operator.
@@ -136,6 +161,33 @@ def source_location(hs: Path, form: str) -> str:
     return f"{shown}:{line}"
 
 
+def _in_type_position(text: str, start: int) -> bool:
+    """True when the token at `start` sits inside a type signature.
+
+    2026-09-06 third AC10 review, R3. Removing the `::` exemption for H3 made
+    `x :: GHC.Internal.Prim.Array# [GHC.Internal.Types.Int]` read as an
+    application of `Array#`, a false REFUSE on a plausible real module.
+
+    The exemption is restored over the SIGNATURE REGION only, not the whole
+    line: from a `::` to the first `=` or binder-info bracket after it. H3's
+    own case, `f :: Int = \r [x] unpackClosure# [x];`, has its deny form after
+    the `=` and so remains visible -- which is exactly why the line-granular
+    version was wrong and this one is not.
+    """
+    bound = max(text.rfind(";", 0, start), text.rfind("\n\n", 0, start))
+    seg = text[bound + 1 : start]
+    ci = seg.rfind("::")
+    if ci < 0:
+        return False
+    after = seg[ci + 2 :]
+    return "=" not in after and "\n[" not in after
+
+
+def foreign_heads(text: str) -> list[str]:
+    """Labels applied through a `ccall`/`prim` operation head."""
+    return FOREIGN_HEAD.findall(text)
+
+
 def forms_in_dump(text: str) -> list[str]:
     """Primop/constructor forms APPLIED in `text`, in order of occurrence.
 
@@ -145,6 +197,8 @@ def forms_in_dump(text: str) -> list[str]:
     """
     out: list[str] = []
     for m in PRIMOP_TOKEN.finditer(text):
+        if _in_type_position(text, m.start()):
+            continue
         # 2026-09-06 second AC10 review, H3. A `::` ANYWHERE on the line used
         # to skip the token, and where GHC's pretty-printer breaks a line is a
         # formatting option (-dppr-cols), not a semantic guarantee: a signature
@@ -172,6 +226,21 @@ def classify_text(
     hs: Path,
 ) -> tuple[str, str]:
     """Return (ACCEPT|REFUSE, diagnostic)."""
+    for label in foreign_heads(dump_text):
+        if label in DENY_FOREIGN:
+            loc = source_location(hs, label)
+            msg = (
+                f"REFUSE module={module} source={loc} "
+                f"form=foreign:{label} reason={DENY_FOREIGN[label]}"
+            )
+            return "REFUSE", msg
+        if label not in ALLOW_FOREIGN:
+            loc = source_location(hs, label)
+            msg = (
+                f"REFUSE module={module} source={loc} "
+                f"form=foreign:{label} reason=unclassified-foreign-call"
+            )
+            return "REFUSE", msg
     forms = forms_in_dump(dump_text)
     for form in forms:
         if form in DENY_FORMS:

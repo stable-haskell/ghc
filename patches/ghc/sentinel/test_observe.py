@@ -72,6 +72,32 @@ class DisabledEvidenceTests(unittest.TestCase):
                 OBSERVED / "disabled.txt", OBSERVED / "disabled.exit",
                 [self.BUILD / "NoSuch.o"]), 2)
 
+    def test_stale_product_fails_closed(self) -> None:
+        """R4: a product older than the recorded run is not evidence."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            prod = d / "Sentinel.o"
+            prod.write_bytes(b"stale")
+            import os
+            os.utime(prod, (0, 0))
+            exitf = d / "disabled.exit"
+            exitf.write_text("0\n")
+            self.assertEqual(
+                observe.check_disabled(
+                    OBSERVED / "disabled.txt", exitf, [prod],
+                    HERE / "Sentinel.hs"), 2)
+
+    def test_dump_header_still_rejected_with_good_evidence(self) -> None:
+        """AC7's PRIMARY assertion, which no arm perturbed (R4, second half)."""
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "d.txt"
+            bad.write_text(
+                "==================== Initial STG: ====================\n")
+            self.assertEqual(
+                observe.check_disabled(
+                    bad, OBSERVED / "disabled.exit",
+                    [self.BUILD / "Sentinel.o", self.BUILD / "Sentinel.hi"]), 2)
+
     def test_real_evidence_passes(self) -> None:
         self.assertEqual(
             observe.check_disabled(

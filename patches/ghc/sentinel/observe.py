@@ -183,6 +183,7 @@ def check_disabled(
     path: Path,
     exit_file: Path | None = None,
     products: list[Path] | None = None,
+    source: Path | None = None,
 ) -> int:
     """The disabled path emitted no STG dump AND a compile actually happened.
 
@@ -222,6 +223,36 @@ def check_disabled(
         print(
             f"FAIL-CLOSED: disabled compile produced no {missing}; "
             "an empty dump with no build product is not a compile",
+            file=sys.stderr,
+        )
+        return 2
+    # 2026-09-06 third AC10 review, R4. Existence alone was "two files exist
+    # somewhere": a product stamped 1970 beside a fresh exit file passed.
+    #
+    # The review proposed product mtime >= exit mtime. That is INVERTED and
+    # fails on real data: measured on the pinned sentinel, the exit file is
+    # written LAST (19:09:41.707) after Sentinel.o (.662), because the exit
+    # code is recorded once the compile returns.
+    #
+    # The rule used instead is structural in both directions: a product may
+    # not predate the SOURCE it was compiled from, and may not postdate the
+    # recorded exit, since it is written before the run finishes.
+    #
+    # LIMIT, stated rather than implied: this does not prove a product came
+    # from THIS run. It rules out a stale or fabricated artifact, which is
+    # what the finding was about.
+    run_mtime = exit_file.stat().st_mtime
+    bad: list[str] = []
+    for q in products:
+        qm = q.stat().st_mtime
+        if source is not None and qm < source.stat().st_mtime:
+            bad.append(f"{q.name}(predates source)")
+        elif qm > run_mtime:
+            bad.append(f"{q.name}(postdates recorded exit)")
+    if bad:
+        print(
+            f"FAIL-CLOSED: build products inconsistent with the recorded run: "
+            f"{bad}; existence alone is not evidence a compile produced them",
             file=sys.stderr,
         )
         return 2
@@ -393,6 +424,8 @@ def main(argv: list[str]) -> int:
                    help="file holding the disabled compile's recorded exit code")
     p.add_argument("--disabled-product", type=Path, action="append", default=None,
                    help="artifact the disabled compile must have written (repeatable)")
+    p.add_argument("--disabled-source", type=Path, default=None,
+                   help="source file the products must not predate")
     p.add_argument("--selftest", nargs=2, metavar=("PRE", "POST"), type=Path)
     p.add_argument("--count", type=Path, metavar="DUMP")
     p.add_argument("--header", default=PRE_HEADER)
@@ -409,7 +442,8 @@ def main(argv: list[str]) -> int:
     if args.verify_oracle is not None:
         return verify_oracle(args.verify_oracle)
     if args.disabled is not None:
-        return check_disabled(args.disabled, args.disabled_exit, args.disabled_product)
+        return check_disabled(args.disabled, args.disabled_exit,
+                              args.disabled_product, args.disabled_source)
     if args.selftest is not None:
         return selftest(args.selftest[0], args.selftest[1])
     if args.selftest_count:

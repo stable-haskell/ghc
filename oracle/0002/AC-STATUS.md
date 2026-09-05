@@ -16,7 +16,7 @@ property its criterion claims.
 |---|---|---|---|
 | 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | F6 fixed |
 | 2 | general backend has no GHC-internal dependency | DEMONSTRATED (thin) | F4 fixed |
-| 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED | F9 fixed |
+| 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED (thin) | F9 fixed |
 | 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | F2, F8 fixed; F7 reclassified |
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED | F5 fixed |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | F1, F3 fixed |
@@ -26,7 +26,7 @@ property its criterion claims.
 | 10 | independent review finds no unresolved critical/high | NOT SATISFIED; 2nd review closed | H1 H2 H3 fixed |
 
 **Re-run on 2026-09-06 against the repaired code**, artifacts regenerated:
-`oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (8 arms, 0 failed) and
+`oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (10 arms, 0 failed) and
 `patches/ghc/corpus/observed/bundle-runs.txt` (AC4). Reproduce with
 `python3 patches/ghc/rerun_criteria.py` and
 `python3 patches/ghc/adapter/ac4_rerun.py`. Exit codes are taken from
@@ -37,6 +37,10 @@ AC1, AC4 and AC7 carry explicit CONTROL arms in the harness. AC2, AC3, AC5 and
 AC6 do NOT: their controls are the F1-F10 regression tests, each observed
 failing before its fix. Saying "each criterion has a control" here was itself
 an overstatement (second review, M4) and is corrected rather than repeated.
+
+AC3 is also marked thin (third review, R7): its six `.txt` inputs are 20-21
+byte `ACCEPT module=Cn` lines, so the Cmm scan covers `C7Reject.refuse` and
+little else.
 
 AC2 is marked DEMONSTRATED (thin): the check is now an allowlist rather than a
 twelve-needle denylist, but `backend/` holds one placeholder file, so it scans
@@ -58,7 +62,11 @@ to be:
     marker `!`, so `I#! [1#]` was invisible. C3Clos, C5Unar and C6Xmod observed
     NOTHING and were ACCEPTed on an empty observation, and a `!`-marked
     `unpackClosure#` evaded the deny list. That is the F1 defect class
-    reintroduced by the F1 repair. Fixed `6bd498a5`.
+    reintroduced by the F1 repair. Fixed `6bd498a5` for C3Clos and C6Xmod.
+    **C5Unar is still ACCEPTed on zero observations** (third review, R2): its
+    only applications are the disclosed `(#,#)` gap and `TrNameS!`/`Module!`,
+    which carry no `#` and are never tokenised. Two of the three named modules
+    were cured, not all three, and saying otherwise here was an overstatement.
   * **H2 HIGH** — the AC7 arm passed on a 0-byte `disabled.txt`, and on
     unrelated text, with nothing establishing a compile had run. Fixed
     `4d5246e9`; the compiler exit and build products are now required.

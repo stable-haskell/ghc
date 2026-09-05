@@ -79,6 +79,35 @@ class RefusalEvasionTests(unittest.TestCase):
     def _classify(self, body: str):
         return refuse.classify_text("C1Prim", self.HEAD + body, self.HS)
 
+    def test_ccall_rts_closure_entry_is_refused(self) -> None:
+        """R1. `ccall`/`prim` heads carry no '#', so PRIMOP_TOKEN saw nothing.
+
+        Review 1 named `ccall stg_unpackClosurezh` under F1 as "also
+        invisible". F1 was recorded CLOSED without covering it. Reachable from
+        ordinary Haskell by `foreign import prim`.
+        """
+        for head in ("ccall", "prim"):
+            status, msg = self._classify(
+                f"C1Prim.f = \\r [x] {head} stg_unpackClosurezh [x];\n")
+            self.assertEqual(status, "REFUSE", f"{head} head accepted: {msg}")
+
+    def test_unknown_foreign_call_is_refused(self) -> None:
+        status, msg = self._classify(
+            "C1Prim.g = \\r [x] ccall mysteryEntry [x];\n")
+        self.assertEqual(status, "REFUSE", msg)
+        self.assertIn("foreign", msg)
+
+    def test_inlprag_binder_info_is_not_an_application(self) -> None:
+        """R3. InlPrag= is a real key, present in this repo's own dumps."""
+        forms = refuse.forms_in_dump("Foo# [InlPrag=CONLIKE] :: T\n[GblId] =\n")
+        self.assertEqual(forms, [], f"binder info read as application: {forms}")
+
+    def test_type_application_is_not_an_application(self) -> None:
+        """R3. A type argument list is not a call."""
+        forms = refuse.forms_in_dump(
+            "x :: GHC.Internal.Prim.Array# [GHC.Internal.Types.Int]\n[GblId] =\n")
+        self.assertEqual(forms, [], f"type position read as application: {forms}")
+
     def test_bang_marked_deny_form_is_refused(self) -> None:
         """GHC marks saturated constructor/primop applications with `!`.
 

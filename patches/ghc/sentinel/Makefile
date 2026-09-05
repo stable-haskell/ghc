@@ -86,7 +86,8 @@ check-disabled: $(OUT)/disabled.txt ## Disabled path has no STG dump headers
 	$(OBSERVE) --disabled $(OUT)/disabled.txt \
 	  --disabled-exit $(OUT)/disabled.exit \
 	  --disabled-product $(BUILD)/Sentinel.o \
-	  --disabled-product $(BUILD)/Sentinel.hi
+	  --disabled-product $(BUILD)/Sentinel.hi \
+	  --disabled-source Sentinel.hs
 	@# Compiler exit must be 0. Read the recorded file, not a pipeline.
 	@test "$$(cat $(OUT)/disabled.exit)" = "0"
 

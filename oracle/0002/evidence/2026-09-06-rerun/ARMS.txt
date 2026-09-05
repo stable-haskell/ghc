@@ -1,11 +1,6 @@
-# Goal 0002 criteria re-run, 2026-09-06, after the SECOND AC10 review.
+# Goal 0002 criteria re-run, 2026-09-06, after the THIRD AC10 review.
 # Reproduce: python3 patches/ghc/rerun_criteria.py
-# Exit codes come from subprocess.returncode, never from a shell pipeline.
-#
-# The AC7 arm previously passed on a 0-byte disabled.txt with nothing
-# establishing that a compile had run (H2). It now requires the recorded
-# compiler exit and the build products, and carries two controls that
-# must fail.
+# Exit codes from subprocess.returncode, never a shell pipeline.
 
 AC1	ok 	exit=0	want=0	compare pre vs immediate post-unarise
 AC1	ok 	exit=0	want=0	CONTROL selftest: inverted and empty arms fail closed
@@ -19,5 +14,4 @@ AC7	ok 	exit=2	want=2	CONTROL disabled check fails closed on a missing build pro
 AC7	ok 	exit=2	want=2	CONTROL disabled bundle fails closed on a bad corpus
 arms=10 failed=0
 
-# AC4 runs separately (three distinct checkout paths):
-#   python3 patches/ghc/adapter/ac4_rerun.py
+# AC4 runs separately: python3 patches/ghc/adapter/ac4_rerun.py
