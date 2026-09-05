@@ -120,5 +120,42 @@ class GhcInternalAllowlistTests(unittest.TestCase):
             self.assertEqual(boundary.check(repo), 0)
 
 
+class EmitSuffixCoverageTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F9. RED until .refuse files are scanned.
+
+    The AC3 Cmm scan reported scanned=6 over an emit tree of seven files. The
+    six .txt files hold 20-21 bytes each ('ACCEPT module=Cn'); the only file
+    with content is C7Reject.refuse, and '.refuse' was absent from
+    SCAN_SUFFIX, so the scan skipped it. AC3 was demonstrated over near-empty
+    templates.
+    """
+
+    def _emit(self, tmp: str, refuse_body: str) -> Path:
+        repo = Path(tmp)
+        emit = repo / "emit"
+        emit.mkdir(parents=True)
+        for mod in ("C1Prim", "C2Data"):
+            (emit / f"{mod}.txt").write_text(f"ACCEPT module={mod}\n", encoding="utf-8")
+        (emit / "C7Reject.refuse").write_text(refuse_body, encoding="utf-8")
+        return repo
+
+    def test_refuse_file_is_scanned(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._emit(tmp, "REFUSE module=C7Reject reason=INFO_TBL leak\n")
+            rc = boundary.check_scan(
+                repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm")
+        self.assertEqual(rc, 2, "a Cmm token in a .refuse file was not seen")
+
+    def test_clean_refuse_file_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._emit(
+                tmp,
+                "REFUSE module=C7Reject form=unpackClosure# "
+                "reason=info-table-pointer-and-raw-closure-payload\n")
+            rc = boundary.check_scan(
+                repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm")
+        self.assertEqual(rc, 0, "the real refusal reason must not trip the Cmm scan")
+
+
 if __name__ == "__main__":
     unittest.main()

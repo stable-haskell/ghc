@@ -155,6 +155,17 @@ def sha256_text(text: str) -> str:
 
 def cmd_build(args: argparse.Namespace) -> int:
     if args.disabled:
+        # 2026-09-06 AC10 review, F10. This returned here without reading
+        # anything, so --disabled exited 0 even with --corpus /no/such/dir.
+        # It showed that the `if args.disabled` branch was taken and nothing
+        # about the exporter being non-invasive: the check could not fail.
+        # The input is now validated exactly as the enabled path validates it,
+        # so "no bundle written" is a statement about a REAL corpus.
+        try:
+            build_text(args.corpus, args.dumps)
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"FAIL-CLOSED: {exc}", file=sys.stderr)
+            return 2
         print("DISABLED: no bundle written")
         if args.out is not None and args.out.exists():
             args.out.unlink()

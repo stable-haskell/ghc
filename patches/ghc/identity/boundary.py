@@ -33,7 +33,14 @@ DENY_REQUIRED = ("backend/",)
 DENY_OPTIONAL = ("runtime/",)
 DENY = DENY_REQUIRED
 SKIP_PARTS = {".git", "observed", "build", "__pycache__"}
-SCAN_SUFFIX = {".hs", ".hs-boot", ".hsc", ".py", ".java", ".md", ".txt"}
+# 2026-09-06 AC10 review, F9. '.refuse' was missing, so the AC3 Cmm scan
+# reported scanned=6 over a seven-file emit tree: the six .txt files hold
+# 20-21 bytes each ('ACCEPT module=Cn') and the ONLY file with content --
+# C7Reject.refuse, which carries the refusal reason -- was skipped. AC3 was
+# demonstrated over near-empty templates.
+SCAN_SUFFIX = {
+    ".hs", ".hs-boot", ".hsc", ".py", ".java", ".md", ".txt", ".refuse",
+}
 
 #: Files where a `GHC.X` token really is a module reference, so the allowlist
 #: rule below applies. Prose in .md/.txt naming GHC.Core is not a dependency

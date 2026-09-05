@@ -171,5 +171,38 @@ class BundlePathIndependenceTests(unittest.TestCase):
             "bundle depends on where the corpus lives")
 
 
+class DisabledPathValidatesInputTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F10. RED until --disabled reads its input.
+
+    The disabled branch returned before reading anything, so it exited 0 even
+    with --corpus /no/such/dir. It showed that the branch was taken, not that
+    the exporter is non-invasive -- a check that could not fail.
+    """
+
+    def test_disabled_fails_closed_on_a_bad_corpus(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "b.bundle"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+                rc = bundle.main([
+                    "build", "--disabled",
+                    "--corpus", str(Path(td) / "nope"),
+                    "--dumps", str(Path(td) / "nope"),
+                    "--out", str(out)])
+        self.assertEqual(rc, 2, "disabled accepted a nonexistent corpus")
+        self.assertIn("FAIL-CLOSED", err.getvalue())
+
+    def test_disabled_still_writes_no_bundle_on_a_real_corpus(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "b.bundle"
+            with redirect_stdout(io.StringIO()) as buf, redirect_stderr(io.StringIO()):
+                rc = bundle.main([
+                    "build", "--disabled",
+                    "--corpus", str(CORPUS), "--dumps", str(DUMPS),
+                    "--out", str(out)])
+            self.assertEqual(rc, 0)
+            self.assertFalse(out.exists())
+        self.assertIn("DISABLED: no bundle written", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
