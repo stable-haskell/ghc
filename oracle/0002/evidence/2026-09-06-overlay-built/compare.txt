@@ -1,5 +1,14 @@
-pre=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac8/pre.txt
-post=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac8/adapter.txt
+# AC8 re-run, reproducible from the repository.
+# Reproduce: python3 patches/ghc/ac8_rerun.py
+# Exit 0 demonstrated, 2 failed, 3 compiler absent (NOT a pass).
+# Paths are stripped: the earlier hand-made evidence embedded
+# scratch paths and could not be reproduced from a checkout.
+
+compiler: The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)
+pre: exit=0 bytes=1181
+adapter: exit=0 bytes=1225
+pre=<tmp>/pre.txt
+post=<tmp>/adapter.txt
 pre_header='Initial STG:' present=True
 post_header='GHC-JVM-ADAPTER-STG:' present=True
 witness='C5Unar.swapTup' bound_pre=True bound_post=True
@@ -8,3 +17,4 @@ needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
 needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
 needle TUPLE_PAT '(#,#) a' pre=1 post=0
 PASS: every unarise-sensitive needle is present in PRE and absent in POST
+AC8: hook fires and its output is post-unarise

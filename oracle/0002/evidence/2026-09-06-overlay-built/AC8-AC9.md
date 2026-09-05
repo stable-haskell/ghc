@@ -10,9 +10,12 @@ IMPLEMENTED and exercised.
 
 ## AC8 — the hook fires, and its output is post-unarise
 
-Compiling `oracle/0002/corpus/C5Unar.hs` with the patched compiler, and
-comparing `-ddump-stg-from-core` against `-ddump-adapter-stg` using the SHIPPED
-comparator (`compare.txt`):
+Reproduce with `python3 patches/ghc/ac8_rerun.py` (exit 0 demonstrated, 2
+failed, 3 compiler absent and nothing measured). It compiles
+`oracle/0002/corpus/C5Unar.hs` with the patched compiler and compares
+`-ddump-stg-from-core` against `-ddump-adapter-stg` through the SHIPPED
+comparator, stripping paths so the artifact is checkout-independent
+(`compare.txt`):
 
     witness='C5Unar.swapTup' bound_pre=True bound_post=True
     binders pre=7 post=7
@@ -41,8 +44,24 @@ documented and isolated enough for a release adapter, and the measurements above
 answer that. No claim is made here about reproducibility of the built compiler;
 see `../2026-09-06-overlay-blocker/UNRESOLVED.md`.
 
+## Independently reproduced
+
+The fourth AC10 review reproduced this on its OWN module rather than C5Unar:
+`binders pre=8 post=8`, all three needles 1 to 0, witness bound both sides,
+exit 0. C5Unar is not special-cased. It also confirmed at source level that the
+hook sits in `myCoreToStg` AFTER `stg2stg`, printing the same
+`stg_binds_with_fvs` that `doCodeGen` consumes, and that both dumps use
+`pprGenStgTopBindings` with `initStgPprOpts dflags` — ruling out a
+pretty-printer confound.
+
 ## AC7 — non-invasiveness, now on the real compiler
 
 An ordinary compile with no dump flags: exit 0, **0 bytes** of output, no
 adapter header, and `C5Unar.o`/`C5Unar.hi` produced. The shipped disabled check
 passes against that real evidence, exit 0.
+
+**That check was blind when this was first written** (fourth review, finding 3):
+`DUMP_HEADERS` omitted `GHC-JVM-ADAPTER-STG:`, so 1225 bytes of real adapter STG
+passed it with `dump_headers=[]`. The header was added in `af89ac50` and the
+real dump is now a fixture in `patches/ghc/sentinel/fixtures/`, so the one
+regression AC7 exists to catch — the hook going default-on — is covered.
