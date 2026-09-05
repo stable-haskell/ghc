@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7220,
+  "file_count": 7224,
   "files": [
     {
       "path": ".envrc",
@@ -32961,8 +32961,8 @@
     },
     {
       "path": "oracle/0002/AC-STATUS.md",
-      "bytes": 7381,
-      "sha256": "f4156e009b52146329045f98051ac54ed5464375af09ed9f2d936ae0bd56e407"
+      "bytes": 8604,
+      "sha256": "e887142f1a96617b1b9fb91ecd83de944e1f15cfabbd63efd20ac3b13c76c445"
     },
     {
       "path": "oracle/0002/corpus/C1Prim.hs",
@@ -33100,6 +33100,11 @@
       "sha256": "bd3c44318fe48c9b8df0e58dec448b50d5c585ad74051bf822592defa1e71c42"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-overlay-built/AC8-PLUGIN-REPORT.md",
+      "bytes": 3106,
+      "sha256": "bf55428e3e80b640395e1cb15b391c65a2c96fa8bf51316f775090ce7e499a45"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-overlay-built/adapter-stg.txt",
       "bytes": 1225,
       "sha256": "3a15baa0d80fca9f93000e78227b8d6d6e2ac4f282ae84433d954d65031e4193"
@@ -33188,6 +33193,11 @@
       "path": "patches/ghc/README.md",
       "bytes": 2308,
       "sha256": "df6208d87fe9107d26f3104ac46db8f2ee27ac193ab71a7f99693ed32fd785df"
+    },
+    {
+      "path": "patches/ghc/ac8_plugin_rerun.py",
+      "bytes": 6121,
+      "sha256": "b396747a7f89ea6980e1e63aef9e7b0d07dd090fac52752e8c5af3a111e484cc"
     },
     {
       "path": "patches/ghc/ac8_rerun.py",
@@ -33895,9 +33905,19 @@
       "sha256": "d2f5f7af8ea01bf42b4240a05787556a6eecb72d3da387f22cc1752b0e939f17"
     },
     {
+      "path": "patches/ghc/plugin/Ac8Marker.hs",
+      "bytes": 736,
+      "sha256": "99000eda7b27d114d9fd94339c4c0752d3461758bb907ca3c65a2ef80d399d2d"
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8Target.hs",
+      "bytes": 230,
+      "sha256": "c102123d60ea51f8a571b52ec70da1ecffb83c2926cbf4b39fcd69ae103ceaaa"
+    },
+    {
       "path": "patches/ghc/rerun_criteria.py",
-      "bytes": 5725,
-      "sha256": "8620996d01c840b5f9bd0d239cebbb515ef241b3dbf09fcf5d649d366742cbab"
+      "bytes": 6049,
+      "sha256": "ed1f9e6d5feb96bdf1ac650d908fa38eea93d3496a606083a24d8cda62eaa068"
     },
     {
       "path": "patches/ghc/sentinel/.gitignore",
