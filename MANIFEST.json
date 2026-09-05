@@ -32961,8 +32961,8 @@
     },
     {
       "path": "oracle/0002/AC-STATUS.md",
-      "bytes": 11348,
-      "sha256": "d6ac6096709edf6fb417ad0bccee7472ed8f0ae3e0b74bbd57ded4a48be65526"
+      "bytes": 11858,
+      "sha256": "71a54d5963cfe6d9cb388245c457c83f4b2639152c0b6b9591edf8a6642d8073"
     },
     {
       "path": "oracle/0002/corpus/C1Prim.hs",
