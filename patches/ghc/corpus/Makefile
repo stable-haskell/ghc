@@ -102,7 +102,7 @@ counts: dumps ## Count one-or-more class needles via observe.py
 	  --needle 'BOXED_DOUBLE=GHC.Internal.Types.Double' \
 	  > $(OUT)/C1Prim.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C1Prim.counts.exit; exit $$R
-	$(OBSERVE) --count $(OUT)/C2Data-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C2Data-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'NIL=C2Data.Nil' \
 	  --needle 'ONE=C2Data.One' \
 	  --needle 'CONS=C2Data.Cons' \
@@ -116,38 +116,48 @@ counts: dumps ## Count one-or-more class needles via observe.py
 	  > $(OUT)/C3Clos.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C3Clos.counts.exit; exit $$R
 	# Control: the saturated eta-wrapper rejected by review is absent.
-	$(OBSERVE) --count $(OUT)/C3Clos-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C3Clos-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'BOGUS_ETA=C3Clos.capture usePap_sat usePap_sat eta' \
 	  > $(OUT)/C3Clos-bogus.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C3Clos-bogus.counts.exit; \
 	test $$R = 2
-	$(OBSERVE) --count $(OUT)/C4Rec-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C4Rec-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'SELF_REC=C4Rec.fac fac_sat' \
 	  --needle 'MUTUAL_EVEN=even parity_sat' \
 	  --needle 'MUTUAL_ODD=odd parity_sat' \
 	  --needle 'KNOT=:! [ones1 C4Rec.ones]' \
 	  > $(OUT)/C4Rec.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C4Rec.counts.exit; exit $$R
-	$(OBSERVE) --count $(OUT)/C5Unar-stg.txt --header "Initial STG:" \
+	@# 2026-09-06 seventh review, finding 3. These three needles are
+	@# unarise-SENSITIVE: they are absent from the exported dump BY
+	@# CONSTRUCTION -- that absence is the AC8 property. Counting them in the
+	@# post-unarise dump asserted min=1 on something guaranteed to be 0, so
+	@# the target could never pass. They belong on the pre-unarise phase.
+	$(OBSERVE) --count $(OUT)/C5Unar-stg-initial.txt --header "Initial STG:" \
 	  --needle 'SUM_CON_LEFT=(# _| #)' \
 	  --needle 'SUM_CON_RIGHT=(# |_ #)' \
 	  --needle 'TUPLE_PAT=(#,#) a' \
 	  > $(OUT)/C5Unar.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C5Unar.counts.exit; exit $$R
-	$(OBSERVE) --count $(OUT)/C6Xmod-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C6Xmod-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'IMP_C1=C1Prim.addPrim' \
 	  --needle 'IMP_C2=C2Data.size' \
 	  --needle 'IMP_T=C2Data.T' \
 	  > $(OUT)/C6Xmod.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C6Xmod.counts.exit; exit $$R
-	$(OBSERVE) --count $(OUT)/C7Reject-stg.txt --header "Initial STG:" \
+	$(OBSERVE) --count $(OUT)/C7Reject-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'UNPACK=unpackClosure#' \
 	  > $(OUT)/C7Reject.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C7Reject.counts.exit; exit $$R
 
-compare-c5: dumps ## C5Unar pre/post unarise must differ (sentinel needles)
-	$(OBSERVE) --compare $(OUT)/C5Unar-stg.txt $(OUT)/C5Unar-post.txt \
-	  --pre-header "Initial STG:" --post-header "Unarised STG:" \
+# 2026-09-06. After the re-base, C5Unar-stg.txt IS post-unarise, so comparing
+# it against the oracle's -ddump-stg-unarised dump was post-vs-post and no
+# needle could differ. The comparison that carries meaning is the one AC8
+# makes: the pre-unarise dump against what the hook exports.
+compare-c5: dumps ## C5Unar pre-unarise vs exported adapter STG must differ
+	$(OBSERVE) --compare $(OUT)/C5Unar-stg-initial.txt $(OUT)/C5Unar-stg.txt \
+	  --witness C5Unar.swapTup \
+	  --pre-header "Initial STG:" --post-header "GHC-JVM-ADAPTER-STG:" \
 	  > $(OUT)/C5Unar.compare 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C5Unar.compare.exit; exit $$R
 

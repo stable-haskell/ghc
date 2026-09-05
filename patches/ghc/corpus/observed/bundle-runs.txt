@@ -1,9 +1,9 @@
-# AC4 re-run on the POST-UNARISE corpus, 2026-09-06.
+# AC4 re-run, 2026-09-06, on the post-unarise corpus.
 # Reproduce: python3 patches/ghc/adapter/ac4_rerun.py
 
 runs=3 distinct_paths=3 distinct_hashes=1
-run1	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp948gyzi6/checkout-1/nested/d1	exit=0	hash=9917dd52302baa8f5ed277397ce494d7b45d7d8c22c48c5e995e098615f631e1	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
-run2	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp948gyzi6/checkout-2/nested/d2	exit=0	hash=9917dd52302baa8f5ed277397ce494d7b45d7d8c22c48c5e995e098615f631e1	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
-run3	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp948gyzi6/checkout-3/nested/d3	exit=0	hash=9917dd52302baa8f5ed277397ce494d7b45d7d8c22c48c5e995e098615f631e1	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
-control	one_extra_stg_binding	exit=0	hash=e555efbe186c96c7a5f3292f8b097ce7dcfd75a87443cea8c334654bc08c5ce7	differs_from_baseline=True
+run1	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmps9p67asr/checkout-1/nested/d1	exit=0	hash=2abbdb8d34bf61ba5006a19b020511e3e2ea3b003d3d93fecdb0f8f2239e23bd	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+run2	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmps9p67asr/checkout-2/nested/d2	exit=0	hash=2abbdb8d34bf61ba5006a19b020511e3e2ea3b003d3d93fecdb0f8f2239e23bd	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+run3	path=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmps9p67asr/checkout-3/nested/d3	exit=0	hash=2abbdb8d34bf61ba5006a19b020511e3e2ea3b003d3d93fecdb0f8f2239e23bd	bytes=1291	status_lines=7	stg_lines=7	membership_before_hash=True	no_leak=True
+control	one_extra_stg_binding	exit=0	hash=bf8db8a84fde548c7b9fcb7630faf4acd3785c563fe60371bee8ec4e8847b8f2	differs_from_baseline=True
 AC4: byte-identical across 3 builds at 3 distinct paths

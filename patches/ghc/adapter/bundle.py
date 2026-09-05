@@ -116,7 +116,14 @@ def build_text(corpus: Path, dumps: Path) -> str:
         text = refuse.observe.load_text(refuse.dump_path(dumps, mod))
         if text is None:
             raise FileNotFoundError(str(refuse.dump_path(dumps, mod)))
-        lines.append(f"stg\t{mod}\t{body_digest(text)}")
+        # 2026-09-06 seventh AC10 review, finding 4. The dump files capture
+        # stderr, so the digest covered compiler diagnostics as well as STG.
+        # Latent -- every warning reproducible today lands BEFORE the banner
+        # and the committed dumps have no pre-banner text -- but a digest that
+        # can move because of an unrelated warning is not a digest of the STG.
+        head = refuse.CORPUS_HEADER
+        body = text[text.index(head):] if head in text else text
+        lines.append(f"stg\t{mod}\t{body_digest(body)}")
     for e in exports:
         lines.append(f"export\t{e}")
     for src, dest in refs:

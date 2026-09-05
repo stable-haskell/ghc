@@ -216,6 +216,17 @@ def source_location(hs: Path, form: str) -> str:
 #: expression annotation, not a binder signature.
 NOT_SIGNATURE = re.compile(r"\\|\bcase\b|\bof\b|[{}]|->")
 
+#: A string literal. Blanked (length-preserving) BEFORE any of the rules below
+#: run, so its contents cannot look like syntax.
+#:
+#: 2026-09-06 seventh AC10 review, finding 2. SIG_END's structural claim was
+#: that an RHS `=` is whitespace-delimited and other `=`s are not. A type-level
+#: Symbol satisfies the same shape: `Proxy "a = b"` ended the region inside the
+#: type, and every `#`-type after it was scanned as an application. Blanking
+#: literals is a lexer step, not another exception bolted onto the pattern --
+#: which is what the previous six repairs each did.
+STRING_LIT = re.compile(r'"(?:\\.|[^"\\])*"')
+
 #: What ends a signature region: an RHS `=`, never the `=` of a `=>` context.
 #:
 #: 2026-09-06 fifth AC10 review, finding 1. The region ended at the first `=`
@@ -257,8 +268,15 @@ def _in_type_position(text: str, start: int) -> bool:
     version was wrong and this one is not.
     """
     bound = max(text.rfind(";", 0, start), text.rfind("\n\n", 0, start))
-    seg = text[bound + 1 : start]
-    ci = seg.rfind("::")
+    seg = STRING_LIT.sub(lambda m: " " * len(m.group(0)), text[bound + 1 : start])
+    # 2026-09-06 seventh AC10 review, finding 1. This was `rfind`, which picks
+    # the LAST `::` in the segment. With a kind signature that is the KIND's
+    # `::`, so NOT_SIGNATURE below then inspected the TYPE itself -- which
+    # legitimately contains `{`, `}` and `->`. GHC prints `forall {k}` for
+    # every inferred kind variable, so ordinary Proxy/PolyKinds code was
+    # refused. The binder's own `::` is the FIRST one; the RHS `=` still ends
+    # the region.
+    ci = seg.find("::")
     if ci < 0:
         return False
     # 2026-09-06 fourth AC10 review, finding 2. GHC prints a `::` INSIDE an

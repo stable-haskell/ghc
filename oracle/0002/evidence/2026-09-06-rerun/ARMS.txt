@@ -1,7 +1,4 @@
-# Goal 0002 criteria re-run, 2026-09-06, on the POST-UNARISE corpus.
-# The pipeline classifies GHC-JVM-ADAPTER-STG: -- the phase the hook
-# exports. Pre-unarise dumps are kept as *-stg-initial.txt so the AC8
-# phase comparison is checkable from a plain checkout, with no compiler.
+# Goal 0002 criteria re-run, 2026-09-06, POST-UNARISE corpus.
 # Reproduce: python3 patches/ghc/rerun_criteria.py
 # Exit codes from subprocess.returncode, never a shell pipeline.
 
@@ -20,5 +17,4 @@ AC7	ok 	exit=2	want=2	CONTROL disabled bundle fails closed on a bad corpus
 arms=12 failed=0
 
 # AC4: python3 patches/ghc/adapter/ac4_rerun.py
-# AC8 live, needs the built overlay: python3 patches/ghc/ac8_rerun.py
-#   exit 0 demonstrated, 2 failed, 3 compiler absent (NOT a pass)
+# AC8 live (needs the built overlay): python3 patches/ghc/ac8_rerun.py

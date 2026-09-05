@@ -141,6 +141,33 @@ class RefusalEvasionTests(unittest.TestCase):
         status, msg = refuse.classify_text("T3", text, HERE / "fixtures/T3.hs")
         self.assertEqual(status, "ACCEPT", msg)
 
+    def test_inferred_kind_binder_is_not_an_application(self) -> None:
+        """Seventh AC10 review, finding 1. `rfind("::")` picked the WRONG `::`.
+
+        With a kind signature the last `::` in the segment is the KIND's, so
+        NOT_SIGNATURE then inspected the type itself -- which legitimately
+        contains `{`, `}` and `->`. GHC prints `forall {k}` for every inferred
+        kind variable, so this hit ordinary Proxy/PolyKinds code:
+        `f :: Proxy a -> Array# [Int] -> Int` REFUSED with form=Array#.
+        """
+        text = (HERE / "fixtures/polykinds-real.txt").read_text()
+        self.assertNotIn("Array#", refuse.forms_in_dump(text))
+        self.assertEqual(
+            refuse.classify_text("T4", text, HERE / "fixtures/T4.hs")[0], "ACCEPT")
+
+    def test_symbol_literal_with_eq_is_not_a_signature_end(self) -> None:
+        """Seventh AC10 review, finding 2. ` = ` inside a type-level string.
+
+        SIG_END's structural claim was "an RHS `=` is whitespace-delimited,
+        other `=`s are not". A Symbol literal `"a = b"` satisfies the same
+        shape, so the region ended inside the type. Review 6 named this case
+        and then shipped a rule it defeats.
+        """
+        text = (HERE / "fixtures/symbol-eq-real.txt").read_text()
+        self.assertNotIn("Array#", refuse.forms_in_dump(text))
+        self.assertEqual(
+            refuse.classify_text("B2", text, HERE / "fixtures/B2sym.hs")[0], "ACCEPT")
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

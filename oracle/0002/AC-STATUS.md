@@ -23,10 +23,10 @@ property its criterion claims.
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
 | 8 | plugin transformations appear in exported output | DEMONSTRATED | `98558485` |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) | `98558485` |
-| 10 | independent review finds no unresolved critical/high | NOT SATISFIED; 2nd review closed | H1 H2 H3 fixed |
+| 10 | independent review finds no unresolved critical/high | NOT SATISFIED after SEVEN reviews | see below |
 
 **Re-run on 2026-09-06 against the repaired code**, artifacts regenerated:
-`oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (10 arms, 0 failed) and
+`oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (12 arms, 0 failed) and
 `patches/ghc/corpus/observed/bundle-runs.txt` (AC4). Reproduce with
 `python3 patches/ghc/rerun_criteria.py` and
 `python3 patches/ghc/adapter/ac4_rerun.py`. Exit codes are taken from
@@ -50,7 +50,7 @@ populates that tree.
 AC4 now runs at THREE distinct absolute paths, all outside the
 `oracle/0002/corpus/` marker the old `display_path` truncated at -- under F8
 that alone would have moved the hash. Its control adds one STG binding, with no
-new export, ref or verdict, and the hash moves from 8640fb0e to 577cbbe5.
+new export, ref or verdict, and the hash moves from 2abbdb8d to bf8db8a8.
 
 ## RESOLVED: the corpus is re-based onto the exported phase
 
@@ -61,8 +61,8 @@ phases and deleting them would destroy that evidence.
 
 Verified on the re-based corpus: six ACCEPT and C7Reject REFUSE with source line
 and reason; Cmm scan `scanned=7`; AC4 three builds at three distinct paths, one
-hash, control moving it; all 12 harness arms; 62 unit tests. Bundle hash is now
-`9917dd52`.
+hash, control moving it; all 12 harness arms; 66 unit tests. Bundle hash is now
+`2abbdb8d`.
 
 `word2Int#` — the form that exposed the mismatch — is classified with its
 justification rather than appended to restore a green.
