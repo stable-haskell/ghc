@@ -33681,8 +33681,8 @@
     },
     {
       "path": "spikes/ffi/Makefile",
-      "bytes": 12987,
-      "sha256": "b3fad7342225d5d10019200fd6bdc42f77d6713f7dfbd0d5baaffd2d2965381e"
+      "bytes": 13051,
+      "sha256": "cb0a049d1143c449d20f5e043d3d8682ec7f3068e3b03fcd67c3bcfd0132ea0b"
     },
     {
       "path": "spikes/ffi/REPORT-REGRADE.md",
@@ -33716,8 +33716,8 @@
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
-      "bytes": 4088,
-      "sha256": "4ff4e5b2cd843ae8c0ed733f0c1f6a71d9c012be07c0883024f20a0bd2a2b1a4"
+      "bytes": 4095,
+      "sha256": "1d754bf318d89da83c7a17debeeb0410cb593dedf9887096c5d17fc7cf2f4f4f"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -33726,8 +33726,8 @@
     },
     {
       "path": "spikes/ffi/results/unsupported-paths.txt",
-      "bytes": 2284,
-      "sha256": "1d32f6adbddb41b8d91d3636ebf55428071e6fd69f9f5ba2d39e3148b0fa1a9e"
+      "bytes": 2295,
+      "sha256": "d62b5f0ecfb24e222849fdd8cbe550ae266db8d17e23ee450c5dbe825c504f68"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases.java",

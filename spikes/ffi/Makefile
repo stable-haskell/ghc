@@ -187,8 +187,10 @@ uaf-demo: build ## Run the UNSUPPORTED-path probes out of process and record the
 	  for m in stale-stub reinterpret wrong-layout; do \
 	    echo "--- mode=$$m"; \
 	    $(JAVA) $(JFLAGS) -XX:ErrorFile=$(BUILD)/hs_err_child_%p.log -cp $(BUILD) \
-	      jvmghc.spike.ffi.Uaf $(LIB) $$m 2>&1 | head -40; \
-	    echo "exit=$$?"; \
+	      jvmghc.spike.ffi.Uaf $(LIB) $$m > $(BUILD)/uaf-$$m.out 2>&1; \
+	    r=$$?; \
+	    head -40 $(BUILD)/uaf-$$m.out; \
+	    echo "exit=$$r"; \
 	  done; \
 	} > $(RESULTS)/unsupported-paths.txt 2>&1; cat $(RESULTS)/unsupported-paths.txt
 
