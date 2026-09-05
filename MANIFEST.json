@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7210,
+  "file_count": 7220,
   "files": [
     {
       "path": ".envrc",
@@ -32961,8 +32961,8 @@
     },
     {
       "path": "oracle/0002/AC-STATUS.md",
-      "bytes": 13197,
-      "sha256": "fe4164952d110a2496d94c96d31c91bf5bfeba4f880f7208db09f5b39dc31455"
+      "bytes": 7381,
+      "sha256": "f4156e009b52146329045f98051ac54ed5464375af09ed9f2d936ae0bd56e407"
     },
     {
       "path": "oracle/0002/corpus/C1Prim.hs",
@@ -33025,6 +33025,26 @@
       "sha256": "b73c72fe29c32755d151a1a4be2b58656717822605543a2327084061d8a9ef34"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-ac10-review-5/FINDINGS.md",
+      "bytes": 3803,
+      "sha256": "135773bbd0ad7277c88d49b45461f2e7fb8aaedc6549d75f894ba19760bf302e"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-ac10-review-6/FINDINGS.md",
+      "bytes": 3962,
+      "sha256": "e2374da292dcb7a0ffc40ba45cb39c76b75eb7436465b1d3c2c3b86b71e62d35"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-ac10-review-7/FINDINGS.md",
+      "bytes": 4211,
+      "sha256": "f0c660e99a5927c2dda521d07fd21deb2e0781408bde998c712e06ece9de573c"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-ac10-review-8/FINDINGS.md",
+      "bytes": 4774,
+      "sha256": "7810062489016d95571c1b31d33704173f4d848a621448c90ba72f940f9205b1"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-ac10-review/FINDINGS.md",
       "bytes": 4606,
       "sha256": "31ee5f3f97c747e31c2b30204824dedff7c12f5c698e8bbe6af71db5ddf41daf"
@@ -33033,6 +33053,21 @@
       "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md",
       "bytes": 2782,
       "sha256": "2d6c6fc0037ee23bbbfabbd3fafd291d94cddc457776f99d87c6425b2b8c69b7"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FORM-DIFF.md",
+      "bytes": 18188,
+      "sha256": "59a2372934bd9b911a403ce89b2aea33828f31a12efaff70d3812d82e82e6bc5"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/GETCASTS-REPORT.md",
+      "bytes": 18447,
+      "sha256": "f068905d7d0898e732e3f56bc275478b225321812d19d2f471aa1f9b0cfa12ed"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/REPRODUCIBILITY.txt",
+      "bytes": 772,
+      "sha256": "e82a48f27c1cf1be13fe76384d2b308cd2ca66f616e39f209e5a829d6114a59d"
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/adapter-C5Unar-post-unarise.txt",
@@ -33091,8 +33126,13 @@
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-rerun/ARMS.txt",
-      "bytes": 1452,
-      "sha256": "b640d4a4ecea6c2c50739a58c5aeda32ab723d24e0be943e6dc4b82d5f9c3131"
+      "bytes": 983,
+      "sha256": "65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f"
+    },
+    {
+      "path": "oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md",
+      "bytes": 14890,
+      "sha256": "78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c"
     },
     {
       "path": "oracle/README.md",
@@ -33161,8 +33201,8 @@
     },
     {
       "path": "patches/ghc/adapter/bundle.py",
-      "bytes": 8862,
-      "sha256": "455925a947c8a0dfe84eb6fa18593f73a4f1cd2dd18552beae4dc862b5f61347"
+      "bytes": 9317,
+      "sha256": "d71bda5c0b8ce4aa7b662987821a13e19045a318d4a7f8fb82755b9c3702fadb"
     },
     {
       "path": "patches/ghc/adapter/emit/C1Prim.txt",
@@ -33200,9 +33240,24 @@
       "sha256": "3c4f1b657aa7cfd313cadd7179b50005849ae1907a4e2646f58441a91dc79efe"
     },
     {
+      "path": "patches/ghc/adapter/fixtures/A4.hs",
+      "bytes": 336,
+      "sha256": "a5a1932c57752ff9f9c44fca45cee1049b4f251c65803570a4afe2fde9a8c559"
+    },
+    {
       "path": "patches/ghc/adapter/fixtures/B2.hs",
       "bytes": 253,
       "sha256": "46c43fc5518c3774205a9536b62592cc166347e3a6003867150f5f23ced10c79"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/B2sym.hs",
+      "bytes": 140,
+      "sha256": "efb3adb7314fae992cf2c3a739da11940e0695eb7fe973d99e7ecedaed771e1d"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/C1Arrow.hs",
+      "bytes": 112,
+      "sha256": "ce54ed9f633a1484fe1db902fd3c47b60a817e5339c51a53bfe231a6ac886af8"
     },
     {
       "path": "patches/ghc/adapter/fixtures/C5Unar-post-unarise-real.txt",
@@ -33215,6 +33270,16 @@
       "sha256": "b421c0adc6586121763d393fcfa7ddbbbbe9a2d454e64c2ad9849dbb85914a4e"
     },
     {
+      "path": "patches/ghc/adapter/fixtures/T3.hs",
+      "bytes": 183,
+      "sha256": "d7d93ec48148881d4abb8866530caef557b7044858408f8ab5b6bb2e7b6a7343"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/T4.hs",
+      "bytes": 134,
+      "sha256": "445ee1c2c404987faac4e46d2856229b829fa67cc22a0c60c79a3d13b58c40bc"
+    },
+    {
       "path": "patches/ghc/adapter/fixtures/constrained-sig-real.txt",
       "bytes": 5930,
       "sha256": "d8fa55d6c60fac751c2ceb4cf92ad7113342abd4075df934668b7f239fe44896"
@@ -33225,24 +33290,49 @@
       "sha256": "fee8fdfb7c487b9d93c38cb6e80038ff19c92e623b51059c338b35b66546db56"
     },
     {
+      "path": "patches/ghc/adapter/fixtures/local-binder-sig-real.txt",
+      "bytes": 1857,
+      "sha256": "a2192ecfe3228bb4034378bd50ad94a83ceb1db3f3dd0b13fcc4058094a6a81a"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/operator-binder-real.txt",
+      "bytes": 768,
+      "sha256": "eaec021c0cb979c9421e3e8f0d8cdd7d6a2d28dc3643d4305eeac88a01b1a71b"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/polykinds-real.txt",
+      "bytes": 816,
+      "sha256": "6919c3cf929468482468b1eaa909bb2af0a8c839cd90c1408819707ebf5a5f83"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/symbol-eq-real.txt",
+      "bytes": 796,
+      "sha256": "6807feefa0662f4d190140105b21d4c9012c945455e474a18f25f19c5ad51596"
+    },
+    {
+      "path": "patches/ghc/adapter/fixtures/typelits-le-real.txt",
+      "bytes": 897,
+      "sha256": "7e07fdb9ae8f21c79c94e6b371819a7f92daba36328ba351840d4c2e4340201a"
+    },
+    {
       "path": "patches/ghc/adapter/fixtures/unknown-stg.txt",
       "bytes": 171,
       "sha256": "ce945cdcc2f0f96ae43f09dd5c3e8856e87e8dcc63afc385be9b90d496f9ab99"
     },
     {
       "path": "patches/ghc/adapter/refuse.py",
-      "bytes": 22451,
-      "sha256": "241a22c6bda6d2c38bf94abe387fdebdd3b33ac8fa7620a8486db059b9c691ed"
+      "bytes": 28921,
+      "sha256": "e9edfed39a1c192b5c4945d5b2356fc817fe2ee642f3a81f2bec82db72423b9e"
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 8624,
-      "sha256": "dc776a2aa31159ab96875ac3b9b897f0b32b4b0ccc63f14ee526759da09b09f2"
+      "bytes": 10091,
+      "sha256": "106b7c939d0f18cb16cfb0a9e32abc37981c12442f2e2b22e592d72d921f9a2f"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 14333,
-      "sha256": "a9fde622d2a90c6af7a768ab80fd38c5d12c5336822cc9e1612840cecffec1c8"
+      "bytes": 18643,
+      "sha256": "88217bcc44dd8581f8adb518bf5aa12e31218a663974fffa8cafd8842ca8c19e"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -33251,8 +33341,8 @@
     },
     {
       "path": "patches/ghc/corpus/Makefile",
-      "bytes": 11196,
-      "sha256": "a436b36ca779d06ef7f9841411268231289e9506e57d036175745669fe1cb3e9"
+      "bytes": 15377,
+      "sha256": "236888ed214ab2dbc96edced0079bf648fff3266ec1e513ec848e8de51ec5791"
     },
     {
       "path": "patches/ghc/corpus/observed/C1Prim-stg-initial.txt",
@@ -33475,19 +33565,9 @@
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     {
-      "path": "patches/ghc/corpus/observed/accept-C1Prim.txt",
-      "bytes": 21,
-      "sha256": "e5f9a8729ba9b6c84c12691d2a95dd2789ea74527dec0bd49ab4ac344e3c361e"
-    },
-    {
       "path": "patches/ghc/corpus/observed/accept-C2Data.exit",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "patches/ghc/corpus/observed/accept-C2Data.txt",
-      "bytes": 21,
-      "sha256": "73e8578f10c2521138ba6a12fef3ece903bbd09dbd9de434af7694f0cc84972a"
     },
     {
       "path": "patches/ghc/corpus/observed/accept-C3Clos.exit",
@@ -33495,19 +33575,9 @@
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     {
-      "path": "patches/ghc/corpus/observed/accept-C3Clos.txt",
-      "bytes": 21,
-      "sha256": "902b1175872386152e1d0f52f21a1a5af23869f07f87fc296b50ef4a8c58b4aa"
-    },
-    {
       "path": "patches/ghc/corpus/observed/accept-C4Rec.exit",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "patches/ghc/corpus/observed/accept-C4Rec.txt",
-      "bytes": 20,
-      "sha256": "a5b24375d684e94b4408cc9f77f97e0a332215cd62e41e74e143a9b260988b19"
     },
     {
       "path": "patches/ghc/corpus/observed/accept-C5Unar.exit",
@@ -33515,19 +33585,9 @@
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     {
-      "path": "patches/ghc/corpus/observed/accept-C5Unar.txt",
-      "bytes": 21,
-      "sha256": "039fc69f393cd89974035c48169b930a042e84c3fcbcd2f4db3e94898a35e604"
-    },
-    {
       "path": "patches/ghc/corpus/observed/accept-C6Xmod.exit",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "patches/ghc/corpus/observed/accept-C6Xmod.txt",
-      "bytes": 21,
-      "sha256": "fa191c5e9b8cf52ee4742312690e083dd074f1d38f3106c2ccfbe3abc1fda2f5"
     },
     {
       "path": "patches/ghc/corpus/observed/boundary.check",
@@ -33636,13 +33696,13 @@
     },
     {
       "path": "patches/ghc/corpus/observed/bundle-runs.txt",
-      "bytes": 1084,
-      "sha256": "5602885b7e5d37d835e6cfd4cf3c10f077d8f9ebeb3cdd4f31af1b639f95f924"
+      "bytes": 1057,
+      "sha256": "5416b1bf8fdbaa3df92401c845fc4e547f9b4c6b692207b74565fbfeab204bdb"
     },
     {
       "path": "patches/ghc/corpus/observed/bundle.build",
-      "bytes": 956,
-      "sha256": "0511def4bbda11032512a9b9806a06e292343dca12b8c86bfbf5040777b6d876"
+      "bytes": 1470,
+      "sha256": "9e8bd0b393c8840ff5442c33e43e5f2782582aadc29a626ad060055e16f6702a"
     },
     {
       "path": "patches/ghc/corpus/observed/bundle.build.exit",
@@ -33671,8 +33731,8 @@
     },
     {
       "path": "patches/ghc/corpus/observed/bundle.txt",
-      "bytes": 777,
-      "sha256": "a5f21b43457a4c88046eb99b9fe99bdbd0b3491faa4e1294b8c8a090d439f283"
+      "bytes": 1291,
+      "sha256": "9917dd52302baa8f5ed277397ce494d7b45d7d8c22c48c5e995e098615f631e1"
     },
     {
       "path": "patches/ghc/corpus/observed/cmm-check.exit",
@@ -33780,19 +33840,9 @@
       "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
     },
     {
-      "path": "patches/ghc/corpus/observed/refuse-c7.txt",
-      "bytes": 134,
-      "sha256": "cd495ac5177285d7105af4d34128c3c2c7d42d464bda34f8e77cf653cefbcce1"
-    },
-    {
       "path": "patches/ghc/corpus/observed/refuse-corpus.exit",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "patches/ghc/corpus/observed/refuse-corpus.txt",
-      "bytes": 298,
-      "sha256": "239f8a7dccea2e51d9491c7c8296f73abb6e7f11e298476fbbe04114eebcc052"
     },
     {
       "path": "patches/ghc/corpus/observed/refuse-empty.exit",
@@ -33831,8 +33881,8 @@
     },
     {
       "path": "patches/ghc/identity/identity.py",
-      "bytes": 12623,
-      "sha256": "3fb49e22fe6ed058d4cab842f5f42b8da80deccec0d7f74c8accb5cdb2f2a221"
+      "bytes": 13310,
+      "sha256": "f92d2e85347e46618867491d98874ebfe9fab221ef075bcad60941ba77415e51"
     },
     {
       "path": "patches/ghc/identity/test_boundary.py",
@@ -33841,13 +33891,13 @@
     },
     {
       "path": "patches/ghc/identity/test_identity.py",
-      "bytes": 5471,
-      "sha256": "1d618f9356bf8f5d1f45dbb1ca634c07953003e32b16cff64daf6797bf1bfa1a"
+      "bytes": 6350,
+      "sha256": "d2f5f7af8ea01bf42b4240a05787556a6eecb72d3da387f22cc1752b0e939f17"
     },
     {
       "path": "patches/ghc/rerun_criteria.py",
-      "bytes": 4642,
-      "sha256": "934224da0def54f9d7a701daad0c86f5f5e662cd3924e95d4c94d82ab9603075"
+      "bytes": 5725,
+      "sha256": "8620996d01c840b5f9bd0d239cebbb515ef241b3dbf09fcf5d649d366742cbab"
     },
     {
       "path": "patches/ghc/sentinel/.gitignore",
@@ -33871,8 +33921,8 @@
     },
     {
       "path": "patches/ghc/sentinel/observe.py",
-      "bytes": 19308,
-      "sha256": "655699477879e5aadd8197bea7d3a76073f5590e474b032db907aa8f68629dd3"
+      "bytes": 20601,
+      "sha256": "64a813cdaf6745c1e17c6f99ee1ce318fdb83fd1446a187960302c8a80c82f48"
     },
     {
       "path": "patches/ghc/sentinel/observed/disabled.exit",
