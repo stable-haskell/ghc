@@ -12,18 +12,54 @@ relearning: **a control that fires proves only what it actually perturbs.**
 Every control listed in the old table did fire. None of them perturbed the
 property its criterion claims.
 
-| AC | criterion (abbreviated) | state | blocking finding |
+| AC | criterion (abbreviated) | state | finding |
 |---|---|---|---|
-| 1 | hook demonstrated after unarisation, with sentinel | WEAK | F6 |
-| 2 | general backend has no GHC-internal dependency | NOT DEMONSTRATED | F4 |
-| 3 | no Cmm/native/info-table detail in what is emitted | NOT DEMONSTRATED | F9 |
-| 4 | byte-identical bundles, 3 builds, distinct paths | NOT DEMONSTRATED; F2 fixed, needs re-run | F8, F7 |
-| 5 | deterministic, referentially complete symbols | NOT DEMONSTRATED | F5 |
-| 6 | unsupported STG forms fail with precise diagnostics | NOT DEMONSTRATED; F1 fixed | F3 |
-| 7 | native GHC green; disabled path non-invasive | PARTIAL | F10 |
+| 1 | hook demonstrated after unarisation, with sentinel | AWAITING RE-RUN | F6 fixed |
+| 2 | general backend has no GHC-internal dependency | AWAITING RE-RUN | F4 fixed |
+| 3 | no Cmm/native/info-table detail in what is emitted | AWAITING RE-RUN | F9 fixed |
+| 4 | byte-identical bundles, 3 builds, distinct paths | AWAITING RE-RUN | F2, F8 fixed; F7 reclassified |
+| 5 | deterministic, referentially complete symbols | AWAITING RE-RUN | F5 fixed |
+| 6 | unsupported STG forms fail with precise diagnostics | AWAITING RE-RUN | F1, F3 fixed |
+| 7 | native GHC green; disabled path non-invasive | AWAITING RE-RUN | F10 fixed |
 | 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
 | 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
-| 10 | independent review finds no unresolved critical/high | REFUTED | 2 CRITICAL, 6 HIGH |
+| 10 | independent review finds no unresolved critical/high | 9 of 10 CLOSED | see below |
+
+**AWAITING RE-RUN is not DEMONSTRATED.** Every fix below carries a test that
+was observed failing against the shipped code, but a criterion here is a claim
+about ARTIFACTS, and the recorded artifacts were produced by the defective
+code. The emit tree has been regenerated; the bundle run log has not.
+
+## Every finding, and what closed it
+
+| # | severity | closed by | test written first |
+|---|---|---|---|
+| F1 | CRITICAL | `f733f55d` | wrapped/underscore/multi-hash primops refused |
+| F2 | CRITICAL | `fa98affe` | a body change must move the bundle |
+| F3 | HIGH | `a1a3b88d` | a module reaching a refused module is refused |
+| F4 | HIGH | `17a22896` | six GHC-internal imports each caught |
+| F5 | HIGH | `51b1c92e` | duplicate top-level binder is a COLLISION |
+| F6 | HIGH | `952fb002` | two-line and prose-mention POSTs rejected |
+| F7 | LOW (was HIGH) | reclassified | no code change; see below |
+| F8 | HIGH | `c56cf583` | no path token; corpus location cannot move the hash |
+| F9 | MEDIUM | `fbfdaad5` | a Cmm token in a .refuse file is seen |
+| F10 | MEDIUM | `fbfdaad5` | --disabled fails closed on a bad corpus |
+
+## F7 is real but was graded too high
+
+The review called it HIGH: `observed/bundle-runs.txt` records
+`distinct_paths=2` while `13d3e7da`'s subject says "three checkout paths".
+The artifact is right and the commit subject overstates it -- run1 and run2
+share `.worktrees/0002-bundle`.
+
+But `docs/testing/GOAL-0002-FREEZE.md` froze the interpretation as "N = 3 clean
+builds MINIMUM, and at least TWO DISTINCT absolute checkout paths among them".
+Three runs across two distinct paths MEETS that bar. F7 is an overstatement in
+prose, not a shortfall against the criterion, so it is recorded as LOW with no
+code change. AC4 fails on F2 and F8, not on F7.
+
+This is the one place the review's grading was wrong while its fact was right,
+which is why findings are reproduced before being adopted.
 
 ## Both CRITICAL findings are now fixed, and neither criterion is restored
 
