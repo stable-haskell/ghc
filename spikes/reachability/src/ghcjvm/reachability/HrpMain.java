@@ -37,6 +37,15 @@ public final class HrpMain {
 
   private HrpMain() {}
 
+  /** Root-gate redirect. Unset keeps the tracked {@code out/} path. */
+  static Path artifactDir(Path fallback) {
+    String env = System.getenv("SPIKE_ARTIFACT_DIR");
+    if (env != null && !env.isBlank()) {
+      return Path.of(env);
+    }
+    return fallback;
+  }
+
   /** One R7 negative control: a defect set, the row it targets, and the case. */
   private record Control(
       String name, String row, Set<Defect> defects, Function<Set<Defect>, HrpCases.Outcome> run) {}
@@ -165,10 +174,10 @@ public final class HrpMain {
     String joint =
         failed != 0 ? "FAIL-IMPLEMENTATION" : (vacuousCount > 0 ? "PASS-WITH-BOUND" : "PASS");
     System.out.println("joint=" + joint);
-    Path outDir =
+    Path outDir = artifactDir(
         Files.isDirectory(Path.of("spikes/reachability/src"))
             ? Path.of("spikes/reachability/out")
-            : Path.of("out");
+            : Path.of("out"));
     Files.createDirectories(outDir);
     Path report = outDir.resolve("hrp-outcomes.txt");
     // 2026-09-05. The artifact previously ended at the last HRP row and stated

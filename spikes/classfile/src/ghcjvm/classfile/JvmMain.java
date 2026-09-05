@@ -43,6 +43,15 @@ public final class JvmMain {
     return cwd.resolve("spikes/classfile");
   }
 
+  /** Root-gate redirect. Unset keeps the tracked {@code out/} path. */
+  private static Path artifactDir(Path fallback) {
+    String env = System.getenv("SPIKE_ARTIFACT_DIR");
+    if (env != null && !env.isBlank()) {
+      return Path.of(env);
+    }
+    return fallback;
+  }
+
   private static int runSuite(Path pathAArg, Path pathBArg) throws Exception {
     Path root = spikeRoot();
     Path loadCp = root.resolve("out");
@@ -99,7 +108,7 @@ public final class JvmMain {
     }
     System.out.println("fail=" + fail + " not_falsified=" + notFalsified + " of " + outcomes.size());
     System.out.println("joint=" + joint);
-    Path outDir = root.resolve("out");
+    Path outDir = artifactDir(root.resolve("out"));
     Files.createDirectories(outDir);
     Path report = outDir.resolve("jvm-outcomes.txt");
     lines.add("joint=" + joint);

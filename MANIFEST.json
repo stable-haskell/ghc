@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7023,
+  "file_count": 7026,
   "files": [
     {
       "path": ".envrc",
@@ -11,8 +11,8 @@
     },
     {
       "path": ".gitignore",
-      "bytes": 1280,
-      "sha256": "8c5f20e5c68ba0a32ead4dd455bdcc56c0aa00a6fe01919276070585d6342080"
+      "bytes": 1367,
+      "sha256": "7c67014229b7d53568220b99ffe8ae5bf4ba56b829df6d93bef38dfe22685364"
     },
     {
       "path": "AGENTS.md",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 13844,
-      "sha256": "691e7271f4cbd0fc9af665f0eca5b8198b0639e1ffc5f69f8862271534ceb710"
+      "bytes": 12666,
+      "sha256": "7b8f562850af578570288894aa20a7066afe9bb8f666bbd6dbc7fd430e627f55"
     },
     {
       "path": "README.md",
@@ -33075,6 +33075,11 @@
       "sha256": "1112499dab0452ef22eb2234c782bcf39dc278ecdf3649b4098eb2bff28f5538"
     },
     {
+      "path": "scripts/compare_spike_artifacts.py",
+      "bytes": 7011,
+      "sha256": "1b1d507fa438047c0f070b88fb6d870ddcb3e1a9e52b9580c8a300132d782f33"
+    },
+    {
       "path": "scripts/d9c_check_preservation.py",
       "bytes": 8005,
       "sha256": "edbe54a67f3b60c01e4f9dcc700a0f01e8d31d4089aeacc1521c8945d4e9ce56"
@@ -33185,6 +33190,11 @@
       "sha256": "9b5b2b7837b3030044ffe66f22864c99cfeed0d195a3daf43c7a2f5b266906bd"
     },
     {
+      "path": "scripts/run_spike_gates.py",
+      "bytes": 3351,
+      "sha256": "5978c29a89c363ed7d71b4e8f14eeb4eaf90af6c322f663b34d8a655852b84c0"
+    },
+    {
       "path": "scripts/supervise_nix_realization.py",
       "bytes": 16649,
       "sha256": "b15a43f5fd79cbac3a9ce6f6d55ff086be387b0752144bdc1d1a3404237309bc"
@@ -33266,8 +33276,8 @@
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/JvmMain.java",
-      "bytes": 7063,
-      "sha256": "e15868835dd44a28df73c312549014d7a713ad5a8fcfb1c0b621e7c4831c2da6"
+      "bytes": 7353,
+      "sha256": "926d727c36054bc319a07bb695c3a532471d9963816b3a4251a03eaba3490c69"
     },
     {
       "path": "spikes/classfile/src/ghcjvm/classfile/Limits.java",
@@ -33326,8 +33336,8 @@
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java",
-      "bytes": 6994,
-      "sha256": "8f6d458d219c22e297072fa60aa7b75a0c77c22810a5494548992cf960c7f435"
+      "bytes": 7277,
+      "sha256": "d12ee8c795f8002114f11a8c0c5c47adebd7df689951812ee4b93215db8e978c"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java",
@@ -33506,8 +33516,8 @@
     },
     {
       "path": "spikes/reachability/r7-mutants.py",
-      "bytes": 4528,
-      "sha256": "f3dcc737895ce6bbae48adfac81ea4e1ed2a4f07002841a17fa0cb703bd51efe"
+      "bytes": 4754,
+      "sha256": "456aa4ad3c55087ac1f52cdf28edd5e985b6f8ae7c5f30d4856fa65c7a0b3bb4"
     },
     {
       "path": "spikes/reachability/reference/README.md",
@@ -33586,8 +33596,8 @@
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/HrpMain.java",
-      "bytes": 12202,
-      "sha256": "9490ea541e0c055fc536a3dbdb02d8c7ea31e560d50296bc7c65f505d0eac11a"
+      "bytes": 12485,
+      "sha256": "2a598c1b74a1f4305cdb509265832a0d5902a216d3768866ca6af886311394a7"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/PassResult.java",
@@ -33616,8 +33626,8 @@
     },
     {
       "path": "spikes/stack/Makefile",
-      "bytes": 11149,
-      "sha256": "b36a868bed8852a07cd991784e9abcdd81723827933aa368d93b4298437c6a2b"
+      "bytes": 11201,
+      "sha256": "d85e026289f268e06784adfb468706f92cc4fea5eb93c9f882b99e5f1d7c572b"
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
@@ -33651,8 +33661,8 @@
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Main.java",
-      "bytes": 8369,
-      "sha256": "45e311a461e96570c9b1f1f211b74c5c0bdf45867ee08267f692946bce758d05"
+      "bytes": 8683,
+      "sha256": "5cb6c9a3a523ce5d157c3a8c67408d97e764b57b4b2c73a57d56dccef0961bef"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Progs.java",
@@ -33893,6 +33903,11 @@
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 13116,
       "sha256": "09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff"
+    },
+    {
+      "path": "tests/foundation/test_compare_spike_artifacts.py",
+      "bytes": 5940,
+      "sha256": "2525fc56282d27c7a195cdc6149981f9bbe83f9cbb0681b0b5b28d6b69f92ac7"
     },
     {
       "path": "tests/foundation/test_env.py",

@@ -15,6 +15,15 @@ import java.util.List;
 public final class DeadMain {
   private DeadMain() {}
 
+  /** Root-gate redirect. Unset keeps the tracked {@code out/} path. */
+  static Path artifactDir(Path fallback) {
+    String env = System.getenv("SPIKE_ARTIFACT_DIR");
+    if (env != null && !env.isBlank()) {
+      return Path.of(env);
+    }
+    return fallback;
+  }
+
   public static void main(String[] args) throws Exception {
     boolean negative = false;
     for (String a : args) {
@@ -75,10 +84,10 @@ public final class DeadMain {
             + " of "
             + outcomes.size());
     System.out.println("joint=" + joint);
-    Path outDir =
+    Path outDir = artifactDir(
         Files.isDirectory(Path.of("spikes/deadlock/src"))
             ? Path.of("spikes/deadlock/out")
-            : Path.of("out");
+            : Path.of("out"));
     Files.createDirectories(outDir);
     Path report = outDir.resolve("dead-outcomes.txt");
     lines.add("joint=" + joint);

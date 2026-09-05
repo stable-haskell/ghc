@@ -47,3 +47,6 @@ __pycache__/
 # defect this target exists to avoid: an artifact that cannot match its own
 # checksum after a run. The evidence is the comparison result, not its inputs.
 /spikes/*/out/xcheck/
+
+# Root spike-gate scratch: fresh artifacts for comparison. Never tracked.
+/.gate-run/

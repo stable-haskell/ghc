@@ -13,6 +13,15 @@ import java.util.concurrent.Callable;
 /** Runs STACK-001 .. STACK-012 and reports one verdict for the `stack` joint. */
 public final class Main {
 
+    /** Root-gate redirect. Unset keeps the tracked {@code results/} path. */
+    static Path artifactDir(Path fallback) {
+        String env = System.getenv("SPIKE_ARTIFACT_DIR");
+        if (env != null && !env.isBlank()) {
+            return Path.of(env);
+        }
+        return fallback;
+    }
+
     /**
      * 2026-09-05 REPAIR. Every case now runs on a thread this spike CREATES
      * with an explicit stack size, so the size the grading code gets is SET
@@ -134,7 +143,7 @@ public final class Main {
         // Ungraded: varies with the compilation tier the probe reaches, so it is
         // printed for the record and kept OUT of the byte-compared artifact.
         System.out.println(env.measurementLine());
-        Path results = Path.of("results");
+        Path results = artifactDir(Path.of("results"));
         Files.createDirectories(results);
         String artifact = "stack-cases.txt";
         if (forceRed) artifact = "r7-forced-red.txt";

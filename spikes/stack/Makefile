@@ -153,10 +153,10 @@ negative: build ## R7: red joint exits non-zero; the HOST-ENV guard can refuse; 
 	@# Run from $(BUILD) so these probes cannot overwrite results/stack-cases.txt.
 	@printf -- '-Xss1m\n'   > $(BUILD)/vmopts-1m.txt
 	@printf -- '-Xss512k\n' > $(BUILD)/vmopts-512k.txt
-	@cd $(BUILD) && $(JAVA) -Xss256k -XX:VMOptionsFile=vmopts-1m.txt \
+	@cd $(BUILD) && env -u SPIKE_ARTIFACT_DIR $(JAVA) -Xss256k -XX:VMOptionsFile=vmopts-1m.txt \
 	  -cp . jvmghc.spike.stack.Main $(CURDIR)/$(BUILD) > vmof-overstated.log 2>&1; \
 	  echo "  -Xss256k -XX:VMOptionsFile=(-Xss1m) exit=$$?"
-	@cd $(BUILD) && $(JAVA) -Xss1m -XX:VMOptionsFile=vmopts-512k.txt \
+	@cd $(BUILD) && env -u SPIKE_ARTIFACT_DIR $(JAVA) -Xss1m -XX:VMOptionsFile=vmopts-512k.txt \
 	  -cp . jvmghc.spike.stack.Main $(CURDIR)/$(BUILD) > vmof-understated.log 2>&1; \
 	  echo "  -Xss1m -XX:VMOptionsFile=(-Xss512k) exit=$$?"
 	@for f in vmof-overstated vmof-understated; do \

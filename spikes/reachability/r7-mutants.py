@@ -20,6 +20,7 @@ mutants.json marks the ones known to be equivalent, with the argument. Do not
     make -C spikes/reachability mutants
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -28,21 +29,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "src"
 WORK = HERE / ".r7"
-REPORT = HERE / "out" / "r7-mutation-report.txt"
+_art = os.environ.get("SPIKE_ARTIFACT_DIR")
+REPORT = (Path(_art) if _art else HERE / "out") / "r7-mutation-report.txt"
 
 
 def build_and_run(work):
     srcs = [str(p) for p in sorted((work / "src").rglob("*.java"))]
     out = work / "classes"
     out.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    # Mutant JVMs must not clobber the root-gate artifact directory.
+    env.pop("SPIKE_ARTIFACT_DIR", None)
     c = subprocess.run(["javac", "--release", "25", "-d", str(out)] + srcs,
-                       cwd=work, capture_output=True, text=True)
+                       cwd=work, capture_output=True, text=True, env=env)
     if c.returncode != 0:
         return None, None
     cp = ["java", "-Xverify:all", "-cp", str(out), "ghcjvm.reachability.HrpMain"]
-    suite = subprocess.run(cp, cwd=work, capture_output=True, text=True)
+    suite = subprocess.run(cp, cwd=work, capture_output=True, text=True, env=env)
     gate = subprocess.run(cp + ["--reintroduce-admin-roots"], cwd=work,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
     return suite.returncode, gate.returncode
 
 
@@ -107,7 +112,7 @@ def main():
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
-    print("artifact " + str(REPORT.relative_to(HERE)))
+    print("artifact " + str(REPORT))
     return 0 if not unexpected else 1
 
 
