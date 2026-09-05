@@ -24,7 +24,13 @@ BUNDLE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/bundle.py
 # targets safe to run; it did not. EMIT now follows OUT, keeping the canonical
 # location only for the default build.
 EMIT       ?= $(if $(filter observed,$(OUT)),$(ROOT)/patches/ghc/adapter/emit,$(OUT)/emit)
-OUT        := observed
+# 2026-09-06 periodic review. This was `:=`, which IGNORES the environment,
+# while EMIT below is `?=`, which honours it. So `OUT=/tmp/x make refuse`
+# redirected EMIT but not OUT and rewrote the 108 tracked files under
+# observed/, while `make refuse OUT=/tmp/x` worked. An operator who exported
+# OUT believing they had redirected the run was not warned. Both honour the
+# environment now.
+OUT        ?= observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
 
@@ -35,6 +41,13 @@ help: ## Show this help
 
 verify-oracle: ## Confirm the Goal 0020 oracle binary hash
 	$(OBSERVE) --verify-oracle $(ORACLE_GHC)
+
+ifeq ($(strip $(OUT)),)
+$(error OUT is empty; refuse.py --emit would write to /emit and unlink there)
+endif
+ifeq ($(strip $(BUILD)),)
+$(error BUILD is empty)
+endif
 
 $(OUT) $(BUILD):
 	mkdir -p $@

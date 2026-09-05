@@ -53,9 +53,31 @@ $(BUILD)/.stamp: $(SRC)
 forbidden: build ## Fail if any forbidden mechanism appears in the BYTECODE
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' \
 	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/all.javap
-	@! grep -v '// String' $(BUILD)/all.javap \
-	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|VarHandle|MethodHandles|System\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume|interrupt|interrupted)|\bnative\b' \
-	  || (echo "FORBIDDEN MECHANISM REFERENCED IN BYTECODE" && exit 1)
+	@# 2026-09-06 periodic review. This was a blanket `grep -v '// String'`,
+	@# the exact hole spikes/ffi and spikes/stack documented and repaired: it
+	@# drops EVERY constant-pool string line, which is precisely where a
+	@# reflective target lives. Storage was the third site and was left
+	@# unrepaired -- a finding closed against two of three instances.
+	@#
+	@# Same scheme as ffi/stack: an ALLOWLIST of the measured log lines, each
+	@# end-of-line anchored, filtered with `grep -vE -f`. Exactly one log
+	@# string here names a mechanism, and it names it to DENY it.
+	@#
+	@# The needle list also gained the reflective forms stack and ffi carry
+	@# and storage lacked entirely: Class.forName, setAccessible,
+	@# java/lang/reflect, Runtime.load*/exec.
+	@printf '%s\n' \
+	  '.*// String ## This is a heap-delta estimate, not an object-layout query\. No Unsafe,$$' \
+	  > $(BUILD)/allow.re
+	@# A stale allowlist entry is a defect: it means the log line changed and
+	@# the exemption now covers nothing, or something else.
+	@while IFS= read -r re; do \
+	  grep -qE "$$re" $(BUILD)/all.javap || { \
+	    echo "STALE ALLOWLIST ENTRY (matches nothing): $$re" >&2; exit 1; }; \
+	done < $(BUILD)/allow.re
+	@grep -n '' $(BUILD)/all.javap | grep -vE -f $(BUILD)/allow.re \
+	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|VarHandle|MethodHandles|System\.(load|loadLibrary)|Runtime\.(load|loadLibrary|exec)|Class\.forName|setAccessible|java/lang/reflect|java/lang/Thread\.(stop|suspend|resume|interrupt|interrupted)|\bnative\b' \
+	  && (echo "FORBIDDEN MECHANISM REFERENCED IN BYTECODE" && exit 1) || true
 	@echo "bytecode references no Unsafe / JNI / private JVM API / StackWalker /"
 	@echo "Thread.stop|suspend|resume|interrupt / System.load*. The slab is a plain int[]."
 
