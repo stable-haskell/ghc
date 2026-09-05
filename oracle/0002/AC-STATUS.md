@@ -77,9 +77,25 @@ unboxed-sum slot mismatches than the pinned corpus has:
 The corpus exercises ONE sum shape, so the allowlist is under-exercised. This
 is fail-closed — an unclassified introduced form REFUSES — but `int2Addr#`
 materialises a machine address, so `word2Int#`'s reasoning does NOT generalise
-to the class. The `getCasts` set needs classifying deliberately, one reason
-each. That is open work, not done here, and specifically not done by pasting
-seven names into ALLOW_FORMS.
+to the class. The `getCasts` set has since been analysed in full against the GHC source:
+`evidence/2026-09-06-corpus-phase-mismatch/GETCASTS-REPORT.md`, 30 primops, 21
+observed in scratch overlay compiles, each with its `Casts.hs`,
+`StgToCmm/Prim.hs` and `primops.txt.pp` citation. Same-width Int/Word and
+integer widen/narrow are ALLOW-able on `word2Int#`'s ground; Float/Double casts
+are never emitted by unarise at all, because those slots are deliberately not
+shared (`RepType.hs:344-348`, verified).
+
+**None were added to `ALLOW_FORMS`.** No pinned artifact exercises them, and an
+unexercised allowlist entry is exactly how the phase mismatch hid. They go in
+when a corpus shape producing them goes in.
+
+**`int2Addr#` and `addr2Int#` are UNRESOLVED.** Both lower to `opNop` with
+`code_size = 0` — `word2Int#`'s exact argument — but the RESULT TYPE is
+`Addr#`, the type `unpackClosure#` uses for an info-table pointer. That a
+native backend emits no instruction does not settle whether a JVM backend could
+turn such an `Addr#` into a closure reference. Not ALLOW by analogy, not DENY
+since the primop loads nothing. Fail-closed already REFUSES them as
+unclassified, which is the correct conservative outcome for a null.
 
 ## The adapter WAS pointed at the wrong compilation phase
 

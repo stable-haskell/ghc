@@ -160,6 +160,29 @@ ALLOW_FORMS = {
     # C5Unar's ACTUAL exported STG gave REFUSE unclassified-stg-form. See
     # oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md.
     "word2Int#",
+    #
+    # 2026-09-06. The rest of the getCasts class was analysed against the GHC
+    # source (report: oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/
+    # GETCASTS-REPORT.md, 30 primops, 21 observed in scratch overlay compiles).
+    # Two families are ALLOW-able on the same ground as word2Int# -- same-width
+    # Int/Word (opNop, code_size = 0) and integer widen/narrow (MO_SS_Conv /
+    # MO_UU_Conv) -- and Float/Double casts are never emitted by unarise at all,
+    # because FloatSlot and DoubleSlot are deliberately not shared
+    # (RepType.hs:344-348, verified).
+    #
+    # They are NOT added here. None appears in the pinned corpus, so adding
+    # them would put entries in this list that no artifact exercises, and an
+    # unexercised allowlist entry is how the phase mismatch hid in the first
+    # place. They go in when a corpus shape that produces them goes in.
+    #
+    # int2Addr# and addr2Int# are UNRESOLVED, and deliberately so. Both lower
+    # to opNop with code_size = 0 (Prim.hs:1160-1161, primops.txt.pp:2398-2407,
+    # verified), which is word2Int#'s exact argument -- but the RESULT TYPE is
+    # Addr#, the type unpackClosure# uses for an info-table pointer. That a
+    # native backend emits no instruction does not settle whether a JVM backend
+    # could turn such an Addr# into a closure reference. Not ALLOW by analogy;
+    # not DENY, since the primop itself loads nothing. A null is a result, and
+    # fail-closed already REFUSES it as unclassified-stg-form.
     "D#",
     "I#",
     "int2Double#",
