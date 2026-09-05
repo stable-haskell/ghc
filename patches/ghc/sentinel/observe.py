@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -38,6 +39,16 @@ NEEDLES = (
     ("SUM_CON_RIGHT", "(# |_ #)"),
     ("TUPLE_PAT", "(#,#) a"),
 )
+
+#: A top-level binding: a name at column 0, optionally carrying `[Occ=...]`,
+#: whose type follows on the same or the next line.
+TOPLEVEL_BINDER = re.compile(
+    r"^([A-Za-z$][A-Za-z0-9_.$']*)(?:\s*\[[^\]]*\])?\s*(?:::|\n\s*::)", re.M)
+
+
+def binders(text: str) -> list[str]:
+    return TOPLEVEL_BINDER.findall(text)
+
 
 PRE_HEADER = "Initial STG:"
 POST_UNARISED_HEADER = "Unarised STG:"
@@ -116,18 +127,37 @@ def compare(
     # the module defines and unarise does NOT remove, so its absence means the
     # dump is empty, truncated, or from somewhere else -- never that
     # unarisation worked.
-    if witness not in post:
+    # 2026-09-06 AC10 review, F6. These were substring tests, so the bar was
+    # "the witness name appears somewhere" -- about 31 bytes. A two-line POST
+    # holding the header and the bare name passed, as did a POST that merely
+    # MENTIONED the witness in prose. The witness must be BOUND: a dump that
+    # does not define this module's bindings is not this module's STG.
+    pre_binders = binders(pre)
+    post_binders = binders(post)
+    if witness not in post_binders:
         reasons.append(
-            f"POST missing witness {witness!r}; an empty or foreign dump cannot "
-            f"be read as 'unarise removed the needles'")
-    if witness not in pre:
-        reasons.append(f"PRE missing witness {witness!r}")
+            f"POST does not BIND witness {witness!r}; an empty, truncated or "
+            f"foreign dump cannot be read as 'unarise removed the needles'")
+    if witness not in pre_binders:
+        reasons.append(f"PRE does not BIND witness {witness!r}")
+    # Unarise rewrites binders and arguments; it does not drop top-level
+    # bindings. Measured on the pinned sentinel: pre=7, post=7.
+    if post_binders and pre_binders and len(post_binders) < len(pre_binders):
+        reasons.append(
+            f"POST has fewer top-level binders than PRE "
+            f"({len(post_binders)} < {len(pre_binders)}); unarise does not "
+            f"remove top-level bindings, so this dump is truncated")
     pre_counts = count_needles(pre)
     post_counts = count_needles(post)
     print(f"pre={pre_path}")
     print(f"post={post_path}")
     print(f"pre_header={pre_header!r} present={pre_header in pre}")
     print(f"post_header={post_header!r} present={post_header in post}")
+    # Printed so the recorded artifact SHOWS the witness check ran. Without
+    # this the artifact was byte-identical to a run predating the check.
+    print(f"witness={witness!r} bound_pre={witness in pre_binders} "
+          f"bound_post={witness in post_binders}")
+    print(f"binders pre={len(pre_binders)} post={len(post_binders)}")
     for name, needle in NEEDLES:
         pc, oc = pre_counts[name], post_counts[name]
         print(f"needle {name} {needle!r} pre={pc} post={oc}")
