@@ -231,6 +231,81 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers, recs),
             "R5.1")
 
+    # ---- AC10 round 4: two CRITICAL and three HIGH, each reproduced at rc=0
+    def test_R3_5_path_in_a_record_KIND(self) -> None:
+        """CRITICAL. R1.3 makes the kind a field, and canonical.parse turns a
+        bare line into a record whose kind IS that line. Appending an absolute
+        path to the golden bundle validated CLEAN -- the leak R3.5 exists to
+        stop, in the shape of Goal 0002's F8."""
+        self._assert_only(
+            _add(self.model, "/private/tmp/build/main", ()), "R3.5")
+
+    def test_R3_5_path_in_a_header_KEY(self) -> None:
+        """The key was never scanned while every value was."""
+        hs = self.model.headers + (("x-where/private/tmp", "1"),)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, self.model.records), "R3.5")
+
+    def test_R3_1_stg_record_with_no_digest(self) -> None:
+        """HIGH, and it DEFEATED a live check: `digested` had already counted
+        the module, so R3.1's presence check passed while the digest loop
+        skipped the short record."""
+        recs = tuple((k, (f[0],) if (k == "stg" and f and f[0] == "C4Rec")
+                      else f) for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.1")
+
+    def test_R3_1_stg_record_with_trailing_junk(self) -> None:
+        recs = tuple((k, (f + ("junk=whatever",)) if k == "stg" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.1")
+
+    def test_R3_2_export_record_with_trailing_junk(self) -> None:
+        recs = tuple((k, (f + ("junk=whatever",))
+                      if (k == "export" and f and f[0].startswith("C1Prim"))
+                      else f) for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.2")
+
+    def test_R3_2_export_record_with_zero_fields(self) -> None:
+        recs = tuple((k, ()) if (k == "export" and f
+                                 and f[0].startswith("C1Prim")) else (k, f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.2")
+
+    def test_R3_3_ref_target_is_a_bare_module_not_an_identity(self) -> None:
+        """R2.3's grammar was applied to exports ALONE, so a ref could point
+        at a module rather than an identity."""
+        recs = tuple((k, (f[0], "C1Prim") if k == "ref" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.3")
+
+    def test_R3_3_ref_target_occurrence_is_not_well_formed(self) -> None:
+        recs = tuple((k, (f[0], "C2Data.9-not-an-occ!") if k == "ref" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.3")
+
+    def test_R2_3_a_dotted_module_name_is_refused(self) -> None:
+        """§6 reserves `hierarchical-modules`; validate.py:IDENTITY is the only
+        thing refusing them, and widening it to allow dots survived every test
+        in two independent harnesses. This is that missing fixture."""
+        recs = tuple((k, ("Aa.Bb.cc",)
+                      if (k == "export" and f and f[0].startswith("C1Prim"))
+                      else f) for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R2.3")
+
     def test_R3_4_verdict_is_not_accept_or_refuse(self) -> None:
         recs = tuple((k, ("C1Prim", "MAYBE") if (k == "status" and f and
                                                  f[0] == "C1Prim") else f)

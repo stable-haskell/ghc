@@ -126,13 +126,17 @@ def _semantic(b: canonical.Bundle) -> tuple:
     "order-only; not different": a positive claim, and false. Sorted, so a
     header REORDER stays order-only while a value change does not.
     """
+    # The MAGIC and the records themselves, not projections of them. The
+    # earlier tuple omitted the magic entirely and pushed records through
+    # frozenset/dict, so a changed magic, a duplicated record, and an added
+    # unrecognised line all compared EQUAL and diff answered "order-only; not
+    # different" -- a positive claim, and false. Sorting keeps a pure
+    # reordering order-only while multiplicity and unknown kinds now count,
+    # which is also what R1.5 requires of a reader that preserves them.
     return (
+        b.magic,
         tuple(sorted(b.headers)),
-        tuple(sorted(_declared_modules(b))),
-        frozenset(_exports(b)),
-        frozenset(_refs(b)),
-        tuple(sorted(_statuses(b).items())),
-        tuple(sorted(_digests(b).items())),
+        tuple(sorted(b.records)),
     )
 
 
@@ -153,6 +157,9 @@ def diff(
         left = name_a or "-"
         right = name_b or "-"
         lines.append(f"diff {left} {right}")
+
+    if a.magic != b.magic:
+        lines.append(f"changed magic {a.magic} -> {b.magic}")
 
     ha, hb = dict(a.headers), dict(b.headers)
     for k in sorted(set(ha) | set(hb)):

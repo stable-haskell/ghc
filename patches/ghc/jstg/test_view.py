@@ -128,6 +128,34 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(view.diff(self.model, other),
                          "order-only; not different\n")
 
+    def test_a_changed_magic_is_not_order_only(self) -> None:
+        """AC10 round 4 CRITICAL/HIGH. _semantic omitted the magic entirely,
+        so a v1 document and a non-v1 document compared EQUAL and diff
+        answered "order-only; not different"."""
+        other = canonical.Bundle("DIFFERENT-MAGIC", self.model.headers,
+                                 self.model.records)
+        text = view.diff(self.model, other, "a.txt", "b.txt")
+        self.assertNotIn("not different", text)
+        self.assertIn("changed magic", text)
+
+    def test_a_duplicated_record_is_a_difference(self) -> None:
+        """Records were projected through frozenset/dict, so multiplicity was
+        invisible: duplicating a record compared equal."""
+        other = canonical.Bundle(self.model.magic, self.model.headers,
+                                 self.model.records + self.model.records[:1])
+        self.assertNotIn("not different",
+                         view.diff(self.model, other, "a.txt", "b.txt"))
+
+    def test_an_added_unrecognised_record_is_a_difference(self) -> None:
+        """R1.5 makes a reader PRESERVE unrecognised records. Reporting a
+        document with one added as "not different" contradicts the rule the
+        parser implements."""
+        other = canonical.Bundle(
+            self.model.magic, self.model.headers,
+            self.model.records + (("weird", ("a", "b")),))
+        self.assertNotIn("not different",
+                         view.diff(self.model, other, "a.txt", "b.txt"))
+
     def test_digest_change_is_reported(self) -> None:
         recs = []
         for kind, fields in self.model.records:

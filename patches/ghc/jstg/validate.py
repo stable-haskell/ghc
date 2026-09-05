@@ -36,6 +36,18 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: The only two verdicts R3.4 defines.
 VERDICTS = ("ACCEPT", "REFUSE")
 
+#: R3.1-R3.3 productions as field counts EXCLUDING the kind:
+#: `stg <module> <sha256>`, `export <identity>`, `ref <from> <to-identity>`.
+#: Round 3 gave R3.4 an arity check and left its three siblings bare -- the
+#: class repaired at one instance. `stg C4Rec` with no digest then passed
+#: R3.1's PRESENCE check, because the module was already counted while the
+#: digest loop skipped the short record: fail-open, and it defeated a live
+#: check rather than merely missing one.
+RECORD_ARITY = {"stg": 2, "export": 1, "ref": 2}
+
+#: Which rule owns each production, so a diagnostic names the right one.
+RECORD_RULE = {"stg": "R3.1", "export": "R3.2", "ref": "R3.3"}
+
 #: R3.4's two productions as field counts, module and verdict included:
 #: `status <m> ACCEPT` and `status <m> REFUSE form= reason= source=`.
 STATUS_ARITY = {"ACCEPT": 2, "REFUSE": 5}
@@ -78,6 +90,14 @@ def validate(b: canonical.Bundle) -> Result:
     # every record, because Goal 0002's F8 showed a path reaching an artifact
     # while a NO_LEAK line printed above it.
     for kind, fields in b.records:
+        # R1.3 makes the KIND a record's first field, so R3.5 covers it, and
+        # canonical.parse turns any bare line into a record whose kind IS that
+        # whole line. So appending an absolute path to a bundle validated
+        # CLEAN -- precisely the leak R3.5 exists to stop, and precisely Goal
+        # 0002's F8 shape where NO_LEAK printed above a live path.
+        if LEAKY.search(kind):
+            r.fail("R3.5", f"record kind {kind!r} carries a path or a "
+                           "nondeterministic token")
         for f in fields:
             if LEAKY.search(f):
                 r.fail("R3.5", f"record {kind!r} field {f!r} carries a path or "
@@ -85,9 +105,24 @@ def validate(b: canonical.Bundle) -> Result:
     # Headers were not scanned at all: `unit=/private/tmp/build/main` was
     # accepted. R3.5 is about the document, not only its records.
     for k, val in b.headers:
+        # The KEY as well as the value: `x-where/private/tmp=1` leaked a path
+        # through a key while every value scanned clean.
+        if LEAKY.search(k):
+            r.fail("R3.5", f"header key {k!r} carries a path or a "
+                           "nondeterministic token")
         if LEAKY.search(val):
             r.fail("R3.5", f"header {k!r} value {val!r} carries a path or "
                            "a nondeterministic token")
+
+    # R3.1/R3.2/R3.3 arity. Each names an exact production and none checked
+    # it, so trailing junk, a missing digest, a zero-field export and a
+    # one-endpoint ref all validated clean.
+    for kind, fields in b.records:
+        want = RECORD_ARITY.get(kind)
+        if want is not None and len(fields) != want:
+            r.fail(RECORD_RULE[kind],
+                   f"{kind} record {list(fields)!r} carries {len(fields)} "
+                   f"field(s); its production gives exactly {want}")
 
     # R3.1 — one stg digest per declared module, in modules order.
     digested = [f[0] for f in _records(b, "stg") if f]
@@ -120,6 +155,13 @@ def validate(b: canonical.Bundle) -> Result:
         if len(f) < 2:
             continue
         src, target = f[0], f[1]
+        # Shape before membership, as for exports. Only the module PART was
+        # ever inspected, so `ref C6Xmod C1Prim` (a bare module) and
+        # `ref C6Xmod C2Data.9-not-an-occ!` both validated: R2.3's identity
+        # grammar was applied to exports alone.
+        if not IDENTITY.match(target):
+            r.fail("R3.3", f"ref target {target!r} is not module.occ")
+            continue
         if src not in known:
             r.fail("R3.3", f"ref from {src!r}, which is not declared")
         tmod = target.split(".", 1)[0]

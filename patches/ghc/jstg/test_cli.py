@@ -197,6 +197,47 @@ class CanonicalizeHashInventoryTests(unittest.TestCase):
         self.assertNotIn(str(BUNDLE.parent), err2)
         self.assertNotIn("/Users/", err2)
 
+    def test_every_interpreting_command_refuses_a_non_v1_magic(self) -> None:
+        """AC10 round 4 CRITICAL. R1.2: a document this reader does not admit
+        MUST be refused "without further interpretation". pretty rendered all
+        seven modules of a NOT-A-JSTG-DOCUMENT at rc=0, and diff called it
+        "order-only; not different" from a real bundle. Every command that
+        interprets a document is checked, not just the one that was reported.
+        """
+        text = BUNDLE.read_text(encoding="utf-8")
+        bad = "NOT-A-JSTG-DOCUMENT\n" + text.split("\n", 1)[1]
+        with tempfile.TemporaryDirectory() as td:
+            q = Path(td) / "badmagic.txt"
+            q.write_text(bad, encoding="utf-8")
+            for argv in (["pretty", str(q)],
+                         ["canonicalize", str(q)],
+                         ["hash", str(q)],
+                         ["validate", str(q)],
+                         ["feature-inventory", str(q)],
+                         ["diff", str(BUNDLE), str(q)],
+                         ["diff", str(q), str(BUNDLE)]):
+                with self.subTest(cmd=argv[0], side=argv[-1] == str(q)):
+                    rc, out, err = self._run(argv)
+                    self.assertEqual(rc, 2, f"{argv[0]} accepted it: {out}")
+                    self.assertNotIn("not different", out + err)
+
+    def test_every_interpreting_command_refuses_a_reserved_feature(self) -> None:
+        """R2.6: `requires=safepoints` is reserved-unspecified and MUST be
+        refused. canonicalize/hash/pretty all returned rc=0."""
+        import canonical as _c
+        import features as _f
+        m = _f.with_header(
+            _c.parse(BUNDLE.read_text(encoding="utf-8")),
+            "requires", "safepoints")
+        with tempfile.TemporaryDirectory() as td:
+            q = Path(td) / "reserved.txt"
+            q.write_text(_c.write(m), encoding="utf-8")
+            for cmd in ("pretty", "canonicalize", "hash", "validate"):
+                with self.subTest(cmd=cmd):
+                    rc, out, err = self._run([cmd, str(q)])
+                    self.assertEqual(rc, 2, f"{cmd} accepted it: {out}")
+                    self.assertIn("safepoints", out + err)
+
     def test_feature_inventory_lists_known_headers(self) -> None:
         rc, out, err = self._run(["feature-inventory", str(BUNDLE)])
         self.assertEqual(rc, 0, err)

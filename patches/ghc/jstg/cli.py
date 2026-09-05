@@ -86,10 +86,21 @@ def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
         print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
         return 2, None, name
     try:
-        return 0, canonical.parse(text), name
+        model = canonical.parse(text)
     except ValueError as exc:
         print(f"{name}: {exc}", file=sys.stderr)
         return 2, None, name
+    # R1.2: a document this reader does not admit MUST be refused "without
+    # further interpretation". pretty/diff/canonicalize/hash all read through
+    # here and none of them admitted: `pretty` rendered a document whose magic
+    # was NOT-A-JSTG-DOCUMENT at rc=0, and `diff` called it "order-only; not
+    # different" from a real bundle. Admitting in the SHARED reader fixes the
+    # class; cmd_validate keeps its own check because it reports differently.
+    verdict = features.check(model)
+    if verdict.status != "ACCEPT":
+        print(f"{name}: {verdict.reason}", file=sys.stderr)
+        return 2, None, name
+    return 0, model, name
 
 
 def cmd_pretty(path: Path) -> int:
@@ -132,10 +143,11 @@ def cmd_feature_inventory(path: Path) -> int:
     rc, model, name = _read_bundle(path)
     if rc != 0 or model is None:
         return 2
-    verdict = features.check(model)
-    if verdict.status != "ACCEPT":
-        print(f"{name}: {verdict.reason}", file=sys.stderr)
-        return 2
+    # _read_bundle admits the document (R1.2/R2.4/R2.6), so the duplicate
+    # features.check that used to stand here was unreachable: mutating it away
+    # broke no test, which is the signature of dead code. The admission is not
+    # weakened -- test_every_interpreting_command_refuses_a_reserved_feature
+    # covers this command through the shared reader.
     known: list[str] = []
     optional: list[str] = []
     required: list[str] = []

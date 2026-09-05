@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7277,
+  "file_count": 7280,
   "files": [
     {
       "path": ".envrc",
@@ -203,6 +203,11 @@
       "path": "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
       "bytes": 5563,
       "sha256": "7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe"
+    },
+    {
+      "path": "docs/policy/JSTG-VERSION-POLICY.md",
+      "bytes": 3107,
+      "sha256": "c2b6591fa0b58117a72d10c230d6f5c9a5233a06cda7c3ae4bf3f3fa62790f0d"
     },
     {
       "path": "docs/progress/index.html",
@@ -33250,6 +33255,11 @@
       "sha256": "1ce4d46b55cf7449725e93d4fdcdd5c37a38dc29ab45952d54fd09fb4a31d6e6"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-4/FINDINGS.md",
+      "bytes": 4662,
+      "sha256": "b4b171e16c67419cc80b2903939d4aac69e694915bb83d65152f62e9bf62cef7"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
       "bytes": 3908,
       "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
@@ -34066,8 +34076,8 @@
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 8613,
-      "sha256": "3af8992e48de090ea1a55b24b7f7d9f6f3c098128341b737853c4deb5f034f93"
+      "bytes": 9470,
+      "sha256": "ebcfd3beae9f41b0e39e0efc92f48c75f71df0579e747f368e51c341a5711e6b"
     },
     {
       "path": "patches/ghc/jstg/features.py",
@@ -34086,13 +34096,18 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 10618,
-      "sha256": "bea4c45f6bdfa6b2d6fad958e61ebc349903aaf5f3b8625f8f3027ceeb6f1b5c"
+      "bytes": 12829,
+      "sha256": "ce9ef715c0770451804e7219b9a7392eded4df428367f21ad6b4194d02e925c5"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
       "bytes": 2663,
       "sha256": "e69f60d887c3098094d28f6975b821bb0ec1194b84399bbd7f5e9ecc27372cfc"
+    },
+    {
+      "path": "patches/ghc/jstg/test_properties.py",
+      "bytes": 6575,
+      "sha256": "8442b601bb92d430c9168f570b6f26437ddf480f9b0f8413cfa49ec0ac9d41b0"
     },
     {
       "path": "patches/ghc/jstg/test_schema.py",
@@ -34111,23 +34126,23 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 15354,
-      "sha256": "761a8e605281a54bdc36e04355cd1e82584a486362a8d9a632fc7cb6f14f4220"
+      "bytes": 19084,
+      "sha256": "513b02e487820dc24202a1dedabae8a591e4564ded366ac6374efe930eeacab4"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
-      "bytes": 9426,
-      "sha256": "0393024a5ffa2f33d002bf734e683d26ed1f75d347ae57de34a517405fecb6a6"
+      "bytes": 10944,
+      "sha256": "1cb2d6877e66b49d03d2d0d1c1fe5e69c26df46b223dd3319654c73fa51401d1"
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 10066,
-      "sha256": "b97368799c0c5ea24d36f47f673af8a1518510c0a9e6bf6171ab65ed16d57a70"
+      "bytes": 12449,
+      "sha256": "b90fad94e0be186faf6d8d176a32df6e6c2a1051eb2529754f79a49e442d6780"
     },
     {
       "path": "patches/ghc/jstg/view.py",
-      "bytes": 6454,
-      "sha256": "728045dd598ba08ba67570bb3a16bd853d16f49dd635fecb8c52f381bc07c56c"
+      "bytes": 6919,
+      "sha256": "685b45496eb9d3ad1abe2b54126170d2405ba762935d6dc6c4e3ea075bb3c604"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
