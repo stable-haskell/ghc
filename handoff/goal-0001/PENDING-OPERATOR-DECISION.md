@@ -67,8 +67,11 @@ predicate would then need a separate authorization to land.
     process-group reaping, and a test that passes only on an idle machine may be
     reporting something true. Evidence:
     `oracle/0001/evidence/2026-09-05T190000Z-0001-d9c-gate-noise-and-process-failure/`.
-  * `spikes-build-check` is still not a prerequisite of root `check`, so a green
-    `make ready` says nothing about the spikes.
+  * ~~`spikes-build-check` is not a prerequisite of root `check`~~ -- CLOSED
+    2026-09-05 in `5bcadfb0`. `make ready` now runs the six spike gates and
+    compares their artifacts, so a green gate DOES cover them. The spikes run
+    into a gitignored `.gate-run/` and the tracked artifacts are compared
+    rather than overwritten.
 
 ## One thing to know before you trust any of this
 

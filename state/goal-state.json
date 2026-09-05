@@ -26,8 +26,8 @@
       ],
       "goal_file": "goals/0001-architecture-falsification-spikes.md",
       "prompt_file": "goal-prompts/0001-architecture-falsification-spikes.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
+      "completion_commit": "1c6d4f9c",
+      "artifact_manifest": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/COMPLETION-RECORD.md",
       "updated_at": "2026-09-04"
     },
     {

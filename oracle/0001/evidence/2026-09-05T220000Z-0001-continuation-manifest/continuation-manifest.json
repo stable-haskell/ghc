@@ -24,7 +24,7 @@
       "artifact_states": "joint=PASS",
       "recorded_below_artifact_because": "two bounds are invisible to the artifact",
       "bounds": [
-        "JVM-003's overPool is UNREACHABLE in both configurations: maxPool 16381 against POOL_MAX 65535. The row falsifies 'the splitter shards past its own cap', NOT 'an over-POOL_MAX class is rejected'.",
+        "JVM-003's overPool is UNREACHABLE in both configurations: maxPool 16378 (read from spikes/classfile/out/jvm-outcomes.txt) against POOL_MAX 65535. The row falsifies 'the splitter shards past its own cap', NOT 'an over-POOL_MAX class is rejected'.",
         "NO row exercises java -Xverify:all's BYTECODE VERIFIER on a well-formed class. JVM-006 is a class-parser refusal (ClassFormatError); JVM-004 is caught by the emitter before bytes exist. 'Both verifiers agree' holds on the ACCEPT side only.",
         "JVM-005 does not test path variation: destAbsolute has one read site, guarded by embedPath, false in the PASS configuration. It corroborates emission PURITY over 30 in-process repeats, bound ~0.1."
       ]

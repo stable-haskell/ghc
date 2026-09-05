@@ -124,7 +124,7 @@ Not six passes. Specifically:
     contribute no confirmation. 32 graphs bound a disagreement rate at ~9.4%,
     ~12.5% informative. Not zero.
   * classfile: JVM-003's `overPool` is UNREACHABLE in both configurations
-    (maxPool 16381 vs POOL_MAX 65535). NO row exercises `-Xverify:all`'s
+    (maxPool 16378 (read from spikes/classfile/out/jvm-outcomes.txt) vs POOL_MAX 65535). NO row exercises `-Xverify:all`'s
     bytecode verifier on a well-formed class. JVM-005 does not test path
     variation.
   * stack: the verdict holds only under the DECLARED environment (-Xss1m, JIT

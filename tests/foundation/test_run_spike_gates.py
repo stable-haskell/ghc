@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`scripts/run_spike_gates.py` is what makes a green `make ready` mean the
+spikes passed. It had NO test, and was hardened twice on manual probes alone.
+
+Two defects it has actually shipped, both of which these tests guard:
+
+  * it printed "spikes: all gates passed" and exited 0 when NO SPIKE RAN -- a
+    spike directory without a Makefile returned 0 silently, and an unknown
+    `--only` selected nothing and also returned 0;
+  * it DISCOVERED each spike's gate target by taking the first of
+    check/verify/test present, so adding a `check:` alias to a spike would
+    silently drop the sub-targets its real gate runs.
+
+These are structural assertions over the module, not a full gate run: invoking
+the real thing compiles six spikes and takes minutes, which is why the earlier
+end-to-end control lived in the supervisor's hands rather than in this suite.
+"""
+from __future__ import annotations
+
+import importlib.util
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class RunSpikeGatesTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load("rsg", "scripts/run_spike_gates.py")
+        self.cmp = load("csa", "scripts/compare_spike_artifacts.py")
+
+    def test_every_tracked_spike_has_a_named_gate_target(self):
+        """A spike whose gate is not NAMED would have its target guessed."""
+        missing = sorted(set(self.cmp.TRACKED) - set(self.mod.GATE_TARGET))
+        self.assertEqual(missing, [], "these spikes would fall back to guessing")
+
+    def test_reachability_gate_is_verify_not_check(self):
+        """`verify` carries negative, crosscheck, crosscheck-control and mutants.
+
+        A `check:` alias in that Makefile would have been selected by the old
+        discovery logic, dropping all four with nothing able to notice: the
+        artifact those targets guard records nothing about the R7 controls.
+        """
+        self.assertEqual(self.mod.GATE_TARGET.get("reachability"), "verify")
+
+    def test_gate_target_refuses_an_unnamed_spike(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.mod.gate_target("not-a-real-spike", ROOT / "Makefile")
+        self.assertIn("NO NAMED GATE TARGET", str(ctx.exception))
+
+    def test_gate_target_refuses_when_the_named_target_is_absent(self):
+        """Naming a target the Makefile does not declare must fail loudly."""
+        with self.assertRaises(SystemExit) as ctx:
+            # spikes/stack declares `check`; ROOT/Makefile does not declare it
+            # in the form the checker looks for at line start with that name.
+            self.mod.gate_target("reachability", ROOT / "spikes" / "stack" / "Makefile")
+        self.assertIn("MISSING GATE TARGET", str(ctx.exception))
+
+    def test_runner_clears_its_scratch_tree(self):
+        """A spike that stops emitting an artifact must not pass on a stale copy."""
+        src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
+        self.assertIn("shutil.rmtree", src,
+                      "the scratch tree must be removed before each run")
+
+    def test_missing_makefile_is_a_failure_not_a_silent_zero(self):
+        src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
+        self.assertIn("NO MAKEFILE", src)
+        self.assertNotIn("if not makefile.is_file():\n        return 0", src,
+                         "a spike without a Makefile must not return success")
+
+    def test_runner_asserts_the_tracked_spikes_actually_ran(self):
+        src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
+        self.assertIn("SPIKES NOT RUN", src,
+                      "reporting a pass requires knowing the spikes ran")
+
+
+if __name__ == "__main__":
+    unittest.main()

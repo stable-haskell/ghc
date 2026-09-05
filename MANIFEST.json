@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7113,
+  "file_count": 7114,
   "files": [
     {
       "path": ".envrc",
@@ -526,8 +526,8 @@
     },
     {
       "path": "handoff/goal-0001/PENDING-OPERATOR-DECISION.md",
-      "bytes": 4330,
-      "sha256": "273e0809ce0ecb24dac1d77986d2262bb16b89df0c0fc9b36d96a60229548f7d"
+      "bytes": 4535,
+      "sha256": "b8c4bf78f690aef677da63b0c659161a00ba22b70476511501c165b9aeace37b"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -32921,13 +32921,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/COMPLETION-RECORD.md",
-      "bytes": 9559,
-      "sha256": "074f20a9c8e9b1e54719dc14fcabfe49abc47751e9325f68c25a04446d0a2f20"
+      "bytes": 9609,
+      "sha256": "5721ea847281e5fd4d140102bd2ba4dcbab5162fe9363cf72623e520c2a1efdb"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json",
-      "bytes": 10195,
-      "sha256": "20e492c0cae9e0f70c5748fd9a315819827458ba678131ad45e4e3a38e850acd"
+      "bytes": 10245,
+      "sha256": "c1e12ee919459d6761d90608b193662e9a674464079c13f47ff524ce92e361c2"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/ffi-n100-at-head.log",
@@ -34161,8 +34161,8 @@
     },
     {
       "path": "spikes/storage/Makefile",
-      "bytes": 15222,
-      "sha256": "7a54b80b37963cf4969615f8f8dbdc30702890c738474e83545d9b714472c73c"
+      "bytes": 15163,
+      "sha256": "98f5d261084413b593893cd0380b91a569bb9fa74431f5bfa25260fbd8a921b9"
     },
     {
       "path": "spikes/storage/README.md",
@@ -34296,8 +34296,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10731,
-      "sha256": "37e14cbac40fd00dd25a5262a5aa785e04e8704611b7c9917e5ea50ab9215908"
+      "bytes": 10822,
+      "sha256": "65ef17a6b02d97b48b202ee2769cf00c518b32d540f6204d74e3090fc7752ae2"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -34383,6 +34383,11 @@
       "path": "tests/foundation/test_oracle.py",
       "bytes": 4941,
       "sha256": "f89253bbfb925d4f901186206aacefc357a935260816f58019b6d561fe94067e"
+    },
+    {
+      "path": "tests/foundation/test_run_spike_gates.py",
+      "bytes": 4009,
+      "sha256": "db6c993ce6483e438a182ebae9d2caf22d66e1187bc8c3f692f0c14e5be12af7"
     },
     {
       "path": "tests/foundation/test_runner.py",

@@ -286,7 +286,6 @@ fault: build ## Omit a measurement; require non-zero Java and summarize exits
 
 check: build forbidden run fault ## Build, bytecode check, measure, harness-fault control.
 	@echo
-	@echo "STOR-001 recorded measurements. joint=UNRESOLVED."
 	@echo "joint=PASS-WITH-BOUND; BOUND: no semantic property tested, nothing here selects an architecture"
 	@echo "or waives a semantic result. Process exit 0 means the harness completed,"
 	@echo "not that STOR-001 passed. Harness gates: forbidden, selftest, fault."
