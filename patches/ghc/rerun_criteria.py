@@ -55,6 +55,19 @@ ARMS = [
       "--witness", "C5Unar.swapTup",
       "--pre-header", "Initial STG:",
       "--post-header", "Initial STG:"], 2),
+    # 2026-09-06 ninth AC10 review, finding 2. The committed bundle.txt was
+    # two fixes stale: 0 stg lines (the F2 defect) and an embedded path that
+    # today's bundle.py refuses to emit (the F8 defect). Nothing regenerated or
+    # CHECKED it, so the artifact of record demonstrated both closed defects.
+    ("AC4", "committed bundle.txt matches what bundle.py builds",
+     [PY, "-c",
+      "import sys,pathlib;"
+      "sys.path.insert(0,'patches/ghc/adapter');"
+      "import bundle;"
+      "c=pathlib.Path('patches/ghc/corpus/observed/bundle.txt').read_text();"
+      "b=bundle.build_text(pathlib.Path('oracle/0002/corpus'),"
+      "pathlib.Path('patches/ghc/corpus/observed'));"
+      "sys.exit(0 if c.strip()==b.strip() else 2)"], 0),
     ("AC2", "no GHC-internal import under backend/",
      [PY, str(BDY), "--repo", str(REPO)], 0),
     ("AC3", "no Cmm-level token in emitted output",
