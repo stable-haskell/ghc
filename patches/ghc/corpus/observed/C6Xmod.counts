@@ -1,0 +1,6 @@
+dump=observed/C6Xmod-stg.txt
+header='Initial STG:' present=True
+needle IMP_C1 'C1Prim.addPrim' count=1
+needle IMP_C2 'C2Data.size' count=1
+needle IMP_T 'C2Data.T' count=1
+PASS: header present and every needle meets min count

@@ -1,0 +1,156 @@
+
+==================== Initial STG: ====================
+C2Data.Nil [InlPrag=CONLIKE] :: C2Data.T
+[GblId[DataCon], Caf=NoCafRefs, Unf=OtherCon []] =
+    C2Data.Nil! [];
+
+C2Data.One [InlPrag=CONLIKE]
+  :: GHC.Internal.Types.Int %1 -> C2Data.T
+[GblId[DataCon],
+ Arity=1,
+ Caf=NoCafRefs,
+ Str=<SL>,
+ Unf=OtherCon []] =
+    \r [eta] C2Data.One [eta];
+
+C2Data.Cons [InlPrag=CONLIKE]
+  :: GHC.Internal.Types.Int %1 -> C2Data.T %1 -> C2Data.T
+[GblId[DataCon],
+ Arity=2,
+ Caf=NoCafRefs,
+ Str=<L><L>,
+ Unf=OtherCon []] =
+    \r [eta eta] C2Data.Cons [eta eta];
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C2Data"#;
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+C2Data.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+$krep :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tcInt
+                                         GHC.Internal.Types.[]];
+
+$tcT1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "T"#;
+
+$tcT2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tcT1];
+
+C2Data.$tcT :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [18072751748501271534#Word64
+                               12500719491154253941#Word64
+                               C2Data.$trModule
+                               $tcT2
+                               0#
+                               GHC.Internal.Types.krep$*];
+
+$krep1 :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [C2Data.$tcT
+                                         GHC.Internal.Types.[]];
+
+$tc'Nil1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'Nil"#;
+
+$tc'Nil2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tc'Nil1];
+
+C2Data.$tc'Nil :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [7357966551494869080#Word64
+                               8578524978494615677#Word64
+                               C2Data.$trModule
+                               $tc'Nil2
+                               0#
+                               $krep1];
+
+$krep2 :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep1 $krep1];
+
+$krep3 :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep $krep2];
+
+$tc'Cons1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'Cons"#;
+
+$tc'Cons2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tc'Cons1];
+
+C2Data.$tc'Cons :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [6330136295303910405#Word64
+                               3772513842359277515#Word64
+                               C2Data.$trModule
+                               $tc'Cons2
+                               0#
+                               $krep3];
+
+$krep4 :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep $krep1];
+
+$tc'One1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'One"#;
+
+$tc'One2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tc'One1];
+
+C2Data.$tc'One :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [18019527914650857511#Word64
+                               10642011446920269073#Word64
+                               C2Data.$trModule
+                               $tc'One2
+                               0#
+                               $krep4];
+
+Rec {
+C2Data.size [Occ=LoopBreaker] :: C2Data.T -> GHC.Internal.Types.Int
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [ds]
+        case ds of {
+          C2Data.Nil -> GHC.Internal.Types.I# [0#];
+          C2Data.One _ [Occ=Dead] -> GHC.Internal.Types.I# [1#];
+          C2Data.Cons _ [Occ=Dead] xs [Occ=Once1] ->
+              let {
+                size_sat [Occ=Once1] :: GHC.Internal.Types.Int
+                [LclId] =
+                    \u [] C2Data.size xs; } in
+              let {
+                size_sat [Occ=Once1] :: GHC.Internal.Types.Int
+                [LclId, Unf=OtherCon []] =
+                    GHC.Internal.Types.I#! [1#];
+              } in 
+                GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt size_sat size_sat;
+        };
+end Rec }
+
+

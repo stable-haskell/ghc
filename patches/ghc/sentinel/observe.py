@@ -14,9 +14,12 @@ in POST, and both dumps carry the expected headers. Anything else is
 non-zero. A null is a result: missing files or empty dumps fail closed.
 
 Exit codes:
-  0  observations differ as required
-  2  fail-closed (no difference, missing header, empty, wrong oracle)
+  0  observations differ as required / every --count needle meets --min-count
+  2  fail-closed (no difference, missing header, empty, wrong oracle, count < min)
   1  usage
+
+Count mode (Goal 0002 corpus) reuses load_text / header fail-closed. It does
+not replace compare mode. Needles are passed as --needle NAME=TEXT.
 """
 from __future__ import annotations
 
@@ -188,6 +191,92 @@ def selftest(pre_path: Path, post_path: Path) -> int:
     return 0
 
 
+def parse_needle(spec: str) -> tuple[str, str]:
+    if "=" not in spec:
+        raise ValueError(f"needle must be NAME=TEXT, got {spec!r}")
+    name, text = spec.split("=", 1)
+    if not name or not text:
+        raise ValueError(f"needle must be NAME=TEXT, got {spec!r}")
+    return name, text
+
+
+def count_dump(
+    path: Path,
+    header: str,
+    needles: list[tuple[str, str]],
+    min_count: int,
+) -> int:
+    """Fail-closed header + substring counts. Used by the corpus gate."""
+    text = load_text(path)
+    if text is None:
+        return 2
+    reasons: list[str] = []
+    present = header in text
+    print(f"dump={path}")
+    print(f"header={header!r} present={present}")
+    if not present:
+        reasons.append(f"dump missing header {header!r}")
+    if not needles:
+        reasons.append("no --needle given")
+    for name, needle in needles:
+        n = text.count(needle)
+        print(f"needle {name} {needle!r} count={n}")
+        if n < min_count:
+            reasons.append(
+                f"{name} {needle!r} count={n} < min={min_count}"
+            )
+    if reasons:
+        for r in reasons:
+            print(f"FAIL-CLOSED: {r}", file=sys.stderr)
+        return 2
+    print("PASS: header present and every needle meets min count")
+    return 0
+
+
+def selftest_count() -> int:
+    """Count-mode controls must fire for the documented reason."""
+    import tempfile
+
+    failed = 0
+
+    def banner(msg: str) -> None:
+        print(msg)
+        sys.stdout.flush()
+        sys.stderr.flush()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        good = d / "good.txt"
+        good.write_text("==================== Initial STG: ====================\nInt# here\n", encoding="utf-8")
+        empty = d / "empty.txt"
+        empty.write_text("", encoding="utf-8")
+        banner("===== selftest-count present (want 0) =====")
+        got = count_dump(good, PRE_HEADER, [("INTSHARP", "Int#")], 1)
+        banner(f"selftest-count present exit={got} want=0")
+        if got != 0:
+            failed += 1
+        banner("===== selftest-count missing-needle (want 2) =====")
+        got = count_dump(good, PRE_HEADER, [("ABSENT", "not-in-dump")], 1)
+        banner(f"selftest-count missing-needle exit={got} want=2")
+        if got != 2:
+            failed += 1
+        banner("===== selftest-count empty-header (want 2) =====")
+        got = count_dump(empty, PRE_HEADER, [("INTSHARP", "Int#")], 1)
+        banner(f"selftest-count empty-header exit={got} want=2")
+        if got != 2:
+            failed += 1
+        banner("===== selftest-count missing-file (want 2) =====")
+        got = count_dump(d / "nope.txt", PRE_HEADER, [("INTSHARP", "Int#")], 1)
+        banner(f"selftest-count missing-file exit={got} want=2")
+        if got != 2:
+            failed += 1
+    if failed:
+        print(f"SELFTEST-COUNT FAILED ({failed} controls)", file=sys.stderr)
+        return 2
+    banner("SELFTEST-COUNT PASS: present needle 0; missing needle/header/file 2")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--verify-oracle", type=Path, metavar="GHC")
@@ -196,6 +285,17 @@ def main(argv: list[str]) -> int:
     p.add_argument("--post-header", default=POST_UNARISED_HEADER)
     p.add_argument("--disabled", type=Path)
     p.add_argument("--selftest", nargs=2, metavar=("PRE", "POST"), type=Path)
+    p.add_argument("--count", type=Path, metavar="DUMP")
+    p.add_argument("--header", default=PRE_HEADER)
+    p.add_argument(
+        "--needle",
+        action="append",
+        default=[],
+        metavar="NAME=TEXT",
+        help="repeatable corpus needle NAME=TEXT (count mode)",
+    )
+    p.add_argument("--min-count", type=int, default=1)
+    p.add_argument("--selftest-count", action="store_true")
     args = p.parse_args(argv)
     if args.verify_oracle is not None:
         return verify_oracle(args.verify_oracle)
@@ -203,6 +303,15 @@ def main(argv: list[str]) -> int:
         return check_disabled(args.disabled)
     if args.selftest is not None:
         return selftest(args.selftest[0], args.selftest[1])
+    if args.selftest_count:
+        return selftest_count()
+    if args.count is not None:
+        try:
+            needles = [parse_needle(s) for s in args.needle]
+        except ValueError as exc:
+            print(f"usage: {exc}", file=sys.stderr)
+            return 1
+        return count_dump(args.count, args.header, needles, args.min_count)
     if args.compare is not None:
         code, _ = compare(
             args.compare[0], args.compare[1], args.pre_header, args.post_header

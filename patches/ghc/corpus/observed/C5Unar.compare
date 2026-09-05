@@ -1,0 +1,8 @@
+pre=observed/C5Unar-stg.txt
+post=observed/C5Unar-post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST

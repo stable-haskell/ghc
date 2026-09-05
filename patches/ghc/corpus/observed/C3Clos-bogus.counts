@@ -1,0 +1,4 @@
+FAIL-CLOSED: BOGUS_ETA 'C3Clos.capture usePap_sat usePap_sat eta' count=0 < min=1
+dump=observed/C3Clos-stg.txt
+header='Initial STG:' present=True
+needle BOGUS_ETA 'C3Clos.capture usePap_sat usePap_sat eta' count=0

@@ -1,0 +1,6 @@
+dump=observed/C5Unar-stg.txt
+header='Initial STG:' present=True
+needle SUM_CON_LEFT '(# _| #)' count=1
+needle SUM_CON_RIGHT '(# |_ #)' count=1
+needle TUPLE_PAT '(#,#) a' count=1
+PASS: header present and every needle meets min count

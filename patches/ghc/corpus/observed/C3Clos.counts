@@ -1,0 +1,5 @@
+dump=observed/C3Clos-final.txt
+header='Final STG:' present=True
+needle RET_LAM '{x, y} \\r [z]' count=1
+needle UNSAT '\\r [f a b] f a b' count=1
+PASS: header present and every needle meets min count

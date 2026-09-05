@@ -1,0 +1,7 @@
+dump=observed/C4Rec-stg.txt
+header='Initial STG:' present=True
+needle SELF_REC 'C4Rec.fac fac_sat' count=1
+needle MUTUAL_EVEN 'even parity_sat' count=1
+needle MUTUAL_ODD 'odd parity_sat' count=1
+needle KNOT ':! [ones1 C4Rec.ones]' count=1
+PASS: header present and every needle meets min count

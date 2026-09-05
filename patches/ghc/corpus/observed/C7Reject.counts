@@ -1,0 +1,4 @@
+dump=observed/C7Reject-stg.txt
+header='Initial STG:' present=True
+needle UNPACK 'unpackClosure#' count=1
+PASS: header present and every needle meets min count

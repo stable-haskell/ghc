@@ -1,0 +1,7 @@
+dump=observed/C1Prim-stg.txt
+header='Initial STG:' present=True
+needle INTSHARP 'GHC.Internal.Prim.Int#' count=1
+needle DOUBLESHARP 'GHC.Internal.Prim.Double#' count=1
+needle BOXED_INT 'GHC.Internal.Types.Int' count=1
+needle BOXED_DOUBLE 'GHC.Internal.Types.Double' count=2
+PASS: header present and every needle meets min count

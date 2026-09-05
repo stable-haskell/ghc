@@ -1,0 +1,23 @@
+===== selftest-count present (want 0) =====
+dump=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpkhsek2bm/good.txt
+header='Initial STG:' present=True
+needle INTSHARP 'Int#' count=1
+PASS: header present and every needle meets min count
+selftest-count present exit=0 want=0
+===== selftest-count missing-needle (want 2) =====
+FAIL-CLOSED: ABSENT 'not-in-dump' count=0 < min=1
+dump=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpkhsek2bm/good.txt
+header='Initial STG:' present=True
+needle ABSENT 'not-in-dump' count=0
+selftest-count missing-needle exit=2 want=2
+===== selftest-count empty-header (want 2) =====
+FAIL-CLOSED: dump missing header 'Initial STG:'
+FAIL-CLOSED: INTSHARP 'Int#' count=0 < min=1
+dump=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpkhsek2bm/empty.txt
+header='Initial STG:' present=False
+needle INTSHARP 'Int#' count=0
+selftest-count empty-header exit=2 want=2
+===== selftest-count missing-file (want 2) =====
+FAIL-CLOSED: missing dump /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpkhsek2bm/nope.txt
+selftest-count missing-file exit=2 want=2
+SELFTEST-COUNT PASS: present needle 0; missing needle/header/file 2

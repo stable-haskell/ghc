@@ -1,0 +1,8 @@
+dump=observed/C2Data-stg.txt
+header='Initial STG:' present=True
+needle NIL 'C2Data.Nil' count=3
+needle ONE 'C2Data.One' count=3
+needle CONS 'C2Data.Cons' count=3
+needle STRICT_ONE 'Str=<SL>' count=1
+needle LAZY_CONS 'Str=<L><L>' count=1
+PASS: header present and every needle meets min count

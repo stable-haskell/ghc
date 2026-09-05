@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7040,
+  "file_count": 7087,
   "files": [
     {
       "path": ".envrc",
@@ -32955,6 +32955,41 @@
       "sha256": "b3054f92286b879d53ff635746f9f34c2c1f45cb83e43b1c677d68a0d1140d90"
     },
     {
+      "path": "oracle/0002/corpus/C1Prim.hs",
+      "bytes": 445,
+      "sha256": "322b3ae29f95e30ef44f7800ba956e6e8f3d0b28f37f8622eb8c7f1ef45152e0"
+    },
+    {
+      "path": "oracle/0002/corpus/C2Data.hs",
+      "bytes": 318,
+      "sha256": "b7967c23fed25222b21a34c591b8354ae8d48da69aeaa8f3dd9b6de2bb7e3465"
+    },
+    {
+      "path": "oracle/0002/corpus/C3Clos.hs",
+      "bytes": 1002,
+      "sha256": "a233c1415db3249111d0a372e51c2cd26e473c615231298af5e99c76a3cec179"
+    },
+    {
+      "path": "oracle/0002/corpus/C4Rec.hs",
+      "bytes": 424,
+      "sha256": "3e1d46bdad539890c1594753f1b3e4a6102849e2d8c8a0347d1af669b7490971"
+    },
+    {
+      "path": "oracle/0002/corpus/C5Unar.hs",
+      "bytes": 541,
+      "sha256": "c276ae1db784e8f741ff012899739d3094342c5b952745f4af9612b9b4985c61"
+    },
+    {
+      "path": "oracle/0002/corpus/C6Xmod.hs",
+      "bytes": 371,
+      "sha256": "e90bad0296a73370cf99181e311751f000fc7a440c849defee7bada042bcadf3"
+    },
+    {
+      "path": "oracle/0002/corpus/C7Reject.hs",
+      "bytes": 483,
+      "sha256": "315d7bd49bb904c3fcea8642e92a3753779a9fc95be65452ca6b9b233c11d146"
+    },
+    {
       "path": "oracle/0002/corpus/MANIFEST.md",
       "bytes": 4029,
       "sha256": "6f576e877814250a8b54da57a2abc1f8eecea2b631926924f4d713134611675f"
@@ -33020,6 +33055,206 @@
       "sha256": "f8a3dcc583bd10a516497e9f80ca53b90e1d4bba16c72d983450ee89f96a0e93"
     },
     {
+      "path": "patches/ghc/corpus/.gitignore",
+      "bytes": 8,
+      "sha256": "020c2606e8ed484089c2083e0be438b9d0736bee1558a6b76af0d58bd23f69cf"
+    },
+    {
+      "path": "patches/ghc/corpus/Makefile",
+      "bytes": 5540,
+      "sha256": "941ca0d14361045e90041404b360209467db4ebdff4ad25ecc4401592bbc83a5"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C1Prim-stg.txt",
+      "bytes": 1375,
+      "sha256": "391f75904767ed7fc35ebc5c57725f5e2c7688a14aeebff5eb36bab0f05ee778"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C1Prim.counts",
+      "bytes": 328,
+      "sha256": "b47d9cca5caf50265dca8811e6b93ccce25debbe30b54747f35c514eb832389d"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C1Prim.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C1Prim.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C2Data-stg.txt",
+      "bytes": 4720,
+      "sha256": "8e3fb34a536897f582326acc831473cdd9fcdb6d3f3da361a6f37598c504b10b"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C2Data.counts",
+      "bytes": 291,
+      "sha256": "2d3c2a55f29e8f57599803d0b1fcd00c315c4c30ecf6018f9e12df392c0ae080"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C2Data.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C2Data.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos-bogus.counts",
+      "bytes": 214,
+      "sha256": "ec3144eeea9bcc361b7f8431970a79aee99d1d63276f973fcf1afa89481da890"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos-bogus.counts.exit",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos-final.txt",
+      "bytes": 2488,
+      "sha256": "43f42dc7561809899ae5ce09d79f5d900280804895a88cf078c527ff521de166"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos-stg.txt",
+      "bytes": 2454,
+      "sha256": "7c732e13293fbc44d38cc4fcd9a41e50c2b75fc5ed5ae9955910423c8b926260"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos.counts",
+      "bytes": 199,
+      "sha256": "e01087286df493f46877e7e7102a4f970c9115b18af395e0ab6de97fd9673314"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos.final.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C3Clos.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C4Rec-stg.txt",
+      "bytes": 6529,
+      "sha256": "e98dc8ab22a38bae418fdcfcf98dc0c5aa68eaef1b44e04b2ed11e616917fb13"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C4Rec.counts",
+      "bytes": 293,
+      "sha256": "05c11627ebfef0fceeb945ce2bde7494e1dab0f37745eb91b346640800240b88"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C4Rec.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C4Rec.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar-post.txt",
+      "bytes": 1086,
+      "sha256": "926efefe67ef34266b98dbc76d84e079550365bdfbd22210553c773a32edf4da"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar-stg.txt",
+      "bytes": 1093,
+      "sha256": "b8400f9cb9e9dcf97961f21b5309e5aac9cc8476249cf5a9bf881caaa30fab66"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.compare",
+      "bytes": 341,
+      "sha256": "2eda95e07a0c1d29415d157f99d5be12c9ea6e4f8bca73330b85110e7739061a"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.compare.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.counts",
+      "bytes": 232,
+      "sha256": "3aa03724b25eebc4396492641495578edf62e59a85db58e7bd8cb1b8f7730a63"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.post.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C5Unar.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C6Xmod-stg.txt",
+      "bytes": 1130,
+      "sha256": "24d27f91f0ad3be606ce15721a3ffb4dffec4fb04440ec0d6bbe1e2b8a8c8d93"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C6Xmod.counts",
+      "bytes": 225,
+      "sha256": "0144aba5e0efda929654998c8a62967c914dbfd822175bf65c295788065593f8"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C6Xmod.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C6Xmod.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C7Reject-stg.txt",
+      "bytes": 795,
+      "sha256": "b0fa68c2b6d3675b6ed2ffbc646c93ed17a3b227274b4f7a543349dc27204f2b"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C7Reject.counts",
+      "bytes": 159,
+      "sha256": "c0053d1fb7dfc705869ec51a9b9ace92be7871ccd1bdc3284ddbe0427499f117"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C7Reject.counts.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/C7Reject.stg.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/selftest-count.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/corpus/observed/selftest-count.txt",
+      "bytes": 1149,
+      "sha256": "4f8505ae1e4bdd39e37100e4e68c3bf81afc223c4d6446d38de08b6aad2e7844"
+    },
+    {
       "path": "patches/ghc/sentinel/.gitignore",
       "bytes": 86,
       "sha256": "b7726763c5fb17a977a71370d607e677ac5ec78f7248ecfc775151c34dabb3a0"
@@ -33036,8 +33271,8 @@
     },
     {
       "path": "patches/ghc/sentinel/observe.py",
-      "bytes": 7460,
-      "sha256": "bd6caeac7f7ef0c0973c7d39ca29c1f0920898a6d7a3cd0a6eb67e08047a82c8"
+      "bytes": 11424,
+      "sha256": "bd9b099d7cbfba468678a41adaaefc1afc18acb04c5c553e223a93720402ad42"
     },
     {
       "path": "patches/ghc/sentinel/observed/disabled.exit",
