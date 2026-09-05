@@ -39,6 +39,22 @@ ARMS = [
       "--pre-header", "Initial STG:", "--post-header", "Unarised STG:"], 0),
     ("AC1", "CONTROL selftest: inverted and empty arms fail closed",
      [PY, str(OBS), "--selftest", str(SOBS / "pre.txt"), str(SOBS / "post.txt")], 0),
+    # AC8 from COMMITTED artifacts. ac8_rerun.py needs the built compiler and
+    # returns 3 when it is absent, so without this the phase relationship is
+    # unverifiable from a plain checkout. The pre-unarise dumps are kept as
+    # *-stg-initial.txt precisely so this comparison exists.
+    ("AC8", "committed dumps: adapter phase is post-unarise",
+     [PY, str(OBS), "--compare",
+      str(DUMPS / "C5Unar-stg-initial.txt"), str(DUMPS / "C5Unar-stg.txt"),
+      "--witness", "C5Unar.swapTup",
+      "--pre-header", "Initial STG:",
+      "--post-header", "GHC-JVM-ADAPTER-STG:"], 0),
+    ("AC8", "CONTROL comparing the initial dump with ITSELF must fail",
+     [PY, str(OBS), "--compare",
+      str(DUMPS / "C5Unar-stg-initial.txt"), str(DUMPS / "C5Unar-stg-initial.txt"),
+      "--witness", "C5Unar.swapTup",
+      "--pre-header", "Initial STG:",
+      "--post-header", "Initial STG:"], 2),
     ("AC2", "no GHC-internal import under backend/",
      [PY, str(BDY), "--repo", str(REPO)], 0),
     ("AC3", "no Cmm-level token in emitted output",
