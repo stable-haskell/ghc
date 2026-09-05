@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7224,
+  "file_count": 7225,
   "files": [
     {
       "path": ".envrc",
@@ -526,8 +526,8 @@
     },
     {
       "path": "handoff/goal-0001/PENDING-OPERATOR-DECISION.md",
-      "bytes": 4535,
-      "sha256": "b8c4bf78f690aef677da63b0c659161a00ba22b70476511501c165b9aeace37b"
+      "bytes": 5291,
+      "sha256": "91a36ffda5d2430743191bafe71eb5445d31163d0072b7f4d5c7cf56a51a9bb1"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33130,6 +33130,11 @@
       "sha256": "a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md",
+      "bytes": 5036,
+      "sha256": "21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-rerun/ARMS.txt",
       "bytes": 983,
       "sha256": "65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f"
@@ -33351,8 +33356,8 @@
     },
     {
       "path": "patches/ghc/corpus/Makefile",
-      "bytes": 15377,
-      "sha256": "236888ed214ab2dbc96edced0079bf648fff3266ec1e513ec848e8de51ec5791"
+      "bytes": 16584,
+      "sha256": "a35bb4bd70259c0eb7b70ae19859b64535165cb5b89bd275c5b277427fd945e8"
     },
     {
       "path": "patches/ghc/corpus/observed/C1Prim-stg-initial.txt",
@@ -33926,8 +33931,8 @@
     },
     {
       "path": "patches/ghc/sentinel/Makefile",
-      "bytes": 3961,
-      "sha256": "d92ab9aa68c17123a02b3004f4711659c27f05cda20849a36386fdd932c9a4f9"
+      "bytes": 4609,
+      "sha256": "cd006b4a8efef775b99a824666c7396352ec207047d5f6624d3aa5377298d387"
     },
     {
       "path": "patches/ghc/sentinel/Sentinel.hs",
@@ -34156,8 +34161,8 @@
     },
     {
       "path": "scripts/review_status.py",
-      "bytes": 1172,
-      "sha256": "cabe7022d346bb93053c8fdec061746559ff6190b3e5a7087cdebac8d1b44630"
+      "bytes": 1874,
+      "sha256": "a416b98eff0bd85d010daba00dc469642de393f7dae7d8aab2b8a29155825b60"
     },
     {
       "path": "scripts/run_agent.py",
@@ -34361,8 +34366,8 @@
     },
     {
       "path": "spikes/ffi/Makefile",
-      "bytes": 13351,
-      "sha256": "d940cae6a80524da66da1aab68e454b9bdfc82796cec807714bc7a3d7ba70ea2"
+      "bytes": 14007,
+      "sha256": "754cc694aa907feb0d9278ac0a7840294011a58d3c4f32df3e0f264fa5ddc684"
     },
     {
       "path": "spikes/ffi/REPORT-REGRADE.md",
@@ -34611,8 +34616,8 @@
     },
     {
       "path": "spikes/stack/Makefile",
-      "bytes": 11201,
-      "sha256": "d85e026289f268e06784adfb468706f92cc4fea5eb93c9f882b99e5f1d7c572b"
+      "bytes": 12198,
+      "sha256": "e6d084b59cfdb071823c2ba4420020b3f7965b3c1a53abaf162776c4737fc1a4"
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
@@ -34711,8 +34716,8 @@
     },
     {
       "path": "spikes/storage/Makefile",
-      "bytes": 15163,
-      "sha256": "98f5d261084413b593893cd0380b91a569bb9fa74431f5bfa25260fbd8a921b9"
+      "bytes": 18530,
+      "sha256": "f42aacd3b2f8bf49200146d58a0bf5ac7d1f6690fb8a88848ebe3ad5147cffa7"
     },
     {
       "path": "spikes/storage/README.md",
