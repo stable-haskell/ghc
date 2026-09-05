@@ -13,11 +13,13 @@ E8 has **no pass criterion**. There is therefore no observation this spike could
 have made that would satisfy one. Every other value asserts something about
 whether a requirement was met:
 
-- `PASS` and `PASS-WITH-BOUND` assert a criterion was satisfied. None exists,
-  and the frozen criteria state plainly that a performance result cannot turn a
-  semantic outcome into `PASS-WITH-BOUND`. Reaching either value here would be
-  the STOR-001 falsifier itself — *performance used as a semantic pass* — so
-  neither is available no matter what the numbers say.
+- `PASS` and `PASS-WITH-BOUND` assert a criterion was satisfied. E8 has none:
+  `agent-scratch/goal-0001/FREEZE-CRITERIA.md` pre-registered "PASS/FAIL DOES
+  NOT APPLY" before any result existed. The STOR-001 falsifier is using
+  performance as a semantic pass (waiving E1–E7 because a number looked good).
+  Meeting the required observation — raw measurements recorded, no waiver —
+  is not that falsifier, and it is not a `PASS` either, because no pass
+  criterion exists. `UNRESOLVED` is the value the pre-registration licenses.
 - `FAIL-IMPLEMENTATION` asserts a prototype defect. The harness built, ran
   inside the frozen wall budget, and produced checked results in every
   configuration. There is no defect to report.
@@ -80,12 +82,18 @@ for it to pass. It is why the joint is `UNRESOLVED` rather than
    measured against 8 bytes logical. The host node measured about 24 bytes.
 5. **Some sub-linear scaling is not explained.** A few configurations, most
    consistently `host/alloc-chain`, get cheaper per op as the iteration count
-   rises. This is not elimination: no configuration comes near the flat-total
-   signature of a deleted loop, the allocations are proven present by the
-   untimed structural walk, and every rep's checksum is asserted against a value
-   the loop never computes. Reclamation was measured during each phase and does
-   not account for it; page pre-touching accounts for part of it, variably. The
-   cause was not isolated, and no root cause is asserted.
+   rises. The scaling probe detects complete elimination only (total_4x/1x
+   near 1.00). No configuration sits there; `slab/access-seq` at 2.10 vs an
+   expected ~4.00 leaves half the work unaccounted for, which is where partial
+   elimination or vectorization would sit. The allocations are proven present
+   by the untimed structural walk, and every rep's checksum is asserted against
+   a value the loop never computes. Reclamation was measured during each phase
+   and does not account for it. `-XX:+AlwaysPreTouch` (secondary probe 1)
+   reduced the slab allocation medians (slab 1.160 → 0.950 ns/op, slab-fresh
+   1.973 → 1.063) and did not reduce host allocation (10.800 → 11.107, mean
+   −0.7%, i.e. noise). Page pre-touching therefore does not account for the
+   host/alloc-chain sub-linear scaling. The cause was not isolated, and no
+   root cause is asserted.
 
 ## Constraints observed
 
@@ -95,5 +103,7 @@ for it to pass. It is why the joint is `UNRESOLVED` rather than
 - Seed, iteration count and wall ceiling read from `oracle/0001/contract.json`
   and never calibrated here; the contract sha256 is recorded beside every
   result.
-- The whole suite finished well inside the frozen 120 s ceiling, and each JVM
-  invocation self-reports against it. No budget was raised.
+- The whole suite finished well inside the frozen 120 s ceiling. Exceeding that
+  ceiling is now a non-zero process exit. The recorded `make run` grepped away
+  the wall self-report from the dce (×10) and probes (×4) invocations; the
+  harness now keeps those lines. No budget was raised.

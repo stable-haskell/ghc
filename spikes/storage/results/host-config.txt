@@ -69,7 +69,7 @@ os_version            = 26.5.2
 os_arch               = aarch64
 
 SINK                  = 0
-jvm_invocation_wall_s = 0.049
+jvm_invocation_wall_s = 0.070
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=UNRESOLVED

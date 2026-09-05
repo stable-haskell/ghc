@@ -25,6 +25,15 @@ import jvmghc.spike.stack.Rt.Kind;
 public final class Cases {
     private Cases() {}
 
+    /**
+     * Source depths STACK-001 drives. The {@code unboundedAccel} negative
+     * control below runs these with the fuel bounce removed and does NOT catch
+     * StackOverflowError, so the largest of them is the graded suite's deepest
+     * uncaught demand on the host Java stack. {@link HostEnv} measures against
+     * this same table rather than against a number copied by hand.
+     */
+    public static final int[] DEEP_DEPTHS = { 200, 400, 800 };
+
     /** Unwrap a single-field WHNF constructor to the value it boxes. */
     public static Object valueOf(Object o) {
         if (o instanceof Closure c && c.kind == Kind.CON && c.fields != null && c.fields.length == 1) {
@@ -52,7 +61,7 @@ public final class Cases {
 
     public static Chk stack001() throws IOException {
         Chk c = new Chk("STACK-001");
-        int[] depths = { 200, 400, 800 };
+        int[] depths = DEEP_DEPTHS;
         Map<Integer, Integer> accel = new LinkedHashMap<>();
         Map<Integer, Integer> logical = new LinkedHashMap<>();
         Object r200 = null;

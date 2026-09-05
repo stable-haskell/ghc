@@ -4,7 +4,9 @@
 ## This joint has no pass criterion
 
 E8 (storage) has **no pass criterion**. It informs fallback tradeoffs only.
-Recording a number is the deliverable.
+That is the pre-registration in `agent-scratch/goal-0001/FREEZE-CRITERIA.md`
+(E8), written before any result existed. It is not a sentence in
+`oracle/0001/contract.json`. Recording a number is the deliverable.
 
 The falsifier for STOR-001 is *"performance used as a semantic pass"*. So the
 one way this spike fails is by letting a measurement excuse a semantic result.
@@ -101,10 +103,12 @@ not available from this sample, and it is not made.
 ### Dead-code elimination — three independent defences plus a control
 
 1. **Per-rep checksum assertion.** Every timed loop returns an accumulator that
-   is compared, on every rep, against `Fixture.sum()` — a value computed while
-   generating the input and never computed by the benchmark body. A mismatch
-   throws. The accumulator is also folded into a `volatile long SINK` that is
-   printed at exit.
+   is compared, on every rep, against `Workload.expectedChecksum()` — a value
+   computed from the fixture and never computed by the benchmark body.
+   Allocation and write use `Fixture.sum()`; access uses an order-sensitive
+   fold along the visit order, so a flat `payload[]` scan cannot pass a
+   shuffled chase. A mismatch throws. The accumulator is also folded into a
+   `volatile long SINK` that is printed at exit.
 2. **Structural verification outside the timed region.** After the measured
    phase, `verify()` walks the structure the timed region claims to have built:
    it counts the nodes, re-derives the payload sum, and for the write
@@ -136,8 +140,11 @@ not available from this sample, and it is not made.
 6. **Guard self-test** (`results/guard-selftest.txt`). Defences 1 and 2 are only
    checks if they have been seen to fail, so each is driven into failure and
    required to throw: a real workload run against a fixture whose expected sum
-   is off by one, and both structural walks run against a structure that was
-   never built. A positive control confirms a correct run is still accepted.
+   is off by one; each of the six `verify()` walks run against a structure that
+   **was built but is wrong** (short chain, off-by-one payload, or unstored
+   link — never a never-built/null precondition); a shuffled chase rejected
+   when replaced by a flat `payload[]` scan; and a wall-budget exceed that is a
+   non-zero exit. A positive control confirms a correct run is still accepted.
 
 These defences bound *elimination*. They do not exclude a JIT computing the same
 checksum by cheaper means. The access configurations are dependent-load chases
@@ -154,9 +161,11 @@ allocation configurations are additionally pinned by the structural walk.
   almost no reclamation either**: the measured phase's garbage fits inside one
   young generation. `results/secondary-probes.txt` measures the small-heap case
   where collection actually happens.
-- At the headline heap the host allocation path touches never-faulted pages on
-  every rep. `-XX:+AlwaysPreTouch` measurably reduces it; the slab, reusing one
-  already-faulted arena, is unaffected. Recorded in `results/secondary-probes.txt`.
+- Probe 1 (`-XX:+AlwaysPreTouch`, `results/secondary-probes.txt`) did **not**
+  reduce host allocation (median 10.800 → 11.107 ns/op, slightly worse, noise).
+  The measured reduction is on the slab (1.160 → 0.950) and slab-fresh
+  (1.973 → 1.063). The earlier claim that host allocation is what pre-touch
+  reduces is the opposite of this file.
 - The slab node has no object header, no class identity, no monitor, no hash,
   and no write barrier. It also **cannot hold a host reference** — a boxed
   value, a byte array, an FFM segment — without a side table this prototype does
@@ -183,16 +192,21 @@ allocation configurations are additionally pinned by the structural walk.
 make -C spikes/storage check
 ```
 
-with the pinned JDK on `PATH`, as `nix develop` or `direnv` provides it. That is
-the exact command that produced the files in `results/`; `results/host-config.txt`
-records the `java` binary that was actually resolved. `make help` lists the
-targets, and `summarize.py` assembles `results/storage-measurements.txt` from the
-raw rows. `make forbidden` checks the compiled bytecode for
+with the pinned JDK on `PATH`, as `nix develop` or `direnv` provides it.
+`check` runs `forbidden`, `run` (which includes `selftest` and writes the
+measurement files under `results/`), and `fault` (which writes
+`results/harness-fault.txt`). `results/host-config.txt` records the `java`
+binary that was actually resolved. `make help` lists the targets, and
+`summarize.py` assembles `results/storage-measurements.txt` from the raw rows.
+`make forbidden` checks the compiled bytecode for
 `Unsafe`, JNI, private JVM APIs, `StackWalker`, `Thread.stop|suspend|resume|
 interrupt` and `System.load*`; the slab is a plain `int[]`.
 
-There is no pass gate in `make check`. It builds, checks forbidden mechanisms,
-and records measurements.
+There is no **semantic** pass gate in `make check`: the joint stays
+`UNRESOLVED`. `forbidden`, `selftest`, and `fault` **are** harness gates. They
+fail the process if the bytecode uses a forbidden mechanism, if a
+checksum/walk/chase/wall guard does not throw, or if a missing measurement is
+not a non-zero exit. They do not grade STOR-001.
 
 ## Files
 
@@ -207,4 +221,5 @@ and records measurements.
 | `results/guard-selftest.txt` | negative tests proving the guards throw |
 | `results/secondary-probes.txt` | page-touch and small-heap probes |
 | `results/footprint.txt` | retained-heap estimate per node |
+| `results/harness-fault.txt` | `--fault=missing-measurement`: omitted body, non-zero exit |
 | `VERDICT.md` | the joint verdict and its reasoning |

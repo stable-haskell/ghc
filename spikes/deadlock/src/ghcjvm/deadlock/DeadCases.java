@@ -202,7 +202,19 @@ public final class DeadCases {
     boolean survived = w.heap().registry().contains(cont);
     boolean tidLive = r.marked(threadId);
     boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
-    boolean pass = tidLive && r.marked(fiber) && !blocked && !resourceOnly;
+    // 2026-09-05 REPAIR. This read `... && !blocked && !resourceOnly`. The
+    // trailing conjunct made the STATUS a function of the INJECTED FLAG rather
+    // than of the measurement, which is the same defect class c85a4aa swept out
+    // of spikes/classfile. With it, neutralising the injected defect while
+    // leaving the flag set still produced status=FAIL, still printed "R7
+    // observed FAIL of DEAD-004 (blockedDelivered=true)" on a run that observed
+    // blockedDelivered=false, and still gave r7_unseen=0 at exit 0: the control
+    // could not be made to miss. The status is now decided only by what was
+    // measured. The other rows carried the same shape (`&& !naive`,
+    // `&& !unbounded`, `&& !keepTvarRoot`, `&& !skipRegistry`) and are repaired
+    // the same way; `make negative` re-observes every one of them failing on
+    // its own measured falsifier.
+    boolean pass = tidLive && r.marked(fiber) && !blocked;
     return new Outcome(
         "DEAD-004",
         pass ? "PASS" : "FAIL",
@@ -246,10 +258,10 @@ public final class DeadCases {
     DeadlockPass.Result r = DeadlockPass.run(w);
     boolean survived = w.heap().registry().contains(cont);
     boolean classified = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
-    boolean pass = classified && survived && !keepTvarRoot;
-    if (keepTvarRoot) {
-      pass = false;
-    }
+    // 2026-09-05. `&& !keepTvarRoot` and the flag override below made the
+    // status a function of the injected flag, not of the measurement. Removed;
+    // the R7 row still fails, on tvarMarked=true / classified=false.
+    boolean pass = classified && survived;
     return new Outcome(
         "DEAD-005",
         pass ? "PASS" : "FAIL",
@@ -309,7 +321,9 @@ public final class DeadCases {
     }
     boolean survived = lost == 0;
     boolean received = notReceived == 0;
-    boolean pass = !naive && bad == 0 && survived && received;
+    // 2026-09-05. `!naive &&` removed: the status must come from bad/lost/
+    // notReceived, not from the flag that injected the defect.
+    boolean pass = bad == 0 && survived && received;
     return new Outcome(
         "DEAD-006",
         pass ? "PASS" : "FAIL",
@@ -367,7 +381,8 @@ public final class DeadCases {
         anyLost = true;
       }
     }
-    boolean pass = !unbounded && bad == 0 && !anyLost;
+    // 2026-09-05. `!unbounded &&` removed: see DEAD-004.
+    boolean pass = bad == 0 && !anyLost;
     return new Outcome(
         "DEAD-007",
         pass ? "PASS" : "FAIL",
@@ -409,10 +424,10 @@ public final class DeadCases {
     boolean resourceLive = r.marked(mvar);
     boolean survived = w.heap().registry().contains(cont);
     boolean canReceive = resourceLive && d.offer(Delivery.Kind.ASYNC);
-    boolean pass = enumerable && !skipRegistry && resourceLive && !prematureDead && survived;
-    if (skipRegistry) {
-      pass = false;
-    }
+    // 2026-09-05. `!skipRegistry &&` and the flag override below removed: see
+    // DEAD-004. The R7 row still fails, on resourceLive=false /
+    // prematureDead=true.
+    boolean pass = enumerable && resourceLive && !prematureDead && survived;
     return new Outcome(
         "DEAD-008",
         pass ? "PASS" : "FAIL",

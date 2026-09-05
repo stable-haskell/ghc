@@ -9,6 +9,11 @@ Does not write `spikes/reachability/` or `spikes/reachability/reference/`.
 Does not select a GHC blocked-indefinitely / ThreadId / STM profile.
 
 ```
-make -C spikes/deadlock negative   # R7: defects must FAIL the named assertions
+make -C spikes/deadlock check      # the gate: test + negative (root spikes-build-check picks this)
 make -C spikes/deadlock test       # DEAD-001..008; silent rows stay UNRESOLVED
+make -C spikes/deadlock negative   # R7: each defect must FAIL its row ON ITS OWN FALSIFIER
 ```
+
+`negative` is not satisfied by a row merely reaching `status=FAIL`: the run must
+also have observed the falsifier the reintroduced defect is supposed to induce.
+`NOT-FIRED` and `WRONG-FALSIFIER` both count towards `r7_unseen`.

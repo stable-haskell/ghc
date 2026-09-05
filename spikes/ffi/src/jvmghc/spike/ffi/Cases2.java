@@ -163,19 +163,33 @@ final class Cases2 {
         Chk.note("FFI-006", "release_variant_observed", rel);
         Chk.ok("FFI-006", "retention_is_a_runtime_choice_both_ways",
                 rel.startsWith("r=1,") && rel.contains("progressAtReturn=1"));
-        Chk.control("FFI-006", "unsafeCallReleasesCapability", rel.startsWith("r=-1,"), rel);
+        // Falsifier is the CAUSALLY FORCED consequence, not the usual one: if the
+        // unsafe call releases the capability, B takes it, increments progress
+        // and sets the flag, so A's call returns early and reads progress=1.
+        // holderAlwaysA=false additionally requires the sampling observer to
+        // land inside B's brief hold, which is a race and not forced.
+        Chk.control("FFI-006", "unsafeCallReleasesCapability", rel.startsWith("r=-1,"), rel,
+                "progressAtReturn=1");
 
         Defects.bCompletesBeforeAEntersCall = true;
         String race = unsafeLongCall(400_000L);
         Defects.bCompletesBeforeAEntersCall = false;
         Chk.note("FFI-006", "b_first_start_order", race);
-        Chk.control("FFI-006", "bCompletesBeforeAEntersCall", retentionHolds(race), race);
+        // The defect runs B to completion BEFORE A starts, so the flag is already
+        // set when A calls block_until: it returns at once and reads b.progress=1.
+        // That is forced. `samples=zero` is only the USUAL side effect -- it needs
+        // the observer to miss A's call window, and in 1 of 13 probe runs under
+        // load the observer won that race and reported samples=nonzero. A control
+        // must not go red because a race it does not grade came out the other way.
+        Chk.control("FFI-006", "bCompletesBeforeAEntersCall", retentionHolds(race), race,
+                "progressAtReturn=1");
 
         Defects.sampleHolderAfterTeardown = true;
         String torn = unsafeLongCall(400_000L);
         Defects.sampleHolderAfterTeardown = false;
         Chk.note("FFI-006", "sample_after_teardown", torn);
-        Chk.control("FFI-006", "sampleHolderAfterTeardown", retentionHolds(torn), torn);
+        Chk.control("FFI-006", "sampleHolderAfterTeardown", retentionHolds(torn), torn,
+                "holderAlwaysA=false");
 
         Chk.note("FFI-006", "S-5",
                 "SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: "
@@ -243,7 +257,8 @@ final class Cases2 {
         // A/B control: the only difference between the two probes is the
         // critical linker option, so the pair controls each other.
         Chk.control("FFI-006", "criticalOptionOnALongCall", worstCritical < 100,
-                worstCritical >= 100 ? "gc-blocked-at-least-100ms" : "gc-not-blocked");
+                worstCritical >= 100 ? "gc-blocked-at-least-100ms" : "gc-not-blocked",
+                "gc-blocked-at-least-100ms");
         Chk.note("FFI-006", "FINDING",
                 "an unsafe-style call modelled with Linker.Option.critical stalls every "
                 + "other thread in the JVM for the duration of the call, because no "
@@ -446,18 +461,25 @@ final class Cases2 {
         Defects.interruptibleIgnoresCancel = true;
         String c1 = interruptibleCooperative();
         Defects.interruptibleIgnoresCancel = false;
-        Chk.control("FFI-007", "interruptibleIgnoresCancel", c1.startsWith("r=1,"), c1);
+        Chk.control("FFI-007", "interruptibleIgnoresCancel", c1.startsWith("r=1,"), c1,
+                "throwTo=defect-cancel-not-signalled");
 
         Defects.skipJavaInterrupt = true;
         String c2 = javaInterruptDuringDowncall();
         Defects.skipJavaInterrupt = false;
-        Chk.control("FFI-007", "skipJavaInterrupt", c2.contains("interruptObserved=true"), c2);
+        Chk.control("FFI-007", "skipJavaInterrupt", c2.contains("interruptObserved=true"), c2,
+                "interruptObserved=false");
 
         Defects.bThrowToBeforeAPushes = true;
         String miss = interruptibleCooperative();
         Defects.bThrowToBeforeAPushes = false;
+        // The induced outcome is specific: B ran throwTo while A had not pushed a
+        // foreign frame, so the cancellation had nowhere to land. Merely losing
+        // "throwTo=cancel-requested" is NOT evidence of that -- never starting B
+        // at all loses it too, and used to be recorded as a firing.
         Chk.control("FFI-007", "bThrowToBeforeAPushes",
-                miss.contains("throwTo=cancel-requested"), miss);
+                miss.contains("throwTo=cancel-requested"), miss,
+                "throwTo=not-in-foreign-call");
 
         Chk.note("FFI-007", "BOUND",
                 "an interruptible foreign call is cancellable only when the callee "
@@ -626,27 +648,40 @@ final class Cases2 {
                 + "document is consulted.");
     }
 
-    static boolean ffi008Holds() {
+    /**
+     * Control probe for FFI-008. Reports the VALUE a read after close returned,
+     * so the control's falsifier is the stale value itself rather than the mere
+     * absence of a rejection.
+     *
+     * @return "readRejected=IllegalStateException" or "readValue=&lt;int&gt;"
+     */
+    static String ffi008Holds() {
         try {
             Arena a = Arena.ofConfined();
             MemorySegment s = a.allocate(64);
             s.set(Native.I32, 0, 7);
             if (!Defects.dontCloseArena) a.close();
-            boolean rejected;
+            String observed;
             try {
-                s.get(Native.I32, 0);
-                rejected = false;
+                observed = "readValue=" + s.get(Native.I32, 0);
             } catch (IllegalStateException e) {
-                rejected = true;
+                observed = "readRejected=IllegalStateException";
             }
             if (Defects.dontCloseArena) a.close();
-            return rejected;
+            return observed;
         } catch (Throwable t) {
-            return false;
+            return "threw=" + t.getClass().getSimpleName();
         }
     }
 
-    static boolean ffi008CallRejectionHolds() {
+    /**
+     * Control probe for FFI-008's call-rejection half. {@code touchDelta} counts
+     * how many times the native function was actually ENTERED, so the control's
+     * falsifier is "native code ran", not "the call did not throw".
+     *
+     * @return "rejected=&lt;IllegalStateException|none&gt;,touchDelta=&lt;long&gt;"
+     */
+    static String ffi008CallRejectionHolds() {
         try {
             Arena a = Arena.ofConfined();
             MemorySegment s = a.allocate(Native.I32);
@@ -654,19 +689,19 @@ final class Cases2 {
             MemorySegment sLive = live.allocate(Native.I32);
             a.close();
             long before = (long) Native.touch_calls.invoke();
-            boolean rejected;
+            String rejected;
             try {
                 MemorySegment arg = Defects.useLiveSegmentInRejectedCall ? sLive : s;
                 Native.touch.invoke(arg, 3);
-                rejected = false;
+                rejected = "rejected=none";
             } catch (IllegalStateException e) {
-                rejected = true;
+                rejected = "rejected=IllegalStateException";
             }
             long after = (long) Native.touch_calls.invoke();
             live.close();
-            return rejected && after == before;
+            return rejected + ",touchDelta=" + (after - before);
         } catch (Throwable t) {
-            return false;
+            return "threw=" + t.getClass().getSimpleName();
         }
     }
 
@@ -758,11 +793,15 @@ final class Cases2 {
         String ctlCf = contextFreeCallbackAfterClose(1);
         Defects.skipRevokeOnClose = false;
         Chk.control("FFI-009", "skipRevokeOnClose(context-free)",
-                ctlCf.contains("late=" + Upcalls.REJECTED), ctlCf);
+                ctlCf.contains("late=" + Upcalls.REJECTED), ctlCf, "rejectedDelta=0");
         Chk.control("FFI-009", "skipRevokeOnClose",
-                ctl.contains("late=" + Upcalls.REJECTED), ctl);
+                ctl.contains("late=" + Upcalls.REJECTED), ctl, "rejectedDelta=0");
+        // Any genuine non-refusal counts: a crashed child and a child that
+        // returned a value are both "the platform did not refuse". A probe that
+        // failed to produce evidence is NOT (see Main.classifyChild).
         Chk.control("FFI-009", "publishRawStub(out-of-process)",
-                "REJECTED".equals(staleStubOutcome), staleStubOutcome);
+                "REJECTED".equals(staleStubOutcome), staleStubOutcome,
+                "DID-NOT-REJECT:");
 
         Chk.verdict("FFI-009", "PASS-WITH-BOUND",
                 "required observation fully stated by the matrix and contract, and met: no "
@@ -880,7 +919,8 @@ final class Cases2 {
         String ctl = boundIdentityRun(false);
         Defects.boundFiberOnVirtualThread = false;
         Chk.control("FFI-010", "boundFiberOnVirtualThread",
-                ctl.contains("tidStable=true") && ctl.contains("tlsPreserved=true"), ctl);
+                ctl.contains("tidStable=true") && ctl.contains("tlsPreserved=true"), ctl,
+                "tlsPreserved=false");
 
         Chk.verdict("FFI-010", "PASS",
                 "falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved "

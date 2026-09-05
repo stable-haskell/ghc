@@ -172,7 +172,10 @@ footprint: build ## Retained-heap estimate per node for each representation
 	  echo '# half a region, so G1 allocates it as a humongous object occupying whole'; \
 	  echo '# regions. Observed humongous-region counts during the probe:'; \
 	  $(JAVA) $(JFLAGS) -Xlog:gc+heap=info -cp $(BUILD) ghcjvm.storage.Bench footprint $(PARAMS) \
-	    2>&1 | grep -i 'Humongous regions' | awk '{print $$NF}' | sort | uniq -c \
+	    > $(BUILD)/footprint-humongous.raw 2>&1; \
+	  R=$$?; \
+	  if [ $$R -ne 0 ]; then echo "HUMONGOUS PROBE JVM EXIT $$R"; exit $$R; fi; \
+	  grep -i 'Humongous regions' $(BUILD)/footprint-humongous.raw | awk '{print $$NF}' | sort | uniq -c \
 	    | sed 's/^/  count_of_gcs x transition: /'; \
 	} > $(RESULTS)/footprint.txt 2>&1
 	@grep -E '^FOOTPRINT' $(RESULTS)/footprint.txt
@@ -194,7 +197,11 @@ dce: build ## Control experiment x10 JVMs: the same loop, result consumed vs dis
 	  for r in $(DCE_RUNS); do \
 	    echo; echo "--- invocation $$r"; \
 	    $(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench dce $(PARAMS) \
-	      | grep -E '^control/|^DCE' || exit 1; \
+	      > $(BUILD)/dce-jvm$$r.raw 2>&1; \
+	    R=$$?; \
+	    if [ $$R -ne 0 ]; then echo "DCE JVM $$r EXIT $$R"; exit $$R; fi; \
+	    grep -E '^control/|^DCE|^WALL-BUDGET|^jvm_invocation_wall_s|^wall_budget_s' \
+	      $(BUILD)/dce-jvm$$r.raw || exit 1; \
 	  done; \
 	} > $(RESULTS)/dce-control.txt 2>&1
 	@echo "  eliminated in $$(grep -c 'ratio=[0-9]\{2,\}' $(RESULTS)/dce-control.txt) of 10 invocations"
@@ -211,50 +218,78 @@ probes: build ## Secondary probes: what the headline heap configuration hides
 	  echo '# At $(JFLAGS) the whole measured phase fits in one young generation, so'; \
 	  echo '# the host allocation path touches never-faulted pages on every rep.'; \
 	  echo '# -XX:+AlwaysPreTouch commits and touches the heap before the run.'; \
+	  n=0; \
 	  for f in "" "-XX:+AlwaysPreTouch"; do \
+	    n=$$((n+1)); \
 	    echo; echo "--- extra flags: '$$f'"; \
 	    $(JAVA) $(JFLAGS) $$f -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
-	      | grep -E '^host/alloc-chain|^slab/alloc-chain|^slab-fresh/alloc-chain|^GC' || exit 1; \
+	      > $(BUILD)/probe1-$$n.raw 2>&1; \
+	    R=$$?; \
+	    if [ $$R -ne 0 ]; then echo "PROBE1 JVM EXIT $$R flags='$$f'"; exit $$R; fi; \
+	    grep -E '^host/alloc-chain|^slab/alloc-chain|^slab-fresh/alloc-chain|^GC|^WALL-BUDGET|^jvm_invocation_wall_s|^wall_budget_s' \
+	      $(BUILD)/probe1-$$n.raw || exit 1; \
 	  done; \
 	  echo; \
 	  echo '## probe 2: a heap small enough that reclamation actually happens'; \
 	  echo '# -Xms64m -Xmx64m. Watch gc_collections and the p95/max tail, not the median.'; \
 	  echo; \
 	  $(JAVA) -Xms64m -Xmx64m -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
-	    | grep -E '^host/|^slab/|^slab-fresh/|^GC' || exit 1; \
+	    > $(BUILD)/probe2.raw 2>&1; \
+	  R=$$?; \
+	  if [ $$R -ne 0 ]; then echo "PROBE2 JVM EXIT $$R"; exit $$R; fi; \
+	  grep -E '^host/|^slab/|^slab-fresh/|^GC|^WALL-BUDGET|^jvm_invocation_wall_s|^wall_budget_s' \
+	    $(BUILD)/probe2.raw || exit 1; \
 	  echo; \
 	  echo '## probe 3: garbage-collection log for one headline-configuration run'; \
 	  echo; \
 	  $(JAVA) $(JFLAGS) -Xlog:gc -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) \
-	    | grep -E '^\[' || echo '(no collection recorded during the whole invocation)'; \
+	    > $(BUILD)/probe3.raw 2>&1; \
+	  R=$$?; \
+	  if [ $$R -ne 0 ]; then echo "PROBE3 JVM EXIT $$R"; exit $$R; fi; \
+	  grep -E '^\[' $(BUILD)/probe3.raw || echo '(no collection recorded during the whole invocation)'; \
+	  grep -E '^WALL-BUDGET|^jvm_invocation_wall_s|^wall_budget_s' $(BUILD)/probe3.raw || true; \
 	} > $(RESULTS)/secondary-probes.txt 2>&1
 	@echo "  wrote $(RESULTS)/secondary-probes.txt"
 
 summary: ## Assemble results/storage-measurements.txt from the raw rows
+	@mkdir -p $(RESULTS)
 	@python3 summarize.py $(RESULTS) $(ITERATIONS) $(SEED) $(WALL_SECONDS) $(CONTRACT_SHA) \
-	  > $(RESULTS)/storage-measurements.txt
+	  > $(RESULTS)/storage-measurements.txt.tmp; \
+	R=$$?; \
+	if [ $$R -ne 0 ]; then rm -f $(RESULTS)/storage-measurements.txt.tmp; exit $$R; fi; \
+	mv $(RESULTS)/storage-measurements.txt.tmp $(RESULTS)/storage-measurements.txt
 	@cat $(RESULTS)/storage-measurements.txt
 
 run: env selftest warmed cold interp scaling dce probes footprint summary ## Every measurement, then the summary
 
 # Injected harness fault. The honest UNRESOLVED path still exits 0 (E8 has no
 # pass criterion; a completed measurement is not a semantic pass). A missing
-# measurement or thrown case must not.
-fault: build ## Inject a harness fault as data; require a non-zero process exit
-	@mkdir -p $(RESULTS)
-	@$(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench env $(PARAMS) --fault=missing-measurement \
+# measurement must actually omit a measurement, and summarize.py must fail closed.
+fault: build ## Omit a measurement; require non-zero Java and summarize exits
+	@mkdir -p $(RESULTS) $(BUILD)
+	@$(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench warmed $(PARAMS) --fault=missing-measurement \
 	  > $(RESULTS)/harness-fault.txt 2>&1; \
 	R=$$?; \
 	echo "fault_exit=$$R" >> $(RESULTS)/harness-fault.txt; \
 	if [ $$R -eq 0 ]; then echo "FAULT CONTROL DID NOT FIRE (exit 0)" >&2; exit 1; fi; \
-	echo "fault control fired, exit=$$R"
+	if grep -q '^RAW' $(RESULTS)/harness-fault.txt; then \
+	  echo "FAULT CONTROL EMITTED RAW MEASUREMENTS; it did not omit one" >&2; exit 1; \
+	fi; \
+	if ! grep -q 'HARNESS-FAULT-DETAIL=omitted measurement body' $(RESULTS)/harness-fault.txt; then \
+	  echo "FAULT CONTROL DID NOT OMIT THE MEASUREMENT BODY" >&2; exit 1; \
+	fi; \
+	python3 summarize.py --selftest; \
+	S=$$?; \
+	echo "summarize_selftest_exit=$$S" >> $(RESULTS)/harness-fault.txt; \
+	if [ $$S -ne 0 ]; then echo "SUMMARIZE SELFTEST FAILED" >&2; exit 1; fi; \
+	echo "fault control fired, exit=$$R (measurement omitted); summarize --selftest exit=$$S"
 
-check: build forbidden run ## Build, bytecode check, measure. There is no pass gate here.
+check: build forbidden run fault ## Build, bytecode check, measure, harness-fault control.
 	@echo
 	@echo "STOR-001 recorded measurements. joint=UNRESOLVED."
 	@echo "This joint has NO pass criterion: nothing here selects an architecture"
 	@echo "or waives a semantic result. Process exit 0 means the harness completed,"
-	@echo "not that STOR-001 passed. Injected faults: make -C spikes/storage fault"
+	@echo "not that STOR-001 passed. Harness gates: forbidden, selftest, fault."
 
 clean: ## Remove build output and results
 	rm -rf $(BUILD) $(RESULTS)

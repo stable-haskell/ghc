@@ -35,6 +35,43 @@ public final class JvmCases {
         id, falsifier == null ? "PASS" : "FAIL", true, null, observation, detail, falsifier);
   }
 
+  /**
+   * Repository root: the nearest ancestor carrying {@code .git} (a directory in
+   * a normal clone, a file in a worktree). Null if there is none.
+   */
+  private static Path repoRoot() {
+    Path p = Path.of("").toAbsolutePath();
+    while (p != null
+        && !Files.isDirectory(p.resolve(".git"))
+        && !Files.isRegularFile(p.resolve(".git"))) {
+      p = p.getParent();
+    }
+    return p;
+  }
+
+  /**
+   * Render a path for the ARTIFACT: repo-relative when it is inside the
+   * repository, unchanged when it is not.
+   *
+   * <p>2026-09-05. JVM-005 recorded absolute paths, so running the spike from a
+   * different checkout rewrote a tracked artifact and the completion ritual
+   * could not bind it by SHA-256. This removes ONE known cause of that
+   * variation. It is NOT a claim that the artifact is byte-reproducible across
+   * hosts, and nothing about what JVM-005 tests changes: the paths are recorded
+   * output, not inputs to emission. A path outside the repository -- the
+   * temporary directory {@code JvmMain} creates when {@code --path-b} is not
+   * given -- stays absolute, because there is nothing honest to relativise it
+   * against.
+   */
+  static String forArtifact(Path p) {
+    Path abs = p.toAbsolutePath().normalize();
+    Path root = repoRoot();
+    if (root != null && abs.startsWith(root)) {
+      return root.relativize(abs).toString().replace(java.io.File.separatorChar, '/');
+    }
+    return abs.toString();
+  }
+
   public static List<Outcome> runAll(Path pathA, Path pathB, Path loadCp, Path srcDir)
       throws Exception {
     List<Outcome> out = new ArrayList<>();
@@ -229,7 +266,7 @@ public final class JvmCases {
     List<String> usedPaths = new ArrayList<>();
     for (int i = 0; i < n; i++) {
       Path dest = (i % 2 == 0) ? pathA.resolve("j005-" + i) : pathB.resolve("j005-" + i);
-      usedPaths.add(dest.toAbsolutePath().toString());
+      usedPaths.add(forArtifact(dest));
       Options opt = Options.correct();
       opt.embedPath = embedPath;
       opt.destAbsolute = dest.toAbsolutePath().toString();
@@ -256,8 +293,20 @@ public final class JvmCases {
     } else {
       falsifier = null;
     }
-    String pathAabs = pathA.toAbsolutePath().toString();
-    String pathBabs = pathB.toAbsolutePath().toString();
+    // Recorded for the reader, repo-relative so a different checkout does not
+    // rewrite the artifact. The absolute form is still what the run used;
+    // pathsDiffer above is computed from the absolute, normalized paths.
+    //
+    // 2026-09-05, stated because it is easy to misread the row: these two paths
+    // are NOT inputs to what JVM-005 measures. `opt.destAbsolute` has exactly
+    // one read site (Splitter.java:138), guarded by `opt.embedPath`, which is
+    // false in the PASS configuration -- the R7 defect is the only thing that
+    // ever feeds a path into emission. So the row records two paths it does not
+    // use, and those unused paths were the whole reason the artifact was not
+    // reproducible: it paid the cost of the path without getting the test.
+    // Making them relative does not add or remove any coverage.
+    String pathAabs = forArtifact(pathA);
+    String pathBabs = forArtifact(pathB);
     return outcome(
         "JVM-005",
         falsifier,

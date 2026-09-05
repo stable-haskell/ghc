@@ -19,6 +19,8 @@ final class Chk {
     static final Map<String, String> basis = new LinkedHashMap<>();
     static int controls = 0;
     static int controlsFired = 0;
+    static int controlsVacuous = 0;
+    static int controlsWrongFalsifier = 0;
 
     static void note(String c, String k, Object v) {
         lines.add(c + " " + k + "=" + v);
@@ -42,16 +44,41 @@ final class Chk {
     }
 
     /**
-     * Records one negative control. {@code stillHeld} is the value of the
-     * guarded assertion with the defect switched ON: it must be false, i.e. the
-     * assertion must have been observed failing.
+     * Records one negative control.
+     *
+     * <p>2026-09-05 REPAIR. This used to record "fired" whenever the guarded
+     * assertion merely STOPPED HOLDING, and never checked WHY. A review
+     * replaced the defect branch of {@code startInterruptiblePair} with "never
+     * start fiber B at all" -- no throwTo, no race, nothing induced -- and
+     * still got {@code control[bThrowToBeforeAPushes]=fired},
+     * {@code controls_vacuous = 0}, {@code joint_ffi = PASS-WITH-BOUND} and
+     * exit 0. That is the WRONG-FALSIFIER hole c85a4aa closed in
+     * spikes/classfile, left open here, on a helper EVERY control in this spike
+     * goes through.
+     *
+     * @param stillHeld the guarded assertion with the defect switched ON. Must
+     *     be false: the assertion has to be seen failing.
+     * @param observed what the defect run actually produced
+     * @param expectedFalsifier the substring {@code observed} must contain for
+     *     this to count as a firing. Positive: it names the outcome the defect
+     *     is supposed to induce, not merely the absence of the assertion.
      */
-    static void control(String c, String label, boolean stillHeld, String observed) {
+    static void control(String c, String label, boolean stillHeld, String observed,
+                        String expectedFalsifier) {
         controls++;
-        if (!stillHeld) controlsFired++;
-        lines.add(c + " control[" + label + "]=" + (stillHeld ? "VACUOUS-assertion-still-held" : "fired")
-                + " observed=" + observed);
-        if (stillHeld) failed.merge(c, 1, Integer::sum);
+        String verdict;
+        if (stillHeld) {
+            controlsVacuous++;
+            verdict = "VACUOUS-assertion-still-held";
+        } else if (!observed.contains(expectedFalsifier)) {
+            controlsWrongFalsifier++;
+            verdict = "WRONG-FALSIFIER expected=" + expectedFalsifier;
+        } else {
+            controlsFired++;
+            verdict = "fired";
+        }
+        lines.add(c + " control[" + label + "]=" + verdict + " observed=" + observed);
+        if (!"fired".equals(verdict)) failed.merge(c, 1, Integer::sum);
     }
 
     /** Sets a case outcome. A case with failed assertions may not be PASS. */

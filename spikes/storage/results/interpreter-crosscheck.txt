@@ -29,18 +29,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/alloc-chain	0	7813084	78.131
-COLD	host/alloc-chain	1	7724125	77.241
-COLD	host/alloc-chain	2	7568625	75.686
-COLD	host/alloc-chain	3	7571375	75.714
-COLD	host/alloc-chain	4	7479250	74.793
+COLD	host/alloc-chain	0	11324917	113.249
+COLD	host/alloc-chain	1	13388625	133.886
+COLD	host/alloc-chain	2	9949000	99.490
+COLD	host/alloc-chain	3	13386791	133.868
+COLD	host/alloc-chain	4	21102625	211.026
 
-host/alloc-chain [cold]   N=5     min=   74.793  p25=   75.686  med=   75.714  p75=   77.241  p95=   78.131  max=   78.131  mean=   76.313  sd=   1.344
+host/alloc-chain [cold]   N=5     min=   99.490  p25=  113.249  med=  133.868  p75=  133.886  p95=  211.026  max=  211.026  mean=  138.304  sd=  43.191
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.166
+jvm_invocation_wall_s = 0.408
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === slab/alloc-chain
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -67,18 +69,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/alloc-chain	0	6071333	60.713
-COLD	slab/alloc-chain	1	5916208	59.162
-COLD	slab/alloc-chain	2	5914917	59.149
-COLD	slab/alloc-chain	3	5835292	58.353
-COLD	slab/alloc-chain	4	6065250	60.653
+COLD	slab/alloc-chain	0	7602958	76.030
+COLD	slab/alloc-chain	1	7632334	76.323
+COLD	slab/alloc-chain	2	7316584	73.166
+COLD	slab/alloc-chain	3	7791208	77.912
+COLD	slab/alloc-chain	4	8292000	82.920
 
-slab/alloc-chain [cold]   N=5     min=   58.353  p25=   59.149  med=   59.162  p75=   60.653  p95=   60.713  max=   60.713  mean=   59.606  sd=   1.036
+slab/alloc-chain [cold]   N=5     min=   73.166  p25=   76.030  med=   76.323  p75=   77.912  p95=   82.920  max=   82.920  mean=   77.270  sd=   3.592
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.164
+jvm_invocation_wall_s = 0.263
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === slab-fresh/alloc-chain
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -105,18 +109,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab-fresh/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab-fresh/alloc-chain	0	7392209	73.922
-COLD	slab-fresh/alloc-chain	1	6222416	62.224
-COLD	slab-fresh/alloc-chain	2	6176125	61.761
-COLD	slab-fresh/alloc-chain	3	6188042	61.880
-COLD	slab-fresh/alloc-chain	4	6060375	60.604
+COLD	slab-fresh/alloc-chain	0	7391500	73.915
+COLD	slab-fresh/alloc-chain	1	7274916	72.749
+COLD	slab-fresh/alloc-chain	2	7430625	74.306
+COLD	slab-fresh/alloc-chain	3	7386417	73.864
+COLD	slab-fresh/alloc-chain	4	6103833	61.038
 
-slab-fresh/alloc-chain [cold]  N=5     min=   60.604  p25=   61.761  med=   61.880  p75=   62.224  p95=   73.922  max=   73.922  mean=   64.078  sd=   5.536
+slab-fresh/alloc-chain [cold]  N=5     min=   61.038  p25=   72.749  med=   73.864  p75=   73.915  p95=   74.306  max=   74.306  mean=   71.175  sd=   5.696
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.162
+jvm_invocation_wall_s = 0.219
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === host/access-seq
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -143,18 +149,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/access-seq runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/access-seq	0	1185584	11.856
-COLD	host/access-seq	1	1310042	13.100
-COLD	host/access-seq	2	1176958	11.770
-COLD	host/access-seq	3	1169500	11.695
-COLD	host/access-seq	4	1119833	11.198
+COLD	host/access-seq	0	1244875	12.449
+COLD	host/access-seq	1	1234833	12.348
+COLD	host/access-seq	2	1238792	12.388
+COLD	host/access-seq	3	1230833	12.308
+COLD	host/access-seq	4	1321167	13.212
 
-host/access-seq [cold]    N=5     min=   11.198  p25=   11.695  med=   11.770  p75=   11.856  p95=   13.100  max=   13.100  mean=   11.924  sd=   0.706
+host/access-seq [cold]    N=5     min=   12.308  p25=   12.348  med=   12.388  p75=   12.449  p95=   13.212  max=   13.212  mean=   12.541  sd=   0.378
 
-SINK                  = 261316597315
-jvm_invocation_wall_s = 0.134
+SINK                  = 6102399905837951345
+jvm_invocation_wall_s = 0.878
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === slab/access-seq
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -181,18 +189,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/access-seq runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/access-seq	0	1622333	16.223
-COLD	slab/access-seq	1	1766375	17.664
-COLD	slab/access-seq	2	1652875	16.529
-COLD	slab/access-seq	3	1628875	16.289
-COLD	slab/access-seq	4	1649750	16.498
+COLD	slab/access-seq	0	2320500	23.205
+COLD	slab/access-seq	1	2376500	23.765
+COLD	slab/access-seq	2	2034250	20.343
+COLD	slab/access-seq	3	2210250	22.103
+COLD	slab/access-seq	4	3080958	30.810
 
-slab/access-seq [cold]    N=5     min=   16.223  p25=   16.289  med=   16.498  p75=   16.529  p95=   17.664  max=   17.664  mean=   16.640  sd=   0.587
+slab/access-seq [cold]    N=5     min=   20.343  p25=   22.103  med=   23.205  p75=   23.765  p95=   30.810  max=   30.810  mean=   24.045  sd=   4.001
 
-SINK                  = 261316597315
-jvm_invocation_wall_s = 0.146
+SINK                  = 6102399905837951345
+jvm_invocation_wall_s = 1.288
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === host/access-shuf
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -219,18 +229,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/access-shuf runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/access-shuf	0	2294708	22.947
-COLD	host/access-shuf	1	3036041	30.360
-COLD	host/access-shuf	2	2301750	23.018
-COLD	host/access-shuf	3	2185958	21.860
-COLD	host/access-shuf	4	2178500	21.785
+COLD	host/access-shuf	0	4329583	43.296
+COLD	host/access-shuf	1	4193834	41.938
+COLD	host/access-shuf	2	4952875	49.529
+COLD	host/access-shuf	3	3899042	38.990
+COLD	host/access-shuf	4	3380208	33.802
 
-host/access-shuf [cold]   N=5     min=   21.785  p25=   21.860  med=   22.947  p75=   23.018  p95=   30.360  max=   30.360  mean=   23.994  sd=   3.606
+host/access-shuf [cold]   N=5     min=   33.802  p25=   38.990  med=   41.938  p75=   43.296  p95=   49.529  max=   49.529  mean=   41.511  sd=   5.776
 
-SINK                  = 261316597315
-jvm_invocation_wall_s = 0.158
+SINK                  = -130382326978935701
+jvm_invocation_wall_s = 1.325
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === slab/access-shuf
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -257,18 +269,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/access-shuf runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/access-shuf	0	1794667	17.947
-COLD	slab/access-shuf	1	2744041	27.440
-COLD	slab/access-shuf	2	1811667	18.117
-COLD	slab/access-shuf	3	2271666	22.717
-COLD	slab/access-shuf	4	1883750	18.838
+COLD	slab/access-shuf	0	3270791	32.708
+COLD	slab/access-shuf	1	3751625	37.516
+COLD	slab/access-shuf	2	3462208	34.622
+COLD	slab/access-shuf	3	3185542	31.855
+COLD	slab/access-shuf	4	3896667	38.967
 
-slab/access-shuf [cold]   N=5     min=   17.947  p25=   18.117  med=   18.838  p75=   22.717  p95=   27.440  max=   27.440  mean=   21.012  sd=   4.085
+slab/access-shuf [cold]   N=5     min=   31.855  p25=   32.708  med=   34.622  p75=   37.516  p95=   38.967  max=   38.967  mean=   35.134  sd=   3.052
 
-SINK                  = 261316597315
-jvm_invocation_wall_s = 0.152
+SINK                  = -130382326978935701
+jvm_invocation_wall_s = 1.163
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === host/write-ref
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -295,18 +309,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/write-ref runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/write-ref	0	6208084	62.081
-COLD	host/write-ref	1	4871166	48.712
-COLD	host/write-ref	2	5626042	56.260
-COLD	host/write-ref	3	5336708	53.367
-COLD	host/write-ref	4	4694084	46.941
+COLD	host/write-ref	0	5342834	53.428
+COLD	host/write-ref	1	6090500	60.905
+COLD	host/write-ref	2	5375417	53.754
+COLD	host/write-ref	3	8053750	80.538
+COLD	host/write-ref	4	7257375	72.574
 
-host/write-ref [cold]     N=5     min=   46.941  p25=   48.712  med=   53.367  p75=   56.260  p95=   62.081  max=   62.081  mean=   53.472  sd=   6.067
+host/write-ref [cold]     N=5     min=   53.428  p25=   53.754  med=   60.905  p75=   72.574  p95=   80.538  max=   80.538  mean=   64.240  sd=  11.969
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.547
+jvm_invocation_wall_s = 0.694
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate
 
 === slab/write-handle
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -333,15 +349,17 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/write-handle runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/write-handle	0	3183250	31.833
-COLD	slab/write-handle	1	3108834	31.088
-COLD	slab/write-handle	2	3041875	30.419
-COLD	slab/write-handle	3	3152208	31.522
-COLD	slab/write-handle	4	3041125	30.411
+COLD	slab/write-handle	0	4930833	49.308
+COLD	slab/write-handle	1	6261458	62.615
+COLD	slab/write-handle	2	3731959	37.320
+COLD	slab/write-handle	3	3436125	34.361
+COLD	slab/write-handle	4	3835417	38.354
 
-slab/write-handle [cold]  N=5     min=   30.411  p25=   30.419  med=   31.088  p75=   31.522  p95=   31.833  max=   31.833  mean=   31.055  sd=   0.641
+slab/write-handle [cold]  N=5     min=   34.361  p25=   37.320  med=   38.354  p75=   49.308  p95=   62.615  max=   62.615  mean=   44.392  sd=  11.655
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.498
+jvm_invocation_wall_s = 0.861
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate

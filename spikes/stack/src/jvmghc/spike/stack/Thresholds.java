@@ -52,7 +52,17 @@ public final class Thresholds {
                 + " limit=" + limit + " but the spike pins " + DIRECT_CALL_FUEL + "/"
                 + JAVA_ACCEL_MAX_FRAMES + "/" + HASKELL_LOGICAL_STACK_LIMIT);
         }
+        // Repo-RELATIVE in the artifact. 2026-09-05: this was the absolute path,
+        // so running the spike from another checkout rewrote a tracked file and
+        // the completion ritual could not bind it by SHA-256. This removes one
+        // known cause of that variation and claims nothing further: the rest of
+        // stack-cases.txt still varies with the host environment, which is what
+        // HostEnv now measures and records.
+        Path root = repoRoot();
+        String where = contract.startsWith(root)
+                ? root.relativize(contract).toString().replace(java.io.File.separatorChar, '/')
+                : contract.toString();
         return "direct_call_fuel=" + fuel + " java_accelerator_max_frames=" + frames
-             + " haskell_logical_stack_limit=" + limit + " (read from " + contract + ")";
+             + " haskell_logical_stack_limit=" + limit + " (read from " + where + ")";
     }
 }

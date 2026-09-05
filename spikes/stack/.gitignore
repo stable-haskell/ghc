@@ -1,2 +1,5 @@
 build/
 results/r7-forced-red.txt
+results/r7-small-stack.txt
+results/run-a.txt
+results/run-b.txt

@@ -78,11 +78,18 @@ run: build $(RESULTS)/c-oracle.txt ## Run FFI-001..010 and write results/ffi-cas
 forbidden: java ## Fail if any forbidden mechanism is referenced by the BYTECODE
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' \
 	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/all.javap
+	@# 2026-09-05. `System\.(load|loadLibrary)` alone missed JNI loading through
+	@# Runtime.getRuntime().load(...), the same mechanism reached through the
+	@# other class that exposes it. Both classes are now named. (The blanket
+	@# `grep -v '// String'` below is a SEPARATE, still-open hole of the class
+	@# repaired in spikes/stack: it drops every constant-pool string line, which
+	@# is where a reflective target would live. Closing it here needs an
+	@# allowlist for the five log strings that contain the word "native".)
 	@! grep -v '// String' $(BUILD)/all.javap \
-	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|System\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume)|\bnative\b' \
+	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|(java/lang/|java\.lang\.)?(System|Runtime)\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume)|\bnative\b' \
 	  || (echo "FORBIDDEN MECHANISM REFERENCED IN BYTECODE" && exit 1)
 	@echo "bytecode references no Unsafe / JNI / private JVM API / Thread.stop|suspend|resume /"
-	@echo "StackWalker / getStackTrace / System.load*. FFM only."
+	@echo "StackWalker / getStackTrace / System.load* / Runtime.load*. FFM only."
 	@# The restricted memory-reinterpretation calls must exist ONLY in the
 	@# out-of-process Uaf probe, never on a graded path.
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' ! -name 'Uaf*' \

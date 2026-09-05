@@ -37,7 +37,7 @@ FFI-002 no_upcall_exception=ok
 FFI-002 stub_alive_during_call=ok
 FFI-002 root_survives_owner_arena_close=ok
 FFI-002 root_gone_after_unregister=ok
-FFI-002 control[dropRootBeforeDowncall]=fired observed=assertion-failed-as-required
+FFI-002 control[dropRootBeforeDowncall]=fired observed=result=-999,rootDeRefd=false,noCtlFailures=true
 FFI-003 upcall_result=ok
 FFI-003 attached_before_entering_haskell=ok
 FFI-003 attached_fiber_is_bound_and_foreign=ok
@@ -46,7 +46,7 @@ FFI-003 no_upcall_exception=ok
 FFI-003 ran_off_the_caller_thread=ok
 FFI-003 confined_stub_from_foreign_thread=returned:5
 FFI-003 FINDING=an upcall stub created in a CONFINED arena was entered successfully from a thread the JVM had never seen. Arena confinement constrains memory access, not upcall entry, so a confined arena gives no protection at the callback boundary. Combined with FFI-009's out-of-process result, the obligation is that callback entry points must never be owner-scoped stubs.
-FFI-003 control[skipAttach]=fired observed=assertion-failed-as-required
+FFI-003 control[skipAttach]=fired observed=r=-999,attached=false,err=IllegalStateException
 FFI-004 runs=200
 FFI-004 depth=8
 FFI-004 failed_runs=ok
@@ -112,8 +112,8 @@ FFI-008 shared_close_every_reader_rejected=ok
 FFI-008 rate_bound_95pct=no unsafe outcome in 128 reader runs bounds the rate at about 3/128 = 0.02344; zero is not established. The structural reason is that shared-arena close performs a JVM thread handshake before unmapping, so a racing access is rejected, not served.
 FFI-008 unsupported_path_reinterpret=DID-NOT-REJECT:returned-a-value
 FFI-008 FINDING=the arena-scoped path is safe in every case above, but MemorySegment.ofAddress(..).reinterpret(..) rebuilds a segment over freed memory with no liveness check at all: out of process it READ and then WROTE freed memory and exited 0, silently. Those two restricted calls must therefore never appear on a path that handles guest-visible memory; `make forbidden` enforces that by scanning the bytecode of every class except the out-of-process probe.
-FFI-008 control[dontCloseArena]=fired observed=assertion-failed-as-required
-FFI-008 control[useLiveSegmentInRejectedCall]=fired observed=assertion-failed-as-required
+FFI-008 control[dontCloseArena]=fired observed=readValue=7
+FFI-008 control[useLiveSegmentInRejectedCall]=fired observed=rejected=none,touchDelta=1
 FFI-009 observed=live=42,late=-2147483648,rejectedDelta=64,acceptedDelta=1,tokenLive=false,gateAlive=true
 FFI-009 callback_worked_before_close=ok
 FFI-009 late_callback_rejected_with_sentinel=ok
@@ -171,6 +171,7 @@ FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is 
 controls = 20
 controls_observed_failing = 20
 controls_vacuous = 0
+controls_wrong_falsifier = 0
 
 ## tally
 {PASS=8, PASS-WITH-BOUND=2}

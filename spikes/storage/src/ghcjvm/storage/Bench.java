@@ -76,6 +76,19 @@ public final class Bench {
     long t0 = System.nanoTime();
 
     header(mode, p);
+    if (p.harnessFault()) {
+      // Named for a missing measurement: omit the body this invocation would
+      // have produced. Returning 2 from a flag after running every measurement
+      // is not that case.
+      System.out.println();
+      System.out.printf("SINK                  = %d%n", SINK);
+      System.out.println("HARNESS-FAULT=" + p.fault());
+      System.out.println("HARNESS-FAULT-DETAIL=omitted measurement body for mode=" + mode);
+      System.out.println("joint=UNRESOLVED");
+      System.out.println(
+          "joint_reason=E8 has no pass criterion; measurements inform, they do not gate");
+      return 2;
+    }
     switch (mode) {
       case "warmed" -> warmed(p);
       case "cold" -> cold(p, configId);
@@ -92,8 +105,10 @@ public final class Bench {
     System.out.printf("jvm_invocation_wall_s = %.3f%n", elapsed);
     System.out.printf("wall_budget_s         = %d (frozen: thresholds.storage_wall_seconds_max)%n",
         p.wallSeconds());
-    if (elapsed > p.wallSeconds()) {
-      // A budget overrun is a RESULT to record, never a budget to raise.
+    int wallCode = wallStatus(elapsed, p.wallSeconds());
+    if (wallCode != 0) {
+      // A budget overrun is a RESULT to record, never a budget to raise, and
+      // it is a non-zero process exit so the pin is actually checked.
       System.out.printf("WALL-BUDGET-EXCEEDED  = yes (%.3f s > %d s)%n", elapsed, p.wallSeconds());
     } else {
       System.out.println("WALL-BUDGET-EXCEEDED  = no");
@@ -101,12 +116,16 @@ public final class Bench {
     System.out.println("joint=UNRESOLVED");
     System.out.println(
         "joint_reason=E8 has no pass criterion; measurements inform, they do not gate");
-    if (p.harnessFault()) {
-      System.out.println("HARNESS-FAULT=" + p.fault());
-      System.out.println("HARNESS-FAULT-DETAIL=required measurement missing (injected as data)");
-      return 2;
-    }
-    return 0;
+    return wallCode;
+  }
+
+  /**
+   * Frozen wall ceiling: non-zero when this invocation exceeded it. Shared by
+   * the production footer and the self-test so the pin cannot be computed and
+   * then ignored.
+   */
+  static int wallStatus(double elapsedSeconds, int budgetSeconds) {
+    return elapsedSeconds > budgetSeconds ? 3 : 0;
   }
 
   // ------------------------------------------------------------------ modes
@@ -219,69 +238,120 @@ public final class Bench {
   }
 
   /**
-   * Negative tests for the two guards the whole harness rests on. A guard that
-   * has never been observed to fail is an assumption, not a check, so each one
-   * is driven into failure here and required to throw.
+   * Negative tests for the guards the whole harness rests on. A guard that has
+   * never been observed to fail is an assumption, not a check, so each one is
+   * driven into failure here and required to throw.
+   *
+   * <p>Structural walks are driven against a structure that <em>was built but
+   * is wrong</em> (short chain, off-by-one payload, unstored link). A never-built
+   * / null precondition does not reach the walk.
    */
   private static void selfTest(Params p) {
     System.out.println();
     System.out.println("## self-test: the dead-code-elimination guards must actually fire");
     System.out.println();
 
+    Fixture good = Fixture.of(1000, p.seed());
+
     // 1. The per-rep checksum guard, exercised end to end through a real
     //    workload: same payloads, but the fixture's expected sum is off by one.
-    Fixture good = Fixture.of(1000, p.seed());
     Fixture skewed = new Fixture(good.payload(), good.perm(), good.sum() + 1);
-    boolean threw = false;
-    try {
+    expectThrow("checksum-guard", () -> {
       Workload w = new Workload.HostAlloc(skewed);
       w.setup();
       check(w, w.timedRun(), skewed);
-    } catch (AssertionError expected) {
-      threw = true;
-      System.out.println("SELFTEST\tchecksum-guard\tPASS\tthrew: " + expected.getMessage());
-    }
-    if (!threw) {
-      throw new AssertionError("checksum guard did NOT fire on a wrong expected sum");
-    }
+    });
 
-    // 2. The structural walk, exercised against a workload that never ran: the
-    //    chain it should have built is absent, so verify() must reject it.
-    threw = false;
-    try {
-      Workload w = new Workload.HostAlloc(good);
+    // 2-7. Each of the six verify() walks, against a structure that was built
+    //      and then mutated. Deleting a walk body cannot still print PASS.
+    expectThrow("walk-host-alloc", () -> {
+      Workload.HostAlloc w = new Workload.HostAlloc(good);
       w.setup();
+      w.timedRun();
+      w.sabotageBuiltPayload();
       w.verify();
-    } catch (AssertionError expected) {
-      threw = true;
-      System.out.println("SELFTEST\tstructural-walk\tPASS\tthrew: " + expected.getMessage());
-    }
-    if (!threw) {
-      throw new AssertionError("structural walk did NOT fire on an unbuilt chain");
-    }
-
-    // 3. The same for the slab, so neither representation's walk is unchecked.
-    threw = false;
-    try {
-      Workload w = new Workload.SlabAlloc(good, false);
+    });
+    expectThrow("walk-slab-alloc", () -> {
+      Workload.SlabAlloc w = new Workload.SlabAlloc(good, false);
       w.setup();
+      w.timedRun();
+      w.sabotageBuiltShortChain();
       w.verify();
-    } catch (AssertionError expected) {
-      threw = true;
-      System.out.println("SELFTEST\tslab-structural-walk\tPASS\tthrew: "
-          + expected.getMessage());
-    }
-    if (!threw) {
-      throw new AssertionError("slab structural walk did NOT fire on an unbuilt arena");
-    }
+    });
+    expectThrow("walk-host-access", () -> {
+      Workload.HostAccess w = new Workload.HostAccess(good, true);
+      w.setup();
+      w.sabotageBuiltShortChain();
+      w.verify();
+    });
+    expectThrow("walk-slab-access", () -> {
+      Workload.SlabAccess w = new Workload.SlabAccess(good, true);
+      w.setup();
+      w.sabotageBuiltShortChain();
+      w.verify();
+    });
+    expectThrow("walk-host-write", () -> {
+      Workload.HostWrite w = new Workload.HostWrite(good);
+      w.setup();
+      w.timedRun();
+      w.sabotageBuiltUnstoredLink();
+      w.verify();
+    });
+    expectThrow("walk-slab-write", () -> {
+      Workload.SlabWrite w = new Workload.SlabWrite(good);
+      w.setup();
+      w.timedRun();
+      w.sabotageBuiltUnstoredLink();
+      w.verify();
+    });
 
-    // 4. A positive control, so the tests above are not passing because every
-    //    path throws: the real workload, run properly, must be accepted.
+    // 8. A flat payload[] scan is not a pointer chase. It matches Fixture.sum()
+    //    and must not be accepted as a shuffled access checksum.
+    expectThrow("chase-scan-rejected", () -> {
+      Workload.HostAccess w = new Workload.HostAccess(good, true);
+      w.setup();
+      long scan = Workload.payloadArrayScan(good);
+      if (scan == w.expectedChecksum()) {
+        throw new IllegalStateException(
+            "payload array scan collided with chase checksum; pick another seed");
+      }
+      check(w, scan, good);
+    });
+
+    // 9. The wall pin is checked, not only printed. Same predicate as the
+    //    production footer.
+    int wallCode = wallStatus(p.wallSeconds() + 1.0, p.wallSeconds());
+    if (wallCode == 0) {
+      throw new AssertionError("wall-budget exceed produced exit 0");
+    }
+    if (wallStatus(1.0, p.wallSeconds()) != 0) {
+      throw new AssertionError("wall-budget inside budget produced non-zero");
+    }
+    System.out.println("SELFTEST\twall-budget\tPASS\texceeded-exit=" + wallCode);
+
+    // 10. A positive control, so the tests above are not passing because every
+    //     path throws: the real workload, run properly, must be accepted.
     Workload w = new Workload.HostAlloc(good);
     w.setup();
     check(w, w.timedRun(), good);
     w.verify();
     System.out.println("SELFTEST\tpositive-control\tPASS\ta correct run is accepted");
+
+    Workload.HostAccess chase = new Workload.HostAccess(good, true);
+    chase.setup();
+    check(chase, chase.timedRun(), good);
+    chase.verify();
+    System.out.println("SELFTEST\tpositive-chase\tPASS\ta shuffled chase is accepted");
+  }
+
+  private static void expectThrow(String name, Runnable body) {
+    try {
+      body.run();
+    } catch (AssertionError expected) {
+      System.out.println("SELFTEST\t" + name + "\tPASS\tthrew: " + expected.getMessage());
+      return;
+    }
+    throw new AssertionError(name + " did NOT fire");
   }
 
   /**
@@ -438,8 +508,10 @@ public final class Bench {
    * computes, and is folded into a volatile sink that is printed at exit.
    */
   private static void check(Workload w, long checksum, Fixture fx) {
-    if (checksum != fx.sum()) {
-      throw new AssertionError(w.id() + ": checksum " + checksum + " != expected " + fx.sum());
+    long expected = w.expectedChecksum();
+    if (checksum != expected) {
+      throw new AssertionError(w.id() + ": checksum " + checksum + " != expected " + expected
+          + " (fixture sum=" + fx.sum() + ")");
     }
     SINK += checksum;
   }

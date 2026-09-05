@@ -46,4 +46,24 @@ public record Fixture(int[] payload, int[] perm, long sum) {
   public int size() {
     return payload.length;
   }
+
+  /**
+   * Order-sensitive fold along a visit order. Not invariant under permutation,
+   * so a flat {@code payload[]} scan cannot match a shuffled chase.
+   */
+  public long foldVisit(boolean shuffled) {
+    long acc = 0;
+    final int[] p = payload;
+    if (shuffled) {
+      final int[] order = perm;
+      for (int i = 0; i < p.length; i++) {
+        acc = acc * 31 + p[order[i]];
+      }
+    } else {
+      for (int i = 0; i < p.length; i++) {
+        acc = acc * 31 + p[i];
+      }
+    }
+    return acc;
+  }
 }

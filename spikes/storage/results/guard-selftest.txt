@@ -21,13 +21,20 @@ os_arch               = aarch64
 
 ## self-test: the dead-code-elimination guards must actually fire
 
-SELFTEST	checksum-guard	PASS	threw: host/alloc-chain: checksum 535265652 != expected 535265653
-SELFTEST	structural-walk	PASS	threw: structural verification failed: host/alloc-chain: chain length 0 != 1000
-SELFTEST	slab-structural-walk	PASS	threw: structural verification failed: slab/alloc-chain: no arena published
+SELFTEST	checksum-guard	PASS	threw: host/alloc-chain: checksum 535265652 != expected 535265653 (fixture sum=535265653)
+SELFTEST	walk-host-alloc	PASS	threw: structural verification failed: host/alloc-chain: walked sum 535265653 != 535265652
+SELFTEST	walk-slab-alloc	PASS	threw: structural verification failed: slab/alloc-chain: chain length 1 != 1000
+SELFTEST	walk-host-access	PASS	threw: structural verification failed: host/access-shuf: traversal visits 1 != 1000
+SELFTEST	walk-slab-access	PASS	threw: structural verification failed: slab/access-shuf: traversal visits 1 != 1000
+SELFTEST	walk-host-write	PASS	threw: structural verification failed: host/write-ref: link 0 not stored
+SELFTEST	walk-slab-write	PASS	threw: structural verification failed: slab/write-handle: link 0 not stored
+SELFTEST	chase-scan-rejected	PASS	threw: host/access-shuf: checksum 535265652 != expected -1815415696456291590 (fixture sum=535265652)
+SELFTEST	wall-budget	PASS	exceeded-exit=3
 SELFTEST	positive-control	PASS	a correct run is accepted
+SELFTEST	positive-chase	PASS	a shuffled chase is accepted
 
-SINK                  = 535265652
-jvm_invocation_wall_s = 0.063
+SINK                  = -1815415695921025938
+jvm_invocation_wall_s = 0.089
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=UNRESOLVED

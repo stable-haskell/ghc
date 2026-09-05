@@ -87,74 +87,79 @@ public final class DeadMain {
     return determinedFail == 0 ? 0 : 1;
   }
 
+  /**
+   * R7. Each row must FAIL with its defect reintroduced, AND must fail on the
+   * falsifier that defect is supposed to produce.
+   *
+   * <p>2026-09-05. Until today a row only had to reach status=FAIL, and the
+   * status of DEAD-004 was partly a function of the injected flag itself
+   * ({@code && !resourceOnly}). Neutralising the defect while leaving the flag
+   * set therefore still printed "R7 observed FAIL of DEAD-004
+   * (blockedDelivered=true)" on a run that observed blockedDelivered=false, and
+   * still returned r7_unseen=0. A control that cannot miss is not a control.
+   * {@link #expectFail} now mirrors {@code JvmMain.expectFail} in
+   * spikes/classfile: NOT-FIRED and WRONG-FALSIFIER are both counted as unseen.
+   */
   private static int runNegative() {
     int unseen = 0;
+
     DeadCases.Outcome d1 = DeadCases.dead001(true);
-    System.out.println("R7 DEAD-001 continuationJavaRoot " + format(d1));
-    if (!"FAIL".equals(d1.status())) {
-      System.out.println("R7 FAIL: DEAD-001 did not fail when continuation Java root reintroduced");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-001 when continuation Java field is semantic");
-    }
+    unseen += expectFail("DEAD-001-continuationJavaRoot", d1,
+        "mvarIndependent=true", d1.observation().contains("mvarIndependent=true"));
 
     DeadCases.Outcome d3 = DeadCases.dead003(true);
-    System.out.println("R7 DEAD-003 ignoreWaitEdge " + format(d3));
-    if (!"FAIL".equals(d3.status())) {
-      System.out.println("R7 FAIL: DEAD-003 did not fail when wait-edge ignored");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-003 (false blocked exception)");
-    }
+    unseen += expectFail("DEAD-003-ignoreWaitEdge", d3,
+        "falseBlocked=true", d3.observation().contains("falseBlocked=true"));
 
     DeadCases.Outcome d6 = DeadCases.dead006(true);
-    System.out.println("R7 DEAD-006 naiveWaitState " + format(d6));
-    if (!"FAIL".equals(d6.status())) {
-      System.out.println("R7 FAIL: DEAD-006 did not fail without CAS");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-006 (double transition without CAS)");
-    }
+    unseen += expectFail("DEAD-006-naiveWaitState", d6,
+        "bad>0 (wake and deadlock-take both succeeded on one WaitState)",
+        !d6.observation().contains(" bad=0 "));
 
     DeadCases.Outcome d7 = DeadCases.dead007(true);
-    System.out.println("R7 DEAD-007 unboundedDelivery " + format(d7));
-    if (!"FAIL".equals(d7.status())) {
-      System.out.println("R7 FAIL: DEAD-007 did not fail with unbounded delivery");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-007 (double-enqueue)");
-    }
+    unseen += expectFail("DEAD-007-unboundedDelivery", d7,
+        "notOne>0 (more than one delivery reached the continuation)",
+        !d7.observation().contains(" notOne=0 "));
 
     DeadCases.Outcome d8 = DeadCases.dead008(true);
-    System.out.println("R7 DEAD-008 skipNativeRegistry " + format(d8));
-    if (!"FAIL".equals(d8.status())) {
-      System.out.println("R7 FAIL: DEAD-008 did not fail when native table skipped");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-008 (premature dead without registry)");
-    }
+    unseen += expectFail("DEAD-008-skipNativeRegistry", d8,
+        "prematureDead=true", d8.observation().contains("prematureDead=true"));
 
     DeadCases.Outcome d5 = DeadCases.dead005(true);
-    System.out.println("R7 DEAD-005-stm keepTvarRoot " + format(d5));
-    if (!"FAIL".equals(d5.status())) {
-      System.out.println("R7 FAIL: DEAD-005 did not fail when a writer-root exists");
-      unseen++;
-    } else {
-      System.out.println("R7 observed FAIL of DEAD-005 (STM retry not classified with live TVar root)");
-    }
+    unseen += expectFail("DEAD-005-stm-keepTvarRoot", d5,
+        "tvarMarked=true", d5.observation().contains("tvarMarked=true"));
 
     DeadCases.Outcome d4 = DeadCases.dead004(true);
-    System.out.println("R7 DEAD-004 resourceOnlyDeadlock " + format(d4));
-    if (!"FAIL".equals(d4.status())) {
-      System.out.println("R7 FAIL: DEAD-004 did not fail on the old resource-only predicate");
-      unseen++;
-    } else {
-      System.out.println(
-          "R7 observed FAIL of DEAD-004 (blockedDelivered=true with live ThreadId)");
-    }
+    unseen += expectFail("DEAD-004-resourceOnlyDeadlock", d4,
+        "blockedDelivered=true", d4.observation().contains("blockedDelivered=true"));
 
     System.out.println("r7_unseen=" + unseen);
     return unseen == 0 ? 0 : 2;
+  }
+
+  /**
+   * @param falsifier the observation the reintroduced defect is supposed to
+   *     produce, named positively at the call site
+   * @param falsifierObserved whether THIS run actually observed it
+   * @return 1 if the control did not fire, or fired for the wrong reason
+   */
+  private static int expectFail(
+      String name, DeadCases.Outcome o, String falsifier, boolean falsifierObserved) {
+    System.out.println("R7 " + name + " " + format(o));
+    if (!"FAIL".equals(o.status())) {
+      System.out.println(
+          "R7 NOT-FIRED: " + name + " did not fail with the defect reintroduced;"
+              + " the control measures nothing");
+      return 1;
+    }
+    if (!falsifierObserved) {
+      System.out.println(
+          "R7 WRONG-FALSIFIER: " + name + " failed, but the run did not observe "
+              + falsifier + "; observed " + o.observation());
+      return 1;
+    }
+    System.out.println("R7 observed FAIL of " + name + " falsifier=" + falsifier);
+    return 0;
   }
 
   private static String format(DeadCases.Outcome o) {

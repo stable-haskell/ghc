@@ -6,14 +6,18 @@ import java.util.List;
 
 /**
  * One measured configuration. Every workload returns a checksum from its timed
- * region and every checksum is the same independently known value,
- * {@link Fixture#sum()}, so a wrong or elided loop is caught by comparison
- * against data the benchmark body never computes.
+ * region and every checksum is compared against {@link #expectedChecksum()}, a
+ * value independently derived from the fixture, so a wrong or elided loop is
+ * caught by comparison against data the benchmark body never computes.
+ *
+ * <p>Access checksums are an order-sensitive fold along the pointer chain, not
+ * {@code sum(payload)}. A flat array scan of {@code payload[]} therefore cannot
+ * satisfy a shuffled chase.
  *
  * <p>Dead-code elimination defences used here, all three of them:
  * <ol>
  *   <li>the timed loop's accumulator is returned, checked against
- *       {@code Fixture.sum()} on every rep, and stored into
+ *       {@link #expectedChecksum()} on every rep, and stored into
  *       {@link Bench#SINK} and printed;
  *   <li>the allocated structure escapes into an instance field and is walked
  *       afterwards by {@link #verify()} outside the timed region, which counts
@@ -39,8 +43,18 @@ public abstract class Workload {
   /** Untimed fixture construction. */
   public void setup() {}
 
-  /** The timed region. Returns a checksum that must equal {@code fx.sum()}. */
+  /** The timed region. Returns a checksum that must equal {@link #expectedChecksum()}. */
   public abstract long timedRun();
+
+  /**
+   * Independently known checksum for {@link #timedRun()}. Allocation and write
+   * configurations use {@link Fixture#sum()}; access configurations use an
+   * order-sensitive fold along the visit order, which a payload-array scan
+   * cannot match when the visit order is shuffled.
+   */
+  public long expectedChecksum() {
+    return fx.sum();
+  }
 
   /**
    * Untimed structural check run once after the measured phase. Must throw if
@@ -52,6 +66,20 @@ public abstract class Workload {
     if (!ok) {
       throw new AssertionError("structural verification failed: " + what);
     }
+  }
+
+  /**
+   * Index-order scan of {@code payload[]}. Not a pointer chase. Used only as a
+   * negative control: it matches {@link Fixture#sum()} and must not match a
+   * shuffled access checksum.
+   */
+  static long payloadArrayScan(Fixture fx) {
+    long acc = 0;
+    int[] p = fx.payload();
+    for (int i = 0; i < p.length; i++) {
+      acc += p[i];
+    }
+    return acc;
   }
 
   // ---------------------------------------------------------------- allocation
@@ -89,6 +117,14 @@ public abstract class Workload {
       }
       require(count == fx.size(), id + ": chain length " + count + " != " + fx.size());
       require(sum == fx.sum(), id + ": walked sum " + sum + " != " + fx.sum());
+    }
+
+    /** Built-but-wrong: off-by-one payload on an already-built chain. */
+    void sabotageBuiltPayload() {
+      if (head == null) {
+        throw new IllegalStateException(id + ": sabotage needs a built chain");
+      }
+      head.payload++;
     }
   }
 
@@ -144,6 +180,14 @@ public abstract class Workload {
       require(count == fx.size(), id + ": chain length " + count + " != " + fx.size());
       require(sum == fx.sum(), id + ": walked sum " + sum + " != " + fx.sum());
     }
+
+    /** Built-but-wrong: break the first link; the arena stays published. */
+    void sabotageBuiltShortChain() {
+      if (published == null || head == Slab.NIL) {
+        throw new IllegalStateException(id + ": sabotage needs a built arena and chain");
+      }
+      published.words[head + 1] = Slab.NIL;
+    }
   }
 
   // ------------------------------------------------------------------- access
@@ -157,6 +201,11 @@ public abstract class Workload {
     public HostAccess(Fixture fx, boolean shuffled) {
       super(shuffled ? "host/access-shuf" : "host/access-seq", fx);
       this.shuffled = shuffled;
+    }
+
+    @Override
+    public long expectedChecksum() {
+      return fx.foldVisit(shuffled);
     }
 
     @Override
@@ -181,7 +230,7 @@ public abstract class Workload {
     public long timedRun() {
       long acc = 0;
       for (HostNode n = start; n != null; n = n.next) {
-        acc += n.payload;
+        acc = acc * 31 + n.payload;
       }
       return acc;
     }
@@ -189,10 +238,22 @@ public abstract class Workload {
     @Override
     public void verify() {
       int count = 0;
+      int[] order = shuffled ? fx.perm() : null;
       for (HostNode n = start; n != null; n = n.next) {
+        int idx = shuffled ? order[count] : count;
+        require(n == nodes[idx], id + ": visit " + count + " is not the expected node");
+        require(n.payload == fx.payload()[idx], id + ": visit " + count + " payload mismatch");
         count++;
       }
       require(count == fx.size(), id + ": traversal visits " + count + " != " + fx.size());
+    }
+
+    /** Built-but-wrong: drop the rest of an already-built chase. */
+    void sabotageBuiltShortChain() {
+      if (start == null || start.next == null) {
+        throw new IllegalStateException(id + ": sabotage needs a built chain");
+      }
+      start.next = null;
     }
   }
 
@@ -205,6 +266,11 @@ public abstract class Workload {
     public SlabAccess(Fixture fx, boolean shuffled) {
       super(shuffled ? "slab/access-shuf" : "slab/access-seq", fx);
       this.shuffled = shuffled;
+    }
+
+    @Override
+    public long expectedChecksum() {
+      return fx.foldVisit(shuffled);
     }
 
     @Override
@@ -228,7 +294,7 @@ public abstract class Workload {
       final int[] w = slab.words;
       long acc = 0;
       for (int h = start; h != Slab.NIL; h = w[h + 1]) {
-        acc += w[h];
+        acc = acc * 31 + w[h];
       }
       return acc;
     }
@@ -237,10 +303,22 @@ public abstract class Workload {
     public void verify() {
       final int[] w = slab.words;
       int count = 0;
+      int[] order = shuffled ? fx.perm() : null;
       for (int h = start; h != Slab.NIL; h = w[h + 1]) {
+        int idx = shuffled ? order[count] : count;
+        require(h == idx * Slab.STRIDE, id + ": visit " + count + " is not the expected handle");
+        require(w[h] == fx.payload()[idx], id + ": visit " + count + " payload mismatch");
         count++;
       }
       require(count == fx.size(), id + ": traversal visits " + count + " != " + fx.size());
+    }
+
+    /** Built-but-wrong: drop the rest of an already-built chase. */
+    void sabotageBuiltShortChain() {
+      if (slab == null || start == Slab.NIL) {
+        throw new IllegalStateException(id + ": sabotage needs a built arena and chain");
+      }
+      slab.words[start + 1] = Slab.NIL;
     }
   }
 
@@ -284,6 +362,14 @@ public abstract class Workload {
         require(nodes[i].next == nodes[perm[i]], id + ": link " + i + " not stored");
       }
     }
+
+    /** Built-but-wrong: drop one already-stored link. */
+    void sabotageBuiltUnstoredLink() {
+      if (nodes == null || nodes.length == 0) {
+        throw new IllegalStateException(id + ": sabotage needs built nodes");
+      }
+      nodes[0].next = null;
+    }
   }
 
   /** The same store as a plain int into the arena: no barrier of any kind. */
@@ -324,6 +410,14 @@ public abstract class Workload {
       for (int i = 0; i < perm.length; i++) {
         require(w[i * Slab.STRIDE + 1] == perm[i] * Slab.STRIDE, id + ": link " + i + " not stored");
       }
+    }
+
+    /** Built-but-wrong: drop one already-stored link. */
+    void sabotageBuiltUnstoredLink() {
+      if (slab == null || slab.liveNodes() == 0) {
+        throw new IllegalStateException(id + ": sabotage needs a built arena");
+      }
+      slab.words[1] = Slab.NIL;
     }
   }
 

@@ -60,12 +60,16 @@ public final class Main {
         control("FFI-002", "dropRootBeforeDowncall",
                 () -> Defects.dropRootBeforeDowncall = true,
                 Cases::ffi002Holds,
-                () -> Defects.dropRootBeforeDowncall = false);
+                () -> Defects.dropRootBeforeDowncall = false,
+                "result=42,rootDeRefd=true,noCtlFailures=true",
+                "rootDeRefd=false");
         Cases.ffi003();
         control("FFI-003", "skipAttach",
                 () -> Defects.skipAttach = true,
                 Cases::ffi003Holds,
-                () -> Defects.skipAttach = false);
+                () -> Defects.skipAttach = false,
+                "r=42,attached=true,err=none",
+                "attached=false");
         Cases.ffi004(200);
         Cases.ffi005();
         Cases2.ffi006();
@@ -75,11 +79,15 @@ public final class Main {
         control("FFI-008", "dontCloseArena",
                 () -> Defects.dontCloseArena = true,
                 Cases2::ffi008Holds,
-                () -> Defects.dontCloseArena = false);
+                () -> Defects.dontCloseArena = false,
+                "readRejected=IllegalStateException",
+                "readValue=7");
         control("FFI-008", "useLiveSegmentInRejectedCall",
                 () -> Defects.useLiveSegmentInRejectedCall = true,
                 Cases2::ffi008CallRejectionHolds,
-                () -> Defects.useLiveSegmentInRejectedCall = false);
+                () -> Defects.useLiveSegmentInRejectedCall = false,
+                "rejected=IllegalStateException,touchDelta=0",
+                "touchDelta=1");
         Cases2.ffi009(64, staleStub);
         Cases2.ffi010(256);
 
@@ -90,22 +98,30 @@ public final class Main {
         System.exit(code);
     }
 
-    interface BoolProbe { boolean run(); }
+    /** A control probe reports WHAT it saw, not just whether it still held. */
+    interface Probe { String run(); }
 
-    private static void control(String caseId, String label, Runnable on, BoolProbe probe, Runnable off) {
+    /**
+     * 2026-09-05 REPAIR. This wrapper used to hand Chk.control the string
+     * "assertion-failed-as-required", which says nothing about the mechanism.
+     * Every probe now returns a self-describing observation, and the control
+     * must find {@code expectedFalsifier} in it before it counts as fired.
+     *
+     * @param heldMarker the observation that means the assertion STILL HOLDS
+     * @param expectedFalsifier the outcome the injected defect must induce
+     */
+    private static void control(String caseId, String label, Runnable on, Probe probe,
+                                Runnable off, String heldMarker, String expectedFalsifier) {
         on.run();
-        boolean held;
         String observed;
         try {
-            held = probe.run();
-            observed = held ? "assertion-still-held" : "assertion-failed-as-required";
+            observed = probe.run();
         } catch (Throwable t) {
-            held = false;
-            observed = t.getClass().getSimpleName();
+            observed = "threw=" + t.getClass().getSimpleName();
         } finally {
             off.run();
         }
-        Chk.control(caseId, label, held, observed);
+        Chk.control(caseId, label, observed.contains(heldMarker), observed, expectedFalsifier);
     }
 
     /**
@@ -139,9 +155,16 @@ public final class Main {
             if (rejectMarker != null && out.contains(rejectMarker)) return "REJECTED";
             if (out.contains(anyResultMarker)) return "DID-NOT-REJECT:returned-a-value";
             if (code != 0) return "DID-NOT-REJECT:child-died-exit-" + code;
-            return "DID-NOT-REJECT:no-result";
+            // 2026-09-05. The last two outcomes used to be labelled
+            // DID-NOT-REJECT too. They are not evidence that the platform failed
+            // to refuse -- they are evidence that the PROBE produced nothing --
+            // and the controls that consume this string now require a genuine
+            // DID-NOT-REJECT. Neither is treated as a rejection either, so this
+            // stays fail-closed: both still make the control's assertion not
+            // hold, and now make it a WRONG-FALSIFIER rather than a firing.
+            return "PROBE-NO-RESULT";
         } catch (Exception e) {
-            return "DID-NOT-REJECT:probe-error";
+            return "PROBE-ERROR";
         }
     }
 
@@ -174,7 +197,11 @@ public final class Main {
         out.add("## negative controls");
         out.add("controls = " + Chk.controls);
         out.add("controls_observed_failing = " + Chk.controlsFired);
-        out.add("controls_vacuous = " + (Chk.controls - Chk.controlsFired));
+        out.add("controls_vacuous = " + Chk.controlsVacuous);
+        // A control that fired on something OTHER than the outcome its defect
+        // induces is not a control either. Counted separately so it cannot hide
+        // inside controls_vacuous.
+        out.add("controls_wrong_falsifier = " + Chk.controlsWrongFalsifier);
         out.add("");
         out.add("## tally");
         out.add(tally.toString());

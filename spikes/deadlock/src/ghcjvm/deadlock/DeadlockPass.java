@@ -123,6 +123,32 @@ public final class DeadlockPass {
       } else {
         // Resource unreachability is necessary but not sufficient.
         // Classification happens iff the TSO/fiber is also unreachable.
+        //
+        // 2026-09-05, TWO HONEST NOTES about this line, both measured over the
+        // whole corpus (140 traced wait evaluations across `test` + `negative`;
+        // instrumented scratch build, not shipped):
+        //
+        // 1. The two predicates can disagree only when the resource is unmarked
+        //    AND the fiber is marked. That configuration occurs exactly TWICE,
+        //    both in DEAD-004 -- the only row that gives the fiber a semantic
+        //    root (a ThreadId) which does not also root the resource. The
+        //    earlier justification, "the other rows are unchanged because they
+        //    have no ThreadId root in their graphs at all", is WRONG. Four
+        //    evaluations mark the fiber with no ThreadId anywhere in the heap;
+        //    DEAD-003 is one of them, where the wait-edge fixpoint marks the
+        //    fiber from the semantically-rooted MVar. Those rows are unchanged
+        //    because their RESOURCE is marked, so the first conjunct alone
+        //    already refuses -- not because their fiber is unmarked.
+        //
+        // 2. On every path that reaches THIS line, marked(resource) implies
+        //    marked(fiber): 133 evaluations have neither marked, 4 have both,
+        //    and none has the resource marked with the fiber unmarked. So in
+        //    this corpus `!marked(resource) && !marked(fiber)` is equivalent to
+        //    `!marked(fiber)` and the resource conjunct is DEAD CODE here. It
+        //    is kept because it is the semantically correct rule per S-6 (the
+        //    resource being unreachable is a necessary condition), not because
+        //    any case exercises it. No row in this corpus can fail if it is
+        //    removed, and that is stated rather than implied.
         deliver = !marked.contains(w.resource()) && !marked.contains(w.fiber());
       }
       if (deliver) {

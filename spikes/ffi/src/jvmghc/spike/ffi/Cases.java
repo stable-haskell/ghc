@@ -138,9 +138,12 @@ final class Cases {
             observed = t.getClass().getSimpleName();
         }
         Defects.wrongStructLayout = false;
-        Chk.control("FFI-001", "wrongStructLayout", badCtl.isEmpty(), observed);
+        // The wrong layout must show up as a DISAGREEMENT on the struct-sum key,
+        // not merely as "the comparison stopped agreeing".
+        Chk.control("FFI-001", "wrongStructLayout", badCtl.isEmpty(), observed, "sum_s(c=");
         Chk.control("FFI-001", "wrongAbiClass(out-of-process)",
-                "REJECTED".equals(wrongLayoutOutcome), wrongLayoutOutcome);
+                "REJECTED".equals(wrongLayoutOutcome), wrongLayoutOutcome,
+                "DID-NOT-REJECT:");
         Chk.note("FFI-001", "FINDING",
                 "FFM links a downcall against the layout the caller supplies and has no "
                 + "access to the C declaration, so it cannot detect a wrong layout. The "
@@ -226,7 +229,14 @@ final class Cases {
                 + "'stable pointers and root/lifetime registration'. No silent document.");
     }
 
-    static boolean ffi002Holds() {
+    /**
+     * Control probe for FFI-002. Returns a SELF-DESCRIBING observation, not a
+     * bare boolean: a control has to say WHY the assertion stopped holding, or
+     * any mutation that merely breaks the probe reads as a firing.
+     *
+     * @return "result=&lt;int&gt;,rootDeRefd=&lt;bool&gt;,noCtlFailures=&lt;bool&gt;"
+     */
+    static String ffi002Holds() {
         int before = Chk.failed.getOrDefault("FFI-002-ctl", 0);
         Rt.Capability cap = new Rt.Capability("cap-ctl");
         Rt.Fiber f = Rt.newFiber("A-ctl");
@@ -256,7 +266,8 @@ final class Cases {
         Rt.unregisterRoot(f, root);
         cap.release(f);
         Rt.leave();
-        return result == 42 && seen[0] == closure && before == 0;
+        return "result=" + result + ",rootDeRefd=" + (seen[0] == closure)
+                + ",noCtlFailures=" + (before == 0);
     }
 
     // ------------------------------------------------------------- FFI-003
@@ -330,7 +341,13 @@ final class Cases {
                 + "threads attach before entering Haskell.' Determined, not chosen.");
     }
 
-    static boolean ffi003Holds() {
+    /**
+     * Control probe for FFI-003. Self-describing for the same reason as
+     * {@link #ffi002Holds}.
+     *
+     * @return "r=&lt;int&gt;,attached=&lt;bool&gt;,err=&lt;simple name|none&gt;"
+     */
+    static String ffi003Holds() {
         final boolean[] attached = new boolean[1];
         final Throwable[] err = new Throwable[1];
         int r;
@@ -350,9 +367,10 @@ final class Cases {
             });
             r = (int) Native.call_on_thread.invoke(stub, 21);
         } catch (Throwable t) {
-            return false;
+            return "r=threw,attached=" + attached[0] + ",err=" + t.getClass().getSimpleName();
         }
-        return r == 42 && attached[0] && err[0] == null;
+        return "r=" + r + ",attached=" + attached[0]
+                + ",err=" + (err[0] == null ? "none" : err[0].getClass().getSimpleName());
     }
 
     // ------------------------------------------------------------- FFI-004
@@ -452,12 +470,14 @@ final class Cases {
         Defects.nonReentrantCapability = true;
         String p1 = reentrantRun();
         Defects.nonReentrantCapability = false;
-        Chk.control("FFI-004", "nonReentrantCapability", p1 == null, String.valueOf(p1));
+        Chk.control("FFI-004", "nonReentrantCapability", p1 == null, String.valueOf(p1),
+                "deadlock: non-reentrant capability acquire timed out");
 
         Defects.upcallClobbersRoots = true;
         String p2 = reentrantRun();
         Defects.upcallClobbersRoots = false;
-        Chk.control("FFI-004", "upcallClobbersRoots", p2 == null, String.valueOf(p2));
+        Chk.control("FFI-004", "upcallClobbersRoots", p2 == null, String.valueOf(p2),
+                "root loss:");
 
         Chk.verdict("FFI-004", bad == 0 ? "PASS" : "FAIL-IMPLEMENTATION",
                 "required observation names no external policy: absence of deadlock and "
@@ -553,7 +573,9 @@ final class Cases {
         Defects.safeCallKeepsCapability = true;
         String ctl = safeLongCall(300_000L);
         Defects.safeCallKeepsCapability = false;
-        Chk.control("FFI-005", "safeCallKeepsCapability", ctl.startsWith("r=1,"), ctl);
+        // Keeping the capability means no other fiber can unblock the call, so it
+        // must run its whole budget and report r=-1.
+        Chk.control("FFI-005", "safeCallKeepsCapability", ctl.startsWith("r=1,"), ctl, "r=-1,");
 
         Chk.verdict("FFI-005", "PASS",
                 "required observation is self contained: other fibers progress. The "
