@@ -48,6 +48,20 @@ FORBIDDEN = (
     "GHC.Unit",
 )
 
+# Adapter-output prohibition (Goal 0002 AC3). Distinct from GHC-internal
+# import needles. Injected as a whole token in emit files.
+CMM_FORBIDDEN = (
+    "Cmm.Reg",
+    "HpLim",
+    "SpLim",
+    "INFO_TBL",
+    "tables-next-to-code",
+    "BYTE_OFF",
+    "callerSaves",
+    "VanillaReg",
+    "StgReg.Sp",
+)
+
 
 def iter_files(root: Path) -> list[Path]:
     out: list[Path] = []
@@ -64,14 +78,52 @@ def iter_files(root: Path) -> list[Path]:
     return out
 
 
-def scan_file(path: Path) -> list[tuple[int, str]]:
+def scan_file(
+    path: Path, needles: tuple[str, ...] = FORBIDDEN
+) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     text = path.read_text(encoding="utf-8", errors="replace")
     for i, line in enumerate(text.splitlines(), 1):
-        for needle in FORBIDDEN:
+        for needle in needles:
             if needle in line:
                 hits.append((i, needle))
     return hits
+
+
+def check_scan(
+    repo: Path,
+    rel_root: str,
+    needles: tuple[str, ...],
+    hit_prefix: str,
+    pass_msg: str,
+) -> int:
+    """Fail-closed scan of one root. Missing/empty is non-zero."""
+    root = repo / rel_root.rstrip("/")
+    if not root.is_dir():
+        print(
+            f"FAIL-CLOSED: MISSING_DENY_ROOT {rel_root} (empty scan is not a pass)",
+            file=sys.stderr,
+        )
+        return 2
+    files = iter_files(root)
+    if not files:
+        print(
+            f"FAIL-CLOSED: EMPTY_SCAN {rel_root} no scannable files",
+            file=sys.stderr,
+        )
+        return 2
+    hits: list[str] = []
+    for f in files:
+        for line, needle in scan_file(f, needles):
+            rel_f = f.relative_to(repo).as_posix()
+            hits.append(f"{hit_prefix} path={rel_f} line={line} needle={needle}")
+    if hits:
+        for h in hits:
+            print(h, file=sys.stderr)
+        print(f"FAIL-CLOSED: {len(hits)} forbidden hit(s)", file=sys.stderr)
+        return 2
+    print(f"PASS: scanned={len(files)} root={rel_root} {pass_msg}")
+    return 0
 
 
 def effective_deny(repo: Path, deny: tuple[str, ...] | None = None) -> tuple[str, ...]:
@@ -105,7 +157,7 @@ def check(repo: Path, deny: tuple[str, ...] | None = None) -> int:
             return 2
         for f in files:
             scanned += 1
-            for line, needle in scan_file(f):
+            for line, needle in scan_file(f, FORBIDDEN):
                 rel_f = f.relative_to(repo).as_posix()
                 hits.append(
                     f"FORBIDDEN_GHC_INTERNAL path={rel_f} line={line} needle={needle}"
@@ -136,8 +188,21 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="print allow/deny boundary and exit 0 without scanning",
     )
+    p.add_argument(
+        "--cmm-root",
+        default=None,
+        help="scan this repo-relative root for Cmm-level tokens (AC3)",
+    )
     args = p.parse_args(argv)
     deny = tuple(args.deny) if args.deny else None
+    if args.cmm_root:
+        return check_scan(
+            args.repo,
+            args.cmm_root,
+            CMM_FORBIDDEN,
+            "FORBIDDEN_CMM",
+            "no Cmm-level token",
+        )
     if args.print_paths:
         eff = effective_deny(args.repo, deny)
         print("allow=" + ",".join(ALLOW))

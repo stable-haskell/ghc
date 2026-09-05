@@ -1,0 +1,5 @@
+==================== Initial STG: ====================
+UnknownForm.f
+  :: GHC.Internal.Prim.Int# -> GHC.Internal.Prim.Int#
+[GblId, Arity=1] =
+    \r [x] mysteryPrim# [x];

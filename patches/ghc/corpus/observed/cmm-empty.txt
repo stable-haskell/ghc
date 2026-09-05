@@ -1,0 +1,1 @@
+FAIL-CLOSED: MISSING_DENY_ROOT patches/ghc/adapter/missing-emit (empty scan is not a pass)

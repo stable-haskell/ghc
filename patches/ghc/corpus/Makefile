@@ -12,11 +12,13 @@ PYTHON     ?= python3
 OBSERVE    := $(PYTHON) $(OBSERVE_PY)
 IDENTITY   := $(PYTHON) $(ROOT)/patches/ghc/identity/identity.py
 BOUNDARY   := $(PYTHON) $(ROOT)/patches/ghc/identity/boundary.py
+REFUSE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/refuse.py
+EMIT       := $(ROOT)/patches/ghc/adapter/emit
 OUT        := observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
 
-.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty check clean
+.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Goal 0002 corpus STG needles:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -162,8 +164,62 @@ boundary-empty: | $(OUT) ## Empty deny-root must be non-zero
 	R=$$?; echo $$R > $(OUT)/boundary.empty.exit; \
 	test $$R = 2
 
-check: verify-oracle selftest-count counts compare-c5 identity identity-complete identity-dangle identity-collide identity-empty boundary boundary-empty ## Needles + identity + boundary
-	@echo "corpus: needles, identity set, completeness, collision, boundary"
+refuse-c7: dumps ## C7Reject must be refused with location + unpackClosure#
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C7Reject \
+	  > $(OUT)/refuse-c7.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/refuse-c7.exit; \
+	test $$R = 2
+
+refuse-six: dumps ## The other six modules must be accepted
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C1Prim \
+	  > $(OUT)/accept-C1Prim.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C1Prim.exit; exit $$R
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C2Data \
+	  > $(OUT)/accept-C2Data.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C2Data.exit; exit $$R
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C3Clos \
+	  > $(OUT)/accept-C3Clos.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C3Clos.exit; exit $$R
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C4Rec \
+	  > $(OUT)/accept-C4Rec.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C4Rec.exit; exit $$R
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C5Unar \
+	  > $(OUT)/accept-C5Unar.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C5Unar.exit; exit $$R
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --module C6Xmod \
+	  > $(OUT)/accept-C6Xmod.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/accept-C6Xmod.exit; exit $$R
+
+refuse: dumps ## Six accepted, C7 refused; write emit for AC3
+	$(REFUSE) classify --corpus $(CORPUS) --dumps $(OUT) --emit $(EMIT) \
+	  > $(OUT)/refuse-corpus.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/refuse-corpus.exit; exit $$R
+
+refuse-empty: | $(OUT) ## Empty dump dir must be non-zero
+	$(REFUSE) empty --corpus $(CORPUS) --dumps $(OUT)/empty-dumps \
+	  > $(OUT)/refuse-empty.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/refuse-empty.exit; \
+	test $$R = 2
+
+refuse-unknown: | $(OUT) ## Unclassified primop is refused, not unpackClosure#
+	$(REFUSE) unknown --dump $(ROOT)/patches/ghc/adapter/fixtures/unknown-stg.txt \
+	  > $(OUT)/refuse-unknown.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/refuse-unknown.exit; \
+	test $$R = 2
+
+cmm-check: refuse ## Adapter emit contains no Cmm-level tokens
+	$(BOUNDARY) --repo $(ROOT) --cmm-root patches/ghc/adapter/emit \
+	  > $(OUT)/cmm-check.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/cmm-check.exit; exit $$R
+
+cmm-empty: | $(OUT) ## Missing emit root must be non-zero
+	$(BOUNDARY) --repo $(ROOT) --cmm-root patches/ghc/adapter/missing-emit \
+	  > $(OUT)/cmm-empty.log 2>&1; \
+	R=$$?; echo $$R > $(OUT)/cmm-empty.exit; \
+	test $$R = 2
+
+check: verify-oracle selftest-count counts compare-c5 identity identity-complete identity-dangle identity-collide identity-empty boundary boundary-empty refuse-c7 refuse-six refuse refuse-empty refuse-unknown cmm-check cmm-empty ## Needles + identity + refuse + Cmm prohibition
+	@echo "corpus: needles, identity, C7 refuse, six accept, Cmm check"
 
 clean: ## Remove dumps and compiler products
 	rm -rf $(OUT) $(BUILD)

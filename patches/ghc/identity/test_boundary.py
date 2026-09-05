@@ -41,6 +41,40 @@ class BoundaryTests(unittest.TestCase):
             (src / "P.java").write_text(clean, encoding="utf-8")
             self.assertEqual(boundary.check(repo, ("backend/",)), 0)
 
+    def test_cmm_empty_inject_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            emit = repo / "emit"
+            self.assertEqual(
+                boundary.check_scan(
+                    repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm"
+                ),
+                2,
+            )
+            emit.mkdir()
+            clean = "ACCEPT module=C1Prim\n"
+            (emit / "C1Prim.txt").write_text(clean, encoding="utf-8")
+            self.assertEqual(
+                boundary.check_scan(
+                    repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm"
+                ),
+                0,
+            )
+            (emit / "C1Prim.txt").write_text(clean + "Cmm.Reg.Sp\n", encoding="utf-8")
+            self.assertEqual(
+                boundary.check_scan(
+                    repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm"
+                ),
+                2,
+            )
+            (emit / "C1Prim.txt").write_text(clean, encoding="utf-8")
+            self.assertEqual(
+                boundary.check_scan(
+                    repo, "emit", boundary.CMM_FORBIDDEN, "FORBIDDEN_CMM", "no Cmm"
+                ),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

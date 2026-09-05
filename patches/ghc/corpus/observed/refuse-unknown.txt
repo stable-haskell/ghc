@@ -1,0 +1,1 @@
+REFUSE module=UnknownForm source=patches/ghc/adapter/fixtures/unknown-stg.txt:5 form=mysteryPrim# reason=unclassified-stg-form

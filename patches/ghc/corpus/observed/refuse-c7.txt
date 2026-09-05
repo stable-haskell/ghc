@@ -1,0 +1,1 @@
+REFUSE module=C7Reject source=oracle/0002/corpus/C7Reject.hs:15 form=unpackClosure# reason=info-table-pointer-and-raw-closure-payload

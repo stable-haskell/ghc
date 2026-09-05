@@ -1,0 +1,1 @@
+FAIL-CLOSED: EMPTY_INPUT: no corpus STG dumps

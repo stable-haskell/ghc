@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Adapter STG classifier (Goal 0002 AC6).
+
+Accepts the six corpus modules whose STG primop applications are on the
+allow-list. Refuses ``unpackClosure#`` with source location + form +
+reason. Any other primop application is UNKNOWN and refused (fail-closed).
+Empty dump input is non-zero.
+
+Dump headers are checked via ``observe.load_text``. Module names come
+from ``identity.MODULES``. Not a fourth dump-inspection tool.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+SENTINEL = Path(__file__).resolve().parents[1] / "sentinel"
+IDENTITY = Path(__file__).resolve().parents[1] / "identity"
+sys.path.insert(0, str(SENTINEL))
+sys.path.insert(0, str(IDENTITY))
+import identity  # noqa: E402
+import observe  # noqa: E402
+
+# Same-line STG primop/constructor application: `name# [args]`.
+PRIMOP_APPLY = re.compile(r"([A-Za-z+*-][A-Za-z0-9]*)#[ \t]+\[")
+
+# Known-unsupported (C7Reject). Reason is the slice-2 justification.
+DENY_FORMS = {
+    "unpackClosure": "info-table-pointer-and-raw-closure-payload",
+}
+
+# Primop/constructor applications observed in C1–C6 Initial STG at -O0.
+ALLOW_FORMS = {
+    "+",
+    "D",
+    "I",
+    "int2Double",
+}
+
+ACCEPT_MODULES = (
+    "C1Prim",
+    "C2Data",
+    "C3Clos",
+    "C4Rec",
+    "C5Unar",
+    "C6Xmod",
+)
+
+
+def dump_path(dumps: Path, module: str) -> Path:
+    return dumps / f"{module}-stg.txt"
+
+
+def display_path(hs: Path) -> str:
+    s = hs.as_posix()
+    for marker in ("oracle/0002/corpus/", "patches/ghc/adapter/"):
+        if marker in s:
+            return s[s.index(marker) :]
+    return hs.name
+
+
+def source_location(hs: Path, form: str) -> str:
+    """Prefer the use site (`= … form`) over import/comment lines."""
+    shown = display_path(hs)
+    if not hs.is_file():
+        return f"{shown}:0"
+    use: list[int] = []
+    mention: list[int] = []
+    for i, line in enumerate(hs.read_text(encoding="utf-8").splitlines(), 1):
+        if form not in line:
+            continue
+        mention.append(i)
+        if "=" in line and not line.lstrip().startswith("--"):
+            use.append(i)
+    line = use[0] if use else (mention[0] if mention else 0)
+    return f"{shown}:{line}"
+
+
+def forms_in_dump(text: str) -> list[str]:
+    return PRIMOP_APPLY.findall(text)
+
+
+def classify_text(
+    module: str,
+    dump_text: str,
+    hs: Path,
+) -> tuple[str, str]:
+    """Return (ACCEPT|REFUSE, diagnostic)."""
+    forms = forms_in_dump(dump_text)
+    for form in forms:
+        if form in DENY_FORMS:
+            loc = source_location(hs, form + "#")
+            reason = DENY_FORMS[form]
+            msg = (
+                f"REFUSE module={module} source={loc} "
+                f"form={form}# reason={reason}"
+            )
+            return "REFUSE", msg
+        if form not in ALLOW_FORMS:
+            loc = source_location(hs, form + "#")
+            msg = (
+                f"REFUSE module={module} source={loc} "
+                f"form={form}# reason=unclassified-stg-form"
+            )
+            return "REFUSE", msg
+    return "ACCEPT", f"ACCEPT module={module}"
+
+
+def classify_module(
+    corpus: Path,
+    dumps: Path,
+    module: str,
+    header: str = observe.PRE_HEADER,
+) -> tuple[str, str]:
+    path = dump_path(dumps, module)
+    text = observe.load_text(path)
+    if text is None:
+        raise FileNotFoundError(str(path))
+    if header not in text:
+        raise ValueError(f"dump {path} missing header {header!r}")
+    hs = corpus / f"{module}.hs"
+    return classify_text(module, text, hs)
+
+
+def classify_all(
+    corpus: Path,
+    dumps: Path,
+    header: str = observe.PRE_HEADER,
+) -> list[tuple[str, str, str]]:
+    present = [m for m in identity.MODULES if dump_path(dumps, m).is_file()]
+    if not present:
+        raise ValueError("EMPTY_INPUT: no corpus STG dumps")
+    missing = [m for m in identity.MODULES if m not in present]
+    if missing:
+        raise ValueError(
+            f"EMPTY_INPUT: missing dumps for {missing}; expected {list(identity.MODULES)}"
+        )
+    out: list[tuple[str, str, str]] = []
+    for mod in identity.MODULES:
+        status, msg = classify_module(corpus, dumps, mod, header)
+        out.append((mod, status, msg))
+    return out
+
+
+def write_emit(emit: Path, results: list[tuple[str, str, str]]) -> None:
+    emit.mkdir(parents=True, exist_ok=True)
+    for mod, status, msg in results:
+        if status == "ACCEPT":
+            (emit / f"{mod}.txt").write_text(msg + "\n", encoding="utf-8")
+        else:
+            # Do not emit accepted output for a refused module.
+            refused = emit / f"{mod}.refuse"
+            refused.write_text(msg + "\n", encoding="utf-8")
+            acc = emit / f"{mod}.txt"
+            if acc.is_file():
+                acc.unlink()
+
+
+def cmd_classify(args: argparse.Namespace) -> int:
+    try:
+        if args.module:
+            status, msg = classify_module(
+                args.corpus, args.dumps, args.module, args.header
+            )
+            results = [(args.module, status, msg)]
+        else:
+            results = classify_all(args.corpus, args.dumps, args.header)
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"FAIL-CLOSED: {exc}", file=sys.stderr)
+        return 2
+    if args.emit is not None:
+        write_emit(args.emit, results)
+    refused = False
+    for _mod, status, msg in results:
+        if status == "REFUSE":
+            print(msg, file=sys.stderr)
+            refused = True
+        else:
+            print(msg)
+    if args.module:
+        return 2 if refused else 0
+    # Whole corpus: success only if C7 refused AND the six accepted.
+    by = {m: s for m, s, _ in results}
+    six_ok = all(by.get(m) == "ACCEPT" for m in ACCEPT_MODULES)
+    c7_refused = by.get("C7Reject") == "REFUSE"
+    if six_ok and c7_refused:
+        print("CORPUS: six accepted, C7Reject refused")
+        return 0
+    print("FAIL-CLOSED: corpus accept/refuse split not satisfied", file=sys.stderr)
+    return 2
+
+
+def cmd_empty(args: argparse.Namespace) -> int:
+    dumps = args.dumps
+    if dumps.is_dir() and any(dump_path(dumps, m).is_file() for m in identity.MODULES):
+        print("FAIL-CLOSED: empty check invoked on a non-empty dump dir", file=sys.stderr)
+        return 2
+    print("FAIL-CLOSED: EMPTY_INPUT: no corpus STG dumps", file=sys.stderr)
+    return 2
+
+
+def cmd_unknown(args: argparse.Namespace) -> int:
+    text = observe.load_text(args.dump)
+    if text is None:
+        return 2
+    if args.header not in text:
+        print(f"FAIL-CLOSED: dump missing header {args.header!r}", file=sys.stderr)
+        return 2
+    status, msg = classify_text("UnknownForm", text, args.dump)
+    if status != "REFUSE" or "unclassified-stg-form" not in msg:
+        print(f"FAIL-CLOSED: expected unclassified refuse, got {msg}", file=sys.stderr)
+        return 2
+    print(msg, file=sys.stderr)
+    return 2
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--corpus", type=Path, required=True)
+    common.add_argument("--dumps", type=Path, required=True)
+    common.add_argument("--header", default=observe.PRE_HEADER)
+
+    cl = sub.add_parser("classify", parents=[common])
+    cl.add_argument("--module", default=None)
+    cl.add_argument("--emit", type=Path)
+    cl.set_defaults(func=cmd_classify)
+
+    em = sub.add_parser("empty", parents=[common])
+    em.set_defaults(func=cmd_empty)
+
+    un = sub.add_parser("unknown")
+    un.add_argument("--dump", type=Path, required=True)
+    un.add_argument("--header", default=observe.PRE_HEADER)
+    un.set_defaults(func=cmd_unknown)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

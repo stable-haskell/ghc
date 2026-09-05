@@ -1,0 +1,1 @@
+PASS: scanned=6 root=patches/ghc/adapter/emit no Cmm-level token
