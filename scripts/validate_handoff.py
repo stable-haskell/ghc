@@ -23,12 +23,20 @@ SKIP_DIR_NAMES = {
 }
 
 
+MANIFEST_EXCLUDE = {"SHA256SUMS", "MANIFEST.json", "state/leases.json"}
+
+
 def iter_repo_files():
     for path in ROOT.rglob("*"):
         if not path.is_file():
             continue
         rel_parts = path.relative_to(ROOT).parts
         if any(part in SKIP_DIR_NAMES for part in rel_parts):
+            continue
+        # Must mirror scripts/update_hashes.py EXCLUDE exactly, or the manifest
+        # and the validator disagree about which files are covered. See the
+        # rationale there.
+        if path.relative_to(ROOT).as_posix() in MANIFEST_EXCLUDE:
             continue
         yield path
 
@@ -161,7 +169,11 @@ for path in iter_repo_files():
 
 def iter_handoff_paths():
     """Paths in MANIFEST.json: git-tracked files when in a repository."""
-    exclude = {"MANIFEST.json", "SHA256SUMS"}
+    # Must mirror scripts/update_hashes.py EXCLUDE exactly, or the manifest and
+    # the validator disagree about which files are covered. state/leases.json is
+    # transient coordination state that agents mutate during normal operation;
+    # see the rationale in update_hashes.py.
+    exclude = {"MANIFEST.json", "SHA256SUMS", "state/leases.json"}
     suffixes = (".zip", ".hi", ".o")
     proc = subprocess.run(
         ["git", "ls-files"],

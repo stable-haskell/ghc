@@ -7,7 +7,22 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDE = {"SHA256SUMS", "MANIFEST.json"}
+# `state/leases.json` is TRANSIENT COORDINATION STATE, not evidence. Agents
+# mutate it whenever they acquire or release a lease, which is normal operation
+# and can happen at any moment -- including while a gate is validating. Pinning
+# it in the integrity manifest therefore GUARANTEES the manifest goes stale
+# during ordinary multi-agent work: it red-gated the supervisor twice on
+# 2026-09-05, once mid-Goal-0001-completion and once mid-Goal-0002, in both
+# cases for a file the change under test could not reach.
+#
+# It stays TRACKED, so the lease history remains auditable in git. It is only
+# excluded from the hash manifest, whose job is detecting UNEXPECTED change to
+# evidence and source. A file expected to change constantly cannot serve that
+# job and only produces false reds.
+#
+# This exclusion is exactly one path. Nothing else may be added without the
+# same argument.
+EXCLUDE = {"SHA256SUMS", "MANIFEST.json", "state/leases.json"}
 SKIP_DIR_NAMES = {
     ".git",
     ".worktrees",

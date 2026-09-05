@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7026,
+  "file_count": 7027,
   "files": [
     {
       "path": ".envrc",
@@ -32955,6 +32955,11 @@
       "sha256": "b3054f92286b879d53ff635746f9f34c2c1f45cb83e43b1c677d68a0d1140d90"
     },
     {
+      "path": "oracle/0002/corpus/MANIFEST.md",
+      "bytes": 4029,
+      "sha256": "6f576e877814250a8b54da57a2abc1f8eecea2b631926924f4d713134611675f"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-05T230000Z-0002-pre-execution-reconciliation/README.md",
       "bytes": 4473,
       "sha256": "b2537262bf6ae2ad9b764c59aac9984df52882af8a099a6794c0083e3735ae9e"
@@ -33201,13 +33206,13 @@
     },
     {
       "path": "scripts/update_hashes.py",
-      "bytes": 2053,
-      "sha256": "7360bc87c6053fdc56c73f5961a4555cf5e40b47baf8d6ea444f5d6b230b4eda"
+      "bytes": 2961,
+      "sha256": "3cc57ea4c6df8babedddeb8b07f12275e700e1ea7d46aac56a108f7872ed9abe"
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 8557,
-      "sha256": "b2ba09442a12f55de39fd167ec46c7c426b4721d88de54888dff317e9cd622d9"
+      "bytes": 9207,
+      "sha256": "008e1cb62aa03cf34f2ac090258f8081b4f7113aa712d1381a1b5300019d2361"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
@@ -33865,11 +33870,6 @@
       "sha256": "37e14cbac40fd00dd25a5262a5aa785e04e8704611b7c9917e5ea50ab9215908"
     },
     {
-      "path": "state/leases.json",
-      "bytes": 2841,
-      "sha256": "207b55f777421d4a4db8e0c418269c317da6ebaf5c337a650343a6c45ce13e78"
-    },
-    {
       "path": "tests/docs/__init__.py",
       "bytes": 38,
       "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
@@ -33943,6 +33943,11 @@
       "path": "tests/foundation/test_manifest.py",
       "bytes": 12584,
       "sha256": "551c7d10de145debf176fed80dd5d8043fc183e73513749a740818ceccf739b5"
+    },
+    {
+      "path": "tests/foundation/test_manifest_excludes_lease_state.py",
+      "bytes": 3645,
+      "sha256": "d0772a648d5e47405f49449d38cb93f2476b5e659fc39ba6eadd307b80184dfd"
     },
     {
       "path": "tests/foundation/test_oracle.py",

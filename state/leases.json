@@ -90,6 +90,34 @@
       ],
       "started_at": "2026-09-05T06:42:55+00:00",
       "expires_at": "2026-09-05T18:42:55Z",
+      "status": "completed"
+    },
+    {
+      "run_id": "0002-hook-sentinel",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-hook-sentinel",
+      "worktree": ".worktrees/0002-hook-sentinel",
+      "allow_paths": [
+        "patches/ghc/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T09:00:18+00:00",
+      "expires_at": "2026-09-05T21:00:18+00:00",
       "status": "active"
     }
   ]
