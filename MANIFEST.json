@@ -401,8 +401,8 @@
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
-      "bytes": 9803,
-      "sha256": "0e75e94b6334f1821367a1bb063ca82e7f35699c8b6e4631533b15be0d665e00"
+      "bytes": 9802,
+      "sha256": "4c14e37067585f550c572c34823a827db8ba219f1687d318f349804c22eb1b82"
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3142,
-      "sha256": "668376efeeeb8936e84f029c926ce54b8447b4a0a67037fe221e67ef17d5ba92"
+      "bytes": 3141,
+      "sha256": "81d89d1caad8bfeb7a7d27b0380998a9ecb670caf54c8e2dd27a91e82d56638e"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -33851,8 +33851,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10730,
-      "sha256": "5817fd207f0a216b1c3bfe8926ad4a5f497ade9ee5d9e77fb07e274aea1b8431"
+      "bytes": 10731,
+      "sha256": "37e14cbac40fd00dd25a5262a5aa785e04e8704611b7c9917e5ea50ab9215908"
     },
     {
       "path": "state/leases.json",

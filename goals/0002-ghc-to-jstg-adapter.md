@@ -1,6 +1,6 @@
 # Goal 0002 — Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export
 
-- **Status:** blocked
+- **Status:** active
 - **Mode:** compiler implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0002",
   "goals": [
     {
       "id": "0000",
@@ -34,7 +34,7 @@
       "id": "0002",
       "slug": "ghc-to-jstg-adapter",
       "title": "Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export",
-      "status": "blocked",
+      "status": "active",
       "depends_on": [
         "0001"
       ],
