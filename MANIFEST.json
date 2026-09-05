@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7225,
+  "file_count": 7232,
   "files": [
     {
       "path": ".envrc",
@@ -32961,8 +32961,8 @@
     },
     {
       "path": "oracle/0002/AC-STATUS.md",
-      "bytes": 8604,
-      "sha256": "e887142f1a96617b1b9fb91ecd83de944e1f15cfabbd63efd20ac3b13c76c445"
+      "bytes": 9620,
+      "sha256": "bc103db0e9ff116b9f5ec002aa1f66dfaea4fcfd5224b0bdaed329114aca17be"
     },
     {
       "path": "oracle/0002/corpus/C1Prim.hs",
@@ -33100,6 +33100,11 @@
       "sha256": "bd3c44318fe48c9b8df0e58dec448b50d5c585ad74051bf822592defa1e71c42"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-overlay-built/AC8-MORE-PLUGINS-REPORT.md",
+      "bytes": 3964,
+      "sha256": "7dd9825f88f9f7392069d506eaa7f81cf5b24e7301b16c84f677c46593a32622"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-overlay-built/AC8-PLUGIN-REPORT.md",
       "bytes": 3106,
       "sha256": "bf55428e3e80b640395e1cb15b391c65a2c96fa8bf51316f775090ce7e499a45"
@@ -33198,6 +33203,11 @@
       "path": "patches/ghc/README.md",
       "bytes": 2308,
       "sha256": "df6208d87fe9107d26f3104ac46db8f2ee27ac193ab71a7f99693ed32fd785df"
+    },
+    {
+      "path": "patches/ghc/ac8_more_plugins_rerun.py",
+      "bytes": 9033,
+      "sha256": "f121d7cd744cd60e0b1af08a4240a7270d657055cd8880ab4f7b3a7bae14c32e"
     },
     {
       "path": "patches/ghc/ac8_plugin_rerun.py",
@@ -33910,6 +33920,16 @@
       "sha256": "d2f5f7af8ea01bf42b4240a05787556a6eecb72d3da387f22cc1752b0e939f17"
     },
     {
+      "path": "patches/ghc/plugin/Ac8Frontend.hs",
+      "bytes": 732,
+      "sha256": "5093a074e6188f15ec47f71797a1291b60c16bd0f6118baed8ae83a71b778606"
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8FrontendTarget.hs",
+      "bytes": 278,
+      "sha256": "abad3e49c3f1c87eaf30b6355dd7ddf3bcb5b43fde675c70a74cac1dbdad66d4"
+    },
+    {
       "path": "patches/ghc/plugin/Ac8Marker.hs",
       "bytes": 736,
       "sha256": "99000eda7b27d114d9fd94339c4c0752d3461758bb907ca3c65a2ef80d399d2d"
@@ -33920,9 +33940,24 @@
       "sha256": "c102123d60ea51f8a571b52ec70da1ecffb83c2926cbf4b39fcd69ae103ceaaa"
     },
     {
+      "path": "patches/ghc/plugin/Ac8TcDefs.hs",
+      "bytes": 346,
+      "sha256": "f7be28437b2b3a7033a4905340ca97f7a72676b71a1ead13ee3ed90da023c6b5"
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8TcPlugin.hs",
+      "bytes": 1719,
+      "sha256": "aba6905f795609a7140f059beaba68d706df4a08a125334b4df3bfc2b146760e"
+    },
+    {
+      "path": "patches/ghc/plugin/Ac8TcTarget.hs",
+      "bytes": 401,
+      "sha256": "4fbf7bf83636302734c60123b955393533d2f07f6a40ce0a6d867f34015a8b2f"
+    },
+    {
       "path": "patches/ghc/rerun_criteria.py",
-      "bytes": 6049,
-      "sha256": "ed1f9e6d5feb96bdf1ac650d908fa38eea93d3496a606083a24d8cda62eaa068"
+      "bytes": 6183,
+      "sha256": "d363e3c194f3809a5a66f1a4b892d0dd85257f91f5182944de7b399b5bebc3ba"
     },
     {
       "path": "patches/ghc/sentinel/.gitignore",
