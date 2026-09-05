@@ -6529,7 +6529,7 @@ e0a47cde91f40a3d643c3492d3759ddeb5283bf2bf6678d170928bf93d00bb96  oracle/0001/ev
 2abf586e3cc8c411b6559bf1eabe334b2918bcc614927ad3bc327b2f5348cf30  oracle/0001/evidence/2026-09-05T130000Z-0001-errata-deadlock-build-break-and-root-spike-gate/README.md
 adf3bfd5dab7b0264a9757cfd76665a6491910f36d92b5880f4450a96993f43e  oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/README.md
 9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f  oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/ffi-cases.txt
-37b70a3f7f13ae50a83b95ff4f610297aad7cb5ad6973992ede96ad5ff38be55  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/ADDENDUM-stack-host-dependence.md
+3b2769c466a5be67d2a0b683a93d9a97c1b4bb3b3c73e2d44f193857544b923d  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/ADDENDUM-stack-host-dependence.md
 031809346b4d2dc86913b544808b7e2265070a9a43cf96a3acb750b653f42c85  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md
 e4bf48e447b69730c1f6398dccad1f7ee8388e533f6a9ce4127962b103f03c81  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-after-widening.log
 69044102368342876357b02d42b52c47e1330765cb987b3bbe8f253a4b3f1cb9  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-before-widening.log
@@ -6570,6 +6570,7 @@ bda60f3b3486f5b906e29b91ea3d192b299ca7dce1e78a0bf7da1d4c7f26becc  oracle/0001/ev
 23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27  oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-18.txt
 23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27  oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-19.txt
 23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27  oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-20.txt
+6b88f3cafa339588fe5393049e56f871e069e2e276d9a3845d221161642afa1b  oracle/0001/evidence/2026-09-05T170000Z-0001-errata-storage-fault-claim-and-review/README.md
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -6707,12 +6708,13 @@ bb03c0b4e7b3ebee9782266f042af32220c199cc0548e79f92c8d0c827ca2f85  spikes/reachab
 399588fdc1b0821bdb3b25f90a20fae65ffda4f15dcf3b674398ac23c782c4df  spikes/reachability/src/ghcjvm/reachability/WeakRecord.java
 3c385a5f925a7413c28121de1a5088603ddd1af69056a1b1af88027110394f3d  spikes/stack/.gitignore
 9c90091bca94cd921556f9557838c54ed09a0aaa0e6f5c62bcddfba96a413f5e  spikes/stack/Makefile
-d2959b5757975742c94dc939a3529eebd1448e33fa1c7f9ab265f2e22a46c6b3  spikes/stack/results/stack-cases.txt
+b111f9aca5c79520fc606e6d6fc224b9b445afe7e815d17e3688a7b6e47c96f5  spikes/stack/results/stack-cases.txt
 588aa662e0ca48c030b739056b6f44cf8aede87f924dffa68ac935bd75142721  spikes/stack/src/jvmghc/spike/stack/Cases.java
 3d8bfc1cba9776601f1794c0b78be1d90b17ba9db57515621266f4afab07bb28  spikes/stack/src/jvmghc/spike/stack/Cases2.java
 338eb65a186c9d54424d03170f4547d1a30f3f43c4a1e2245292ddc4f854c09c  spikes/stack/src/jvmghc/spike/stack/Chk.java
+c0acd425e69396caac7bbf64b74f3dd5f7270196b2f0950ae8d1a8921a892e8d  spikes/stack/src/jvmghc/spike/stack/HostEnv.java
 acb53c24769a6e11e6a4483a9821834ad9cd2d0361a5971bc2dfe4a55361662a  spikes/stack/src/jvmghc/spike/stack/Machine.java
-36e44df9406171e5c31bacdb745dc3beb0433d041e5ebffc97039f7bfd007cae  spikes/stack/src/jvmghc/spike/stack/Main.java
+3812e9877a8940ab2e02e36a515055957a251c764e2086b1d97d28c6e289bdac  spikes/stack/src/jvmghc/spike/stack/Main.java
 0928b3bf005d129e3c619cf1691c8063783b2b4fc634993d46435f03e2b82503  spikes/stack/src/jvmghc/spike/stack/Progs.java
 24653ed2585e84c459a37094804d7bcd21b0b3c309789fc57f486e42644837c0  spikes/stack/src/jvmghc/spike/stack/Rt.java
 98f317a9d963b560868f64de8a0bff8f109b6dfa2f7f92e9562156f160791aaf  spikes/stack/src/jvmghc/spike/stack/Thresholds.java

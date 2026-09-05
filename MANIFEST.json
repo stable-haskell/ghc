@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7007,
+  "file_count": 7009,
   "files": [
     {
       "path": ".envrc",
@@ -32661,8 +32661,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/ADDENDUM-stack-host-dependence.md",
-      "bytes": 3054,
-      "sha256": "37b70a3f7f13ae50a83b95ff4f610297aad7cb5ad6973992ede96ad5ff38be55"
+      "bytes": 4822,
+      "sha256": "3b2769c466a5be67d2a0b683a93d9a97c1b4bb3b3c73e2d44f193857544b923d"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md",
@@ -32863,6 +32863,11 @@
       "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-20.txt",
       "bytes": 159,
       "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T170000Z-0001-errata-storage-fault-claim-and-review/README.md",
+      "bytes": 6704,
+      "sha256": "6b88f3cafa339588fe5393049e56f871e069e2e276d9a3845d221161642afa1b"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -33551,8 +33556,8 @@
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 14624,
-      "sha256": "d2959b5757975742c94dc939a3529eebd1448e33fa1c7f9ab265f2e22a46c6b3"
+      "bytes": 921,
+      "sha256": "b111f9aca5c79520fc606e6d6fc224b9b445afe7e815d17e3688a7b6e47c96f5"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
@@ -33570,14 +33575,19 @@
       "sha256": "338eb65a186c9d54424d03170f4547d1a30f3f43c4a1e2245292ddc4f854c09c"
     },
     {
+      "path": "spikes/stack/src/jvmghc/spike/stack/HostEnv.java",
+      "bytes": 5854,
+      "sha256": "c0acd425e69396caac7bbf64b74f3dd5f7270196b2f0950ae8d1a8921a892e8d"
+    },
+    {
       "path": "spikes/stack/src/jvmghc/spike/stack/Machine.java",
       "bytes": 21951,
       "sha256": "acb53c24769a6e11e6a4483a9821834ad9cd2d0361a5971bc2dfe4a55361662a"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Main.java",
-      "bytes": 5044,
-      "sha256": "36e44df9406171e5c31bacdb745dc3beb0433d041e5ebffc97039f7bfd007cae"
+      "bytes": 5628,
+      "sha256": "3812e9877a8940ab2e02e36a515055957a251c764e2086b1d97d28c6e289bdac"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Progs.java",

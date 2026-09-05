@@ -51,3 +51,38 @@ not.
 
 NOT CITABLE: `JOINT stack: PASS-WITH-BOUND` without naming the invocation it
 was measured under.
+
+
+## CORRECTION 2026-09-05: this addendum overstated the pre-fix stability
+
+The table above reports `-Xss1m -Xint` and `-Xss2m -Xint` as host
+StackOverflowError / exit 1 / JOINT UNRESOLVED, and describes the matrix as
+"three runs per invocation, stable within each".
+
+That is not reliable. A later measurement found `-Xss1m -Xint` producing
+JOINT PASS-WITH-BOUND at exit 0 on this same host: whether the ping/pong
+recursion at n=2000 overflows under the interpreter is NOT guaranteed, and the
+three runs recorded above happened to fall on one side of it.
+
+The correction makes the environment defect WORSE, not better. Before the
+declared-environment check, the joint verdict under `-Xint` was
+NONDETERMINISTIC -- sometimes PASS-WITH-BOUND, sometimes UNRESOLVED via an
+escaped StackOverflowError. A verdict that varies run to run on identical flags
+is a stronger reason to assert the environment than a verdict that is merely
+wrong on some hosts.
+
+RESOLVED. `HostEnv` now measures the effective stack size and JIT mode at
+runtime, and the spike refuses to grade outside declared support. Measured in
+the main checkout after the repair:
+
+    -Xss1m JIT      support=inside    JOINT PASS-WITH-BOUND   exit 0
+    -Xss1m -Xint    support=outside   JOINT UNRESOLVED        exit 1
+    -Xss512k        support=outside   JOINT UNRESOLVED        exit 1
+
+with the reason NAMED in the artifact -- "environment outside declared support:
+measured ... vs required ..." -- and ZERO escaped StackOverflowErrors in either
+out-of-support arm. The failure mode is now a deliberate null rather than a
+crash that happens to produce one.
+
+Declaring JIT-on as required NARROWS the claim; it does not widen it. The
+`-Xint` run that happened to pass is not treated as the joint's environment.
