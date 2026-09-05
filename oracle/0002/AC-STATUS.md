@@ -25,7 +25,7 @@ history is below it and is labelled as history.
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
-Measured 2026-09-06 at `3a438c54`: 71 unit tests (refuse 29, bundle 13,
+Measured 2026-09-06 at `3a438c54`: 76 unit tests (refuse 34, bundle 13,
 identity 11, boundary 8, observe 10); `rerun_criteria.py` 15 arms, 0 failed;
 `ac4_rerun.py` 3 builds at 3 distinct paths, one hash, control moves it;
 `ac8_rerun.py` PASS; bundle `9917dd52`.
@@ -114,7 +114,6 @@ byte-comparable with the pinned oracle. See
 
 ## Open work
 
-  * **AC8** — plugin fixture, or UNRESOLVED with evidence.
   * **AC10** — TEN reviews plus a periodic whole-tree review, every one
     finding a defect in the previous repair. Six of the ten were in one
     predicate, `_in_type_position`; the tenth found a false verdict of the
@@ -136,9 +135,12 @@ byte-comparable with the pinned oracle. See
     See `evidence/2026-09-06-corpus-phase-mismatch/GETCASTS-REPORT.md`.
   * **Corpus coverage** — one unboxed-sum shape, so the allowlist is
     under-exercised.
-  * **`(#,#)`** — unboxed tuple/sum constructors are not tokenised. Widening
-    the token also matches type positions; this needs context, not a wider
-    regex.
+  * **`(#,#)` — CLOSED** (`7fb2bfe3`). Unboxed tuple and sum constructor
+    APPLICATIONS are now seen. The discriminator is that GHC prints a
+    constructor NAME as commas/bars with no content, so `\(\#,*#\)` matches
+    the DataCon; a naive `\(#..#\)` blob also matches `unpackClosure#`'s
+    return type, which is the trap that kept this open. Measured: blob hits
+    C7Reject once, discriminator zero times.
 
 ## Review history — what was found, and what closed it
 
@@ -173,6 +175,16 @@ All ten reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
 | 8-3 | HIGH | `make check OUT=…` still rewrote committed files | `3a438c54` |
 | 8-4 | HIGH | the only negative control could not say why it fired | `3a438c54` |
 | 8-5 | MED | STG before the banner was invisible | `3a438c54` |
+| 9-1 | HIGH | nested binder signatures unprotected; first fix was a NO-OP | `38913373` |
+| 9-2 | HIGH | committed AC4/AC6 artifacts were two fixes stale | `fd4227cf` |
+| 9-3 | MED | a default-on warning would fail-close every consumer | `dfd3e4c4` |
+| 9-4 | MED | AC1's property still labelled AC8 in the harness | `dfd3e4c4` |
+| 10-1 | HIGH | **AC8 frontend verdict false; its arm could not fail** | `6b4c3415` |
+| 10-2 | MED | round-9 evidence unfiled while code cited it | `5f203746` |
+| 10-3 | LOW | `stg_body` strict against `--make` stdout | `dfd3e4c4` |
+| 11-1 | MED | the discriminator's stated premise was false | comment |
+| 11-2 | MED | propagation scope stated absolutely; libraries out of scope | comment |
+| 11-3 | MED | this file understated the tree in four places | here |
 
 Three of these were false claims by the supervisor rather than code defects:
 F7's prose, R1 recorded closed against part of its content, and 8-1, which

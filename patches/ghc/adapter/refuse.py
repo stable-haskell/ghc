@@ -56,6 +56,16 @@ import observe  # noqa: E402
 # (UbxApply, UbxMore, UbxTypeOnly, C5Unar, C7Reject). A blob `\(#..#\)`
 # matches BOTH and is the Addr# trap; `\(\#,*#\)` matches only the
 # DataCon name. C7Reject's return type yields ZERO matches.
+#
+# 2026-09-06 eleventh AC10 review, finding 1. The original wording of this
+# comment claimed a TYPE always "carries content between the delimiters".
+# That is FALSE: an unsaturated unboxed-tuple tycon prints as its bare name,
+# `Proxy (#,#)`, measured. The pattern is still correct, for a different
+# reason than was claimed -- `_in_type_position` suppresses the token, and
+# UNBOXED_CON only ADDS to a list that classify_text scans for the first
+# DENY/unlisted entry, so a spurious match can never HIDE a refusal. The
+# saturated unit type `(# #)` is missed correctly. Keeping a right answer
+# with a wrong rationale is how the next repair goes astray.
 UNBOXED_CON = re.compile(
     r"(\(\#,*#\)|\(#(?:\s*_\||\s*\|_|\s*\|)+\s*#\))"
 )
@@ -202,6 +212,14 @@ ALLOW_FORMS = {
     "(#,#)",
     "(#,,#)",
     "(#,,,#)",
+    # NOTE, eleventh review finding 4: the five sum entries and the 3-, 4- and
+    # 0-tuple entries are exercised by NO pinned artifact, and the sums are
+    # provably unreachable in the classified phase -- unarise eliminates them,
+    # and ac8_rerun measures them pre=1 post=0. They are kept for the
+    # `--header 'Initial STG:'` mode, which reads the pre-unarise phase, and
+    # for no other reason. Allowing an impossible form is inert, but an
+    # unexercised allowlist entry is how the phase mismatch hid, so the reason
+    # is written down rather than assumed.
     # Unboxed sum DataCon applications, pre-unarise only. Same reachability
     # as the tuple cons: they pack a tag and fields, they do not inspect
     # an info table or raw closure. Unarise eliminates them (invariants
