@@ -21,18 +21,18 @@ history is below it and is labelled as history.
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED |
-| 8 | plugin transformations appear in exported output | DEMONSTRATED (Core + tc; frontend N/A) |
+| 8 | plugin transformations appear in exported output | DEMONSTRATED (all three kinds) |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
 Measured 2026-09-06 at `3a438c54`: 71 unit tests (refuse 29, bundle 13,
-identity 11, boundary 8, observe 10); `rerun_criteria.py` 13 arms, 0 failed;
+identity 11, boundary 8, observe 10); `rerun_criteria.py` 15 arms, 0 failed;
 `ac4_rerun.py` 3 builds at 3 distinct paths, one hash, control moves it;
 `ac8_rerun.py` PASS; bundle `9917dd52`.
 
 Reproduce:
 
-    python3 patches/ghc/rerun_criteria.py        # 12 arms
+    python3 patches/ghc/rerun_criteria.py        # 15 arms
     python3 patches/ghc/adapter/ac4_rerun.py     # AC4
     python3 patches/ghc/ac8_rerun.py             # phase check, needs the overlay
 
@@ -68,13 +68,17 @@ checkout, not taken from the delegate's report.
     `mkNumLitTy 434343`; `434343##` is present with `-fplugin` and absent
     without. Verified in source that it is a real `tcPlugin`, not a Core pass
     wearing the name.
-  * **Frontend** — **UNRESOLVED-BY-CONSTRUCTION**, with evidence both ways. A
-    `FrontendPlugin` REPLACES the compilation pipeline, so there is no exported
-    STG to inspect. Measured: the plugin RAN (`AC8-FRONTEND-RAN` present) and
-    the adapter header was ABSENT; the control shows the adapter header IS
-    present for the same module compiled without `--frontend`. So this is not
-    "we could not make it work" — the criterion's question is not well posed
-    for this plugin kind, and the wording is what needs deciding.
+  * **Frontend** — DEMONSTRATED. `Ac8FrontendRw.hs` installs a static Core pass
+    AND drives the pipeline (`setTargets`, `load LoadAllTargets`); the rewrite
+    `515151#` is present in the adapter dump under `--frontend` and absent
+    without it.
+
+    **This was recorded UNRESOLVED-BY-CONSTRUCTION and that was false** (tenth
+    review, finding 1). The old fixture never called `GHC.load`, so the absence
+    of STG was chosen by the fixture, and the arm asserted the absence of
+    output it had declined to generate — it could not fail. The supervisor
+    asked the reviewer whether the verdict was "sound or an excuse" and then
+    accepted the excuse.
 
 Reproduce: `python3 patches/ghc/ac8_plugin_rerun.py` (Core) and
 `python3 patches/ghc/ac8_more_plugins_rerun.py` (typechecker + frontend). Both
@@ -111,8 +115,18 @@ byte-comparable with the pinned oracle. See
 ## Open work
 
   * **AC8** — plugin fixture, or UNRESOLVED with evidence.
-  * **AC10** — eight reviews, every one finding a defect in the previous
-    repair. Six of the eight were in one predicate, `_in_type_position`.
+  * **AC10** — TEN reviews plus a periodic whole-tree review, every one
+    finding a defect in the previous repair. Six of the ten were in one
+    predicate, `_in_type_position`; the tenth found a false verdict of the
+    supervisor's instead.
+
+    Reviews 7, 8, 9 and 10 each attacked the FAIL-OPEN direction — a real
+    application hidden inside a signature region and silently ACCEPTED — and
+    none produced one. Round 10 swept 222 tokens across 7 corpus dumps, 8
+    fixtures and 12 scratch dumps: 124 suppressed, 12 application-shaped, all
+    12 genuine type mentions. Four independent clearances is enough; the next
+    round should spend its budget on the corpus's unexercised shapes, not on
+    this predicate.
   * **`getCasts`** — same-width Int/Word and integer widen/narrow are
     ALLOW-able on `word2Int#`'s ground but were NOT added, because no pinned
     artifact exercises them and an unexercised allowlist entry is how the phase
@@ -128,8 +142,8 @@ byte-comparable with the pinned oracle. See
 
 ## Review history — what was found, and what closed it
 
-All eight reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
-**Every one found a defect inside the previous round's repair.**
+All ten reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
+**Every one found a defect inside the previous round's repair.** Ten rounds, plus a periodic whole-tree review.
 
 | # | severity | what it was | closed by |
 |---|---|---|---|
