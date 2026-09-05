@@ -141,8 +141,16 @@ ALLOW_FORMS = {
     # info table. Present in C1Prim since slice 2 and invisible until F1 was
     # fixed, which is why it was never classified before.
     "+##",
-    # Word# -> Int#, a pure reinterpretation of the same machine word as
-    # signed. Reaches no closure payload, no info table and no heap object.
+    # Word# -> Int#. Verified against the GHC source in the built overlay,
+    # not inferred from the name:
+    #   compiler/GHC/StgToCmm/Prim.hs:1159  WordToIntOp -> \args -> opNop args
+    #   compiler/GHC/Builtin/primops.txt.pp:953  ... with code_size = 0
+    #   compiler/GHC/Stg/Unarise.hs:200  Note [Casting slot arguments], used
+    #     at line 839 -- the shared Word# slot of (# Int# | Char# #) is recast
+    #     to Int#, which is why unarise introduces this and the pre-unarise
+    #     corpus never shows it.
+    # It lowers to a NO-OP with zero code size: no closure payload, no info
+    # table, no heap object, and no emitted instruction.
     #
     # 2026-09-06. This form does NOT occur anywhere in the pre-unarise corpus.
     # UNARISE INTRODUCES IT, lowering unboxed-sum tag dispatch: C5Unar's
