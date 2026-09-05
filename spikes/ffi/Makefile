@@ -217,4 +217,15 @@ check: build forbidden run uaf-demo ## Full gate; Main exits non-zero on joint/a
 	@# a normaliser that was dead code. It costs about a second.
 
 clean: ## Remove build output
+	@# 2026-09-06 periodic review. This deleted TRACKED files: 5 of them
+	@# under these paths. `make clean` reads as a safe local operation and is
+	@# the sort of thing run without thinking; recovering needed `git checkout`
+	@# and nobody was told. Tracked paths are now refused unless FORCE=1.
+	@tracked=$$(git ls-files $(BUILD) $(RESULTS) 2>/dev/null | wc -l | tr -d " "); \
+	if [ "$$tracked" != "0" ] && [ "$(FORCE)" != "1" ]; then \
+	  echo "REFUSING: $$tracked tracked files under $(BUILD) $(RESULTS)" >&2; \
+	  echo "  these are committed evidence, not build output" >&2; \
+	  echo "  re-run with FORCE=1 if you really mean it" >&2; \
+	  exit 2; \
+	fi
 	rm -rf $(BUILD) $(RESULTS)

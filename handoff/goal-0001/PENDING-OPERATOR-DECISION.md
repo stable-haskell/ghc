@@ -10,6 +10,20 @@ fail, all gates green in the main checkout, tree clean at `f7e862e1`.
 `state/goal-state.json` is UNTOUCHED. Goal 0001 is still `active` and Goals
 0002-0004 are still `blocked`. That is deliberate, not an oversight.
 
+> **STALE AS OF 2026-09-06** (periodic whole-tree review). The paragraph above
+> was true when written and is not true now. `state/goal-state.json` records
+> goal 0001 as `complete` with `active_goal: 0002`, and Goal 0002 work has been
+> proceeding all day.
+>
+> So state advanced while this decision was outstanding. The decision below was
+> NOT countersigned; it was overtaken. That is recorded here rather than
+> resolved, because countersigning or reversing it is the operator's call and
+> not the supervisor's to make retroactively.
+>
+> Nothing in `handoff/` is read by `test_goal_status_consistency.py`, which is
+> why a document asserting the opposite of `goal-state.json` survived. A
+> consistency check that spans `handoff/` would have caught it.
+
 ## The decision
 
 The frozen contract grants a FAIL-IMPLEMENTATION joint ONE JUSTIFIED REPEAT

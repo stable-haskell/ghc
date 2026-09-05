@@ -95,4 +95,15 @@ check: compare compare-final selftest check-disabled ## Full sentinel gate
 	@echo "sentinel: pre/post differ; final still unarised; disabled silent; controls fire"
 
 clean: ## Remove dumps and compiler products
+	@# 2026-09-06 periodic review. This deleted TRACKED files: 6 of them
+	@# under these paths. `make clean` reads as a safe local operation and is
+	@# the sort of thing run without thinking; recovering needed `git checkout`
+	@# and nobody was told. Tracked paths are now refused unless FORCE=1.
+	@tracked=$$(git ls-files $(OUT) $(BUILD) 2>/dev/null | wc -l | tr -d " "); \
+	if [ "$$tracked" != "0" ] && [ "$(FORCE)" != "1" ]; then \
+	  echo "REFUSING: $$tracked tracked files under $(OUT) $(BUILD)" >&2; \
+	  echo "  these are committed evidence, not build output" >&2; \
+	  echo "  re-run with FORCE=1 if you really mean it" >&2; \
+	  exit 2; \
+	fi
 	rm -rf $(OUT) $(BUILD)

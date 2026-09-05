@@ -313,4 +313,15 @@ check: build forbidden run fault ## Build, bytecode check, measure, harness-faul
 	@echo "not that STOR-001 passed. Harness gates: forbidden, selftest, fault."
 
 clean: ## Remove build output and results
+	@# 2026-09-06 periodic review. This deleted TRACKED files: 16 of them
+	@# under these paths. `make clean` reads as a safe local operation and is
+	@# the sort of thing run without thinking; recovering needed `git checkout`
+	@# and nobody was told. Tracked paths are now refused unless FORCE=1.
+	@tracked=$$(git ls-files $(BUILD) $(RESULTS) 2>/dev/null | wc -l | tr -d " "); \
+	if [ "$$tracked" != "0" ] && [ "$(FORCE)" != "1" ]; then \
+	  echo "REFUSING: $$tracked tracked files under $(BUILD) $(RESULTS)" >&2; \
+	  echo "  these are committed evidence, not build output" >&2; \
+	  echo "  re-run with FORCE=1 if you really mean it" >&2; \
+	  exit 2; \
+	fi
 	rm -rf $(BUILD) $(RESULTS)
