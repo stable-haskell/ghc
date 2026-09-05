@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, DataKinds, KindSignatures #-}
 module T3 where
 import GHC.Exts

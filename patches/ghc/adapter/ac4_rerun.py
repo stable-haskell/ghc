@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """AC4 re-run: N=3 clean builds across 3 DISTINCT absolute checkout paths."""
 import hashlib, shutil, subprocess, sys, tempfile
 from pathlib import Path

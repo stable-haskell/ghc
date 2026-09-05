@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedTuples, ExistentialQuantification, GADTs #-}
 module B2 where
 import GHC.Exts

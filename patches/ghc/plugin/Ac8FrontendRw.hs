@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 -- Frontend plugin that installs a Core pass and drives the pipeline.
 module Ac8FrontendRw (frontendPlugin) where
 

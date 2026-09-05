@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedSums, UnboxedTuples #-}
 -- Width-conversion casts only. No Addr# payload, so no address casts.
 module C8Widths (widthPair, wordPair) where

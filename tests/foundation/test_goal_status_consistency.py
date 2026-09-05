@@ -31,10 +31,44 @@ HANDOFF = ROOT / "handoff"
 #: for, in a directory it did not read.
 #:
 #: The instance was marked stale by hand. This is the class.
+#:
+#: Finding M3 of the same review: the first pattern only matched the literal
+#: phrasing "Goal NNNN is still X". "Goal 0003 remains blocked" contradicting
+#: goal-state.json passed clean. Cover is/remains/stays and an optional
+#: "still". A SUPERSEDED marker anywhere in the file used to exempt every
+#: claim; it now applies only to the paragraph that contains the claim.
 HANDOFF_CLAIM = re.compile(
-    r"Goal\s+(\d{4})\s+is\s+still\s+`?(\w+)`?", re.I)
+    r"Goal\s+(\d{4})\s+(?:is|remains|stays)\s+(?:still\s+)?`?(\w+)`?",
+    re.I,
+)
 #: An assertion the author has explicitly retired stays legal.
 STALE_MARK = re.compile(r"STALE AS OF|SUPERSEDED|no longer true", re.I)
+
+# Fixture state: 0001 complete, 0002/0003 active. Used only by the class
+# tests below; the live handoff walk still reads goal-state.json.
+_FIXTURE_STATE = {"0001": "complete", "0002": "active", "0003": "active"}
+
+
+def _paragraphs(text: str) -> list[str]:
+    """Markdown paragraphs: blocks separated by a blank line."""
+    return re.split(r"\r?\n[ \t]*\r?\n", text)
+
+
+def _offending_handoff_claims(
+    text: str, by_id: dict[str, str]
+) -> list[tuple[str, str, str]]:
+    """(goal, claimed, actual) for claims that contradict state and whose
+    own paragraph has no stale marker.
+    """
+    offenders: list[tuple[str, str, str]] = []
+    for para in _paragraphs(text):
+        stale = bool(STALE_MARK.search(para))
+        for m in HANDOFF_CLAIM.finditer(para):
+            goal, claimed = m.group(1), m.group(2).lower()
+            actual = (by_id.get(goal) or "").lower()
+            if actual and claimed != actual and not stale:
+                offenders.append((goal, claimed, actual))
+    return offenders
 
 
 class GoalStatusConsistencyTests(unittest.TestCase):
@@ -46,10 +80,11 @@ class GoalStatusConsistencyTests(unittest.TestCase):
     def test_handoff_claims_match_state_or_are_marked_stale(self) -> None:
         """A handoff doc may not silently contradict goal-state.json.
 
-        Either its claim agrees with state, or the document carries an explicit
-        stale marker. A handoff that asserts the opposite of state, with
-        nothing reading it, is how the 0001 decision document came to say
-        "still active" while state said complete.
+        Either its claim agrees with state, or the paragraph that contains
+        the claim carries an explicit stale marker. A handoff that asserts
+        the opposite of state, with nothing reading it, is how the 0001
+        decision document came to say "still active" while state said
+        complete.
         """
         if not HANDOFF.is_dir():
             self.skipTest("no handoff/ tree")
@@ -57,14 +92,78 @@ class GoalStatusConsistencyTests(unittest.TestCase):
         offenders = []
         for doc in sorted(HANDOFF.rglob("*.md")):
             text = doc.read_text(encoding="utf-8")
-            for m in HANDOFF_CLAIM.finditer(text):
-                goal, claimed = m.group(1), m.group(2).lower()
-                actual = (by_id.get(goal) or "").lower()
-                if actual and claimed != actual and not STALE_MARK.search(text):
-                    offenders.append(
-                        f"{doc.relative_to(ROOT)}: claims goal {goal} is "
-                        f"{claimed!r}, state says {actual!r}, no stale marker")
+            for goal, claimed, actual in _offending_handoff_claims(text, by_id):
+                offenders.append(
+                    f"{doc.relative_to(ROOT)}: claims goal {goal} is "
+                    f"{claimed!r}, state says {actual!r}, no stale marker")
         self.assertEqual(offenders, [], "\n".join(offenders))
+
+    def test_original_is_still_phrasing_still_fires(self) -> None:
+        """The phrasing the first pattern covered must keep firing."""
+        text = "Goal 0001 is still `active`\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0001", "active", "complete")],
+        )
+
+    def test_is_without_still_is_a_claim(self) -> None:
+        text = "Goal 0003 is blocked.\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0003", "blocked", "active")],
+        )
+
+    def test_remains_without_still_is_a_claim(self) -> None:
+        """The M3 instance: 'remains blocked' used to pass clean."""
+        text = "Goal 0003 remains blocked.\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0003", "blocked", "active")],
+        )
+
+    def test_stays_without_still_is_a_claim(self) -> None:
+        text = "Goal 0003 stays blocked.\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0003", "blocked", "active")],
+        )
+
+    def test_remains_still_is_a_claim(self) -> None:
+        text = "Goal 0003 remains still blocked.\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0003", "blocked", "active")],
+        )
+
+    def test_stays_still_is_a_claim(self) -> None:
+        text = "Goal 0003 stays still blocked.\n"
+        self.assertEqual(
+            _offending_handoff_claims(text, _FIXTURE_STATE),
+            [("0003", "blocked", "active")],
+        )
+
+    def test_paragraph_stale_mark_exempts_only_that_paragraph(self) -> None:
+        """SUPERSEDED in one paragraph must not exempt an unrelated claim.
+
+        The middle paragraph is the retired 0001 claim; the first and
+        last contradict state and must still fire.
+        """
+        text = (
+            "Goal 0003 remains blocked.\n"
+            "\n"
+            "SUPERSEDED. Goal 0001 is still `active`.\n"
+            "\n"
+            "Goal 0002 stays blocked.\n"
+        )
+        got = _offending_handoff_claims(text, _FIXTURE_STATE)
+        self.assertEqual(
+            got,
+            [
+                ("0003", "blocked", "active"),
+                ("0002", "blocked", "active"),
+            ],
+        )
+        self.assertNotIn(("0001", "active", "complete"), got)
 
     def test_goal_file_headers_match_state(self) -> None:
         mismatches = []

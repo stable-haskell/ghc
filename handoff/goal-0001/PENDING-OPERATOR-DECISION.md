@@ -1,4 +1,4 @@
-# Goal 0001 is finished except for ONE decision, and it is yours
+# Goal 0001 — finished except for ONE decision, and it is yours
 
 Read time: about two minutes. Nothing else is outstanding.
 
@@ -9,6 +9,7 @@ fail, all gates green in the main checkout, tree clean at `f7e862e1`.
 
 `state/goal-state.json` is UNTOUCHED. Goal 0001 is still `active` and Goals
 0002-0004 are still `blocked`. That is deliberate, not an oversight.
+**STALE AS OF 2026-09-06.**
 
 > **STALE AS OF 2026-09-06** (periodic whole-tree review). The paragraph above
 > was true when written and is not true now. `state/goal-state.json` records

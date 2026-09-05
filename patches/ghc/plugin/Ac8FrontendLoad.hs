@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 -- Frontend plugin that DRIVES the normal pipeline via GHC.load.
 module Ac8FrontendLoad (frontendPlugin) where
 

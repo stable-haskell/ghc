@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedTuples, UnliftedFFITypes, GHCForeignImportPrim, ForeignFunctionInterface #-}
 module FPrim where
 import GHC.Exts

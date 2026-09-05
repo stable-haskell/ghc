@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedSums, UnboxedTuples #-}
 -- Exercises the getCasts families unarise inserts when unboxed-sum slots
 -- are shared between differently-represented payloads.
