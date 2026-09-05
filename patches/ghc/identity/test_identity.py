@@ -132,5 +132,26 @@ class DumpBinderCollisionTests(unittest.TestCase):
         self.assertEqual(len(exports), 15)
 
 
+class PreBannerContentTests(unittest.TestCase):
+    """Eighth review finding 5, third consumer.
+
+    refuse and bundle were changed to slice at the banner; identity was not,
+    so it kept accepting a dump with content prepended before the banner and
+    counted its exports. All three now share observe.stg_body.
+    """
+
+    def test_prepended_content_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for src in DUMPS.glob("*-stg.txt"):
+                text = src.read_text()
+                if src.name == "C1Prim-stg.txt":
+                    text = "C1Prim.leak = {} \\r [x] unpackClosure# [x];\n" + text
+                (d / src.name).write_text(text)
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        self.assertIn("before the", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

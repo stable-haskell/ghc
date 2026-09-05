@@ -137,12 +137,25 @@ def dump_path(dumps: Path, module: str) -> Path:
 
 
 def require_dump_header(path: Path, header: str) -> str:
+    """The dump body, from its banner line onward.
+
+    2026-09-06 eighth AC10 review, finding 5. This returned the WHOLE FILE
+    while `refuse` and `bundle` sliced at the banner, so the three consumers
+    disagreed about where a dump begins: a binding prepended before the banner
+    was invisible to the classifier and the digest yet still satisfied
+    export-presence here.
+
+    The first repair of that finding changed refuse and bundle and left this
+    one, which is why the same file kept accepting prepended content. All
+    three now share `observe.stg_body`, which locates the banner as a LINE and
+    refuses any non-whitespace before it.
+    """
     text = observe.load_text(path)
     if text is None:
         raise FileNotFoundError(str(path))
     if header not in text:
         raise ValueError(f"dump {path} missing header {header!r}")
-    return text
+    return observe.stg_body(text, header)
 
 
 #: A top-level binding in an STG dump: a name at column 0, optionally carrying
