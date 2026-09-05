@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7011,
+  "file_count": 7014,
   "files": [
     {
       "path": ".envrc",
@@ -120,6 +120,11 @@
       "sha256": "63ed34315ac71e47a18fd1ab1621cede31dacc1f3c0a6fcfc72ecca495bd561b"
     },
     {
+      "path": "docs/adr/0008-clojure-stm-prior-art.md",
+      "bytes": 2447,
+      "sha256": "8586059493df1a4396a566beb3ede872993ec2e06907ed3c5ea99b9abff85c20"
+    },
+    {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
       "bytes": 3604,
       "sha256": "166a45c0c3ced5a74f7f09f7705fb6513da731d3d3186a144fea4e5d21b9dd9b"
@@ -153,6 +158,11 @@
       "path": "docs/architecture/SELECTED-SEMANTICS.md",
       "bytes": 15333,
       "sha256": "05c7347c7fc806987b86f3d6d0858f165e38d355282ab889bfeba1f643456cec"
+    },
+    {
+      "path": "docs/architecture/SPIKE-LANGUAGE-IS-NOT-BACKEND-LANGUAGE.md",
+      "bytes": 2323,
+      "sha256": "662513530c8c243adcd9d44ce139562f692d6423980a751885b54b27b114a8a0"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -32875,6 +32885,11 @@
       "sha256": "f6873e8612b0886632322410e0a37e6f62e5966dd9ace2db641b10fe965c7b10"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T190000Z-0001-d9c-gate-noise-and-process-failure/README.md",
+      "bytes": 2929,
+      "sha256": "9de320af97c3e2c86e70cf7f45079710fbde17e172bc9eb890971e7cd38e4f84"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -33796,8 +33811,8 @@
     },
     {
       "path": "state/leases.json",
-      "bytes": 909,
-      "sha256": "8ed2c35670c7a67c6bfb7e8a87a4f804410ea6cadc4e2160ea4fec89447ad2c8"
+      "bytes": 1779,
+      "sha256": "92c7e6032a852c375e69e1c89f53721ae3284f43fd2a55c4da07a5f925256781"
     },
     {
       "path": "tests/docs/__init__.py",
