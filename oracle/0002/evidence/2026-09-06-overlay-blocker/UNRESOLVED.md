@@ -1,8 +1,29 @@
-# AC8/AC9 overlay build: UNRESOLVED, blocked on a nix/ decision
+# AC8/AC9 overlay build: UNRESOLVED, now building by the no-wrapper route
 
-Verdict: **UNRESOLVED**. Not FAIL. The overlay patch exists and applies; what
-cannot currently run is the rebuild that would give AC8 a seam and AC9
-something to measure.
+Verdict: **UNRESOLVED**. Not FAIL, and no longer fully blocked.
+
+**UPDATE, 2026-09-06 01:44.** The E4-WRAPPED route is blocked as described
+below. The NO-WRAPPER route is not: directed to run once and stop rather than
+retry, it configured and is now building
+(`no-wrapper-progress.log`, 23 KB: `Installing splitmix-0.1.3.2`,
+`Building unordered-containers-0.2.21`, `Building cabal-install-3.17.0.1`).
+Six ghc/cabal/make processes live at the time of writing.
+
+So the governor decision below narrows: nothing needs to change in `nix/` to
+GET A BUILD. What still needs deciding is what the no-wrapper build COSTS,
+because the E4 wrapper is what normalises generated tool paths.
+
+**The cost, stated plainly so AC9 cannot quietly overclaim.** A compiler built
+without the E4 wrapper has tool paths pointing at its own store path rather
+than a normalised declared out. It is therefore NOT byte-comparable with the
+pinned oracle, and no determinism claim of the kind Goal 0001 established for
+the oracle transfers to it. AC9 asks whether the adapter patch is "small,
+documented, and isolated enough for a future release adapter" -- that question
+is answerable about the PATCH from a no-wrapper build, but any statement about
+reproducibility of the resulting compiler is not.
+
+AC8 and AC9 remain NOT DEMONSTRATED until the build completes and the seam is
+exercised. A build in progress is not a result.
 
 ## What actually happens
 

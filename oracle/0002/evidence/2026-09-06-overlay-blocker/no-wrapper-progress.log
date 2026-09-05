@@ -1,0 +1,359 @@
+make: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src'
+[stage0]: Building _build/cabal/bin/cabal
+/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal --store-dir /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store --logs-dir /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/logs install --installdir _build/cabal/bin/ --builddir /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0 --project-file cabal.project.stage0 --overwrite-policy=always --install-method=copy  --with-compiler /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc cabal-install:exe:cabal
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/Cabal-3.17.0.1.tar.gz
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/Cabal-syntax-3.17.0.0.tar.gz
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/cabal-install-3.17.0.1.tar.gz
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/cabal-install-solver-3.17.0.0.tar.gz
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/hooks-exe-0.1.tar.gz
+Wrote tarball sdist to
+/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/sdist/hackage-security-0.6.3.2.tar.gz
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.8.4
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+Resolving dependencies...
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+In order, the following will be built (use -v for more details):
+ - build alex-3.5.4.2 (exe:alex) (requires build)
+ - build hsc2hs-0.68.10 (exe:hsc2hs) (requires build)
+ - host atomic-counter-0.1.2.4 (lib) (requires build)
+ - host base16-bytestring-1.0.2.0 (lib) (requires build)
+ - host base64-bytestring-1.2.1.0 (lib) (requires build)
+ - host cryptohash-sha256-0.11.102.1 (lib) (requires build)
+ - host ed25519-0.0.5.0 (lib) (requires build)
+ - host file-io-0.2.0 (lib) (requires build)
+ - host os-string-2.0.11 (lib) (requires download & build)
+ - host process-1.6.30.0 (lib) (requires download & build)
+ - host regex-base-0.94.0.3 (lib) (requires build)
+ - host safe-exceptions-0.1.7.4 (lib) (requires build)
+ - host splitmix-0.1.3.2 (lib) (requires build)
+ - host th-compat-0.1.7 (lib) (requires build)
+ - host Cabal-syntax-3.17.0.0 (lib) (requires build)
+ - host zlib-0.7.1.1 (lib) (requires build)
+ - host network-3.2.9.0 (lib) (requires download & build)
+ - host directory-ospath-streaming-0.3 (lib) (requires build)
+ - host resolv-0.2.0.3 (lib) (requires build)
+ - host hashable-1.5.1.0 (lib) (requires build)
+ - host echo-0.1.4 (lib) (requires build)
+ - host regex-posix-0.96.0.2 (lib) (requires build)
+ - host random-1.3.1 (lib) (requires build)
+ - host network-uri-2.6.4.2 (lib) (requires build)
+ - host Cabal-3.17.0.1 (lib) (requires build)
+ - host tar-0.7.2.0 (lib:tar-internal) (requires download & build)
+ - host unordered-containers-0.2.21 (lib) (requires build)
+ - host edit-distance-0.2.2.1 (lib) (requires build)
+ - host HTTP-4000.5.0 (lib) (requires build)
+ - host hooks-exe-0.1 (lib) (requires build)
+ - host tar-0.7.2.0 (lib) (requires download & build)
+ - host async-2.2.6 (lib) (requires build)
+ - host cabal-install-solver-3.17.0.0 (lib) (requires build)
+ - host hackage-security-0.6.3.2 (lib) (requires build)
+ - host cabal-install-3.17.0.1 (lib) (requires build)
+ - host cabal-install-3.17.0.1 (exe:cabal) (requires build)
+**initSecureRepo** cabalPath = Path "/Users/angerman/.cache/cabal/packages/hackage.haskell.org"
+Downloading  process-1.6.30.0
+Starting     alex-3.5.4.2 (exe:alex)
+Starting     hsc2hs-0.68.10 (exe:hsc2hs)
+Starting     atomic-counter-0.1.2.4 (lib)
+Starting     base16-bytestring-1.0.2.0 (lib)
+Starting     base64-bytestring-1.2.1.0 (lib)
+Starting     cryptohash-sha256-0.11.102.1 (lib)
+Starting     ed25519-0.0.5.0 (lib)
+Starting     file-io-0.2.0 (lib)
+Downloaded   process-1.6.30.0
+Downloading  os-string-2.0.11
+Starting     process-1.6.30.0 (lib)
+Building     hsc2hs-0.68.10 (exe:hsc2hs)
+Building     atomic-counter-0.1.2.4 (lib)
+Building     alex-3.5.4.2 (exe:alex)
+Building     cryptohash-sha256-0.11.102.1 (lib)
+Building     base16-bytestring-1.0.2.0 (lib)
+Downloaded   os-string-2.0.11
+Downloading  tar-0.7.2.0
+Starting     os-string-2.0.11 (lib)
+Building     base64-bytestring-1.2.1.0 (lib)
+Building     ed25519-0.0.5.0 (lib)
+Downloaded   tar-0.7.2.0
+Downloading  network-3.2.9.0
+Building     file-io-0.2.0 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/process-1.6.30.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/build/host/aarch64-apple-darwin/process-1.6.30.0-4557f3a8f1200ec23066df3839bf5fa50e871008109daa50f56cd7cdbe241389")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:process"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/process-1.6.30.0/configure
+[runConfigureScript] configureFile = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/process-1.6.30.0/configure
+[runConfigureScript] arg = --prefix=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin --bindir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/bin --libdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/process-1.6.30.0-4557f3a8f1200ec23066df3839bf5fa50e871008109daa50f56cd7cdbe241389 --libexecdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/process-1.6.30.0-4557f3a8f1200ec23066df3839bf5fa50e871008109daa50f56cd7cdbe241389/libexec --datadir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/process-1.6.30.0-4557f3a8f1200ec23066df3839bf5fa50e871008109daa50f56cd7cdbe241389/share --sysconfdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Downloaded   network-3.2.9.0
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+Building     os-string-2.0.11 (lib)
+checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... Installing   atomic-counter-0.1.2.4 (lib)
+Installing   base16-bytestring-1.0.2.0 (lib)
+yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... Completed    atomic-counter-0.1.2.4 (lib)
+Starting     regex-base-0.94.0.3 (lib)
+none needed
+checking for stdio.h... Completed    base16-bytestring-1.0.2.0 (lib)
+Starting     safe-exceptions-0.1.7.4 (lib)
+yes
+checking for stdlib.h... yes
+checking for string.h... yes
+checking for inttypes.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/stat.h... yes
+checking for sys/types.h... Building     regex-base-0.94.0.3 (lib)
+yes
+checking for unistd.h... Building     safe-exceptions-0.1.7.4 (lib)
+Installing   file-io-0.2.0 (lib)
+yes
+checking for vfork.h... no
+checking for pid_t... Installing   cryptohash-sha256-0.11.102.1 (lib)
+Completed    file-io-0.2.0 (lib)
+Starting     splitmix-0.1.3.2 (lib)
+Completed    cryptohash-sha256-0.11.102.1 (lib)
+Starting     th-compat-0.1.7 (lib)
+yes
+checking for fork... yes
+checking for vfork... Installing   base64-bytestring-1.2.1.0 (lib)
+yes
+checking for working fork... Building     splitmix-0.1.3.2 (lib)
+Completed    base64-bytestring-1.2.1.0 (lib)
+Starting     directory-ospath-streaming-0.3 (lib)
+Building     th-compat-0.1.7 (lib)
+yes
+checking for working vfork... (cached) yes
+checking for signal.h... yes
+checking for sys/wait.h... yes
+checking for fcntl.h... yes
+checking for setitimer... Building     directory-ospath-streaming-0.3 (lib)
+yes
+checking for sysconf... Installing   safe-exceptions-0.1.7.4 (lib)
+yes
+checking for execvpe... Completed    safe-exceptions-0.1.7.4 (lib)
+Starting     resolv-0.2.0.3 (lib)
+no
+checking for pipe2... Installing   th-compat-0.1.7 (lib)
+no
+checking for spawn.h... Completed    th-compat-0.1.7 (lib)
+Starting     network-uri-2.6.4.2 (lib)
+yes
+checking for posix_spawnp... yes
+checking for posix_spawn_file_actions_addchdir_np... yes
+checking for posix_spawn_file_actions_addchdir... [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/resolv-0.2.0.3")}, setupDistPref = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/build/host/aarch64-apple-darwin/resolv-0.2.0.3-9b136616c33820358b2b5718f3a0911f202532713a338ad80f7fa933f44ed280")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:resolv"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/resolv-0.2.0.3/configure
+[runConfigureScript] configureFile = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/resolv-0.2.0.3/configure
+[runConfigureScript] arg = --prefix=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin --bindir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/bin --libdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/resolv-0.2.0.3-9b136616c33820358b2b5718f3a0911f202532713a338ad80f7fa933f44ed280 --libexecdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/resolv-0.2.0.3-9b136616c33820358b2b5718f3a0911f202532713a338ad80f7fa933f44ed280/libexec --datadir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/resolv-0.2.0.3-9b136616c33820358b2b5718f3a0911f202532713a338ad80f7fa933f44ed280/share --sysconfdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Installing   regex-base-0.94.0.3 (lib)
+no
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+none needed
+checking whether POSIX_SPAWN_SETSID is declared... Building     network-uri-2.6.4.2 (lib)
+Completed    regex-base-0.94.0.3 (lib)
+Starting     regex-posix-0.96.0.2 (lib)
+yes
+checking whether POSIX_SPAWN_SETSID_NP is declared... no
+checking whether POSIX_SPAWN_SETPGROUP is declared... checking whether the C compiler works... yes
+checking whether posix_spawn reports errors sensibly... Installing   splitmix-0.1.3.2 (lib)
+yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... Completed    splitmix-0.1.3.2 (lib)
+Starting     random-1.3.1 (lib)
+yes
+checking value of SIG_DFL... Building     regex-posix-0.96.0.2 (lib)
+no
+checking for suffix of object files... -1
+checking value of SIG_IGN... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... -1
+yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... configure: creating ./config.status
+none needed
+checking for an ANSI C-conforming const... yes
+checking for stdio.h... config.status: creating include/HsProcessConfig.h
+yes
+checking for stdlib.h... Building     random-1.3.1 (lib)
+yes
+checking for string.h... Building     process-1.6.30.0 (lib)
+yes
+checking for inttypes.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/stat.h... Installing   ed25519-0.0.5.0 (lib)
+yes
+checking for sys/types.h... yes
+checking for unistd.h... Completed    ed25519-0.0.5.0 (lib)
+yes
+checking for netinet/in.h... yes
+checking for arpa/nameser.h... yes
+checking for resolv.h... Installing   directory-ospath-streaming-0.3 (lib)
+yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+checking whether res_query is declared... Completed    directory-ospath-streaming-0.3 (lib)
+yes
+checking whether res_nquery is declared... yes
+checking whether h_errno is declared... yes
+checking for library containing res_query... -lresolv
+checking size of struct __res_state... Installing   os-string-2.0.11 (lib)
+552
+checking for library containing res_nquery... Completed    os-string-2.0.11 (lib)
+Starting     tar-0.7.2.0 (lib:tar-internal)
+Starting     hashable-1.5.1.0 (lib)
+none required
+checking for struct __res_state.res_h_errno... yes
+checking which DNS api to use... res_nquery(3)
+configure: creating ./config.status
+config.status: creating resolv.buildinfo
+config.status: creating cbits/hs_resolv_config.h
+Building     resolv-0.2.0.3 (lib)
+Building     tar-0.7.2.0 (lib:tar-internal)
+Building     hashable-1.5.1.0 (lib)
+Installing   regex-posix-0.96.0.2 (lib)
+Completed    regex-posix-0.96.0.2 (lib)
+Installing   hsc2hs-0.68.10 (exe:hsc2hs)
+Completed    hsc2hs-0.68.10 (exe:hsc2hs)
+Starting     zlib-0.7.1.1 (lib)
+Starting     network-3.2.9.0 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/network-3.2.9.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/build/host/aarch64-apple-darwin/network-3.2.9.0-853aaad8f0085b4db45812a55e9d3c1ce55559e3fec0a6179d5fd4c234c0608e")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:network"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/network-3.2.9.0/configure
+[runConfigureScript] configureFile = /Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/src/network-3.2.9.0/configure
+[runConfigureScript] arg = --prefix=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin --bindir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/bin --libdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/network-3.2.9.0-853aaad8f0085b4db45812a55e9d3c1ce55559e3fec0a6179d5fd4c234c0608e --libexecdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/network-3.2.9.0-853aaad8f0085b4db45812a55e9d3c1ce55559e3fec0a6179d5fd4c234c0608e/libexec --datadir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/lib/network-3.2.9.0-853aaad8f0085b4db45812a55e9d3c1ce55559e3fec0a6179d5fd4c234c0608e/share --sysconfdir=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-overlay/.cache/ghc-overlay/src/_build/stage0/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Building     zlib-0.7.1.1 (lib)
+Installing   alex-3.5.4.2 (exe:alex)
+Completed    alex-3.5.4.2 (exe:alex)
+Starting     Cabal-syntax-3.17.0.0 (lib)
+checking build system type... aarch64-apple-darwin
+checking host system type... aarch64-apple-darwin
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+checking whether the C compiler works... Installing   process-1.6.30.0 (lib)
+yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... Completed    process-1.6.30.0 (lib)
+Starting     echo-0.1.4 (lib)
+
+checking whether we are cross compiling... Building     Cabal-syntax-3.17.0.0 (lib)
+no
+checking for suffix of object files... Building     echo-0.1.4 (lib)
+o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... none needed
+checking for an ANSI C-conforming const... yes
+checking for stdio.h... yes
+checking for stdlib.h... yes
+checking for string.h... yes
+checking for inttypes.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/stat.h... Installing   echo-0.1.4 (lib)
+yes
+checking for sys/types.h... yes
+checking for unistd.h... Completed    echo-0.1.4 (lib)
+yes
+checking for limits.h... yes
+checking for stdlib.h... (cached) yes
+checking for unistd.h... (cached) yes
+checking for sys/types.h... (cached) yes
+checking for fcntl.h... yes
+checking for sys/uio.h... Installing   hashable-1.5.1.0 (lib)
+yes
+checking for sys/socket.h... yes
+checking for netinet/in.h... Completed    hashable-1.5.1.0 (lib)
+yes
+checking for netinet/tcp.h... Starting     unordered-containers-0.2.21 (lib)
+yes
+checking for sys/un.h... Installing   network-uri-2.6.4.2 (lib)
+yes
+checking for arpa/inet.h... yes
+checking for netdb.h... Completed    network-uri-2.6.4.2 (lib)
+yes
+checking for net/if.h... yes
+checking for netioapi.h... no
+checking for struct ucred... no
+checking for gai_strerror... Building     unordered-containers-0.2.21 (lib)
+yes
+checking for gethostent... yes
+checking for accept4... no
+checking for getpeereid... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+checking whether AI_ADDRCONFIG is declared... yes
+checking whether AI_ALL is declared... yes
+checking whether AI_NUMERICSERV is declared... yes
+checking whether AI_V4MAPPED is declared... yes
+checking whether IPV6_V6ONLY is declared... yes
+checking whether IPPROTO_IP is declared... yes
+checking whether IPPROTO_TCP is declared... yes
+checking whether IPPROTO_IPV6 is declared... yes
+checking whether SO_PEERCRED is declared... no
+checking whether IP_DONTFRAG is declared... yes
+checking whether IP_MTU_DISCOVER is declared... no
+checking for struct msghdr.msg_control... Installing   zlib-0.7.1.1 (lib)
+yes
+checking for struct msghdr.msg_accrights... Completed    zlib-0.7.1.1 (lib)
+no
+checking for struct sockaddr.sa_len... yes
+configure: creating ./network.buildinfo
+configure: creating ./config.status
+config.status: creating include/HsNetworkConfig.h
+Building     network-3.2.9.0 (lib)
+Installing   tar-0.7.2.0 (lib:tar-internal)
+Completed    tar-0.7.2.0 (lib:tar-internal)
+Starting     tar-0.7.2.0 (lib)
+Building     tar-0.7.2.0 (lib)
+Installing   tar-0.7.2.0 (lib)
+Completed    tar-0.7.2.0 (lib)
+Installing   random-1.3.1 (lib)
+Completed    random-1.3.1 (lib)
+Starting     edit-distance-0.2.2.1 (lib)
+Installing   resolv-0.2.0.3 (lib)
+Completed    resolv-0.2.0.3 (lib)
+Building     edit-distance-0.2.2.1 (lib)
+Installing   edit-distance-0.2.2.1 (lib)
+Completed    edit-distance-0.2.2.1 (lib)
+Installing   unordered-containers-0.2.21 (lib)
+Completed    unordered-containers-0.2.21 (lib)
+Starting     async-2.2.6 (lib)
+Building     async-2.2.6 (lib)
+Installing   async-2.2.6 (lib)
+Completed    async-2.2.6 (lib)
+Installing   network-3.2.9.0 (lib)
+Completed    network-3.2.9.0 (lib)
+Starting     HTTP-4000.5.0 (lib)
+Building     HTTP-4000.5.0 (lib)
+Installing   HTTP-4000.5.0 (lib)
+Completed    HTTP-4000.5.0 (lib)
+Installing   Cabal-syntax-3.17.0.0 (lib)
+Completed    Cabal-syntax-3.17.0.0 (lib)
+Starting     hackage-security-0.6.3.2 (lib)
+Starting     Cabal-3.17.0.1 (lib)
+Building     hackage-security-0.6.3.2 (lib)
+Building     Cabal-3.17.0.1 (lib)
+Installing   hackage-security-0.6.3.2 (lib)
+Completed    hackage-security-0.6.3.2 (lib)
+Installing   Cabal-3.17.0.1 (lib)
+Completed    Cabal-3.17.0.1 (lib)
+Starting     hooks-exe-0.1 (lib)
+Starting     cabal-install-solver-3.17.0.0 (lib)
+Building     hooks-exe-0.1 (lib)
+Building     cabal-install-solver-3.17.0.0 (lib)
+Installing   hooks-exe-0.1 (lib)
+Completed    hooks-exe-0.1 (lib)
+Installing   cabal-install-solver-3.17.0.0 (lib)
+Completed    cabal-install-solver-3.17.0.0 (lib)
+Starting     cabal-install-3.17.0.1 (lib)
+Building     cabal-install-3.17.0.1 (lib)
