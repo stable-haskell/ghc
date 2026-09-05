@@ -193,6 +193,55 @@ def classify_all(
     for mod in identity.MODULES:
         status, msg = classify_module(corpus, dumps, mod, header)
         out.append((mod, status, msg))
+    return propagate_refusal(out, corpus, dumps)
+
+
+def propagate_refusal(
+    results: list[tuple[str, str, str]],
+    corpus: Path,
+    dumps: Path,
+) -> list[tuple[str, str, str]]:
+    """Refuse any module that can REACH a refused module.
+
+    2026-09-06 AC10 review, F3. Modules were classified in isolation. A module
+    CALLING a refused one shows an ordinary application -- `C7Reject.inspect
+    [x]`, with no `#` anywhere -- so no per-module scan can see it, and it was
+    ACCEPTED. The refused capability was then reachable from an accepted
+    module, which is what the refusal exists to prevent.
+
+    Closed to a fixpoint, so a chain A -> B -> refused refuses A as well as B.
+    """
+    _, refs = identity.extract(corpus, dumps)
+    edges: dict[str, set[str]] = {}
+    for src, target in refs:
+        dest = target.split(".", 1)[0]
+        if dest != src:
+            edges.setdefault(src, set()).add(dest)
+
+    status = {mod: st for mod, st, _ in results}
+    reason: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for mod, dests in edges.items():
+            if status.get(mod) != "ACCEPT":
+                continue
+            bad = sorted(d for d in dests if status.get(d) == "REFUSE")
+            if bad:
+                status[mod] = "REFUSE"
+                reason[mod] = bad[0]
+                changed = True
+
+    out: list[tuple[str, str, str]] = []
+    for mod, st, msg in results:
+        if st == "ACCEPT" and status[mod] == "REFUSE":
+            via = reason[mod]
+            msg = (
+                f"REFUSE module={mod} reason=reaches-refused-module "
+                f"via={via}"
+            )
+            st = "REFUSE"
+        out.append((mod, st, msg))
     return out
 
 

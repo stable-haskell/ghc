@@ -93,5 +93,34 @@ class RefusalEvasionTests(unittest.TestCase):
         self.assertEqual(status, "REFUSE", f"double-hash primop invisible: {msg}")
 
 
+class RefusalPropagationTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F3. RED until refusal follows references.
+
+    Modules are classified in isolation. A module that CALLS a refused
+    module shows an ordinary application -- `C7Reject.inspect [x]`, no `#` --
+    so nothing in the per-module scan can see it, and it is ACCEPTED. The
+    refused capability is then reachable from an accepted module, which is
+    the thing the refusal exists to prevent.
+    """
+
+    def _dumps_with_xmod_calling_reject(self, dest: Path) -> None:
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C6Xmod-stg.txt":
+                text += "C6Xmod.viaReject = \\r [x] C7Reject.inspect [x];\n"
+            (dest / src.name).write_text(text)
+
+    def test_module_calling_a_refused_module_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._dumps_with_xmod_calling_reject(d)
+            by = {m: (st, msg) for m, st, msg in refuse.classify_all(CORPUS, d)}
+        self.assertEqual(by["C7Reject"][0], "REFUSE")
+        self.assertEqual(
+            by["C6Xmod"][0], "REFUSE",
+            f"C6Xmod reaches refused C7Reject yet: {by['C6Xmod'][1]}")
+        self.assertIn("C7Reject", by["C6Xmod"][1])
+
+
 if __name__ == "__main__":
     unittest.main()
