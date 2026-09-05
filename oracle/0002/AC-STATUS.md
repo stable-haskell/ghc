@@ -23,7 +23,7 @@ history is below it and is labelled as history.
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED |
 | 8 | plugin transformations appear in exported output | DEMONSTRATED (all three kinds) |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
-| 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
+| 10 | independent review finds no unresolved critical/high | SATISFIED |
 
 Measured 2026-09-06 at `c64ef381`: 76 unit tests (refuse 34, bundle 13,
 identity 11, boundary 8, observe 10); `rerun_criteria.py` 15 arms, 0 failed;
@@ -114,7 +114,16 @@ byte-comparable with the pinned oracle. See
 
 ## Open work
 
-  * **AC10** — ELEVEN reviews plus a periodic whole-tree review. Rounds 1-10
+  * **AC10 — SATISFIED**, on the thirteenth review's verdict at `63dd6c82`:
+    *"YES — AC10 can be marked satisfied. No CRITICAL, no HIGH."* It confirmed
+    round 12's A-D landed IN THE FILES, read from the working tree rather than
+    the diff, because finding A had been a repair claimed in three places and
+    never applied. Its three findings were record-integrity only and are fixed
+    here.
+
+    Rounds 11, 12 and 13 each returned no CRITICAL and no HIGH.
+
+    THIRTEEN reviews plus a periodic whole-tree review. Rounds 1-10
     each found a defect in the previous repair; six of those were in one
     predicate, `_in_type_position`, and two were false verdicts of the
     supervisor's rather than code defects.
@@ -132,7 +141,7 @@ byte-comparable with the pinned oracle. See
     case. Round 10 swept 222 tokens across 7 corpus dumps, 8 fixtures and 12
     scratch dumps: 124 suppressed, 12 application-shaped, all 12 genuine type
     mentions. Round 11 confirmed the fail-closed edges over-refuse. Every
-    defect found in eleven rounds has been fail-CLOSED. Later rounds should not
+    defect found in thirteen rounds has been fail-CLOSED. Later rounds should not
     re-attack this predicate.
   * **`getCasts`** — same-width Int/Word and integer widen/narrow are
     ALLOW-able on `word2Int#`'s ground but were NOT added, because no pinned
@@ -160,8 +169,8 @@ byte-comparable with the pinned oracle. See
 
 ## Review history — what was found, and what closed it
 
-All twelve reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
-**Every one found a defect inside the previous round's repair.** Twelve rounds, plus a periodic whole-tree review.
+All thirteen reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
+**Every one found a defect inside the previous round's repair.** Thirteen rounds, plus a periodic whole-tree review.
 
 | # | severity | what it was | closed by |
 |---|---|---|---|
@@ -201,6 +210,13 @@ All twelve reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
 | 11-1 | MED | the discriminator's stated premise was false | comment |
 | 11-2 | MED | propagation scope stated absolutely; libraries out of scope | comment |
 | 11-3 | MED | this file understated the tree in four places | here |
+| 12-A | MED | **round 11's fix was a NO-OP, asserted in three places** | `beca5180` |
+| 12-B | MED | ninth status miscount | `beca5180` |
+| 12-C | MED | measurement anchor named a commit where the numbers were false | `beca5180` |
+| 12-D | LOW | disproved rationale survived in a second file | `beca5180` |
+| 13-1 | MED | manifest stale at HEAD | `make hashes` |
+| 13-2 | LOW | review table one round short of its own count | here |
+| 13-3 | LOW | fail-open section credited 2 rounds, not 5 | here |
 
 Three of these were false claims by the supervisor rather than code defects:
 F7's prose, R1 recorded closed against part of its content, and 8-1, which
