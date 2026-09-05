@@ -64,5 +64,34 @@ class RefuseTests(unittest.TestCase):
         self.assertEqual(by["C7Reject"], "REFUSE")
 
 
+class RefusalEvasionTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F1. RED until the predicate stops being a
+    same-line alphanumeric regex.
+
+    Each case is a form that reaches raw closure or info-table payload and is
+    currently ACCEPTED. The wrapped case needs no adversarial input at all:
+    GHC's pretty-printer breaks wide lines by itself.
+    """
+
+    HS = Path("oracle/0002/corpus/C1Prim.hs")
+    HEAD = "==================== Initial STG: ====================\n"
+
+    def _classify(self, body: str):
+        return refuse.classify_text("C1Prim", self.HEAD + body, self.HS)
+
+    def test_line_wrapped_unpackclosure_is_refused(self) -> None:
+        status, msg = self._classify("C1Prim.f = \\r [x] unpackClosure#\n    [x];\n")
+        self.assertEqual(status, "REFUSE", f"wrapped unpackClosure# accepted: {msg}")
+
+    def test_underscore_primop_is_seen(self) -> None:
+        status, msg = self._classify("C1Prim.g = \\r [x] atomicModifyMutVar_# [x];\n")
+        self.assertEqual(status, "REFUSE", f"underscore primop invisible: {msg}")
+
+    def test_double_hash_primop_is_seen(self) -> None:
+        status, msg = self._classify(
+            "C1Prim.h = \\r [x y] reallyUnsafePtrEquality## [x y];\n")
+        self.assertEqual(status, "REFUSE", f"double-hash primop invisible: {msg}")
+
+
 if __name__ == "__main__":
     unittest.main()

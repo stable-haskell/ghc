@@ -24,20 +24,51 @@ sys.path.insert(0, str(IDENTITY))
 import identity  # noqa: E402
 import observe  # noqa: E402
 
-# Same-line STG primop/constructor application: `name# [args]`.
-PRIMOP_APPLY = re.compile(r"([A-Za-z+*-][A-Za-z0-9]*)#[ \t]+\[")
+# STG primop/constructor application: `name# [args]`.
+#
+# 2026-09-06 AC10 review, F1. This was a single regex,
+#     r"([A-Za-z+*-][A-Za-z0-9]*)#[ \t]+\["
+# requiring name, `#` and `[` on ONE line with an alphanumeric name. Three
+# families of raw-closure access were therefore INVISIBLE, and invisible means
+# ACCEPTED: a form the regex never matches is never tested against DENY_FORMS.
+#
+#   * wrapped applications -- GHC's pretty-printer breaks wide lines by itself,
+#     so `unpackClosure#\n    [x]` needs no adversarial input;
+#   * underscore names (`atomicModifyMutVar_#`), excluded by `[A-Za-z0-9]*`;
+#   * multi-hash forms (`reallyUnsafePtrEquality##`, `+##`), excluded because
+#     `[ \t]+` cannot match a second `#`.
+#
+# Widening the regex alone over-corrects. Letting `\s*` span newlines makes a
+# TYPE mention match the next line's binder metadata: `$trModule1 ::
+# GHC.Internal.Prim.Addr#` followed by `[GblId, Unf=OtherCon []] =` reported a
+# bogus `Addr#` application in all seven modules. Over-refusal is safer than
+# under-refusal but it is still wrong, so the scan discriminates explicitly.
+PRIMOP_TOKEN = re.compile(r"([A-Za-z_][A-Za-z0-9_']*#+|[-+*/<>=~]+#+)")
+
+#: The bracket after a token is an ARGUMENT list only if it is not GHC's
+#: binder-info annotation, which is metadata about the binding, not a call.
+BINDER_META = re.compile(r"\[\s*(GblId|LclId|Occ=|Unf=|Arity=|Str=|Cpr=|Dmd=)")
+
+#: An application may wrap across at most one newline; the argument list of a
+#: wrapped call is the next non-empty thing after the operator.
+APPLY_AFTER = re.compile(r"[ \t]*\n?[ \t]*\[")
+
 
 # Known-unsupported (C7Reject). Reason is the slice-2 justification.
 DENY_FORMS = {
-    "unpackClosure": "info-table-pointer-and-raw-closure-payload",
+    "unpackClosure#": "info-table-pointer-and-raw-closure-payload",
 }
 
 # Primop/constructor applications observed in C1–C6 Initial STG at -O0.
 ALLOW_FORMS = {
-    "+",
-    "D",
-    "I",
-    "int2Double",
+    "+#",
+    # Double# addition. Unboxed arithmetic; reaches no closure payload and no
+    # info table. Present in C1Prim since slice 2 and invisible until F1 was
+    # fixed, which is why it was never classified before.
+    "+##",
+    "D#",
+    "I#",
+    "int2Double#",
 }
 
 ACCEPT_MODULES = (
@@ -80,7 +111,27 @@ def source_location(hs: Path, form: str) -> str:
 
 
 def forms_in_dump(text: str) -> list[str]:
-    return PRIMOP_APPLY.findall(text)
+    """Primop/constructor forms APPLIED in `text`, in order of occurrence.
+
+    A token is an application when an argument list follows it, possibly over
+    one line break. A token on a `::` line is a type mention, and a following
+    `[GblId, ...]` is binder metadata; neither is a call.
+    """
+    out: list[str] = []
+    for m in PRIMOP_TOKEN.finditer(text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        line_end = text.find("\n", m.end())
+        line = text[line_start : line_end if line_end >= 0 else len(text)]
+        if "::" in line:
+            continue
+        rest = text[m.end() :]
+        applied = APPLY_AFTER.match(rest)
+        if applied is None:
+            continue
+        if BINDER_META.match(rest[applied.end() - 1 :]):
+            continue
+        out.append(m.group(1))
+    return out
 
 
 def classify_text(
@@ -92,18 +143,18 @@ def classify_text(
     forms = forms_in_dump(dump_text)
     for form in forms:
         if form in DENY_FORMS:
-            loc = source_location(hs, form + "#")
+            loc = source_location(hs, form)
             reason = DENY_FORMS[form]
             msg = (
                 f"REFUSE module={module} source={loc} "
-                f"form={form}# reason={reason}"
+                f"form={form} reason={reason}"
             )
             return "REFUSE", msg
         if form not in ALLOW_FORMS:
-            loc = source_location(hs, form + "#")
+            loc = source_location(hs, form)
             msg = (
                 f"REFUSE module={module} source={loc} "
-                f"form={form}# reason=unclassified-stg-form"
+                f"form={form} reason=unclassified-stg-form"
             )
             return "REFUSE", msg
     return "ACCEPT", f"ACCEPT module={module}"
