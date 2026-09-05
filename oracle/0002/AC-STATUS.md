@@ -21,7 +21,7 @@ history is below it and is labelled as history.
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED |
-| 8 | plugin transformations appear in exported output | DEMONSTRATED (Core only) |
+| 8 | plugin transformations appear in exported output | DEMONSTRATED (Core + tc; frontend N/A) |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
@@ -59,9 +59,26 @@ Reproduce: `python3 patches/ghc/ac8_plugin_rerun.py` (0 demonstrated, 2 failed,
 3 compiler absent and NOTHING MEASURED). Re-run by the supervisor in the main
 checkout, not taken from the delegate's report.
 
-**Scope.** AC8 names "frontend/typechecker/Core plugin transformations". A
-CORE plugin is demonstrated. Frontend and typechecker plugins are not, and this
-row says "Core only" rather than implying all three.
+**Scope, all three kinds now answered.**
+
+  * **Core** — DEMONSTRATED. `Ac8Marker.hs` rewrites `ac8Marker`'s RHS to
+    424242; the token is present with `-fplugin` and absent without.
+  * **Typechecker** — DEMONSTRATED. `Ac8TcPlugin.hs` sets
+    `tcPlugin = \_ -> Just ac8Tc` and solves a type family to
+    `mkNumLitTy 434343`; `434343##` is present with `-fplugin` and absent
+    without. Verified in source that it is a real `tcPlugin`, not a Core pass
+    wearing the name.
+  * **Frontend** — **UNRESOLVED-BY-CONSTRUCTION**, with evidence both ways. A
+    `FrontendPlugin` REPLACES the compilation pipeline, so there is no exported
+    STG to inspect. Measured: the plugin RAN (`AC8-FRONTEND-RAN` present) and
+    the adapter header was ABSENT; the control shows the adapter header IS
+    present for the same module compiled without `--frontend`. So this is not
+    "we could not make it work" — the criterion's question is not well posed
+    for this plugin kind, and the wording is what needs deciding.
+
+Reproduce: `python3 patches/ghc/ac8_plugin_rerun.py` (Core) and
+`python3 patches/ghc/ac8_more_plugins_rerun.py` (typechecker + frontend). Both
+re-run by the supervisor in the main checkout.
 
 The feasibility question was nearly answered wrongly: the delegate first
 reported `Have interpreter: NO` and `RTS ways: v` and was about to file
