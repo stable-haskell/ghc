@@ -81,12 +81,22 @@ def count_needles(text: str) -> dict[str, int]:
     return {name: text.count(needle) for name, needle in NEEDLES}
 
 
+# The slice-1 fixture's own binder, used by the built-in selftest fixtures.
+SELFTEST_WITNESS = "Sentinel.swapTup"
+
+
 def compare(
     pre_path: Path,
     post_path: Path,
     pre_header: str,
     post_header: str,
+    witness: str,
 ) -> tuple[int, str]:
+    """`witness` is a binder the compiled module defines that unarise does NOT
+    remove. It is REQUIRED in both dumps: without it an empty file under the
+    right header satisfies "the needles are absent from POST", which is not a
+    demonstration. Each caller passes its own, because this comparator is
+    shared between the slice-1 sentinel and the Goal 0002 corpus."""
     pre = load_text(pre_path)
     post = load_text(post_path)
     if pre is None or post is None:
@@ -96,6 +106,22 @@ def compare(
         reasons.append(f"PRE missing header {pre_header!r}")
     if post_header not in post:
         reasons.append(f"POST missing header {post_header!r}")
+    # 2026-09-05 review finding 6. The PASS condition required only that the
+    # needles be ABSENT from POST, which an EMPTY post satisfies trivially: a
+    # file containing nothing but the header passed, as did unrelated content
+    # under that header. `post=0` then established only a lower bound
+    # ("at or after unarise") rather than a demonstration.
+    #
+    # POST must therefore prove it is this module's STG. WITNESS is a binder
+    # the module defines and unarise does NOT remove, so its absence means the
+    # dump is empty, truncated, or from somewhere else -- never that
+    # unarisation worked.
+    if witness not in post:
+        reasons.append(
+            f"POST missing witness {witness!r}; an empty or foreign dump cannot "
+            f"be read as 'unarise removed the needles'")
+    if witness not in pre:
+        reasons.append(f"PRE missing witness {witness!r}")
     pre_counts = count_needles(pre)
     post_counts = count_needles(post)
     print(f"pre={pre_path}")
@@ -163,7 +189,7 @@ def selftest(pre_path: Path, post_path: Path) -> int:
 
     for name, a, b, ph, oh, want in cases:
         banner(f"===== selftest {name} (want exit {want}) =====")
-        got, _ = compare(a, b, ph, oh)
+        got, _ = compare(a, b, ph, oh, SELFTEST_WITNESS)
         banner(f"selftest {name} exit={got} want={want}")
         if got != want:
             print(
@@ -177,7 +203,8 @@ def selftest(pre_path: Path, post_path: Path) -> int:
         empty = Path(handle.name)
     try:
         banner("===== selftest empty-pre (want exit 2) =====")
-        got, _ = compare(empty, post_path, PRE_HEADER, POST_UNARISED_HEADER)
+        got, _ = compare(empty, post_path, PRE_HEADER,
+                         POST_UNARISED_HEADER, SELFTEST_WITNESS)
         banner(f"selftest empty-pre exit={got} want=2")
         if got != 2:
             print("FAIL-CLOSED: empty PRE did not fail closed", file=sys.stderr)
@@ -283,6 +310,10 @@ def main(argv: list[str]) -> int:
     p.add_argument("--compare", nargs=2, metavar=("PRE", "POST"), type=Path)
     p.add_argument("--pre-header", default=PRE_HEADER)
     p.add_argument("--post-header", default=POST_UNARISED_HEADER)
+    p.add_argument("--witness", default="",
+                   help="binder the module defines that unarise does NOT "
+                        "remove; required by --compare so an empty POST "
+                        "cannot pass trivially")
     p.add_argument("--disabled", type=Path)
     p.add_argument("--selftest", nargs=2, metavar=("PRE", "POST"), type=Path)
     p.add_argument("--count", type=Path, metavar="DUMP")
@@ -313,8 +344,14 @@ def main(argv: list[str]) -> int:
             return 1
         return count_dump(args.count, args.header, needles, args.min_count)
     if args.compare is not None:
+        if not args.witness:
+            print("usage: --compare requires --witness NAME (a binder the module "
+                  "defines that unarise does not remove); without it an empty "
+                  "POST passes trivially", file=sys.stderr)
+            return 1
         code, _ = compare(
-            args.compare[0], args.compare[1], args.pre_header, args.post_header
+            args.compare[0], args.compare[1], args.pre_header, args.post_header,
+            args.witness,
         )
         return code
     p.print_help(sys.stderr)

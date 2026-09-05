@@ -67,10 +67,12 @@ disabled: $(OUT)/disabled.txt ## Ordinary compile; no dump flags
 
 compare: $(OUT)/pre.txt $(OUT)/post.txt ## PRE vs immediate post-unarise must differ
 	$(OBSERVE) --compare $(OUT)/pre.txt $(OUT)/post.txt \
+	  --witness Sentinel.swapTup \
 	  --pre-header "Initial STG:" --post-header "Unarised STG:"
 
 compare-final: $(OUT)/pre.txt $(OUT)/final.txt ## PRE vs codegen-input STG must differ
 	$(OBSERVE) --compare $(OUT)/pre.txt $(OUT)/final.txt \
+	  --witness Sentinel.swapTup \
 	  --pre-header "Initial STG:" --post-header "Final STG:"
 
 selftest: $(OUT)/pre.txt $(OUT)/post.txt ## Positive pair plus inverted/empty controls

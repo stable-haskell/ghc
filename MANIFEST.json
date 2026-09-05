@@ -33061,8 +33061,8 @@
     },
     {
       "path": "patches/ghc/corpus/Makefile",
-      "bytes": 5540,
-      "sha256": "941ca0d14361045e90041404b360209467db4ebdff4ad25ecc4401592bbc83a5"
+      "bytes": 5570,
+      "sha256": "69a844b8815326f3f6b8e1f607bafd8858d7460bb00caddfff3aece6764b705f"
     },
     {
       "path": "patches/ghc/corpus/observed/C1Prim-stg.txt",
@@ -33252,7 +33252,7 @@
     {
       "path": "patches/ghc/corpus/observed/selftest-count.txt",
       "bytes": 1149,
-      "sha256": "4f8505ae1e4bdd39e37100e4e68c3bf81afc223c4d6446d38de08b6aad2e7844"
+      "sha256": "1bf8d96faf83ea74ad4aa9b2ac53bc4d9cd49834d08495df5fcdad9eadfd82de"
     },
     {
       "path": "patches/ghc/sentinel/.gitignore",
@@ -33261,8 +33261,8 @@
     },
     {
       "path": "patches/ghc/sentinel/Makefile",
-      "bytes": 3456,
-      "sha256": "7e2abdfc96c6dac2e7d3b72105cf8f5410ba9c66f99345badda316c2a6ed15ce"
+      "bytes": 3520,
+      "sha256": "10381f028e0bc3fafa681d33acb1ed686b0d01a3047fad71afe9a9916db1bd2b"
     },
     {
       "path": "patches/ghc/sentinel/Sentinel.hs",
@@ -33271,8 +33271,8 @@
     },
     {
       "path": "patches/ghc/sentinel/observe.py",
-      "bytes": 11424,
-      "sha256": "bd9b099d7cbfba468678a41adaaefc1afc18acb04c5c553e223a93720402ad42"
+      "bytes": 13434,
+      "sha256": "2c1a06c83163ae022ec2a1694024a6a8af395f25cb4da036623c9948a491d8ea"
     },
     {
       "path": "patches/ghc/sentinel/observed/disabled.exit",

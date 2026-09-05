@@ -111,6 +111,7 @@ counts: dumps ## Count one-or-more class needles via observe.py
 
 compare-c5: dumps ## C5Unar pre/post unarise must differ (sentinel needles)
 	$(OBSERVE) --compare $(OUT)/C5Unar-stg.txt $(OUT)/C5Unar-post.txt \
+	  --witness C5Unar.swapTup \
 	  --pre-header "Initial STG:" --post-header "Unarised STG:" \
 	  > $(OUT)/C5Unar.compare 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C5Unar.compare.exit; exit $$R
