@@ -1,6 +1,5 @@
-# Goal 0002 criteria re-run, 2026-09-06, POST-UNARISE corpus.
+# Goal 0002 criteria re-run, 2026-09-06, post-unarise corpus.
 # Reproduce: python3 patches/ghc/rerun_criteria.py
-# Exit codes from subprocess.returncode, never a shell pipeline.
 
 AC1	ok 	exit=0	want=0	compare pre vs immediate post-unarise
 AC1	ok 	exit=0	want=0	CONTROL selftest: inverted and empty arms fail closed
@@ -15,6 +14,3 @@ AC7	ok 	exit=2	want=2	CONTROL disabled check fails closed with no compile eviden
 AC7	ok 	exit=2	want=2	CONTROL disabled check fails closed on a missing build product
 AC7	ok 	exit=2	want=2	CONTROL disabled bundle fails closed on a bad corpus
 arms=12 failed=0
-
-# AC4: python3 patches/ghc/adapter/ac4_rerun.py
-# AC8 live (needs the built overlay): python3 patches/ghc/ac8_rerun.py

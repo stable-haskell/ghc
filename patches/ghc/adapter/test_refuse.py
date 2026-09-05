@@ -168,6 +168,24 @@ class RefusalEvasionTests(unittest.TestCase):
         self.assertEqual(
             refuse.classify_text("B2", text, HERE / "fixtures/B2sym.hs")[0], "ACCEPT")
 
+    def test_operator_binder_name_is_not_expression_syntax(self) -> None:
+        """Eighth AC10 review, finding 2. The binder NAME contained `->`.
+
+        NOT_SIGNATURE was a denylist over the text before the `::`. GHC prints
+        an operator binder as `(C1Arrow.-->)`, so the name itself matched, the
+        region was rejected, and the type was scanned as an expression:
+        `(-->) :: Array# [Int] -> Int -> Int` REFUSED with form=Array#.
+
+        Eighth consecutive defect in this predicate, and the third time a
+        DENYLIST here has failed. The rule is now an allowlist of the shape a
+        binder prefix actually has.
+        """
+        text = (HERE / "fixtures/operator-binder-real.txt").read_text()
+        self.assertNotIn("Array#", refuse.forms_in_dump(text))
+        self.assertEqual(
+            refuse.classify_text("C1Arrow", text,
+                                 HERE / "fixtures/C1Arrow.hs")[0], "ACCEPT")
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

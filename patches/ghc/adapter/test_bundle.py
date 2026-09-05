@@ -138,6 +138,40 @@ class BundleContentSensitivityTests(unittest.TestCase):
             "bundle is blind to STG bodies: an added binding left it identical")
 
 
+class PreBannerContentTests(unittest.TestCase):
+    """Eighth AC10 review, finding 5. STG before the banner was invisible.
+
+    refuse and bundle sliced at `text.index(header)` while identity read the
+    whole file, so a binding PREPENDED to a dump satisfied export-presence
+    while being invisible to the classifier and the digest: a `unpackClosure#`
+    binding gave ACCEPT and a bundle byte-identical to the baseline.
+
+    Both existing F2 controls APPEND, so neither could see this. This one
+    prepends.
+    """
+
+    def _prepend(self, dest: Path, extra: str) -> None:
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            (dest / src.name).write_text(
+                extra + text if src.name == "C1Prim-stg.txt" else text)
+
+    def test_prepended_deny_form_is_refused_not_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._prepend(d, "C1Prim.leak = {} \\r [x] unpackClosure# [x];\n")
+            with self.assertRaises(ValueError) as ctx:
+                bundle.build_text(CORPUS, d)
+        self.assertIn("before the", str(ctx.exception))
+
+    def test_whitespace_before_banner_is_accepted(self) -> None:
+        """A blank line ahead of the banner is what GHC actually writes."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._prepend(d, "\n\n")
+            self.assertTrue(bundle.build_text(CORPUS, d))
+
+
 class BundlePathIndependenceTests(unittest.TestCase):
     """2026-09-06 AC10 review, F8. RED until the bundle drops paths.
 

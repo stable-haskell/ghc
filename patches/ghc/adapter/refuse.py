@@ -237,7 +237,21 @@ def source_location(hs: Path, form: str) -> str:
 
 #: Expression syntax. If any of it precedes a `::`, that `::` heads an
 #: expression annotation, not a binder signature.
-NOT_SIGNATURE = re.compile(r"\\|\bcase\b|\bof\b|[{}]|->")
+#: The SHAPE a binder prefix has: a name, optionally parenthesised and/or
+#: module-qualified, optionally followed by an occurrence-info bracket.
+#:
+#: 2026-09-06 eighth AC10 review, finding 2. This was NOT_SIGNATURE, a denylist
+#: of expression syntax (`\`, `case`, `of`, `{`, `}`, `->`) searched over the
+#: text before the `::`. GHC prints an operator binder as `(C1Arrow.-->)`, so
+#: the NAME matched the denylist, the region was rejected, and the type was
+#: scanned as an expression -- `(-->) :: Array# [Int] -> ...` REFUSED with
+#: form=Array#. Reproduced on `-->`, `>->`, a class method, and `of'` (the
+#: word-boundary `\bof\b` catching a trailing quote).
+#:
+#: A denylist has now failed three times in this one predicate. An allowlist of
+#: the prefix shape says what a signature IS rather than enumerating what it is
+#: not, so an unanticipated operator name cannot defeat it.
+SIG_PREFIX = re.compile(r"\A\s*\(?[^\s()]+\)?(?:\s*\[[^\n]*\])?\s*\Z")
 
 #: A string literal. Blanked (length-preserving) BEFORE any of the rules below
 #: run, so its contents cannot look like syntax.
@@ -311,7 +325,7 @@ def _in_type_position(text: str, start: int) -> bool:
     #
     # A binder signature is preceded by a name alone. If the text before the
     # `::` contains expression syntax, this `::` is not a signature.
-    if NOT_SIGNATURE.search(seg[:ci]):
+    if not SIG_PREFIX.match(seg[:ci]):
         return False
     after = seg[ci + 2 :]
     return SIG_END.search(after) is None and "\n[" not in after
@@ -423,7 +437,7 @@ def classify_module(
     # diagnostics: a warning quoting `... Array# [Int] ...` counted as an
     # application. Only the STG that follows the banner is classified.
     hs = corpus / f"{module}.hs"
-    return classify_text(module, text[text.index(header):], hs)
+    return classify_text(module, observe.stg_body(text, header), hs)
 
 
 def classify_all(

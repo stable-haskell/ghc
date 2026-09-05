@@ -46,6 +46,33 @@ TOPLEVEL_BINDER = re.compile(
     r"^([A-Za-z$][A-Za-z0-9_.$']*)(?:\s*\[[^\]]*\])?\s*(?:::|\n\s*::)", re.M)
 
 
+def stg_body(text: str, header: str) -> str:
+    """The dump text from its banner line onward, fail-closed.
+
+    2026-09-06 eighth AC10 review, finding 5. Three consumers disagreed about
+    where a dump begins: `refuse.classify_module` and `bundle.body_digest`
+    sliced at `text.index(header)` while `identity` read the whole file. STG
+    placed BEFORE the banner was therefore invisible to the classifier and the
+    digest but still satisfied export-presence. Demonstrated: a
+    `unpackClosure#` binding prepended to C1Prim-stg.txt gave ACCEPT and a
+    bundle byte-identical to the baseline.
+
+    Slicing silently is not enough -- it drops whatever is there. Anything
+    other than whitespace before the banner means the file is not the dump it
+    claims to be, and is refused. GHC writes the banner first; the committed
+    corpus has only a blank line ahead of it.
+    """
+    m = re.search(r"^=+ *" + re.escape(header) + r" *=+$", text, re.M)
+    if m is None:
+        raise ValueError(f"FAIL-CLOSED: no banner line for {header!r}")
+    prefix = text[: m.start()]
+    if prefix.strip():
+        raise ValueError(
+            f"FAIL-CLOSED: {len(prefix.strip())} bytes before the {header!r} "
+            f"banner; a dump must begin with its banner")
+    return text[m.start():]
+
+
 def binders(text: str) -> list[str]:
     return TOPLEVEL_BINDER.findall(text)
 

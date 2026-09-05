@@ -17,7 +17,13 @@ IDENTITY   := $(PYTHON) $(ROOT)/patches/ghc/identity/identity.py
 BOUNDARY   := $(PYTHON) $(ROOT)/patches/ghc/identity/boundary.py
 REFUSE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/refuse.py
 BUNDLE     := $(PYTHON) $(ROOT)/patches/ghc/adapter/bundle.py
-EMIT       := $(ROOT)/patches/ghc/adapter/emit
+# 2026-09-06 eighth AC10 review, finding 3. EMIT was hardcoded to the
+# COMMITTED path and not derived from OUT, so `make check OUT=<scratch>` still
+# rewrote seven git-tracked files -- refuse.py classify --emit does mkdir,
+# write_text and unlink there. Redirecting OUT was believed to make the corpus
+# targets safe to run; it did not. EMIT now follows OUT, keeping the canonical
+# location only for the default build.
+EMIT       ?= $(if $(filter observed,$(OUT)),$(ROOT)/patches/ghc/adapter/emit,$(OUT)/emit)
 OUT        := observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
@@ -115,12 +121,26 @@ counts: dumps ## Count one-or-more class needles via observe.py
 	  --needle 'UNSAT=\r [f a b] f a b' \
 	  > $(OUT)/C3Clos.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C3Clos.counts.exit; exit $$R
-	# Control: the saturated eta-wrapper rejected by review is absent.
+	@# Control: a needle that is absent must FAIL the count check.
+	@#
+	@# 2026-09-06 eighth AC10 review, finding 4. This asserted `test $$R = 2`
+	@# and nothing else, so it passed on exit 2 from ANY cause -- a missing
+	@# header, an empty file, unrelated text. It was green for a while purely
+	@# because the header was wrong. An exit code alone cannot say WHY a
+	@# control fired, which is the same defect as a control that fires without
+	@# measuring. The recorded diagnostic must name the needle.
 	$(OBSERVE) --count $(OUT)/C3Clos-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'BOGUS_ETA=C3Clos.capture usePap_sat usePap_sat eta' \
 	  > $(OUT)/C3Clos-bogus.counts 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C3Clos-bogus.counts.exit; \
 	test $$R = 2
+	@grep -q "FAIL-CLOSED: BOGUS_ETA" $(OUT)/C3Clos-bogus.counts || { \
+	  echo "CONTROL FIRED FOR THE WRONG REASON: exit 2 but no BOGUS_ETA" >&2; \
+	  echo "  (a missing header or unrelated text also exits 2)" >&2; \
+	  exit 2; }
+	@grep -q "header=.*present=True" $(OUT)/C3Clos-bogus.counts || { \
+	  echo "CONTROL FIRED FOR THE WRONG REASON: header not present" >&2; \
+	  exit 2; }
 	$(OBSERVE) --count $(OUT)/C4Rec-stg.txt --header "GHC-JVM-ADAPTER-STG:" \
 	  --needle 'SELF_REC=C4Rec.fac fac_sat' \
 	  --needle 'MUTUAL_EVEN=even parity_sat' \
@@ -250,7 +270,7 @@ refuse-unknown: | $(OUT) ## Unclassified primop is refused, not unpackClosure#
 	test $$R = 2
 
 cmm-check: refuse ## Adapter emit contains no Cmm-level tokens
-	$(BOUNDARY) --repo $(ROOT) --cmm-root patches/ghc/adapter/emit \
+	$(BOUNDARY) --repo $(ROOT) --cmm-root $(EMIT) \
 	  > $(OUT)/cmm-check.log 2>&1; \
 	R=$$?; echo $$R > $(OUT)/cmm-check.exit; exit $$R
 

@@ -21,7 +21,7 @@ property its criterion claims.
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED | F5 fixed |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | re-based post-unarise |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
-| 8 | plugin transformations appear in exported output | DEMONSTRATED | `98558485` |
+| 8 | plugin transformations appear in exported output | NOT DEMONSTRATED | no plugin evidence |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) | `98558485` |
 | 10 | independent review finds no unresolved critical/high | NOT SATISFIED after SEVEN reviews | see below |
 
@@ -51,6 +51,23 @@ AC4 now runs at THREE distinct absolute paths, all outside the
 `oracle/0002/corpus/` marker the old `display_path` truncated at -- under F8
 that alone would have moved the hash. Its control adds one STG binding, with no
 new export, ref or verdict, and the hash moves from 2abbdb8d to bf8db8a8.
+
+## AC8 was claimed on a measurement of AC1
+
+**Withdrawn 2026-09-06** (eighth review, finding 1). AC8 asks that
+"representative frontend/typechecker/Core PLUGIN transformations appear
+correctly in exported post-plugin JSTG". What was demonstrated in `98558485`
+is that the hook fires and its output is post-unarise — AC1's property, stated
+in AC1's words.
+
+There is no plugin evidence anywhere in the tree: no plugin fixture, no plugin
+run, and `ac8_rerun.py` prints "hook fires and its output is post-unarise".
+Marking AC8 DEMONSTRATED on that was a false claim by the supervisor, of
+exactly the kind this goal has spent the day correcting — a real measurement
+credited to a criterion it does not address.
+
+AC8 needs a Core plugin that transforms something, and an assertion that the
+transformation is visible in the exported STG. That work has not started.
 
 ## RESOLVED: the corpus is re-based onto the exported phase
 

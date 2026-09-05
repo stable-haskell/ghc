@@ -121,8 +121,7 @@ def build_text(corpus: Path, dumps: Path) -> str:
         # Latent -- every warning reproducible today lands BEFORE the banner
         # and the committed dumps have no pre-banner text -- but a digest that
         # can move because of an unrelated warning is not a digest of the STG.
-        head = refuse.CORPUS_HEADER
-        body = text[text.index(head):] if head in text else text
+        body = refuse.observe.stg_body(text, refuse.CORPUS_HEADER)
         lines.append(f"stg\t{mod}\t{body_digest(body)}")
     for e in exports:
         lines.append(f"export\t{e}")
