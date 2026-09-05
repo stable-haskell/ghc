@@ -1,0 +1,193 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$tc'GA1_rKt :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'GA"#;
+
+$tcG1_rKo :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "G"#;
+
+$tc'Ex1_rKm :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'Ex"#;
+
+$tcEx1_rKh :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "Ex"#;
+
+$trModule3_rK7 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "B2"#;
+
+$trModule1_rK5 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+B2.$WGA [InlPrag=INLINE[final] CONLIKE]
+  :: GHC.Internal.Prim.Array# [GHC.Internal.Types.Int]
+     %1 -> B2.G [GHC.Internal.Types.Int]
+[GblId[DataConWrapper],
+ Arity=1,
+ Caf=NoCafRefs,
+ Str=<L>,
+ Unf=OtherCon []] =
+    {} \r [conrep_sKv] B2.GA [conrep_sKv];
+
+B2.GA [InlPrag=CONLIKE]
+  :: forall {a}.
+     (a GHC.Internal.Prim.~# [GHC.Internal.Types.Int]) =>
+     GHC.Internal.Prim.Array# [GHC.Internal.Types.Int] %1 -> B2.G a
+[GblId[DataCon],
+ Arity=2,
+ Caf=NoCafRefs,
+ Str=<L><L>,
+ Unf=OtherCon []] =
+    {} \r [void_48_E eta_B1] B2.GA [eta_B1];
+
+B2.Ex [InlPrag=CONLIKE]
+  :: forall a.
+     GHC.Internal.Show.Show a =>
+     a
+     %1 -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int] %1 -> B2.Ex
+[GblId[DataCon],
+ Arity=3,
+ Caf=NoCafRefs,
+ Str=<L><L><L>,
+ Unf=OtherCon []] =
+    {} \r [eta_B0 eta_B1 eta_B2] B2.Ex [eta_B0 eta_B1 eta_B2];
+
+B2.mk
+  :: forall a.
+     GHC.Internal.Show.Show a =>
+     a -> GHC.Internal.Prim.Array# [GHC.Internal.Types.Int] -> B2.Ex
+[GblId, Arity=3, Unf=OtherCon []] =
+    {} \r [$dShow_sKw ds_sKx ds1_sKy]
+        B2.Ex [$dShow_sKw ds_sKx ds1_sKy];
+
+$trModule2_rK6 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1_rK5];
+
+$trModule4_rK8 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3_rK7];
+
+B2.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2_rK6 $trModule4_rK8];
+
+$krep_rK9 :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tc'Lifted
+                                         GHC.Internal.Types.[]];
+
+$krep1_rKa :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tcInt
+                                         GHC.Internal.Types.[]];
+
+$krep2_rKb :: [GHC.Internal.Types.KindRep]
+[GblId, Unf=OtherCon []] =
+    :! [$krep1_rKa GHC.Internal.Types.[]];
+
+$krep3_rKc :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tcList
+                                         $krep2_rKb];
+
+$krep4_rKd :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepVar! [0#];
+
+$krep5_rKe :: [GHC.Internal.Types.KindRep]
+[GblId, Unf=OtherCon []] =
+    :! [$krep3_rKc GHC.Internal.Types.[]];
+
+$krep6_rKf :: [GHC.Internal.Types.KindRep]
+[GblId, Unf=OtherCon []] =
+    :! [$krep_rK9 $krep5_rKe];
+
+$krep7_rKg :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tcArray#
+                                         $krep6_rKf];
+
+$tcEx2_rKi :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tcEx1_rKh];
+
+B2.$tcEx :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [3139451262018252979#Word64
+                               2394260942574802239#Word64
+                               B2.$trModule
+                               $tcEx2_rKi
+                               0#
+                               GHC.Internal.Types.krep$*];
+
+$krep8_rKj :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [B2.$tcEx
+                                         GHC.Internal.Types.[]];
+
+$krep9_rKk :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep7_rKg $krep8_rKj];
+
+$krep10_rKl :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep4_rKd $krep9_rKk];
+
+$tc'Ex2_rKn :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tc'Ex1_rKm];
+
+B2.$tc'Ex :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [2107205435976874955#Word64
+                               466715450511335042#Word64
+                               B2.$trModule
+                               $tc'Ex2_rKn
+                               1#
+                               $krep10_rKl];
+
+$tcG2_rKp :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tcG1_rKo];
+
+B2.$tcG :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [17437809424719279480#Word64
+                               11394725950860522919#Word64
+                               B2.$trModule
+                               $tcG2_rKp
+                               0#
+                               GHC.Internal.Types.krep$*Arr*];
+
+$krep11_rKq :: [GHC.Internal.Types.KindRep]
+[GblId, Unf=OtherCon []] =
+    :! [$krep3_rKc GHC.Internal.Types.[]];
+
+$krep12_rKr :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepTyConApp! [B2.$tcG $krep11_rKq];
+
+$krep13_rKs :: GHC.Internal.Types.KindRep
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.KindRepFun! [$krep7_rKg $krep12_rKr];
+
+$tc'GA2_rKu :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$tc'GA1_rKt];
+
+B2.$tc'GA :: GHC.Internal.Types.TyCon
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TyCon! [4173991497661027997#Word64
+                               9588346202505102637#Word64
+                               B2.$trModule
+                               $tc'GA2_rKu
+                               0#
+                               $krep13_rKs];
+
+

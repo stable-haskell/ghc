@@ -208,6 +208,18 @@ def source_location(hs: Path, form: str) -> str:
 #: expression annotation, not a binder signature.
 NOT_SIGNATURE = re.compile(r"\\|\bcase\b|\bof\b|[{}]|->")
 
+#: What ends a signature region: an RHS `=`, never the `=` of a `=>` context.
+#:
+#: 2026-09-06 fifth AC10 review, finding 1. The region ended at the first `=`
+#: after the `::`, and a class or equality context prints `=>`, so the region
+#: ended early and every type mention after it was scanned as an application.
+#: Measured on real output: constructors carrying
+#: `Show a => ... Array# [GHC.Internal.Types.Int]` REFUSED with form=Array#,
+#: though Array# is never applied. `=>` is ordinary Haskell, so this was a
+#: false REFUSE on a large class of real modules -- the R3 defect reopened by
+#: the review-4 repair.
+SIG_END = re.compile(r"=(?!>)")
+
 
 def _in_type_position(text: str, start: int) -> bool:
     """True when the token at `start` sits inside a type signature.
@@ -239,7 +251,7 @@ def _in_type_position(text: str, start: int) -> bool:
     if NOT_SIGNATURE.search(seg[:ci]):
         return False
     after = seg[ci + 2 :]
-    return "=" not in after and "\n[" not in after
+    return SIG_END.search(after) is None and "\n[" not in after
 
 
 def foreign_heads(text: str) -> list[str]:

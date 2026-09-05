@@ -102,6 +102,27 @@ class RefusalEvasionTests(unittest.TestCase):
             "C5Unar", spiked, ROOT / "oracle/0002/corpus/C5Unar.hs")
         self.assertEqual(status, "REFUSE")
 
+    def test_constrained_signature_is_not_an_application(self) -> None:
+        """Fifth AC10 review, finding 1. A `=>` must not end the signature region.
+
+        `_in_type_position` ended the region at the first `=` after the `::`.
+        A class or equality context prints `=>`, whose `=` ended it early, so
+        the type mention after it was scanned as an application. Measured on
+        real output: a module whose constructors carry
+        `Show a => ... Array# [Int]` REFUSED with form=Array#, though Array#
+        is never applied there. `=>` is ordinary Haskell.
+
+        This is the false-refuse class R3 closed, reopened by the review-4
+        repair -- the fifth consecutive defect inside the previous fix. The
+        fixture is real -ddump-adapter-stg output.
+        """
+        text = (HERE / "fixtures/constrained-sig-real.txt").read_text()
+        forms = refuse.forms_in_dump(text)
+        self.assertNotIn("Array#", forms, f"type mention scanned as call: {forms}")
+        status, msg = refuse.classify_text(
+            "B2", text, HERE / "fixtures/B2.hs")
+        self.assertEqual(status, "ACCEPT", msg)
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

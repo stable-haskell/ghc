@@ -61,11 +61,25 @@ phases and deleting them would destroy that evidence.
 
 Verified on the re-based corpus: six ACCEPT and C7Reject REFUSE with source line
 and reason; Cmm scan `scanned=7`; AC4 three builds at three distinct paths, one
-hash, control moving it; all 10 harness arms; 62 unit tests. Bundle hash is now
+hash, control moving it; all 12 harness arms; 62 unit tests. Bundle hash is now
 `9917dd52`.
 
 `word2Int#` — the form that exposed the mismatch — is classified with its
 justification rather than appended to restore a green.
+
+**It is not the only form unarise introduces** (fifth review, finding 2, and my
+commit `55610122` said otherwise). `GHC/Builtin/PrimOps/Casts.hs:getCasts`,
+which `Unarise.mkCast` draws on, covers Float/Double, Addr/Word/Int and the
+sized Int/Word conversions. The reviewer measured seven on a module with more
+unboxed-sum slot mismatches than the pinned corpus has:
+`int2Addr# int2Word# int8ToWord8# intToInt8# word8ToWord# wordToWord16#`.
+
+The corpus exercises ONE sum shape, so the allowlist is under-exercised. This
+is fail-closed — an unclassified introduced form REFUSES — but `int2Addr#`
+materialises a machine address, so `word2Int#`'s reasoning does NOT generalise
+to the class. The `getCasts` set needs classifying deliberately, one reason
+each. That is open work, not done here, and specifically not done by pasting
+seven names into ALLOW_FORMS.
 
 ## The adapter WAS pointed at the wrong compilation phase
 
