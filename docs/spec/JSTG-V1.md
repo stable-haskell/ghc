@@ -141,18 +141,23 @@ location. A `REFUSE` record missing any of the three is invalid.
 `validate.py` R5.1 check; `test_R5_1_refusal_without_form_reason_source`.)*
 
 **R5.1a — SCOPE, and it is a real limit.** A v1 reader CANNOT determine that a
-module *ought* to be refused. The document records a `stg` DIGEST, not the
-module's forms, so flipping `C7Reject` to `ACCEPT` produces a document this
-reader validates clean — verified. Deciding which modules are refusable is the
-adapter's job (`refuse.py`, whose classifier took thirteen review rounds), and
-the JSTG boundary checks only that a refusal, when present, is well formed.
+module *ought* to be refused **when the document carries no record of the
+applied form**. Stripping `C7Reject`'s `form`/`reason`/`source` and flipping it
+to `status C7Reject ACCEPT` produces a document this reader validates clean —
+verified. What remains is a `stg` DIGEST, which says nothing about the module's
+forms. Deciding which modules are refusable is the adapter's job (`refuse.py`,
+whose classifier took thirteen review rounds), and the JSTG boundary checks
+only that a refusal, when present, is well formed.
 
-A reader that claimed otherwise would be asserting a property it has no
-information to check. Closing this would require the document to carry the
-applied forms, which is a v1 encoding change and therefore a governor
-decision, not a validator patch. *(Recorded from the AC10 review's finding 1,
-which is fixed for the well-formedness half and honestly bounded for the
-other.)*
+**The narrow claim is the honest one.** Flipping the verdict while RETAINING
+the fields is a DIFFERENT case, and it IS refused — under R3.4, because
+`ACCEPT` carrying `form=`/`reason=`/`source=` matches neither of R3.4's two
+productions. The AC10 confirmation round found the wider claim false for
+exactly that document: the form was in the record the whole time, and R4.1
+names it DENIED. Closing the remaining, genuinely-unknowable case would require
+the document to carry the applied forms, which is a v1 encoding change and
+therefore a governor decision, not a validator patch. *(Recorded from the AC10
+review's finding 1 and narrowed by its confirmation round.)*
 
 **R5.2** Refusal propagates: a module reaching a refused module through a
 cross-module reference is itself refused. The graph is `modules` per R2.2 —

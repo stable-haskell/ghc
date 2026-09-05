@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7270,
+  "file_count": 7271,
   "files": [
     {
       "path": ".envrc",
@@ -231,8 +231,8 @@
     },
     {
       "path": "docs/spec/JSTG-V1.md",
-      "bytes": 8940,
-      "sha256": "0004a5c7b78b0c08a78fdc66ec8993a70d6dcecef0c34a220fae63f2b903f707"
+      "bytes": 9366,
+      "sha256": "5a5cbd5079860205129973cd95636563366e83478e3d88f4f701b3524cf70f9d"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -33245,6 +33245,11 @@
       "sha256": "47c357ac05433cb1a51ea8dd166907d2267741517647e5ac0660fd705cb43bfa"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-3/FINDINGS.md",
+      "bytes": 5806,
+      "sha256": "1ce4d46b55cf7449725e93d4fdcdd5c37a38dc29ab45952d54fd09fb4a31d6e6"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
       "bytes": 3908,
       "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
@@ -34071,8 +34076,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 3817,
-      "sha256": "0368a6b4cf9f7ed9078ebc5322ef2be9f35ac1b19346377458d9c6802031c413"
+      "bytes": 5144,
+      "sha256": "9e30feac08da01301a749f1b9c0e33174c3a1800024ac8a27e1aba740b315005"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
@@ -34091,13 +34096,13 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 12025,
-      "sha256": "f907626b94686b125c0f7e632aae8f48ab6c686c211eb6feaaa329bb192449cc"
+      "bytes": 15354,
+      "sha256": "761a8e605281a54bdc36e04355cd1e82584a486362a8d9a632fc7cb6f14f4220"
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 8683,
-      "sha256": "5ea1a507621b0ab4727cac80f251753c6c8e6d22f06e85e5347cfde3a9704e0d"
+      "bytes": 10066,
+      "sha256": "b97368799c0c5ea24d36f47f673af8a1518510c0a9e6bf6171ab65ed16d57a70"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",

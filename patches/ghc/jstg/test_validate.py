@@ -169,6 +169,68 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers, recs),
             "R5.1")
 
+    def test_R3_4_accept_carrying_the_refusal_fields(self) -> None:
+        """AC10 confirmation round, the HIGH.
+
+        R3.4 gives two productions and the code checked only the verdict
+        TOKEN, so flipping C7Reject to ACCEPT while KEEPING form/reason/source
+        validated clean. R5.1a was cited to excuse it, on the premise that the
+        document carries a digest and not the forms -- but `form=` is right
+        there in the record, so the premise was false for this document.
+        """
+        recs = tuple((k, (f[0], "ACCEPT", "form=unpackClosure#",
+                          "reason=info-table-pointer-and-raw-closure-payload",
+                          "source=C7Reject.hs:15")
+                      if (k == "status" and f and f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.4")
+
+    def test_R3_4_accept_carrying_arbitrary_junk(self) -> None:
+        """`status C1Prim ACCEPT junk=whatever` matched neither production."""
+        recs = tuple((k, ("C1Prim", "ACCEPT", "junk=whatever")
+                      if (k == "status" and f and f[0] == "C1Prim") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.4")
+
+    def test_R3_4_status_with_no_verdict_at_all(self) -> None:
+        """The old guard was `if len(f) > 1 and ...`, so a status record
+        carrying only a module name skipped every check silently. A guard
+        that makes a malformed record INVISIBLE is worse than one that
+        misjudges it."""
+        recs = tuple((k, ("C3Clos",) if (k == "status" and f and
+                                         f[0] == "C3Clos") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.4")
+
+    def test_R3_4_two_statuses_for_one_module(self) -> None:
+        """R3.4 says one status per module; only existence was checked, so a
+        document could carry a contradictory pair and validate."""
+        self._assert_only(
+            _add(self.model, "status", ("C3Clos", "REFUSE",
+                                        "form=unpackClosure#",
+                                        "reason=" + validate.REFUSAL_REASON,
+                                        "source=C3Clos.hs:9")),
+            "R3.4")
+
+    def test_R5_1_refusal_with_an_empty_field(self) -> None:
+        """Mutation survivor from the confirmation round: validate.py's
+        empty-field arm executed but nothing asserted on it. Same shape as
+        round 2's MEDIUM 1 -- correct code, missing fixture."""
+        recs = tuple((k, (f[0], "REFUSE", "form=",
+                          "reason=" + validate.REFUSAL_REASON,
+                          "source=C7Reject.hs:15")
+                      if (k == "status" and f and f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R5.1")
+
     def test_R3_4_verdict_is_not_accept_or_refuse(self) -> None:
         recs = tuple((k, ("C1Prim", "MAYBE") if (k == "status" and f and
                                                  f[0] == "C1Prim") else f)
@@ -247,13 +309,12 @@ class ValidateTests(unittest.TestCase):
             f"fail for its own rule ALONE")
         self.assertIn(rule, r.errors[0].message)
 
-    def test_every_negative_fixture_is_minimal(self) -> None:
-        """Each fixture must differ from the golden model by ONE record."""
-        for name in dir(self):
-            if not name.startswith("test_R"):
-                continue
-        # covered structurally by _assert_only requiring a single rule
-        self.assertTrue(True)
+    # test_every_negative_fixture_is_minimal USED to live here. Its body was
+    # a loop that did nothing followed by assertTrue(True): a test that could
+    # not fail, inflating the count while asserting nothing. The property it
+    # named -- one fixture, one rule -- is genuinely carried by _assert_only,
+    # which every negative case above goes through. Deleted rather than
+    # rewritten, because the real check already exists.
 
 
 if __name__ == "__main__":

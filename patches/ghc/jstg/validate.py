@@ -36,6 +36,10 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 #: The only two verdicts R3.4 defines.
 VERDICTS = ("ACCEPT", "REFUSE")
 
+#: R3.4's two productions as field counts, module and verdict included:
+#: `status <m> ACCEPT` and `status <m> REFUSE form= reason= source=`.
+STATUS_ARITY = {"ACCEPT": 2, "REFUSE": 5}
+
 #: `module.occ` per spec R2.3.
 IDENTITY = re.compile(r"^[A-Za-z][A-Za-z0-9]*\.[A-Za-z$][A-Za-z0-9_'$]*$")
 
@@ -145,10 +149,35 @@ def validate(b: canonical.Bundle) -> Result:
     if ordered and ordered != [m for m in declared if m in set(ordered)]:
         r.fail("R3.1", "stg records are not in modules order")
 
+    # R3.4 gives exactly TWO productions, but only the verdict TOKEN was
+    # checked, so `status C1Prim ACCEPT junk=whatever` matched neither and
+    # validated -- a normative production with no code. The same hole let
+    # C7Reject's REFUSE be flipped to ACCEPT with form/reason/source
+    # RETAINED, which is why R5.1a's bound is narrowed to the field-stripped
+    # case it can honestly claim.
+    #
+    # EXTRA fields are R3.4's; MISSING ones stay R5.1's. Kept disjoint so no
+    # fixture trips both -- the subsumption that once hid R3.1's duplicate
+    # check behind its order check.
+    seen_status: list[str] = []
     for f in _records(b, "status"):
-        if len(f) > 1 and f[1] not in VERDICTS:
+        if not f:
+            continue
+        if f[0] in seen_status:
+            r.fail("R3.4", f"module {f[0]!r} has more than one status")
+        seen_status.append(f[0])
+        if len(f) < 2:
+            r.fail("R3.4", f"status record for {f[0]!r} carries no verdict")
+            continue
+        if f[1] not in VERDICTS:
             r.fail("R3.4", f"module {f[0]!r} verdict {f[1]!r} is not "
                            f"one of {VERDICTS}")
+            continue
+        allowed = STATUS_ARITY[f[1]]
+        if len(f) > allowed:
+            r.fail("R3.4", f"module {f[0]!r} has a {f[1]} status carrying "
+                           f"{len(f) - allowed} field(s) R3.4 does not give "
+                           f"that production")
 
     exports = [f[0] for f in _records(b, "export") if f]
     if exports != sorted(exports):

@@ -61,6 +61,39 @@ class CliDiagnosticTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertNotIn("/nonexistent/deep", text)
 
+    def _nonutf8(self):
+        import tempfile
+        d = tempfile.TemporaryDirectory()
+        q = Path(d.name) / "not-utf8.txt"
+        q.write_bytes(b"JSTG/1\n\xff\xfe\x00binary\n")
+        return d, q
+
+    def test_non_utf8_fails_closed_at_the_validate_site(self) -> None:
+        """Round 1's HIGH 2 was a traceback on undecodable input. The fix
+        landed in cli.py with NO fixture: narrowing the handler back to
+        `except (OSError,)` produced zero failures. Round 2 already recorded
+        one round-1 fix being reintroduced as a defect; this is that shape."""
+        d, q = self._nonutf8()
+        try:
+            rc, text = self._run(["validate", str(q)])
+        finally:
+            d.cleanup()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("not-utf8.txt", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_non_utf8_fails_closed_at_the_fuzz_site(self) -> None:
+        """The SECOND call site. cli.py reads the file in two places, and a
+        fixture for one says nothing about the other."""
+        d, q = self._nonutf8()
+        try:
+            rc, text = self._run(["fuzz", str(q), "--cases", "5"])
+        finally:
+            d.cleanup()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("not-utf8.txt", text)
+        self.assertNotIn("Traceback", text)
+
 
 class FuzzTests(unittest.TestCase):
     def test_fuzz_is_bounded_and_survives(self) -> None:
