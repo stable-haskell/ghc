@@ -1,58 +1,87 @@
 # Goal 0002 acceptance criteria — current state
 
-Derived from the tree at each landing commit, not from commit prose. Every
-"demonstrated" below was re-verified by the supervisor in the MAIN checkout,
-because a delegate's green gate in a worktree is weaker: `.cache/` is absent
-there and tests can skip silently.
+Derived from the tree at each landing commit, not from commit prose.
 
-| AC | criterion (abbreviated) | state | landed |
+**2026-09-06: SEVEN CRITERIA WERE DOWNGRADED.** They were recorded as
+DEMONSTRATED on 2026-09-05. The AC10 independent review refuted that, and the
+supervisor confirmed the two CRITICAL findings and one HIGH against source
+before accepting them. The earlier table was wrong; this one replaces it.
+
+The reason the first table was wrong is the lesson this repository keeps
+relearning: **a control that fires proves only what it actually perturbs.**
+Every control listed in the old table did fire. None of them perturbed the
+property its criterion claims.
+
+| AC | criterion (abbreviated) | state | blocking finding |
 |---|---|---|---|
-| 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | `794d05e7`, strengthened `bdb4e538` |
-| 2 | general backend has no GHC-internal dependency | DEMONSTRATED | `bd94d6ed` |
-| 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED | `0a7af67f` |
-| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | slice 5 |
-| 5 | deterministic, referentially complete symbols; collisions detected | DEMONSTRATED | `bd94d6ed` |
-| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | `0a7af67f` |
-| 7 | native GHC behaviour green; disabled path non-invasive | DEMONSTRATED | slice 5 |
-| 8 | plugin transformations appear in exported post-plugin output | NOT STARTED | — |
-| 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | see below |
-| 10 | independent review finds no unresolved critical/high | NOT STARTED | — |
+| 1 | hook demonstrated after unarisation, with sentinel | WEAK | F6 |
+| 2 | general backend has no GHC-internal dependency | NOT DEMONSTRATED | F4 |
+| 3 | no Cmm/native/info-table detail in what is emitted | NOT DEMONSTRATED | F9 |
+| 4 | byte-identical bundles, 3 builds, distinct paths | NOT DEMONSTRATED | F2, F8, F7 |
+| 5 | deterministic, referentially complete symbols | NOT DEMONSTRATED | F5 |
+| 6 | unsupported STG forms fail with precise diagnostics | NOT DEMONSTRATED | F1, F3 |
+| 7 | native GHC green; disabled path non-invasive | PARTIAL | F10 |
+| 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
+| 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
+| 10 | independent review finds no unresolved critical/high | REFUTED | 2 CRITICAL, 6 HIGH |
 
-## AC9 has nothing to measure, and that is a real statement about the goal
+## The two CRITICAL findings, confirmed by the supervisor against source
 
-There is NO GHC OVERLAY PATCH. `patches/ghc/series` is empty and says so.
+**F1 — the refusal predicate is a same-line, alphanumeric regex.**
+`patches/ghc/adapter/refuse.py:28` is
+`PRIMOP_APPLY = re.compile(r"([A-Za-z+*-][A-Za-z0-9]*)#[ \t]+\[")`, and its own
+comment says "Same-line". It therefore cannot see a primop application whose
+dump line WRAPPED, which GHC's pretty-printer does on wide lines without any
+adversarial input. `[A-Za-z0-9]*` excludes `_`, so `atomicModifyMutVar_#` is
+invisible. `[ \t]+` after `#` means double-hash forms (`+##`, `==#`,
+`reallyUnsafePtrEquality##`) are invisible. `DENY_FORMS` contains exactly one
+name, `unpackClosure`.
 
-The hook is DEMONSTRATED, not IMPLEMENTED: slice 1 established WHERE it would
-attach, by observing that unarise-sensitive STG constructs are present before
-the point and absent after it, against the pinned oracle. No GHC source was
-modified and no GHC was rebuilt.
+The review injected a line-wrapped `unpackClosure#` into C1Prim and the gate
+reported `CORPUS: six accepted, C7Reject refused`, exit 0, with the bundle
+written and the published hash UNCHANGED. Raw closure and info-table access —
+the one form this adapter exists to refuse — passed the whole AC6 gate.
 
-That distinction matters for anything downstream. Goal 0002 cannot complete on
-the current work: AC1 is satisfied by a demonstration, but AC9 asks about a
-patch that does not exist, and AC8 asks about export behaviour through a seam
-that has not been built.
+**F2 — the bundle contains no STG.** `patches/ghc/adapter/bundle.py:59-76`
+builds its text from MAGIC, `kind`, `not`, `scheme`, `unit`, `modules`, the
+export names, the refs, and the ACCEPT/REFUSE status lines. **No dump content
+reaches the bundle.** The dumps are read only to extract names and verdicts.
+Replacing all seven dumps with 643 bytes of name-only stubs reproduced the
+published hash exactly. AC4 hashes a template plus a name list, which is how F1
+stays invisible: two semantically different corpora bundle identically.
 
-## What "DEMONSTRATED" is worth here
+**F8 — the bundle embeds a path, and prints NO_LEAK over it.**
+`refuse.py:57-62` `display_path` returns `s[s.index(marker):]`, a string that
+BEGINS `oracle/0002/corpus/`. `bundle.py:30-34` `LEAK` matches only `/Users/`,
+`/home/`, `/nix/store/`, pid, hostname and timestamps, so a relative path is not
+caught. The AC4 invariance across checkouts is invariance to the prefix the code
+deletes; move the corpus outside that marker and the hash changes.
 
-Each demonstrated criterion has a control that was OBSERVED FAILING, in the main
-checkout, for the right reason:
+## Findings reported but NOT yet independently confirmed
 
-  * AC1: an empty or foreign post-unarise dump is rejected for a missing witness
-    (it previously PASSED, which is why `bdb4e538` exists);
-  * AC2: a GHC-internal module name under `backend/` is named and refused, an
-    empty deny-root fails rather than skipping;
-  * AC3: an injected `INFO_TBL` is named and refused, a missing root fails;
-  * AC5: a deliberate collision is rejected, a dangling reference is named, an
-    empty dump set is `FAIL-CLOSED: EMPTY_INPUT`;
-  * AC6: `C7Reject` is refused with source line, form and reason, the other six
-    are ACCEPTED, and an UNKNOWN form is refused as `unclassified-stg-form`;
-  * AC4: empty dumps give `EMPTY_INPUT: no corpus STG dumps` and write NO
-    bundle; a partial corpus is refused NAMING the six absent modules, so
-    membership genuinely precedes hashing;
-  * AC7: with the exporter disabled no bundle file is produced, while the
-    ENABLED path on the same input produces one -- without that second half the
-    disabled comparison would be vacuous.
+F3 (refusal does not propagate across module refs), F4 (`boundary.py` denylist
+misses `GHC.Exts.Heap`, the canonical info-table route, and skips several
+suffixes), F5 (identities come from the source export list, never from dump
+binders; the collision control injects the duplicate it then detects), F6 (a
+two-line POST still satisfies the witness), F7 (`distinct_paths=2` in the
+artifact against "three checkout paths" in `13d3e7da`'s subject), F9 (AC3 scans
+six near-empty templates and skips the only file with content), F10 (the AC7
+bundle half returns before reading input).
 
-A criterion with no observed failure is not counted here as demonstrated,
-because three Goal 0001 spikes shipped gates that could not fail and every
-"verified, exit 0" claim about them was empty.
+These are recorded as REPORTED. They are not counted as established, and they
+are not counted as refuted, because the supervisor has not yet reproduced them.
+Treating an unreproduced report as fact is the same error in the other
+direction.
+
+## AC8 and AC9 remain unbuildable
+
+There is still no applied GHC overlay. A candidate patch
+(`0001-adapter-export-hook.patch`, 55 lines) exists uncommitted in
+`.worktrees/0002-overlay`; no GHC has been rebuilt against it.
+
+## What must happen before any criterion returns to DEMONSTRATED
+
+A criterion returns only with a regression test that FAILS against the current
+code and passes after the fix. The review notes that no existing test covers
+line-wrapping, refusal propagation, bundle content-blindness, path-dependence,
+or a degenerate POST — so each repair needs its test written first.
