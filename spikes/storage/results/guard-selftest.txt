@@ -1,5 +1,5 @@
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
-# This joint has NO pass criterion. These numbers rank nothing,
+# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers
 # select nothing, and waive nothing. See README.md.
 #
 mode                  = selftest
@@ -34,7 +34,7 @@ SELFTEST	positive-control	PASS	a correct run is accepted
 SELFTEST	positive-chase	PASS	a shuffled chase is accepted
 
 SINK                  = -1815415695921025938
-jvm_invocation_wall_s = 0.080
+jvm_invocation_wall_s = 0.081
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=PASS-WITH-BOUND

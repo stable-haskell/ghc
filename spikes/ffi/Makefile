@@ -75,41 +75,100 @@ run: build $(RESULTS)/c-oracle.txt ## Run FFI-001..010 and write results/ffi-cas
 	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
 	  $(LIB) $(RESULTS)/c-oracle.txt $(RESULTS) $(RESULTS)/toolchain.txt
 
+# Forbidden-mechanism needles. Copied from spikes/stack/Makefile. Class names
+# appear slashed in descriptors and dotted in string constants, so both
+# spellings are listed. The reflective route is a needle in its own right:
+# Class.forName / setAccessible / java.lang.reflect member access reach every
+# forbidden mechanism WITHOUT ever naming it in a descriptor.
+# java/lang/invoke, MethodHandles and VarHandle are NOT in this list: they are
+# the documented FFM surface (Native downcall MethodHandles, Upcalls
+# MethodHandles.lookup, Native.ERRNO VarHandle). Adding them false-positives
+# the clean tree. That is UNRESOLVED for those three needles, not an allowlist
+# of the mechanism.
+# Runtime.getRuntime().load is the same JNI load as System.load and was missed
+# by the previous System-only needle.
+FORBIDDEN_NEEDLES := sun/misc|sun\.misc|jdk/internal|jdk\.internal|Unsafe|StackWalker|getStackTrace|(java/lang/|java\.lang\.)?(System|Runtime)\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume)|\bnative\b|java/lang/Class\.forName|setAccessible|java/lang/reflect/(Field|Method|Constructor|Array|Proxy|AccessibleObject)
+
 forbidden: java ## Fail if any forbidden mechanism is referenced by the BYTECODE
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' \
 	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/all.javap
-	@# 2026-09-05. `System\.(load|loadLibrary)` alone missed JNI loading through
-	@# Runtime.getRuntime().load(...), the same mechanism reached through the
-	@# other class that exposes it. Both classes are now named. (The blanket
-	@# `grep -v '// String'` below is a SEPARATE, still-open hole of the class
-	@# repaired in spikes/stack: it drops every constant-pool string line, which
-	@# is where a reflective target would live. Closing it here needs an
-	@# allowlist for the five log strings that contain the word "native".)
-	@! grep -v '// String' $(BUILD)/all.javap \
-	  | grep -nE 'sun/misc|jdk/internal|Unsafe|StackWalker|getStackTrace|(java/lang/|java\.lang\.)?(System|Runtime)\.(load|loadLibrary)|java/lang/Thread\.(stop|suspend|resume)|\bnative\b' \
+	@# 2026-09-05. The spike's own log strings NAME "native" (and one names
+	@# MemorySegment.ofAddress/reinterpret), so they have to be exempt. That
+	@# used to be a blanket `grep -v '// String'` at four sites, which dropped
+	@# EVERY constant-pool string line -- precisely where a reflective target
+	@# lives. Scheme copied from spikes/stack/Makefile: ALLOWLIST of the
+	@# measured log lines, compiled to whole-javap-line regexes, filtered with
+	@# `grep -vE -f` (NOT `grep -vF -f`), each entry end-of-line anchored, a
+	@# stale-entry check, `grep -n ''` before filtering.
+	@#
+	@# Each entry is a log string, not a mechanism. Justifications:
+	@#  1-3. Cases2 FFI-007 / S-5 bound and basis sentences. "native code" is
+	@#       the documented deferral subject, not a JNI native method.
+	@#  4.   Cases2 FFI-009 upcall-stub limitation. "native code may still
+	@#       call" is why the stub is immortal.
+	@#  5.   Main.java JDK FFM flag --enable-native-access=ALL-UNNAMED.
+	@#  6.   Cases2 documentation of why ofAddress/reinterpret are Uaf-only;
+	@#       without it the graded-path scan treats the log line as a call.
+	@printf '%s\n' \
+	  '// String an interruptible foreign call is cancellable only when the callee cooperates through a channel the caller owns. For arbitrary native code the only available result is deferral to call return, and a native call that never returns wedges its fiber. No mechanism short of force-killing native code changes that, and force-killing is exactly the falsifier.' \
+	  '// String SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled.' \
+	  '// String S-5 declares deferral-to-call-return for arbitrary native code; observed (pending async until popForeign/safePoint; Java interrupt does not abort the downcall). Bound: a never-returning native call wedges its fiber; cooperative cancel exists only through a caller-owned channel. Goal 0015 inherits the related process-wide GC stall of Linker.Option.critical.' \
+	  '// String a C callback signature with no user-data word cannot carry a token, so the only revocable shape is one stub per callback in Arena.global(), which is never unmapped. Revocation then costs one permanently retained upcall stub per distinct callback ever registered. A program that registers callbacks dynamically and without bound accumulates stubs without bound. FFM offers no way to unmap a stub that native code may still call, so this is a platform limitation, not an implementation choice.' \
+	  '// String --enable-native-access=ALL-UNNAMED' \
+	  '// String the arena-scoped path is safe in every case above, but MemorySegment.ofAddress(..).reinterpret(..) rebuilds a segment over freed memory with no liveness check at all: out of process it READ and then WROTE freed memory and exited 0, silently. Those two restricted calls must therefore never appear on a path that handles guest-visible memory; `make forbidden` enforces that by scanning the bytecode of every class except the out-of-process probe.' \
+	  > $(BUILD)/forbidden-allow.txt
+	@sed -e 's/[][\\^$$.*+?(){}|]/\\&/g' \
+	    -e 's|^|^[0-9][0-9]*:[[:space:]]*[0-9][0-9]*: ldc(_w)?[[:space:]]*#[0-9][0-9]*[[:space:]]*|' \
+	    -e 's|$$|$$|' \
+	    $(BUILD)/forbidden-allow.txt > $(BUILD)/forbidden-allow.re
+	@# Every allowlist entry must still match something. An entry that matches
+	@# nothing is a stale exemption, and a stale exemption is how an allowlist
+	@# rots into a rubber stamp.
+	@grep -n '' $(BUILD)/all.javap > $(BUILD)/all.numbered
+	@while IFS= read -r re; do \
+	  grep -qE "$$re" $(BUILD)/all.numbered \
+	    || { echo "STALE ALLOWLIST ENTRY (matches no line): $$re"; exit 1; }; \
+	done < $(BUILD)/forbidden-allow.re
+	@# Prefix every line with its true number BEFORE filtering, so the reported
+	@# line numbers still point into all.javap.
+	@grep -vE -f $(BUILD)/forbidden-allow.re $(BUILD)/all.numbered \
+	  > $(BUILD)/forbidden-scan.txt
+	@! grep -E '$(FORBIDDEN_NEEDLES)' $(BUILD)/forbidden-scan.txt \
 	  || (echo "FORBIDDEN MECHANISM REFERENCED IN BYTECODE" && exit 1)
 	@echo "bytecode references no Unsafe / JNI / private JVM API / Thread.stop|suspend|resume /"
-	@echo "StackWalker / getStackTrace / System.load* / Runtime.load*. FFM only."
+	@echo "StackWalker / getStackTrace / Class.forName / setAccessible / java.lang.reflect"
+	@echo "member access / System.load* / Runtime.load*. Six log lines that NAME"
+	@echo "native / MemorySegment.reinterpret are allowlisted by WHOLE-LINE match"
+	@echo "on the ldc that loads them, not by being string constants and not by substring."
+	@echo "UNRESOLVED needles (FFM surface, not scanned): java/lang/invoke, MethodHandles, VarHandle."
 	@# The restricted memory-reinterpretation calls must exist ONLY in the
-	@# out-of-process Uaf probe, never on a graded path.
+	@# out-of-process Uaf probe, never on a graded path. Same allowlist scheme
+	@# (no blanket `grep -v '// String'`).
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' ! -name 'Uaf*' \
 	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/graded.javap
-	@! grep -v '// String' $(BUILD)/graded.javap \
-	  | grep -nE 'MemorySegment\.(reinterpret|ofAddress)' \
+	@grep -n '' $(BUILD)/graded.javap > $(BUILD)/graded.numbered
+	@grep -vE -f $(BUILD)/forbidden-allow.re $(BUILD)/graded.numbered \
+	  > $(BUILD)/graded-scan.txt
+	@! grep -E 'MemorySegment\.(reinterpret|ofAddress)' $(BUILD)/graded-scan.txt \
 	  || (echo "RESTRICTED FFM METHOD ON A GRADED PATH" && exit 1)
 	@echo "MemorySegment.reinterpret / ofAddress appear only in the out-of-process Uaf probe:"
-	@javap -p -c -cp $(BUILD) jvmghc.spike.ffi.Uaf | grep -v '// String' \
-	  | grep -cE 'MemorySegment\.(reinterpret|ofAddress)' | sed 's/^/  references in Uaf: /'
+	@javap -p -c -cp $(BUILD) jvmghc.spike.ffi.Uaf > $(BUILD)/uaf.javap
+	@grep -n '' $(BUILD)/uaf.javap > $(BUILD)/uaf.numbered
+	@grep -vE -f $(BUILD)/forbidden-allow.re $(BUILD)/uaf.numbered \
+	  > $(BUILD)/uaf-scan.txt
+	@grep -cE 'MemorySegment\.(reinterpret|ofAddress)' $(BUILD)/uaf-scan.txt \
+	  | sed 's/^/  references in Uaf: /'
 	@# Java interruption is never used as async delivery: it appears only in the
 	@# FFI-007 probe that demonstrates it does NOT abort a native call.
 	@javap -p -c -cp $(BUILD) $$(cd $(BUILD) && find . -name '*.class' ! -name 'Cases2*' \
 	    | sed 's|^\./||; s|\.class$$||; s|/|.|g') > $(BUILD)/nointr.javap
-	@! grep -v '// String' $(BUILD)/nointr.javap \
-	  | grep -nE 'java/lang/Thread\.(interrupt|interrupted)' \
+	@grep -n '' $(BUILD)/nointr.javap > $(BUILD)/nointr.numbered
+	@grep -vE -f $(BUILD)/forbidden-allow.re $(BUILD)/nointr.numbered \
+	  > $(BUILD)/nointr-scan.txt
+	@! grep -E 'java/lang/Thread\.(interrupt|interrupted)' $(BUILD)/nointr-scan.txt \
 	  || (echo "JAVA INTERRUPTION OUTSIDE THE FFI-007 PROBE" && exit 1)
 	@echo "Thread.interrupt/interrupted appear only in Cases2's FFI-007 platform-result probe:"
-	@javap -p -c -cp $(BUILD) jvmghc.spike.ffi.Cases2 \
-	  | grep -nE 'java/lang/Thread\.(interrupt|interrupted)' | sed 's/^/  /'
+	@grep -nE 'java/lang/Thread\.(interrupt|interrupted)' $(BUILD)/all.javap | sed 's/^/  /'
 
 determinism: build $(RESULTS)/c-oracle.txt ## Run twice, require byte-identical graded results
 	@$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \

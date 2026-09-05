@@ -1,7 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # STOR-001 / joint `storage` — verdict
 
-**Verdict: `UNRESOLVED`.**
+**Verdict: `PASS-WITH-BOUND`.** BOUND: NO SEMANTIC PROPERTY OF STORAGE WAS
+TESTED; this joint validates recording discipline only.
+
+SUPERSEDED 2026-09-05 by the governor ruling in
+`oracle/0001/evidence/2026-09-05T180000Z-0001-storage-verdict-ruling-and-repair-review/`.
+This document previously read `UNRESOLVED` throughout. The headings and
+reasoning below are retained as the ORIGINAL argument and are superseded where
+they conclude UNRESOLVED; `UNRESOLVED` remains correct for one case only, which
+the harness prints: a run whose measurement body was not produced grades
+nothing.
 
 ## Why `UNRESOLVED` and not any other value
 
@@ -134,3 +143,24 @@ for it to pass. It is why the joint is `UNRESOLVED` rather than
   ceiling is now a non-zero process exit. The recorded `make run` grepped away
   the wall self-report from the dce (×10) and probes (×4) invocations; the
   harness now keeps those lines. No budget was raised.
+
+**CORRECTED 2026-09-05.** This finding previously cited
+`slab 1.160 -> 0.950`, `slab-fresh 1.973 -> 1.063` and `host 10.800 -> 11.107`,
+and concluded that `-XX:+AlwaysPreTouch` measurably REDUCES the slab path.
+THOSE NUMBERS EXIST NOWHERE IN THIS TREE. The results were regenerated twice
+(614181b5, 61329c24) without the prose being re-checked against them.
+
+What `results/secondary-probes.txt` actually records, medians of N=100:
+
+    host/alloc-chain          10.036  ->  12.072   (worse with pre-touch)
+    slab/alloc-chain           1.061  ->   1.179   (worse with pre-touch)
+    slab-fresh/alloc-chain     2.127  ->   2.255   (worse with pre-touch)
+
+All three move in the SAME direction and all three move WORSE, which is not a
+page-touch story at all. `host/alloc-chain` has sd 4.286 against a 2.0 shift, so
+the run-to-run variation exceeds the effect.
+
+NO DIRECTION IS ESTABLISHED by this probe, and the earlier claim that the effect
+lands on the slab rather than the host is withdrawn. This is a null result and
+is recorded as one; it is not evidence that pre-touching does nothing, only that
+this probe cannot see what it does.

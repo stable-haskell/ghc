@@ -1,6 +1,6 @@
 # ADR 0008 — Clojure's STM as prior art: adopted for commit/conflict, not for blocking
 
-- **Status:** proposed
+- **Status:** accepted (2026-09-05)
 - **Date:** 2026-09-05
 - **Goal:** 0001 (recorded during, does not change any recorded verdict)
 

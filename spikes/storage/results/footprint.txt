@@ -1,5 +1,5 @@
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
-# This joint has NO pass criterion. These numbers rank nothing,
+# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers
 # select nothing, and waive nothing. See README.md.
 #
 mode                  = footprint
@@ -31,7 +31,7 @@ FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B
 FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
 
 SINK                  = 17925233899
-jvm_invocation_wall_s = 0.800
+jvm_invocation_wall_s = 0.723
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=PASS-WITH-BOUND

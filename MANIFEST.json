@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7014,
+  "file_count": 7020,
   "files": [
     {
       "path": ".envrc",
@@ -91,23 +91,23 @@
     },
     {
       "path": "docs/adr/0002-explicit-semantic-stack.md",
-      "bytes": 877,
-      "sha256": "d4bcf1f2836fea492bbd7269df74fdf568ea2589249ec56bcd255f6b10ef3065"
+      "bytes": 1960,
+      "sha256": "e0b2e82b6dbc228490426f7b0269bf9f0ab4d975e59fb5ed8bdb600fcd92a58e"
     },
     {
       "path": "docs/adr/0003-host-objects-with-semantic-reachability.md",
-      "bytes": 1147,
-      "sha256": "16c16d186e2195369abbe56ecb18d3eeb3ab18585e246e7a2935c95cf3ce5c3d"
+      "bytes": 3803,
+      "sha256": "e931eed0d98bcfb8a9903c8c2a9c6cddde2267b98f8d38264d6d254ad607d5c1"
     },
     {
       "path": "docs/adr/0004-runtime-owned-scheduler.md",
-      "bytes": 539,
-      "sha256": "e4a41fbea2367bc93536c691afdccbb4d968214213eba917e76bfaa376abc43f"
+      "bytes": 1548,
+      "sha256": "8e01cce5eb21f5bd5ac074d9313172cb0833857bbb6f2159dcccd3cff021ea12"
     },
     {
       "path": "docs/adr/0005-native-ffi-profile-through-standard-ffm.md",
-      "bytes": 582,
-      "sha256": "aaa2787de7f5d3bae547ddd7d9c5972a7374b47c9d8855ed0070f1532edd500d"
+      "bytes": 1736,
+      "sha256": "d11e43da1c86e8ddc5a2c247e18eaa35b9c1ad41d646a5179abce5f94409a2ce"
     },
     {
       "path": "docs/adr/0006-versioned-compatibility-profiles.md",
@@ -121,8 +121,8 @@
     },
     {
       "path": "docs/adr/0008-clojure-stm-prior-art.md",
-      "bytes": 2447,
-      "sha256": "8586059493df1a4396a566beb3ede872993ec2e06907ed3c5ea99b9abff85c20"
+      "bytes": 2460,
+      "sha256": "e28857b20df6137d882d9660054d5b92033186412fb97b9f3fbd450786a10df2"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -32890,6 +32890,36 @@
       "sha256": "9de320af97c3e2c86e70cf7f45079710fbde17e172bc9eb890971e7cd38e4f84"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T200000Z-0001-deadlock-joint-verdict-record/README.md",
+      "bytes": 4236,
+      "sha256": "a325d07e0be25c0d94fb9e5e59a0e17b3340824ddca98d1a83fcb2b2b14adfe1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T200000Z-0001-deadlock-joint-verdict-record/dead-outcomes.txt",
+      "bytes": 2248,
+      "sha256": "2a55c9bd84a40912384ee4b9434bd9d77021864bb1b42e715413020d36799b97"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T210000Z-0001-repairs-review-and-five-defects/README.md",
+      "bytes": 5904,
+      "sha256": "50546a92f937f8e8456fd067da1bba6ad10a5db692f668e491a6cca8dd30f073"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/COMPLETION-RECORD.md",
+      "bytes": 7831,
+      "sha256": "ce76031ae9cb04fff44469f2648f214c896929408986c7acfa7d5272a4229a94"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json",
+      "bytes": 9884,
+      "sha256": "8bf555eecc2fa498313c6af06dbcf33b016ecf5af86c551384e7403d4c200aca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/ffi-n100-at-head.log",
+      "bytes": 65,
+      "sha256": "0e5c20dbd02feb28d68ddfd594452b67197f7076ecff9f87396015f06c93a470"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -33321,8 +33351,8 @@
     },
     {
       "path": "spikes/ffi/Makefile",
-      "bytes": 7747,
-      "sha256": "2aa6b456ca34de1f62f0b3e5ec7f0c302a101f782de5fc02b9954b31b3e7a529"
+      "bytes": 12987,
+      "sha256": "b3fad7342225d5d10019200fd6bdc42f77d6713f7dfbd0d5baaffd2d2965381e"
     },
     {
       "path": "spikes/ffi/REPORT-REGRADE.md",
@@ -33356,8 +33386,8 @@
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
-      "bytes": 4095,
-      "sha256": "c3b08e8dd726f9947b4caf538552e563530c6d978a77a80077b0224a5be9e62d"
+      "bytes": 4088,
+      "sha256": "4ff4e5b2cd843ae8c0ed733f0c1f6a71d9c012be07c0883024f20a0bd2a2b1a4"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -33671,103 +33701,103 @@
     },
     {
       "path": "spikes/storage/Makefile",
-      "bytes": 15205,
-      "sha256": "fd2b72c5f187d0e0c90f6e794f875b88da335a476b62851bc6a5632c430ea110"
+      "bytes": 15222,
+      "sha256": "7a54b80b37963cf4969615f8f8dbdc30702890c738474e83545d9b714472c73c"
     },
     {
       "path": "spikes/storage/README.md",
-      "bytes": 12685,
-      "sha256": "80faec20219f922909a9bd832b13066cef1de18797d95d6b15788b022d4a2ee4"
+      "bytes": 14357,
+      "sha256": "1f6a41fe985d54d252f608a1ff3b4301903c942613170cbe8ed87c5c46c36c9b"
     },
     {
       "path": "spikes/storage/VERDICT.md",
-      "bytes": 7644,
-      "sha256": "3d2e85b2c20205504824bdfa67897a1f0ec1cc8fde95e264feac7dcfc32809cd"
+      "bytes": 9338,
+      "sha256": "ad1edadd02b0f108877fa72983cf7ff03578edb28f2bca2280eb6292e9214e6c"
     },
     {
       "path": "spikes/storage/results/cold.txt",
-      "bytes": 18190,
-      "sha256": "fa18797324c7be8f3b7d48fa652468c3cb2778eecfc744bab08ec20ae33abebe"
+      "bytes": 18323,
+      "sha256": "41fd2849233e4f242d1fd8ce07e4a2bcf7a205dff6ce320796a0b787fda862e0"
     },
     {
       "path": "spikes/storage/results/dce-control.txt",
       "bytes": 5434,
-      "sha256": "ee035434b660a4a1780b678cd0cf5b046208e414501fe5342436d5e2d2c96232"
+      "sha256": "c4d7d8eee7255078e8433dbde35527e4fe8e476e7b7d47a2d5f0f967a6db5035"
     },
     {
       "path": "spikes/storage/results/footprint.txt",
-      "bytes": 2772,
-      "sha256": "f9ab6bb31b240b4a0042b583fb2862a2c1f6872772b25e52122232f950ec212e"
+      "bytes": 2787,
+      "sha256": "abd9aab3f1f8902fed069ba3ad1788e326bb05b9d62ee206ef028ad4c9606256"
     },
     {
       "path": "spikes/storage/results/guard-selftest.txt",
-      "bytes": 2659,
-      "sha256": "eca927b8b26ccb54d91a12ff9b19bd369ad8f00310867ed86161d9d564f4d1e6"
+      "bytes": 2674,
+      "sha256": "e4c56d451d7d4967bf238a4d4b015e54b59e9cd2f0f6afd9069614f281faf99b"
     },
     {
       "path": "spikes/storage/results/harness-fault.txt",
-      "bytes": 1360,
-      "sha256": "d7941aa40a81080d8323a0b815674dc0da3ac5004030c35b0c38f7088956289a"
+      "bytes": 1375,
+      "sha256": "41f2be65c81e86ce7ccf7671fe736386858f64a6aa858f2b1277858f18c4a17d"
     },
     {
       "path": "spikes/storage/results/host-config.txt",
-      "bytes": 4644,
-      "sha256": "b94f69448ecbe98f46fde5b5078baa5ae5eeda0cfc03c17e10581a4071e54e96"
+      "bytes": 4659,
+      "sha256": "7592d4822c17f726049cc2a5acc62de7473308feaf602d4ea24fea7c5e562966"
     },
     {
       "path": "spikes/storage/results/interpreter-crosscheck.txt",
-      "bytes": 18415,
-      "sha256": "916d6e00676bcb3172b280c487213224a349db85b7466f2f9a6ad225f37b31a7"
+      "bytes": 18542,
+      "sha256": "fb541dbffb59d21e01050462f4fe80e8567e044cad461f409e1c72445a3bc0f4"
     },
     {
       "path": "spikes/storage/results/raw-warmed.tsv",
-      "bytes": 164448,
-      "sha256": "c5a5a280584bed0a6cc1cd3ad85bb8fc0a063ce8fe13a3e978062da014ff2e02"
+      "bytes": 164394,
+      "sha256": "1062bab9266e64be4b1ec3777ca19e6e5549a54f31681e93f16f4c9560d90c0d"
     },
     {
       "path": "spikes/storage/results/scaling-probe.txt",
-      "bytes": 3417,
-      "sha256": "9ffef0b6258d674956ca375c2d10bfa7f554bf56c7ebe2111bf59fc7e1a2f103"
+      "bytes": 3431,
+      "sha256": "a21146be90e20ab9ab4e02bc9252c4012569ac4b9e2f08593f1b49c1dd9befcd"
     },
     {
       "path": "spikes/storage/results/secondary-probes.txt",
       "bytes": 4326,
-      "sha256": "a66b983378c07766f040c1d6b5e8b07032e31ea7edfa0f560ea9dc296288efc3"
+      "sha256": "eb7366db014fc498a3d2630c4e6de728f1297696427943b14fbfc17a46554cde"
     },
     {
       "path": "spikes/storage/results/storage-measurements.txt",
-      "bytes": 13205,
-      "sha256": "f2fd45ca8922eec535525575f0558cf6cb25eb6f42f31ea186972a748bc880e3"
+      "bytes": 13204,
+      "sha256": "715cccef9c82bf12c6642a7cf338a22c21be3c848c043f09b53c4b99c67327d2"
     },
     {
       "path": "spikes/storage/results/warmed-jvm1.txt",
-      "bytes": 38394,
-      "sha256": "41b37585a79c455599658165073d62bb130b79e6c288b0eb532fb5355c0bb09d"
+      "bytes": 38364,
+      "sha256": "7f0b993a8e326c37724b23ca69531804f995f2f33887e9f99cfc2ceed8db7e01"
     },
     {
       "path": "spikes/storage/results/warmed-jvm2.txt",
-      "bytes": 38399,
-      "sha256": "29ad863d87d6689c4a7de6e13890444ca13b0302bf0a129385296c87d0d3877f"
+      "bytes": 38367,
+      "sha256": "31e2c4b142800622deed38716377c5b53a5d23e1a7e36bd603584d127729f3d3"
     },
     {
       "path": "spikes/storage/results/warmed-jvm3.txt",
-      "bytes": 38355,
-      "sha256": "ef468f11653402bae0ae89e03cb8c5ba0f5622de03676f76c55c3aa605c19d85"
+      "bytes": 38373,
+      "sha256": "44f34a39ea12dd18d2de715e3e84be22fa5f9dfd1ff75128d722065c46f9390a"
     },
     {
       "path": "spikes/storage/results/warmed-jvm4.txt",
-      "bytes": 38315,
-      "sha256": "761ab025d5e2685d91ac8472e8f5ec09ced3c8869360b4a41b4c58360c3e6d91"
+      "bytes": 38380,
+      "sha256": "53c814b822d6f94677fefa13241dc79e5c6f008dabfc9d2f896fac5eb1b74820"
     },
     {
       "path": "spikes/storage/results/warmed-jvm5.txt",
       "bytes": 38360,
-      "sha256": "1d79c00d8d457607b0cdcc5ebeca42b28f42021688f7fb92ef9b7d06e7695234"
+      "sha256": "7165ff76a654cf113669927b86e56575899a086c5db10acf8d833d0dae6312e3"
     },
     {
       "path": "spikes/storage/src/ghcjvm/storage/Bench.java",
-      "bytes": 23902,
-      "sha256": "715214259d07bd99b25f05eeeb6939ea20baeccfb789b902874dee83077b22fe"
+      "bytes": 24016,
+      "sha256": "4f4f25eb1ffff105a523fcc0e27874602e8733aa75d8dd6fc2964992707294ae"
     },
     {
       "path": "spikes/storage/src/ghcjvm/storage/Fixture.java",

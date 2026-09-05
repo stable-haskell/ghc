@@ -1,5 +1,5 @@
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
-# This joint has NO pass criterion. These numbers rank nothing,
+# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers
 # select nothing, and waive nothing. See README.md.
 #
 mode                  = scaling
@@ -22,27 +22,27 @@ os_arch               = aarch64
 ## scaling probe (dead-code-elimination evidence, NOT a headline result)
 ## a loop the JIT deleted does not get slower with more iterations
 
-SCALE	host/alloc-chain        	1x= 10.813 ns/op	2x=  8.577 ns/op	4x=  3.403 ns/op	total_2x/1x= 1.59	total_4x/1x= 1.26
-SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/12 ms	4x=0 coll/0 ms
-SCALE	slab/alloc-chain        	1x=  1.062 ns/op	2x=  1.180 ns/op	4x=  1.319 ns/op	total_2x/1x= 2.22	total_4x/1x= 4.97
+SCALE	host/alloc-chain        	1x= 13.575 ns/op	2x=  8.515 ns/op	4x=  5.973 ns/op	total_2x/1x= 1.25	total_4x/1x= 1.76
+SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/8 ms	4x=0 coll/0 ms
+SCALE	slab/alloc-chain        	1x=  0.945 ns/op	2x=  0.953 ns/op	4x=  0.953 ns/op	total_2x/1x= 2.01	total_4x/1x= 4.03
 SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab-fresh/alloc-chain  	1x=  2.694 ns/op	2x=  3.910 ns/op	4x=  2.809 ns/op	total_2x/1x= 2.90	total_4x/1x= 4.17
+SCALE	slab-fresh/alloc-chain  	1x=  2.043 ns/op	2x=  2.945 ns/op	4x=  2.009 ns/op	total_2x/1x= 2.88	total_4x/1x= 3.93
 SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-seq         	1x=  2.583 ns/op	2x=  4.526 ns/op	4x=  4.571 ns/op	total_2x/1x= 3.50	total_4x/1x= 7.08
+SCALE	host/access-seq         	1x=  3.886 ns/op	2x=  3.732 ns/op	4x=  4.596 ns/op	total_2x/1x= 1.92	total_4x/1x= 4.73
 SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-seq         	1x=  4.570 ns/op	2x=  3.138 ns/op	4x=  3.716 ns/op	total_2x/1x= 1.37	total_4x/1x= 3.25
+SCALE	slab/access-seq         	1x=  5.166 ns/op	2x=  4.096 ns/op	4x=  3.780 ns/op	total_2x/1x= 1.59	total_4x/1x= 2.93
 SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-shuf        	1x= 26.451 ns/op	2x= 40.136 ns/op	4x=131.491 ns/op	total_2x/1x= 3.03	total_4x/1x=19.88
+SCALE	host/access-shuf        	1x= 24.872 ns/op	2x= 34.075 ns/op	4x=136.850 ns/op	total_2x/1x= 2.74	total_4x/1x=22.01
 SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-shuf        	1x= 15.577 ns/op	2x= 23.643 ns/op	4x= 49.385 ns/op	total_2x/1x= 3.04	total_4x/1x=12.68
+SCALE	slab/access-shuf        	1x= 32.817 ns/op	2x= 20.611 ns/op	4x=130.352 ns/op	total_2x/1x= 1.26	total_4x/1x=15.89
 SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/write-ref          	1x=  9.642 ns/op	2x= 12.480 ns/op	4x= 23.194 ns/op	total_2x/1x= 2.59	total_4x/1x= 9.62
+SCALE	host/write-ref          	1x= 12.081 ns/op	2x= 17.939 ns/op	4x= 15.485 ns/op	total_2x/1x= 2.97	total_4x/1x= 5.13
 SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/write-handle       	1x=  1.816 ns/op	2x=  1.717 ns/op	4x=  2.349 ns/op	total_2x/1x= 1.89	total_4x/1x= 5.17
+SCALE	slab/write-handle       	1x=  1.613 ns/op	2x=  1.970 ns/op	4x=  2.422 ns/op	total_2x/1x= 2.44	total_4x/1x= 6.01
 SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
 
 SINK                  = -2176915124355231907
-jvm_invocation_wall_s = 12.603
+jvm_invocation_wall_s = 18.376
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=PASS-WITH-BOUND

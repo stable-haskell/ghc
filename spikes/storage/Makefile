@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Goal 0001 STOR-001 storage microbenchmark.
 #
-# This joint has NO pass criterion. There is no gate here and no threshold to
+# This joint is PASS-WITH-BOUND: no performance gate, no threshold to
 # beat. Every target records numbers together with the conditions that produced
 # them. Nothing in this directory ranks the two representations or waives a
 # semantic result.
@@ -287,7 +287,7 @@ fault: build ## Omit a measurement; require non-zero Java and summarize exits
 check: build forbidden run fault ## Build, bytecode check, measure, harness-fault control.
 	@echo
 	@echo "STOR-001 recorded measurements. joint=UNRESOLVED."
-	@echo "This joint has NO pass criterion: nothing here selects an architecture"
+	@echo "joint=PASS-WITH-BOUND; BOUND: no semantic property tested, nothing here selects an architecture"
 	@echo "or waives a semantic result. Process exit 0 means the harness completed,"
 	@echo "not that STOR-001 passed. Harness gates: forbidden, selftest, fault."
 

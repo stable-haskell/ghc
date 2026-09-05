@@ -1,0 +1,110 @@
+{
+  "goal": "0001",
+  "supersedes": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/continuation-manifest.draft.json",
+  "superseded_because": "the draft carried a FAIL-IMPLEMENTATION deadlock verdict, a storage 'terminal_by_design' field that was a sixth verdict value invented after results, and S-6 timings that have since been WITHDRAWN as never measured",
+  "authorizes": null,
+  "dependents_blocked": [
+    "0002",
+    "0003",
+    "0004"
+  ],
+  "blocked_on": [
+    "OPERATOR COUNTERSIGN of the deadlock repeat-budget ruling. It was made by the supervisor about the supervisor's own error, in the direction that let the prototype be repaired. It is recorded for reversal at oracle/0001/evidence/2026-09-05T160000Z-.../GOVERNOR-RULING-repeat-budget.md and has no countersign."
+  ],
+  "joints": {
+    "reachability": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "joint=PASS-WITH-BOUND",
+      "bounds": [
+        "The corpus cross-check compares THREE effective keys (activated, rounds, weak_cleared_now), not seven. weak_cleared_total and finalizers_scheduled_total are filled from the same per-pass lists as their _now twins and are identical by construction on both sides; weak_live and finalizers_scheduled_now are deterministic functions of weak_cleared_now on both sides. Over 16 defects and 165 disagreement rows, a derived key was the ONLY signal zero times.",
+        "32 graphs bound a model-disagreement rate at ~9.4%; 8 are trivial (no true roots) so the informative bound is ~12.5%. Not zero.",
+        "HRP-007 and HRP-008 are VACUOUS and contribute no positive confirmation. The WeakReference prohibition is methodological, and under it the tracer has no admissible way to observe a real host-GC loss.",
+        "The cross-check has NO POWER over the admin-edge axis.",
+        "One pass per graph, so HRP-005 exactly-once ACROSS successive passes and HRP-006 terminality have no model-agreement evidence."
+      ]
+    },
+    "classfile": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "joint=PASS",
+      "recorded_below_artifact_because": "two bounds are invisible to the artifact",
+      "bounds": [
+        "JVM-003's overPool is UNREACHABLE in both configurations: maxPool 16381 against POOL_MAX 65535. The row falsifies 'the splitter shards past its own cap', NOT 'an over-POOL_MAX class is rejected'.",
+        "NO row exercises java -Xverify:all's BYTECODE VERIFIER on a well-formed class. JVM-006 is a class-parser refusal (ClassFormatError); JVM-004 is caught by the emitter before bytes exist. 'Both verifiers agree' holds on the ACCEPT side only.",
+        "JVM-005 does not test path variation: destAbsolute has one read site, guarded by embedPath, false in the PASS configuration. It corroborates emission PURITY over 30 in-process repeats, bound ~0.1."
+      ]
+    },
+    "stack": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "JOINT stack: PASS-WITH-BOUND",
+      "environment_conditioned": true,
+      "bounds": [
+        "THE VERDICT IS CONDITIONED ON THE HOST INVOCATION and must never be cited without it. The spike now MEASURES this: grading runs on a thread it creates at the declared size and the deepest recursion must sustain. -Xss512k or any -Xint yields UNRESOLVED with a named reason and exit 1.",
+        "STACK-006 searches 105 DISTINCT interleavings; 1351 is only how they were enumerated. A complete search of that space admits no 3/N bound, and it says nothing about more than three preemptions, more than two fibers, or the real JVM memory model.",
+        "Under the frozen direct-call fuel of 64, only 1 of 17 STACK-005 injection points is delivered at all. The exhaustive sweep bounces after every step, a strict refinement, not the frozen operating point.",
+        "make forbidden cannot see constants reachable only through an invokedynamic bootstrap: javap -c does not disassemble bootstrap arguments."
+      ]
+    },
+    "ffi": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "joint_ffi = PASS-WITH-BOUND",
+      "bounds": [
+        "0 failures over N=100 sequential gates MEASURED AT THIS TREE (61329c24 plus the staged repairs) bounds the failure rate at ~3/100 = 0.03. NOT ZERO. This replaces a 0/100 measured at fab78bd2, before 614181b5 changed Cases.java, Cases2.java, Chk.java and Main.java; a bound measured before those changes did not describe this tree, and citing it was a supervisor error caught by the final review.",
+        "make forbidden declares java/lang/invoke, MethodHandles and VarHandle as UNRESOLVED NEEDLES: they are the FFM surface itself and no needle covers them without false-positiving legitimate code. That axis is NOT SCANNED.",
+        "Interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled (S-5).",
+        "The FFI-007 control deterministically serialises B before A. It establishes that the observation is FALSIFIABLE; it does not establish that a race was run and won."
+      ]
+    },
+    "deadlock": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "joint=PASS",
+      "recorded_below_artifact_because": "the semantics it conforms to is itself measured, not given",
+      "bounds": [
+        "S-6 rests on 20/20 per arm, bounding each at ~15%. Not zero.",
+        "Scoped to the pinned 9.14 oracle at -threaded, -N1, MIO manager, default -I, copying GC, -O0, handle reachable from a bound thread's stack. Of these ONLY -threaded was RECORDED; -N1, MIO and the copying GC are ASSERTED -- no +RTS --info output exists.",
+        "S-6 is NOT a claim about idle deadlock detection: arms B and C have two candidate classifiers and nothing measured distinguishes them. Earlier timings attributing this to performGC were WITHDRAWN as never measured.",
+        "Says nothing about -N>1, the nonmoving GC, the non-threaded RTS, mkWeakThreadId, StablePtr, threadStatus, or handles held only by other unreachable fibers.",
+        "Seven of eight DEAD rows are unchanged because of their RESOURCE, not because they lack a ThreadId root: 4 of 140 traced evaluations mark the fiber with no ThreadId present. On all 138 paths reaching the predicate, marked(resource) implies marked(fiber), so the resource conjunct is DEAD CODE in this corpus."
+      ]
+    },
+    "storage": {
+      "verdict": "PASS-WITH-BOUND",
+      "artifact_states": "joint=PASS-WITH-BOUND",
+      "basis": "STOR-001's required observation (FALSIFICATION-MATRIX:80, goal :103) is checkable and was met: raw measurements recorded under the frozen seed, iteration and wall pins, with no semantic waiver taken from speed. Its falsifier did not occur.",
+      "bounds": [
+        "NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint validates RECORDING DISCIPLINE ONLY. The numbers rank, select and authorize nothing.",
+        "NOT SAFE TO CITE, structurally: slab/alloc-chain as an allocation cost (the arena is reused across all reps, so after the first there is no allocation, zeroing or faulting); FOOTPRINT slab as a per-node property (it is whole-G1-region quantization at this N and region size; the logical cost is 8 B/node); slab/access-seq as a point estimate (bimodal); host/alloc-chain (sd exceeds the effect and it is not monotone in heap size); every total_4x/1x from the scaling probe (not reproducible across runs); any absolute ns/op cross-machine.",
+        "The AlwaysPreTouch probe is a NULL RESULT. All three configurations move the same direction and all move worse; run-to-run variation exceeds the effect. An earlier claim that pre-touching reduces the slab path was withdrawn -- its numbers existed nowhere in the tree."
+      ]
+    }
+  },
+  "artifact_binding": {
+    "fully_reproducible": [
+      "spikes/reachability/out/hrp-outcomes.txt",
+      "spikes/deadlock/out/dead-outcomes.txt",
+      "spikes/classfile/out/jvm-outcomes.txt"
+    ],
+    "conditioned": {
+      "spikes/stack/results/stack-cases.txt": "host-conditioned BY DESIGN: carries the HOST-ENV declaration the verdict depends on",
+      "spikes/ffi/results/ffi-cases.txt": "toolchain-conditioned: /nix/store/ paths are content-addressed provenance pinned by the flake lock"
+    },
+    "declined": {
+      "spikes/storage/results/storage-measurements.txt": "21 timing values, inherent to a benchmark. Binding a hash that cannot reproduce would be a false statement inside the record."
+    }
+  },
+  "inherited_not_discharged": "Every joint is PASS-WITH-BOUND; none is bare PASS. Goals 0002/0003/0004 INHERIT every bound above. A downstream goal relying on a property outside a stated bound has NO EVIDENCE HERE.",
+  "not_citable": [
+    "any stack result resting on 'make check exit 0' recorded before 2026-09-05, when the spike had no System.exit at all",
+    "'JOINT stack: PASS-WITH-BOUND' without naming the -Xss and JIT mode it was measured under",
+    "STACK-005 'exhaustive over all 14 transitions'; STACK-006 'N=470'; '18 negative controls'",
+    "classfile r7_unseen=0 as recorded before 2026-09-05; 'both verifiers agree' unqualified",
+    "reachability HRP-007/HRP-008 as positive confirmation; 'seven keys agree 32/32'",
+    "S-2 or S-3 in any pre-2026-09-05 form; S-3 is WITHDRAWN and superseded by S-6",
+    "S-6 timings of 0.02-0.03 s or 0.46 s: WITHDRAWN, never measured",
+    "the deadlock joint as PASS: it is PASS-WITH-BOUND",
+    "storage AlwaysPreTouch figures of 1.160/0.950/1.973/1.063: WITHDRAWN, exist nowhere in the tree"
+  ],
+  "open_operator_questions": [
+    "The d9c subprocess suite is load-sensitive: three red gates, each a different test, each green 5/5 in isolation. Harden, mark as requiring a quiet machine, or leave alone? Evidence at 2026-09-05T190000Z-0001-d9c-gate-noise-and-process-failure/.",
+    "spikes-build-check is still NOT a prerequisite of root check, so a green make ready says nothing about the spikes."
+  ]
+}

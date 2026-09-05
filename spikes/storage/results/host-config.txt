@@ -48,7 +48,7 @@ java_flags_used       = -Xms1g -Xmx1g
 
 ## harness self-report
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
-# This joint has NO pass criterion. These numbers rank nothing,
+# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers
 # select nothing, and waive nothing. See README.md.
 #
 mode                  = env
@@ -69,7 +69,7 @@ os_version            = 26.5.2
 os_arch               = aarch64
 
 SINK                  = 0
-jvm_invocation_wall_s = 0.069
+jvm_invocation_wall_s = 0.064
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=PASS-WITH-BOUND

@@ -7,17 +7,17 @@ FFI-009 stale-stub_child_out=UAF stale-stub arena-closed=true stub-scope-alive=f
 FFI-009 stale-stub_child_out=#
 FFI-009 stale-stub_child_out=# A fatal error has been detected by the Java Runtime Environment:
 FFI-009 stale-stub_child_out=#
-FFI-009 stale-stub_child_out=#  SIGSEGV (0xb) at pc=0x000000011b4702b0, pid=72794, tid=6147
+FFI-009 stale-stub_child_out=#  SIGSEGV (0xb) at pc=0x000000011bc282b0, pid=46294, tid=5635
 FFI-009 stale-stub_child_out=#
 FFI-009 stale-stub_child_out=# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 FFI-009 stale-stub_child_out=# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
 FFI-009 stale-stub_child_out=# Problematic frame:
-FFI-009 stale-stub_child_out=# v  ~StubRoutines::upcall_stub_load_target 0x000000011b4702b0
+FFI-009 stale-stub_child_out=# v  ~StubRoutines::upcall_stub_load_target 0x000000011bc282b0
 FFI-009 stale-stub_child_out=#
 FFI-009 stale-stub_child_out=# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 FFI-009 stale-stub_child_out=#
 FFI-009 stale-stub_child_out=# An error report file with more information is saved as:
-FFI-009 stale-stub_child_out=# build/hs_err_child_72794.log
+FFI-009 stale-stub_child_out=# build/hs_err_child_46294.log
 FFI-009 stale-stub_child_out=#
 FFI-009 stale-stub_child_out=# If you would like to submit a bug report, please visit:
 FFI-009 stale-stub_child_out=#   https://github.com/adoptium/adoptium-support/issues
@@ -27,7 +27,7 @@ FFI-001 wrong-layout_child_out=UAF wrong-layout linked=true size=16 correct-size
 FFI-001 wrong-layout_child_out=#
 FFI-001 wrong-layout_child_out=# A fatal error has been detected by the Java Runtime Environment:
 FFI-001 wrong-layout_child_out=#
-FFI-001 wrong-layout_child_out=#  SIGSEGV (0xb) at pc=0x0000000100b776a8, pid=72868, tid=5379
+FFI-001 wrong-layout_child_out=#  SIGSEGV (0xb) at pc=0x0000000109a2b6a8, pid=46349, tid=5891
 FFI-001 wrong-layout_child_out=#
 FFI-001 wrong-layout_child_out=# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 FFI-001 wrong-layout_child_out=# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
@@ -37,7 +37,7 @@ FFI-001 wrong-layout_child_out=#
 FFI-001 wrong-layout_child_out=# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 FFI-001 wrong-layout_child_out=#
 FFI-001 wrong-layout_child_out=# An error report file with more information is saved as:
-FFI-001 wrong-layout_child_out=# build/hs_err_child_72868.log
+FFI-001 wrong-layout_child_out=# build/hs_err_child_46349.log
 FFI-001 wrong-layout_child_out=#
 FFI-001 wrong-layout_child_out=# If you would like to submit a bug report, please visit:
 FFI-001 wrong-layout_child_out=#   https://github.com/adoptium/adoptium-support/issues
@@ -46,17 +46,17 @@ FFI-001 wrong-layout_child_out=# See problematic frame for where to report the b
 FFI-001 wrong-layout_child_out=#
 FFI-008 reinterpret_child_exit=0
 FFI-008 reinterpret_child_out=UAF reinterpret arena-closed=true
-FFI-008 reinterpret_child_out=UAF reinterpret read-after-free=0xcd7d2bf7
+FFI-008 reinterpret_child_out=UAF reinterpret read-after-free=0x0
 FFI-008 reinterpret_child_out=UAF reinterpret write-after-free=ok
 FFI-003 foreign_thread_java_name=Thread-0
 FFI-003 foreign_thread_is_daemon=true
 FFI-006 safepoint_probe_runs=3
-FFI-006 gc_baseline_ms=8
-FFI-006 gc_ms_worst_during_critical_call=590
-FFI-006 gc_ms_best_during_ordinary_call=7
-FFI-007 cooperative_elapsed_us_of_3000000_budget=588
-FFI-007 downcall_ms_under_java_interrupt_of_250ms_budget=384
-FFI-007 cooperative_elapsed_us_of_3000000_budget=4740096
-FFI-007 downcall_ms_under_java_interrupt_of_250ms_budget=391
-FFI-007 cooperative_elapsed_us_of_3000000_budget=4829810
-FFI-008 shared_close_reads_before_rejection=3178874
+FFI-006 gc_baseline_ms=6
+FFI-006 gc_ms_worst_during_critical_call=585
+FFI-006 gc_ms_best_during_ordinary_call=5
+FFI-007 cooperative_elapsed_us_of_3000000_budget=423
+FFI-007 downcall_ms_under_java_interrupt_of_250ms_budget=382
+FFI-007 cooperative_elapsed_us_of_3000000_budget=4606582
+FFI-007 downcall_ms_under_java_interrupt_of_250ms_budget=381
+FFI-007 cooperative_elapsed_us_of_3000000_budget=4597677
+FFI-008 shared_close_reads_before_rejection=2972211

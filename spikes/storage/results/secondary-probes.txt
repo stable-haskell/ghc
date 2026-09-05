@@ -8,11 +8,11 @@
 # -XX:+AlwaysPreTouch commits and touches the heap before the run.
 
 --- extra flags: ''
-host/alloc-chain          N=100   min=    3.098  p25=    6.162  med=   10.036  p75=   13.738  p95=   14.592  max=   30.704  mean=   10.046  sd=   4.286
+host/alloc-chain          N=100   min=    3.175  p25=   10.256  med=   13.416  p75=   14.362  p95=   15.921  max=   17.423  mean=   12.390  sd=   2.886
 GC	host/alloc-chain	0	0
-slab/alloc-chain          N=100   min=    1.055  p25=    1.059  med=    1.061  p75=    1.161  p95=    1.324  max=    2.765  mean=    1.147  sd=   0.234
+slab/alloc-chain          N=100   min=    1.153  p25=    1.170  med=    1.220  p75=    1.467  p95=    2.444  max=    2.930  mean=    1.425  sd=   0.423
 GC	slab/alloc-chain	0	0
-slab-fresh/alloc-chain    N=100   min=    1.757  p25=    1.870  med=    2.127  p75=    2.274  p95=    2.729  max=    3.387  mean=    2.140  sd=   0.322
+slab-fresh/alloc-chain    N=100   min=    2.277  p25=    2.471  med=    2.787  p75=    3.224  p95=    3.963  max=    5.838  mean=    2.951  sd=   0.611
 GC	slab-fresh/alloc-chain	0	0
 GC	host/access-seq	0	0
 GC	slab/access-seq	0	0
@@ -20,16 +20,16 @@ GC	host/access-shuf	0	0
 GC	slab/access-shuf	0	0
 GC	host/write-ref	0	0
 GC	slab/write-handle	0	0
-jvm_invocation_wall_s = 1.965
+jvm_invocation_wall_s = 1.494
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- extra flags: '-XX:+AlwaysPreTouch'
-host/alloc-chain          N=100   min=    3.577  p25=    7.790  med=   12.072  p75=   13.871  p95=   15.194  max=   18.456  mean=   11.047  sd=   3.364
+host/alloc-chain          N=100   min=    3.926  p25=    8.134  med=   11.992  p75=   14.423  p95=   16.916  max=   59.009  mean=   12.221  sd=   6.150
 GC	host/alloc-chain	0	0
-slab/alloc-chain          N=100   min=    1.079  p25=    1.166  med=    1.179  p75=    1.316  p95=    2.170  max=    2.939  mean=    1.318  sd=   0.329
+slab/alloc-chain          N=100   min=    1.060  p25=    1.165  med=    1.173  p75=    1.301  p95=    2.171  max=    3.239  mean=    1.351  sd=   0.430
 GC	slab/alloc-chain	0	0
-slab-fresh/alloc-chain    N=100   min=    1.886  p25=    2.178  med=    2.255  p75=    2.462  p95=    3.313  max=    6.197  mean=    2.410  sd=   0.514
+slab-fresh/alloc-chain    N=100   min=    1.840  p25=    2.090  med=    2.310  p75=    2.623  p95=    3.335  max=    4.562  mean=    2.415  sd=   0.460
 GC	slab-fresh/alloc-chain	0	0
 GC	host/access-seq	0	0
 GC	slab/access-seq	0	0
@@ -37,39 +37,39 @@ GC	host/access-shuf	0	0
 GC	slab/access-shuf	0	0
 GC	host/write-ref	0	0
 GC	slab/write-handle	0	0
-jvm_invocation_wall_s = 1.650
+jvm_invocation_wall_s = 2.434
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 ## probe 2: a heap small enough that reclamation actually happens
 # -Xms64m -Xmx64m. Watch gc_collections and the p95/max tail, not the median.
 
-host/alloc-chain          N=100   min=    3.063  p25=    3.141  med=    4.076  p75=    7.331  p95=   46.434  max=   54.472  mean=    8.086  sd=  11.507
-GC	host/alloc-chain	7	29
-slab/alloc-chain          N=100   min=    1.057  p25=    1.061  med=    1.100  p75=    1.132  p95=    1.904  max=    2.552  mean=    1.185  sd=   0.273
+host/alloc-chain          N=100   min=    3.066  p25=    3.190  med=    3.423  p75=    4.982  p95=   47.321  max=   87.189  mean=    8.308  sd=  16.015
+GC	host/alloc-chain	7	41
+slab/alloc-chain          N=100   min=    1.057  p25=    1.061  med=    1.096  p75=    1.164  p95=    1.376  max=    2.075  mean=    1.147  sd=   0.147
 GC	slab/alloc-chain	0	0
-slab-fresh/alloc-chain    N=100   min=    1.183  p25=    1.243  med=    1.299  p75=    1.387  p95=    3.086  max=   53.881  mean=    3.306  sd=   9.324
-GC	slab-fresh/alloc-chain	4	19
-host/access-seq           N=100   min=    2.209  p25=    2.263  med=    2.456  p75=    4.604  p95=    5.043  max=    6.625  mean=    3.270  sd=   1.186
+slab-fresh/alloc-chain    N=100   min=    1.208  p25=    1.266  med=    1.331  p75=    1.477  p95=    2.603  max=   53.816  mean=    3.291  sd=   9.128
+GC	slab-fresh/alloc-chain	4	18
+host/access-seq           N=100   min=    2.194  p25=    2.298  med=    2.555  p75=    3.313  p95=    6.764  max=    9.026  mean=    3.235  sd=   1.495
 GC	host/access-seq	0	0
-slab/access-seq           N=100   min=    2.340  p25=    2.901  med=    3.003  p75=    5.159  p95=    5.675  max=    5.825  mean=    3.766  sd=   1.191
+slab/access-seq           N=100   min=    2.678  p25=    2.913  med=    2.968  p75=    3.275  p95=    5.187  max=   11.499  mean=    3.391  sd=   1.103
 GC	slab/access-seq	0	0
-host/access-shuf          N=100   min=   18.694  p25=   23.063  med=   27.825  p75=   38.620  p95=   66.872  max=   81.677  mean=   33.173  sd=  13.875
+host/access-shuf          N=100   min=    8.505  p25=   21.668  med=   25.662  p75=   30.766  p95=   40.924  max=   52.251  mean=   25.831  sd=   9.020
 GC	host/access-shuf	0	0
-slab/access-shuf          N=100   min=   11.267  p25=   12.883  med=   13.168  p75=   15.195  p95=   22.467  max=   28.558  mean=   14.780  sd=   3.217
+slab/access-shuf          N=100   min=    7.651  p25=    9.343  med=   12.140  p75=   15.131  p95=   18.541  max=   21.097  mean=   12.546  sd=   3.466
 GC	slab/access-shuf	0	0
-host/write-ref            N=100   min=    7.858  p25=    9.526  med=   11.117  p75=   13.196  p95=   15.845  max=   19.677  mean=   11.567  sd=   2.518
+host/write-ref            N=100   min=    7.146  p25=    7.877  med=    9.444  p75=   12.334  p95=   14.835  max=   26.325  mean=   10.312  sd=   3.005
 GC	host/write-ref	0	0
-slab/write-handle         N=100   min=    1.592  p25=    1.642  med=    1.759  p75=    1.912  p95=    2.855  max=    4.691  mean=    1.899  sd=   0.449
+slab/write-handle         N=100   min=    1.585  p25=    1.611  med=    1.765  p75=    2.489  p95=    3.030  max=    3.799  mean=    2.042  sd=   0.527
 GC	slab/write-handle	0	0
-jvm_invocation_wall_s = 1.595
+jvm_invocation_wall_s = 1.524
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 ## probe 3: garbage-collection log for one headline-configuration run
 
-[0.009s][info][gc] Using G1
-[0.163s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 53M->7M(1024M) 6.366ms
-jvm_invocation_wall_s = 1.678
+[0.008s][info][gc] Using G1
+[0.163s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 53M->8M(1024M) 6.658ms
+jvm_invocation_wall_s = 1.540
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no

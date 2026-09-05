@@ -9,7 +9,8 @@ import java.util.List;
 /**
  * STOR-001 storage microbenchmark harness.
  *
- * <p>This joint has NO pass criterion. The harness records numbers and the
+ * <p>This joint's verdict is PASS-WITH-BOUND (governor ruling 2026-09-05); the
+ * bound is that no semantic property was tested. The harness records numbers and the
  * conditions that produced them. It ranks nothing, recommends nothing, and
  * emits no verdict of its own.
  *
@@ -566,7 +567,8 @@ public final class Bench {
       gcs.append(b.getName());
     }
     System.out.println("# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY");
-    System.out.println("# This joint has NO pass criterion. These numbers rank nothing,");
+    System.out.println(
+        "# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers");
     System.out.println("# select nothing, and waive nothing. See README.md.");
     System.out.println("#");
     System.out.println("mode                  = " + mode);
