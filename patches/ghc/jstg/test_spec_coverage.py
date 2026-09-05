@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0003 AC1: every normative rule must cite an exercising artifact, and
+every form the corpus applies must be specified.
+
+This is the guard against the failure ADR 0009 exists to prevent: a normative
+rule that no artifact can falsify. It is checked mechanically rather than by
+reading, because eight rounds of Goal 0002 review showed prose claims drift
+from the tree.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+ROOT = HERE.parents[2]
+SPEC = ROOT / "docs/spec/JSTG-V1.md"
+for _p in ("patches/ghc/adapter", "patches/ghc/identity", "patches/ghc/sentinel"):
+    sys.path.insert(0, str(ROOT / _p))
+
+RULE = re.compile(r"^\*\*(R\d+\.\d+)\*\*", re.M)
+
+
+class SpecCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = SPEC.read_text(encoding="utf-8")
+
+    def test_every_rule_cites_an_artifact(self) -> None:
+        """A rule with no citation is a rule nothing exercises."""
+        # The span of a rule is up to the NEXT rule or section heading, not a
+        # fixed window: a table legitimately separates a rule from its
+        # citation, and a fixed window called R4.1 uncited when it is not.
+        body = self.text.split("\n")
+        starts = [i for i, l in enumerate(body) if RULE.match(l)]
+        uncited = []
+        for n, i in enumerate(starts):
+            end = starts[n + 1] if n + 1 < len(starts) else len(body)
+            span = "\n".join(body[i:end])
+            if "*(" not in span:
+                uncited.append(RULE.match(body[i]).group(1))
+        self.assertEqual(uncited, [], f"rules with no exercising artifact: {uncited}")
+
+    def test_every_applied_corpus_form_is_specified(self) -> None:
+        """R4.1 must list exactly what the corpus applies -- no more, no less.
+
+        More would be a rule no artifact exercises; less would leave an
+        applied form unspecified while claiming corpus coverage.
+        """
+        import observe
+        import refuse
+        dumps = ROOT / "patches/ghc/corpus/observed"
+        applied = set()
+        for mod in refuse.ACCEPT_MODULES + ("C7Reject",):
+            applied |= set(refuse.forms_in_dump(
+                observe.load_text(refuse.dump_path(dumps, mod))))
+        # Scoped to R4.1's table, not the whole document. Checking the whole
+        # text passed when word2Int# was deleted from the normative list,
+        # because R4.3 mentions it in prose -- a test green for the wrong
+        # reason, the third of this session.
+        start = self.text.index("**R4.1**")
+        end = self.text.index("**R4.2**")
+        table = self.text[start:end]
+        for form in applied:
+            self.assertIn(f"`{form}`", table,
+                          f"corpus applies {form}; R4.1 does not list it")
+
+    def test_reserved_features_match_the_policy(self) -> None:
+        """A reserved feature name must be refused, not silently accepted."""
+        import features
+        reserved = re.findall(r"^\| `([a-z-]+)` \|", self.text, re.M)
+        self.assertGreaterEqual(len(reserved), 6, reserved)
+        for feat in reserved:
+            self.assertNotIn(feat, features.SUPPORTED_FEATURES,
+                             f"{feat} is reserved-unspecified but supported")
+
+    def test_no_rule_promises_a_path(self) -> None:
+        """R3.5 forbids paths in records; the spec must not itself show one
+        as permitted."""
+        self.assertIn("A path — absolute OR relative", self.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,137 @@
+# JSTG v1 — normative specification
+
+- **Status:** normative, Goal 0003
+- **Scope:** fixed by ADR 0009 — v1 specifies what the pinned corpus uses;
+  everything else is a declared feature a v1 reader refuses.
+- **Corpus:** the seven modules frozen by `docs/testing/GOAL-0003-FREEZE.md`.
+
+Every rule below is followed by the artifact that exercises it. A rule with no
+exercising artifact is not in this document; ADR 0009 explains why.
+
+## 1. Document and encoding
+
+**R1.1** A JSTG v1 document is UTF-8 text, line-oriented, LF-terminated, with a
+trailing newline. *(`bundle.txt`; `jstg/canonical.py`.)*
+
+**R1.2** The first line is the magic `GHC-JVM-ADAPTER-BUNDLE-v0` and carries no
+separator. A document whose first line differs is not v1 and MUST be refused
+without further interpretation. *(`features.check`, magic branch.)*
+
+**R1.3** Every subsequent non-blank line is either a HEADER — `key=value`, no
+tab — or a RECORD — tab-separated, first field the kind. A line that is
+neither is preserved verbatim per R1.5. *(`canonical.parse`, header/record
+split; `test_parse_is_lossless_for_every_line`.)*
+
+**R1.4** Canonical form is byte-stable and idempotent: `write(parse(x))` MUST
+equal `x` byte for byte, and `parse` MUST be total over its own output.
+*(`test_canonical.py`, three rounds.)*
+
+**R1.5** A reader MUST preserve headers and records it does not recognise, in
+order. Dropping an unrecognised line breaks R1.4 and is forbidden.
+*(`test_unrecognised_line_is_preserved_not_dropped`.)*
+
+**R1.6** There is exactly one semantic model. A reader MUST NOT maintain a
+second representation with independent meaning, and v1 defines no binary
+encoding. *(AC9.)*
+
+## 2. Headers
+
+**R2.1** Defined keys: `kind`, `not`, `scheme`, `unit`, `modules`. Order is
+emission order and is canonical. *(`features.KNOWN_HEADERS`; the five headers
+of `bundle.txt`; `test_frozen_bundle_is_accepted`.)*
+
+**R2.2** `modules` is a comma-separated list naming every module the document
+describes. Every `stg`, `export` and `status` record MUST refer to a module in
+it. *(`modules=C1Prim,...,C7Reject`.)*
+
+**R2.3** `scheme` names the identity scheme. v1 defines `module.occ`: an
+identity is a module name, a `.`, and an occurrence name. *(`scheme=module.occ`;
+`identity.py`.)*
+
+**R2.4** A header key that is neither defined in R2.1 nor prefixed `x-` MUST be
+refused. An unrecognised header is not assumed harmless.
+*(`test_unknown_NON_prefixed_header_is_rejected`.)*
+
+**R2.5** A key prefixed `x-` is optional. A reader MUST accept it, MUST NOT
+interpret it, and MUST name it in its verdict.
+*(`test_unknown_OPTIONAL_field_is_accepted_and_named`.)*
+
+**R2.6** `requires` names features the reader must implement. v1 implements
+NONE, so any `requires` value MUST be refused. *(`SUPPORTED_FEATURES` empty;
+`test_unknown_REQUIRED_feature_is_rejected`.)*
+
+## 3. Records
+
+**R3.1** `stg  <module>  <sha256>` — a canonical digest of that module's STG
+body. One per module in `modules` order. The digest covers the body from its
+banner line; content before the banner is refused, not skipped.
+*(`observe.stg_body`; `bundle.body_digest`.)*
+
+**R3.2** `export  <identity>` — one exported identity, `module.occ` per R2.3.
+Sorted. Fifteen in the corpus. *(`identity.extract`.)*
+
+**R3.3** `ref  <from-module>  <to-identity>` — a cross-module reference.
+Sorted. Three in the corpus, all from `C6Xmod`. *(`ref C6Xmod C1Prim.addPrim`.)*
+
+**R3.4** `status  <module>  ACCEPT` or
+`status  <module>  REFUSE  form=<f>  reason=<r>  source=<file>:<line>` — the
+admissibility verdict. *(`status C7Reject REFUSE form=unpackClosure#`.)*
+
+**R3.5** No field of any record may contain `/`. A path — absolute OR relative
+— is a leak and MUST be refused. *(Goal 0002 F8: `NO_LEAK` once printed over
+`source=oracle/0002/corpus/C7Reject.hs:15`.)*
+
+## 4. Forms the corpus uses
+
+**R4.1** v1 admits exactly these applied forms, and a document applying any
+other MUST be refused as `unclassified-stg-form`:
+
+| form | kind | what it reaches |
+|---|---|---|
+| `+#` | primop | unboxed Int addition |
+| `+##` | primop | unboxed Double addition |
+| `int2Double#` | primop | representation change |
+| `word2Int#` | primop | representation change; unarise-introduced |
+| `I#` | constructor | boxes an `Int#` |
+| `D#` | constructor | boxes a `Double#` |
+| `(#,#)` | constructor | unboxed 2-tuple, return position |
+| `unpackClosure#` | primop | **DENIED**, see R5.1 |
+
+*(Measured across all seven post-unarise dumps; `refuse.forms_in_dump`.)*
+
+**R4.2** The unboxed sum `(# Int# | Char# #)` and the unboxed 2-tuple are the
+only unboxed shapes v1 defines. *(C5Unar.)*
+
+**R4.3** Unarise MAY introduce forms absent from the source. `word2Int#` is the
+instance in the corpus, from `Note [Casting slot arguments]`. A form so
+introduced has no source line, and a diagnostic naming it MUST report line 0
+rather than fabricate one. *(`source=C5Unar.hs:0`.)*
+
+## 5. The one error condition
+
+**R5.1** `unpackClosure#` reaches an info-table pointer and a raw closure
+payload. A document applying it MUST be refused, with the form, the reason
+`info-table-pointer-and-raw-closure-payload`, and a source location.
+*(`C7Reject-stg.txt:17`; the only denied primop the corpus applies.)*
+
+**R5.2** Refusal propagates: a module reaching a refused module through a
+cross-module reference is itself refused. The graph is `modules` per R2.2 —
+library-mediated reachability is out of scope for this rule and belongs to the
+boundary check. *(`propagate_refusal`; Goal 0002 review 11 finding 2.)*
+
+## 6. Known unspecified — reserved feature names
+
+Per ADR 0009 these are NOT v1 rules. A producer emitting one MUST declare the
+feature; a v1 reader refuses it under R2.6.
+
+| feature | covers |
+|---|---|
+| `safepoints` | safe-points, stacks, TSOs, blackholes, PAPs |
+| `casts` | width and `Addr` unarise casts, incl. the UNRESOLVED `int2Addr#`/`addr2Int#` |
+| `ffi` | `__primcall`, `__ffi_*` foreign calls |
+| `concurrency` | exceptions, STM, async, MutVars, weak/stable pointers, threads |
+| `unboxed-shapes` | sums and tuples beyond the 2-sum and 2-tuple |
+| `sized-numerics` | sized ints/words and `Float#` |
+
+Reserved so a later goal EXTENDS rather than discovers. Each arrives with its
+rules and its fixtures together, in the goal that can exercise it.
