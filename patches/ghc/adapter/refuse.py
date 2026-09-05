@@ -86,10 +86,18 @@ def dump_path(dumps: Path, module: str) -> Path:
 
 
 def display_path(hs: Path) -> str:
-    s = hs.as_posix()
-    for marker in ("oracle/0002/corpus/", "patches/ghc/adapter/"):
-        if marker in s:
-            return s[s.index(marker) :]
+    """The source file's BARE NAME, for a canonical diagnostic.
+
+    2026-09-06 AC10 review, F8. This truncated at the hardcoded marker
+    'oracle/0002/corpus/' and returned the remainder, so a REFUSE record
+    carried 'source=oracle/0002/corpus/C7Reject.hs:15' -- a path -- into the
+    bundle, and bundle.LEAK matched only absolute prefixes so NO_LEAK printed
+    over it. Worse, the invariance AC4 showed was invariance to the prefix this
+    function deletes: a corpus outside the marker fell back to the bare name
+    and hashed differently.
+
+    The module is already named in the record, so the basename loses nothing.
+    """
     return hs.name
 
 

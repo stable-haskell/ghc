@@ -138,5 +138,38 @@ class BundleContentSensitivityTests(unittest.TestCase):
             "bundle is blind to STG bodies: an added binding left it identical")
 
 
+class BundlePathIndependenceTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F8. RED until the bundle drops paths.
+
+    refuse.display_path truncated at the hardcoded marker 'oracle/0002/corpus/'
+    and returned the remainder, so the bundle carried
+    'source=oracle/0002/corpus/C7Reject.hs:15' -- a path -- while bundle.LEAK,
+    which matches only absolute prefixes, printed NO_LEAK over it. The
+    invariance AC4 demonstrated was invariance to the prefix the code deletes:
+    a corpus outside that marker falls back to the bare filename and hashes
+    differently.
+    """
+
+    def _copy_corpus(self, dest: Path) -> Path:
+        out = dest / "mysrc"
+        out.mkdir()
+        for hs in CORPUS.glob("*.hs"):
+            (out / hs.name).write_text(hs.read_text(), encoding="utf-8")
+        return out
+
+    def test_bundle_contains_no_path_token(self) -> None:
+        text = bundle.build_text(CORPUS, DUMPS)
+        offenders = [ln for ln in text.splitlines() if "/" in ln]
+        self.assertEqual(offenders, [], f"path-bearing lines: {offenders}")
+
+    def test_bundle_is_independent_of_corpus_location(self) -> None:
+        here = bundle.build_text(CORPUS, DUMPS)
+        with tempfile.TemporaryDirectory() as td:
+            elsewhere = bundle.build_text(self._copy_corpus(Path(td)), DUMPS)
+        self.assertEqual(
+            here, elsewhere,
+            "bundle depends on where the corpus lives")
+
+
 if __name__ == "__main__":
     unittest.main()

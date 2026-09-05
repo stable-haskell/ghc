@@ -30,8 +30,12 @@ import refuse  # noqa: E402
 
 MAGIC = "GHC-JVM-ADAPTER-BUNDLE-v0"
 KIND = "goal0002-adapter-output"
+#: 2026-09-06 AC10 review, F8. This was a denylist of absolute prefixes, so a
+#: RELATIVE path in the bundle was not a leak. The bundle has no legitimate use
+#: for a '/', so any slash is now a leak and the absolute prefixes are kept
+#: only to name the common cases in the diagnostic.
 LEAK = re.compile(
-    r"/Users/|/home/|/nix/store/|\bpid[=:]|\bhostname=|"
+    r"/|\bpid[=:]|\bhostname=|"
     r"\d{4}-\d{2}-\d{2}T\d{2}:"
 )
 STATUS_RE = re.compile(r"^status\t([A-Za-z0-9]+)\t(ACCEPT|REFUSE)\b")
