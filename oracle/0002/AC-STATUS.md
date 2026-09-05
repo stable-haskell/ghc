@@ -17,9 +17,9 @@ property its criterion claims.
 | 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | F6 fixed |
 | 2 | general backend has no GHC-internal dependency | DEMONSTRATED (thin) | F4 fixed |
 | 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED (thin) | F9 fixed |
-| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED (pre-unarise only) | phase mismatch |
+| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | re-based post-unarise |
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED | F5 fixed |
-| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED (pre-unarise only) | phase mismatch |
+| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | re-based post-unarise |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
 | 8 | plugin transformations appear in exported output | DEMONSTRATED | `98558485` |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) | `98558485` |
@@ -52,7 +52,22 @@ AC4 now runs at THREE distinct absolute paths, all outside the
 that alone would have moved the hash. Its control adds one STG binding, with no
 new export, ref or verdict, and the hash moves from 8640fb0e to 577cbbe5.
 
-## The adapter is pointed at the wrong compilation phase
+## RESOLVED: the corpus is re-based onto the exported phase
+
+The corpus dumps are now `-ddump-adapter-stg` output from the built overlay
+compiler, and the pipeline's default header is `GHC-JVM-ADAPTER-STG:`. The
+pre-unarise dumps are kept as `*-stg-initial.txt`, because AC8 compares BOTH
+phases and deleting them would destroy that evidence.
+
+Verified on the re-based corpus: six ACCEPT and C7Reject REFUSE with source line
+and reason; Cmm scan `scanned=7`; AC4 three builds at three distinct paths, one
+hash, control moving it; all 10 harness arms; 62 unit tests. Bundle hash is now
+`9917dd52`.
+
+`word2Int#` — the form that exposed the mismatch — is classified with its
+justification rather than appended to restore a green.
+
+## The adapter WAS pointed at the wrong compilation phase
 
 `oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md`. HIGH, found
 after the overlay compiler was built and invisible without it.

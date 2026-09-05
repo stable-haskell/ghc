@@ -1,0 +1,39 @@
+
+==================== Initial STG: ====================
+C6Xmod.mix :: C2Data.T -> GHC.Internal.Types.Double
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [t]
+        case C2Data.size t of {
+        GHC.Internal.Types.I# n [Occ=Once1] ->
+        let {
+          mix_sat [Occ=Once1] :: GHC.Internal.Types.Double
+          [LclId, Unf=OtherCon []] =
+              GHC.Internal.Types.D#! [0.0##]; } in
+        let {
+          mix_sat [Occ=Once1] :: GHC.Internal.Types.Int
+          [LclId, Unf=OtherCon []] =
+              GHC.Internal.Types.I#! [n];
+        } in  C1Prim.addPrim 1# 2.0## mix_sat mix_sat;
+        };
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C6Xmod"#;
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+C6Xmod.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+

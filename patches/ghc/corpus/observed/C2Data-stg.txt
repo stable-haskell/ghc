@@ -1,5 +1,29 @@
 
-==================== Initial STG: ====================
+==================== GHC-JVM-ADAPTER-STG: ====================
+$tc'One1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'One"#;
+
+$tc'Cons1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'Cons"#;
+
+$tc'Nil1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "'Nil"#;
+
+$tcT1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "T"#;
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C2Data"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
 C2Data.Nil [InlPrag=CONLIKE] :: C2Data.T
 [GblId[DataCon], Caf=NoCafRefs, Unf=OtherCon []] =
     C2Data.Nil! [];
@@ -11,7 +35,7 @@ C2Data.One [InlPrag=CONLIKE]
  Caf=NoCafRefs,
  Str=<SL>,
  Unf=OtherCon []] =
-    \r [eta] C2Data.One [eta];
+    {} \r [eta] case eta of eta { __DEFAULT -> C2Data.One [eta]; };
 
 C2Data.Cons [InlPrag=CONLIKE]
   :: GHC.Internal.Types.Int %1 -> C2Data.T %1 -> C2Data.T
@@ -20,19 +44,11 @@ C2Data.Cons [InlPrag=CONLIKE]
  Caf=NoCafRefs,
  Str=<L><L>,
  Unf=OtherCon []] =
-    \r [eta eta] C2Data.Cons [eta eta];
-
-$trModule1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "main"#;
+    {} \r [eta eta] C2Data.Cons [eta eta];
 
 $trModule2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$trModule1];
-
-$trModule3 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "C2Data"#;
 
 $trModule4 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
@@ -46,10 +62,6 @@ $krep :: GHC.Internal.Types.KindRep
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.KindRepTyConApp! [GHC.Internal.Types.$tcInt
                                          GHC.Internal.Types.[]];
-
-$tcT1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "T"#;
 
 $tcT2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
@@ -68,10 +80,6 @@ $krep1 :: GHC.Internal.Types.KindRep
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.KindRepTyConApp! [C2Data.$tcT
                                          GHC.Internal.Types.[]];
-
-$tc'Nil1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "'Nil"#;
 
 $tc'Nil2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
@@ -94,10 +102,6 @@ $krep3 :: GHC.Internal.Types.KindRep
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.KindRepFun! [$krep $krep2];
 
-$tc'Cons1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "'Cons"#;
-
 $tc'Cons2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$tc'Cons1];
@@ -115,10 +119,6 @@ $krep4 :: GHC.Internal.Types.KindRep
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.KindRepFun! [$krep $krep1];
 
-$tc'One1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "'One"#;
-
 $tc'One2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$tc'One1];
@@ -135,7 +135,7 @@ C2Data.$tc'One :: GHC.Internal.Types.TyCon
 Rec {
 C2Data.size [Occ=LoopBreaker] :: C2Data.T -> GHC.Internal.Types.Int
 [GblId, Arity=1, Unf=OtherCon []] =
-    \r [ds]
+    {} \r [ds]
         case ds of {
           C2Data.Nil -> GHC.Internal.Types.I# [0#];
           C2Data.One _ [Occ=Dead] -> GHC.Internal.Types.I# [1#];
@@ -143,7 +143,7 @@ C2Data.size [Occ=LoopBreaker] :: C2Data.T -> GHC.Internal.Types.Int
               let {
                 size_sat [Occ=Once1] :: GHC.Internal.Types.Int
                 [LclId] =
-                    \u [] C2Data.size xs; } in
+                    {xs} \u [] C2Data.size xs; } in
               let {
                 size_sat [Occ=Once1] :: GHC.Internal.Types.Int
                 [LclId, Unf=OtherCon []] =

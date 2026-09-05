@@ -1,8 +1,16 @@
 
-==================== Initial STG: ====================
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C6Xmod"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
 C6Xmod.mix :: C2Data.T -> GHC.Internal.Types.Double
 [GblId, Arity=1, Unf=OtherCon []] =
-    \r [t]
+    {} \r [t]
         case C2Data.size t of {
         GHC.Internal.Types.I# n [Occ=Once1] ->
         let {
@@ -16,17 +24,9 @@ C6Xmod.mix :: C2Data.T -> GHC.Internal.Types.Double
         } in  C1Prim.addPrim 1# 2.0## mix_sat mix_sat;
         };
 
-$trModule1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "main"#;
-
 $trModule2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$trModule1];
-
-$trModule3 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "C6Xmod"#;
 
 $trModule4 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =

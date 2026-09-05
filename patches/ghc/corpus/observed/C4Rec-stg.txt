@@ -1,5 +1,13 @@
 
-==================== Initial STG: ====================
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C4Rec"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
 ones1 :: GHC.Internal.Types.Int
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.I#! [1#];
@@ -10,17 +18,9 @@ C4Rec.ones [Occ=LoopBreaker] :: [GHC.Internal.Types.Int]
     :! [ones1 C4Rec.ones];
 end Rec }
 
-$trModule1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "main"#;
-
 $trModule2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$trModule1];
-
-$trModule3 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "C4Rec"#;
 
 $trModule4 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
@@ -32,17 +32,17 @@ C4Rec.$trModule :: GHC.Internal.Types.Module
 
 C4Rec.parity :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
 [GblId, Arity=1, Unf=OtherCon []] =
-    \r [n]
+    {} \r [n]
         let-no-escape {
           Rec {
           odd [Occ=OnceL1!T[1]]
             :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
           [LclId[JoinId(1)(Nothing)], Arity=1, Str=<L>, Unf=OtherCon []] =
-              \j [k]
+              {even} \j [k]
                   let {
                     parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                     [LclId] =
-                        \u []
+                        {} \u []
                             let {
                               parity_sat [Occ=Once1] :: GHC.Internal.Bignum.Integer.Integer
                               [LclId, Unf=OtherCon []] =
@@ -57,11 +57,11 @@ C4Rec.parity :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
                           let {
                             parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                             [LclId] =
-                                \u []
+                                {k} \u []
                                     let {
                                       parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                                       [LclId] =
-                                          \u []
+                                          {} \u []
                                               let {
                                                 parity_sat [Occ=Once1]
                                                   :: GHC.Internal.Bignum.Integer.Integer
@@ -78,11 +78,11 @@ C4Rec.parity :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
           even [Occ=LoopBreakerT[1]]
             :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
           [LclId[JoinId(1)(Nothing)], Arity=1, Str=<L>, Unf=OtherCon []] =
-              \j [k]
+              {odd} \j [k]
                   let {
                     parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                     [LclId] =
-                        \u []
+                        {} \u []
                             let {
                               parity_sat [Occ=Once1] :: GHC.Internal.Bignum.Integer.Integer
                               [LclId, Unf=OtherCon []] =
@@ -97,11 +97,11 @@ C4Rec.parity :: GHC.Internal.Types.Int -> GHC.Internal.Types.Bool
                           let {
                             parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                             [LclId] =
-                                \u []
+                                {k} \u []
                                     let {
                                       parity_sat [Occ=Once1] :: GHC.Internal.Types.Int
                                       [LclId] =
-                                          \u []
+                                          {} \u []
                                               let {
                                                 parity_sat [Occ=Once1]
                                                   :: GHC.Internal.Bignum.Integer.Integer
@@ -121,19 +121,19 @@ Rec {
 C4Rec.fac [Occ=LoopBreaker]
   :: GHC.Internal.Types.Int -> GHC.Internal.Types.Int
 [GblId, Arity=1, Unf=OtherCon []] =
-    \r [ds]
+    {} \r [ds]
         case ds of wild {
         GHC.Internal.Types.I# ds1 [Occ=Once1!] ->
-        case ds1 of {
+        case ds1<TagProper> of {
           __DEFAULT ->
               let {
                 fac_sat [Occ=Once1] :: GHC.Internal.Types.Int
                 [LclId] =
-                    \u []
+                    {wild} \u []
                         let {
                           fac_sat [Occ=Once1] :: GHC.Internal.Types.Int
                           [LclId] =
-                              \u []
+                              {wild} \u []
                                   let {
                                     fac_sat [Occ=Once1] :: GHC.Internal.Types.Int
                                     [LclId, Unf=OtherCon []] =

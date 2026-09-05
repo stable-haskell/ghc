@@ -90,6 +90,19 @@ BINDER_META = re.compile(r"\[\s*(?:GblId|LclId|[A-Za-z][A-Za-z0-9]*=)")
 # earlier tests still constrain the code and so a printer change cannot
 # silently reopen this. Over-matching here is fail-closed: an unlisted label is
 # refused, never accepted.
+#: The phase the corpus pipeline classifies.
+#:
+#: 2026-09-06. This was `observe.PRE_HEADER` -- `Initial STG:`, PRE-unarise --
+#: while the hook exports POST-unarise STG. The adapter was therefore
+#: validating a program the seam does not carry, and it showed: classifying
+#: C5Unar's actual exported STG gave REFUSE on `word2Int#`, a form unarise
+#: introduces that occurs nowhere in the pre-unarise corpus. See
+#: oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md.
+#:
+#: The pre-unarise dumps are kept as `*-stg-initial.txt` because AC8 needs BOTH
+#: phases to compare; deleting them would destroy that evidence.
+CORPUS_HEADER = observe.ADAPTER_HEADER
+
 FOREIGN_HEAD = re.compile(
     r"__(?:primcall|ffi_[A-Za-z_]*)\s+([^\[\n]+?)\s*(?=::|\[)"
     r"|(?:^|[\s(])(?:ccall|prim)\s+([^\[\n\s]+)", re.M)
@@ -230,7 +243,7 @@ def _in_type_position(text: str, start: int) -> bool:
 
 
 def foreign_heads(text: str) -> list[str]:
-    """Labels applied through a foreign or prim operation head.
+    r"""Labels applied through a foreign or prim operation head.
 
     GHC prints the unit before the label (`main stg_unpackClosurezh`,
     `main:strlen`), so the label is the last `\s`/`:`-separated field.
@@ -321,7 +334,7 @@ def classify_module(
     corpus: Path,
     dumps: Path,
     module: str,
-    header: str = observe.PRE_HEADER,
+    header: str = CORPUS_HEADER,
 ) -> tuple[str, str]:
     path = dump_path(dumps, module)
     text = observe.load_text(path)
@@ -336,7 +349,7 @@ def classify_module(
 def classify_all(
     corpus: Path,
     dumps: Path,
-    header: str = observe.PRE_HEADER,
+    header: str = CORPUS_HEADER,
 ) -> list[tuple[str, str, str]]:
     present = [m for m in identity.MODULES if dump_path(dumps, m).is_file()]
     if not present:
@@ -498,7 +511,7 @@ def main(argv: list[str]) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--corpus", type=Path, required=True)
     common.add_argument("--dumps", type=Path, required=True)
-    common.add_argument("--header", default=observe.PRE_HEADER)
+    common.add_argument("--header", default=CORPUS_HEADER)
 
     cl = sub.add_parser("classify", parents=[common])
     cl.add_argument("--module", default=None)

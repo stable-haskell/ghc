@@ -1,0 +1,50 @@
+
+==================== Initial STG: ====================
+C1Prim.addPrim
+  :: GHC.Internal.Prim.Int#
+     -> GHC.Internal.Prim.Double#
+     -> GHC.Internal.Types.Int
+     -> GHC.Internal.Types.Double
+     -> GHC.Internal.Types.Double
+[GblId, Arity=4, Unf=OtherCon []] =
+    \r [i d ds ds1]
+        case ds of {
+        GHC.Internal.Types.I# n [Occ=Once1] ->
+        case ds1 of {
+        GHC.Internal.Types.D# x [Occ=Once1] ->
+        case +# [i n] of addPrim_sat [Occ=Once1] {
+        __DEFAULT ->
+        case int2Double# [addPrim_sat] of addPrim_sat [Occ=Once1] {
+        __DEFAULT ->
+        case +## [d x] of addPrim_sat [Occ=Once1] {
+        __DEFAULT ->
+        case +## [addPrim_sat addPrim_sat] of addPrim_sat [Occ=Once1] {
+        __DEFAULT -> GHC.Internal.Types.D# [addPrim_sat];
+        };
+        };
+        };
+        };
+        };
+        };
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C1Prim"#;
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+C1Prim.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+

@@ -1,5 +1,13 @@
 
-==================== Initial STG: ====================
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C1Prim"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
 C1Prim.addPrim
   :: GHC.Internal.Prim.Int#
      -> GHC.Internal.Prim.Double#
@@ -7,7 +15,7 @@ C1Prim.addPrim
      -> GHC.Internal.Types.Double
      -> GHC.Internal.Types.Double
 [GblId, Arity=4, Unf=OtherCon []] =
-    \r [i d ds ds1]
+    {} \r [i d ds ds1]
         case ds of {
         GHC.Internal.Types.I# n [Occ=Once1] ->
         case ds1 of {
@@ -27,17 +35,9 @@ C1Prim.addPrim
         };
         };
 
-$trModule1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "main"#;
-
 $trModule2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$trModule1];
-
-$trModule3 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "C1Prim"#;
 
 $trModule4 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =

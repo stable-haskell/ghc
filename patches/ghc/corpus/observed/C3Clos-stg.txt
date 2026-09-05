@@ -1,8 +1,16 @@
 
-==================== Initial STG: ====================
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C3Clos"#;
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
 keep :: forall a. a -> a
 [GblId, Arity=1, Unf=OtherCon []] =
-    \r [x] x;
+    {} \r [x] x;
 
 apply2
   :: (GHC.Internal.Types.Int
@@ -14,19 +22,11 @@ apply2
      -> GHC.Internal.Types.Int
      -> GHC.Internal.Types.Int
 [GblId, Arity=3, Unf=OtherCon []] =
-    \r [f a b] f a b;
-
-$trModule1 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "main"#;
+    {} \r [f a b] f a b;
 
 $trModule2 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
     GHC.Internal.Types.TrNameS! [$trModule1];
-
-$trModule3 :: GHC.Internal.Prim.Addr#
-[GblId, Unf=OtherCon []] =
-    "C3Clos"#;
 
 $trModule4 :: GHC.Internal.Types.TrName
 [GblId, Unf=OtherCon []] =
@@ -42,11 +42,11 @@ add3
      -> GHC.Internal.Types.Int
      -> GHC.Internal.Types.Int
 [GblId, Arity=3, Unf=OtherCon []] =
-    \r [a b c]
+    {} \r [a b c]
         let {
           add3_sat [Occ=Once1] :: GHC.Internal.Types.Int
           [LclId] =
-              \u [] GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt a b;
+              {a, b} \u [] GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt a b;
         } in  GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt add3_sat c;
 
 usePap_sat :: GHC.Internal.Types.Int
@@ -63,7 +63,7 @@ usePap_sat :: GHC.Internal.Types.Int
 
 C3Clos.usePap :: GHC.Internal.Types.Int
 [GblId] =
-    \u [] apply2 add3 usePap_sat usePap_sat usePap_sat;
+    {} \u [] apply2 add3 usePap_sat usePap_sat usePap_sat;
 
 C3Clos.capture
   :: GHC.Internal.Types.Int
@@ -71,16 +71,16 @@ C3Clos.capture
      -> GHC.Internal.Types.Int
      -> GHC.Internal.Types.Int
 [GblId, Arity=2, Unf=OtherCon []] =
-    \r [x y]
+    {} \r [x y]
         let {
           capture_sat [Occ=Once1]
             :: GHC.Internal.Types.Int -> GHC.Internal.Types.Int
           [LclId, Unf=OtherCon []] =
-              \r [z]
+              {x, y} \r [z]
                   let {
                     capture_sat [Occ=Once1] :: GHC.Internal.Types.Int
                     [LclId] =
-                        \u [] GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt x y;
+                        {x, y} \u [] GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt x y;
                   } in  GHC.Internal.Num.+ GHC.Internal.Num.$fNumInt capture_sat z;
         } in  keep capture_sat;
 

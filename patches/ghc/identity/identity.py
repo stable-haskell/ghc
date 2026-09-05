@@ -175,7 +175,7 @@ def duplicate_dump_binders(dump: str, mod: str) -> dict[str, int]:
 def collect_binders(
     corpus: Path,
     dumps: Path,
-    header: str = observe.PRE_HEADER,
+    header: str = observe.ADAPTER_HEADER,
 ) -> list[Binder]:
     """One Binder per export listing, origin ``export:{module}.hs``."""
     present = [m for m in MODULES if dump_path(dumps, m).is_file()]
@@ -215,7 +215,7 @@ def collect_binders(
 def extract(
     corpus: Path,
     dumps: Path,
-    header: str = observe.PRE_HEADER,
+    header: str = observe.ADAPTER_HEADER,
     extra_binders: list[Binder] | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Return (sorted export identities, sorted (from, to) refs).
@@ -359,7 +359,7 @@ def main(argv: list[str]) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--corpus", type=Path, required=True)
     common.add_argument("--dumps", type=Path, required=True)
-    common.add_argument("--header", default=observe.PRE_HEADER)
+    common.add_argument("--header", default=observe.ADAPTER_HEADER)
 
     ex = sub.add_parser("extract", parents=[common])
     ex.add_argument("--out", type=Path)
