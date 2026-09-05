@@ -33496,8 +33496,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 4516,
-      "sha256": "f254e6522afee4f68cf94f191afad714c4904f9463691039055b8ea19ca6dc95"
+      "bytes": 6124,
+      "sha256": "698d4cb4e8f19949b6a2563c5ca1d58318a1b75db429ccae0335c99d42fdf4ab"
     },
     {
       "path": "scripts/supervise_nix_realization.py",

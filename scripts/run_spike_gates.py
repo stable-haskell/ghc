@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,12 +28,36 @@ def _compare_mod():
     return mod
 
 
-def gate_target(makefile: Path) -> str:
+# 2026-09-05 review finding 11. This used to DISCOVER the gate by taking the
+# first of check/verify/test present in the Makefile. That is fragile in the
+# direction that loses coverage silently: adding a `check:` alias to
+# spikes/reachability would have dropped `negative crosscheck
+# crosscheck-control mutants` with nothing to notice, because the artifact
+# those targets guard records nothing about the R7 controls. Naming the target
+# per spike makes a coverage change a visible edit here.
+GATE_TARGET = {
+    "classfile": "check",     # check: test negative
+    "deadlock": "check",      # check: test negative
+    "ffi": "check",
+    "reachability": "verify", # verify: test negative crosscheck crosscheck-control mutants
+    "stack": "check",         # check: build forbidden run negative
+    "storage": "check",       # check: build forbidden run fault
+}
+
+
+def gate_target(spike_name: str, makefile: Path) -> str:
+    want = GATE_TARGET.get(spike_name)
+    if want is None:
+        raise SystemExit(
+            f"NO NAMED GATE TARGET for spike {spike_name!r}. Add it to "
+            f"GATE_TARGET in {Path(__file__).name} rather than letting the "
+            f"runner guess, so a coverage change is a visible edit.")
     text = makefile.read_text()
-    for name in ("check", "verify", "test"):
-        if any(line.startswith(f"{name}:") for line in text.splitlines()):
-            return name
-    raise SystemExit(f"NO GATE TARGET: {makefile.parent}/")
+    if not any(line.startswith(f"{want}:") for line in text.splitlines()):
+        raise SystemExit(
+            f"MISSING GATE TARGET: {makefile.parent}/ declares no {want!r} "
+            f"target, which GATE_TARGET names for this spike")
+    return want
 
 
 def run_one(repo: Path, spike: Path, scratch: Path) -> int:
@@ -45,7 +70,7 @@ def run_one(repo: Path, spike: Path, scratch: Path) -> int:
         # script was written to repair.
         print(f"NO MAKEFILE: {spike}/ -- cannot gate this spike", file=sys.stderr)
         return 2
-    g = gate_target(makefile)
+    g = gate_target(name, makefile)
     dest = scratch / name
     dest.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -86,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     repo = args.repo.resolve()
     scratch = args.scratch if args.scratch.is_absolute() else repo / args.scratch
+    # 2026-09-05 review finding 10. The scratch tree was never cleared, so a
+    # spike that STOPS producing a tracked artifact fails once and then passes
+    # forever against the stale copy left behind. Already live for ffi, whose
+    # compared c-oracle.txt was older than the rest of its run.
+    shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True, exist_ok=True)
     spikes = sorted(s for s in (repo / "spikes").iterdir() if s.is_dir())
     cmp_mod = _compare_mod()
