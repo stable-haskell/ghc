@@ -208,28 +208,28 @@ ALLOW_FORMS = {
     # are multi-value products, not heap closures: no info table, no
     # closure payload. Measured: C5Unar-stg.txt `(#,#) [us us]`;
     # UbxApply-adapter `(##) []`, `(#,,#) [us us us]`.
-    "(##)",
     "(#,#)",
-    "(#,,#)",
-    "(#,,,#)",
-    # NOTE, eleventh review finding 4: the five sum entries and the 3-, 4- and
-    # 0-tuple entries are exercised by NO pinned artifact, and the sums are
-    # provably unreachable in the classified phase -- unarise eliminates them,
-    # and ac8_rerun measures them pre=1 post=0. They are kept for the
-    # `--header 'Initial STG:'` mode, which reads the pre-unarise phase, and
-    # for no other reason. Allowing an impossible form is inert, but an
-    # unexercised allowlist entry is how the phase mismatch hid, so the reason
-    # is written down rather than assumed.
-    # Unboxed sum DataCon applications, pre-unarise only. Same reachability
-    # as the tuple cons: they pack a tag and fields, they do not inspect
-    # an info table or raw closure. Unarise eliminates them (invariants
-    # item 1). Measured on -ddump-stg-from-core: `(# _| #) [i]`,
-    # `(# |_ #) [c]`, `(# _| | #) [i]`, `(# |_| #) [c]`, `(# | |_ #) [d]`.
-    "(# _| #)",
-    "(# |_ #)",
-    "(# _| | #)",
-    "(# |_| #)",
-    "(# | |_ #)",
+    # REMOVED 2026-09-06 (AC10 round 4, HIGH 4). The 0-, 3- and 4-tuple cons
+    # and the five sum cons used to sit here, kept for the pre-unarise
+    # `--header 'Initial STG:'` mode. The eleventh review already recorded that
+    # no pinned artifact exercises them. AC10 round 4 showed the harder
+    # problem: spec R4.1 says v1 admits "exactly these applied forms, and a
+    # document applying any other MUST be refused", R4.2 names the 2-sum and
+    # 2-tuple as the only unboxed shapes v1 defines, and section 6 reserves
+    # `unboxed-shapes` for precisely "sums and tuples beyond the 2-sum and
+    # 2-tuple". The classifier ACCEPTED eight forms the spec says to refuse,
+    # and `test_every_applied_corpus_form_is_specified` could not see it
+    # because it compares the R4.1 table to the measured CORPUS and never
+    # reads this set.
+    #
+    # Measured before removing (agent-scratch/H4-ALLOWLIST-VS-R41.md): all
+    # eight are DEAD on the pinned corpus in BOTH phases, so narrowing changes
+    # no corpus verdict and invalidates nothing Goal 0002 recorded. A
+    # pre-unarise document applying a 3-sum is now REFUSED as
+    # unclassified-stg-form, which is what section 6 requires of it: such a
+    # producer must declare `requires=unboxed-shapes`, and a v1 reader refuses
+    # that. test_allowlist_matches_R4_1_in_both_directions now asserts the
+    # partition, so this cannot drift again in either direction.
 }
 
 ACCEPT_MODULES = (

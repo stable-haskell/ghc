@@ -95,6 +95,33 @@ class SpecCoverageTests(unittest.TestCase):
             self.assertNotIn(feat, features.SUPPORTED_FEATURES,
                              f"{feat} is reserved-unspecified but supported")
 
+    def test_allowlist_matches_R4_1_in_both_directions(self) -> None:
+        """AC10 round 4, HIGH 4 — the direction nothing checked.
+
+        test_every_applied_corpus_form_is_specified compares R4.1's table to
+        the forms the CORPUS applies. It never reads refuse.ALLOW_FORMS, so
+        eight allowlist entries with no R4.1 row were invisible to it and the
+        classifier ACCEPTed forms R4.1 says MUST be refused. Comparing the two
+        sets directly is the missing check; a table-versus-corpus test cannot
+        substitute for it, because the corpus is a third thing.
+        """
+        import refuse
+        table = self.text[self.text.index("**R4.1**"):
+                          self.text.index("**R4.2**")]
+        listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
+        # Control: a regex that matched nothing would make both set
+        # differences empty and the test green having compared two empty sets.
+        self.assertGreaterEqual(len(listed), 8, listed)
+        allow, deny = set(refuse.ALLOW_FORMS), set(refuse.DENY_FORMS)
+        self.assertTrue(allow, "ALLOW_FORMS is empty")
+        self.assertEqual(
+            sorted(allow - listed), [],
+            "the classifier ADMITS forms R4.1 does not list; R4.1 says a "
+            "document applying any other form MUST be refused")
+        self.assertEqual(
+            sorted(listed - allow - deny), [],
+            "R4.1 lists forms the classifier neither allows nor denies")
+
     def test_no_rule_promises_a_path(self) -> None:
         """R3.5 forbids paths in records; the spec must not itself show one
         as permitted."""

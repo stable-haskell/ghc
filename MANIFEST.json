@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7282,
+  "file_count": 7284,
   "files": [
     {
       "path": ".envrc",
@@ -33270,6 +33270,16 @@
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-h4-allowlist-reconciliation/DECISION.md",
+      "bytes": 3513,
+      "sha256": "0a21b2a96a82ce9912f94e05d227a0cb69828fda97a5e6befc5acdaddc5c107c"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-h4-allowlist-reconciliation/MEASUREMENT.md",
+      "bytes": 7721,
+      "sha256": "0b4ce48f9a3e72050b2e5f3397cde2920a0c64a1c3ca59ae3ab9945376467cf6"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md",
       "bytes": 6027,
       "sha256": "df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d"
@@ -33501,8 +33511,8 @@
     },
     {
       "path": "patches/ghc/adapter/refuse.py",
-      "bytes": 31729,
-      "sha256": "9170feb835a0a61177e79e6c062d03c10f2e0df4d1f18439e18209e261ac7a9b"
+      "bytes": 32104,
+      "sha256": "071968b7b600792b213b681cfe9ea9c70615cf866370e0b20970559030adeb62"
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
@@ -34126,8 +34136,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 4681,
-      "sha256": "9095c6064bffa235e177bcf0baf08069eadb755a9852f9d6bdcade283df86ba1"
+      "bytes": 6162,
+      "sha256": "0510f78eea65f77348f4fc6f99fdcd8b3ff3ed10b43892f814d07f8ffec32a7c"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
