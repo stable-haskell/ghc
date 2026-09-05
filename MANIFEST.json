@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7027,
+  "file_count": 7040,
   "files": [
     {
       "path": ".envrc",
@@ -33005,6 +33005,71 @@
       "sha256": "4d976421bc02a22c6b07c3218c4b02fc2f51ab76b347f70ccab3d1aead3f42ea"
     },
     {
+      "path": "patches/ghc/ASSUMPTIONS.md",
+      "bytes": 2985,
+      "sha256": "b83cd369381f25e80d759009da83bf463320535aba07e7182131bd5db6fbc31e"
+    },
+    {
+      "path": "patches/ghc/HOOK.md",
+      "bytes": 4334,
+      "sha256": "38d053a1f6c61af1d04af17d814208c0b5f048f868ac7822c2c5322830be4e46"
+    },
+    {
+      "path": "patches/ghc/README.md",
+      "bytes": 1906,
+      "sha256": "f8a3dcc583bd10a516497e9f80ca53b90e1d4bba16c72d983450ee89f96a0e93"
+    },
+    {
+      "path": "patches/ghc/sentinel/.gitignore",
+      "bytes": 86,
+      "sha256": "b7726763c5fb17a977a71370d607e677ac5ec78f7248ecfc775151c34dabb3a0"
+    },
+    {
+      "path": "patches/ghc/sentinel/Makefile",
+      "bytes": 3456,
+      "sha256": "7e2abdfc96c6dac2e7d3b72105cf8f5410ba9c66f99345badda316c2a6ed15ce"
+    },
+    {
+      "path": "patches/ghc/sentinel/Sentinel.hs",
+      "bytes": 1168,
+      "sha256": "71ec29e8521744661761631c84fb9cc9ea4dff569a2fa008e321eae52375f9ed"
+    },
+    {
+      "path": "patches/ghc/sentinel/observe.py",
+      "bytes": 7460,
+      "sha256": "bd6caeac7f7ef0c0973c7d39ca29c1f0920898a6d7a3cd0a6eb67e08047a82c8"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/disabled.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/disabled.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/post.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/post.txt",
+      "bytes": 1094,
+      "sha256": "aa44d3ade50fe16b96bcb9c65c2d774bc3141fd7074bfac50a81b27939a33da1"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/pre.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "patches/ghc/sentinel/observed/pre.txt",
+      "bytes": 1101,
+      "sha256": "7ecd7513d63097371e401889a8ac4f87c11c9d888ece8cdf05e1c25142707419"
+    },
+    {
       "path": "profiles/initial-profile.json",
       "bytes": 717,
       "sha256": "59168430bc6e539d5a780cf593e5914face5519147666e65dbecaa8d52af32d0"
@@ -33946,8 +34011,8 @@
     },
     {
       "path": "tests/foundation/test_manifest_excludes_lease_state.py",
-      "bytes": 3645,
-      "sha256": "d0772a648d5e47405f49449d38cb93f2476b5e659fc39ba6eadd307b80184dfd"
+      "bytes": 3445,
+      "sha256": "bcab0a51527d8a9a90245c0b6b07258492e92c12a421facbb142a850194b1046"
     },
     {
       "path": "tests/foundation/test_oracle.py",

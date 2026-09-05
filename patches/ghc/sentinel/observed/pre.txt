@@ -1,0 +1,40 @@
+
+==================== Initial STG: ====================
+Sentinel.swapTup
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+     -> (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [t]
+        case t of { (#,#) a [Occ=Once1] b [Occ=Once1] -> (#,#) [b a]; };
+
+Sentinel.pickSum
+  :: (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# #)
+     -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    \r [s]
+        case s of {
+          (# _| #) i [Occ=Once1] -> i;
+          (# |_ #) _ [Occ=Dead] -> 0#;
+        };
+
+$trModule1 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1];
+
+$trModule3 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "Sentinel"#;
+
+$trModule4 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3];
+
+Sentinel.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2 $trModule4];
+
+
