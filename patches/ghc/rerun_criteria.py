@@ -73,6 +73,11 @@ ARMS = [
       "b=bundle.build_text(pathlib.Path('oracle/0002/corpus'),"
       "pathlib.Path('patches/ghc/corpus/observed'));"
       "sys.exit(0 if c.strip()==b.strip() else 2)"], 0),
+    # AC8. Needs the overlay compiler; ac8_plugin_rerun.py returns 3 when it
+    # is absent, and 3 is NOT a pass. It carries its own control internally:
+    # the token must be absent without -fplugin.
+    ("AC8", "Core plugin rewrite visible in exported STG",
+     [PY, str(REPO / "patches/ghc/ac8_plugin_rerun.py")], 0),
     ("AC2", "no GHC-internal import under backend/",
      [PY, str(BDY), "--repo", str(REPO)], 0),
     ("AC3", "no Cmm-level token in emitted output",

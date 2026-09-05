@@ -21,7 +21,7 @@ history is below it and is labelled as history.
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED |
 | 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED |
-| 8 | plugin transformations appear in exported output | **NOT DEMONSTRATED** |
+| 8 | plugin transformations appear in exported output | DEMONSTRATED (Core only) |
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
@@ -45,7 +45,31 @@ exercised by nothing. It strengthens when Goal 0004 populates that tree.
 **AC3.** The Cmm scan covers 7 emit files, but six are 20-21 byte
 `ACCEPT module=Cn` lines; only `C7Reject.refuse` carries content.
 
-## AC8 is not demonstrated, and was once wrongly claimed
+## AC8: demonstrated for a Core plugin, after being wrongly claimed once
+
+**Now demonstrated, narrowly.** `patches/ghc/plugin/Ac8Marker.hs` is a real
+Core plugin: `installCoreToDos` appends a `CoreDoPluginPass` that rewrites the
+RHS of `ac8Marker` to `424242`. `Ac8Target.hs` defines it as `0`. Compiled
+through the hook with `-ddump-adapter-stg`:
+
+    with-plugin token '424242#' present=True
+    without-plugin token '424242#' present=False
+
+Reproduce: `python3 patches/ghc/ac8_plugin_rerun.py` (0 demonstrated, 2 failed,
+3 compiler absent and NOTHING MEASURED). Re-run by the supervisor in the main
+checkout, not taken from the delegate's report.
+
+**Scope.** AC8 names "frontend/typechecker/Core plugin transformations". A
+CORE plugin is demonstrated. Frontend and typechecker plugins are not, and this
+row says "Core only" rather than implying all three.
+
+The feasibility question was nearly answered wrongly: the delegate first
+reported `Have interpreter: NO` and `RTS ways: v` and was about to file
+UNRESOLVED on that basis. The binary actually reports `Have interpreter: YES`
+and `v thr debug thr_debug`; only `GHC Dynamic: NO` was right, and it does not
+by itself decide whether `-fplugin` loads. Measuring settled it.
+
+## The earlier false claim, kept for the record
 
 AC8 asks that *representative frontend/typechecker/Core PLUGIN transformations
 appear correctly in exported post-plugin JSTG*. It was marked DEMONSTRATED on
