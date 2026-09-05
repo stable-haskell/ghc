@@ -48,3 +48,41 @@ Fail-closed behaviour is correct meanwhile: `C8Casts` REFUSES.
 `identity.CORPUS_MOD` is `\b(C[1-7][A-Za-z0-9]*)\.` — hardcoded to C1-C7
 (review 3, R8). Adding a C8 module needs that widened, in files a delegate is
 currently working. The measurement is filed now; the wiring waits.
+
+
+## Follow-up: the full width-conversion enumeration
+
+`CORPUS-SHAPES-REPORT.md` (delegate, 2026-09-06) enumerates all 16
+width-conversion forms. None DENY; none loads a closure or an info table;
+native lowering is a convert MachOp or `opNop`.
+
+Four are ALLOW-able on `word2Int#`'s exact ground — `word64ToInt64#`,
+`int2Word#`, `int64ToWord64#`, `int8ToWord8#`. **None were added**, on the
+standing doctrine that an unexercised allowlist entry is how the phase mismatch
+hid: they go in when a corpus module emitting them goes in.
+
+`int2Addr#` and `addr2Int#` remain UNRESOLVED, and verifying the citations
+made the reason sharper than the report states. Measured in the GHC source:
+
+    Prim.hs:1150  Int8ToWord8Op   -> \args -> opNop args
+    Prim.hs:1156  Int64ToWord64Op -> \args -> opNop args
+    Prim.hs:1157  Word64ToInt64Op -> \args -> opNop args
+    Prim.hs:1158  IntToWordOp     -> \args -> opNop args
+    Prim.hs:1160  IntToAddrOp     -> \args -> opNop args
+    Prim.hs:1161  AddrToIntOp     -> \args -> opNop args
+
+The four ALLOW-able forms and the two UNRESOLVED ones have **identical native
+lowering**, both `opNop`, both `code_size = 0`. So the lowering argument does
+not distinguish them; only the result type does. Allowing the address pair "by
+analogy with `word2Int#`" would be allowing it on an argument that provably
+fails to separate the cases — which is why it stays UNRESOLVED rather than
+being waved through.
+
+A width-only module is addable, with one correction to this file's earlier
+note: ACCEPT needs `word64ToInt64#` allow-listed as well, not only the three
+true width converts. Addr-payload modules stay blocked.
+
+Blocked on: `identity.CORPUS_MOD` is `C[1-7]`-hardcoded (review 3, R8), so any
+C8 module is SILENTLY invisible to reference extraction — no refs, no edges,
+and `propagate_refusal` quietly refuses nothing. That is now a dispatched
+joint.
