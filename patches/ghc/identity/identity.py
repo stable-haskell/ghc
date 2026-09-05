@@ -145,6 +145,33 @@ def require_dump_header(path: Path, header: str) -> str:
     return text
 
 
+#: A top-level binding in an STG dump: a name at column 0, optionally carrying
+#: `[Occ=...]` binder info, whose type follows on the same or the next line.
+TOPLEVEL_BINDER = re.compile(
+    r"^([A-Za-z$][A-Za-z0-9_.$']*)(?:\s*\[[^\]]*\])?\s*(?:::|\n\s*::)", re.M)
+
+
+def duplicate_dump_binders(dump: str, mod: str) -> dict[str, int]:
+    """Module-qualified top-level binders appearing more than once.
+
+    2026-09-06 AC10 review, F5. Identities were taken from the source EXPORT
+    LIST alone. Each export was checked to APPEAR in its dump, but the dump's
+    own top-level bindings were never enumerated, so two distinct top-level
+    bindings sharing a name were not a collision -- the case the identity
+    scheme exists to rule out. The shipped `identity-collide` control passes
+    only because it INJECTS the duplicate origin it then detects, which proves
+    the detector runs, not that it can see a real collision.
+
+    Only module-qualified names are counted. Unqualified locals (`ones1`) and
+    generated bindings (`$trModule1`) are internal and share no identity space.
+    """
+    counts: dict[str, int] = {}
+    for name in TOPLEVEL_BINDER.findall(dump):
+        if name.startswith(mod + "."):
+            counts[name] = counts.get(name, 0) + 1
+    return {n: c for n, c in counts.items() if c > 1}
+
+
 def collect_binders(
     corpus: Path,
     dumps: Path,
@@ -166,6 +193,14 @@ def collect_binders(
             raise ValueError(f"missing source {hs}")
         occs = parse_exports(hs.read_text(encoding="utf-8"), mod)
         dump = require_dump_header(dump_path(dumps, mod), header)
+        dups = duplicate_dump_binders(dump, mod)
+        if dups:
+            worst = sorted(dups)[0]
+            raise ValueError(
+                f"COLLISION identity={worst} origins="
+                f"{','.join(f'dump:{mod}-stg.txt#{i + 1}' for i in range(dups[worst]))} "
+                f"reason=duplicate-top-level-binder"
+            )
         origin = f"export:{mod}.hs"
         for occ in occs:
             ident = identity(mod, occ)

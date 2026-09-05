@@ -94,5 +94,43 @@ class IdentityTests(unittest.TestCase):
         self.assertTrue(text.startswith("scheme=module.occ\n"))
 
 
+class DumpBinderCollisionTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F5. RED until dump binders are examined.
+
+    Identities came from the source EXPORT LIST only. Each export was checked
+    to APPEAR in its dump, but the dump's own top-level bindings were never
+    enumerated, so two distinct top-level bindings sharing a name were not a
+    collision. The shipped `identity-collide` control passes only because it
+    INJECTS the duplicate origin it then detects -- a control gated on its own
+    injected flag, which proves the detector runs, not that it can see a real
+    collision.
+    """
+
+    def _dumps_with_duplicate_binder(self, dest: Path) -> None:
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C4Rec-stg.txt":
+                text += (
+                    "C4Rec.go :: GHC.Internal.Types.Int\n"
+                    "[GblId] =\n    \\r [x] x;\n"
+                    "C4Rec.go :: GHC.Internal.Types.Int\n"
+                    "[GblId] =\n    \\r [y] y;\n"
+                )
+            (dest / src.name).write_text(text)
+
+    def test_duplicate_top_level_binder_is_a_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._dumps_with_duplicate_binder(d)
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        self.assertIn("COLLISION", str(ctx.exception))
+        self.assertIn("C4Rec.go", str(ctx.exception))
+
+    def test_pinned_corpus_has_no_collision(self) -> None:
+        exports, _ = identity.extract(CORPUS, DUMPS)
+        self.assertEqual(len(exports), 15)
+
+
 if __name__ == "__main__":
     unittest.main()
