@@ -6589,7 +6589,7 @@ c1e12ee919459d6761d90608b193662e9a674464079c13f47ff524ce92e361c2  oracle/0001/ev
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
 dc7844c1587f2fa4eb14123b5c6283b63775fdcedfe177bca4f7450e1bd93004  oracle/0001/src/WeakKeyDeadCycle.hs
 b3054f92286b879d53ff635746f9f34c2c1f45cb83e43b1c677d68a0d1140d90  oracle/0001/src/WeakKeyLive.hs
-0e7ced3ce08c3fab073fa0ba30b80bb91800f69d967c5edcd57e35371cec522c  oracle/0002/AC-STATUS.md
+79d162a4bbe8ad6deb332c8cce9b74fdb75ed55927bbc072c9b4348fe7d6f731  oracle/0002/AC-STATUS.md
 322b3ae29f95e30ef44f7800ba956e6e8f3d0b28f37f8622eb8c7f1ef45152e0  oracle/0002/corpus/C1Prim.hs
 b7967c23fed25222b21a34c591b8354ae8d48da69aeaa8f3dd9b6de2bb7e3465  oracle/0002/corpus/C2Data.hs
 a233c1415db3249111d0a372e51c2cd26e473c615231298af5e99c76a3cec179  oracle/0002/corpus/C3Clos.hs
@@ -6602,6 +6602,7 @@ b2537262bf6ae2ad9b764c59aac9984df52882af8a099a6794c0083e3735ae9e  oracle/0002/ev
 2147766ca489804956fc1dcdb8ea6badff89214f3a515f469902be2bb25e192b  oracle/0002/evidence/2026-09-06-ac10-review-10/FINDINGS.md
 82ff36966428688e32349a7d4fcbd8536d2566fda6c5be80c3cd84f58811016a  oracle/0002/evidence/2026-09-06-ac10-review-11/FINDINGS.md
 535561995f8fd4b4fc43153ee9e3576e48558e549d35b7baad1cd4358335cf3f  oracle/0002/evidence/2026-09-06-ac10-review-12/FINDINGS.md
+ee4d7d0eb63703ca3e4a98cfa51ae4cab24e125aec30e25a47ddc57315245152  oracle/0002/evidence/2026-09-06-ac10-review-13/FINDINGS.md
 0e23f6b1da7e9051c0d1febe134ee93d11853fb51ffc743d530b8dc76a47b8d6  oracle/0002/evidence/2026-09-06-ac10-review-2/FINDINGS.md
 4471c4f25d53f7d8b3aa184ccdae2b2b686ad8da7fd38bca7b4012cdec090a95  oracle/0002/evidence/2026-09-06-ac10-review-3/FINDINGS.md
 b73c72fe29c32755d151a1a4be2b58656717822605543a2327084061d8a9ef34  oracle/0002/evidence/2026-09-06-ac10-review-4/FINDINGS.md
@@ -6620,7 +6621,8 @@ fa45c8e468ca7d1299feceb66b17b818d7a32a46ef9a08f34f370c77d2b1c8e6  oracle/0002/ev
 53bd43ce0179f53fd4fc9858631bf1fa76fab5ff10fd0c47b261dc4e660178df  oracle/0002/evidence/2026-09-06-corpus-shapes/C8Casts.hs
 84649a60d78dcce9d199d2a9f4522fd664139f77807de3983b634148d9e9af88  oracle/0002/evidence/2026-09-06-corpus-shapes/C8Widths-adapter-stg.txt
 0d6d8479d76be2461f8dccf413cd3881bf12c67772e6009bb7edcd17aeb85026  oracle/0002/evidence/2026-09-06-corpus-shapes/C8Widths.hs
-f9ffc0d27e9c23187c954ddf10bfcf4463edd5a038fadaece020bee23c25ae22  oracle/0002/evidence/2026-09-06-corpus-shapes/FINDINGS.md
+7f52fbe4c9cbc62b69c3d482411e2cec0d289e4e82447cb21550ad925ef89076  oracle/0002/evidence/2026-09-06-corpus-shapes/CORPUS-SHAPES-REPORT.md
+c7d093a996f8d9009076fa8754fada94023bd564f9553ea1cca956801a2f7fb2  oracle/0002/evidence/2026-09-06-corpus-shapes/FINDINGS.md
 ef567ce256538fa8926e1fae869d26b1d535c43f123c8171f9e96ceee3d99244  oracle/0002/evidence/2026-09-06-corpus-shapes/UNBOXED-SCAN-REPORT.md
 6b35c478147276a6231de02f3422f91795be21edf30a08a6e1bfe2ca1769ea7c  oracle/0002/evidence/2026-09-06-overlay-blocker/UNRESOLVED.md
 e2dcbeedc9632626bacea8e97558de259403dc6a99b77dc910234b3e3ce10ebc  oracle/0002/evidence/2026-09-06-overlay-blocker/e4-wrapper-failure.txt
@@ -6807,7 +6809,7 @@ aba6905f795609a7140f059beaba68d706df4a08a125334b4df3bfc2b146760e  patches/ghc/pl
 4fbf7bf83636302734c60123b955393533d2f07f6a40ce0a6d867f34015a8b2f  patches/ghc/plugin/Ac8TcTarget.hs
 d363e3c194f3809a5a66f1a4b892d0dd85257f91f5182944de7b399b5bebc3ba  patches/ghc/rerun_criteria.py
 b7726763c5fb17a977a71370d607e677ac5ec78f7248ecfc775151c34dabb3a0  patches/ghc/sentinel/.gitignore
-cd006b4a8efef775b99a824666c7396352ec207047d5f6624d3aa5377298d387  patches/ghc/sentinel/Makefile
+0dad53a41971758cbb48b8b3b488398bf9d479a148f42200150ecfa674edc61e  patches/ghc/sentinel/Makefile
 71ec29e8521744661761631c84fb9cc9ea4dff569a2fa008e321eae52375f9ed  patches/ghc/sentinel/Sentinel.hs
 3a15baa0d80fca9f93000e78227b8d6d6e2ac4f282ae84433d954d65031e4193  patches/ghc/sentinel/fixtures/adapter-stg-real.txt
 ae35b90430342481618b84e6b036b8ea04404b1b7c9bfb16246efcd35132f8b7  patches/ghc/sentinel/observe.py

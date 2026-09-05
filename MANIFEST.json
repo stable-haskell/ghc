@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7249,
+  "file_count": 7251,
   "files": [
     {
       "path": ".envrc",
@@ -32961,8 +32961,8 @@
     },
     {
       "path": "oracle/0002/AC-STATUS.md",
-      "bytes": 12359,
-      "sha256": "0e7ced3ce08c3fab073fa0ba30b80bb91800f69d967c5edcd57e35371cec522c"
+      "bytes": 13318,
+      "sha256": "79d162a4bbe8ad6deb332c8cce9b74fdb75ed55927bbc072c9b4348fe7d6f731"
     },
     {
       "path": "oracle/0002/corpus/C1Prim.hs",
@@ -33023,6 +33023,11 @@
       "path": "oracle/0002/evidence/2026-09-06-ac10-review-12/FINDINGS.md",
       "bytes": 3795,
       "sha256": "535561995f8fd4b4fc43153ee9e3576e48558e549d35b7baad1cd4358335cf3f"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-06-ac10-review-13/FINDINGS.md",
+      "bytes": 2637,
+      "sha256": "ee4d7d0eb63703ca3e4a98cfa51ae4cab24e125aec30e25a47ddc57315245152"
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-ac10-review-2/FINDINGS.md",
@@ -33115,9 +33120,14 @@
       "sha256": "0d6d8479d76be2461f8dccf413cd3881bf12c67772e6009bb7edcd17aeb85026"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-corpus-shapes/CORPUS-SHAPES-REPORT.md",
+      "bytes": 20368,
+      "sha256": "7f52fbe4c9cbc62b69c3d482411e2cec0d289e4e82447cb21550ad925ef89076"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-corpus-shapes/FINDINGS.md",
-      "bytes": 2404,
-      "sha256": "f9ffc0d27e9c23187c954ddf10bfcf4463edd5a038fadaece020bee23c25ae22"
+      "bytes": 4290,
+      "sha256": "c7d093a996f8d9009076fa8754fada94023bd564f9553ea1cca956801a2f7fb2"
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-corpus-shapes/UNBOXED-SCAN-REPORT.md",
@@ -34051,8 +34061,8 @@
     },
     {
       "path": "patches/ghc/sentinel/Makefile",
-      "bytes": 4609,
-      "sha256": "cd006b4a8efef775b99a824666c7396352ec207047d5f6624d3aa5377298d387"
+      "bytes": 5094,
+      "sha256": "0dad53a41971758cbb48b8b3b488398bf9d479a148f42200150ecfa674edc61e"
     },
     {
       "path": "patches/ghc/sentinel/Sentinel.hs",
