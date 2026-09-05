@@ -79,6 +79,29 @@ class RefusalEvasionTests(unittest.TestCase):
     def _classify(self, body: str):
         return refuse.classify_text("C1Prim", self.HEAD + body, self.HS)
 
+    def test_real_post_unarise_c5unar_is_accepted(self) -> None:
+        """The phase mismatch, pinned against real post-unarise output.
+
+        C5Unar's ACTUAL exported STG previously REFUSED on word2Int#, a form
+        unarise introduces and the pre-unarise corpus never contains. The
+        fixture is genuine -ddump-adapter-stg output from the built overlay
+        compiler, so this asserts against what the seam really carries rather
+        than against the phase the adapter happened to be reading.
+        """
+        text = (HERE / "fixtures/C5Unar-post-unarise-real.txt").read_text()
+        self.assertIn("word2Int#", refuse.forms_in_dump(text))
+        status, msg = refuse.classify_text(
+            "C5Unar", text, ROOT / "oracle/0002/corpus/C5Unar.hs")
+        self.assertEqual(status, "ACCEPT", msg)
+
+    def test_deny_form_still_refused_in_post_unarise_output(self) -> None:
+        """Allowing word2Int# must not soften the deny path on real output."""
+        text = (HERE / "fixtures/C5Unar-post-unarise-real.txt").read_text()
+        spiked = text + "C5Unar.leak = \\r [x] unpackClosure# [x];\n"
+        status, _ = refuse.classify_text(
+            "C5Unar", spiked, ROOT / "oracle/0002/corpus/C5Unar.hs")
+        self.assertEqual(status, "REFUSE")
+
     def test_real_compiler_primcall_is_refused(self) -> None:
         """R1 done properly: against REAL compiler output, not an invented string.
 

@@ -128,6 +128,17 @@ ALLOW_FORMS = {
     # info table. Present in C1Prim since slice 2 and invisible until F1 was
     # fixed, which is why it was never classified before.
     "+##",
+    # Word# -> Int#, a pure reinterpretation of the same machine word as
+    # signed. Reaches no closure payload, no info table and no heap object.
+    #
+    # 2026-09-06. This form does NOT occur anywhere in the pre-unarise corpus.
+    # UNARISE INTRODUCES IT, lowering unboxed-sum tag dispatch: C5Unar's
+    # post-unarise dump has `case word2Int# [us_gyZ] of cst_sum_gz4`. Because
+    # the adapter classified `Initial STG:` while the hook exports post-unarise
+    # STG, the allowlist had never been confronted with it, and classifying
+    # C5Unar's ACTUAL exported STG gave REFUSE unclassified-stg-form. See
+    # oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md.
+    "word2Int#",
     "D#",
     "I#",
     "int2Double#",
