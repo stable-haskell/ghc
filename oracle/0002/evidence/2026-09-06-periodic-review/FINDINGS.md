@@ -50,16 +50,39 @@ SET, not a prefix: `.gitignore` became `gitignore`, `/etc/passwd` became
 `etc/passwd`. The corruption is already committed in `state/leases.json`, lease
 `0001-spikes-in-root-gate`, which records `"gitignore/"`.
 
-## Recorded, not yet fixed
+## All four held-over items were subsequently fixed
 
-  * Four `clean` targets delete 134 tracked files between them.
-  * `spikes/stack` `determinism` copies the same file twice under the gate
-    runner and always prints "deterministic across two runs". Not a `check`
-    prerequisite today.
-  * `spikes/storage` warmed-jvm1..5 all normalise to 875 bytes, so five samples
-    collapsing to one is invisible to the comparer.
-  * `handoff/goal-0001/PENDING-OPERATOR-DECISION.md` asserts goal-state is
-    `active`; it is `complete`.
+They were recorded as open when this file was first written, and closed in
+`8e44c468` and `da2a010c`. Recorded here rather than silently edited, because a
+findings file that quietly becomes a success story is worth less than one that
+shows what was still open and when.
+
+**Four `clean` targets deleted 133 tracked files** between them — 106 under the
+corpus `observed/`, 6 sentinel, 5 ffi results, 16 storage results. `make clean`
+reads as a safe local operation. All four now refuse with exit 2 when tracked
+files sit under the target and name the count; `FORCE=1` still works for a
+genuinely untracked tree. Verified all four refuse and that the test deleted
+nothing.
+
+**`spikes/stack` `determinism` diffed a file against itself.** It hardcoded
+`results/` while the Java writes to `SPIKE_ARTIFACT_DIR`, so under the gate
+runner it copied an untouched file twice and always printed "deterministic
+across two runs". stack had no `RESULTS` variable at all; it now derives one
+the way the Java does. Verified in both forms.
+
+**`spikes/storage` samples collapse under normalisation.** `warmed-jvm1..5`
+normalise to one identical 875-byte form and `cold`/`interpreter-crosscheck` to
+one 3924-byte form, so five JVMs degenerating to one copy, or `-Xint` being
+dropped — which deletes the DCE cross-check — were invisible while every
+artifact still matched. Normalisation is right for drift detection; the new
+`distinct-samples` target is the control it cannot provide. Verified to fire.
+
+**The stale handoff assertion** is marked in place rather than deleted: the
+decision it records was not countersigned, it was OVERTAKEN by state advancing,
+and resolving that is the operator's call.
+
+Two of these four were found only because the class sweep this review
+recommended was actually run. They would otherwise have stayed open.
 
 ## Reassuring negatives the review established empirically
 
