@@ -23,6 +23,16 @@ import canonical
 LEAKY = re.compile(r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
                    r"\d{4}-\d{2}-\d{2}T\d{2}:")
 
+#: R2.3 names one identity scheme for v1. The VALUE was never checked, so
+#: `scheme=NOT-module.occ` validated while identities were still read as
+#: module.occ -- the document said one thing and the reader did another.
+SCHEME = "module.occ"
+
+#: The single form R5.1 denies. A REFUSE citing an ADMITTED form (`form=+#`)
+#: with R5.1's reason attached validated clean: presence and reason were
+#: checked, the form value was not.
+DENIED_FORM = "unpackClosure#"
+
 #: The reason R5.1 names normatively. A refusal citing anything else is not
 #: the refusal the spec defines.
 REFUSAL_REASON = "info-table-pointer-and-raw-closure-payload"
@@ -123,6 +133,21 @@ def validate(b: canonical.Bundle) -> Result:
             r.fail(RECORD_RULE[kind],
                    f"{kind} record {list(fields)!r} carries {len(fields)} "
                    f"field(s); its production gives exactly {want}")
+
+    # R2.1 — a header key may appear once. Two `scheme=` lines with different
+    # values both validated and dict() silently kept the first, so the
+    # document carried a contradiction the reader could not see.
+    seen_keys: list[str] = []
+    for k, _v in b.headers:
+        if k in seen_keys:
+            r.fail("R2.1", f"header key {k!r} appears more than once")
+        seen_keys.append(k)
+
+    # R2.3 — the scheme VALUE, not merely its presence.
+    for k, val in b.headers:
+        if k == "scheme" and val != SCHEME:
+            r.fail("R2.3", f"scheme {val!r} is not {SCHEME!r}; v1 defines "
+                           "exactly one identity scheme")
 
     # R3.1 — one stg digest per declared module, in modules order.
     digested = [f[0] for f in _records(b, "stg") if f]
@@ -248,6 +273,11 @@ def validate(b: canonical.Bundle) -> Result:
             if not all(kv[k] for k in ("form", "reason", "source")):
                 r.fail("R5.1", f"module {f[0]!r} has an empty field in its "
                                "REFUSE record")
+            elif kv["form"] != DENIED_FORM:
+                r.fail("R5.1", f"module {f[0]!r} refuses form "
+                               f"{kv['form']!r}, but R5.1 denies "
+                               f"{DENIED_FORM!r}; a refusal citing an ADMITTED "
+                               "form is incoherent")
             elif kv["reason"] != REFUSAL_REASON:
                 r.fail("R5.1", f"module {f[0]!r} cites reason "
                                f"{kv['reason']!r}; R5.1 names "

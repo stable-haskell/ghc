@@ -48,6 +48,20 @@ class PrettyTests(unittest.TestCase):
         full = "5da0af85d487a43c08672125177f69137162916d012afbf6f734cc2937bd4f44"
         self.assertNotIn(full, text)
 
+    def test_pretty_reports_no_verdict_for_a_module_that_states_none(self) -> None:
+        """AC10 round 4 L5. pretty prints "?" for a module with no status, and
+        changing that to "ACCEPT" -- reporting a verdict the document never
+        stated -- survived every test. Honest output needs a fixture too."""
+        recs = tuple((k, f) for k, f in self.model.records
+                     if not (k == "status" and f and f[0] == "C3Clos"))
+        text = view.pretty(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "bundle.txt")
+        line = [l for l in text.splitlines() if l.startswith("C3Clos ")]
+        self.assertEqual(len(line), 1, text)
+        self.assertIn("?", line[0])
+        self.assertNotIn("ACCEPT", line[0])
+
     def test_pretty_is_deterministic(self) -> None:
         a = view.pretty(self.model, "bundle.txt")
         b = view.pretty(self.model, "bundle.txt")

@@ -90,7 +90,14 @@ class SpecCoverageTests(unittest.TestCase):
         """A reserved feature name must be refused, not silently accepted."""
         import features
         reserved = re.findall(r"^\| `([a-z-]+)` \|", self.text, re.M)
-        self.assertGreaterEqual(len(reserved), 6, reserved)
+        # AC10 round 4 L3. `>= 6` over 7 rows meant deleting a row SURVIVED --
+        # a reserved feature could quietly stop being reserved. The set is
+        # pinned; adding one is a deliberate edit here, which is the point.
+        self.assertEqual(
+            set(reserved),
+            {"safepoints", "casts", "ffi", "concurrency", "unboxed-shapes",
+             "sized-numerics", "hierarchical-modules"},
+            reserved)
         for feat in reserved:
             self.assertNotIn(feat, features.SUPPORTED_FEATURES,
                              f"{feat} is reserved-unspecified but supported")

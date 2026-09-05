@@ -306,6 +306,55 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers, recs),
             "R2.3")
 
+    def test_R5_1_refusal_cites_an_ADMITTED_form(self) -> None:
+        """AC10 round 4 M1. Presence and reason were checked, the form VALUE
+        was not, so a REFUSE citing `form=+#` -- a form R4.1 ADMITS -- with
+        R5.1's reason attached validated clean."""
+        recs = tuple((k, (f[0], "REFUSE", "form=+#",
+                          "reason=" + validate.REFUSAL_REASON,
+                          "source=C7Reject.hs:15")
+                      if (k == "status" and f and f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R5.1")
+
+    def test_R3_1_digest_is_the_wrong_LENGTH(self) -> None:
+        """M4: widening DIGEST to ^[0-9a-fA-F]+$ survived, so neither the
+        64-character half nor the lowercase half had anything asserting on
+        it. This is the length half."""
+        recs = tuple((k, (f[0], "a" * 63) if k == "stg" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.1")
+
+    def test_R3_1_digest_is_UPPERCASE_hex(self) -> None:
+        """M4, the case half. Canonical form is byte-stable, so a digest that
+        differs only in case is a different document that must not validate."""
+        recs = tuple((k, (f[0], "A" * 64) if k == "stg" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.1")
+
+    def test_R2_3_scheme_value_is_checked_not_just_present(self) -> None:
+        """M5: `scheme=NOT-module.occ` validated while identities were still
+        read AS module.occ."""
+        hs = tuple((k, "NOT-module.occ" if k == "scheme" else v)
+                   for k, v in self.model.headers)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, self.model.records),
+            "R2.3")
+
+    def test_R2_1_a_header_key_appears_at_most_once(self) -> None:
+        """L1: two `scheme=` lines with conflicting values both validated and
+        dict() silently kept the first, so the contradiction was invisible."""
+        hs = self.model.headers + (("scheme", "module.occ"),)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, self.model.records),
+            "R2.1")
+
     def test_R3_4_verdict_is_not_accept_or_refuse(self) -> None:
         recs = tuple((k, ("C1Prim", "MAYBE") if (k == "status" and f and
                                                  f[0] == "C1Prim") else f)
