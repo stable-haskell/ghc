@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/nix/store/5ccn5vql8yw9603wg4gbi3s1pqwkb3dj-ghc-jvm-overlay-9.14/e4-bootstrap-ghc/bin/optp_out_stable.py", line 5712, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/nix/store/5ccn5vql8yw9603wg4gbi3s1pqwkb3dj-ghc-jvm-overlay-9.14/e4-bootstrap-ghc/bin/optp_out_stable.py", line 5559, in main
+    apply_tool_paths_normalize(list(expanded_for_diag), cwd)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5ccn5vql8yw9603wg4gbi3s1pqwkb3dj-ghc-jvm-overlay-9.14/e4-bootstrap-ghc/bin/tool_paths_out_normalize.py", line 315, in normalize_tool_paths_hs_to_declared_out
+    declared = resolve_declared_out(declared_out)
+  File "/nix/store/5ccn5vql8yw9603wg4gbi3s1pqwkb3dj-ghc-jvm-overlay-9.14/e4-bootstrap-ghc/bin/tool_paths_out_normalize.py", line 176, in resolve_declared_out
+    return resolve_declared_out_from_live_out(live)
+  File "/nix/store/5ccn5vql8yw9603wg4gbi3s1pqwkb3dj-ghc-jvm-overlay-9.14/e4-bootstrap-ghc/bin/tool_paths_out_normalize.py", line 139, in resolve_declared_out_from_live_out
+    raise ValueError("live_out must be an oracle store path")
+ValueError: live_out must be an oracle store path
