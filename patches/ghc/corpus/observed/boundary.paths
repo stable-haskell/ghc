@@ -1,0 +1,2 @@
+allow=patches/ghc/
+deny=backend/

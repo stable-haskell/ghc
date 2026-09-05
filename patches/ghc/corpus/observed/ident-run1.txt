@@ -1,0 +1,21 @@
+scheme=module.occ
+unit=main
+modules=C1Prim,C2Data,C3Clos,C4Rec,C5Unar,C6Xmod,C7Reject
+export	C1Prim.addPrim
+export	C2Data.Cons
+export	C2Data.Nil
+export	C2Data.One
+export	C2Data.T
+export	C2Data.size
+export	C3Clos.capture
+export	C3Clos.usePap
+export	C4Rec.fac
+export	C4Rec.ones
+export	C4Rec.parity
+export	C5Unar.pickSum
+export	C5Unar.swapTup
+export	C6Xmod.mix
+export	C7Reject.inspect
+ref	C6Xmod	C1Prim.addPrim
+ref	C6Xmod	C2Data.T
+ref	C6Xmod	C2Data.size

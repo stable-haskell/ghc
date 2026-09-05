@@ -1,0 +1,4 @@
+COMPLETE: every C6Xmod corpus reference resolves to an export
+resolved	C1Prim.addPrim
+resolved	C2Data.T
+resolved	C2Data.size

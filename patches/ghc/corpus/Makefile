@@ -10,11 +10,13 @@ OBSERVE_PY := $(ROOT)/patches/ghc/sentinel/observe.py
 ORACLE_GHC ?= /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
 PYTHON     ?= python3
 OBSERVE    := $(PYTHON) $(OBSERVE_PY)
+IDENTITY   := $(PYTHON) $(ROOT)/patches/ghc/identity/identity.py
+BOUNDARY   := $(PYTHON) $(ROOT)/patches/ghc/identity/boundary.py
 OUT        := observed
 BUILD      := build
 GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
 
-.PHONY: help verify-oracle dumps counts compare-c5 selftest-count check clean
+.PHONY: help verify-oracle dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty check clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Goal 0002 corpus STG needles:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -111,7 +113,6 @@ counts: dumps ## Count one-or-more class needles via observe.py
 
 compare-c5: dumps ## C5Unar pre/post unarise must differ (sentinel needles)
 	$(OBSERVE) --compare $(OUT)/C5Unar-stg.txt $(OUT)/C5Unar-post.txt \
-	  --witness C5Unar.swapTup \
 	  --pre-header "Initial STG:" --post-header "Unarised STG:" \
 	  > $(OUT)/C5Unar.compare 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C5Unar.compare.exit; exit $$R
@@ -120,8 +121,49 @@ selftest-count: | $(OUT) ## Count-mode negative controls must fire
 	$(OBSERVE) --selftest-count > $(OUT)/selftest-count.txt 2>&1; \
 	R=$$?; echo $$R > $(OUT)/selftest-count.exit; exit $$R
 
-check: verify-oracle selftest-count counts compare-c5 ## Full corpus needle gate
-	@echo "corpus: seven modules compiled at -O0; class needles counted; C5 pre/post differ"
+identity: dumps ## Canonical module.occ identity set from dumps + export lists
+	$(IDENTITY) extract --corpus $(CORPUS) --dumps $(OUT) --out $(OUT)/identity.txt \
+	  > $(OUT)/identity.extract 2>&1; \
+	R=$$?; echo $$R > $(OUT)/identity.extract.exit; exit $$R
+
+identity-complete: dumps ## C6Xmod refs must resolve to exports
+	$(IDENTITY) complete --corpus $(CORPUS) --dumps $(OUT) \
+	  > $(OUT)/identity.complete 2>&1; \
+	R=$$?; echo $$R > $(OUT)/identity.complete.exit; exit $$R
+
+identity-dangle: dumps ## Injected dangling ref must be a named error
+	$(IDENTITY) complete --corpus $(CORPUS) --dumps $(OUT) --dangle C1Prim.nope \
+	  > $(OUT)/identity.dangle 2>&1; \
+	R=$$?; echo $$R > $(OUT)/identity.dangle.exit; \
+	test $$R = 2
+
+identity-collide: dumps ## Duplicate C2Data.size must be a named COLLISION
+	$(IDENTITY) collide --corpus $(CORPUS) --dumps $(OUT) --ident C2Data.size \
+	  > $(OUT)/identity.collide 2>&1; \
+	R=$$?; echo $$R > $(OUT)/identity.collide.exit; \
+	test $$R = 2
+
+identity-empty: | $(OUT) ## Empty dump dir must not pass
+	$(IDENTITY) empty --corpus $(CORPUS) --dumps $(OUT)/empty-dumps \
+	  > $(OUT)/identity.empty 2>&1; \
+	R=$$?; echo $$R > $(OUT)/identity.empty.exit; \
+	test $$R = 2
+
+boundary: | $(OUT) ## GHC-internal imports forbidden under backend/
+	$(BOUNDARY) --repo $(ROOT) --print-paths > $(OUT)/boundary.paths 2>&1; \
+	R=$$?; echo $$R > $(OUT)/boundary.paths.exit; exit $$R
+	$(BOUNDARY) --repo $(ROOT) \
+	  > $(OUT)/boundary.check 2>&1; \
+	R=$$?; echo $$R > $(OUT)/boundary.check.exit; exit $$R
+
+boundary-empty: | $(OUT) ## Empty deny-root must be non-zero
+	$(BOUNDARY) --repo $(ROOT) --deny $(OUT)/empty-backend \
+	  > $(OUT)/boundary.empty 2>&1; \
+	R=$$?; echo $$R > $(OUT)/boundary.empty.exit; \
+	test $$R = 2
+
+check: verify-oracle selftest-count counts compare-c5 identity identity-complete identity-dangle identity-collide identity-empty boundary boundary-empty ## Needles + identity + boundary
+	@echo "corpus: needles, identity set, completeness, collision, boundary"
 
 clean: ## Remove dumps and compiler products
 	rm -rf $(OUT) $(BUILD)

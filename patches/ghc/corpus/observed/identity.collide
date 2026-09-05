@@ -1,0 +1,1 @@
+FAIL-CLOSED: COLLISION identity=C2Data.size origins=export:C2Data.hs,injected scheme=module.occ two distinct binders mapped to one identity

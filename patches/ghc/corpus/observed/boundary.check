@@ -1,0 +1,1 @@
+PASS: scanned=1 deny=backend/ no GHC-internal import

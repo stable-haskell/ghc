@@ -1,0 +1,7 @@
+N=3
+bound=~3/N (acceptance floor, not a determinism proof)
+distinct_paths=2
+run1	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-symbols	hash=200f8d0fdf0b7878e3757dc15ff14e74a2b0b3c4ff2d08343028ee5843e24773	nonempty=True	exports=15	bytes=451
+run2	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-symbols	hash=200f8d0fdf0b7878e3757dc15ff14e74a2b0b3c4ff2d08343028ee5843e24773	nonempty=True	exports=15	bytes=451
+run3	path=/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0002-symbols-b	hash=200f8d0fdf0b7878e3757dc15ff14e74a2b0b3c4ff2d08343028ee5843e24773	nonempty=True	exports=15	bytes=451
+hashes_match=True
