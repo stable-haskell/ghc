@@ -54,16 +54,21 @@ $(BUILD)/C6Xmod.hi: $(BUILD)/C1Prim.hi $(BUILD)/C2Data.hi
 # checkout. Worse, the procedure that PRODUCED that evidence existed nowhere in
 # the tree. Both phases now have a rule.
 $(OUT)/%-stg.txt: $(CORPUS)/%.hs | $(OUT) $(BUILD) verify-overlay
+	@# 2026-09-06 ninth review, finding 3. stderr was merged into the dump,
+	@# but the dump is on stdout. An ordinary default-on warning
+	@# (-Woverlapping-patterns needs no -Wall) therefore prefixed the file and
+	@# made observe.stg_body FAIL-CLOSED in refuse, bundle and identity alike.
+	@# Diagnostics go to a sidecar; stg_body stays strict.
 	$(OVERLAY_GHC) $(GHC_FLAGS) -ddump-adapter-stg \
 	  -i$(BUILD) -i$(CORPUS) -odir $(BUILD) -hidir $(BUILD) $< \
-	  > $@ 2>&1; \
+	  > $@ 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/$*.stg.exit; exit $$R
 
 # Pre-unarise, kept because AC8 compares BOTH phases.
 $(OUT)/%-stg-initial.txt: $(CORPUS)/%.hs | $(OUT) $(BUILD) verify-oracle
 	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-from-core \
 	  -i$(BUILD) -i$(CORPUS) -odir $(BUILD) -hidir $(BUILD) $< \
-	  > $@ 2>&1; \
+	  > $@ 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/$*.stg-initial.exit; exit $$R
 
 $(OUT)/C5Unar-post.txt: $(CORPUS)/C5Unar.hs | $(OUT) $(BUILD) verify-oracle

@@ -25,8 +25,8 @@ history is below it and is labelled as history.
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
-Measured 2026-09-06 at `3a438c54`: 69 unit tests (refuse 28, bundle 13,
-identity 10, boundary 8, observe 10); `rerun_criteria.py` 12 arms, 0 failed;
+Measured 2026-09-06 at `3a438c54`: 71 unit tests (refuse 29, bundle 13,
+identity 11, boundary 8, observe 10); `rerun_criteria.py` 13 arms, 0 failed;
 `ac4_rerun.py` 3 builds at 3 distinct paths, one hash, control moves it;
 `ac8_rerun.py` PASS; bundle `9917dd52`.
 

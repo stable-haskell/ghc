@@ -43,13 +43,18 @@ ARMS = [
     # returns 3 when it is absent, so without this the phase relationship is
     # unverifiable from a plain checkout. The pre-unarise dumps are kept as
     # *-stg-initial.txt precisely so this comparison exists.
-    ("AC8", "committed dumps: adapter phase is post-unarise",
+    # 2026-09-06 ninth review, finding 4. These were labelled AC8. AC8 is
+    # about PLUGIN transformations; this is the post-unarise phase property,
+    # which is AC1's. Labelling it AC8 is the same mistake the eighth review
+    # caught in AC-STATUS, left uncorrected in the harness that the document
+    # tells the reader to run.
+    ("AC1", "committed dumps: adapter phase is post-unarise",
      [PY, str(OBS), "--compare",
       str(DUMPS / "C5Unar-stg-initial.txt"), str(DUMPS / "C5Unar-stg.txt"),
       "--witness", "C5Unar.swapTup",
       "--pre-header", "Initial STG:",
       "--post-header", "GHC-JVM-ADAPTER-STG:"], 0),
-    ("AC8", "CONTROL comparing the initial dump with ITSELF must fail",
+    ("AC1", "CONTROL comparing the initial dump with ITSELF must fail",
      [PY, str(OBS), "--compare",
       str(DUMPS / "C5Unar-stg-initial.txt"), str(DUMPS / "C5Unar-stg-initial.txt"),
       "--witness", "C5Unar.swapTup",
