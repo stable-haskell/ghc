@@ -118,7 +118,128 @@
       ],
       "started_at": "2026-09-05T09:00:18+00:00",
       "expires_at": "2026-09-05T21:00:18+00:00",
-      "status": "active"
+      "status": "completed"
+    },
+    {
+      "run_id": "0002-corpus",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-corpus",
+      "worktree": ".worktrees/0002-corpus",
+      "allow_paths": [
+        "patches/ghc/",
+        "oracle/0002/corpus/"
+      ],
+      "deny_paths": [
+        "oracle/0002/corpus/MANIFEST.md/",
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T10:58:13+00:00",
+      "expires_at": "2026-09-05T22:58:13+00:00",
+      "status": "completed"
+    },
+    {
+      "run_id": "0002-symbols",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-symbols",
+      "worktree": ".worktrees/0002-symbols",
+      "allow_paths": [
+        "patches/ghc/",
+        "backend/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T12:20:27+00:00",
+      "expires_at": "2026-09-06T00:20:27+00:00",
+      "status": "completed"
+    },
+    {
+      "run_id": "0002-reject",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-reject",
+      "worktree": ".worktrees/0002-reject",
+      "allow_paths": [
+        "patches/ghc/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "oracle/0002/corpus/",
+        "oracle/0002/evidence/",
+        "docs/testing/GOAL-0002-FREEZE.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T13:31:53+00:00",
+      "expires_at": "2026-09-06T01:31:53+00:00",
+      "status": "completed"
+    },
+    {
+      "run_id": "0002-bundle",
+      "goal_id": "0002",
+      "branch": "agent/grok/0002-bundle",
+      "worktree": ".worktrees/0002-bundle",
+      "allow_paths": [
+        "patches/ghc/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "oracle/0002/corpus/",
+        "oracle/0002/evidence/",
+        "docs/testing/GOAL-0002-FREEZE.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T14:51:33+00:00",
+      "expires_at": "2026-09-06T02:51:33+00:00",
+      "status": "completed"
     }
   ]
 }
