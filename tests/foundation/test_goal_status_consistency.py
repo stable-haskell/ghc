@@ -19,6 +19,22 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "state" / "goal-state.json"
 INDEX = ROOT / "goals" / "INDEX.md"
 HEADER = re.compile(r"^- \*\*Status:\*\*\s*(\S+)", re.M)
+HANDOFF = ROOT / "handoff"
+
+#: A handoff document asserting what a goal's state IS.
+#:
+#: 2026-09-06 periodic whole-tree review. This module checked state against the
+#: goal headers and INDEX, and nothing under handoff/. So
+#: handoff/goal-0001/PENDING-OPERATOR-DECISION.md asserted "state/goal-state.json
+#: is UNTOUCHED. Goal 0001 is still `active`" long after state recorded it
+#: `complete` with active_goal 0002 -- the SAME defect this file was written
+#: for, in a directory it did not read.
+#:
+#: The instance was marked stale by hand. This is the class.
+HANDOFF_CLAIM = re.compile(
+    r"Goal\s+(\d{4})\s+is\s+still\s+`?(\w+)`?", re.I)
+#: An assertion the author has explicitly retired stays legal.
+STALE_MARK = re.compile(r"STALE AS OF|SUPERSEDED|no longer true", re.I)
 
 
 class GoalStatusConsistencyTests(unittest.TestCase):
@@ -26,6 +42,29 @@ class GoalStatusConsistencyTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.state = json.loads(STATE.read_text(encoding="utf-8"))
         cls.index = INDEX.read_text(encoding="utf-8")
+
+    def test_handoff_claims_match_state_or_are_marked_stale(self) -> None:
+        """A handoff doc may not silently contradict goal-state.json.
+
+        Either its claim agrees with state, or the document carries an explicit
+        stale marker. A handoff that asserts the opposite of state, with
+        nothing reading it, is how the 0001 decision document came to say
+        "still active" while state said complete.
+        """
+        if not HANDOFF.is_dir():
+            self.skipTest("no handoff/ tree")
+        by_id = {g["id"]: g.get("status") for g in self.state["goals"]}
+        offenders = []
+        for doc in sorted(HANDOFF.rglob("*.md")):
+            text = doc.read_text(encoding="utf-8")
+            for m in HANDOFF_CLAIM.finditer(text):
+                goal, claimed = m.group(1), m.group(2).lower()
+                actual = (by_id.get(goal) or "").lower()
+                if actual and claimed != actual and not STALE_MARK.search(text):
+                    offenders.append(
+                        f"{doc.relative_to(ROOT)}: claims goal {goal} is "
+                        f"{claimed!r}, state says {actual!r}, no stale marker")
+        self.assertEqual(offenders, [], "\n".join(offenders))
 
     def test_goal_file_headers_match_state(self) -> None:
         mismatches = []
