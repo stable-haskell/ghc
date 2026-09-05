@@ -90,7 +90,14 @@ Writer A and Writer B are file-disjoint. Writer C starts after one of A/B finish
 - Falsification matrix and experiment contract (seeds, thresholds, required observations, decision rule)
 - Goal 0000 source/profile pins
 - `oracle/expected/` including `oracle/expected/0001/`
-- Accepted ADRs 0001–0007; ADR 0002–0005 outcomes are confirmed or superseded only after artifacts freeze
+- Accepted ADRs 0001–0008. Goal 0001 DISCHARGED the deferred outcomes on 2026-09-05:
+  ADR 0002, 0004 and 0005 are ACCEPTED WITH BOUNDS and ADR 0003 is CONFIRMED WITH
+  BOUNDS (it was `provisional; Goal 0001 must confirm or supersede`). Each carries a
+  disposition section naming what Goal 0001 confirmed AND what it did not — notably
+  that ADR 0003's host-collector interaction is UNTESTED, because HRP-007/008 are
+  vacuous under the WeakReference prohibition. ADR 0008 (Clojure STM prior art) is
+  accepted for the transactional layer and explicitly NOT for the
+  reachability-integrated blocking half.
 - No `Unsafe`, JNI, private JVM APIs, `Thread.stop`, or Java-stack semantics in spikes
 
 ## Frozen interfaces for Goal 0000

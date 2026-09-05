@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7021,
+  "file_count": 7023,
   "files": [
     {
       "path": ".envrc",
@@ -206,8 +206,8 @@
     },
     {
       "path": "docs/roadmap/INTERFACE-MAP.md",
-      "bytes": 6179,
-      "sha256": "52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09"
+      "bytes": 6681,
+      "sha256": "3dba4ecbeb2d2d4b34ed5627c3e05d1cdcd279444b820fa35d19f3221125e5c7"
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",
@@ -228,6 +228,11 @@
       "path": "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md",
       "bytes": 7231,
       "sha256": "cd9e2e25e0f67b611d32aa946841c61e069f7700e392f9ff2011584d5cd556e4"
+    },
+    {
+      "path": "docs/testing/GOAL-0002-FREEZE.md",
+      "bytes": 6438,
+      "sha256": "a63b04f38be1e43adec906553dc8d5508492961f6cecb5e124cf1f1582bb9a17"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -32948,6 +32953,11 @@
       "path": "oracle/0001/src/WeakKeyLive.hs",
       "bytes": 590,
       "sha256": "b3054f92286b879d53ff635746f9f34c2c1f45cb83e43b1c677d68a0d1140d90"
+    },
+    {
+      "path": "oracle/0002/evidence/2026-09-05T230000Z-0002-pre-execution-reconciliation/README.md",
+      "bytes": 4473,
+      "sha256": "b2537262bf6ae2ad9b764c59aac9984df52882af8a099a6794c0083e3735ae9e"
     },
     {
       "path": "oracle/README.md",
