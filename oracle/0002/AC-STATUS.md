@@ -23,7 +23,7 @@ property its criterion claims.
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
 | 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
 | 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
-| 10 | independent review finds no unresolved critical/high | 9 of 10 CLOSED | see below |
+| 10 | independent review finds no unresolved critical/high | NOT SATISFIED; 2nd review closed | H1 H2 H3 fixed |
 
 **Re-run on 2026-09-06 against the repaired code**, artifacts regenerated:
 `oracle/0002/evidence/2026-09-06-rerun/ARMS.txt` (8 arms, 0 failed) and
@@ -33,9 +33,10 @@ property its criterion claims.
 `subprocess.returncode`; the shell form `cmd | tail; echo $?` reports tail's
 status and has produced false greens here before.
 
-Each criterion has a CONTROL observed failing, listed in the findings table
-below: these are the F1-F10 regression tests, every one of which was seen
-failing against the shipped code before its fix landed.
+AC1, AC4 and AC7 carry explicit CONTROL arms in the harness. AC2, AC3, AC5 and
+AC6 do NOT: their controls are the F1-F10 regression tests, each observed
+failing before its fix. Saying "each criterion has a control" here was itself
+an overstatement (second review, M4) and is corrected rather than repeated.
 
 AC2 is marked DEMONSTRATED (thin): the check is now an allowlist rather than a
 twelve-needle denylist, but `backend/` holds one placeholder file, so it scans
@@ -46,6 +47,27 @@ AC4 now runs at THREE distinct absolute paths, all outside the
 `oracle/0002/corpus/` marker the old `display_path` truncated at -- under F8
 that alone would have moved the hash. Its control adds one STG binding, with no
 new export, ref or verdict, and the hash moves from 8640fb0e to 577cbbe5.
+
+## A SECOND review found three more, one CRITICAL, inside the repairs
+
+`oracle/0002/evidence/2026-09-06-ac10-review-2/FINDINGS.md`. Commissioned to
+attack the F1-F10 repairs rather than re-audit the originals, and it was right
+to be:
+
+  * **H1 CRITICAL** — `APPLY_AFTER` did not allow GHC's saturated-application
+    marker `!`, so `I#! [1#]` was invisible. C3Clos, C5Unar and C6Xmod observed
+    NOTHING and were ACCEPTed on an empty observation, and a `!`-marked
+    `unpackClosure#` evaded the deny list. That is the F1 defect class
+    reintroduced by the F1 repair. Fixed `6bd498a5`.
+  * **H2 HIGH** — the AC7 arm passed on a 0-byte `disabled.txt`, and on
+    unrelated text, with nothing establishing a compile had run. Fixed
+    `4d5246e9`; the compiler exit and build products are now required.
+  * **H3 HIGH** — a `::` anywhere on a line exempted the whole line. Fixed
+    `6bd498a5` by removing the exemption, which BINDER_META already covers.
+
+Two of the three were defects in work done to repair the first review. That is
+the strongest available argument for keeping the review loop running rather
+than declaring the seam sound.
 
 ## Every finding, and what closed it
 
