@@ -228,3 +228,41 @@ even though the artifact now derives `joint=PASS`:
 with its new negative control firing. Both logs are in this directory. The root
 gate result for the commit carrying these changes is recorded in the commit
 itself.
+
+
+## CORRECTION 2026-09-05: the cross-check widened to THREE effective keys, not seven
+
+This package reports seven SEMANTIC_DECISION_KEYS agreeing 32/32 and presents
+that as the coverage. An adversarial review showed four of the seven cannot
+carry independent signal, and it is the same "re-spending a draw" error this
+package correctly avoided for the eighth key.
+
+  * `finalizers_scheduled_total` and `weak_cleared_total` are filled by the
+    harness from the SAME per-pass lists as their `_now` twins
+    (`CorpusCross.java:157-162`), and on the MODEL side the corpus runs one pass
+    from a fresh `WeakState()`, so `total == now` there too on 32/32 graphs.
+    Both sides are identical BY CONSTRUCTION; those keys can never disagree
+    while their `_now` twin agrees.
+  * `weak_live` and `finalizers_scheduled_now` are deterministic functions of
+    `weak_cleared_now` plus static graph data, on BOTH sides.
+
+The decisive test, run by the reviewer over all 16 `Defect` values: of 165 rows
+carrying a disagreement, the number where a derived key was the ONLY signal was
+ZERO.
+
+So the effective comparison is `activated`, `rounds`, `weak_cleared_now` --
+ONE key widened to THREE, not to seven.
+
+THE WIDENING IS STILL A LARGE, REAL IMPROVEMENT: 10 of 16 defects are now
+caught where only a structural argument covered them before, and the two
+controls fire for the right reasons (order sensitivity moves 7 of 32 round
+counts with activation unchanged; NEVER_CLEAR fails while `activated` and
+`rounds` both still agree 32/32). What was wrong is the NUMBER, and the number
+was the supervisor's.
+
+Also CONFIRMED by that review, against suspicion: the sort-by-wid alignment does
+not make agreement easier (the tracer has no canonical order, so insertion order
+is an input and the shipped configuration is intact), and the
+`productive_rounds` derivation is sound for the TRACER as well as the model --
+`SemanticPass.run` exits only on `!changed` or throws at the cap, so
+`productive == rounds - 1` holds by construction (`holds=32 broken=0`).

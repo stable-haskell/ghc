@@ -135,6 +135,12 @@ resource unreachable, (b) makes the fiber itself unreachable except through the
 handle, and (c) shows a DIFFERENT outcome with and without the handle. Until such
 a probe exists, nothing is selected here.
 
+**SUPERSEDED BY S-6, 2026-09-05.** This section still read "no thread-handle-root
+profile is selected", which contradicted S-6 once that was measured and
+selected. The WITHDRAWAL of the original S-3 stands -- its probe did not support
+its claim -- but the gap it left is now filled by S-6, not open. Any reader
+reaching S-3 must continue to S-6.
+
 ## S-4. STM retry with no possible writer IS classified.
 
 **Selected.** A transaction that retries on a `TVar` set no other fiber can ever
@@ -208,8 +214,17 @@ sent `BlockedIndefinitelyOnMVar` while a `ThreadId` for it is reachable from a
 root. Drop the handle, or make its last use precede the wait, and the fiber
 **is** classified at the next major GC.
 
-Equivalently: a blocked fiber is classified iff its TSO is unreachable. The
-**resource** being unreachable is NECESSARY BUT NOT SUFFICIENT.
+Equivalently, WITHIN THE SCOPE MEASURED ABOVE (a fiber blocked on an MVar
+reachable only from its own stack): the fiber is not classified while a
+`ThreadId` for it is reachable. The **resource** being unreachable is NECESSARY
+BUT NOT SUFFICIENT.
+
+CORRECTED 2026-09-05: this previously read "classified iff its TSO is
+unreachable", dropping that scope. The NECESSITY half -- that TSO
+unreachability suffices in general -- IS NOT PROBED BY ANY ARM. It is derived
+from `rts/sm/Scav.c:491-498`, and a derivation from source is not a
+measurement. "At the next major GC" is likewise untimed and is withdrawn as a
+timing claim.
 
 **Measured**, four top-level arms in one binary, oracle compiler above,
 `-O0 -threaded`, N=20 per arm:
@@ -240,9 +255,18 @@ which is why a reachable *resource* also prevents classification.
 
 **This selection MAY NOT be read as:**
 
-  * *that idle deadlock detection is the classifier.* It is not: B and C were
-    classified by the explicit `performGC` at 0.02-0.03 s. Only P witnesses the
-    idle path (0.46 s). Same reachability rule, same scan, different trigger.
+  * *that idle deadlock detection is the classifier.* CORRECTED 2026-09-05:
+    this bullet previously gave timings -- "0.02-0.03 s" for B and C and
+    "0.46 s" for P -- under a heading reading "Measured". NO TIMING EXISTS
+    ANYWHERE IN THE EVIDENCE. All 20 run files are byte-identical and none was
+    produced with `+RTS -s` or `+RTS -S`. Those numbers came from prose in a
+    review that was describing a trace of ARM A -- the arm that does NOT
+    classify -- and the supervisor transcribed them into a normative document
+    as measurements of B and C. They are withdrawn.
+    What remains, and is all that is supported: arms B and C have TWO candidate
+    classifiers, the explicit `performGC` and a later idle GC, and NOTHING
+    MEASURED HERE DISTINGUISHES THEM. So this selection must not be read as a
+    claim about idle deadlock detection in either direction.
   * anything about `-N>1`, the nonmoving GC, or the non-threaded RTS. Under the
     non-threaded RTS `select` gates detection on sleeping threads
     (`rts/IOManager.c:602-607`), so a pending `timeout` would confound the
@@ -257,15 +281,24 @@ which is why a reachable *resource* also prevents classification.
 `-N1`, MIO manager, default `-I`, copying GC, `-O0`, handle reachable from a
 bound thread's stack.
 
+CORRECTED 2026-09-05: `-N1`, the MIO manager and the copying GC are ASSERTED,
+not recorded -- no `+RTS --info` output exists in the evidence. `-threaded` IS
+confirmed (the RTS way was checked). The rest is the configuration the probe
+was INTENDED to run under, and a reader must treat it as such.
+
 **Consequence for DEAD-004.** Its required observation is
 `tidLive=true AND mvarUnreachable=true -> blockedDelivered=false`.
-`spikes/deadlock/src/.../DeadlockPass.java:114` computes
+`spikes/deadlock/src/.../DeadlockPass.java:114` computed
 `deliver = !marked.contains(w.resource())` — the resource-only predicate, which
-ignores TSO reachability. That is the wrong rule, so DEAD-004 is
+ignores TSO reachability. That was the wrong rule, so DEAD-004 was
 **FAIL-IMPLEMENTATION**, not UNRESOLVED: GHC's behaviour here is no longer
-unknown.
+unknown. (As of `705d7a04` the predicate is repaired; this paragraph describes
+the state at the time of selection.)
 
-**Evidence.** `oracle/0001/evidence/2026-09-05T002000Z-dead004-thread-handle-probe/`
+**Evidence.** `oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/`
+(CORRECTED 2026-09-05: this previously named
+`oracle/0001/evidence/2026-09-05T002000Z-dead004-thread-handle-probe/`, a path
+that does not exist in this repository -- it was the delegate's worktree path.)
 (probe source, STG/Core dumps, per-run output, toolchain hashes), and the
 independent review that re-derived the STG free-variable sets, re-ran each arm
 as an isolated process, and traced arm A with `+RTS -S` to show two major

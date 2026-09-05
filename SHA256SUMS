@@ -27,7 +27,7 @@ e20a8fdead525f352d660848883c6249540fa4d30c420fb6418bb63d0657c03a  docs/architect
 edacdc98ac1e0085efcf078b3cfa642e2fd9df8d238b7f084d1ae79579ebb2d0  docs/architecture/JSTG-V1-DESIGN.md
 b01b968c262d5192b257500795fc081d50ce193b679778d92f9b39e7e39bce64  docs/architecture/REACHABILITY-AND-GC.md
 b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architecture/RTS-SEMANTICS.md
-b10d43d9cfffeb5d448890820613c833b85223e38566e62881611f9502f04e99  docs/architecture/SELECTED-SEMANTICS.md
+05c7347c7fc806987b86f3d6d0858f165e38d355282ab889bfeba1f643456cec  docs/architecture/SELECTED-SEMANTICS.md
 3c720ebb38d3ef0b3f9fd37750fa1eb2e3023d36dbc2b2ee98db23c69216f42e  docs/operations/FAILURE-CLASSIFICATION.md
 894e22a8faff585fd1738f4cd416e2b2b4a6dbdb106a2ab08f8dd746856b8c9e  docs/operations/MULTI-AGENT-ORCHESTRATION.md
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
@@ -6530,7 +6530,7 @@ e0a47cde91f40a3d643c3492d3759ddeb5283bf2bf6678d170928bf93d00bb96  oracle/0001/ev
 adf3bfd5dab7b0264a9757cfd76665a6491910f36d92b5880f4450a96993f43e  oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/README.md
 9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f  oracle/0001/evidence/2026-09-05T140000Z-0001-ffi005-race-repair/ffi-cases.txt
 3b2769c466a5be67d2a0b683a93d9a97c1b4bb3b3c73e2d44f193857544b923d  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/ADDENDUM-stack-host-dependence.md
-031809346b4d2dc86913b544808b7e2265070a9a43cf96a3acb750b653f42c85  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md
+4ee43b14013361d0545b700b517623f059e3c18b023e9826332967ce37978f06  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md
 e4bf48e447b69730c1f6398dccad1f7ee8388e533f6a9ce4127962b103f03c81  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-after-widening.log
 69044102368342876357b02d42b52c47e1330765cb987b3bbe8f253a4b3f1cb9  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-before-widening.log
 343644c6ef524a536378500b47ff5b274480dfa462a41d13b61df7e380d65088  oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-never-clear-control.log
@@ -6571,6 +6571,7 @@ bda60f3b3486f5b906e29b91ea3d192b299ca7dce1e78a0bf7da1d4c7f26becc  oracle/0001/ev
 23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27  oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-19.txt
 23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27  oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-20.txt
 6b88f3cafa339588fe5393049e56f871e069e2e276d9a3845d221161642afa1b  oracle/0001/evidence/2026-09-05T170000Z-0001-errata-storage-fault-claim-and-review/README.md
+f6873e8612b0886632322410e0a37e6f62e5966dd9ace2db641b10fe965c7b10  oracle/0001/evidence/2026-09-05T180000Z-0001-storage-verdict-ruling-and-repair-review/GOVERNOR-RULING-storage-verdict.md
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -6754,7 +6755,7 @@ e0bb6543c522744b669d59ab4ed5b856a71d6a05df020aceec94afa736d7084e  spikes/storage
 d6c7f77a37afa84a9c72350621cbbb36c85414eb6283b000936120eb802c1c47  spikes/storage/src/ghcjvm/storage/Workload.java
 db4d0de06b2a748875587423e1e2d45849e4a9e43c07d4ca885765320de433bf  spikes/storage/summarize.py
 f519a893ae07d0686cdb8726958647798d2709f6fbf1227862a67011aa56fd95  state/goal-state.json
-6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba  state/leases.json
+8ed2c35670c7a67c6bfb7e8a87a4f804410ea6cadc4e2160ea4fec89447ad2c8  state/leases.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
 31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14  tests/docs/test_progress_report.py
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py

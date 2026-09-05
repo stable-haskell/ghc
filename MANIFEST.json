@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7009,
+  "file_count": 7010,
   "files": [
     {
       "path": ".envrc",
@@ -151,8 +151,8 @@
     },
     {
       "path": "docs/architecture/SELECTED-SEMANTICS.md",
-      "bytes": 13234,
-      "sha256": "b10d43d9cfffeb5d448890820613c833b85223e38566e62881611f9502f04e99"
+      "bytes": 15333,
+      "sha256": "05c7347c7fc806987b86f3d6d0858f165e38d355282ab889bfeba1f643456cec"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -32666,8 +32666,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md",
-      "bytes": 12393,
-      "sha256": "031809346b4d2dc86913b544808b7e2265070a9a43cf96a3acb750b653f42c85"
+      "bytes": 14435,
+      "sha256": "4ee43b14013361d0545b700b517623f059e3c18b023e9826332967ce37978f06"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/crosscheck-after-widening.log",
@@ -32868,6 +32868,11 @@
       "path": "oracle/0001/evidence/2026-09-05T170000Z-0001-errata-storage-fault-claim-and-review/README.md",
       "bytes": 6704,
       "sha256": "6b88f3cafa339588fe5393049e56f871e069e2e276d9a3845d221161642afa1b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T180000Z-0001-storage-verdict-ruling-and-repair-review/GOVERNOR-RULING-storage-verdict.md",
+      "bytes": 5227,
+      "sha256": "f6873e8612b0886632322410e0a37e6f62e5966dd9ace2db641b10fe965c7b10"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -33786,8 +33791,8 @@
     },
     {
       "path": "state/leases.json",
-      "bytes": 42,
-      "sha256": "6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba"
+      "bytes": 909,
+      "sha256": "8ed2c35670c7a67c6bfb7e8a87a4f804410ea6cadc4e2160ea4fec89447ad2c8"
     },
     {
       "path": "tests/docs/__init__.py",
