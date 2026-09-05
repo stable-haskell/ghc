@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-MODULES = ("canonical.py", "features.py", "validate.py", "cli.py")
+MODULES = ("canonical.py", "features.py", "validate.py", "cli.py", "view.py")
 
 #: Anything that serialises to or from bytes without going through the text
 #: grammar in the spec.

@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Pretty and semantic-diff views: controls that fire.
+
+Identical documents must diff empty. A one-record change must be reported.
+A diff that always said "no change" would pass the first and fail the second.
+Order within a sorted group is not a difference.
+"""
+from __future__ import annotations
+
+import io
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout, redirect_stderr
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+ROOT = HERE.parents[2]
+BUNDLE = ROOT / "patches/ghc/corpus/observed/bundle.txt"
+
+import canonical  # noqa: E402
+import cli  # noqa: E402
+import view  # noqa: E402
+
+
+def _cli(argv: list[str]) -> tuple[int, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = cli.main(argv)
+    return rc, out.getvalue() + err.getvalue()
+
+
+class PrettyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.model = canonical.parse(BUNDLE.read_text(encoding="utf-8"))
+
+    def test_pretty_is_a_view_of_the_shipped_bundle(self) -> None:
+        text = view.pretty(self.model, "bundle.txt")
+        self.assertIn("bundle bundle.txt", text)
+        self.assertIn("C1Prim ACCEPT", text)
+        self.assertIn("C7Reject REFUSE", text)
+        self.assertIn("form=unpackClosure#", text)
+        self.assertIn("  C2Data\n    C2Data.Cons", text)
+        self.assertIn("C6Xmod -> C1Prim.addPrim", text)
+        self.assertIn("stg=5da0af85d487", text)
+        full = "5da0af85d487a43c08672125177f69137162916d012afbf6f734cc2937bd4f44"
+        self.assertNotIn(full, text)
+
+    def test_pretty_is_deterministic(self) -> None:
+        a = view.pretty(self.model, "bundle.txt")
+        b = view.pretty(self.model, "bundle.txt")
+        self.assertEqual(a, b)
+
+    def test_pretty_names_input_by_basename_only(self) -> None:
+        """AC6. A Path with directories must not appear."""
+        rc, text = _cli(["pretty", str(BUNDLE)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("bundle.txt", text)
+        self.assertNotIn(str(BUNDLE.parent), text)
+        self.assertNotIn("/Users/", text)
+        self.assertNotIn("/private/", text)
+        for tok in text.split():
+            self.assertFalse(
+                tok.startswith("/") and "/" in tok[1:],
+                f"path token in pretty output: {tok!r}")
+
+    def test_cli_pretty_twice_is_byte_identical(self) -> None:
+        rc1, t1 = _cli(["pretty", str(BUNDLE)])
+        rc2, t2 = _cli(["pretty", str(BUNDLE)])
+        self.assertEqual(rc1, 0)
+        self.assertEqual(rc2, 0)
+        self.assertEqual(t1, t2)
+
+
+class DiffTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = BUNDLE.read_text(encoding="utf-8")
+        self.model = canonical.parse(self.text)
+
+    def test_identical_documents_diff_empty(self) -> None:
+        """Control: a diff that always reports a change fails this."""
+        out = view.diff(self.model, self.model, "bundle.txt", "bundle.txt")
+        self.assertEqual(out, "no change\n")
+
+    def test_one_record_change_is_reported(self) -> None:
+        """Control: a diff that always says no change fails this."""
+        changed = canonical.with_extra_export(self.model, "C1Prim.ghost")
+        out = view.diff(self.model, changed, "a.txt", "b.txt")
+        self.assertNotEqual(out, "no change\n")
+        self.assertIn("added export C1Prim.ghost", out)
+
+    def test_order_only_is_not_different(self) -> None:
+        reversed_records = canonical.Bundle(
+            self.model.magic,
+            self.model.headers,
+            tuple(reversed(self.model.records)),
+        )
+        out = view.diff(self.model, reversed_records, "a.txt", "b.txt")
+        self.assertEqual(out, "order-only; not different\n")
+
+    def test_header_change_is_not_reported_as_order_only(self) -> None:
+        """A non-`modules` header carries meaning: `scheme` IS the identity
+        encoding and `requires` gates feature acceptance. _semantic projected
+        only modules/exports/refs/statuses/digests, so changing `scheme`
+        yielded the POSITIVE claim "order-only; not different" about two
+        documents that genuinely differ. A wrong answer stated confidently is
+        worse than no answer.
+        """
+        for key in ("kind", "scheme", "unit"):
+            with self.subTest(header=key):
+                hs = tuple((k, ("mutated" if k == key else v))
+                           for k, v in self.model.headers)
+                other = canonical.Bundle(self.model.magic, hs,
+                                         self.model.records)
+                text = view.diff(self.model, other, "a.txt", "b.txt")
+                self.assertNotIn("not different", text)
+                self.assertIn(key, text)
+
+    def test_header_reorder_alone_is_still_order_only(self) -> None:
+        """The control for the fix above: reordering headers without changing
+        any value must stay order-only, or the repair would have turned every
+        reordering into a false difference."""
+        other = canonical.Bundle(self.model.magic,
+                                 tuple(reversed(self.model.headers)),
+                                 self.model.records)
+        self.assertEqual(view.diff(self.model, other),
+                         "order-only; not different\n")
+
+    def test_digest_change_is_reported(self) -> None:
+        recs = []
+        for kind, fields in self.model.records:
+            if kind == "stg" and fields and fields[0] == "C1Prim":
+                recs.append((kind, (fields[0], "0" * 64)))
+            else:
+                recs.append((kind, fields))
+        other = canonical.Bundle(
+            self.model.magic, self.model.headers, tuple(recs)
+        )
+        out = view.diff(self.model, other)
+        self.assertIn("changed digest C1Prim", out)
+
+    def test_status_change_is_reported(self) -> None:
+        recs = []
+        for kind, fields in self.model.records:
+            if kind == "status" and fields and fields[0] == "C1Prim":
+                recs.append((kind, (fields[0], "REFUSE", "form=x")))
+            else:
+                recs.append((kind, fields))
+        other = canonical.Bundle(
+            self.model.magic, self.model.headers, tuple(recs)
+        )
+        out = view.diff(self.model, other)
+        self.assertIn("changed status C1Prim", out)
+
+    def test_cli_identical_is_no_change(self) -> None:
+        rc, text = _cli(["diff", str(BUNDLE), str(BUNDLE)])
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(text, "no change\n")
+
+    def test_cli_one_record_change_is_reported(self) -> None:
+        changed = canonical.with_extra_export(self.model, "C1Prim.ghost")
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "mut.txt"
+            p.write_text(canonical.write(changed), encoding="utf-8")
+            rc, text = _cli(["diff", str(BUNDLE), str(p)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("added export C1Prim.ghost", text)
+        self.assertNotIn(str(BUNDLE.parent), text)
+        self.assertNotIn("/Users/", text)
+
+    def test_cli_order_only(self) -> None:
+        reversed_records = canonical.Bundle(
+            self.model.magic,
+            self.model.headers,
+            tuple(reversed(self.model.records)),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "ord.txt"
+            p.write_text(canonical.write(reversed_records), encoding="utf-8")
+            rc, text = _cli(["diff", str(BUNDLE), str(p)])
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(text, "order-only; not different\n")
+
+    def test_cli_diff_twice_is_byte_identical(self) -> None:
+        rc1, t1 = _cli(["diff", str(BUNDLE), str(BUNDLE)])
+        rc2, t2 = _cli(["diff", str(BUNDLE), str(BUNDLE)])
+        self.assertEqual((rc1, t1), (rc2, t2))
+
+
+class ReadFailureTests(unittest.TestCase):
+    """cli._read_bundle is a THIRD read site, added with pretty/diff.
+
+    Round 1 fixed an undecodable-input traceback in cli.py; round 2 recorded
+    that fix being reintroduced because nothing guarded it; the AC10
+    confirmation round found BOTH then-existing sites unguarded. A new site
+    arrived with the same handler and, again, no fixture -- mutation showed
+    narrowing it to `except (OSError,)` broke no test. The class is what needs
+    the fixture, not the instance, so both entry points are covered here and
+    the diff case exercises the SECOND of its two reads.
+    """
+
+    def _nonutf8(self, d: Path) -> Path:
+        q = d / "not-utf8.txt"
+        q.write_bytes(b"JSTG/1\n\xff\xfe\x00binary\n")
+        return q
+
+    def test_pretty_on_non_utf8_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            q = self._nonutf8(Path(td))
+            rc, text = _cli(["pretty", str(q)])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("not-utf8.txt", text)
+        self.assertNotIn("Traceback", text)
+
+    def test_diff_on_non_utf8_second_file_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            q = self._nonutf8(Path(td))
+            rc, text = _cli(["diff", str(BUNDLE), str(q)])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("not-utf8.txt", text)
+        self.assertNotIn("Traceback", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

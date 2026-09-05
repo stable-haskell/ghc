@@ -3,6 +3,8 @@
 """Goal 0003 AC6/AC7: the JSTG v1 tool.
 
     jstg validate <file>     0 valid, 2 invalid or unreadable
+    jstg pretty <file>       human-readable view of a parsed Bundle
+    jstg diff <a> <b>        semantic diff of two parsed Bundles
     jstg fuzz <file>         bounded parser/validator fuzzing
 
 AC6 requires diagnostics to carry source, module and symbol context WITHOUT
@@ -26,6 +28,7 @@ from pathlib import Path
 import canonical
 import features
 import validate as validate_mod
+import view
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,40 @@ def cmd_validate(path: Path) -> int:
         return 2
     print(f"{name}: valid; {len(model.records)} records, "
           f"{len(model.headers)} headers")
+    return 0
+
+
+def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
+    """Parse `path`. Returns (rc, model, basename). rc 2 on failure."""
+    name = _diag_name(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
+        return 2, None, name
+    try:
+        return 0, canonical.parse(text), name
+    except ValueError as exc:
+        print(f"{name}: {exc}", file=sys.stderr)
+        return 2, None, name
+
+
+def cmd_pretty(path: Path) -> int:
+    rc, model, name = _read_bundle(path)
+    if rc != 0 or model is None:
+        return 2
+    sys.stdout.write(view.pretty(model, name))
+    return 0
+
+
+def cmd_diff(path_a: Path, path_b: Path) -> int:
+    rc_a, a, name_a = _read_bundle(path_a)
+    if rc_a != 0 or a is None:
+        return 2
+    rc_b, b, name_b = _read_bundle(path_b)
+    if rc_b != 0 or b is None:
+        return 2
+    sys.stdout.write(view.diff(a, b, name_a, name_b))
     return 0
 
 
@@ -119,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="jstg")
     sub = p.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("validate"); v.add_argument("file", type=Path)
+    pr = sub.add_parser("pretty"); pr.add_argument("file", type=Path)
+    d = sub.add_parser("diff")
+    d.add_argument("a", type=Path)
+    d.add_argument("b", type=Path)
     f = sub.add_parser("fuzz"); f.add_argument("file", type=Path)
     f.add_argument("--cases", type=int, default=400)
     f.add_argument("--seed", type=int, default=20260906)
@@ -126,6 +167,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.cmd == "validate":
         return cmd_validate(a.file)
+    if a.cmd == "pretty":
+        return cmd_pretty(a.file)
+    if a.cmd == "diff":
+        return cmd_diff(a.a, a.b)
     name = _diag_name(a.file)
     try:
         text = a.file.read_text(encoding="utf-8")

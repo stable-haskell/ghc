@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7271,
+  "file_count": 7274,
   "files": [
     {
       "path": ".envrc",
@@ -33260,6 +33260,11 @@
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
+      "bytes": 2687,
+      "sha256": "f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6"
+    },
+    {
       "path": "oracle/README.md",
       "bytes": 321,
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
@@ -34061,8 +34066,8 @@
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 4840,
-      "sha256": "ef83634c3bdb8fc128307f7c40954289692c88320c05d23d6f0dae50db0e31f2"
+      "bytes": 6318,
+      "sha256": "9e8f4a87d3ebea4bc73b2f80bd98d45f50b8cf13012c5ed0cc3790d4f41d657f"
     },
     {
       "path": "patches/ghc/jstg/features.py",
@@ -34086,8 +34091,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 3787,
-      "sha256": "998f22b63ca90123de1c382ed1940e57437d3ccfbeda15db6eb29ee1941e67ab"
+      "bytes": 3798,
+      "sha256": "0c028786d50bbd30e3b29a294d7e3dec0d5daac8a8cafa856a1253e8e2cb84e3"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
@@ -34100,9 +34105,19 @@
       "sha256": "761a8e605281a54bdc36e04355cd1e82584a486362a8d9a632fc7cb6f14f4220"
     },
     {
+      "path": "patches/ghc/jstg/test_view.py",
+      "bytes": 9426,
+      "sha256": "0393024a5ffa2f33d002bf734e683d26ed1f75d347ae57de34a517405fecb6a6"
+    },
+    {
       "path": "patches/ghc/jstg/validate.py",
       "bytes": 10066,
       "sha256": "b97368799c0c5ea24d36f47f673af8a1518510c0a9e6bf6171ab65ed16d57a70"
+    },
+    {
+      "path": "patches/ghc/jstg/view.py",
+      "bytes": 6454,
+      "sha256": "728045dd598ba08ba67570bb3a16bd853d16f49dd635fecb8c52f381bc07c56c"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
