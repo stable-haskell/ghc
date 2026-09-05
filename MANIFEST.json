@@ -32491,8 +32491,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-04T233000Z-0001-e3-stack-joint-verdict/README.md",
-      "bytes": 7294,
-      "sha256": "ef8c2afa76f8071d8603718ae6e5b991a3d5724bc9c79b241ea36aa6159af65a"
+      "bytes": 8532,
+      "sha256": "64b02c11e06599e61ea8c6b8504de3f8800cae29fd526df5ddabe654fa120e96"
     },
     {
       "path": "oracle/0001/evidence/2026-09-04T233000Z-0001-e3-stack-joint-verdict/stack-cases.txt",
@@ -33551,8 +33551,8 @@
     },
     {
       "path": "spikes/classfile/REPORT.md",
-      "bytes": 5191,
-      "sha256": "833e786fec2bdbf0d6e5819f13d01851d65d58be492fbe4ffcd0ee5a9181b537"
+      "bytes": 6527,
+      "sha256": "ea278e527c341d31ed8b33e4b0a6259327cdacd9d1528ab2a939cef1682ff3fa"
     },
     {
       "path": "spikes/classfile/out/jvm-outcomes.txt",
@@ -33626,8 +33626,8 @@
     },
     {
       "path": "spikes/deadlock/REPORT.md",
-      "bytes": 2879,
-      "sha256": "f0ef195b412de8783e534087ff2c26d406601d3e3c20ae1329b826159b0fa9d1"
+      "bytes": 4173,
+      "sha256": "9dabc2d71511ed2caf34b81077f46ec953a81592748cbde0c845eef8cb1cb3a6"
     },
     {
       "path": "spikes/deadlock/out/dead-outcomes.txt",
@@ -33636,8 +33636,8 @@
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java",
-      "bytes": 16791,
-      "sha256": "ac6768d99e8cf20bb6c616dd49440648b26e8cf10f4fd186f702acf33983ba8c"
+      "bytes": 17199,
+      "sha256": "07743f7137ff0aede74ee28c3ea8277595033f7555bb258c26f3a3eca442df80"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java",
@@ -33796,13 +33796,13 @@
     },
     {
       "path": "spikes/reachability/REPORT-REGRADE.md",
-      "bytes": 3061,
-      "sha256": "f26ed95f337a471f0948be43d7430c82b51256824c5787201a85f1fb8cec5e50"
+      "bytes": 4119,
+      "sha256": "e5a6a19d104fdaa8d1bf1747386b92c850d311fa64dc4d48a27ef9b0eee368ef"
     },
     {
       "path": "spikes/reachability/REPORT.md",
-      "bytes": 7783,
-      "sha256": "b7a8dcdc2019013b44b2e090906d320014a2a7125ad2bbba7deb20be3d15680a"
+      "bytes": 9092,
+      "sha256": "2ceb0c3300dc7ace85906ff794e0e3f5a537b51d02c35a36c0eac28b1f30b0b3"
     },
     {
       "path": "spikes/reachability/mutants.json",

@@ -1,3 +1,18 @@
+> **SUPERSEDED — DO NOT CITE THIS DOCUMENT.**
+>
+> This report was written mid-Goal-0001 and asserts claims the tree has since
+> RETRACTED. It is kept for provenance, not as a statement of fact. Several of
+> its figures appear on the `not_citable` list in
+> `oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json`,
+> which is the authority.
+>
+> For the joint's actual verdict and bounds, read that manifest and the
+> completion record beside it. Where this document and a spike's own
+> `results/` or `out/` artifact disagree, THE ARTIFACT IS CORRECT: the reports
+> were not regenerated when the spikes were.
+>
+> Known contradictions in this file are listed under "Superseded claims" below.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Writer A — reachability spike report (Goal 0001 / E1)
 
@@ -193,3 +208,15 @@ disagreement with `programs.json`. Those facts still do not discharge E1.
 
 HEAD was not advanced. `oracle/expected/0001/programs.json` is unmodified.
 `spikes/reachability/reference/` does not exist in this worktree.
+
+
+## Superseded claims in this file
+
+- HRP-007 and HRP-008 are recorded here as passing with a rule-of-three bound.
+  The artifact `out/hrp-outcomes.txt` records them `pass=VACUOUS` with
+  `rule-of-three-bound=N/A-VACUOUS`; they contribute NO positive confirmation.
+- The tally here reads `failed=0 of 10`. The artifact reads
+  `failed=0 graded=9 vacuous=2 of 11`.
+- `phase2Resurrect` is cited from a superseded artifact.
+- The corpus cross-check is described as covering more keys than it does. It
+  compares THREE effective keys; four of the seven are derived on both sides.

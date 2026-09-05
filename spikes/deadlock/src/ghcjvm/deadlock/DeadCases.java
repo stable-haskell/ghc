@@ -86,8 +86,14 @@ public final class DeadCases {
   }
 
   /**
-   * DEAD-002 against S-2: a mutual blocked cycle classifies ONE fiber, not
-   * both. The pass is not changed if it disagrees.
+   * DEAD-002 against S-2: a mutual blocked cycle classifies EVERY participant.
+   *
+   * <p>CORRECTED 2026-09-05. This javadoc previously read "classifies ONE
+   * fiber, not both", which was the FALSE form of S-2. Its probe forked AND
+   * waited inside the same function, so no cycle ever existed and the outcome
+   * it claimed to observe was unobservable by construction. The corrected
+   * measurement is {@code classifiedCount=2}, 10/10, and the assertion below
+   * tests for 2. See docs/architecture/SELECTED-SEMANTICS.md S-2.
    */
   public static Outcome dead002() {
     World w = twoCycle();

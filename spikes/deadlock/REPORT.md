@@ -1,3 +1,18 @@
+> **SUPERSEDED — DO NOT CITE THIS DOCUMENT.**
+>
+> This report was written mid-Goal-0001 and asserts claims the tree has since
+> RETRACTED. It is kept for provenance, not as a statement of fact. Several of
+> its figures appear on the `not_citable` list in
+> `oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json`,
+> which is the authority.
+>
+> For the joint's actual verdict and bounds, read that manifest and the
+> completion record beside it. Where this document and a spike's own
+> `results/` or `out/` artifact disagree, THE ARTIFACT IS CORRECT: the reports
+> were not regenerated when the spikes were.
+>
+> Known contradictions in this file are listed under "Superseded claims" below.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Deadlock repair — one justified FAIL-IMPLEMENTATION repeat
 
@@ -78,3 +93,15 @@ Prior R7s (001, 003, 005–008) still observed FAIL.
 ```
 
 No writes outside `spikes/deadlock/`.
+
+
+## Superseded claims in this file
+
+- The joint is recorded here as `PASS`. It is PASS-WITH-BOUND; see
+  `oracle/0001/evidence/2026-09-05T200000Z-0001-deadlock-joint-verdict-record/`.
+- `classifiedCount=1 classified=[w2]` contradicts the artifact, which records
+  `classifiedCount=2 classified=[w1,w2]`. S-2 classifies EVERY participant.
+- S-3 is cited here as a live rule. S-3 is WITHDRAWN and superseded by S-6.
+- The recorded artifact sha256 is stale.
+- The R7 flag names used here (`deliverAllUnmarked`, `ignoreThreadHandleRoot`)
+  exist in no source file.

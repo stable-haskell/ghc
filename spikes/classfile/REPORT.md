@@ -1,3 +1,18 @@
+> **SUPERSEDED — DO NOT CITE THIS DOCUMENT.**
+>
+> This report was written mid-Goal-0001 and asserts claims the tree has since
+> RETRACTED. It is kept for provenance, not as a statement of fact. Several of
+> its figures appear on the `not_citable` list in
+> `oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json`,
+> which is the authority.
+>
+> For the joint's actual verdict and bounds, read that manifest and the
+> completion record beside it. Where this document and a spike's own
+> `results/` or `out/` artifact disagree, THE ARTIFACT IS CORRECT: the reports
+> were not regenerated when the spikes were.
+>
+> Known contradictions in this file are listed under "Superseded claims" below.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Writer C — classfile splitting spike (Goal 0001 / E7)
 
@@ -145,3 +160,15 @@ Restored `make test`: all six PASS.
 
 HEAD not advanced. No writes under other spike trees, `goals/`, `docs/adr/`,
 `oracle/expected/`, or `oracle/0001/`.
+
+
+## Superseded claims in this file
+
+- The verdict is recorded here as `PASS`. It is PASS-WITH-BOUND: JVM-003's
+  `overPool` is unreachable in both configurations, and no row exercises
+  `-Xverify:all`'s bytecode verifier on a well-formed class.
+- `r7_unseen=0` as recorded here PRE-DATES the repair; at the time, 4 of 6
+  controls forced their own failure regardless of observable effect.
+- "Both verifiers agree" is unqualified here. It holds on the ACCEPT side only.
+- The "two absolute build paths" claim is contradicted by the manifest's own
+  classfile bound: JVM-005 does not test path variation.

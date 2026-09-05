@@ -1,3 +1,18 @@
+> **SUPERSEDED — DO NOT CITE THIS DOCUMENT.**
+>
+> This report was written mid-Goal-0001 and asserts claims the tree has since
+> RETRACTED. It is kept for provenance, not as a statement of fact. Several of
+> its figures appear on the `not_citable` list in
+> `oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json`,
+> which is the authority.
+>
+> For the joint's actual verdict and bounds, read that manifest and the
+> completion record beside it. Where this document and a spike's own
+> `results/` or `out/` artifact disagree, THE ARTIFACT IS CORRECT: the reports
+> were not regenerated when the spikes were.
+>
+> Known contradictions in this file are listed under "Superseded claims" below.
+
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Regrade against SELECTED-SEMANTICS S-1..S-4
 
@@ -90,3 +105,11 @@ Observed: `classified=true tvarMarked=false`.
 
 No writes under `reference/`, `stack/`, `ffi/`, `classfile/`, `goals/`,
 `docs/adr/`, `oracle/`, or `SELECTED-SEMANTICS.md`.
+
+
+## Superseded claims in this file
+
+This entire regrade is VOID. It recorded `reachability=PASS` and
+`deadlock=FAIL-IMPLEMENTATION` on the basis of S-2 and S-3 as then stated. S-2
+was false (its probe forked AND waited, so no cycle existed) and S-3 was
+WITHDRAWN as unsupported by its own probe. Neither verdict here stands.

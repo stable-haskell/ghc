@@ -1,6 +1,28 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # E3/E4/E5 stack joint — verdict: PASS-WITH-BOUND
 
+> **ERRATA — three claims in this frozen package are NOT CITABLE.**
+>
+> This package is kept as the record of what was believed on 2026-09-04. Three
+> of its statements were later shown false and appear on the `not_citable` list
+> in `oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/`:
+>
+> 1. STACK-005 "exhaustive over all 14 state transitions" — the swept program
+>    has 17 steps; the count was measured on a smaller probe program. Indices
+>    14-16 do deliver and were never targeted. The CONCLUSION survives; the
+>    exhaustiveness claim does not.
+> 2. STACK-006 "N = 470 schedules" — those encodings collapse to 105 DISTINCT
+>    fiber-execution traces, because preempting a non-RUNNABLE fiber is a no-op.
+>    105 is the coverage; 470 is only how it was enumerated.
+> 3. "18 negative controls" — the artifact contains 17.
+>
+> Additionally, any "verified, `make -C spikes/stack check` exit 0" in this
+> package is EMPTY: that spike had no `System.exit` reaching its verdict until
+> 2026-09-05, so exit 0 was the only value it could produce for any outcome.
+>
+> The joint's current verdict, bounds and declared environment are in the
+> continuation manifest and `spikes/stack/results/stack-cases.txt`.
+
 `ac6: false`. STACK-001..012, plus two derived cases.
 
 ## Verdict
