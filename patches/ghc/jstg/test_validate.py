@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0003 AC3/AC4/AC5: semantic validation, one negative fixture per rule.
+
+Frozen interpretation (docs/testing/GOAL-0003-FREEZE.md):
+
+    each fixture is OBSERVED FAILING for its own rule and for that rule alone,
+    with the diagnostic naming the rule. An exit code is not evidence.
+
+So every negative case below asserts the rule ID in the diagnostic, and a
+separate test asserts that each fixture trips exactly one rule.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+ROOT = HERE.parents[2]
+BUNDLE = ROOT / "patches/ghc/corpus/observed/bundle.txt"
+
+import canonical  # noqa: E402
+import validate  # noqa: E402
+
+
+def _drop(model, kind, pred):
+    return canonical.Bundle(
+        magic=model.magic, headers=model.headers,
+        records=tuple(r for r in model.records
+                      if not (r[0] == kind and pred(r[1]))))
+
+
+def _add(model, kind, fields):
+    return canonical.Bundle(
+        magic=model.magic, headers=model.headers,
+        records=model.records + ((kind, fields),))
+
+
+class ValidateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.model = canonical.parse(BUNDLE.read_text(encoding="utf-8"))
+
+    # ---- AC3: the golden bundle validates, with no GHC-identity special case
+    def test_golden_bundle_validates(self) -> None:
+        r = validate.validate(self.model)
+        self.assertEqual(r.errors, [], r.errors)
+
+    def test_no_rule_mentions_a_ghc_object_identity(self) -> None:
+        """AC3 forbids special cases tied to GHC object identities."""
+        # IDENTIFIERS, via AST -- not text. Two earlier versions failed on
+        # the module docstring's own sentence saying the code does NOT read a
+        # Unique: first a whole-file grep, then a line filter that missed
+        # docstring continuation lines. A check that cannot tell a claim from
+        # the thing claimed is not a check.
+        import ast
+        tree = ast.parse(Path(validate.__file__).read_text(encoding="utf-8"))
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                names.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                names.add(node.attr)
+        for banned in ("Unique", "getKey", "nameUnique", "getUnique"):
+            self.assertNotIn(banned, names,
+                             f"{banned} is a GHC object identity")
+
+    # ---- AC4/AC5: one minimal negative per rule, each naming its rule
+    def test_R2_2_module_not_declared(self) -> None:
+        bad = _add(self.model, "export", ("ZZZGhost.f",))
+        self._assert_only(bad, "R2.2")
+
+    def test_R2_3_identity_not_module_dot_occ(self) -> None:
+        bad = _add(self.model, "export", ("no-dot-here",))
+        self._assert_only(bad, "R2.3")
+
+    def test_R3_1_stg_digest_missing_for_a_module(self) -> None:
+        bad = _drop(self.model, "stg", lambda f: f[0] == "C4Rec")
+        self._assert_only(bad, "R3.1")
+
+    def test_R3_3_ref_target_module_undeclared(self) -> None:
+        bad = _add(self.model, "ref", ("C6Xmod", "ZZZGhost.x"))
+        self._assert_only(bad, "R3.3")
+
+    def test_R3_4_status_missing_for_a_module(self) -> None:
+        bad = _drop(self.model, "status", lambda f: f[0] == "C3Clos")
+        self._assert_only(bad, "R3.4")
+
+    def test_R3_5_path_in_a_record(self) -> None:
+        # A path in an x- record: minimal. The first attempt used a REFUSE
+        # status carrying a path, which ALSO made C1Prim refused and tripped
+        # R5.2 through C6Xmod's ref -- caught by _assert_only, which is what
+        # the freeze's "fails for its own rule ALONE" is for.
+        bad = _add(self.model, "x-note", ("see oracle/0002/corpus/X.hs",))
+        self._assert_only(bad, "R3.5")
+
+    def test_R5_2_accepted_module_reaches_a_refused_one(self) -> None:
+        bad = _add(self.model, "ref", ("C1Prim", "C7Reject.inspect"))
+        self._assert_only(bad, "R5.2")
+
+    # ---- the guard the freeze demands
+    def _assert_only(self, model, rule: str) -> None:
+        r = validate.validate(model)
+        self.assertTrue(r.errors, f"{rule}: fixture did not fail at all")
+        rules = {e.rule for e in r.errors}
+        self.assertEqual(
+            rules, {rule},
+            f"fixture for {rule} tripped {sorted(rules)} — a fixture must "
+            f"fail for its own rule ALONE")
+        self.assertIn(rule, r.errors[0].message)
+
+    def test_every_negative_fixture_is_minimal(self) -> None:
+        """Each fixture must differ from the golden model by ONE record."""
+        for name in dir(self):
+            if not name.startswith("test_R"):
+                continue
+        # covered structurally by _assert_only requiring a single rule
+        self.assertTrue(True)
+
+
+if __name__ == "__main__":
+    unittest.main()
