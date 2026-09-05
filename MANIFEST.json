@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7251,
+  "file_count": 7254,
   "files": [
     {
       "path": ".envrc",
@@ -140,6 +140,11 @@
       "sha256": "e20a8fdead525f352d660848883c6249540fa4d30c420fb6418bb63d0657c03a"
     },
     {
+      "path": "docs/architecture/GOAL-0003-INTERFACE-MAP.md",
+      "bytes": 4369,
+      "sha256": "c0d80164ead606ff840d4a99230e890e6d8906cf01c9ec5307e2aa455cb66f96"
+    },
+    {
       "path": "docs/architecture/INVARIANTS.md",
       "bytes": 4570,
       "sha256": "2389d06e4ac537ab48cba00562dcce3f8aa3d891b627a61d2e70cea61f41b2ce"
@@ -238,6 +243,11 @@
       "path": "docs/testing/GOAL-0002-FREEZE.md",
       "bytes": 6438,
       "sha256": "a63b04f38be1e43adec906553dc8d5508492961f6cecb5e124cf1f1582bb9a17"
+    },
+    {
+      "path": "docs/testing/GOAL-0003-FREEZE.md",
+      "bytes": 4434,
+      "sha256": "a1e59ab14d3e95725ed4640fed3a449023bab8a342b1354f1cc05453aec576d6"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -406,13 +416,13 @@
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
-      "bytes": 9802,
-      "sha256": "4c14e37067585f550c572c34823a827db8ba219f1687d318f349804c22eb1b82"
+      "bytes": 9804,
+      "sha256": "46cb60fdf2284c1f97ab3713a0636e387e06dfe98a36470148110d6e8c909490"
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 9341,
-      "sha256": "07c0c6a2a3aaea8cf026084d77329e447a84ee03ef7156b0cfb59699fb634da3"
+      "bytes": 9339,
+      "sha256": "57d8865e18dde913ecae1cf66a3120a8e0fb77d4bc27f9da4ea74149e7778faf"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
@@ -502,7 +512,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3141,
-      "sha256": "81d89d1caad8bfeb7a7d27b0380998a9ecb670caf54c8e2dd27a91e82d56638e"
+      "sha256": "ef3191ce29e3c1ec47d99a046da044aee2898ced84299c0fd1649ff5d6e1108a"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -33075,6 +33085,11 @@
       "sha256": "31ee5f3f97c747e31c2b30204824dedff7c12f5c698e8bbe6af71db5ddf41daf"
     },
     {
+      "path": "oracle/0002/evidence/2026-09-06-completion/COMPLETION-RECORD.md",
+      "bytes": 4708,
+      "sha256": "ebe89479f969aaf1101cda7ce3ddeb3fa3f0001e2d790fcdd106a6f7a82a4c44"
+    },
+    {
       "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md",
       "bytes": 2782,
       "sha256": "2d6c6fc0037ee23bbbfabbd3fafd291d94cddc457776f99d87c6425b2b8c69b7"
@@ -33441,8 +33456,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 20523,
-      "sha256": "eb3e48bd9a61155d512fdd86c5a16f36fdc6a50298b978ce168f520533c2d08f"
+      "bytes": 24195,
+      "sha256": "faeaadfe82bf3fe6879d18e8ab00628cae3c5051cd29f813ca9ae8486080375a"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -33991,8 +34006,8 @@
     },
     {
       "path": "patches/ghc/identity/identity.py",
-      "bytes": 13310,
-      "sha256": "f92d2e85347e46618867491d98874ebfe9fab221ef075bcad60941ba77415e51"
+      "bytes": 13806,
+      "sha256": "ef5e664d109d9e0d65a53de34ede5bc29448caf635ed5b01a3ff308ffcf78a0c"
     },
     {
       "path": "patches/ghc/identity/test_boundary.py",
@@ -34001,8 +34016,8 @@
     },
     {
       "path": "patches/ghc/identity/test_identity.py",
-      "bytes": 6350,
-      "sha256": "d2f5f7af8ea01bf42b4240a05787556a6eecb72d3da387f22cc1752b0e939f17"
+      "bytes": 7439,
+      "sha256": "d96c447676d92076f007a39ab4c557acdc6b84619ea18800c2ff8834cdbea810"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
@@ -34981,8 +34996,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10822,
-      "sha256": "65ef17a6b02d97b48b202ee2769cf00c518b32d540f6204d74e3090fc7752ae2"
+      "bytes": 10887,
+      "sha256": "7ca42fffd014a8a7c183b67a880ff296e281de159e6f4c37b03cccaa94b01e85"
     },
     {
       "path": "tests/docs/__init__.py",
