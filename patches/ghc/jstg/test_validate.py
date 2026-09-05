@@ -137,6 +137,38 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers,
                              tuple(recs)), "R3.1")
 
+    def test_R3_3_refs_out_of_sorted_order(self) -> None:
+        """MEDIUM 1 of AC10 round 2. My commit message for f274f497 said
+        "shuffled exports and refs ... Each is checked now, with a fixture".
+        The exports fixture landed; this one never did, and mutation showed
+        the ref-sortedness branch had nothing asserting on it."""
+        recs = list(self.model.records)
+        idx = [i for i, (k, _) in enumerate(recs) if k == "ref"]
+        recs[idx[0]], recs[idx[-1]] = recs[idx[-1]], recs[idx[0]]
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers,
+                             tuple(recs)), "R3.3")
+
+    def test_R5_1_refusal_with_wrong_reason(self) -> None:
+        """MEDIUM 2: presence was checked, contents were not."""
+        recs = tuple((k, (f[0], "REFUSE", "form=unpackClosure#",
+                          "reason=because", "source=C7Reject.hs:15")
+                      if (k == "status" and f and f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R5.1")
+
+    def test_R5_1_refusal_with_pathlike_source(self) -> None:
+        recs = tuple((k, (f[0], "REFUSE", "form=unpackClosure#",
+                          "reason=info-table-pointer-and-raw-closure-payload",
+                          "source=nope")
+                      if (k == "status" and f and f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R5.1")
+
     def test_R3_4_verdict_is_not_accept_or_refuse(self) -> None:
         recs = tuple((k, ("C1Prim", "MAYBE") if (k == "status" and f and
                                                  f[0] == "C1Prim") else f)

@@ -23,6 +23,13 @@ import canonical
 LEAKY = re.compile(r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
                    r"\d{4}-\d{2}-\d{2}T\d{2}:")
 
+#: The reason R5.1 names normatively. A refusal citing anything else is not
+#: the refusal the spec defines.
+REFUSAL_REASON = "info-table-pointer-and-raw-closure-payload"
+
+#: `<file>:<line>` per R3.4, with no path separator (R3.5).
+SOURCE_LOC = re.compile(r"^[A-Za-z0-9_.-]+:\d+$")
+
 #: A canonical digest: 64 lowercase hex, per R3.1.
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
@@ -130,7 +137,6 @@ def validate(b: canonical.Bundle) -> Result:
         if f[0] in seen_stg:
             r.fail("R3.1", f"module {f[0]!r} has more than one stg digest")
         seen_stg.append(f[0])
-    del f
     # Deduped before comparing, so ORDER and DUPLICATION are independent
     # checks. Comparing the raw list made any duplicate also break the order
     # comparison by length, so the order check subsumed the duplicate check
@@ -157,12 +163,27 @@ def validate(b: canonical.Bundle) -> Result:
     # check and no fixture.
     for f in _records(b, "status"):
         if len(f) > 1 and f[1] == "REFUSE":
-            keys = {p.split("=", 1)[0] for p in f[2:] if "=" in p}
-            missing = sorted({"form", "reason", "source"} - keys)
+            kv = dict(p.split("=", 1) for p in f[2:] if "=" in p)
+            missing = sorted({"form", "reason", "source"} - set(kv))
             if missing:
                 r.fail("R5.1", f"module {f[0]!r} is REFUSE but its record "
                                f"lacks {missing}; a refusal must name the "
                                "form, the reason and a source location")
+                continue
+            # Presence was all that was checked, so `form=banana
+            # reason=because source=nope` validated. The CONTENTS are
+            # information the document already carries, unlike the verdict
+            # itself (R5.1a), so they are checked.
+            if not all(kv[k] for k in ("form", "reason", "source")):
+                r.fail("R5.1", f"module {f[0]!r} has an empty field in its "
+                               "REFUSE record")
+            elif kv["reason"] != REFUSAL_REASON:
+                r.fail("R5.1", f"module {f[0]!r} cites reason "
+                               f"{kv['reason']!r}; R5.1 names "
+                               f"{REFUSAL_REASON!r}")
+            elif not SOURCE_LOC.match(kv["source"]):
+                r.fail("R5.1", f"module {f[0]!r} source {kv['source']!r} is "
+                               "not <file>:<line>")
 
     # R2.2 — membership applies to stg and status too, not exports alone.
     for kind in ("stg", "status"):

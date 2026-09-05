@@ -119,7 +119,7 @@ binder is printed with `\j` in place of `\r` or `\u`, carries
 binding form, not as a distinct node kind, and a reader MUST NOT treat `\j` as
 an unknown binding. *(`C4Rec-stg.txt:36` `let-no-escape {`, line 40
 `[LclId[JoinId(1)(Nothing)]...]`, line 41 `{even} \j [k]`; two join binders in
-that dump and none elsewhere.)*
+that post-unarise dump; `C4Rec-stg-initial.txt` carries `JoinId` too.)*
 
 *Added after the AC10 review found ADR 0009's decision text names the
 let-no-escape while this document omitted it — a construct the corpus applies
