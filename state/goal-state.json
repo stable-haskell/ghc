@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0003",
   "goals": [
     {
       "id": "0000",
@@ -48,7 +48,7 @@
       "id": "0003",
       "slug": "jstg-v1-specification-and-validator",
       "title": "Specify, Validate, and Tool JSTG v1",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0001",
         "0002"
