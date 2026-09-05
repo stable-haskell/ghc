@@ -18,24 +18,55 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Main {
 
+    /** True if any argument equals {@code flag}; position-independent. */
+    static boolean hasFlag(String[] args, String flag) {
+        for (String a : args) {
+            if (flag.equals(a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void main(String[] args) throws Throwable {
         if (args.length >= 1 && "--ffi006-repeats".equals(args[0])) {
             Path lib = Path.of(args[1]);
             int n = Integer.parseInt(args[2]);
-            boolean rendezvous = args.length < 4 || !"--no-rendezvous".equals(args[3]);
+            boolean rendezvous = !hasFlag(args, "--no-rendezvous");
+            // The release variant is what actually flaked the tracked
+            // artifact: its `samples` field flipped between nonzero and zero,
+            // and on zero the emitter still printed holderAlwaysA=true -- a
+            // verdict over no observations. `repeats` only ever exercised the
+            // primary call, so the flaky measurement had no instrument.
+            boolean release = hasFlag(args, "--release");
             Native.init(lib);
             int flips = 0;
+            int vacuous = 0;
             for (int i = 0; i < n; i++) {
-                String o = Cases2.unsafeLongCall(400_000L, rendezvous);
+                Defects.unsafeCallReleasesCapability = release;
+                String o;
+                try {
+                    o = Cases2.unsafeLongCall(400_000L, rendezvous);
+                } finally {
+                    Defects.unsafeCallReleasesCapability = false;
+                }
                 boolean retain = Cases2.retentionHolds(o);
-                System.out.println("run=" + i + " retain=" + retain + " rendezvous=" + rendezvous + " " + o);
-                if (!retain) {
+                boolean noSamples = o.contains("samples=zero");
+                if (noSamples) {
+                    vacuous++;
+                }
+                System.out.println("run=" + i + " retain=" + retain
+                        + " samples=" + (noSamples ? "zero" : "nonzero")
+                        + " rendezvous=" + rendezvous + " release=" + release
+                        + " " + o);
+                if (release ? noSamples : !retain) {
                     flips++;
                 }
             }
             System.out.println("N=" + n + " flips=" + flips
+                    + " vacuous_zero_sample_runs=" + vacuous
                     + " rule-of-three-bound~=" + (3.0 / n)
-                    + " rendezvous=" + rendezvous);
+                    + " rendezvous=" + rendezvous + " release=" + release);
             System.exit(flips == 0 ? 0 : 1);
             return;
         }

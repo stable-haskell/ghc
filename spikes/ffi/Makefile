@@ -22,7 +22,7 @@ JFLAGS := --enable-native-access=ALL-UNNAMED \
           -Djdk.virtualThreadScheduler.parallelism=1 \
           -Djdk.virtualThreadScheduler.maxPoolSize=1
 
-.PHONY: help all build native java run check forbidden determinism uaf-demo repeats repeats-unordered gate-fail clean
+.PHONY: help all build native java run check forbidden determinism uaf-demo repeats repeats-release repeats-unordered gate-fail clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -200,6 +200,10 @@ N_REPEATS ?= 30
 repeats: build ## FFI-006 retention N times; print flips and ~3/N
 	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
 	  --ffi006-repeats $(LIB) $(N_REPEATS)
+
+repeats-release: build ## FFI-006 RELEASE variant N times; count zero-sample (vacuous) runs
+	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \
+	  --ffi006-repeats $(LIB) $(N_REPEATS) --release
 
 repeats-unordered: build ## Same N without the rendezvous (diagnosis)
 	$(JAVA) $(JFLAGS) -cp $(BUILD) jvmghc.spike.ffi.Main \

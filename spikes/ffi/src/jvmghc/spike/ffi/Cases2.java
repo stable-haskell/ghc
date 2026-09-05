@@ -30,7 +30,16 @@ final class Cases2 {
         final long[] progressAtReturn = {-1};
         final int[] samples = {0};
         final boolean[] holderAlwaysA = {true};
+        // holderAlwaysA starts true, so printing it after ZERO samples reports
+        // an initial value as though it were an observation. Track whether the
+        // holder was ever actually looked at, and say so when it was not.
+        final boolean[] holderObserved = {false};
         final CountDownLatch aInCall = new CountDownLatch(1);
+        // The observer must be known to have LOOKED before the window can
+        // close, otherwise `samples=zero` is a scheduling accident rather than
+        // a measurement. Ordering on this latch removes the race by
+        // construction; 100 isolated draws could not reproduce it by rate.
+        final CountDownLatch obsLooked = new CountDownLatch(1);
 
         try (Arena arena = Arena.ofShared()) {
             MemorySegment flag = arena.allocate(Native.I32);
@@ -86,24 +95,39 @@ final class Cases2 {
                 } catch (InterruptedException e) {
                     return;
                 }
-                long deadline = System.nanoTime() + 5_000_000_000L;
-                while (System.nanoTime() < deadline) {
-                    int s = cap.sampleCallWindow(a);
-                    if (s == 0) {
-                        break;
+                try {
+                    long deadline = System.nanoTime() + 5_000_000_000L;
+                    boolean looked = false;
+                    while (System.nanoTime() < deadline) {
+                        int s = cap.sampleCallWindow(a);
+                        if (!looked) {
+                            looked = true;
+                            obsLooked.countDown();
+                        }
+                        if (s == 0) {
+                            break;
+                        }
+                        samples[0]++;
+                        holderObserved[0] = true;
+                        if (s < 0) {
+                            holderAlwaysA[0] = false;
+                        }
                     }
-                    samples[0]++;
-                    if (s < 0) {
-                        holderAlwaysA[0] = false;
-                    }
+                } finally {
+                    // Never leave a starter blocked: an early return or an
+                    // unentered loop must still release the latch.
+                    obsLooked.countDown();
                 }
             }, "observer");
 
             if (Defects.bCompletesBeforeAEntersCall) {
                 tb.start();
                 tb.join();
-                ta.start();
+                // Observer looks BEFORE A enters, so the window is provably
+                // shut and samples=zero is forced rather than raced.
                 obs.start();
+                obsLooked.await(5, TimeUnit.SECONDS);
+                ta.start();
                 ta.join();
                 obs.join();
             } else if (rendezvous) {
@@ -112,6 +136,9 @@ final class Cases2 {
                     nativeResult[0] = -4;
                 }
                 obs.start();
+                // A is parked in block_until and B has not started, so the
+                // window cannot be closed when this first look happens.
+                obsLooked.await(5, TimeUnit.SECONDS);
                 tb.start();
                 ta.join();
                 tb.join();
@@ -125,16 +152,34 @@ final class Cases2 {
                 obs.join();
             }
         }
-        if (Defects.sampleHolderAfterTeardown && cap.holder() != a) {
-            holderAlwaysA[0] = false;
+        if (Defects.sampleHolderAfterTeardown) {
+            // Reading the holder here IS an observation, just not through the
+            // sampler, so it counts for the purpose of reporting a verdict.
+            holderObserved[0] = true;
+            if (cap.holder() != a) {
+                holderAlwaysA[0] = false;
+            }
         }
         return "r=" + nativeResult[0] + ",progressAtReturn=" + progressAtReturn[0]
                 + ",samples=" + (samples[0] > 0 ? "nonzero" : "zero")
-                + ",holderAlwaysA=" + holderAlwaysA[0];
+                + ",holderAlwaysA="
+                + (holderObserved[0] ? String.valueOf(holderAlwaysA[0]) : "unobserved");
     }
 
     static String unsafeLongCall(long budgetUs) throws Throwable {
         return unsafeLongCall(budgetUs, true);
+    }
+
+    /**
+     * No holder verdict may be reported over zero samples.
+     *
+     * <p>{@code holderAlwaysA} starts true, so an observer that never got to
+     * look printed {@code samples=zero,holderAlwaysA=true} -- an initial value
+     * presented as an observation. The emitter now prints {@code unobserved}
+     * instead, and this makes that a graded property rather than a habit.
+     */
+    static boolean noVerdictWithoutSamples(String out) {
+        return !(out.contains("samples=zero") && out.contains("holderAlwaysA=true"));
     }
 
     static boolean retentionHolds(String out) {
@@ -161,6 +206,13 @@ final class Cases2 {
         String rel = unsafeLongCall(400_000L);
         Defects.unsafeCallReleasesCapability = false;
         Chk.note("FFI-006", "release_variant_observed", rel);
+        // The release variant's `samples` field flipped between runs and flaked
+        // the tracked artifact. The observer is now ordered to look while the
+        // window is provably open, so a zero-sample release run is a defect,
+        // not weather. Graded, so it fails loudly instead of as an artifact
+        // mismatch three stages later.
+        Chk.ok("FFI-006", "release_variant_observation_not_vacuous",
+                rel.contains("samples=nonzero"));
         Chk.ok("FFI-006", "retention_is_a_runtime_choice_both_ways",
                 rel.startsWith("r=1,") && rel.contains("progressAtReturn=1"));
         // Falsifier is the CAUSALLY FORCED consequence, not the usual one: if the
@@ -191,6 +243,12 @@ final class Cases2 {
         Chk.control("FFI-006", "sampleHolderAfterTeardown", retentionHolds(torn), torn,
                 "holderAlwaysA=false");
 
+        // Applies to every observation above, not just the one that flaked.
+        Chk.ok("FFI-006", "no_holder_verdict_over_zero_samples",
+                noVerdictWithoutSamples(out) && noVerdictWithoutSamples(rel)
+                        && noVerdictWithoutSamples(race)
+                        && noVerdictWithoutSamples(torn));
+
         Chk.note("FFI-006", "S-5",
                 "SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: "
                 + "unsafe RETAINS the capability; safe RELEASES it; "
@@ -201,7 +259,11 @@ final class Cases2 {
                 + "Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned "
                 + "rendezvous (A in the foreign frame before B may run). The start-order "
                 + "race (B completing before A enters) is the established cause of the "
-                + "1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM.");
+                + "1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM. "
+                + "The observer is ordered to take its first look while the window is "
+                + "provably open, so samples=zero is not reachable here by scheduling; "
+                + "holderAlwaysA reports 'unobserved' rather than its initial value "
+                + "when nothing was sampled.");
     }
 
     /**

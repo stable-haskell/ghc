@@ -34626,13 +34626,13 @@
     },
     {
       "path": "spikes/ffi/Makefile",
-      "bytes": 14007,
-      "sha256": "754cc694aa907feb0d9278ac0a7840294011a58d3c4f32df3e0f264fa5ddc684"
+      "bytes": 14222,
+      "sha256": "18ea1ae63c0d81c0dae44033fe0eb9f94fda5da18e5bdb6b258edc4474f1e5c5"
     },
     {
       "path": "spikes/ffi/REPORT-REGRADE.md",
-      "bytes": 3030,
-      "sha256": "bfcf7660d87ec27bac26e0a0a7d20bebd8dcf15120b36d3748eea49e4ea748c7"
+      "bytes": 3556,
+      "sha256": "80eaa1d9bafdbcf5bb5b8fb6b9c1d06e2e7c10bb66e907f30c37b79bea9f0e47"
     },
     {
       "path": "spikes/ffi/REPORT-REPAIR.md",
@@ -34656,13 +34656,13 @@
     },
     {
       "path": "spikes/ffi/results/ffi-cases.txt",
-      "bytes": 15350,
-      "sha256": "f54d1305f7d7a042459f01712d4c09e7a17bf2eec7d144436d6c7af2ce3bd427"
+      "bytes": 15686,
+      "sha256": "948c1e3cb17d13f4e3881eff4f34644ee05037f7739977879313aee40688aa1f"
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
       "bytes": 4095,
-      "sha256": "306db9ef6bf8d74598667a8e68be2ad9db1b2cb77a0eca99eb3a3e712f127fe5"
+      "sha256": "697187443265bf0290626392ce1aa4dd9fee529b8d8617df6c647af682c5bc1d"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -34681,8 +34681,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases2.java",
-      "bytes": 43676,
-      "sha256": "3f27110b3097f55874dac0744319d996e683c1f6f4e7f647f0190876eb912756"
+      "bytes": 47242,
+      "sha256": "039de5de06d4878277abbb63230b2dfeaa3d04e3f7a50987666d3e7338977cca"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Chk.java",
@@ -34696,8 +34696,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Main.java",
-      "bytes": 11745,
-      "sha256": "a558908020df0cfb1d7959ea5b3ba00677108454fc740faaa80a1f7ed6db32e2"
+      "bytes": 13090,
+      "sha256": "35561958027125e355dfd42fc1e06ebd7618ad75a46f6081b73b1290a28ad17e"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Native.java",

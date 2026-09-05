@@ -67,12 +67,14 @@ FFI-006 no_other_fiber_progressed_during_call=ok
 FFI-006 capability_never_left_the_calling_fiber=ok
 FFI-006 observation_not_vacuous_samples_taken=ok
 FFI-006 release_variant_observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
+FFI-006 release_variant_observation_not_vacuous=ok
 FFI-006 retention_is_a_runtime_choice_both_ways=ok
 FFI-006 control[unsafeCallReleasesCapability]=fired observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
-FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
-FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true
+FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=unobserved
+FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=unobserved
 FFI-006 sample_after_teardown=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
 FFI-006 control[sampleHolderAfterTeardown]=fired observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 no_holder_verdict_over_zero_samples=ok
 FFI-006 S-5=SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: unsafe RETAINS the capability; safe RELEASES it; interruptible DEFERS cancellation to call return.
 FFI-006 agrees_with_S-5_unsafe_retains=ok
 FFI-006 critical_call_blocks_a_jvm_safepoint=ok
@@ -157,7 +159,7 @@ FFI-004 basis: required observation names no external policy: absence of deadloc
 FFI-005 = PASS
 FFI-005 basis: required observation is self contained: other fibers progress. The capability model is RTS-SEMANTICS.md section 1's, not invented here.
 FFI-006 = PASS
-FFI-006 basis: S-5 declares unsafe RETAINS (other fibers on the capability do not progress). Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned rendezvous (A in the foreign frame before B may run). The start-order race (B completing before A enters) is the established cause of the 1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM.
+FFI-006 basis: S-5 declares unsafe RETAINS (other fibers on the capability do not progress). Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned rendezvous (A in the foreign frame before B may run). The start-order race (B completing before A enters) is the established cause of the 1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM. The observer is ordered to take its first look while the window is provably open, so samples=zero is not reachable here by scheduling; holderAlwaysA reports 'unobserved' rather than its initial value when nothing was sampled.
 FFI-007 = PASS-WITH-BOUND
 FFI-007 basis: S-5 declares deferral-to-call-return for arbitrary native code; observed (pending async until popForeign/safePoint; Java interrupt does not abort the downcall). Bound: a never-returning native call wedges its fiber; cooperative cancel exists only through a caller-owned channel. Goal 0015 inherits the related process-wide GC stall of Linker.Option.critical.
 FFI-008 = PASS

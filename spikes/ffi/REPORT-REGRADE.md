@@ -53,8 +53,16 @@ assertions fail. That is a **start-order race**.
 
 **Established by R7**, not assumed: `bCompletesBeforeAEntersCall` runs B to
 completion then A. Observed
-`r=1,progressAtReturn=1,samples=zero,holderAlwaysA=true` and
+`r=1,progressAtReturn=1,samples=zero,holderAlwaysA=unobserved` and
 `control[bCompletesBeforeAEntersCall]=fired`.
+
+`holderAlwaysA` reads `unobserved`, not `true`, when no sample was taken.
+It used to print `true` there, which is the field's INITIAL value reported as
+though it were a measurement — a verdict over zero observations. The observer
+is now ordered to look before the window can close (and, on this defect path,
+before A enters at all, so `samples=zero` is forced rather than raced), and
+`no_holder_verdict_over_zero_samples` grades the property so a regression
+fails at the gate instead of flaking the tracked artifact.
 
 **Fix.** FFI-010-shaped rendezvous: A acquires, `pushForeign`, counts down a
 `CountDownLatch`; only then may B and the observer run.
