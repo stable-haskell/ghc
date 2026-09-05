@@ -1,4 +1,96 @@
 {
   "schema_version": 1,
-  "leases": []
+  "leases": [
+    {
+      "run_id": "0001-storage-repairs",
+      "goal_id": "0001",
+      "branch": "agent/grok/0001-storage-repairs",
+      "worktree": ".worktrees/0001-storage-repairs",
+      "allow_paths": [
+        "spikes/storage/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T02:04:46+00:00",
+      "expires_at": "2026-09-05T14:04:46Z",
+      "status": "completed"
+    },
+    {
+      "run_id": "0001-ffi-forbidden-hole",
+      "goal_id": "0001",
+      "branch": "agent/grok/0001-ffi-forbidden-hole",
+      "worktree": ".worktrees/0001-ffi-forbidden-hole",
+      "allow_paths": [
+        "spikes/ffi/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T03:38:46+00:00",
+      "expires_at": "2026-09-05T15:38:46Z",
+      "status": "completed"
+    },
+    {
+      "run_id": "0001-spikes-in-root-gate",
+      "goal_id": "0001",
+      "branch": "agent/grok/0001-spikes-in-root-gate",
+      "worktree": ".worktrees/0001-spikes-in-root-gate",
+      "allow_paths": [
+        "Makefile/",
+        "scripts/",
+        "tests/foundation/",
+        "gitignore/",
+        "spikes/classfile/",
+        "spikes/deadlock/",
+        "spikes/reachability/",
+        "spikes/stack/"
+      ],
+      "deny_paths": [
+        "goals/",
+        "docs/adr/",
+        "oracle/expected/",
+        "oracle/protected/",
+        "oracle/0001/contract.json/",
+        "oracle/0001/src/",
+        "oracle/0001/evidence/",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md/",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md/",
+        "state/goal-state.json/",
+        "sources/manifest.json/",
+        "profiles/initial-profile.json/",
+        "artifacts/native-ghc/",
+        "AGENTS.md/"
+      ],
+      "started_at": "2026-09-05T06:42:55+00:00",
+      "expires_at": "2026-09-05T18:42:55Z",
+      "status": "active"
+    }
+  ]
 }

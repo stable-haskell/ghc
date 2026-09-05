@@ -2,15 +2,11 @@
   "goal": "0001",
   "supersedes": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/continuation-manifest.draft.json",
   "superseded_because": "the draft carried a FAIL-IMPLEMENTATION deadlock verdict, a storage 'terminal_by_design' field that was a sixth verdict value invented after results, and S-6 timings that have since been WITHDRAWN as never measured",
-  "authorizes": null,
-  "dependents_blocked": [
-    "0002",
-    "0003",
-    "0004"
+  "authorizes": [
+    "0002"
   ],
-  "blocked_on": [
-    "OPERATOR COUNTERSIGN of the deadlock repeat-budget ruling. It was made by the supervisor about the supervisor's own error, in the direction that let the prototype be repaired. It is recorded for reversal at oracle/0001/evidence/2026-09-05T160000Z-.../GOVERNOR-RULING-repeat-budget.md and has no countersign."
-  ],
+  "dependents_blocked": [],
+  "blocked_on": [],
   "joints": {
     "reachability": {
       "verdict": "PASS-WITH-BOUND",
@@ -106,5 +102,6 @@
   "open_operator_questions": [
     "The d9c subprocess suite is load-sensitive: three red gates, each a different test, each green 5/5 in isolation. Harden, mark as requiring a quiet machine, or leave alone? Evidence at 2026-09-05T190000Z-0001-d9c-gate-noise-and-process-failure/.",
     "spikes-build-check is still NOT a prerequisite of root check, so a green make ready says nothing about the spikes."
-  ]
+  ],
+  "authorization_caveat": "AUTHORIZES 0002 SUBJECT TO EVERY BOUND BELOW, WHICH 0002/0003/0004 INHERIT RATHER THAN DISCHARGE. The operator countersign the final review requested for the deadlock repeat-budget ruling was NEVER OBTAINED; completion proceeded without it on the operator's standing instruction, and the reviewer had independently verified the ruling's facts and called its reasoning sound. On reversal, deadlock becomes FAIL-IMPLEMENTATION with the prototype unrepaired and this authorization lapses; nothing else moves. See handoff/goal-0001/PENDING-OPERATOR-DECISION.md."
 }

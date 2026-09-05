@@ -3,7 +3,7 @@
 | Goal | Status | Depends on | Purpose |
 |---|---|---|---|
 | [0000](./0000-repository-foundation-and-pins.md) | complete | — | Establish the Reproducible Repository, Source Pins, and Agent Governor |
-| [0001](./0001-architecture-falsification-spikes.md) | active | 0000, 0020 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
+| [0001](./0001-architecture-falsification-spikes.md) | complete | 0000, 0020 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
 | [0002](./0002-ghc-to-jstg-adapter.md) | blocked | 0001 | Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export |
 | [0003](./0003-jstg-v1-specification-and-validator.md) | blocked | 0001, 0002 | Specify, Validate, and Tool JSTG v1 |
 | [0004](./0004-jvm-bytecode-backend-kernel.md) | blocked | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0001",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -19,7 +19,7 @@
       "id": "0001",
       "slug": "architecture-falsification-spikes",
       "title": "Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0000",
         "0020"

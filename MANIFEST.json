@@ -391,8 +391,8 @@
     },
     {
       "path": "goals/0001-architecture-falsification-spikes.md",
-      "bytes": 13306,
-      "sha256": "cec02bb6e7b11bc8ce2b89182effe6fc233c1dfb0fe24c952627c31835faefe2"
+      "bytes": 13308,
+      "sha256": "56396a12d102383e360266f07fb89269da12de7da075fa29ad7c80de82b97fcd"
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
@@ -491,8 +491,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3140,
-      "sha256": "4e88383e44e6e1792f9c4a1afea4666aacec7a8f13145b75c3284cb737008001"
+      "bytes": 3142,
+      "sha256": "668376efeeeb8936e84f029c926ce54b8447b4a0a67037fe221e67ef17d5ba92"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -32911,13 +32911,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/COMPLETION-RECORD.md",
-      "bytes": 7831,
-      "sha256": "ce76031ae9cb04fff44469f2648f214c896929408986c7acfa7d5272a4229a94"
+      "bytes": 9559,
+      "sha256": "074f20a9c8e9b1e54719dc14fcabfe49abc47751e9325f68c25a04446d0a2f20"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json",
-      "bytes": 9884,
-      "sha256": "8bf555eecc2fa498313c6af06dbcf33b016ecf5af86c551384e7403d4c200aca"
+      "bytes": 10128,
+      "sha256": "bb0d30016207b24bf6f481137adbda957f50e3f33bcef760c6c015356ec1d556"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/ffi-n100-at-head.log",
@@ -33842,12 +33842,12 @@
     {
       "path": "state/goal-state.json",
       "bytes": 10730,
-      "sha256": "f519a893ae07d0686cdb8726958647798d2709f6fbf1227862a67011aa56fd95"
+      "sha256": "5817fd207f0a216b1c3bfe8926ad4a5f497ade9ee5d9e77fb07e274aea1b8431"
     },
     {
       "path": "state/leases.json",
-      "bytes": 1779,
-      "sha256": "92c7e6032a852c375e69e1c89f53721ae3284f43fd2a55c4da07a5f925256781"
+      "bytes": 2841,
+      "sha256": "207b55f777421d4a4db8e0c418269c317da6ebaf5c337a650343a6c45ce13e78"
     },
     {
       "path": "tests/docs/__init__.py",

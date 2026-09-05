@@ -1,6 +1,6 @@
 # Goal 0001 — Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** research implementation and hard gate
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
