@@ -61,6 +61,13 @@ def stg_body(text: str, header: str) -> str:
     other than whitespace before the banner means the file is not the dump it
     claims to be, and is refused. GHC writes the banner first; the committed
     corpus has only a blank line ahead of it.
+
+    2026-09-06 tenth AC10 review, finding 3. This strictness is real and can
+    bite: `--make` writes "[1 of 1] Compiling ..." and `-ddump-timings` writes
+    timing lines to STDOUT ahead of the banner, so a dump produced that way is
+    refused here. The corpus rules use `-c` and now pass `-v0`, so no committed
+    artifact is affected -- but if you meet "N bytes before the banner" while
+    regenerating a dump by hand, that stdout prefix is why.
     """
     m = re.search(r"^=+ *" + re.escape(header) + r" *=+$", text, re.M)
     if m is None:

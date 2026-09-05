@@ -32,7 +32,15 @@ EMIT       ?= $(if $(filter observed,$(OUT)),$(ROOT)/patches/ghc/adapter/emit,$(
 # environment now.
 OUT        ?= observed
 BUILD      := build
-GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques
+# 2026-09-06 tenth AC10 review, finding 3. -v0 is defensive, not cosmetic.
+# observe.stg_body refuses any non-whitespace before the banner, and while the
+# round-9 sidecar moved stderr out of the dump, `--make` writes
+# "[1 of 1] Compiling ..." and -ddump-timings writes timing lines to STDOUT,
+# ahead of it. Verified: --make gives "FAIL-CLOSED: 54 bytes before the
+# 'GHC-JVM-ADAPTER-STG:' banner", and -v0 clears it. These rules use -c, which
+# is already quiet, so nothing committed changes -- this stops anyone
+# regenerating with --make from meeting a failure with no hint of its cause.
+GHC_FLAGS  := -O0 -c -fforce-recomp -dsuppress-uniques -v0
 
 .PHONY: help verify-oracle verify-overlay dumps counts compare-c5 selftest-count identity identity-complete identity-empty identity-collide identity-dangle boundary boundary-empty refuse refuse-c7 refuse-six refuse-empty refuse-unknown cmm-check cmm-empty bundle bundle-disabled bundle-empty check clean
 
