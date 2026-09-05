@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7148,
+  "file_count": 7150,
   "files": [
     {
       "path": ".envrc",
@@ -32960,6 +32960,11 @@
       "sha256": "b3054f92286b879d53ff635746f9f34c2c1f45cb83e43b1c677d68a0d1140d90"
     },
     {
+      "path": "oracle/0002/AC-STATUS.md",
+      "bytes": 2934,
+      "sha256": "73033baf8669a67ca6b4ee5d6ad25df42bba5c0572cbbfb4cd80d8509eb02712"
+    },
+    {
       "path": "oracle/0002/corpus/C1Prim.hs",
       "bytes": 445,
       "sha256": "322b3ae29f95e30ef44f7800ba956e6e8f3d0b28f37f8622eb8c7f1ef45152e0"
@@ -33603,6 +33608,11 @@
       "path": "patches/ghc/sentinel/observed/pre.txt",
       "bytes": 1101,
       "sha256": "7ecd7513d63097371e401889a8ac4f87c11c9d888ece8cdf05e1c25142707419"
+    },
+    {
+      "path": "patches/ghc/series",
+      "bytes": 840,
+      "sha256": "452cb84f3ba611645c56de648a64d6a05680ad2999007e427b65a21a1d7161bf"
     },
     {
       "path": "profiles/initial-profile.json",

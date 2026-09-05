@@ -1,0 +1,15 @@
+# Quilt-style patch series for the pinned GHC overlay.
+#
+# INTENTIONALLY EMPTY. As of Goal 0002 slice 4 there is NO GHC PATCH: the
+# post-unarise hook has been DEMONSTRATED (the attachment point is established
+# by observation, see HOOK.md and sentinel/) but not yet IMPLEMENTED as an
+# overlay, and no GHC rebuild has been performed.
+#
+# This file exists because patches/ghc/README.md lists it, and a README that
+# names a file which does not exist is the same class of defect as prose citing
+# a measurement no artifact supports -- both were found in this repository and
+# both mislead a reader who trusts the document.
+#
+# Acceptance criterion 9 ("the adapter patch is small, documented, and isolated
+# enough for a future release adapter") therefore has NOTHING TO MEASURE yet.
+# It is not met, and it is not failed; there is no patch.
