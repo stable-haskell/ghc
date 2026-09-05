@@ -54,10 +54,11 @@ STACK-004  PASS-WITH-BOUND
     BOUND  the verifier models straight-line and branching code with no exception handlers; a method with handlers is reported UNRESOLVED (fail closed) rather than accepted. Probe coverage: [GoodBlock, DeadLocalBlock, HiddenLocalBlock, HiddenStackBlock, MergeBlock]
 
 STACK-005  PASS
-    PASS  async exception injected at EVERY one of 14 state transitions leaves the thunk recoverable (value=42, effect performed exactly once)
+    PASS  async exception injected at EVERY one of 17 state transitions of the swept program leaves the thunk recoverable (value=42, effect performed exactly once)
+    PASS  every one of those 17 indices actually delivered the injected exception; no index passed vacuously
     NEG  OBSERVED-FAILING  thunk state recovery on unwind :: with resetThunkOnUnwind=false the trial reports: BLACKHOLE-LEFT
-    injection is exhaustive over the fiber's dispatcher steps for this program, not a sample: every step index 0..13 was used
-    poll granularity: with the frozen direct-call fuel 64 and no extra yielding, this 13-step program has too few bounces to receive an arrival at most step indices: only 1 of 14 injection points are delivered at all. The sweep above therefore bounces after EVERY step, which is a strict refinement of the fuel bound (bounce at or before 64) and gives the strictest possible preemption. Delivery latency under fuel=64 is measured in STACK-010.
+    injection is exhaustive over the fiber's dispatcher steps for this program, not a sample: an undisturbed run of the SWEPT program takes 17 dispatcher steps and every step index 0..16 was used. The step count is measured by running the program the sweep injects into (stack005Program), not a smaller stand-in, so the bound and the sweep cannot drift apart. Index 17 is past the last transition, is never delivered, and is deliberately NOT swept.
+    poll granularity: with the frozen direct-call fuel 64 and no extra yielding, this 17-step program has too few bounces to receive an arrival at most step indices: only 1 of 17 injection points are delivered at all. The sweep above therefore bounces after EVERY step, which is a strict refinement of the fuel bound (bounce at or before 64) and gives the strictest possible preemption. Delivery latency under fuel=64 is measured in STACK-010.
 
 STACK-006  PASS
     PASS  spike output equals native GHC stdout ("STACK-006",1,True,True) (got ("STACK-006",1,True,True))
@@ -67,10 +68,12 @@ STACK-006  PASS
 
 STACK-006/concurrent  PASS-WITH-BOUND
     PASS  no duplicate effect under noDuplicate in any explored schedule (max effect count 1)
-    NEG  OBSERVED-FAILING  noDuplicate / atomic claim :: with lazy black-holing and noDuplicate removed the effect count reaches 2 (schedule preempting at [1]); with the claim protocol it stays 1 (worst schedule [])
-    N = 470 schedules, exhaustive over ALL schedules with <= 3 preemptions among the 14 scheduling points of the base run. This is a complete search of that space, not a sample, so no 3/N confidence bound applies to it; equally it says nothing about schedules with 4 or more preemptions, about more than two fibers, or about the real JVM memory model.
+    NEG  OBSERVED-FAILING  noDuplicate / atomic claim :: with lazy black-holing and noDuplicate removed the effect count reaches 2 (schedule preempting at [1], over 476 distinct traces); with the claim protocol it stays 1 (worst schedule [])
+    N = 1351 preemption schedules, exhaustive over ALL schedules with <= 3 preemptions among the 20 candidate indices 0..19. N IS NOT THE COVERAGE: preempting at an index where the target fiber is not RUNNABLE is a no-op, so those 1351 encodings collapse to 105 DISTINCT fiber-execution traces. 105 is the size of the space actually searched; 1351 is only how it was enumerated. This is a complete search of that space, not a sample, so no 3/N confidence bound applies to it; equally it says nothing about schedules with 4 or more preemptions, about more than two fibers, or about the real JVM memory model.
+    index range: the candidate indices are derived from the LONGEST run anywhere in the space (20 scheduling points), not from the 14-point unpreempted base run. Preemption lengthens a run, so a range taken from the base run leaves the tail of the longest schedules untargetable. The range is a fixpoint: re-enumerating over 0..19 produces no run longer than 20 points. The longest run under the claim protocol itself is 15 points; the 20-point runs occur in the defect (lazy black-holing, noDuplicate removed) configuration used by the negative control below, and the two searches share one index range so the control is never searched less widely than the claim.
     structural argument: the claim transition THUNK -> BLACKHOLE is a single indivisible step of this model, so at most one fiber can observe kind == THUNK. Whether a real JVM can make that transition indivisible at an acceptable cost is Goal 0006's memory-order obligation, NOT established here.
     BOUND  duplication freedom is established only for the modelled atomic claim; the real-JVM ordering obligation is deferred and unproven here
+    BOUND  coverage is 105 distinct two-fiber interleavings of this one program, reached by <= 3 preemptions; it is not all interleavings
 
 STACK-007  PASS
     PASS  no permanent black hole: the contender is never wedged, at any of the 19 points where the owner can be interrupted

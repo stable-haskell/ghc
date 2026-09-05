@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6972,
+  "file_count": 6973,
   "files": [
     {
       "path": ".envrc",
@@ -32660,6 +32660,11 @@
       "sha256": "9bcaa9e11fcf154ef280845c9a564333877164870f56b1a6ff6d09b6cf6cf48f"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/ADDENDUM-stack-host-dependence.md",
+      "bytes": 3054,
+      "sha256": "37b70a3f7f13ae50a83b95ff4f610297aad7cb5ad6973992ede96ad5ff38be55"
+    },
+    {
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/README.md",
       "bytes": 12393,
       "sha256": "031809346b4d2dc86913b544808b7e2265070a9a43cf96a3acb750b653f42c85"
@@ -33371,18 +33376,18 @@
     },
     {
       "path": "spikes/stack/Makefile",
-      "bytes": 3017,
-      "sha256": "8162a46b9d2dfc9466d02c41edf7316d7da1f989c9a7d6c33c8af15f2d380ad0"
+      "bytes": 5561,
+      "sha256": "9c90091bca94cd921556f9557838c54ed09a0aaa0e6f5c62bcddfba96a413f5e"
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 13086,
-      "sha256": "8d187926f6e255b1e610462396d1acdef3cc7d8cb326359b23bfcef6c0d806ea"
+      "bytes": 14624,
+      "sha256": "d2959b5757975742c94dc939a3529eebd1448e33fa1c7f9ab265f2e22a46c6b3"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
-      "bytes": 29995,
-      "sha256": "629827312f6314b76cfc328366105aecc886ea86c5dec318d295d34f67fc2e2f"
+      "bytes": 36984,
+      "sha256": "588aa662e0ca48c030b739056b6f44cf8aede87f924dffa68ac935bd75142721"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases2.java",

@@ -400,18 +400,25 @@ public final class Cases {
 
     // ------------------------------------------------------------ STACK-005
 
-    /** One STACK-005 trial: inject an async exception at dispatcher step {@code at}. */
-    private static String stack005Trial(long at, boolean resetThunkOnUnwind) {
-        Machine.Config cfg = new Machine.Config();
-        cfg.resetThunkOnUnwind = resetThunkOnUnwind;
-        // Bounce after every accelerator step. This is a strict refinement of the
-        // frozen fuel bound (bounce at or before 64), so every state transition
-        // becomes a safe point and injection can target each one.
-        cfg.yieldEvery = 1;
-        cfg.stepBudget = 200000;
-        Machine m = new Machine(cfg);
-        Closure t = m.heap.thunk("t", Progs.effectThunkBody(m, "E", 6, Integer.valueOf(42)), false);
+    /** A STACK-005 program: the shared thunk and the fiber entry block. */
+    private record Prog005(Closure thunk, Block entry) {}
 
+    /**
+     * THE program STACK-005 exercises, built in exactly one place: a thunk with
+     * one observable effect, forced under two NESTED catch frames, so an async
+     * unwind is caught, the thunk re-forced, and caught again.
+     *
+     * <p>2026-09-05. This method exists because the step-count probe and the
+     * sweep used to construct DIFFERENT programs. The probe measured a
+     * single-catch, single-force program (13 dispatcher steps) while the sweep
+     * injected into this one (17). The shipped claim "injected at EVERY one of
+     * 14 state transitions ... exhaustive ... not a sample" was therefore false:
+     * the sweep stopped at index 13 and never targeted the last transitions.
+     * Probe and sweep now share this builder, so the measured bound and the
+     * swept program cannot drift apart again.
+     */
+    private static Prog005 stack005Program(Machine m) {
+        Closure t = m.heap.thunk("t", Progs.effectThunkBody(m, "E", 6, Integer.valueOf(42)), false);
         Block done = Progs.done("end");
         Block second = Progs.catchB(m,
                 Progs.force(m, t, g -> done),
@@ -419,8 +426,31 @@ public final class Cases {
         Block prog = Progs.catchB(m,
                 Progs.force(m, t, g -> second),
                 g -> second);
+        return new Prog005(t, prog);
+    }
 
-        Fiber f = m.newFiber(prog);
+    /**
+     * The config every STACK-005 run uses. {@code bounceEveryStep} refines the
+     * frozen fuel bound (bounce at or before {@link Thresholds#DIRECT_CALL_FUEL})
+     * down to a bounce after every accelerator step, so every state transition
+     * becomes a safe point and an injection can target each one. Shared so the
+     * probe measures the step count under the same regime the sweep runs in.
+     */
+    private static Machine.Config stack005Config(boolean bounceEveryStep) {
+        Machine.Config cfg = new Machine.Config();
+        cfg.stepBudget = 200000;
+        if (bounceEveryStep) cfg.yieldEvery = 1;
+        return cfg;
+    }
+
+    /** One STACK-005 trial: inject an async exception at dispatcher step {@code at}. */
+    private static String stack005Trial(long at, boolean resetThunkOnUnwind) {
+        Machine.Config cfg = stack005Config(true);
+        cfg.resetThunkOnUnwind = resetThunkOnUnwind;
+        Machine m = new Machine(cfg);
+        Prog005 p = stack005Program(m);
+
+        Fiber f = m.newFiber(p.entry());
         if (at >= 0) { m.injectAtStep = at; m.injectExc = new HsExc("ThreadKilled"); }
         try {
             m.run(f);
@@ -429,11 +459,13 @@ public final class Cases {
         } catch (StackOverflowError e) {
             return "HOST-STACK-OVERFLOW";
         }
-        if (t.kind == Kind.BLACKHOLE) return "BLACKHOLE-LEFT";
+        // A row whose injection never arrived tests nothing. Report it as its own
+        // outcome so it can never be counted as a pass.
+        if (at >= 0 && m.deliveries == 0) return "NOT-DELIVERED";
+        if (p.thunk().kind == Kind.BLACKHOLE) return "BLACKHOLE-LEFT";
 
         // Recovery: a fresh fiber forces the thunk again.
-        Machine.Config rec = new Machine.Config();
-        Fiber r = m.newFiber(Progs.force(m, t, g -> Progs.done(g.ret)));
+        Fiber r = m.newFiber(Progs.force(m, p.thunk(), g -> Progs.done(g.ret)));
         try {
             m.run(r);
         } catch (Invariant e) {
@@ -442,14 +474,14 @@ public final class Cases {
         return "value=" + valueOf(r.ret) + " effects=" + m.effects;
     }
 
-    /** Did an injection at {@code at} actually get delivered under the frozen fuel? */
+    /**
+     * Did an injection at {@code at} actually get delivered under the frozen
+     * fuel? Same program as the sweep, run under fuel = 64 with no extra
+     * yielding, so the granularity note below describes that same program.
+     */
     private static boolean stack005Delivered(long at) {
-        Machine.Config cfg = new Machine.Config();      // fuel = 64, no extra yielding
-        cfg.stepBudget = 200000;
-        Machine m = new Machine(cfg);
-        Closure t = m.heap.thunk("t", Progs.effectThunkBody(m, "E", 6, Integer.valueOf(42)), false);
-        Block done = Progs.done("end");
-        Fiber f = m.newFiber(Progs.catchB(m, Progs.force(m, t, g -> done), g -> done));
+        Machine m = new Machine(stack005Config(false));   // fuel = 64
+        Fiber f = m.newFiber(stack005Program(m).entry());
         m.injectAtStep = at;
         m.injectExc = new HsExc("ThreadKilled");
         m.run(f);
@@ -458,36 +490,45 @@ public final class Cases {
 
     public static Chk stack005() {
         Chk c = new Chk("STACK-005");
-        // How many dispatcher steps does an undisturbed run take?
-        Machine.Config probe = new Machine.Config();
-        probe.yieldEvery = 1;
-        Machine pm = new Machine(probe);
-        Closure pt = pm.heap.thunk("t", Progs.effectThunkBody(pm, "E", 6, Integer.valueOf(42)), false);
-        Block pdone = Progs.done("end");
-        Fiber pf = pm.newFiber(Progs.catchB(pm, Progs.force(pm, pt, g -> pdone), g -> pdone));
+        // How many dispatcher steps does an undisturbed run take? Measured on the
+        // SAME program, built by the SAME method, that the sweep injects into.
+        Machine pm = new Machine(stack005Config(true));
+        Fiber pf = pm.newFiber(stack005Program(pm).entry());
         pm.run(pf);
+        // f.steps counts executed blocks, so the transitions are indices
+        // 0 .. total-1. Index `total` is past the end: an injection there is
+        // never delivered, and sweeping it would add a vacuous row.
         long total = pf.steps;
 
         int bad = 0;
+        int vacuous = 0;
         List<String> badDetail = new ArrayList<>();
-        for (long i = 0; i <= total; i++) {
+        for (long i = 0; i < total; i++) {
             String r = stack005Trial(i, true);
+            if (r.equals("NOT-DELIVERED")) vacuous++;
             if (!r.equals("value=42 effects=[E]")) { bad++; if (badDetail.size() < 5) badDetail.add("step " + i + " -> " + r); }
         }
-        c.arch("async exception injected at EVERY one of " + (total + 1)
-               + " state transitions leaves the thunk recoverable "
+        c.arch("async exception injected at EVERY one of " + total
+               + " state transitions of the swept program leaves the thunk recoverable "
                + "(value=42, effect performed exactly once)", bad == 0);
+        c.arch("every one of those " + total + " indices actually delivered the injected "
+               + "exception; no index passed vacuously", vacuous == 0);
         if (bad > 0) c.note("first divergences: " + badDetail);
         c.note("injection is exhaustive over the fiber's dispatcher steps for this "
-               + "program, not a sample: every step index 0.." + total + " was used");
+               + "program, not a sample: an undisturbed run of the SWEPT program takes "
+               + total + " dispatcher steps and every step index 0.." + (total - 1)
+               + " was used. The step count is measured by running the program the sweep "
+               + "injects into (stack005Program), not a smaller stand-in, so the bound and "
+               + "the sweep cannot drift apart. Index " + total + " is past the last "
+               + "transition, is never delivered, and is deliberately NOT swept.");
 
         // How coarse is delivery under the FROZEN fuel of 64, with no extra yielding?
         int firedAtFuel64 = 0;
-        for (long i = 0; i <= total; i++) if (stack005Delivered(i)) firedAtFuel64++;
+        for (long i = 0; i < total; i++) if (stack005Delivered(i)) firedAtFuel64++;
         c.note("poll granularity: with the frozen direct-call fuel " + Thresholds.DIRECT_CALL_FUEL
                + " and no extra yielding, this " + total + "-step program has too few "
                + "bounces to receive an arrival at most step indices: only " + firedAtFuel64
-               + " of " + (total + 1) + " injection points are delivered at all. The sweep "
+               + " of " + total + " injection points are delivered at all. The sweep "
                + "above therefore bounces after EVERY step, which is a strict refinement of "
                + "the fuel bound (bounce at or before 64) and gives the strictest possible "
                + "preemption. Delivery latency under fuel=64 is measured in STACK-010.");
@@ -540,37 +581,90 @@ public final class Cases {
 
     /**
      * Concurrent STACK-006. Two fibers race the same thunk. The search is
-     * exhaustive over all schedules with at most two preemptions, drawn from the
-     * scheduling points of the unpreempted run, with the accelerator bouncing
-     * after every single step (a strict refinement of the fuel bound, so it
-     * explores a superset of the schedules fuel=64 permits).
+     * exhaustive over all preemption schedules with at most three preemptions,
+     * with the accelerator bouncing after every single step (a strict refinement
+     * of the fuel bound, so it explores a superset of the schedules fuel=64
+     * permits).
+     *
+     * <p>2026-09-05, two corrections to what this case REPORTS (the space itself
+     * is unchanged and is not shrunk):
+     * <ul>
+     *   <li>The candidate index range used to be derived from the UNPREEMPTED
+     *       base run. Preempting can lengthen a run, so indices past the base
+     *       run's length were never candidates and the tail of the longest
+     *       schedules could not be targeted. The range is now a fixpoint over
+     *       the longest run in the space.</li>
+     *   <li>N was reported as if it were the coverage. It is not: preempting at
+     *       an index where the target fiber is not RUNNABLE is a no-op, so many
+     *       encodings denote the same execution. The DISTINCT fiber-execution
+     *       trace count is now reported next to N, and it is the smaller,
+     *       honest number.</li>
+     * </ul>
      */
     public static Chk stack006b() {
         Chk c = new Chk("STACK-006/concurrent");
 
-        int base = raceEffects(List.of(), true, false);
-        int t0 = lastSchedulingPoints;
-        List<int[]> schedules = new ArrayList<>();
-        schedules.add(new int[0]);
-        for (int i = 0; i < t0; i++) schedules.add(new int[] { i });
-        for (int i = 0; i < t0; i++) for (int j = i + 1; j < t0; j++) schedules.add(new int[] { i, j });
-        for (int i = 0; i < t0; i++) for (int j = i + 1; j < t0; j++)
-            for (int k = j + 1; k < t0; k++) schedules.add(new int[] { i, j, k });
+        // Candidate preemption indices must reach the end of the LONGEST run in
+        // the space, not just the base run. Widen until the longest run observed
+        // no longer exceeds the range that produced it.
+        int basePoints = raceRun(List.of(), true, false).points();
+        int points = basePoints;
+        List<int[]> schedules = schedulesUpTo3(points);
+        int rounds = 0;
+        boolean converged = false;
+        while (rounds++ < 8) {
+            schedules = schedulesUpTo3(points);
+            int longest = 0;
+            for (int[] s : schedules) {
+                List<Integer> at = intList(s);
+                longest = Math.max(longest, raceRun(at, true, false).points());
+                longest = Math.max(longest, raceRun(at, false, true).points());
+            }
+            if (longest <= points) { converged = true; break; }
+            points = longest;
+        }
+        if (!converged) {
+            // Keep the enumeration and the reported range consistent even when the
+            // range is not known to be closed.
+            schedules = schedulesUpTo3(points);
+            c.unresolved("the preemption index range did not reach a fixpoint in "
+                    + rounds + " rounds; the search space is not known to be closed");
+        }
 
         int worst = 0;
         int[] worstSched = null;
+        int longestClaim = 0;
+        java.util.Set<String> traces = new java.util.LinkedHashSet<>();
         for (int[] s : schedules) {
-            int e = raceEffects(intList(s), true, false);
-            if (e > worst) { worst = e; worstSched = s; }
+            Race r = raceRun(intList(s), true, false);
+            traces.add(r.trace());
+            longestClaim = Math.max(longestClaim, r.points());
+            if (r.effects() > worst) { worst = r.effects(); worstSched = s; }
         }
         c.arch("no duplicate effect under noDuplicate in any explored schedule "
                + "(max effect count " + worst + ")", worst <= 1);
-        c.note("N = " + schedules.size() + " schedules, exhaustive over ALL schedules with "
-               + "<= 3 preemptions among the " + t0 + " scheduling points of the base run. "
-               + "This is a complete search of that space, not a sample, so no 3/N "
-               + "confidence bound applies to it; equally it says nothing about "
+        c.note("N = " + schedules.size() + " preemption schedules, exhaustive over ALL "
+               + "schedules with <= 3 preemptions among the " + points + " candidate "
+               + "indices 0.." + (points - 1) + ". N IS NOT THE COVERAGE: preempting at an "
+               + "index where the target fiber is not RUNNABLE is a no-op, so those "
+               + schedules.size() + " encodings collapse to " + traces.size()
+               + " DISTINCT fiber-execution traces. " + traces.size() + " is the size of "
+               + "the space actually searched; " + schedules.size() + " is only how it was "
+               + "enumerated. This is a complete search of that space, not a sample, so no "
+               + "3/N confidence bound applies to it; equally it says nothing about "
                + "schedules with 4 or more preemptions, about more than two fibers, or "
                + "about the real JVM memory model.");
+        c.note("index range: the candidate indices are derived from the LONGEST run anywhere "
+               + "in the space (" + points + " scheduling points), not from the " + basePoints
+               + "-point unpreempted base run. Preemption lengthens a run, so a range taken "
+               + "from the base run leaves the tail of the longest schedules untargetable. "
+               + "The range is a fixpoint: re-enumerating over 0.." + (points - 1)
+               + " produces no run longer than " + points + " points. The longest run under "
+               + "the claim protocol itself is " + longestClaim + " points; the " + points
+               + "-point runs occur in the defect (lazy black-holing, noDuplicate removed) "
+               + "configuration used by the negative control below, and the two searches "
+               + "share one index range so the control is never searched less widely than "
+               + "the claim.");
         c.note("structural argument: the claim transition THUNK -> BLACKHOLE is a single "
                + "indivisible step of this model, so at most one fiber can observe kind "
                + "== THUNK. Whether a real JVM can make that transition indivisible at an "
@@ -578,19 +672,35 @@ public final class Cases {
                + "here.");
         c.bound("duplication freedom is established only for the modelled atomic claim; "
                 + "the real-JVM ordering obligation is deferred and unproven here");
+        c.bound("coverage is " + traces.size() + " distinct two-fiber interleavings of this "
+                + "one program, reached by <= 3 preemptions; it is not all interleavings");
 
         int dupWorst = 0;
         int[] dupSched = null;
+        java.util.Set<String> dupTraces = new java.util.LinkedHashSet<>();
         for (int[] s : schedules) {
-            int e = raceEffects(intList(s), false, true);
-            if (e > dupWorst) { dupWorst = e; dupSched = s; }
+            Race r = raceRun(intList(s), false, true);
+            dupTraces.add(r.trace());
+            if (r.effects() > dupWorst) { dupWorst = r.effects(); dupSched = s; }
         }
         c.negControl("noDuplicate / atomic claim", dupWorst > 1,
                 "with lazy black-holing and noDuplicate removed the effect count reaches "
                 + dupWorst + " (schedule preempting at " + java.util.Arrays.toString(dupSched)
-                + "); with the claim protocol it stays " + worst
+                + ", over " + dupTraces.size() + " distinct traces); with the claim protocol "
+                + "it stays " + worst
                 + " (worst schedule " + java.util.Arrays.toString(worstSched) + ")");
         return c;
+    }
+
+    /** All preemption schedules with at most three preemptions drawn from 0..t-1. */
+    private static List<int[]> schedulesUpTo3(int t) {
+        List<int[]> schedules = new ArrayList<>();
+        schedules.add(new int[0]);
+        for (int i = 0; i < t; i++) schedules.add(new int[] { i });
+        for (int i = 0; i < t; i++) for (int j = i + 1; j < t; j++) schedules.add(new int[] { i, j });
+        for (int i = 0; i < t; i++) for (int j = i + 1; j < t; j++)
+            for (int k = j + 1; k < t; k++) schedules.add(new int[] { i, j, k });
+        return schedules;
     }
 
     private static List<Integer> intList(int[] a) {
@@ -599,10 +709,17 @@ public final class Cases {
         return l;
     }
 
-    private static int lastSchedulingPoints;
+    /**
+     * One race outcome: the effects observed, the number of scheduling points
+     * the run consumed, and the fiber-execution trace -- which fiber was stepped
+     * at each step. The trace is the run's identity: two preemption schedules
+     * that yield the same trace explored the same execution, so distinct traces,
+     * not schedule count, measure coverage.
+     */
+    private record Race(int effects, int points, String trace) {}
 
     /** Run two fibers forcing one thunk under a given preemption schedule. */
-    private static int raceEffects(List<Integer> preemptAt, boolean noDup, boolean lazy) {
+    private static Race raceRun(List<Integer> preemptAt, boolean noDup, boolean lazy) {
         Machine.Config cfg = new Machine.Config();
         cfg.yieldEvery = 1;
         cfg.lazyBlackhole = lazy;
@@ -614,6 +731,7 @@ public final class Cases {
         Fiber b = m.newFiber(Progs.force(m, t, g -> Progs.done(g.ret)));
         List<Fiber> fs = List.of(a, b);
 
+        StringBuilder trace = new StringBuilder();
         int cur = 0, t2 = 0, guard = 0;
         while (guard++ < 20000) {
             boolean any = fs.stream().anyMatch(x -> x.state == FiberState.RUNNABLE);
@@ -622,9 +740,9 @@ public final class Cases {
             if (fs.get(cur).state != FiberState.RUNNABLE) cur = 1 - cur;
             if (fs.get(cur).state != FiberState.RUNNABLE) break;
             m.step(fs.get(cur));
+            trace.append((char) ('a' + cur));
             t2++;
         }
-        lastSchedulingPoints = t2;
-        return m.effects.size();
+        return new Race(m.effects.size(), t2, trace.toString());
     }
 }
