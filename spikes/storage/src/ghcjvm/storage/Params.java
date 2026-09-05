@@ -14,13 +14,20 @@ package ghcjvm.storage;
  * @param wallSeconds frozen wall-clock ceiling for the whole harness
  * @param contractPath   path the values came from
  * @param contractSha256 sha256 of that file at extraction time
+ * @param fault          empty on the shipped path; a non-empty value is an
+ *                       injected harness fault (R7), not a frozen parameter
  */
 public record Params(
     int iterations,
     long seed,
     int wallSeconds,
     String contractPath,
-    String contractSha256) {
+    String contractSha256,
+    String fault) {
+
+  public boolean harnessFault() {
+    return fault != null && !fault.isBlank();
+  }
 
   public static Params fromArgs(String[] args, int from) {
     int iterations = -1;
@@ -28,6 +35,7 @@ public record Params(
     int wall = -1;
     String path = "?";
     String sha = "?";
+    String fault = "";
     for (int i = from; i < args.length; i++) {
       String a = args[i];
       int eq = a.indexOf('=');
@@ -42,6 +50,7 @@ public record Params(
         case "wall-seconds" -> wall = Integer.parseInt(v);
         case "contract-path" -> path = v;
         case "contract-sha256" -> sha = v;
+        case "fault" -> fault = v;
         default -> throw new IllegalArgumentException("unknown parameter: " + k);
       }
     }
@@ -49,7 +58,7 @@ public record Params(
       throw new IllegalArgumentException(
           "--iterations, --seed and --wall-seconds are mandatory; nothing is defaulted here");
     }
-    return new Params(iterations, seed, wall, path, sha);
+    return new Params(iterations, seed, wall, path, sha, fault);
   }
 
   @Override
@@ -58,6 +67,7 @@ public record Params(
         + " seed=" + seed
         + " wall_seconds_max=" + wallSeconds
         + " contract=" + contractPath
-        + " contract_sha256=" + contractSha256;
+        + " contract_sha256=" + contractSha256
+        + (harnessFault() ? " fault=" + fault : "");
   }
 }

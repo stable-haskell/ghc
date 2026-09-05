@@ -143,6 +143,16 @@ public final class DeadMain {
       System.out.println("R7 observed FAIL of DEAD-005 (STM retry not classified with live TVar root)");
     }
 
+    DeadCases.Outcome d4 = DeadCases.dead004(true);
+    System.out.println("R7 DEAD-004 resourceOnlyDeadlock " + format(d4));
+    if (!"FAIL".equals(d4.status())) {
+      System.out.println("R7 FAIL: DEAD-004 did not fail on the old resource-only predicate");
+      unseen++;
+    } else {
+      System.out.println(
+          "R7 observed FAIL of DEAD-004 (blockedDelivered=true with live ThreadId)");
+    }
+
     System.out.println("r7_unseen=" + unseen);
     return unseen == 0 ? 0 : 2;
   }

@@ -35,7 +35,7 @@ CONFIGS := host/alloc-chain slab/alloc-chain slab-fresh/alloc-chain \
            host/access-seq slab/access-seq host/access-shuf slab/access-shuf \
            host/write-ref slab/write-handle
 
-.PHONY: help all build forbidden selftest env warmed cold interp scaling dce probes footprint summary run check clean
+.PHONY: help all build forbidden selftest env warmed cold interp scaling dce probes footprint summary run check fault clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -237,10 +237,24 @@ summary: ## Assemble results/storage-measurements.txt from the raw rows
 
 run: env selftest warmed cold interp scaling dce probes footprint summary ## Every measurement, then the summary
 
+# Injected harness fault. The honest UNRESOLVED path still exits 0 (E8 has no
+# pass criterion; a completed measurement is not a semantic pass). A missing
+# measurement or thrown case must not.
+fault: build ## Inject a harness fault as data; require a non-zero process exit
+	@mkdir -p $(RESULTS)
+	@$(JAVA) $(JFLAGS) -cp $(BUILD) ghcjvm.storage.Bench env $(PARAMS) --fault=missing-measurement \
+	  > $(RESULTS)/harness-fault.txt 2>&1; \
+	R=$$?; \
+	echo "fault_exit=$$R" >> $(RESULTS)/harness-fault.txt; \
+	if [ $$R -eq 0 ]; then echo "FAULT CONTROL DID NOT FIRE (exit 0)" >&2; exit 1; fi; \
+	echo "fault control fired, exit=$$R"
+
 check: build forbidden run ## Build, bytecode check, measure. There is no pass gate here.
 	@echo
-	@echo "STOR-001 recorded measurements. This joint has NO pass criterion:"
-	@echo "nothing here selects an architecture or waives a semantic result."
+	@echo "STOR-001 recorded measurements. joint=UNRESOLVED."
+	@echo "This joint has NO pass criterion: nothing here selects an architecture"
+	@echo "or waives a semantic result. Process exit 0 means the harness completed,"
+	@echo "not that STOR-001 passed. Injected faults: make -C spikes/storage fault"
 
 clean: ## Remove build output and results
 	rm -rf $(BUILD) $(RESULTS)

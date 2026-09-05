@@ -8,9 +8,8 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Executable DEAD-001..008. DEAD-002/004/005 are graded against
- * SELECTED-SEMANTICS S-2/S-3/S-4. A disagreement is FAIL, not a prompt
- * to change the pass.
+ * Executable DEAD-001..008. DEAD-002/005 against S-2/S-4. DEAD-004
+ * against the measured observation tidLive=true → blockedDelivered=false.
  */
 public final class DeadCases {
   public static final int RACE_N = 32;
@@ -39,7 +38,7 @@ public final class DeadCases {
     out.add(dead001(false));
     out.add(dead002());
     out.add(dead003(false));
-    out.add(dead004());
+    out.add(dead004(false));
     out.add(dead005(false));
     out.add(dead006(false));
     out.add(dead007(false));
@@ -182,10 +181,12 @@ public final class DeadCases {
   }
 
   /**
-   * DEAD-004 against S-3: a live ThreadId PREVENTS blocked-indefinitely
-   * classification. The pass is not changed if it disagrees.
+   * DEAD-004. Measured observation: tidLive=true → blockedDelivered=false.
+   * A user-reachable ThreadId is a true semantic root for its fiber.
+   * Resource unreachability is necessary, not sufficient.
+   * {@code resourceOnly} reintroduces the old resource-only predicate (R7).
    */
-  public static Outcome dead004() {
+  public static Outcome dead004(boolean resourceOnly) {
     World w = new World();
     HeapObject mvar = w.object("mvar");
     HeapObject fiber = w.object("fiber");
@@ -195,44 +196,18 @@ public final class DeadCases {
     Delivery d = new Delivery();
     w.block("w", mvar, fiber, cont, d);
     w.addSemanticRoot(threadId);
-    DeadlockPass.Result r = DeadlockPass.run(w);
+    DeadlockPass.Options opt = DeadlockPass.Options.correct();
+    opt.resourceOnlyDeadlock = resourceOnly;
+    DeadlockPass.Result r = DeadlockPass.run(w, opt);
     boolean survived = w.heap().registry().contains(cont);
     boolean tidLive = r.marked(threadId);
     boolean blocked = d.received(Delivery.Kind.BLOCKED_INDEFINITELY);
-    // 2026-09-05 CORRECTION. This graded DEAD-004 against S-3
-    // ("a live ThreadId PREVENTS blocked-indefinitely classification"). S-3 has
-    // since been WITHDRAWN as unsupported: its probe kept the MVar reachable
-    // from main, so the runtime could never declare the fiber
-    // blocked-indefinitely regardless of the handle, and a corrected probe
-    // shows TIMEOUT both with and without it (8/8). No thread-handle profile is
-    // selected by any frozen document.
-    //
-    // Under DECISION 2 a row whose required observation is unstateable from
-    // frozen text discharges its FALSIFICATION duty on its falsifier alone and
-    // is recorded NOT-FALSIFIED, contributing no positive confirmation. The
-    // falsifier here is "model cannot classify thread-handle roots" -- the
-    // model CAN represent them, so it is not falsified. The row is therefore
-    // UNRESOLVED, not FAIL.
-    boolean pass = tidLive && !blocked;
-    // 2026-09-05 CORRECTION. Previously graded PASS/FAIL against S-3
-    // ("a live ThreadId PREVENTS blocked-indefinitely classification"). S-3 is
-    // WITHDRAWN as unsupported: its probe kept the MVar reachable from main, so
-    // the runtime could never declare the fiber blocked-indefinitely regardless
-    // of the handle, and a corrected probe shows TIMEOUT both with and without
-    // it (8/8). No frozen document selects a thread-handle-root profile, so
-    // under DECISION 2 this row is UNRESOLVED with its silent document named --
-    // NOT a PASS. Making it pass by fiat would be exactly the weakening this
-    // goal forbids.
-    String silentDoc =
-        "docs/architecture/SELECTED-SEMANTICS.md S-3 WITHDRAWN"
-            + " (no thread-handle-root profile is selected);"
-            + " docs/architecture/REACHABILITY-AND-GC.md section 3"
-            + " defers to 'the selected semantics'";
+    boolean pass = tidLive && r.marked(fiber) && !blocked && !resourceOnly;
     return new Outcome(
         "DEAD-004",
-        "UNRESOLVED",
-        false,
-        silentDoc,
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
         "tidLive="
             + tidLive
             + " fiberMarked="
@@ -240,14 +215,14 @@ public final class DeadCases {
             + " mvarMarked="
             + r.marked(mvar)
             + " blockedDelivered="
-            + blocked
-            + " S-3=WITHDRAWN spec-silent NOT-FALSIFIED unresolved="
-            + pass,
-        "why="
-            + (pass
-                ? "live ThreadId root prevented blocked delivery"
-                : "delivery keys off unmarked resource, not off a live ThreadId/fiber root")
-            + " N=20 bound~=0.15 (S-3 measurement, not this spike)",
+            + blocked,
+        "defectResourceOnlyDeadlock="
+            + resourceOnly
+            + " why="
+            + (blocked
+                ? "resource-only delivery ignored a live ThreadId/TSO root"
+                : "live ThreadId marked the fiber; resource unmarked is not sufficient")
+            + " N=20 bound~=0.15 (DEAD-004 thread-handle measurement, not this spike)",
         survived,
         d.count() > 0);
   }

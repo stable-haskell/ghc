@@ -44,7 +44,24 @@ public final class Bench {
 
   private Bench() {}
 
-  public static void main(String[] args) throws Exception {
+  public static void main(String[] args) {
+    int code = 1;
+    try {
+      code = run(args);
+    } catch (Throwable t) {
+      t.printStackTrace(System.err);
+      System.err.println("HARNESS-ERROR=" + t.getClass().getName() + ": " + t.getMessage());
+      code = 1;
+    }
+    System.exit(code);
+  }
+
+  /**
+   * Honest E8 path returns 0: the joint is UNRESOLVED by construction (no
+   * pass criterion), and a completed harness is not a semantic pass.
+   * Injected {@code --fault=...} or a thrown case returns non-zero.
+   */
+  static int run(String[] args) throws Exception {
     if (args.length == 0) {
       throw new IllegalArgumentException("usage: Bench <mode> [config-id] --iterations=.. ...");
     }
@@ -81,6 +98,15 @@ public final class Bench {
     } else {
       System.out.println("WALL-BUDGET-EXCEEDED  = no");
     }
+    System.out.println("joint=UNRESOLVED");
+    System.out.println(
+        "joint_reason=E8 has no pass criterion; measurements inform, they do not gate");
+    if (p.harnessFault()) {
+      System.out.println("HARNESS-FAULT=" + p.fault());
+      System.out.println("HARNESS-FAULT-DETAIL=required measurement missing (injected as data)");
+      return 2;
+    }
+    return 0;
   }
 
   // ------------------------------------------------------------------ modes

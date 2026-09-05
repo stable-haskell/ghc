@@ -27,6 +27,8 @@ SELFTEST	slab-structural-walk	PASS	threw: structural verification failed: slab/a
 SELFTEST	positive-control	PASS	a correct run is accepted
 
 SINK                  = 535265652
-jvm_invocation_wall_s = 0.043
+jvm_invocation_wall_s = 0.063
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
+joint=UNRESOLVED
+joint_reason=E8 has no pass criterion; measurements inform, they do not gate

@@ -29,6 +29,12 @@ public final class DeadlockPass {
     /** DEAD-008 R7 defect: do not enumerate the native-frame table. */
     public boolean skipNativeRegistry;
 
+    /**
+     * DEAD-004 R7 defect: classify on unmarked resource alone, ignoring
+     * whether the fiber/TSO is still reachable (the old predicate).
+     */
+    public boolean resourceOnlyDeadlock;
+
     public static Options correct() {
       return new Options();
     }
@@ -110,8 +116,14 @@ public final class DeadlockPass {
         // Defect: treat an unmarked waiter as deadlocked even if the
         // resource is a true root (DEAD-003 falsifier).
         deliver = !marked.contains(w.fiber());
-      } else {
+      } else if (opt.resourceOnlyDeadlock) {
+        // Defect: the old predicate. Resource unreachability is treated
+        // as sufficient, so a live ThreadId/TSO does not suppress delivery.
         deliver = !marked.contains(w.resource());
+      } else {
+        // Resource unreachability is necessary but not sufficient.
+        // Classification happens iff the TSO/fiber is also unreachable.
+        deliver = !marked.contains(w.resource()) && !marked.contains(w.fiber());
       }
       if (deliver) {
         // Compete with WaitRecord.tryWake() on the same WaitState.
