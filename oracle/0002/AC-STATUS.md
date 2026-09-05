@@ -17,13 +17,34 @@ property its criterion claims.
 | 1 | hook demonstrated after unarisation, with sentinel | WEAK | F6 |
 | 2 | general backend has no GHC-internal dependency | NOT DEMONSTRATED | F4 |
 | 3 | no Cmm/native/info-table detail in what is emitted | NOT DEMONSTRATED | F9 |
-| 4 | byte-identical bundles, 3 builds, distinct paths | NOT DEMONSTRATED | F2, F8, F7 |
+| 4 | byte-identical bundles, 3 builds, distinct paths | NOT DEMONSTRATED; F2 fixed, needs re-run | F8, F7 |
 | 5 | deterministic, referentially complete symbols | NOT DEMONSTRATED | F5 |
-| 6 | unsupported STG forms fail with precise diagnostics | NOT DEMONSTRATED | F1, F3 |
+| 6 | unsupported STG forms fail with precise diagnostics | NOT DEMONSTRATED; F1 fixed | F3 |
 | 7 | native GHC green; disabled path non-invasive | PARTIAL | F10 |
 | 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
 | 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
 | 10 | independent review finds no unresolved critical/high | REFUTED | 2 CRITICAL, 6 HIGH |
+
+## Both CRITICAL findings are now fixed, and neither criterion is restored
+
+F1 is fixed in `f733f55d` and F2 in `fa98affe`, each with a test written first
+and OBSERVED FAILING against the shipped code. The criteria stay NOT
+DEMONSTRATED regardless, because a criterion here is a statement about
+artifacts, and the recorded AC4/AC6 artifacts were produced by the defective
+code. AC4 additionally still carries F8 and F7.
+
+Fixing F1 changed the published bundle hash from `a5f21b43...` to
+`92e8d2d1...`: the scan now sees `+##` in C1Prim, present since slice 2 and
+never classified because it was never visible, and F2 puts a body digest in the
+bundle. Every recorded artifact naming the old hash is stale.
+
+Two things worth keeping from the repair. The first F2 test PASSED against the
+broken code -- name-only stubs happened to drop C6Xmod's content-derived ref
+lines, so the green said nothing about bodies; the committed test holds
+exports, refs and verdicts fixed and varies only a body. And the first F1 fix
+over-corrected: letting whitespace span newlines made `:: GHC.Internal.Prim.Addr#`
+match the next line's `[GblId, ...]`, inventing an `Addr#` application in all
+seven modules. Over-refusal is safer than under-refusal and still wrong.
 
 ## The two CRITICAL findings, confirmed by the supervisor against source
 
