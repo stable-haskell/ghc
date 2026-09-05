@@ -8,12 +8,19 @@
 ORACLE_GHC ?= /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
 PYTHON     ?= python3
 OBSERVE    := $(PYTHON) observe.py
-OUT        := observed
-BUILD      := build
+# 2026-09-06. Was `:=`, which IGNORES the environment. The periodic review
+# fixed exactly this in patches/ghc/corpus/Makefile and the sentinel was not
+# touched -- a repair applied to one of two identical sites, which is the
+# process gap that review named.
+OUT        ?= observed
+BUILD      ?= build
 
 # Pretty-printer only; not an optimisation level. Needles do not require it.
 DUMP_PP    := -dsuppress-uniques
-GHC_FLAGS  := -O0 -c -fforce-recomp $(DUMP_PP)
+# -v0: the corpus rules gained this for the same reason (ninth review,
+# finding 3 / tenth, finding 3). Diagnostics on stdout ahead of a dump are a
+# hazard wherever a dump is scanned by substring.
+GHC_FLAGS  := -O0 -c -fforce-recomp -v0 $(DUMP_PP)
 
 .PHONY: help verify-oracle pre post final disabled compare compare-final selftest check clean
 
@@ -36,25 +43,25 @@ $(OUT)/pre.txt: $(BUILD)/Sentinel.hs | $(OUT) verify-oracle
 	# Capture WITHOUT a pipeline. $$? is the compiler; never PIPESTATUS.
 	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-from-core \
 	  -odir $(BUILD) -hidir $(BUILD) $(BUILD)/Sentinel.hs \
-	  > $(OUT)/pre.txt 2>&1; \
+	  > $(OUT)/pre.txt 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/pre.exit; exit $$R
 
 $(OUT)/post.txt: $(BUILD)/Sentinel.hs | $(OUT) verify-oracle
 	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-unarised \
 	  -odir $(BUILD) -hidir $(BUILD) $(BUILD)/Sentinel.hs \
-	  > $(OUT)/post.txt 2>&1; \
+	  > $(OUT)/post.txt 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/post.exit; exit $$R
 
 $(OUT)/final.txt: $(BUILD)/Sentinel.hs | $(OUT) verify-oracle
 	$(ORACLE_GHC) $(GHC_FLAGS) -ddump-stg-final \
 	  -odir $(BUILD) -hidir $(BUILD) $(BUILD)/Sentinel.hs \
-	  > $(OUT)/final.txt 2>&1; \
+	  > $(OUT)/final.txt 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/final.exit; exit $$R
 
 $(OUT)/disabled.txt: $(BUILD)/Sentinel.hs | $(OUT) verify-oracle
 	$(ORACLE_GHC) -O0 -c -fforce-recomp \
 	  -odir $(BUILD) -hidir $(BUILD) $(BUILD)/Sentinel.hs \
-	  > $(OUT)/disabled.txt 2>&1; \
+	  > $(OUT)/disabled.txt 2> $@.diag; \
 	R=$$?; echo $$R > $(OUT)/disabled.exit; exit $$R
 
 pre: $(OUT)/pre.txt ## Dump Initial STG (pre-unarise)
