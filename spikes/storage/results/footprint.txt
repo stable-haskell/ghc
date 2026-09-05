@@ -31,11 +31,11 @@ FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B
 FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
 
 SINK                  = 17925233899
-jvm_invocation_wall_s = 0.698
+jvm_invocation_wall_s = 0.800
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 ## why the slab figure exceeds its logical 8 bytes per node
 # The arena is one flat int[]. At -Xms1g -Xmx1g the ergonomic

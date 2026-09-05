@@ -1,9 +1,18 @@
 # STOR-001 storage microbenchmark - RECORDED MEASUREMENTS
 #
-# THIS JOINT HAS NO PASS CRITERION. Per
-# agent-scratch/goal-0001/FREEZE-CRITERIA.md (E8, pre-registered before
-# any result existed), E8 informs fallback tradeoffs only. That sentence
-# is not in oracle/0001/contract.json.
+# joint=PASS-WITH-BOUND
+# BOUND: NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records
+# raw measurements under the frozen seed, iteration and wall pins and
+# asserts only that no semantic waiver was taken from speed. The numbers
+# rank, select and authorize nothing.
+#
+# The header here previously read THIS JOINT HAS NO PASS CRITERION,
+# citing FREEZE-CRITERIA.md (E8). Superseded 2026-09-05 by the governor
+# ruling: FREEZE-CRITERIA.md:259-283 WITHDREW its own PASS/FAIL
+# vocabulary in favour of the contract before any result existed, and
+# goals/0001-...:103 states a checkable criterion -- measurements and
+# host configuration recorded without turning speed into a semantic
+# waiver. That criterion was met; its falsifier did not occur.
 # Explicitly prohibited by the frozen criteria and not done here:
 #   - selecting an architecture on this benchmark alone
 #   - using speed to waive any of E1-E7
@@ -27,27 +36,27 @@ storage_wall_seconds_max = 120
 # configuration per JVM. Pooled sample below; per-JVM medians follow, because
 # process-to-process variation is not visible in a pooled sample.
 
-host/alloc-chain          N=500   min=    3.134  p25=    9.090  med=   13.508  p75=   14.783  p95=   28.843  max=  145.371  mean=   14.331  sd=  11.577
-slab/alloc-chain          N=500   min=    1.013  p25=    1.066  med=    1.182  p75=    1.608  p95=    2.689  max=   22.144  mean=    1.548  sd=   1.303
-slab-fresh/alloc-chain    N=500   min=    1.742  p25=    2.258  med=    2.505  p75=    2.897  p95=    4.137  max=   22.876  mean=    2.814  sd=   1.449
-host/access-seq           N=500   min=    2.163  p25=    3.768  med=    4.627  p75=    4.835  p95=    6.589  max=  600.290  mean=    5.697  sd=  26.735
-slab/access-seq           N=500   min=    2.337  p25=    2.978  med=    3.918  p75=    5.164  p95=    5.996  max=   26.478  mean=    4.290  sd=   2.224
-host/access-shuf          N=500   min=   10.974  p25=   23.379  med=   26.231  p75=   37.427  p95=   62.681  max=  185.802  mean=   32.837  sd=  16.406
-slab/access-shuf          N=500   min=    7.916  p25=   12.723  med=   13.145  p75=   16.982  p95=   27.395  max=   58.513  mean=   15.649  sd=   6.764
-host/write-ref            N=500   min=    6.557  p25=    8.563  med=    9.730  p75=   11.334  p95=   14.274  max=   35.179  mean=   10.270  sd=   2.720
-slab/write-handle         N=500   min=    1.370  p25=    1.696  med=    1.723  p75=    2.070  p95=    3.857  max=   13.055  mean=    2.121  sd=   1.179
+host/alloc-chain          N=500   min=    3.286  p25=    6.796  med=    8.352  p75=   12.703  p95=   15.649  max=   22.226  mean=    9.623  sd=   3.504
+slab/alloc-chain          N=500   min=    1.056  p25=    1.063  med=    1.089  p75=    1.173  p95=    1.927  max=   12.876  mean=    1.267  sd=   0.831
+slab-fresh/alloc-chain    N=500   min=    1.819  p25=    2.135  med=    2.343  p75=    2.810  p95=    4.162  max=   14.506  mean=    2.683  sd=   1.114
+host/access-seq           N=500   min=    2.182  p25=    2.296  med=    2.616  p75=    4.638  p95=    5.040  max=   15.635  mean=    3.375  sd=   1.314
+slab/access-seq           N=500   min=    2.336  p25=    2.900  med=    2.935  p75=    4.022  p95=    5.704  max=   82.276  mean=    4.283  sd=   6.004
+host/access-shuf          N=500   min=   13.490  p25=   25.483  med=   30.585  p75=   41.346  p95=   59.750  max=  105.725  mean=   34.672  sd=  13.059
+slab/access-shuf          N=500   min=    7.870  p25=   10.458  med=   13.273  p75=   16.289  p95=   22.448  max=   36.732  mean=   14.153  sd=   4.672
+host/write-ref            N=500   min=    6.716  p25=    8.839  med=   10.465  p75=   12.779  p95=   16.034  max=   49.117  mean=   11.153  sd=   3.398
+slab/write-handle         N=500   min=    1.580  p25=    1.611  med=    1.639  p75=    1.732  p95=    3.406  max=   20.373  mean=    2.006  sd=   1.451
 
 ## warmed, distribution of the 5 per-JVM medians (cross-process variance)
 
-host/alloc-chain          N=5     min=   10.565  p25=   11.245  med=   12.720  p75=   14.148  p95=   14.189  max=   14.189  mean=   12.573  sd=   1.652
-slab/alloc-chain          N=5     min=    1.075  p25=    1.143  med=    1.167  p75=    1.188  p95=    1.319  max=    1.319  mean=    1.178  sd=   0.090
-slab-fresh/alloc-chain    N=5     min=    2.275  p25=    2.359  med=    2.632  p75=    2.693  p95=    2.726  max=    2.726  mean=    2.537  sd=   0.206
-host/access-seq           N=5     min=    4.357  p25=    4.579  med=    4.586  p75=    4.692  p95=    4.697  max=    4.697  mean=    4.582  sd=   0.138
-slab/access-seq           N=5     min=    3.566  p25=    3.678  med=    4.101  p75=    4.105  p95=    4.205  max=    4.205  mean=    3.931  sd=   0.288
-host/access-shuf          N=5     min=   24.961  p25=   25.075  med=   25.843  p75=   29.918  p95=   31.410  max=   31.410  mean=   27.441  sd=   3.008
-slab/access-shuf          N=5     min=   10.647  p25=   13.060  med=   13.071  p75=   15.381  p95=   15.820  max=   15.820  mean=   13.596  sd=   2.085
-host/write-ref            N=5     min=    8.700  p25=    9.269  med=   10.000  p75=   10.155  p95=   10.162  max=   10.162  mean=    9.657  sd=   0.650
-slab/write-handle         N=5     min=    1.698  p25=    1.707  med=    1.711  p75=    1.714  p95=    2.120  max=    2.120  mean=    1.790  sd=   0.184
+host/alloc-chain          N=5     min=    6.934  p25=    8.477  med=    8.611  p75=    9.034  p95=    9.482  max=    9.482  mean=    8.508  sd=   0.964
+slab/alloc-chain          N=5     min=    1.063  p25=    1.072  med=    1.127  p75=    1.158  p95=    1.160  max=    1.160  mean=    1.116  sd=   0.046
+slab-fresh/alloc-chain    N=5     min=    2.244  p25=    2.252  med=    2.307  p75=    2.530  p95=    2.571  max=    2.571  mean=    2.381  sd=   0.158
+host/access-seq           N=5     min=    2.368  p25=    2.668  med=    2.772  p75=    3.185  p95=    4.395  max=    4.395  mean=    3.078  sd=   0.792
+slab/access-seq           N=5     min=    2.909  p25=    2.921  med=    2.957  p75=    2.968  p95=    3.178  max=    3.178  mean=    2.987  sd=   0.110
+host/access-shuf          N=5     min=   28.917  p25=   29.455  med=   29.657  p75=   30.907  p95=   33.314  max=   33.314  mean=   30.450  sd=   1.759
+slab/access-shuf          N=5     min=   10.615  p25=   11.072  med=   13.078  p75=   14.345  p95=   16.320  max=   16.320  mean=   13.086  sd=   2.356
+host/write-ref            N=5     min=    8.713  p25=    9.848  med=   10.930  p75=   11.021  p95=   11.799  max=   11.799  mean=   10.462  sd=   1.199
+slab/write-handle         N=5     min=    1.624  p25=    1.630  med=    1.632  p75=    1.692  p95=    1.703  max=    1.703  mean=    1.656  sd=   0.038
 
 ## garbage collection observed during each measured phase, per JVM invocation
 # The two representations are NOT symmetric here and the asymmetry is the
@@ -70,30 +79,30 @@ slab/write-handle              0/0           0/0           0/0           0/0    
 # rep 0 is the first execution of that loop in that process. These are
 # reported separately from the warmed numbers and are never mixed with them.
 
-host/alloc-chain          reps(ns/op) =    52.814     13.467     13.403      8.308     14.734
-slab/alloc-chain          reps(ns/op) =    72.014      6.762      6.510      6.808      7.600
-slab-fresh/alloc-chain    reps(ns/op) =    42.989      9.937      8.701      7.146      7.282
-host/access-seq           reps(ns/op) =    22.253      6.590      4.471     10.148      3.893
-slab/access-seq           reps(ns/op) =    22.565     25.373      4.127     36.825     12.516
-host/access-shuf          reps(ns/op) =   142.983    319.674    523.243    155.656    100.260
-slab/access-shuf          reps(ns/op) =    30.054     37.280     18.558     10.341     17.396
-host/write-ref            reps(ns/op) =    42.183     17.968     61.053     12.876     12.641
-slab/write-handle         reps(ns/op) =    38.535     75.534      5.056     27.774     72.273
+host/alloc-chain          reps(ns/op) =    43.673     15.713     15.019     10.064      7.034
+slab/alloc-chain          reps(ns/op) =    34.223      8.707      9.597      6.425      8.872
+slab-fresh/alloc-chain    reps(ns/op) =    35.024      7.842      8.082      6.847     15.408
+host/access-seq           reps(ns/op) =    14.519      3.123      2.793      2.907      3.094
+slab/access-seq           reps(ns/op) =    26.345      4.597      4.705      5.024      3.548
+host/access-shuf          reps(ns/op) =    73.647     62.592     44.443     34.303     43.610
+slab/access-shuf          reps(ns/op) =    19.489     27.358     20.153     14.812     26.881
+host/write-ref            reps(ns/op) =    66.768     39.002     21.399     14.188     17.206
+slab/write-handle         reps(ns/op) =    33.033      9.038      6.000      5.477      5.228
 
 ## dead-code-elimination control: identical loop, consumed vs discarded, 10 JVMs
 
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-DCE	consumed_med_ns=52459	discarded_med_ns=41	ratio=1279.49
-DCE	consumed_med_ns=63042	discarded_med_ns=41	ratio=1537.61
-DCE	consumed_med_ns=63042	discarded_med_ns=42	ratio=1501.00
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-DCE	consumed_med_ns=52500	discarded_med_ns=41	ratio=1280.49
-DCE	consumed_med_ns=62958	discarded_med_ns=62917	ratio=1.00
-DCE	consumed_med_ns=52458	discarded_med_ns=41	ratio=1279.46
-DCE	consumed_med_ns=52416	discarded_med_ns=41	ratio=1278.44
+DCE	consumed_med_ns=86917	discarded_med_ns=86958	ratio=1.00
+DCE	consumed_med_ns=87166	discarded_med_ns=41	ratio=2126.00
+DCE	consumed_med_ns=85833	discarded_med_ns=41	ratio=2093.49
+DCE	consumed_med_ns=88000	discarded_med_ns=41	ratio=2146.34
+DCE	consumed_med_ns=86208	discarded_med_ns=41	ratio=2102.63
+DCE	consumed_med_ns=86667	discarded_med_ns=41	ratio=2113.83
+DCE	consumed_med_ns=86125	discarded_med_ns=86625	ratio=0.99
+DCE	consumed_med_ns=86584	discarded_med_ns=86500	ratio=1.00
+DCE	consumed_med_ns=77625	discarded_med_ns=42	ratio=1848.21
+DCE	consumed_med_ns=86041	discarded_med_ns=85792	ratio=1.00
 
-# the discarded loop was eliminated in 9 of 10 JVM
+# the discarded loop was eliminated in 6 of 10 JVM
 # invocations, and survived in the rest. Whether an unconsumed loop is
 # deleted is therefore NOT stable across processes at this configuration,
 # which is why the harness never relies on the JIT having kept a loop and
@@ -105,28 +114,28 @@ DCE	consumed_med_ns=52416	discarded_med_ns=41	ratio=1278.44
 
 ## scaling probe: ns/op at 1x, 2x and 4x the frozen iteration count
 
-SCALE	host/alloc-chain        	1x= 13.458 ns/op	2x= 14.403 ns/op	4x=  6.024 ns/op	total_2x/1x= 2.14	total_4x/1x= 1.79
+SCALE	host/alloc-chain        	1x= 10.813 ns/op	2x=  8.577 ns/op	4x=  3.403 ns/op	total_2x/1x= 1.59	total_4x/1x= 1.26
 SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/12 ms	4x=0 coll/0 ms
-SCALE	slab/alloc-chain        	1x=  1.192 ns/op	2x=  1.070 ns/op	4x=  1.266 ns/op	total_2x/1x= 1.80	total_4x/1x= 4.25
+SCALE	slab/alloc-chain        	1x=  1.062 ns/op	2x=  1.180 ns/op	4x=  1.319 ns/op	total_2x/1x= 2.22	total_4x/1x= 4.97
 SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab-fresh/alloc-chain  	1x=  2.879 ns/op	2x=  2.825 ns/op	4x=  3.083 ns/op	total_2x/1x= 1.96	total_4x/1x= 4.28
+SCALE	slab-fresh/alloc-chain  	1x=  2.694 ns/op	2x=  3.910 ns/op	4x=  2.809 ns/op	total_2x/1x= 2.90	total_4x/1x= 4.17
 SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-seq         	1x=  2.953 ns/op	2x=  4.622 ns/op	4x=  4.886 ns/op	total_2x/1x= 3.13	total_4x/1x= 6.62
+SCALE	host/access-seq         	1x=  2.583 ns/op	2x=  4.526 ns/op	4x=  4.571 ns/op	total_2x/1x= 3.50	total_4x/1x= 7.08
 SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-seq         	1x=  3.810 ns/op	2x=  3.394 ns/op	4x=  3.756 ns/op	total_2x/1x= 1.78	total_4x/1x= 3.94
+SCALE	slab/access-seq         	1x=  4.570 ns/op	2x=  3.138 ns/op	4x=  3.716 ns/op	total_2x/1x= 1.37	total_4x/1x= 3.25
 SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-shuf        	1x= 28.828 ns/op	2x= 33.542 ns/op	4x= 41.655 ns/op	total_2x/1x= 2.33	total_4x/1x= 5.78
+SCALE	host/access-shuf        	1x= 26.451 ns/op	2x= 40.136 ns/op	4x=131.491 ns/op	total_2x/1x= 3.03	total_4x/1x=19.88
 SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-shuf        	1x= 10.642 ns/op	2x= 18.220 ns/op	4x= 31.961 ns/op	total_2x/1x= 3.42	total_4x/1x=12.01
+SCALE	slab/access-shuf        	1x= 15.577 ns/op	2x= 23.643 ns/op	4x= 49.385 ns/op	total_2x/1x= 3.04	total_4x/1x=12.68
 SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/write-ref          	1x=  6.531 ns/op	2x=  6.917 ns/op	4x=  6.230 ns/op	total_2x/1x= 2.12	total_4x/1x= 3.82
+SCALE	host/write-ref          	1x=  9.642 ns/op	2x= 12.480 ns/op	4x= 23.194 ns/op	total_2x/1x= 2.59	total_4x/1x= 9.62
 SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/write-handle       	1x=  1.392 ns/op	2x=  1.504 ns/op	4x=  1.374 ns/op	total_2x/1x= 2.16	total_4x/1x= 3.95
+SCALE	slab/write-handle       	1x=  1.816 ns/op	2x=  1.717 ns/op	4x=  2.349 ns/op	total_2x/1x= 1.89	total_4x/1x= 5.17
 SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
 
 # Reading this: an eliminated loop keeps its TOTAL time flat, so its
 # total_4x/1x would sit near 1.00 and its ns/op would fall by about 4x.
-# The smallest total_4x/1x observed is 1.79 (host/alloc-chain), so no
+# The smallest total_4x/1x observed is 1.26 (host/alloc-chain), so no
 # configuration is anywhere near the signature of complete elimination.
 #
 # This probe detects COMPLETE elimination only (total_4x/1x near 1.00).
@@ -139,7 +148,8 @@ SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
 # threshold. The derived sub-3.5 list is not reproducible across runs.
 #
 # Configurations that still scale sub-linearly (total_4x/1x < 3.5):
-#   host/alloc-chain = 1.79
+#   host/alloc-chain = 1.26
+#   slab/access-seq = 3.25
 # For the allocation configurations the objects are proven present by
 # the untimed structural walk; for the access and write configurations
 # every rep's checksum is asserted against a value the loop never

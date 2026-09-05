@@ -171,6 +171,16 @@ public final class HrpMain {
             : Path.of("out");
     Files.createDirectories(outDir);
     Path report = outDir.resolve("hrp-outcomes.txt");
+    // 2026-09-05. The artifact previously ended at the last HRP row and stated
+    // NO VERDICT: the tally and joint went to stdout only. A completion record
+    // binds this file by hash, and a verdict that lives only in a console log
+    // cannot be bound to it. The joint, the tally it derives from, and the
+    // oracle agreement are now IN the artifact.
+    lines.add(
+        "failed=" + failed + " graded=" + graded + " vacuous=" + vacuousCount
+            + " of " + outcomes.size());
+    lines.add("oracle_disagree=" + oracleDisagree);
+    lines.add("joint=" + joint);
     Files.write(report, lines, StandardCharsets.UTF_8);
     MessageDigest md = MessageDigest.getInstance("SHA-256");
     byte[] digest = md.digest(Files.readAllBytes(report));

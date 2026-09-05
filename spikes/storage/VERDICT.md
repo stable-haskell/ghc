@@ -13,13 +13,40 @@ E8 has **no pass criterion**. There is therefore no observation this spike could
 have made that would satisfy one. Every other value asserts something about
 whether a requirement was met:
 
-- `PASS` and `PASS-WITH-BOUND` assert a criterion was satisfied. E8 has none:
-  `agent-scratch/goal-0001/FREEZE-CRITERIA.md` pre-registered "PASS/FAIL DOES
-  NOT APPLY" before any result existed. The STOR-001 falsifier is using
-  performance as a semantic pass (waiving E1–E7 because a number looked good).
-  Meeting the required observation — raw measurements recorded, no waiver —
-  is not that falsifier, and it is not a `PASS` either, because no pass
-  criterion exists. `UNRESOLVED` is the value the pre-registration licenses.
+- `PASS` and `PASS-WITH-BOUND` assert a criterion was satisfied. The STOR-001
+  falsifier is using performance as a semantic pass (waiving E1-E7 because a
+  number looked good). Meeting the required observation -- raw measurements
+  recorded, no waiver -- is not that falsifier.
+
+  **SUPERSEDED 2026-09-05 by the governor ruling in
+  `oracle/0001/evidence/2026-09-05T180000Z-0001-storage-verdict-ruling-and-repair-review/`.**
+  This bullet previously concluded "it is not a `PASS` either, because no pass
+  criterion exists", and that is not true at the PROTECTED level:
+
+  * `docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:80` gives STOR-001 a
+    CHECKABLE required observation, and `:87` defines `PASS` as "required cases
+    represented and reviewed";
+  * `goals/0001-architecture-falsification-spikes.md:103` states the criterion
+    directly -- measurements and host configuration recorded without turning
+    speed into a semantic waiver;
+  * `oracle/0001/contract.json` lists `storage` among six joints taking one of
+    five verdicts, with NO exemption;
+  * and decisively, `FREEZE-CRITERIA.md:259-283` -- the pre-registration itself
+    -- says "The pre-existing contract WINS on every point of overlap ...
+    Section 1's PASS/FAIL and section 3's 'null' are withdrawn as a
+    vocabulary." It withdrew "PASS/FAIL DOES NOT APPLY" AS VOCABULARY before
+    any result existed. What survives of E8 is its SUBSTANCE: no performance
+    threshold, the numbers select nothing.
+
+  The verdict is therefore `PASS-WITH-BOUND`, with the bound stated as NO
+  SEMANTIC PROPERTY OF STORAGE WAS TESTED. Not bare `PASS`, which downstream
+  would read as "storage validated" against this goal's own "no performance
+  claim". Not `UNRESOLVED` as a final value either: "dependents stay blocked"
+  is part of that verdict's frozen DEFINITION, and "terminal by design" was a
+  sixth value invented after results.
+
+  `UNRESOLVED` remains correct in one place, and the harness prints it there:
+  a run whose measurement body was not produced grades nothing.
 - `FAIL-IMPLEMENTATION` asserts a prototype defect. The harness built, ran
   inside the frozen wall budget, and produced checked results in every
   configuration. There is no defect to report.

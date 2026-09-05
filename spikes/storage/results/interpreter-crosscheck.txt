@@ -29,20 +29,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/alloc-chain	0	11324917	113.249
-COLD	host/alloc-chain	1	13388625	133.886
-COLD	host/alloc-chain	2	9949000	99.490
-COLD	host/alloc-chain	3	13386791	133.868
-COLD	host/alloc-chain	4	21102625	211.026
+COLD	host/alloc-chain	0	9475042	94.750
+COLD	host/alloc-chain	1	9104250	91.043
+COLD	host/alloc-chain	2	9192458	91.925
+COLD	host/alloc-chain	3	8646459	86.465
+COLD	host/alloc-chain	4	9236083	92.361
 
-host/alloc-chain [cold]   N=5     min=   99.490  p25=  113.249  med=  133.868  p75=  133.886  p95=  211.026  max=  211.026  mean=  138.304  sd=  43.191
+host/alloc-chain [cold]   N=5     min=   86.465  p25=   91.043  med=   91.925  p75=   92.361  p95=   94.750  max=   94.750  mean=   91.309  sd=   3.036
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.408
+jvm_invocation_wall_s = 0.222
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === slab/alloc-chain
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -69,20 +69,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/alloc-chain	0	7602958	76.030
-COLD	slab/alloc-chain	1	7632334	76.323
-COLD	slab/alloc-chain	2	7316584	73.166
-COLD	slab/alloc-chain	3	7791208	77.912
-COLD	slab/alloc-chain	4	8292000	82.920
+COLD	slab/alloc-chain	0	7172583	71.726
+COLD	slab/alloc-chain	1	7100583	71.006
+COLD	slab/alloc-chain	2	7081291	70.813
+COLD	slab/alloc-chain	3	6645625	66.456
+COLD	slab/alloc-chain	4	6690500	66.905
 
-slab/alloc-chain [cold]   N=5     min=   73.166  p25=   76.030  med=   76.323  p75=   77.912  p95=   82.920  max=   82.920  mean=   77.270  sd=   3.592
+slab/alloc-chain [cold]   N=5     min=   66.456  p25=   66.905  med=   70.813  p75=   71.006  p95=   71.726  max=   71.726  mean=   69.381  sd=   2.494
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.263
+jvm_invocation_wall_s = 0.200
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === slab-fresh/alloc-chain
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -109,20 +109,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab-fresh/alloc-chain runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab-fresh/alloc-chain	0	7391500	73.915
-COLD	slab-fresh/alloc-chain	1	7274916	72.749
-COLD	slab-fresh/alloc-chain	2	7430625	74.306
-COLD	slab-fresh/alloc-chain	3	7386417	73.864
-COLD	slab-fresh/alloc-chain	4	6103833	61.038
+COLD	slab-fresh/alloc-chain	0	7002292	70.023
+COLD	slab-fresh/alloc-chain	1	7024375	70.244
+COLD	slab-fresh/alloc-chain	2	7085833	70.858
+COLD	slab-fresh/alloc-chain	3	6996417	69.964
+COLD	slab-fresh/alloc-chain	4	7430292	74.303
 
-slab-fresh/alloc-chain [cold]  N=5     min=   61.038  p25=   72.749  med=   73.864  p75=   73.915  p95=   74.306  max=   74.306  mean=   71.175  sd=   5.696
+slab-fresh/alloc-chain [cold]  N=5     min=   69.964  p25=   70.023  med=   70.244  p75=   70.858  p95=   74.303  max=   74.303  mean=   71.078  sd=   1.837
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.219
+jvm_invocation_wall_s = 0.192
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === host/access-seq
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -149,20 +149,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/access-seq runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/access-seq	0	1244875	12.449
-COLD	host/access-seq	1	1234833	12.348
-COLD	host/access-seq	2	1238792	12.388
-COLD	host/access-seq	3	1230833	12.308
-COLD	host/access-seq	4	1321167	13.212
+COLD	host/access-seq	0	1726083	17.261
+COLD	host/access-seq	1	1604667	16.047
+COLD	host/access-seq	2	1620958	16.210
+COLD	host/access-seq	3	1623458	16.235
+COLD	host/access-seq	4	1630583	16.306
 
-host/access-seq [cold]    N=5     min=   12.308  p25=   12.348  med=   12.388  p75=   12.449  p95=   13.212  max=   13.212  mean=   12.541  sd=   0.378
+host/access-seq [cold]    N=5     min=   16.047  p25=   16.210  med=   16.235  p75=   16.306  p95=   17.261  max=   17.261  mean=   16.411  sd=   0.484
 
 SINK                  = 6102399905837951345
-jvm_invocation_wall_s = 0.878
+jvm_invocation_wall_s = 1.026
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === slab/access-seq
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -189,20 +189,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/access-seq runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/access-seq	0	2320500	23.205
-COLD	slab/access-seq	1	2376500	23.765
-COLD	slab/access-seq	2	2034250	20.343
-COLD	slab/access-seq	3	2210250	22.103
-COLD	slab/access-seq	4	3080958	30.810
+COLD	slab/access-seq	0	2315667	23.157
+COLD	slab/access-seq	1	2157042	21.570
+COLD	slab/access-seq	2	1985625	19.856
+COLD	slab/access-seq	3	1913042	19.130
+COLD	slab/access-seq	4	1937958	19.380
 
-slab/access-seq [cold]    N=5     min=   20.343  p25=   22.103  med=   23.205  p75=   23.765  p95=   30.810  max=   30.810  mean=   24.045  sd=   4.001
+slab/access-seq [cold]    N=5     min=   19.130  p25=   19.380  med=   19.856  p75=   21.570  p95=   23.157  max=   23.157  mean=   20.619  sd=   1.709
 
 SINK                  = 6102399905837951345
-jvm_invocation_wall_s = 1.288
+jvm_invocation_wall_s = 1.040
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === host/access-shuf
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -229,20 +229,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/access-shuf runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/access-shuf	0	4329583	43.296
-COLD	host/access-shuf	1	4193834	41.938
-COLD	host/access-shuf	2	4952875	49.529
-COLD	host/access-shuf	3	3899042	38.990
-COLD	host/access-shuf	4	3380208	33.802
+COLD	host/access-shuf	0	4649042	46.490
+COLD	host/access-shuf	1	7429084	74.291
+COLD	host/access-shuf	2	4276541	42.765
+COLD	host/access-shuf	3	5471750	54.718
+COLD	host/access-shuf	4	5337500	53.375
 
-host/access-shuf [cold]   N=5     min=   33.802  p25=   38.990  med=   41.938  p75=   43.296  p95=   49.529  max=   49.529  mean=   41.511  sd=   5.776
+host/access-shuf [cold]   N=5     min=   42.765  p25=   46.490  med=   53.375  p75=   54.718  p95=   74.291  max=   74.291  mean=   54.328  sd=  12.193
 
 SINK                  = -130382326978935701
-jvm_invocation_wall_s = 1.325
+jvm_invocation_wall_s = 1.182
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === slab/access-shuf
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -269,20 +269,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/access-shuf runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/access-shuf	0	3270791	32.708
-COLD	slab/access-shuf	1	3751625	37.516
-COLD	slab/access-shuf	2	3462208	34.622
-COLD	slab/access-shuf	3	3185542	31.855
-COLD	slab/access-shuf	4	3896667	38.967
+COLD	slab/access-shuf	0	3586833	35.868
+COLD	slab/access-shuf	1	3469625	34.696
+COLD	slab/access-shuf	2	4026792	40.268
+COLD	slab/access-shuf	3	2874000	28.740
+COLD	slab/access-shuf	4	2623125	26.231
 
-slab/access-shuf [cold]   N=5     min=   31.855  p25=   32.708  med=   34.622  p75=   37.516  p95=   38.967  max=   38.967  mean=   35.134  sd=   3.052
+slab/access-shuf [cold]   N=5     min=   26.231  p25=   28.740  med=   34.696  p75=   35.868  p95=   40.268  max=   40.268  mean=   33.161  sd=   5.652
 
 SINK                  = -130382326978935701
-jvm_invocation_wall_s = 1.163
+jvm_invocation_wall_s = 1.077
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === host/write-ref
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -309,20 +309,20 @@ os_arch               = aarch64
 ## cold: fresh JVM, host/write-ref runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	host/write-ref	0	5342834	53.428
-COLD	host/write-ref	1	6090500	60.905
-COLD	host/write-ref	2	5375417	53.754
-COLD	host/write-ref	3	8053750	80.538
-COLD	host/write-ref	4	7257375	72.574
+COLD	host/write-ref	0	14828625	148.286
+COLD	host/write-ref	1	16852833	168.528
+COLD	host/write-ref	2	15394083	153.941
+COLD	host/write-ref	3	100480208	1004.802
+COLD	host/write-ref	4	11200709	112.007
 
-host/write-ref [cold]     N=5     min=   53.428  p25=   53.754  med=   60.905  p75=   72.574  p95=   80.538  max=   80.538  mean=   64.240  sd=  11.969
+host/write-ref [cold]     N=5     min=  112.007  p25=  148.286  med=  153.941  p75=  168.528  p95= 1004.802  max= 1004.802  mean=  317.513  sd= 384.769
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.694
+jvm_invocation_wall_s = 0.849
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
 
 === slab/write-handle
 # STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
@@ -349,17 +349,17 @@ os_arch               = aarch64
 ## cold: fresh JVM, slab/write-handle runs first, ZERO warmup reps
 ## rep 0 is the first execution of this loop in this JVM
 
-COLD	slab/write-handle	0	4930833	49.308
-COLD	slab/write-handle	1	6261458	62.615
-COLD	slab/write-handle	2	3731959	37.320
-COLD	slab/write-handle	3	3436125	34.361
-COLD	slab/write-handle	4	3835417	38.354
+COLD	slab/write-handle	0	5736334	57.363
+COLD	slab/write-handle	1	4852833	48.528
+COLD	slab/write-handle	2	4637916	46.379
+COLD	slab/write-handle	3	4776167	47.762
+COLD	slab/write-handle	4	4993209	49.932
 
-slab/write-handle [cold]  N=5     min=   34.361  p25=   37.320  med=   38.354  p75=   49.308  p95=   62.615  max=   62.615  mean=   44.392  sd=  11.655
+slab/write-handle [cold]  N=5     min=   46.379  p25=   47.762  med=   48.528  p75=   49.932  p95=   57.363  max=   57.363  mean=   49.993  sd=   4.316
 
 SINK                  = 261316597315
-jvm_invocation_wall_s = 0.861
+jvm_invocation_wall_s = 0.677
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.

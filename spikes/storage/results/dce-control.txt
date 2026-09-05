@@ -5,81 +5,81 @@
 # because the outcome is NOT stable across processes.
 
 --- invocation 1
-control/sum-consumed      N=100   min=    0.524  p25=    0.629  med=    0.630  p75=    0.655  p95=    0.829  max=    1.189  mean=    0.643  sd=   0.107
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-jvm_invocation_wall_s = 0.093
+control/sum-consumed      N=100   min=    0.775  p25=    0.860  med=    0.869  p75=    0.889  p95=    1.081  max=    3.926  mean=    0.942  sd=   0.362
+control/sum-discarded     N=100   min=    0.774  p25=    0.861  med=    0.869  p75=    0.883  p95=    1.122  max=    1.988  mean=    0.903  sd=   0.158
+DCE	consumed_med_ns=86917	discarded_med_ns=86958	ratio=1.00
+jvm_invocation_wall_s = 0.153
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 2
-control/sum-consumed      N=100   min=    0.523  p25=    0.524  med=    0.525  p75=    0.525  p95=    0.629  max=    0.900  mean=    0.542  sd=   0.059
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=52459	discarded_med_ns=41	ratio=1279.49
-jvm_invocation_wall_s = 0.077
+control/sum-consumed      N=100   min=    0.773  p25=    0.859  med=    0.870  p75=    0.968  p95=    1.857  max=    4.897  mean=    1.058  sd=   0.556
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.002  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=87166	discarded_med_ns=41	ratio=2126.00
+jvm_invocation_wall_s = 0.131
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 3
-control/sum-consumed      N=100   min=    0.523  p25=    0.630  med=    0.630  p75=    0.633  p95=    0.963  max=    1.228  mean=    0.659  sd=   0.146
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=63042	discarded_med_ns=41	ratio=1537.61
-jvm_invocation_wall_s = 0.087
+control/sum-consumed      N=100   min=    0.773  p25=    0.856  med=    0.858  p75=    0.865  p95=    1.186  max=    1.748  mean=    0.904  sd=   0.157
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.002  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=85833	discarded_med_ns=41	ratio=2093.49
+jvm_invocation_wall_s = 0.140
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 4
-control/sum-consumed      N=100   min=    0.628  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.873  max=    1.041  mean=    0.673  sd=   0.096
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=63042	discarded_med_ns=42	ratio=1501.00
-jvm_invocation_wall_s = 0.092
+control/sum-consumed      N=100   min=    0.773  p25=    0.869  med=    0.880  p75=    0.908  p95=    1.474  max=    2.360  mean=    0.948  sd=   0.252
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.001  max=    0.003  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=88000	discarded_med_ns=41	ratio=2146.34
+jvm_invocation_wall_s = 0.125
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 5
-control/sum-consumed      N=100   min=    0.629  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.663  max=    1.038  mean=    0.639  sd=   0.043
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-jvm_invocation_wall_s = 0.095
+control/sum-consumed      N=100   min=    0.773  p25=    0.808  med=    0.862  p75=    0.930  p95=    1.349  max=   13.243  mean=    1.052  sd=   1.259
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.002  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=86208	discarded_med_ns=41	ratio=2102.63
+jvm_invocation_wall_s = 0.128
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 6
-control/sum-consumed      N=100   min=    0.628  p25=    0.630  med=    0.630  p75=    0.631  p95=    0.631  max=    0.654  mean=    0.630  sd=   0.002
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
-jvm_invocation_wall_s = 0.101
+control/sum-consumed      N=100   min=    0.773  p25=    0.860  med=    0.867  p75=    0.877  p95=    1.983  max=   14.728  mean=    1.074  sd=   1.413
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=86667	discarded_med_ns=41	ratio=2113.83
+jvm_invocation_wall_s = 0.136
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 7
-control/sum-consumed      N=100   min=    0.523  p25=    0.525  med=    0.525  p75=    0.545  p95=    0.811  max=    2.275  mean=    0.570  sd=   0.191
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=52500	discarded_med_ns=41	ratio=1280.49
-jvm_invocation_wall_s = 0.088
+control/sum-consumed      N=100   min=    0.773  p25=    0.780  med=    0.860  p75=    0.905  p95=    1.107  max=    2.355  mean=    0.886  sd=   0.192
+control/sum-discarded     N=100   min=    0.773  p25=    0.785  med=    0.864  p75=    0.915  p95=    1.200  max=    1.445  mean=    0.886  sd=   0.141
+DCE	consumed_med_ns=86125	discarded_med_ns=86625	ratio=0.99
+jvm_invocation_wall_s = 0.148
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 8
-control/sum-consumed      N=100   min=    0.523  p25=    0.525  med=    0.630  p75=    0.631  p95=    0.660  max=    0.764  mean=    0.596  sd=   0.057
-control/sum-discarded     N=100   min=    0.524  p25=    0.525  med=    0.629  p75=    0.630  p95=    0.634  max=    0.731  mean=    0.592  sd=   0.054
-DCE	consumed_med_ns=62958	discarded_med_ns=62917	ratio=1.00
-jvm_invocation_wall_s = 0.097
+control/sum-consumed      N=100   min=    0.774  p25=    0.859  med=    0.866  p75=    0.900  p95=    2.767  max=    9.267  mean=    1.154  sd=   1.008
+control/sum-discarded     N=100   min=    0.773  p25=    0.858  med=    0.865  p75=    0.888  p95=    2.671  max=   13.965  mean=    1.141  sd=   1.376
+DCE	consumed_med_ns=86584	discarded_med_ns=86500	ratio=1.00
+jvm_invocation_wall_s = 0.147
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 9
-control/sum-consumed      N=100   min=    0.523  p25=    0.524  med=    0.525  p75=    0.525  p95=    0.525  max=    0.618  mean=    0.526  sd=   0.010
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.001  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=52458	discarded_med_ns=41	ratio=1279.46
-jvm_invocation_wall_s = 0.078
+control/sum-consumed      N=100   min=    0.773  p25=    0.775  med=    0.776  p75=    0.778  p95=    0.937  max=    1.353  mean=    0.799  sd=   0.082
+control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.002  max=    0.002  mean=    0.000  sd=   0.000
+DCE	consumed_med_ns=77625	discarded_med_ns=42	ratio=1848.21
+jvm_invocation_wall_s = 0.124
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 
 --- invocation 10
-control/sum-consumed      N=100   min=    0.523  p25=    0.524  med=    0.524  p75=    0.525  p95=    0.552  max=    0.585  mean=    0.527  sd=   0.011
-control/sum-discarded     N=100   min=    0.000  p25=    0.000  med=    0.000  p75=    0.000  p95=    0.000  max=    0.000  mean=    0.000  sd=   0.000
-DCE	consumed_med_ns=52416	discarded_med_ns=41	ratio=1278.44
-jvm_invocation_wall_s = 0.085
+control/sum-consumed      N=100   min=    0.773  p25=    0.775  med=    0.860  p75=    0.888  p95=    1.159  max=    2.250  mean=    0.878  sd=   0.181
+control/sum-discarded     N=100   min=    0.773  p25=    0.775  med=    0.858  p75=    0.885  p95=    1.185  max=    1.264  mean=    0.865  sd=   0.120
+DCE	consumed_med_ns=86041	discarded_med_ns=85792	ratio=1.00
+jvm_invocation_wall_s = 0.142
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no

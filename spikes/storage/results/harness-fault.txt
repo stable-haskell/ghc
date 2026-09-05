@@ -23,6 +23,6 @@ SINK                  = 0
 HARNESS-FAULT=missing-measurement
 HARNESS-FAULT-DETAIL=omitted measurement body for mode=warmed
 joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint_reason=harness fault: a required measurement was not produced, so this run grades nothing
 fault_exit=2
 summarize_selftest_exit=0

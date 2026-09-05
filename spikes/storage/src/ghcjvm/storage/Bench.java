@@ -84,9 +84,13 @@ public final class Bench {
       System.out.printf("SINK                  = %d%n", SINK);
       System.out.println("HARNESS-FAULT=" + p.fault());
       System.out.println("HARNESS-FAULT-DETAIL=omitted measurement body for mode=" + mode);
+      // A FAULTED harness has produced no graded result, so it must not print
+      // the joint's graded verdict. UNRESOLVED here means what the contract
+      // says it means: the evidence is insufficient, because it is missing.
       System.out.println("joint=UNRESOLVED");
       System.out.println(
-          "joint_reason=E8 has no pass criterion; measurements inform, they do not gate");
+          "joint_reason=harness fault: a required measurement was not produced, "
+              + "so this run grades nothing");
       return 2;
     }
     switch (mode) {
@@ -113,9 +117,26 @@ public final class Bench {
     } else {
       System.out.println("WALL-BUDGET-EXCEEDED  = no");
     }
-    System.out.println("joint=UNRESOLVED");
+    // Governor ruling 2026-09-05 (oracle/0001/evidence/2026-09-05T180000Z-...):
+    // the STOR-001 required observation of the PROTECTED falsification matrix
+    // -- "raw host-object vs handle/slab measurements recorded; no semantic
+    // waiver from speed" -- is checkable and was met, and its falsifier
+    // ("performance used as a semantic pass") did not occur. The
+    // pre-registration WITHDREW its own "PASS/FAIL DOES NOT APPLY" vocabulary
+    // in favour of the contract (FREEZE-CRITERIA.md:259-283), so "no pass
+    // criterion exists" is not true at the protected level;
+    // goals/0001-...:103 states one.
+    //
+    // The bound is printed WITH the verdict, on purpose: this joint validates
+    // RECORDING DISCIPLINE ONLY, and the verdict must not be quotable without
+    // that. Bare PASS would read downstream as "storage validated", against
+    // the goal's own "no performance claim".
+    System.out.println("joint=PASS-WITH-BOUND");
     System.out.println(
-        "joint_reason=E8 has no pass criterion; measurements inform, they do not gate");
+        "joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records "
+            + "raw measurements under the frozen seed, iteration and wall pins and "
+            + "asserts only that no semantic waiver was taken from speed. The numbers "
+            + "rank, select and authorize nothing.");
     return wallCode;
   }
 

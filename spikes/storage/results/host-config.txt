@@ -69,8 +69,8 @@ os_version            = 26.5.2
 os_arch               = aarch64
 
 SINK                  = 0
-jvm_invocation_wall_s = 0.070
+jvm_invocation_wall_s = 0.069
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
-joint=UNRESOLVED
-joint_reason=E8 has no pass criterion; measurements inform, they do not gate
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.

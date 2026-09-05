@@ -9,3 +9,6 @@ HRP-008 pass=VACUOUS obs=N=32 stable=true rule-of-three-bound=N/A-VACUOUS detail
 HRP-009 pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=true detail=maxRounds=1024 maxObjects=10000 roundCap="HRP max fixed-point rounds exceeded: 3" objectCap="HRP max objects exceeded: 10001"
 HRP-010 pass=true obs=failedClosed=true detail=HRP-010 unclassified field on a -> b
 HRP-A09 pass=true obs=confluent=true finalizerActivated=true wcSurvives=true detail=forward{FA=true V2=true wc=ACTIVE} reverse{FA=true V2=true wc=ACTIVE} forwardMarked=[FA, K, K2, R, V, V2] reverseMarked=[FA, K, K2, R, V, V2] guard=key-conditioned note=not-a-frozen-matrix-row; tests the 2026-09-05 A-09 amendment
+failed=0 graded=9 vacuous=2 of 11
+oracle_disagree=0
+joint=PASS-WITH-BOUND
