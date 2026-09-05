@@ -1,0 +1,10 @@
+pre=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac8/pre.txt
+post=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac8/adapter.txt
+pre_header='Initial STG:' present=True
+post_header='GHC-JVM-ADAPTER-STG:' present=True
+witness='C5Unar.swapTup' bound_pre=True bound_post=True
+binders pre=7 post=7
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST

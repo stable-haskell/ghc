@@ -1,0 +1,42 @@
+
+==================== GHC-JVM-ADAPTER-STG: ====================
+$trModule3_ryK :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "C5Unar"#;
+
+$trModule1_ryI :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+C5Unar.swapTup
+  :: (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+     -> (# GHC.Internal.Prim.Int#, GHC.Internal.Prim.Int# #)
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us_gyV us_gyW] (#,#) [us_gyW us_gyV];
+
+C5Unar.pickSum
+  :: (# GHC.Internal.Prim.Int# | GHC.Internal.Prim.Char# #)
+     -> GHC.Internal.Prim.Int#
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [us_gyY us_gyZ]
+        case us_gyY<TagProper> of tag_gz0 {
+          __DEFAULT ->
+              case word2Int# [us_gyZ] of cst_sum_gz4 {
+              __DEFAULT -> cst_sum_gz4<TagProper>;
+              };
+          2# -> 0#;
+        };
+
+$trModule2_ryJ :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1_ryI];
+
+$trModule4_ryL :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3_ryK];
+
+C5Unar.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2_ryJ $trModule4_ryL];
+
+

@@ -1,0 +1,55 @@
+From: Moritz Angermann <moritz@zw3rk.com>
+Subject: [PATCH] Add default-off GHC-JVM adapter export hook after stg2stg
+
+Goal 0002 overlay. -ddump-adapter-stg is off by default and not implied
+by -v4. myCoreToStg dumps the same [CgStgTopBinding] list doCodeGen
+consumes, header GHC-JVM-ADAPTER-STG:.
+
+diff --git a/compiler/GHC/Driver/Flags.hs b/compiler/GHC/Driver/Flags.hs
+index 2377f84..711712c 100644
+--- a/compiler/GHC/Driver/Flags.hs
++++ b/compiler/GHC/Driver/Flags.hs
+@@ -486,6 +486,7 @@ data DumpFlag
+    | Opt_D_dump_stg_tags      -- ^ Result of tag inference analysis.
+    | Opt_D_dump_stg_final     -- ^ Final STG (before cmm gen)
+    | Opt_D_dump_stg_from_js_sinker -- ^ STG after JS sinker
++   | Opt_D_dump_adapter_stg -- ^ GHC-JVM adapter hook (post-stg2stg; default off)
+    | Opt_D_dump_call_arity
+    | Opt_D_dump_exitify
+    | Opt_D_dump_dmdanal
+@@ -572,6 +573,7 @@ enabledIfVerbose Opt_D_dump_view_pattern_commoning = False
+ enabledIfVerbose Opt_D_dump_mod_cycles             = False
+ enabledIfVerbose Opt_D_dump_mod_map                = False
+ enabledIfVerbose Opt_D_dump_ec_trace               = False
++enabledIfVerbose Opt_D_dump_adapter_stg            = False
+ enabledIfVerbose _                                 = True
+ 
+ -- | Enumerates the simple on-or-off dynamic flags
+diff --git a/compiler/GHC/Driver/Main.hs b/compiler/GHC/Driver/Main.hs
+index 13e6c87..2b28879 100644
+--- a/compiler/GHC/Driver/Main.hs
++++ b/compiler/GHC/Driver/Main.hs
+@@ -2388,6 +2388,10 @@ myCoreToStg logger dflags ic_inscope for_bytecode this_mod ml prepd_binds = do
+     putDumpFileMaybe logger Opt_D_dump_stg_cg "CodeGenInput STG:" FormatSTG
+         (pprGenStgTopBindings (initStgPprOpts dflags) (fmap fst stg_binds_with_fvs))
+ 
++    -- GHC-JVM adapter hook (Goal 0002). Off unless -ddump-adapter-stg.
++    putDumpFileMaybe logger Opt_D_dump_adapter_stg "GHC-JVM-ADAPTER-STG:" FormatSTG
++        (pprGenStgTopBindings (initStgPprOpts dflags) (fmap fst stg_binds_with_fvs))
++
+     return (stg_binds_with_fvs, denv, cost_centre_info, stg_cg_info)
+ 
+ {- **********************************************************************
+diff --git a/compiler/GHC/Driver/Session.hs b/compiler/GHC/Driver/Session.hs
+index c48e498..5c3b944 100644
+--- a/compiler/GHC/Driver/Session.hs
++++ b/compiler/GHC/Driver/Session.hs
+@@ -1601,6 +1601,8 @@ dynamic_flags_deps = [
+         (setDumpFlag Opt_D_dump_stg_tags)
+   , make_ord_flag defGhcFlag "ddump-stg-from-js-sinker"
+         (setDumpFlag Opt_D_dump_stg_from_js_sinker)
++  , make_ord_flag defGhcFlag "ddump-adapter-stg"
++        (setDumpFlag Opt_D_dump_adapter_stg)
+   , make_ord_flag defGhcFlag "ddump-call-arity"
+         (setDumpFlag Opt_D_dump_call_arity)
+   , make_ord_flag defGhcFlag "ddump-exitify"
