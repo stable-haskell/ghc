@@ -32,7 +32,14 @@ MODULES = (
     "C6Xmod",
     "C7Reject",
 )
-CORPUS_MOD = re.compile(r"\b(C[1-7][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9']*)")
+#: Module-qualified occurrence ``Mod.occ``. The corpus SET is ``MODULES``,
+#: not this regex. Review 3 R8: encoding the C1-C7 name range here made
+#: ``propagate_refusal`` a silent no-op for any other module name --
+#: ``C8Widths.wordPair`` produced zero ``findall`` hits, so no edges, so
+#: nothing was refused. Consumers already filter ``mod in MODULES``
+#: (``extract``, ``module_edges``). A general matcher plus that filter
+#: keeps a ``findall``-compatible surface without baking the set in.
+CORPUS_MOD = re.compile(r"\b([A-Z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9']*)")
 SCHEME = "module.occ"
 UNIT = "main"
 

@@ -132,6 +132,34 @@ class DumpBinderCollisionTests(unittest.TestCase):
         self.assertEqual(len(exports), 15)
 
 
+class CorpusModNotHardcodedTests(unittest.TestCase):
+    """Review 3 R8: CORPUS_MOD encoded C[1-7], so a C8 module was invisible.
+
+    Drive the shipped findall surface. A dump that mentions a module whose
+    name is outside C[1-7]… must still yield a (mod, occ) pair; MODULES is
+    the membership filter, not the regex.
+    """
+
+    def test_findall_sees_module_outside_c1_to_c7(self) -> None:
+        dump = "C1Prim.via = {} \\r [x] C8Widths.wordPair [x];\n"
+        hits = identity.CORPUS_MOD.findall(dump)
+        self.assertIn(
+            ("C8Widths", "wordPair"),
+            hits,
+            f"CORPUS_MOD.findall missed C8Widths (outside C[1-7]): {hits!r}",
+        )
+
+    def test_findall_still_sees_c1_c7(self) -> None:
+        dump = "C6Xmod.use = {} \\r [x] C1Prim.addPrim [x];\n"
+        hits = identity.CORPUS_MOD.findall(dump)
+        self.assertIn(("C1Prim", "addPrim"), hits)
+
+    def test_pinned_extract_counts(self) -> None:
+        exports, refs = identity.extract(CORPUS, DUMPS)
+        self.assertEqual(len(exports), 15)
+        self.assertEqual(len(refs), 3)
+
+
 class PreBannerContentTests(unittest.TestCase):
     """Eighth review finding 5, third consumer.
 
