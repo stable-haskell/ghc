@@ -43,6 +43,16 @@ import observe  # noqa: E402
 # GHC.Internal.Prim.Addr#` followed by `[GblId, Unf=OtherCon []] =` reported a
 # bogus `Addr#` application in all seven modules. Over-refusal is safer than
 # under-refusal but it is still wrong, so the scan discriminates explicitly.
+#
+# KNOWN GAP, 2026-09-06. This does not match the unboxed tuple/sum constructor
+# forms -- `(#,#) [b a]` in C5Unar, `(# _| #)`, `(# |_ #)`. They are
+# applications, so by the contract above an unclassified one should be
+# refused, and today they are simply not seen. Widening the token to `\(#..#\)`
+# was tried and rejected for now: on the pinned corpus it also matches TYPE
+# positions such as unpackClosure#'s return type
+# `(# Addr#, ByteArray#, Array# b #)`, which is the same false-positive trap
+# that an earlier over-broad pattern fell into with `Addr#`. Closing this
+# needs type-vs-application context, not a wider regex.
 PRIMOP_TOKEN = re.compile(r"([A-Za-z_][A-Za-z0-9_']*#+|[-+*/<>=~]+#+)")
 
 #: The bracket after a token is an ARGUMENT list only if it is not GHC's
@@ -51,7 +61,15 @@ BINDER_META = re.compile(r"\[\s*(GblId|LclId|Occ=|Unf=|Arity=|Str=|Cpr=|Dmd=)")
 
 #: An application may wrap across at most one newline; the argument list of a
 #: wrapped call is the next non-empty thing after the operator.
-APPLY_AFTER = re.compile(r"[ \t]*\n?[ \t]*\[")
+#:
+#: 2026-09-06 second AC10 review, H1. The leading `!?` was missing. GHC marks a
+#: SATURATED constructor or primop application with `!` -- `I#! [1#]` -- so the
+#: bracket is not adjacent to the token and the match failed. On the pinned
+#: corpus C3Clos, C5Unar and C6Xmod then observed NOTHING and were ACCEPTed on
+#: an empty observation, C6Xmod being the designated cross-module module. That
+#: is the F1 defect class -- invisible means accepted -- reintroduced by the F1
+#: repair itself. A `!`-marked unpackClosure# evaded the deny list entirely.
+APPLY_AFTER = re.compile(r"!?[ \t]*\n?[ \t]*\[")
 
 
 # Known-unsupported (C7Reject). Reason is the slice-2 justification.
@@ -127,11 +145,17 @@ def forms_in_dump(text: str) -> list[str]:
     """
     out: list[str] = []
     for m in PRIMOP_TOKEN.finditer(text):
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        line_end = text.find("\n", m.end())
-        line = text[line_start : line_end if line_end >= 0 else len(text)]
-        if "::" in line:
-            continue
+        # 2026-09-06 second AC10 review, H3. A `::` ANYWHERE on the line used
+        # to skip the token, and where GHC's pretty-printer breaks a line is a
+        # formatting option (-dppr-cols), not a semantic guarantee: a signature
+        # and its RHS on one line hid the deny form, verified with
+        # `f :: Int = \r [x] unpackClosure# [x];` observing nothing.
+        #
+        # The exemption is now gone entirely. It was added to stop a type
+        # mention matching the NEXT line's binder metadata, and BINDER_META
+        # below already rejects exactly that. Dropping it changes no
+        # observation on the pinned corpus -- verified module by module -- and
+        # makes the one-line signature case visible.
         rest = text[m.end() :]
         applied = APPLY_AFTER.match(rest)
         if applied is None:

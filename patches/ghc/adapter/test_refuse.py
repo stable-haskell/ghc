@@ -79,6 +79,48 @@ class RefusalEvasionTests(unittest.TestCase):
     def _classify(self, body: str):
         return refuse.classify_text("C1Prim", self.HEAD + body, self.HS)
 
+    def test_bang_marked_deny_form_is_refused(self) -> None:
+        """GHC marks saturated constructor/primop applications with `!`.
+
+        2026-09-06 second AC10 review, H1. APPLY_AFTER anchored the bracket
+        immediately after the token, so `I#! [1#]` did not match. On the pinned
+        corpus C3Clos, C5Unar and C6Xmod classified NOTHING and were ACCEPTed
+        on an empty observation -- the F1 defect class, reintroduced by the F1
+        repair.
+        """
+        status, msg = self._classify("C1Prim.f = \\r [x] unpackClosure#! [x];\n")
+        self.assertEqual(status, "REFUSE", f"bang-marked deny form accepted: {msg}")
+
+    def test_bang_marked_application_is_observed(self) -> None:
+        forms = refuse.forms_in_dump("f = GHC.Internal.Types.I#! [1#];\n")
+        self.assertIn("I#", forms)
+
+    def test_bang_modules_are_no_longer_classified_on_nothing(self) -> None:
+        """The concrete H1 regression, pinned to the modules it hit.
+
+        Before the `!?` fix these three observed ZERO forms and were ACCEPTed
+        on an empty observation. A predicate-scoped version of this test would
+        be tautological: "does an application exist to find" is exactly what
+        forms_in_dump answers, and the loose approximations of it match the
+        type-signature/binder-metadata pairs BINDER_META rightly rejects.
+
+        C5Unar is deliberately absent. Its only application is the unboxed
+        tuple constructor `(#,#) [b a]`, which PRIMOP_TOKEN does not match --
+        a real coverage gap, recorded in refuse.py rather than hidden here.
+        """
+        import observe as _obs
+        for mod in ("C3Clos", "C6Xmod", "C2Data", "C4Rec"):
+            text = _obs.load_text(refuse.dump_path(DUMPS, mod))
+            self.assertTrue(
+                refuse.forms_in_dump(text),
+                f"{mod} is ACCEPTed having observed nothing")
+
+    def test_one_line_signature_does_not_hide_a_deny_form(self) -> None:
+        """H3: a `::` on the line must not exempt the whole line."""
+        status, msg = self._classify(
+            "C1Prim.f :: Int = \\r [x] unpackClosure# [x];\n")
+        self.assertEqual(status, "REFUSE", f"one-line signature hid it: {msg}")
+
     def test_line_wrapped_unpackclosure_is_refused(self) -> None:
         status, msg = self._classify("C1Prim.f = \\r [x] unpackClosure#\n    [x];\n")
         self.assertEqual(status, "REFUSE", f"wrapped unpackClosure# accepted: {msg}")
