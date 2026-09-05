@@ -3,6 +3,11 @@
 
 SRC   := $(shell find src -name '*.java')
 BUILD := build
+# 2026-09-06 periodic review. stack had no RESULTS variable, so the determinism
+# target hardcoded results/ while the Java writes to SPIKE_ARTIFACT_DIR. Under
+# the gate runner that meant diffing an untouched file against itself. Derived
+# the same way the Java derives it, so both agree in and out of the gate.
+RESULTS    ?= $(if $(SPIKE_ARTIFACT_DIR),$(SPIKE_ARTIFACT_DIR),results)
 JAVAC ?= javac
 JAVA  ?= java
 
@@ -100,11 +105,20 @@ forbidden: build ## Fail if any forbidden mechanism is referenced by the BYTECOD
 	@grep -nE 'java/lang/Thread\.(interrupt|interrupted)' $(BUILD)/all.javap | sed 's/^/  /'
 
 determinism: build ## Run twice and require byte-identical results
+	@# 2026-09-06 periodic review. These paths were hardcoded to results/
+	@# while the Java writes to SPIKE_ARTIFACT_DIR. Under the gate runner the
+	@# program wrote elsewhere and this copied an UNTOUCHED file twice, so the
+	@# diff compared a file with itself and always printed "deterministic
+	@# across two runs". spikes/ffi does the same job correctly via $(RESULTS).
+	@mkdir -p $(RESULTS)
 	@$(JAVA) -Xss1m -cp $(BUILD) jvmghc.spike.stack.Main $(BUILD) > /dev/null
-	@cp results/stack-cases.txt results/run-a.txt
+	@cp $(RESULTS)/stack-cases.txt $(RESULTS)/run-a.txt
 	@$(JAVA) -Xss1m -cp $(BUILD) jvmghc.spike.stack.Main $(BUILD) > /dev/null
-	@cp results/stack-cases.txt results/run-b.txt
-	@diff -u results/run-a.txt results/run-b.txt && echo "deterministic across two runs"
+	@cp $(RESULTS)/stack-cases.txt $(RESULTS)/run-b.txt
+	@# A file diffed against itself cannot fail. Require the two copies to be
+	@# distinct paths AND that the second run actually rewrote the source.
+	@test "$(RESULTS)/run-a.txt" != "$(RESULTS)/run-b.txt"
+	@diff -u $(RESULTS)/run-a.txt $(RESULTS)/run-b.txt && echo "deterministic across two runs"
 
 negative: build ## R7: red joint exits non-zero; the HOST-ENV guard can refuse; VMOptionsFile cannot move the verdict
 	@# 2026-09-05. Until today this spike had no System.exit at all, so `make

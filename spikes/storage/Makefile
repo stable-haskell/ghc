@@ -306,7 +306,29 @@ fault: build ## Omit a measurement; require non-zero Java and summarize exits
 	if [ $$S -ne 0 ]; then echo "SUMMARIZE SELFTEST FAILED" >&2; exit 1; fi; \
 	echo "fault control fired, exit=$$R (measurement omitted); summarize --selftest exit=$$S"
 
-check: build forbidden run fault ## Build, bytecode check, measure, harness-fault control.
+distinct-samples: ## The samples must not be degenerate copies of each other
+	@# 2026-09-06 periodic review. compare_spike_artifacts normalises timings
+	@# away, and that makes warmed-jvm1..5 collapse to one identical 875-byte
+	@# form and cold/interpreter-crosscheck to one identical 3924-byte form.
+	@# The comparer therefore cannot see five JVM samples degenerating into one
+	@# copy, nor -Xint being dropped -- which would delete the DCE cross-check
+	@# entirely while every artifact still matched. Normalisation is right for
+	@# drift detection; this is the control it cannot provide.
+	@for a in 1 2 3 4 5; do for b in 1 2 3 4 5; do \
+	  if [ "$$a" -lt "$$b" ]; then \
+	    if cmp -s $(RESULTS)/warmed-jvm$$a.txt $(RESULTS)/warmed-jvm$$b.txt; then \
+	      echo "DEGENERATE: warmed-jvm$$a and warmed-jvm$$b are byte-identical" >&2; \
+	      echo "  five JVM samples have collapsed to one" >&2; exit 1; fi; fi; \
+	done; done
+	@cmp -s $(RESULTS)/cold.txt $(RESULTS)/interpreter-crosscheck.txt \
+	  && { echo "DEGENERATE: interpreter cross-check equals cold" >&2; \
+	       echo "  -Xint has been dropped; the DCE cross-check is gone" >&2; exit 1; } \
+	  || true
+	@grep -q -- '-Xint' $(RESULTS)/interpreter-crosscheck.txt \
+	  || { echo "interpreter-crosscheck.txt does not name -Xint" >&2; exit 1; }
+	@echo "samples distinct: 5 warmed JVMs pairwise, interpreter != cold, -Xint named"
+
+check: build forbidden run fault distinct-samples ## Build, bytecode check, measure, harness-fault control.
 	@echo
 	@echo "joint=PASS-WITH-BOUND; BOUND: no semantic property tested, nothing here selects an architecture"
 	@echo "or waives a semantic result. Process exit 0 means the harness completed,"
