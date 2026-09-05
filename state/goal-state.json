@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0002",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -34,21 +34,21 @@
       "id": "0002",
       "slug": "ghc-to-jstg-adapter",
       "title": "Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0001"
       ],
       "goal_file": "goals/0002-ghc-to-jstg-adapter.md",
       "prompt_file": "goal-prompts/0002-ghc-to-jstg-adapter.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "completion_commit": "5336d6a4",
+      "artifact_manifest": "oracle/0002/evidence/2026-09-06-completion/COMPLETION-RECORD.md",
+      "updated_at": "2026-09-06"
     },
     {
       "id": "0003",
       "slug": "jstg-v1-specification-and-validator",
       "title": "Specify, Validate, and Tool JSTG v1",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0001",
         "0002"
@@ -57,7 +57,7 @@
       "prompt_file": "goal-prompts/0003-jstg-v1-specification-and-validator.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-06"
     },
     {
       "id": "0004",

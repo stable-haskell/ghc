@@ -1,6 +1,6 @@
 # Goal 0003 — Specify, Validate, and Tool JSTG v1
 
-- **Status:** blocked
+- **Status:** ready
 - **Mode:** IR implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
