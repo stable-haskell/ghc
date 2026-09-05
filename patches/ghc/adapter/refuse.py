@@ -555,6 +555,21 @@ def propagate_refusal(
     module, which is what the refusal exists to prevent.
 
     Closed to a fixpoint, so a chain A -> B -> refused refuses A as well as B.
+
+    SCOPE, 2026-09-06 eleventh AC10 review finding 2, twelfth review finding A.
+    The graph is `identity.MODULES` -- the pinned corpus -- and nothing else.
+    LIBRARY-mediated reachability is out of scope here and undetected: a module
+    calling `GHC.Exts.Heap.getClosureData` reaches the same info-table and raw
+    payload state as `unpackClosure#` and classifies ACCEPT with ZERO forms
+    (measured). What refuses that import is `boundary.py`'s allowlist under
+    `backend/`; this function does not cover it and should not be read as
+    claiming to. The paragraph above states the property absolutely because it
+    describes the corpus case F3 found, not a general guarantee.
+
+    The eleventh review flagged exactly this. The fix was claimed in a commit
+    message, in a filed FINDINGS.md and in an AC-STATUS row, and never applied
+    -- the replace anchor did not match and nothing checked. The twelfth review
+    caught it. Third no-op repair shipped-as-done in this tree.
     """
     edges = module_edges(dumps)
 

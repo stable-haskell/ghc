@@ -25,7 +25,7 @@ history is below it and is labelled as history.
 | 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) |
 | 10 | independent review finds no unresolved critical/high | **NOT SATISFIED** |
 
-Measured 2026-09-06 at `3a438c54`: 76 unit tests (refuse 34, bundle 13,
+Measured 2026-09-06 at `c64ef381`: 76 unit tests (refuse 34, bundle 13,
 identity 11, boundary 8, observe 10); `rerun_criteria.py` 15 arms, 0 failed;
 `ac4_rerun.py` 3 builds at 3 distinct paths, one hash, control moves it;
 `ac8_rerun.py` PASS; bundle `9917dd52`.
@@ -150,10 +150,18 @@ byte-comparable with the pinned oracle. See
     return type, which is the trap that kept this open. Measured: blob hits
     C7Reject once, discriminator zero times.
 
+    That is NOT self-sufficient, and stating it so was wrong (eleventh review
+    finding 1, twelfth finding D): a TYPE can print as a bare name too —
+    `Proxy (#,#)`, measured. The pattern is safe for two other reasons, both
+    verified: `_in_type_position` suppresses the type-position token, and
+    `UNBOXED_CON` only ADDS to a list `classify_text` scans for the first
+    DENY/unlisted entry, so a spurious match can change WHICH refusal is
+    reported but never WHETHER one occurs.
+
 ## Review history — what was found, and what closed it
 
-All ten reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
-**Every one found a defect inside the previous round's repair.** Ten rounds, plus a periodic whole-tree review.
+All twelve reviews are filed verbatim under `evidence/2026-09-06-ac10-review*/`.
+**Every one found a defect inside the previous round's repair.** Twelve rounds, plus a periodic whole-tree review.
 
 | # | severity | what it was | closed by |
 |---|---|---|---|
