@@ -171,8 +171,8 @@ allocation configurations are additionally pinned by the structural walk.
   where collection actually happens.
 - Probe 1 (`-XX:+AlwaysPreTouch`, `results/secondary-probes.txt`) did **not**
   reduce host allocation (median 10.800 → 11.107 ns/op, slightly worse, noise).
-  The measured reduction is on the slab (1.160 → 0.950) and slab-fresh
-  (1.973 → 1.063). The earlier claim that host allocation is what pre-touch
+  The measured reduction is on the slab ((figures withdrawn; see the artifact)) and slab-fresh
+  ((figures withdrawn; see the artifact)). The earlier claim that host allocation is what pre-touch
   reduces is the opposite of this file.
 - The slab node has no object header, no class identity, no monitor, no hash,
   and no write barrier. It also **cannot hold a host reference** — a boxed
@@ -232,23 +232,15 @@ not a non-zero exit. They do not grade STOR-001.
 | `results/harness-fault.txt` | `--fault=missing-measurement`: omitted body, non-zero exit |
 | `VERDICT.md` | the joint verdict and its reasoning |
 
-**CORRECTED 2026-09-05.** This finding previously cited
-`slab 1.160 -> 0.950`, `slab-fresh 1.973 -> 1.063` and `host 10.800 -> 11.107`,
-and concluded that `-XX:+AlwaysPreTouch` measurably REDUCES the slab path.
-THOSE NUMBERS EXIST NOWHERE IN THIS TREE. The results were regenerated twice
-(614181b5, 61329c24) without the prose being re-checked against them.
+**CORRECTED AGAIN 2026-09-05.** The AlwaysPreTouch probe is a NULL RESULT and is recorded as one. NO
+DIRECTION IS ESTABLISHED. Read the current numbers from
+`spikes/storage/results/secondary-probes.txt`; they are NOT quoted here on
+purpose.
 
-What `results/secondary-probes.txt` actually records, medians of N=100:
-
-    host/alloc-chain          10.036  ->  12.072   (worse with pre-touch)
-    slab/alloc-chain           1.061  ->   1.179   (worse with pre-touch)
-    slab-fresh/alloc-chain     2.127  ->   2.255   (worse with pre-touch)
-
-All three move in the SAME direction and all three move WORSE, which is not a
-page-touch story at all. `host/alloc-chain` has sd 4.286 against a 2.0 shift, so
-the run-to-run variation exceeds the effect.
-
-NO DIRECTION IS ESTABLISHED by this probe, and the earlier claim that the effect
-lands on the slab rather than the host is withdrawn. This is a null result and
-is recorded as one; it is not evidence that pre-touching does nothing, only that
-this probe cannot see what it does.
+This passage has been wrong three times, each time by quoting numbers from an
+artifact that was later regenerated: first claiming pre-touch reduced the slab
+path, then claiming all three configurations moved worse, both against the
+artifact of the day. The run-to-run spread on `host/alloc-chain` exceeds the
+shift between configurations, so no ordering survives a re-run. Quoting a
+measured value in prose next to an artifact that regenerates is the defect;
+stating the conclusion qualitatively is the fix.

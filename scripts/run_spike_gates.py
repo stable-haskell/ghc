@@ -39,7 +39,12 @@ def run_one(repo: Path, spike: Path, scratch: Path) -> int:
     name = spike.name
     makefile = spike / "Makefile"
     if not makefile.is_file():
-        return 0
+        # 2026-09-05. This returned 0, so a spike whose Makefile was renamed,
+        # dropped in a merge, or never written left `make ready` GREEN while
+        # nothing ran. That is the same "gate that cannot fail" class this
+        # script was written to repair.
+        print(f"NO MAKEFILE: {spike}/ -- cannot gate this spike", file=sys.stderr)
+        return 2
     g = gate_target(makefile)
     dest = scratch / name
     dest.mkdir(parents=True, exist_ok=True)
@@ -83,13 +88,35 @@ def main(argv: list[str] | None = None) -> int:
     scratch = args.scratch if args.scratch.is_absolute() else repo / args.scratch
     scratch.mkdir(parents=True, exist_ok=True)
     spikes = sorted(s for s in (repo / "spikes").iterdir() if s.is_dir())
+    cmp_mod = _compare_mod()
+    required = set(cmp_mod.TRACKED)
+
     if args.only:
+        # An unknown name silently selected NOTHING and exited 0.
+        known = {s.name for s in spikes}
+        if args.only not in known:
+            print(f"UNKNOWN SPIKE: {args.only!r} not in {sorted(known)}",
+                  file=sys.stderr)
+            return 2
         spikes = [s for s in spikes if s.name == args.only]
+        required = {args.only} & required
+
+    ran: set[str] = set()
     for spike in spikes:
         code = run_one(repo, spike, scratch)
         if code != 0:
             return code
-    print("spikes: all gates passed")
+        ran.add(spike.name)
+
+    # THE ASSERTION THIS SCRIPT LACKED. Reporting "all gates passed" is only
+    # honest if the spikes with tracked artifacts were among the ones that ran.
+    missing = sorted(required - ran)
+    if missing:
+        print(f"SPIKES NOT RUN: {missing} -- refusing to report a pass",
+              file=sys.stderr)
+        return 2
+
+    print(f"spikes: all gates passed ({len(ran)} ran: {', '.join(sorted(ran))})")
     return 0
 
 

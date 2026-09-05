@@ -156,8 +156,8 @@
     },
     {
       "path": "docs/architecture/SELECTED-SEMANTICS.md",
-      "bytes": 15333,
-      "sha256": "05c7347c7fc806987b86f3d6d0858f165e38d355282ab889bfeba1f643456cec"
+      "bytes": 15890,
+      "sha256": "1c1835f41bb7b8f30b8f4dcbfc8dcce601a46b91bbc047c999192c27c7720000"
     },
     {
       "path": "docs/architecture/SPIKE-LANGUAGE-IS-NOT-BACKEND-LANGUAGE.md",
@@ -32921,8 +32921,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/continuation-manifest.json",
-      "bytes": 10128,
-      "sha256": "bb0d30016207b24bf6f481137adbda957f50e3f33bcef760c6c015356ec1d556"
+      "bytes": 10195,
+      "sha256": "20e492c0cae9e0f70c5748fd9a315819827458ba678131ad45e4e3a38e850acd"
     },
     {
       "path": "oracle/0001/evidence/2026-09-05T220000Z-0001-continuation-manifest/ffi-n100-at-head.log",
@@ -33146,8 +33146,8 @@
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
-      "bytes": 7011,
-      "sha256": "1b1d507fa438047c0f070b88fb6d870ddcb3e1a9e52b9580c8a300132d782f33"
+      "bytes": 11305,
+      "sha256": "cd58ca64dace9da002ec9625e7e6c97ec7d8109939806f279f19cb46be41ecbb"
     },
     {
       "path": "scripts/d9c_check_preservation.py",
@@ -33261,8 +33261,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 3351,
-      "sha256": "5978c29a89c363ed7d71b4e8f14eeb4eaf90af6c322f663b34d8a655852b84c0"
+      "bytes": 4516,
+      "sha256": "f254e6522afee4f68cf94f191afad714c4904f9463691039055b8ea19ca6dc95"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
@@ -33801,13 +33801,13 @@
     },
     {
       "path": "spikes/storage/README.md",
-      "bytes": 14357,
-      "sha256": "1f6a41fe985d54d252f608a1ff3b4301903c942613170cbe8ed87c5c46c36c9b"
+      "bytes": 14014,
+      "sha256": "eda69d93f52a9f1d06ca5217984eb04e3dfd94f8257630e3241f419ffc2a5a01"
     },
     {
       "path": "spikes/storage/VERDICT.md",
-      "bytes": 9338,
-      "sha256": "ad1edadd02b0f108877fa72983cf7ff03578edb28f2bca2280eb6292e9214e6c"
+      "bytes": 8995,
+      "sha256": "7d8ee1abe50e1256fd09f5b995b884599e8320efaef29df95e0f9d683ec0382e"
     },
     {
       "path": "spikes/storage/results/cold.txt",
@@ -34011,8 +34011,8 @@
     },
     {
       "path": "tests/foundation/test_manifest_excludes_lease_state.py",
-      "bytes": 3445,
-      "sha256": "bcab0a51527d8a9a90245c0b6b07258492e92c12a421facbb142a850194b1046"
+      "bytes": 5124,
+      "sha256": "ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829"
     },
     {
       "path": "tests/foundation/test_oracle.py",

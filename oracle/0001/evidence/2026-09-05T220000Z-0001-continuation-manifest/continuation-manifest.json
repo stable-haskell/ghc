@@ -69,7 +69,7 @@
       "bounds": [
         "NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint validates RECORDING DISCIPLINE ONLY. The numbers rank, select and authorize nothing.",
         "NOT SAFE TO CITE, structurally: slab/alloc-chain as an allocation cost (the arena is reused across all reps, so after the first there is no allocation, zeroing or faulting); FOOTPRINT slab as a per-node property (it is whole-G1-region quantization at this N and region size; the logical cost is 8 B/node); slab/access-seq as a point estimate (bimodal); host/alloc-chain (sd exceeds the effect and it is not monotone in heap size); every total_4x/1x from the scaling probe (not reproducible across runs); any absolute ns/op cross-machine.",
-        "The AlwaysPreTouch probe is a NULL RESULT. All three configurations move the same direction and all move worse; run-to-run variation exceeds the effect. An earlier claim that pre-touching reduces the slab path was withdrawn -- its numbers existed nowhere in the tree."
+        "The AlwaysPreTouch probe is a NULL RESULT: no direction is established, and the run-to-run spread exceeds the shift between configurations. Numbers are NOT quoted here -- read spikes/storage/results/secondary-probes.txt. Two earlier versions of this bound quoted values from an artifact that was later regenerated and were both wrong."
       ]
     }
   },

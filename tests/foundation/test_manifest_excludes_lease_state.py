@@ -31,9 +31,8 @@ re-run it by hand: mutate `state/leases.json`, run
 tracked evidence file and expect 1. The cheap assertions below guard the
 regression; that control proves the behaviour.
 """
+import ast
 import json
-import subprocess
-import sys
 import unittest
 from pathlib import Path
 
@@ -51,19 +50,58 @@ class ManifestExcludesLeaseStateTests(unittest.TestCase):
         text = (ROOT / "SHA256SUMS").read_text(encoding="utf-8")
         self.assertNotIn(LEASES, text, "transient lease state must not be hash-pinned")
 
-    def test_generator_and_validator_agree(self):
-        """Both sides must carry the same exclusion, or they disagree on coverage."""
-        gen = (ROOT / "scripts" / "update_hashes.py").read_text(encoding="utf-8")
-        val = (ROOT / "scripts" / "validate_handoff.py").read_text(encoding="utf-8")
-        self.assertIn(LEASES, gen, "update_hashes.py must exclude the lease file")
-        # The validator's manifest comparison uses iter_handoff_paths, NOT
-        # iter_repo_files. Excluding only in the latter is a no-op, which is the
-        # mistake this assertion exists to catch.
-        head = val.split("def iter_handoff_paths", 1)
-        self.assertEqual(len(head), 2, "iter_handoff_paths must exist")
-        self.assertIn(LEASES, head[1].split("def ", 1)[0],
-                      "validate_handoff.py must exclude the lease file inside "
-                      "iter_handoff_paths, not merely in iter_repo_files")
+    def _exclusion_set(self, path: Path, marker: str) -> set:
+        """Parse the literal set, so a COMMENT mentioning the path cannot satisfy us.
+
+        The first version of this test used `assertIn(LEASES, source_text)`,
+        which passed on the explanatory comments alone: deleting the path from
+        BOTH set literals left it green, including the `iter_repo_files`-only
+        no-op it claimed to catch. A test that cannot fail is not a test, which
+        is the defect class this repository has spent a goal removing.
+        """
+        text = path.read_text(encoding="utf-8")
+        idx = text.index(marker)
+        start = text.index("{", idx)
+        depth, end = 0, None
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        self.assertIsNotNone(end, f"unterminated set literal after {marker!r}")
+        return ast.literal_eval(text[start:end])
+
+    def test_generator_excludes_lease_file(self):
+        got = self._exclusion_set(ROOT / "scripts" / "update_hashes.py", "EXCLUDE = ")
+        self.assertIn(LEASES, got,
+                      "update_hashes.py EXCLUDE must contain the lease path itself")
+
+    def test_validator_excludes_lease_file_in_the_function_that_matters(self):
+        """The manifest comparison uses iter_handoff_paths, NOT iter_repo_files.
+
+        Excluding only in the latter is a no-op: it was the original defect and
+        validation still failed until it was moved. This parses the set inside
+        iter_handoff_paths specifically.
+        """
+        path = ROOT / "scripts" / "validate_handoff.py"
+        text = path.read_text(encoding="utf-8")
+        body = text.split("def iter_handoff_paths", 1)
+        self.assertEqual(len(body), 2, "iter_handoff_paths must exist")
+        got = self._exclusion_set(path, "def iter_handoff_paths")
+        self.assertIn(LEASES, got,
+                      "the exclusion must live in iter_handoff_paths, not merely "
+                      "in iter_repo_files")
+
+    def test_both_sides_agree_exactly(self):
+        gen = self._exclusion_set(ROOT / "scripts" / "update_hashes.py", "EXCLUDE = ")
+        val = self._exclusion_set(ROOT / "scripts" / "validate_handoff.py",
+                                  "def iter_handoff_paths")
+        self.assertEqual(gen, val,
+                         "generator and validator must cover exactly the same set, "
+                         "or they disagree about what the manifest contains")
 
 
 if __name__ == "__main__":
