@@ -114,18 +114,26 @@ byte-comparable with the pinned oracle. See
 
 ## Open work
 
-  * **AC10** — TEN reviews plus a periodic whole-tree review, every one
-    finding a defect in the previous repair. Six of the ten were in one
-    predicate, `_in_type_position`; the tenth found a false verdict of the
-    supervisor's instead.
+  * **AC10** — ELEVEN reviews plus a periodic whole-tree review. Rounds 1-10
+    each found a defect in the previous repair; six of those were in one
+    predicate, `_in_type_position`, and two were false verdicts of the
+    supervisor's rather than code defects.
 
-    Reviews 7, 8, 9 and 10 each attacked the FAIL-OPEN direction — a real
-    application hidden inside a signature region and silently ACCEPTED — and
-    none produced one. Round 10 swept 222 tokens across 7 corpus dumps, 8
-    fixtures and 12 scratch dumps: 124 suppressed, 12 application-shaped, all
-    12 genuine type mentions. Four independent clearances is enough; the next
-    round should spend its budget on the corpus's unexercised shapes, not on
-    this predicate.
+    **Round 11 found no CRITICAL and no HIGH** — the first such round. Its
+    three MEDIUMs (a false rationale in a comment, an overstated propagation
+    scope, a status file understating the tree) were fixed in `c64ef381`, and
+    its conclusion was that with those fixed "the criterion is defensible". A
+    twelfth review is checking that claim rather than the supervisor asserting
+    it.
+
+    **FAIL-OPEN is settled across five independent rounds.** Reviews 7 through
+    11 each attacked it — a real application hidden inside a signature region
+    and silently ACCEPTED — with real compiler output, and none produced a
+    case. Round 10 swept 222 tokens across 7 corpus dumps, 8 fixtures and 12
+    scratch dumps: 124 suppressed, 12 application-shaped, all 12 genuine type
+    mentions. Round 11 confirmed the fail-closed edges over-refuse. Every
+    defect found in eleven rounds has been fail-CLOSED. Later rounds should not
+    re-attack this predicate.
   * **`getCasts`** — same-width Int/Word and integer widen/narrow are
     ALLOW-able on `word2Int#`'s ground but were NOT added, because no pinned
     artifact exercises them and an unexercised allowlist entry is how the phase
