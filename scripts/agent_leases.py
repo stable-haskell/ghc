@@ -110,6 +110,15 @@ PROTECTED_PREFIXES = (
     "oracle/0001/evidence/",
     "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md",
     "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md",
+    # 2026-09-05 review-696 finding 12. goals/0002-...:48-50 declares the Goal
+    # 0002 oracle surface protected, but nothing enforced it: a leased agent
+    # could still write the frozen corpus or the freeze itself. The freeze and
+    # the corpus manifest exist precisely so implementation results cannot be
+    # tuned to satisfy them, which only holds if the implementer cannot edit
+    # them.
+    "oracle/0002/corpus/",
+    "oracle/0002/evidence/",
+    "docs/testing/GOAL-0002-FREEZE.md",
     "state/goal-state.json",
     "sources/manifest.json",
     "profiles/initial-profile.json",
