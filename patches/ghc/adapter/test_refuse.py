@@ -418,5 +418,92 @@ class RefusalPropagationTests(unittest.TestCase):
         self.assertIn("C7Reject", by["C6Xmod"][1])
 
 
+class CorpusModOutsideC17Tests(unittest.TestCase):
+    """Review 3 R8: CORPUS_MOD hardcoded C[1-7]; C8 refs were a silent no-op.
+
+    Drive shipped module_edges / propagate_refusal (they call
+    identity.CORPUS_MOD.findall). A caller of a refused module named
+    C8Widths -- outside C[1-7] -- must become REFUSE. Today findall
+    yields no pair, so there is no edge and propagation does nothing.
+    """
+
+    OUTSIDE = "C8Widths"
+
+    def _dumps_c1_calling_outside(self, dest: Path) -> None:
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C1Prim-stg.txt":
+                text += (
+                    f"C1Prim.viaWidth = {{}} \\r [x] {self.OUTSIDE}.wordPair [x];\n"
+                )
+            (dest / src.name).write_text(text)
+        # MODULES will include C8Widths; give load_text a file so it does
+        # not print FAIL-CLOSED for a missing dump. Empty is enough: this
+        # module is the REFUSE node, not a caller.
+        (dest / f"{self.OUTSIDE}-stg.txt").write_text(
+            "==================== GHC-JVM-ADAPTER-STG: ====================\n"
+        )
+
+    def test_findall_on_c1_dump_sees_outside_module(self) -> None:
+        dump = f"C1Prim.viaWidth = {{}} \\r [x] {self.OUTSIDE}.wordPair [x];\n"
+        hits = refuse.identity.CORPUS_MOD.findall(dump)
+        self.assertIn(
+            (self.OUTSIDE, "wordPair"),
+            hits,
+            f"shipped CORPUS_MOD.findall missed {self.OUTSIDE}: {hits!r}",
+        )
+
+    def test_module_edges_and_refusal_propagate_outside_c1_to_c7(self) -> None:
+        orig = refuse.identity.MODULES
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._dumps_c1_calling_outside(d)
+            refuse.identity.MODULES = orig + (self.OUTSIDE,)
+            try:
+                edges = refuse.module_edges(d)
+                self.assertIn(
+                    self.OUTSIDE,
+                    edges.get("C1Prim", set()),
+                    f"no edge C1Prim -> {self.OUTSIDE}: {edges!r}",
+                )
+                results = [
+                    (m, "ACCEPT", f"ACCEPT module={m}") for m in orig
+                ]
+                results.append(
+                    (
+                        self.OUTSIDE,
+                        "REFUSE",
+                        f"REFUSE module={self.OUTSIDE} reason=unclassified-stg-form",
+                    )
+                )
+                out = refuse.propagate_refusal(results, CORPUS, d)
+            finally:
+                refuse.identity.MODULES = orig
+        by = {m: (st, msg) for m, st, msg in out}
+        self.assertEqual(
+            by["C1Prim"][0],
+            "REFUSE",
+            f"C1Prim reaches refused {self.OUTSIDE} yet: {by['C1Prim'][1]}",
+        )
+        self.assertIn("reaches-refused-module", by["C1Prim"][1])
+        self.assertIn(self.OUTSIDE, by["C1Prim"][1])
+
+    def test_non_corpus_qualified_name_is_not_an_edge(self) -> None:
+        """GHC.Internal… must not become a corpus edge (MODULES is authority)."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for src in DUMPS.glob("*-stg.txt"):
+                text = src.read_text()
+                if src.name == "C1Prim-stg.txt":
+                    text += (
+                        "C1Prim.viaLib = {} \\r [x] GHC.Internal.unpack [x];\n"
+                    )
+                (d / src.name).write_text(text)
+            edges = refuse.module_edges(d)
+        for src, dests in edges.items():
+            self.assertNotIn("GHC", dests, f"{src} -> {dests}")
+            self.assertNotIn("Internal", dests, f"{src} -> {dests}")
+
+
 if __name__ == "__main__":
     unittest.main()
