@@ -1,0 +1,1650 @@
+
+==================== Final STG: ====================
+2026-09-05 00:20:41.467151 UTC
+
+$trModule3_r262 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "Main"#;
+
+$trModule1_r260 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+$trModule2_r261 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule1_r260];
+
+$trModule4_r263 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.TrNameS! [$trModule3_r262];
+
+Main.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []] =
+    GHC.Internal.Types.Module! [$trModule2_r261 $trModule4_r263];
+
+$dIP_sat_s26f :: [GHC.Internal.Types.Char]
+[LclId] =
+    {} \u []
+        case "Dead004.hs"# of $dIP_sat_s26e [Occ=Once1] {
+        __DEFAULT -> GHC.Internal.CString.unpackCString# $dIP_sat_s26e;
+        };
+
+$dIP_sat_s26d :: [GHC.Internal.Types.Char]
+[LclId] =
+    {} \u []
+        case "Main"# of $dIP_sat_s26c [Occ=Once1] {
+        __DEFAULT -> GHC.Internal.CString.unpackCString# $dIP_sat_s26c;
+        };
+
+$dIP_sat_s26b :: [GHC.Internal.Types.Char]
+[LclId] =
+    {} \u []
+        case "main"# of $dIP_sat_s26a [Occ=Once1] {
+        __DEFAULT -> GHC.Internal.CString.unpackCString# $dIP_sat_s26a;
+        };
+
+$dIP_sat_s26g :: GHC.Internal.Stack.Types.SrcLoc
+[LclId, Unf=OtherCon []] =
+    GHC.Internal.Stack.Types.SrcLoc! [$dIP_sat_s26b
+                                      $dIP_sat_s26d
+                                      $dIP_sat_s26f
+                                      112#
+                                      10#
+                                      112#
+                                      15#];
+
+$dIP_sat_s269 :: [GHC.Internal.Types.Char]
+[LclId] =
+    {} \u []
+        case "error"# of $dIP_sat_s268 [Occ=Once1] {
+        __DEFAULT -> GHC.Internal.CString.unpackCString# $dIP_sat_s268;
+        };
+
+$dIP_sat_s26h
+  :: ([GHC.Internal.Types.Char], GHC.Internal.Stack.Types.SrcLoc)
+[LclId, Unf=OtherCon []] =
+    (,)! [$dIP_sat_s269 $dIP_sat_s26g];
+
+$dIP_r264 :: GHC.Internal.Stack.Types.CallStack
+[GblId] =
+    {} \u []
+        GHC.Internal.Stack.Types.pushCallStack
+            $dIP_sat_s26h GHC.Internal.Stack.Types.emptyCallStack;
+
+$dEq_r265 :: GHC.Internal.Classes.Eq [GHC.Internal.Types.Char]
+[GblId] =
+    {} \u []
+        GHC.Internal.Classes.$fEqList GHC.Internal.Classes.$fEqChar;
+
+$dShow_r266 :: GHC.Internal.Show.Show [GHC.Internal.Types.Char]
+[GblId] =
+    {} \u [] GHC.Internal.Show.$fShowList GHC.Internal.Show.$fShowChar;
+
+$dShow1_r267
+  :: GHC.Internal.Show.Show
+       (GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+[GblId] =
+    {} \u [] GHC.Internal.Show.$fShowMaybe $dShow_r266;
+
+classify_rlw
+  :: GHC.Internal.Types.IO ()
+     -> GHC.Internal.Types.IO GHC.Internal.Base.String
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [act_s26i]
+        let {
+          classify_sat_s26z [Occ=Once1]
+            :: GHC.Internal.Data.Either.Either
+                 GHC.Internal.Exception.Type.SomeException ()
+               -> GHC.Internal.Types.IO GHC.Internal.Base.String
+          [LclId, Unf=OtherCon []] =
+              {} \r [r_s26k]
+                  let {
+                    classify_sat_s26y [Occ=Once1] :: GHC.Internal.Base.String
+                    [LclId] =
+                        {r_s26k} \u []
+                            case r_s26k of {
+                              GHC.Internal.Data.Either.Left e_s26n ->
+                                  case
+                                      GHC.Internal.Exception.Type.fromException
+                                          GHC.Internal.IO.Exception.$fExceptionBlockedIndefinitelyOnMVar
+                                          e_s26n
+                                  of
+                                  { GHC.Internal.Maybe.Nothing ->
+                                        let {
+                                          classify_sat_s26r [Occ=Once1] :: GHC.Internal.Base.String
+                                          [LclId] =
+                                              {e_s26n} \u []
+                                                  GHC.Internal.Show.show
+                                                      GHC.Internal.Exception.Type.$fShowSomeException
+                                                      e_s26n; } in
+                                        let {
+                                          classify_sat_s26q [Occ=Once1] :: [GHC.Internal.Types.Char]
+                                          [LclId] =
+                                              {} \u []
+                                                  case "other:"# of classify_sat_s26p [Occ=Once1] {
+                                                  __DEFAULT ->
+                                                  GHC.Internal.CString.unpackCString#
+                                                      classify_sat_s26p;
+                                                  };
+                                        } in 
+                                          GHC.Internal.Base.++ classify_sat_s26q classify_sat_s26r;
+                                    GHC.Internal.Maybe.Just ds_s26s [Occ=Once1!] ->
+                                        case ds_s26s of {
+                                        GHC.Internal.IO.Exception.BlockedIndefinitelyOnMVar ->
+                                        case "BLOCKED"# of classify_sat_s26u [Occ=Once1] {
+                                        __DEFAULT ->
+                                        GHC.Internal.CString.unpackCString# classify_sat_s26u;
+                                        };
+                                        };
+                                  };
+                              GHC.Internal.Data.Either.Right ds_s26v [Occ=Once1!] ->
+                                  case ds_s26v of {
+                                  () ->
+                                  case "completed"# of classify_sat_s26x [Occ=Once1] {
+                                  __DEFAULT ->
+                                  GHC.Internal.CString.unpackCString# classify_sat_s26x;
+                                  };
+                                  };
+                            }; } in
+                  let {
+                    classify_sat_s26l [Occ=Once1]
+                      :: GHC.Internal.Base.String
+                         -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId] =
+                        {} \u [] GHC.Internal.Base.pure GHC.Internal.Base.$fApplicativeIO;
+                  } in  GHC.Internal.Base.$ classify_sat_s26l classify_sat_s26y; } in
+        let {
+          classify_sat_s26j [Occ=Once1]
+            :: GHC.Internal.Types.IO
+                 (GHC.Internal.Data.Either.Either
+                    GHC.Internal.Exception.Type.SomeException ())
+          [LclId] =
+              {act_s26i} \u []
+                  GHC.Internal.Control.Exception.Base.try
+                      GHC.Internal.Exception.Type.$fExceptionSomeException act_s26i;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO classify_sat_s26j classify_sat_s26z;
+
+blockedFiber_rlx
+  :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+     -> GHC.Internal.Types.IO ()
+[GblId, Arity=1, Unf=OtherCon []] =
+    {} \r [box_s26A]
+        let {
+          blockedFiber_sat_s26F [Occ=Once1]
+            :: GHC.Internal.MVar.MVar () -> GHC.Internal.Types.IO ()
+          [LclId, Unf=OtherCon []] =
+              {box_s26A} \r [mv_s26B]
+                  let {
+                    blockedFiber_sat_s26E [Occ=Once1]
+                      :: GHC.Internal.Base.String -> GHC.Internal.Types.IO ()
+                    [LclId] =
+                        {box_s26A} \u [] GHC.Internal.MVar.putMVar box_s26A; } in
+                  let {
+                    blockedFiber_sat_s26D [Occ=Once1]
+                      :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId] =
+                        {mv_s26B} \u []
+                            let {
+                              blockedFiber_sat_s26C [Occ=Once1] :: GHC.Internal.Types.IO ()
+                              [LclId] =
+                                  {mv_s26B} \u [] GHC.Internal.MVar.takeMVar mv_s26B;
+                            } in  classify_rlw blockedFiber_sat_s26C;
+                  } in 
+                    GHC.Internal.Base.>>=
+                        GHC.Internal.Base.$fMonadIO
+                        blockedFiber_sat_s26D
+                        blockedFiber_sat_s26E;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO
+              GHC.Internal.MVar.newEmptyMVar
+              blockedFiber_sat_s26F;
+
+armA_held_sat_s276
+  :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+     -> GHC.Internal.Types.IO GHC.Internal.Base.String
+[LclId, Unf=OtherCon []] =
+    {} \r [box_s26G]
+        let {
+          armA_held_sat_s275 [Occ=Once1]
+            :: GHC.Internal.Conc.Sync.ThreadId
+               -> GHC.Internal.Types.IO GHC.Internal.Base.String
+          [LclId, Unf=OtherCon []] =
+              {box_s26G} \r [tid_s26J]
+                  let {
+                    armA_held_sat_s274 [Occ=Once1]
+                      :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId] =
+                        {tid_s26J, box_s26G} \u []
+                            let {
+                              armA_held_sat_s273 [Occ=Once1]
+                                :: GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+                                   -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                              [LclId, Unf=OtherCon []] =
+                                  {tid_s26J} \r [r_s26N]
+                                      let {
+                                        armA_held_sat_s272 [Occ=Once1]
+                                          :: GHC.Internal.Types.Int
+                                             -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                                        [LclId, Unf=OtherCon []] =
+                                            {r_s26N} \r [n_s26R]
+                                                let {
+                                                  armA_held_sat_s271 [Occ=Once1]
+                                                    :: [GHC.Internal.Types.Char]
+                                                  [LclId] =
+                                                      {r_s26N, n_s26R} \u []
+                                                          let {
+                                                            armA_held_sat_s270 [Occ=Once1]
+                                                              :: [GHC.Internal.Types.Char]
+                                                            [LclId] =
+                                                                {n_s26R} \u []
+                                                                    let {
+                                                                      armA_held_sat_s26Z [Occ=Once1]
+                                                                        :: GHC.Internal.Base.String
+                                                                      [LclId] =
+                                                                          {n_s26R} \u []
+                                                                              let {
+                                                                                armA_held_sat_s26Y [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.Bool
+                                                                                [LclId] =
+                                                                                    {n_s26R} \u []
+                                                                                        let {
+                                                                                          armA_held_sat_s26X [Occ=Once1]
+                                                                                            :: GHC.Internal.Types.Int
+                                                                                          [LclId,
+                                                                                           Unf=OtherCon []] =
+                                                                                              GHC.Internal.Types.I#! [0#];
+                                                                                        } in 
+                                                                                          GHC.Internal.Classes.>
+                                                                                              GHC.Internal.Classes.$fOrdInt
+                                                                                              n_s26R
+                                                                                              armA_held_sat_s26X;
+                                                                              } in 
+                                                                                GHC.Internal.Show.show
+                                                                                    GHC.Internal.Show.$fShowBool
+                                                                                    armA_held_sat_s26Y; } in
+                                                                    let {
+                                                                      armA_held_sat_s26W [Occ=Once1]
+                                                                        :: [GHC.Internal.Types.Char]
+                                                                      [LclId] =
+                                                                          {} \u []
+                                                                              case
+                                                                                  ",tidForcedAfterWait="#
+                                                                              of
+                                                                              armA_held_sat_s26V [Occ=Once1]
+                                                                              {
+                                                                              __DEFAULT ->
+                                                                              GHC.Internal.CString.unpackCString#
+                                                                                  armA_held_sat_s26V;
+                                                                              };
+                                                                    } in 
+                                                                      GHC.Internal.Base.++
+                                                                          armA_held_sat_s26W
+                                                                          armA_held_sat_s26Z; } in
+                                                          let {
+                                                            armA_held_sat_s26U [Occ=Once1]
+                                                              :: [GHC.Internal.Types.Char]
+                                                            [LclId] =
+                                                                {r_s26N} \u []
+                                                                    let {
+                                                                      armA_held_sat_s26T [Occ=Once1]
+                                                                        :: [GHC.Internal.Types.Char]
+                                                                      [LclId] =
+                                                                          {} \u []
+                                                                              case
+                                                                                  "TIMEOUT"#
+                                                                              of
+                                                                              armA_held_sat_s26S [Occ=Once1]
+                                                                              {
+                                                                              __DEFAULT ->
+                                                                              GHC.Internal.CString.unpackCString#
+                                                                                  armA_held_sat_s26S;
+                                                                              };
+                                                                    } in 
+                                                                      GHC.Internal.Data.Maybe.maybe
+                                                                          armA_held_sat_s26T
+                                                                          GHC.Internal.Base.id
+                                                                          r_s26N;
+                                                          } in 
+                                                            GHC.Internal.Base.++
+                                                                armA_held_sat_s26U
+                                                                armA_held_sat_s270;
+                                                } in 
+                                                  GHC.Internal.Base.pure
+                                                      GHC.Internal.Base.$fApplicativeIO
+                                                      armA_held_sat_s271; } in
+                                      let {
+                                        armA_held_sat_s26Q [Occ=Once1]
+                                          :: GHC.Internal.Types.IO GHC.Internal.Types.Int
+                                        [LclId] =
+                                            {tid_s26J} \u []
+                                                let {
+                                                  armA_held_sat_s26P [Occ=Once1]
+                                                    :: GHC.Internal.Types.Int
+                                                  [LclId] =
+                                                      {tid_s26J} \u []
+                                                          let {
+                                                            armA_held_sat_s26O [Occ=Once1]
+                                                              :: GHC.Internal.Base.String
+                                                            [LclId] =
+                                                                {tid_s26J} \u []
+                                                                    GHC.Internal.Show.show
+                                                                        GHC.Internal.Conc.Sync.$fShowThreadId
+                                                                        tid_s26J;
+                                                          } in 
+                                                            GHC.Internal.Data.Foldable.length
+                                                                GHC.Internal.Data.Foldable.$fFoldableList
+                                                                armA_held_sat_s26O;
+                                                } in  GHC.Internal.IO.evaluate armA_held_sat_s26P;
+                                      } in 
+                                        GHC.Internal.Base.>>=
+                                            GHC.Internal.Base.$fMonadIO
+                                            armA_held_sat_s26Q
+                                            armA_held_sat_s272; } in
+                            let {
+                              armA_held_sat_s26M [Occ=Once1]
+                                :: GHC.Internal.Types.IO
+                                     (GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+                              [LclId] =
+                                  {box_s26G} \u []
+                                      let {
+                                        armA_held_sat_s26L [Occ=Once1]
+                                          :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                                        [LclId] =
+                                            {box_s26G} \u []
+                                                GHC.Internal.MVar.takeMVar box_s26G; } in
+                                      let {
+                                        armA_held_sat_s26K [Occ=Once1] :: GHC.Internal.Types.Int
+                                        [LclId, Unf=OtherCon []] =
+                                            GHC.Internal.Types.I#! [4000000#];
+                                      } in 
+                                        System.Timeout.timeout
+                                            armA_held_sat_s26K armA_held_sat_s26L;
+                            } in 
+                              GHC.Internal.Base.>>=
+                                  GHC.Internal.Base.$fMonadIO armA_held_sat_s26M armA_held_sat_s273;
+                  } in 
+                    GHC.Internal.Base.>>
+                        GHC.Internal.Base.$fMonadIO
+                        GHC.Internal.System.Mem.performGC
+                        armA_held_sat_s274; } in
+        let {
+          armA_held_sat_s26I [Occ=Once1]
+            :: GHC.Internal.Types.IO GHC.Internal.Conc.Sync.ThreadId
+          [LclId] =
+              {box_s26G} \u []
+                  let {
+                    armA_held_sat_s26H [Occ=Once1] :: GHC.Internal.Types.IO ()
+                    [LclId] =
+                        {box_s26G} \u [] blockedFiber_rlx box_s26G;
+                  } in  GHC.Internal.Conc.Sync.forkIO armA_held_sat_s26H;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO armA_held_sat_s26I armA_held_sat_s275;
+
+armA_held_rly :: GHC.Internal.Types.IO GHC.Internal.Base.String
+[GblId] =
+    {} \u []
+        GHC.Internal.Base.>>=
+            GHC.Internal.Base.$fMonadIO
+            GHC.Internal.MVar.newEmptyMVar
+            armA_held_sat_s276;
+
+armB_dropped_sat_s27o
+  :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+     -> GHC.Internal.Types.IO GHC.Internal.Base.String
+[LclId, Unf=OtherCon []] =
+    {} \r [box_s277]
+        let {
+          armB_dropped_sat_s27n [Occ=Once1]
+            :: GHC.Internal.Conc.Sync.ThreadId
+               -> GHC.Internal.Types.IO GHC.Internal.Base.String
+          [LclId, Unf=OtherCon []] =
+              {box_s277} \r [ds_s27a]
+                  let {
+                    armB_dropped_sat_s27m [Occ=Once1]
+                      :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId] =
+                        {box_s277} \u []
+                            let {
+                              armB_dropped_sat_s27l [Occ=Once1]
+                                :: GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+                                   -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                              [LclId, Unf=OtherCon []] =
+                                  {} \r [r_s27e]
+                                      let {
+                                        armB_dropped_sat_s27k [Occ=Once1]
+                                          :: [GHC.Internal.Types.Char]
+                                        [LclId] =
+                                            {r_s27e} \u []
+                                                let {
+                                                  armB_dropped_sat_s27j [Occ=Once1]
+                                                    :: [GHC.Internal.Types.Char]
+                                                  [LclId] =
+                                                      {} \u []
+                                                          case
+                                                              ",tidDropped"#
+                                                          of
+                                                          armB_dropped_sat_s27i [Occ=Once1]
+                                                          {
+                                                          __DEFAULT ->
+                                                          GHC.Internal.CString.unpackCString#
+                                                              armB_dropped_sat_s27i;
+                                                          }; } in
+                                                let {
+                                                  armB_dropped_sat_s27h [Occ=Once1]
+                                                    :: [GHC.Internal.Types.Char]
+                                                  [LclId] =
+                                                      {r_s27e} \u []
+                                                          let {
+                                                            armB_dropped_sat_s27g [Occ=Once1]
+                                                              :: [GHC.Internal.Types.Char]
+                                                            [LclId] =
+                                                                {} \u []
+                                                                    case
+                                                                        "TIMEOUT"#
+                                                                    of
+                                                                    armB_dropped_sat_s27f [Occ=Once1]
+                                                                    {
+                                                                    __DEFAULT ->
+                                                                    GHC.Internal.CString.unpackCString#
+                                                                        armB_dropped_sat_s27f;
+                                                                    };
+                                                          } in 
+                                                            GHC.Internal.Data.Maybe.maybe
+                                                                armB_dropped_sat_s27g
+                                                                GHC.Internal.Base.id
+                                                                r_s27e;
+                                                } in 
+                                                  GHC.Internal.Base.++
+                                                      armB_dropped_sat_s27h armB_dropped_sat_s27j;
+                                      } in 
+                                        GHC.Internal.Base.pure
+                                            GHC.Internal.Base.$fApplicativeIO
+                                            armB_dropped_sat_s27k; } in
+                            let {
+                              armB_dropped_sat_s27d [Occ=Once1]
+                                :: GHC.Internal.Types.IO
+                                     (GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+                              [LclId] =
+                                  {box_s277} \u []
+                                      let {
+                                        armB_dropped_sat_s27c [Occ=Once1]
+                                          :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                                        [LclId] =
+                                            {box_s277} \u []
+                                                GHC.Internal.MVar.takeMVar box_s277; } in
+                                      let {
+                                        armB_dropped_sat_s27b [Occ=Once1] :: GHC.Internal.Types.Int
+                                        [LclId, Unf=OtherCon []] =
+                                            GHC.Internal.Types.I#! [4000000#];
+                                      } in 
+                                        System.Timeout.timeout
+                                            armB_dropped_sat_s27b armB_dropped_sat_s27c;
+                            } in 
+                              GHC.Internal.Base.>>=
+                                  GHC.Internal.Base.$fMonadIO
+                                  armB_dropped_sat_s27d
+                                  armB_dropped_sat_s27l;
+                  } in 
+                    GHC.Internal.Base.>>
+                        GHC.Internal.Base.$fMonadIO
+                        GHC.Internal.System.Mem.performGC
+                        armB_dropped_sat_s27m; } in
+        let {
+          armB_dropped_sat_s279 [Occ=Once1]
+            :: GHC.Internal.Types.IO GHC.Internal.Conc.Sync.ThreadId
+          [LclId] =
+              {box_s277} \u []
+                  let {
+                    armB_dropped_sat_s278 [Occ=Once1] :: GHC.Internal.Types.IO ()
+                    [LclId] =
+                        {box_s277} \u [] blockedFiber_rlx box_s277;
+                  } in  GHC.Internal.Conc.Sync.forkIO armB_dropped_sat_s278;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO
+              armB_dropped_sat_s279
+              armB_dropped_sat_s27n;
+
+armB_dropped_rlz :: GHC.Internal.Types.IO GHC.Internal.Base.String
+[GblId] =
+    {} \u []
+        GHC.Internal.Base.>>=
+            GHC.Internal.Base.$fMonadIO
+            GHC.Internal.MVar.newEmptyMVar
+            armB_dropped_sat_s27o;
+
+armC_heldThenDropped_sat_s27P
+  :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+     -> GHC.Internal.Types.IO GHC.Internal.Base.String
+[LclId, Unf=OtherCon []] =
+    {} \r [box_s27p]
+        let {
+          armC_heldThenDropped_sat_s27O [Occ=Once1]
+            :: GHC.Internal.Conc.Sync.ThreadId
+               -> GHC.Internal.Types.IO GHC.Internal.Base.String
+          [LclId, Unf=OtherCon []] =
+              {box_s27p} \r [tid_s27s]
+                  let {
+                    armC_heldThenDropped_sat_s27N [Occ=Once1]
+                      :: GHC.Internal.Types.Int
+                         -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId, Unf=OtherCon []] =
+                        {box_s27p} \r [n_s27w]
+                            let {
+                              forcedBefore_s27x [Occ=OnceL1] :: GHC.Internal.Types.Bool
+                              [LclId] =
+                                  {n_s27w} \u []
+                                      let {
+                                        forcedBefore_armC_heldThenDropped_sat_s27y [Occ=Once1]
+                                          :: GHC.Internal.Types.Int
+                                        [LclId, Unf=OtherCon []] =
+                                            GHC.Internal.Types.I#! [0#];
+                                      } in 
+                                        GHC.Internal.Classes.>
+                                            GHC.Internal.Classes.$fOrdInt
+                                            n_s27w
+                                            forcedBefore_armC_heldThenDropped_sat_s27y; } in
+                            let {
+                              armC_heldThenDropped_sat_s27M [Occ=Once1]
+                                :: GHC.Internal.Types.IO GHC.Internal.Base.String
+                              [LclId] =
+                                  {forcedBefore_s27x, box_s27p} \u []
+                                      let {
+                                        armC_heldThenDropped_sat_s27L [Occ=Once1]
+                                          :: GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+                                             -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                                        [LclId, Unf=OtherCon []] =
+                                            {forcedBefore_s27x} \r [r_s27C]
+                                                let {
+                                                  armC_heldThenDropped_sat_s27K [Occ=Once1]
+                                                    :: [GHC.Internal.Types.Char]
+                                                  [LclId] =
+                                                      {forcedBefore_s27x, r_s27C} \u []
+                                                          let {
+                                                            armC_heldThenDropped_sat_s27J [Occ=Once1]
+                                                              :: [GHC.Internal.Types.Char]
+                                                            [LclId] =
+                                                                {forcedBefore_s27x} \u []
+                                                                    let {
+                                                                      armC_heldThenDropped_sat_s27I [Occ=Once1]
+                                                                        :: GHC.Internal.Base.String
+                                                                      [LclId] =
+                                                                          {forcedBefore_s27x} \u []
+                                                                              GHC.Internal.Show.show
+                                                                                  GHC.Internal.Show.$fShowBool
+                                                                                  forcedBefore_s27x; } in
+                                                                    let {
+                                                                      armC_heldThenDropped_sat_s27H [Occ=Once1]
+                                                                        :: [GHC.Internal.Types.Char]
+                                                                      [LclId] =
+                                                                          {} \u []
+                                                                              case
+                                                                                  ",tidForcedBeforeWait="#
+                                                                              of
+                                                                              armC_heldThenDropped_sat_s27G [Occ=Once1]
+                                                                              {
+                                                                              __DEFAULT ->
+                                                                              GHC.Internal.CString.unpackCString#
+                                                                                  armC_heldThenDropped_sat_s27G;
+                                                                              };
+                                                                    } in 
+                                                                      GHC.Internal.Base.++
+                                                                          armC_heldThenDropped_sat_s27H
+                                                                          armC_heldThenDropped_sat_s27I; } in
+                                                          let {
+                                                            armC_heldThenDropped_sat_s27F [Occ=Once1]
+                                                              :: [GHC.Internal.Types.Char]
+                                                            [LclId] =
+                                                                {r_s27C} \u []
+                                                                    let {
+                                                                      armC_heldThenDropped_sat_s27E [Occ=Once1]
+                                                                        :: [GHC.Internal.Types.Char]
+                                                                      [LclId] =
+                                                                          {} \u []
+                                                                              case
+                                                                                  "TIMEOUT"#
+                                                                              of
+                                                                              armC_heldThenDropped_sat_s27D [Occ=Once1]
+                                                                              {
+                                                                              __DEFAULT ->
+                                                                              GHC.Internal.CString.unpackCString#
+                                                                                  armC_heldThenDropped_sat_s27D;
+                                                                              };
+                                                                    } in 
+                                                                      GHC.Internal.Data.Maybe.maybe
+                                                                          armC_heldThenDropped_sat_s27E
+                                                                          GHC.Internal.Base.id
+                                                                          r_s27C;
+                                                          } in 
+                                                            GHC.Internal.Base.++
+                                                                armC_heldThenDropped_sat_s27F
+                                                                armC_heldThenDropped_sat_s27J;
+                                                } in 
+                                                  GHC.Internal.Base.pure
+                                                      GHC.Internal.Base.$fApplicativeIO
+                                                      armC_heldThenDropped_sat_s27K; } in
+                                      let {
+                                        armC_heldThenDropped_sat_s27B [Occ=Once1]
+                                          :: GHC.Internal.Types.IO
+                                               (GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+                                        [LclId] =
+                                            {box_s27p} \u []
+                                                let {
+                                                  armC_heldThenDropped_sat_s27A [Occ=Once1]
+                                                    :: GHC.Internal.Types.IO
+                                                         GHC.Internal.Base.String
+                                                  [LclId] =
+                                                      {box_s27p} \u []
+                                                          GHC.Internal.MVar.takeMVar box_s27p; } in
+                                                let {
+                                                  armC_heldThenDropped_sat_s27z [Occ=Once1]
+                                                    :: GHC.Internal.Types.Int
+                                                  [LclId, Unf=OtherCon []] =
+                                                      GHC.Internal.Types.I#! [4000000#];
+                                                } in 
+                                                  System.Timeout.timeout
+                                                      armC_heldThenDropped_sat_s27z
+                                                      armC_heldThenDropped_sat_s27A;
+                                      } in 
+                                        GHC.Internal.Base.>>=
+                                            GHC.Internal.Base.$fMonadIO
+                                            armC_heldThenDropped_sat_s27B
+                                            armC_heldThenDropped_sat_s27L;
+                            } in 
+                              GHC.Internal.Base.>>
+                                  GHC.Internal.Base.$fMonadIO
+                                  GHC.Internal.System.Mem.performGC
+                                  armC_heldThenDropped_sat_s27M; } in
+                  let {
+                    armC_heldThenDropped_sat_s27v [Occ=Once1]
+                      :: GHC.Internal.Types.IO GHC.Internal.Types.Int
+                    [LclId] =
+                        {tid_s27s} \u []
+                            let {
+                              armC_heldThenDropped_sat_s27u [Occ=Once1] :: GHC.Internal.Types.Int
+                              [LclId] =
+                                  {tid_s27s} \u []
+                                      let {
+                                        armC_heldThenDropped_sat_s27t [Occ=Once1]
+                                          :: GHC.Internal.Base.String
+                                        [LclId] =
+                                            {tid_s27s} \u []
+                                                GHC.Internal.Show.show
+                                                    GHC.Internal.Conc.Sync.$fShowThreadId tid_s27s;
+                                      } in 
+                                        GHC.Internal.Data.Foldable.length
+                                            GHC.Internal.Data.Foldable.$fFoldableList
+                                            armC_heldThenDropped_sat_s27t;
+                            } in  GHC.Internal.IO.evaluate armC_heldThenDropped_sat_s27u;
+                  } in 
+                    GHC.Internal.Base.>>=
+                        GHC.Internal.Base.$fMonadIO
+                        armC_heldThenDropped_sat_s27v
+                        armC_heldThenDropped_sat_s27N; } in
+        let {
+          armC_heldThenDropped_sat_s27r [Occ=Once1]
+            :: GHC.Internal.Types.IO GHC.Internal.Conc.Sync.ThreadId
+          [LclId] =
+              {box_s27p} \u []
+                  let {
+                    armC_heldThenDropped_sat_s27q [Occ=Once1]
+                      :: GHC.Internal.Types.IO ()
+                    [LclId] =
+                        {box_s27p} \u [] blockedFiber_rlx box_s27p;
+                  } in  GHC.Internal.Conc.Sync.forkIO armC_heldThenDropped_sat_s27q;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO
+              armC_heldThenDropped_sat_s27r
+              armC_heldThenDropped_sat_s27O;
+
+armC_heldThenDropped_rlA
+  :: GHC.Internal.Types.IO GHC.Internal.Base.String
+[GblId] =
+    {} \u []
+        GHC.Internal.Base.>>=
+            GHC.Internal.Base.$fMonadIO
+            GHC.Internal.MVar.newEmptyMVar
+            armC_heldThenDropped_sat_s27P;
+
+armP_cycle_sat_s295
+  :: GHC.Internal.MVar.MVar ()
+     -> GHC.Internal.Types.IO GHC.Internal.Base.String
+[LclId, Unf=OtherCon []] =
+    {} \r [mvA_s27Q]
+        let {
+          armP_cycle_sat_s294 [Occ=Once1]
+            :: GHC.Internal.MVar.MVar ()
+               -> GHC.Internal.Types.IO GHC.Internal.Base.String
+          [LclId, Unf=OtherCon []] =
+              {mvA_s27Q} \r [mvB_s27R]
+                  let {
+                    armP_cycle_sat_s293 [Occ=Once1]
+                      :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+                         -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                    [LclId, Unf=OtherCon []] =
+                        {mvA_s27Q, mvB_s27R} \r [boxA_s27S]
+                            let {
+                              armP_cycle_sat_s292 [Occ=Once1]
+                                :: GHC.Internal.MVar.MVar GHC.Internal.Base.String
+                                   -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                              [LclId, Unf=OtherCon []] =
+                                  {boxA_s27S, mvA_s27Q, mvB_s27R} \r [boxB_s27T]
+                                      let {
+                                        armP_cycle_sat_s291 [Occ=Once1]
+                                          :: GHC.Internal.Conc.Sync.ThreadId
+                                             -> GHC.Internal.Types.IO GHC.Internal.Base.String
+                                        [LclId, Unf=OtherCon []] =
+                                            {boxB_s27T, boxA_s27S, mvA_s27Q, mvB_s27R} \r [ds_s281]
+                                                let {
+                                                  armP_cycle_sat_s290 [Occ=Once1]
+                                                    :: GHC.Internal.Conc.Sync.ThreadId
+                                                       -> GHC.Internal.Types.IO
+                                                            GHC.Internal.Base.String
+                                                  [LclId, Unf=OtherCon []] =
+                                                      {boxB_s27T, boxA_s27S} \r [ds1_s289]
+                                                          let {
+                                                            armP_cycle_sat_s28Z [Occ=Once1]
+                                                              :: GHC.Internal.Maybe.Maybe
+                                                                   GHC.Internal.Base.String
+                                                                 -> GHC.Internal.Types.IO
+                                                                      GHC.Internal.Base.String
+                                                            [LclId, Unf=OtherCon []] =
+                                                                {boxB_s27T} \r [a_s28d]
+                                                                    let {
+                                                                      armP_cycle_sat_s28Y [Occ=Once1]
+                                                                        :: GHC.Internal.Maybe.Maybe
+                                                                             GHC.Internal.Base.String
+                                                                           -> GHC.Internal.Types.IO
+                                                                                GHC.Internal.Base.String
+                                                                      [LclId, Unf=OtherCon []] =
+                                                                          {a_s28d} \r [b_s28h]
+                                                                              let {
+                                                                                cnt_s28i
+                                                                                  :: GHC.Internal.Types.Int
+                                                                                [LclId] =
+                                                                                    {a_s28d,
+                                                                                     b_s28h} \u []
+                                                                                        let {
+                                                                                          cnt_armP_cycle_sat_s28t [Occ=Once1]
+                                                                                            :: [GHC.Internal.Maybe.Maybe
+                                                                                                  GHC.Internal.Base.String]
+                                                                                          [LclId] =
+                                                                                              {a_s28d,
+                                                                                               b_s28h} \u []
+                                                                                                  let {
+                                                                                                    cnt_armP_cycle_sat_s28r [Occ=Once1]
+                                                                                                      :: [GHC.Internal.Maybe.Maybe
+                                                                                                            GHC.Internal.Base.String]
+                                                                                                    [LclId,
+                                                                                                     Unf=OtherCon []] =
+                                                                                                        :! [b_s28h
+                                                                                                            GHC.Internal.Types.[]]; } in
+                                                                                                  let {
+                                                                                                    cnt_armP_cycle_sat_s28s [Occ=Once1]
+                                                                                                      :: [GHC.Internal.Maybe.Maybe
+                                                                                                            GHC.Internal.Base.String]
+                                                                                                    [LclId,
+                                                                                                     Unf=OtherCon []] =
+                                                                                                        :! [a_s28d
+                                                                                                            cnt_armP_cycle_sat_s28r]; } in
+                                                                                                  let {
+                                                                                                    v_s28j [Occ=OnceL1]
+                                                                                                      :: GHC.Internal.Classes.Eq
+                                                                                                           [GHC.Internal.Types.Char]
+                                                                                                    [LclId] =
+                                                                                                        {} \u []
+                                                                                                            GHC.Internal.Classes.$fEqList
+                                                                                                                GHC.Internal.Classes.$fEqChar; } in
+                                                                                                  let {
+                                                                                                    v1_s28k [Occ=OnceL1]
+                                                                                                      :: GHC.Internal.Classes.Eq
+                                                                                                           (GHC.Internal.Maybe.Maybe
+                                                                                                              [GHC.Internal.Types.Char])
+                                                                                                    [LclId] =
+                                                                                                        {v_s28j} \u []
+                                                                                                            GHC.Internal.Maybe.$fEqMaybe
+                                                                                                                v_s28j; } in
+                                                                                                  let {
+                                                                                                    v2_s28l [Occ=OnceL1!]
+                                                                                                      :: GHC.Internal.Maybe.Maybe
+                                                                                                           GHC.Internal.Base.String
+                                                                                                         -> GHC.Internal.Maybe.Maybe
+                                                                                                              GHC.Internal.Base.String
+                                                                                                         -> GHC.Internal.Types.Bool
+                                                                                                    [LclId] =
+                                                                                                        {v1_s28k} \u []
+                                                                                                            GHC.Internal.Classes.==
+                                                                                                                v1_s28k; } in
+                                                                                                  let {
+                                                                                                    v3_s28m [Occ=OnceL1]
+                                                                                                      :: [GHC.Internal.Types.Char]
+                                                                                                    [LclId] =
+                                                                                                        {} \u []
+                                                                                                            case
+                                                                                                                "BLOCKED"#
+                                                                                                            of
+                                                                                                            cnt_armP_cycle_sat_s28n [Occ=Once1]
+                                                                                                            {
+                                                                                                            __DEFAULT ->
+                                                                                                            GHC.Internal.CString.unpackCString#
+                                                                                                                cnt_armP_cycle_sat_s28n;
+                                                                                                            }; } in
+                                                                                                  let {
+                                                                                                    v4_s28o [Occ=OnceL1]
+                                                                                                      :: GHC.Internal.Maybe.Maybe
+                                                                                                           GHC.Internal.Base.String
+                                                                                                    [LclId,
+                                                                                                     Unf=OtherCon []] =
+                                                                                                        GHC.Internal.Maybe.Just! [v3_s28m]; } in
+                                                                                                  let {
+                                                                                                    cnt_armP_cycle_sat_s28q [Occ=Once1]
+                                                                                                      :: GHC.Internal.Maybe.Maybe
+                                                                                                           GHC.Internal.Base.String
+                                                                                                         -> GHC.Internal.Types.Bool
+                                                                                                    [LclId,
+                                                                                                     Unf=OtherCon []] =
+                                                                                                        {v4_s28o,
+                                                                                                         v2_s28l} \r [v5_s28p]
+                                                                                                            v2_s28l
+                                                                                                                v5_s28p
+                                                                                                                v4_s28o;
+                                                                                                  } in 
+                                                                                                    GHC.Internal.List.filter
+                                                                                                        cnt_armP_cycle_sat_s28q
+                                                                                                        cnt_armP_cycle_sat_s28s;
+                                                                                        } in 
+                                                                                          GHC.Internal.Data.Foldable.length
+                                                                                              GHC.Internal.Data.Foldable.$fFoldableList
+                                                                                              cnt_armP_cycle_sat_s28t; } in
+                                                                              let {
+                                                                                armP_cycle_sat_s28u [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.Int
+                                                                                [LclId,
+                                                                                 Unf=OtherCon []] =
+                                                                                    GHC.Internal.Types.I#! [0#];
+                                                                              } in 
+                                                                                case
+                                                                                    GHC.Internal.Classes.>
+                                                                                        GHC.Internal.Classes.$fOrdInt
+                                                                                        cnt_s28i
+                                                                                        armP_cycle_sat_s28u
+                                                                                of
+                                                                                { GHC.Internal.Types.False ->
+                                                                                      let {
+                                                                                        armP_cycle_sat_s28J [Occ=Once1]
+                                                                                          :: [GHC.Internal.Types.Char]
+                                                                                        [LclId] =
+                                                                                            {b_s28h,
+                                                                                             a_s28d,
+                                                                                             cnt_s28i} \u []
+                                                                                                let {
+                                                                                                  armP_cycle_sat_s28I [Occ=Once1]
+                                                                                                    :: [GHC.Internal.Types.Char]
+                                                                                                  [LclId] =
+                                                                                                      {b_s28h,
+                                                                                                       a_s28d,
+                                                                                                       cnt_s28i} \u []
+                                                                                                          let {
+                                                                                                            armP_cycle_sat_s28H [Occ=Once1]
+                                                                                                              :: [GHC.Internal.Types.Char]
+                                                                                                            [LclId] =
+                                                                                                                {b_s28h,
+                                                                                                                 a_s28d} \u []
+                                                                                                                    let {
+                                                                                                                      armP_cycle_sat_s28G [Occ=Once1]
+                                                                                                                        :: [GHC.Internal.Types.Char]
+                                                                                                                      [LclId] =
+                                                                                                                          {b_s28h,
+                                                                                                                           a_s28d} \u []
+                                                                                                                              let {
+                                                                                                                                armP_cycle_sat_s28F [Occ=Once1]
+                                                                                                                                  :: [GHC.Internal.Types.Char]
+                                                                                                                                [LclId] =
+                                                                                                                                    {b_s28h} \u []
+                                                                                                                                        let {
+                                                                                                                                          armP_cycle_sat_s28E [Occ=Once1]
+                                                                                                                                            :: GHC.Internal.Base.String
+                                                                                                                                          [LclId] =
+                                                                                                                                              {b_s28h} \u []
+                                                                                                                                                  GHC.Internal.Show.show
+                                                                                                                                                      $dShow1_r267
+                                                                                                                                                      b_s28h; } in
+                                                                                                                                        let {
+                                                                                                                                          armP_cycle_sat_s28D [Occ=Once1]
+                                                                                                                                            :: [GHC.Internal.Types.Char]
+                                                                                                                                          [LclId] =
+                                                                                                                                              {} \u []
+                                                                                                                                                  case
+                                                                                                                                                      ",b="#
+                                                                                                                                                  of
+                                                                                                                                                  armP_cycle_sat_s28C [Occ=Once1]
+                                                                                                                                                  {
+                                                                                                                                                  __DEFAULT ->
+                                                                                                                                                  GHC.Internal.CString.unpackCString#
+                                                                                                                                                      armP_cycle_sat_s28C;
+                                                                                                                                                  };
+                                                                                                                                        } in 
+                                                                                                                                          GHC.Internal.Base.++
+                                                                                                                                              armP_cycle_sat_s28D
+                                                                                                                                              armP_cycle_sat_s28E; } in
+                                                                                                                              let {
+                                                                                                                                armP_cycle_sat_s28B [Occ=Once1]
+                                                                                                                                  :: GHC.Internal.Base.String
+                                                                                                                                [LclId] =
+                                                                                                                                    {a_s28d} \u []
+                                                                                                                                        GHC.Internal.Show.show
+                                                                                                                                            $dShow1_r267
+                                                                                                                                            a_s28d;
+                                                                                                                              } in 
+                                                                                                                                GHC.Internal.Base.++
+                                                                                                                                    armP_cycle_sat_s28B
+                                                                                                                                    armP_cycle_sat_s28F; } in
+                                                                                                                    let {
+                                                                                                                      armP_cycle_sat_s28A [Occ=Once1]
+                                                                                                                        :: [GHC.Internal.Types.Char]
+                                                                                                                      [LclId] =
+                                                                                                                          {} \u []
+                                                                                                                              case
+                                                                                                                                  ",a="#
+                                                                                                                              of
+                                                                                                                              armP_cycle_sat_s28z [Occ=Once1]
+                                                                                                                              {
+                                                                                                                              __DEFAULT ->
+                                                                                                                              GHC.Internal.CString.unpackCString#
+                                                                                                                                  armP_cycle_sat_s28z;
+                                                                                                                              };
+                                                                                                                    } in 
+                                                                                                                      GHC.Internal.Base.++
+                                                                                                                          armP_cycle_sat_s28A
+                                                                                                                          armP_cycle_sat_s28G; } in
+                                                                                                          let {
+                                                                                                            armP_cycle_sat_s28y [Occ=Once1]
+                                                                                                              :: GHC.Internal.Base.String
+                                                                                                            [LclId] =
+                                                                                                                {cnt_s28i} \u []
+                                                                                                                    GHC.Internal.Show.show
+                                                                                                                        GHC.Internal.Show.$fShowInt
+                                                                                                                        cnt_s28i;
+                                                                                                          } in 
+                                                                                                            GHC.Internal.Base.++
+                                                                                                                armP_cycle_sat_s28y
+                                                                                                                armP_cycle_sat_s28H; } in
+                                                                                                let {
+                                                                                                  armP_cycle_sat_s28x [Occ=Once1]
+                                                                                                    :: [GHC.Internal.Types.Char]
+                                                                                                  [LclId] =
+                                                                                                      {} \u []
+                                                                                                          case
+                                                                                                              "HARNESS-DEFECT,classifiedCount="#
+                                                                                                          of
+                                                                                                          armP_cycle_sat_s28w [Occ=Once1]
+                                                                                                          {
+                                                                                                          __DEFAULT ->
+                                                                                                          GHC.Internal.CString.unpackCString#
+                                                                                                              armP_cycle_sat_s28w;
+                                                                                                          };
+                                                                                                } in 
+                                                                                                  GHC.Internal.Base.++
+                                                                                                      armP_cycle_sat_s28x
+                                                                                                      armP_cycle_sat_s28I;
+                                                                                      } in 
+                                                                                        GHC.Internal.Base.pure
+                                                                                            GHC.Internal.Base.$fApplicativeIO
+                                                                                            armP_cycle_sat_s28J;
+                                                                                  GHC.Internal.Types.True ->
+                                                                                      let {
+                                                                                        armP_cycle_sat_s28X [Occ=Once1]
+                                                                                          :: [GHC.Internal.Types.Char]
+                                                                                        [LclId] =
+                                                                                            {b_s28h,
+                                                                                             a_s28d,
+                                                                                             cnt_s28i} \u []
+                                                                                                let {
+                                                                                                  armP_cycle_sat_s28W [Occ=Once1]
+                                                                                                    :: [GHC.Internal.Types.Char]
+                                                                                                  [LclId] =
+                                                                                                      {b_s28h,
+                                                                                                       a_s28d,
+                                                                                                       cnt_s28i} \u []
+                                                                                                          let {
+                                                                                                            armP_cycle_sat_s28V [Occ=Once1]
+                                                                                                              :: [GHC.Internal.Types.Char]
+                                                                                                            [LclId] =
+                                                                                                                {b_s28h,
+                                                                                                                 a_s28d} \u []
+                                                                                                                    let {
+                                                                                                                      armP_cycle_sat_s28U [Occ=Once1]
+                                                                                                                        :: [GHC.Internal.Types.Char]
+                                                                                                                      [LclId] =
+                                                                                                                          {b_s28h,
+                                                                                                                           a_s28d} \u []
+                                                                                                                              let {
+                                                                                                                                armP_cycle_sat_s28T [Occ=Once1]
+                                                                                                                                  :: [GHC.Internal.Types.Char]
+                                                                                                                                [LclId] =
+                                                                                                                                    {b_s28h} \u []
+                                                                                                                                        let {
+                                                                                                                                          armP_cycle_sat_s28S [Occ=Once1]
+                                                                                                                                            :: GHC.Internal.Base.String
+                                                                                                                                          [LclId] =
+                                                                                                                                              {b_s28h} \u []
+                                                                                                                                                  GHC.Internal.Show.show
+                                                                                                                                                      $dShow1_r267
+                                                                                                                                                      b_s28h; } in
+                                                                                                                                        let {
+                                                                                                                                          armP_cycle_sat_s28R [Occ=Once1]
+                                                                                                                                            :: [GHC.Internal.Types.Char]
+                                                                                                                                          [LclId] =
+                                                                                                                                              {} \u []
+                                                                                                                                                  case
+                                                                                                                                                      ",b="#
+                                                                                                                                                  of
+                                                                                                                                                  armP_cycle_sat_s28Q [Occ=Once1]
+                                                                                                                                                  {
+                                                                                                                                                  __DEFAULT ->
+                                                                                                                                                  GHC.Internal.CString.unpackCString#
+                                                                                                                                                      armP_cycle_sat_s28Q;
+                                                                                                                                                  };
+                                                                                                                                        } in 
+                                                                                                                                          GHC.Internal.Base.++
+                                                                                                                                              armP_cycle_sat_s28R
+                                                                                                                                              armP_cycle_sat_s28S; } in
+                                                                                                                              let {
+                                                                                                                                armP_cycle_sat_s28P [Occ=Once1]
+                                                                                                                                  :: GHC.Internal.Base.String
+                                                                                                                                [LclId] =
+                                                                                                                                    {a_s28d} \u []
+                                                                                                                                        GHC.Internal.Show.show
+                                                                                                                                            $dShow1_r267
+                                                                                                                                            a_s28d;
+                                                                                                                              } in 
+                                                                                                                                GHC.Internal.Base.++
+                                                                                                                                    armP_cycle_sat_s28P
+                                                                                                                                    armP_cycle_sat_s28T; } in
+                                                                                                                    let {
+                                                                                                                      armP_cycle_sat_s28O [Occ=Once1]
+                                                                                                                        :: [GHC.Internal.Types.Char]
+                                                                                                                      [LclId] =
+                                                                                                                          {} \u []
+                                                                                                                              case
+                                                                                                                                  ",a="#
+                                                                                                                              of
+                                                                                                                              armP_cycle_sat_s28N [Occ=Once1]
+                                                                                                                              {
+                                                                                                                              __DEFAULT ->
+                                                                                                                              GHC.Internal.CString.unpackCString#
+                                                                                                                                  armP_cycle_sat_s28N;
+                                                                                                                              };
+                                                                                                                    } in 
+                                                                                                                      GHC.Internal.Base.++
+                                                                                                                          armP_cycle_sat_s28O
+                                                                                                                          armP_cycle_sat_s28U; } in
+                                                                                                          let {
+                                                                                                            armP_cycle_sat_s28M [Occ=Once1]
+                                                                                                              :: GHC.Internal.Base.String
+                                                                                                            [LclId] =
+                                                                                                                {cnt_s28i} \u []
+                                                                                                                    GHC.Internal.Show.show
+                                                                                                                        GHC.Internal.Show.$fShowInt
+                                                                                                                        cnt_s28i;
+                                                                                                          } in 
+                                                                                                            GHC.Internal.Base.++
+                                                                                                                armP_cycle_sat_s28M
+                                                                                                                armP_cycle_sat_s28V; } in
+                                                                                                let {
+                                                                                                  armP_cycle_sat_s28L [Occ=Once1]
+                                                                                                    :: [GHC.Internal.Types.Char]
+                                                                                                  [LclId] =
+                                                                                                      {} \u []
+                                                                                                          case
+                                                                                                              "BLOCKED,classifiedCount="#
+                                                                                                          of
+                                                                                                          armP_cycle_sat_s28K [Occ=Once1]
+                                                                                                          {
+                                                                                                          __DEFAULT ->
+                                                                                                          GHC.Internal.CString.unpackCString#
+                                                                                                              armP_cycle_sat_s28K;
+                                                                                                          };
+                                                                                                } in 
+                                                                                                  GHC.Internal.Base.++
+                                                                                                      armP_cycle_sat_s28L
+                                                                                                      armP_cycle_sat_s28W;
+                                                                                      } in 
+                                                                                        GHC.Internal.Base.pure
+                                                                                            GHC.Internal.Base.$fApplicativeIO
+                                                                                            armP_cycle_sat_s28X;
+                                                                                }; } in
+                                                                    let {
+                                                                      armP_cycle_sat_s28g [Occ=Once1]
+                                                                        :: GHC.Internal.Types.IO
+                                                                             (GHC.Internal.Maybe.Maybe
+                                                                                GHC.Internal.Base.String)
+                                                                      [LclId] =
+                                                                          {boxB_s27T} \u []
+                                                                              let {
+                                                                                armP_cycle_sat_s28f [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.IO
+                                                                                       GHC.Internal.Base.String
+                                                                                [LclId] =
+                                                                                    {boxB_s27T} \u []
+                                                                                        GHC.Internal.MVar.takeMVar
+                                                                                            boxB_s27T; } in
+                                                                              let {
+                                                                                armP_cycle_sat_s28e [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.Int
+                                                                                [LclId,
+                                                                                 Unf=OtherCon []] =
+                                                                                    GHC.Internal.Types.I#! [5000000#];
+                                                                              } in 
+                                                                                System.Timeout.timeout
+                                                                                    armP_cycle_sat_s28e
+                                                                                    armP_cycle_sat_s28f;
+                                                                    } in 
+                                                                      GHC.Internal.Base.>>=
+                                                                          GHC.Internal.Base.$fMonadIO
+                                                                          armP_cycle_sat_s28g
+                                                                          armP_cycle_sat_s28Y; } in
+                                                          let {
+                                                            armP_cycle_sat_s28c [Occ=Once1]
+                                                              :: GHC.Internal.Types.IO
+                                                                   (GHC.Internal.Maybe.Maybe
+                                                                      GHC.Internal.Base.String)
+                                                            [LclId] =
+                                                                {boxA_s27S} \u []
+                                                                    let {
+                                                                      armP_cycle_sat_s28b [Occ=Once1]
+                                                                        :: GHC.Internal.Types.IO
+                                                                             GHC.Internal.Base.String
+                                                                      [LclId] =
+                                                                          {boxA_s27S} \u []
+                                                                              GHC.Internal.MVar.takeMVar
+                                                                                  boxA_s27S; } in
+                                                                    let {
+                                                                      armP_cycle_sat_s28a [Occ=Once1]
+                                                                        :: GHC.Internal.Types.Int
+                                                                      [LclId, Unf=OtherCon []] =
+                                                                          GHC.Internal.Types.I#! [5000000#];
+                                                                    } in 
+                                                                      System.Timeout.timeout
+                                                                          armP_cycle_sat_s28a
+                                                                          armP_cycle_sat_s28b;
+                                                          } in 
+                                                            GHC.Internal.Base.>>=
+                                                                GHC.Internal.Base.$fMonadIO
+                                                                armP_cycle_sat_s28c
+                                                                armP_cycle_sat_s28Z; } in
+                                                let {
+                                                  armP_cycle_sat_s288 [Occ=Once1]
+                                                    :: GHC.Internal.Types.IO
+                                                         GHC.Internal.Conc.Sync.ThreadId
+                                                  [LclId] =
+                                                      {mvA_s27Q, mvB_s27R, boxB_s27T} \u []
+                                                          let {
+                                                            armP_cycle_sat_s287 [Occ=Once1]
+                                                              :: GHC.Internal.Types.IO ()
+                                                            [LclId] =
+                                                                {mvA_s27Q, mvB_s27R,
+                                                                 boxB_s27T} \u []
+                                                                    let {
+                                                                      armP_cycle_sat_s286 [Occ=Once1]
+                                                                        :: GHC.Internal.Base.String
+                                                                           -> GHC.Internal.Types.IO
+                                                                                ()
+                                                                      [LclId] =
+                                                                          {boxB_s27T} \u []
+                                                                              GHC.Internal.MVar.putMVar
+                                                                                  boxB_s27T; } in
+                                                                    let {
+                                                                      armP_cycle_sat_s285 [Occ=Once1]
+                                                                        :: GHC.Internal.Types.IO
+                                                                             GHC.Internal.Base.String
+                                                                      [LclId] =
+                                                                          {mvA_s27Q, mvB_s27R} \u []
+                                                                              let {
+                                                                                armP_cycle_sat_s284 [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.IO
+                                                                                       ()
+                                                                                [LclId] =
+                                                                                    {mvA_s27Q,
+                                                                                     mvB_s27R} \u []
+                                                                                        let {
+                                                                                          armP_cycle_sat_s283 [Occ=Once1]
+                                                                                            :: ()
+                                                                                               -> GHC.Internal.Types.IO
+                                                                                                    ()
+                                                                                          [LclId] =
+                                                                                              {mvB_s27R} \u []
+                                                                                                  GHC.Internal.MVar.putMVar
+                                                                                                      mvB_s27R; } in
+                                                                                        let {
+                                                                                          armP_cycle_sat_s282 [Occ=Once1]
+                                                                                            :: GHC.Internal.Types.IO
+                                                                                                 ()
+                                                                                          [LclId] =
+                                                                                              {mvA_s27Q} \u []
+                                                                                                  GHC.Internal.MVar.takeMVar
+                                                                                                      mvA_s27Q;
+                                                                                        } in 
+                                                                                          GHC.Internal.Base.>>=
+                                                                                              GHC.Internal.Base.$fMonadIO
+                                                                                              armP_cycle_sat_s282
+                                                                                              armP_cycle_sat_s283;
+                                                                              } in 
+                                                                                classify_rlw
+                                                                                    armP_cycle_sat_s284;
+                                                                    } in 
+                                                                      GHC.Internal.Base.>>=
+                                                                          GHC.Internal.Base.$fMonadIO
+                                                                          armP_cycle_sat_s285
+                                                                          armP_cycle_sat_s286;
+                                                          } in 
+                                                            GHC.Internal.Conc.Sync.forkIO
+                                                                armP_cycle_sat_s287;
+                                                } in 
+                                                  GHC.Internal.Base.>>=
+                                                      GHC.Internal.Base.$fMonadIO
+                                                      armP_cycle_sat_s288
+                                                      armP_cycle_sat_s290; } in
+                                      let {
+                                        armP_cycle_sat_s280 [Occ=Once1]
+                                          :: GHC.Internal.Types.IO GHC.Internal.Conc.Sync.ThreadId
+                                        [LclId] =
+                                            {mvB_s27R, mvA_s27Q, boxA_s27S} \u []
+                                                let {
+                                                  armP_cycle_sat_s27Z [Occ=Once1]
+                                                    :: GHC.Internal.Types.IO ()
+                                                  [LclId] =
+                                                      {mvB_s27R, mvA_s27Q, boxA_s27S} \u []
+                                                          let {
+                                                            armP_cycle_sat_s27Y [Occ=Once1]
+                                                              :: GHC.Internal.Base.String
+                                                                 -> GHC.Internal.Types.IO ()
+                                                            [LclId] =
+                                                                {boxA_s27S} \u []
+                                                                    GHC.Internal.MVar.putMVar
+                                                                        boxA_s27S; } in
+                                                          let {
+                                                            armP_cycle_sat_s27X [Occ=Once1]
+                                                              :: GHC.Internal.Types.IO
+                                                                   GHC.Internal.Base.String
+                                                            [LclId] =
+                                                                {mvB_s27R, mvA_s27Q} \u []
+                                                                    let {
+                                                                      armP_cycle_sat_s27W [Occ=Once1]
+                                                                        :: GHC.Internal.Types.IO ()
+                                                                      [LclId] =
+                                                                          {mvB_s27R, mvA_s27Q} \u []
+                                                                              let {
+                                                                                armP_cycle_sat_s27V [Occ=Once1]
+                                                                                  :: ()
+                                                                                     -> GHC.Internal.Types.IO
+                                                                                          ()
+                                                                                [LclId] =
+                                                                                    {mvA_s27Q} \u []
+                                                                                        GHC.Internal.MVar.putMVar
+                                                                                            mvA_s27Q; } in
+                                                                              let {
+                                                                                armP_cycle_sat_s27U [Occ=Once1]
+                                                                                  :: GHC.Internal.Types.IO
+                                                                                       ()
+                                                                                [LclId] =
+                                                                                    {mvB_s27R} \u []
+                                                                                        GHC.Internal.MVar.takeMVar
+                                                                                            mvB_s27R;
+                                                                              } in 
+                                                                                GHC.Internal.Base.>>=
+                                                                                    GHC.Internal.Base.$fMonadIO
+                                                                                    armP_cycle_sat_s27U
+                                                                                    armP_cycle_sat_s27V;
+                                                                    } in 
+                                                                      classify_rlw
+                                                                          armP_cycle_sat_s27W;
+                                                          } in 
+                                                            GHC.Internal.Base.>>=
+                                                                GHC.Internal.Base.$fMonadIO
+                                                                armP_cycle_sat_s27X
+                                                                armP_cycle_sat_s27Y;
+                                                } in 
+                                                  GHC.Internal.Conc.Sync.forkIO armP_cycle_sat_s27Z;
+                                      } in 
+                                        GHC.Internal.Base.>>=
+                                            GHC.Internal.Base.$fMonadIO
+                                            armP_cycle_sat_s280
+                                            armP_cycle_sat_s291;
+                            } in 
+                              GHC.Internal.Base.>>=
+                                  GHC.Internal.Base.$fMonadIO
+                                  GHC.Internal.MVar.newEmptyMVar
+                                  armP_cycle_sat_s292;
+                  } in 
+                    GHC.Internal.Base.>>=
+                        GHC.Internal.Base.$fMonadIO
+                        GHC.Internal.MVar.newEmptyMVar
+                        armP_cycle_sat_s293;
+        } in 
+          GHC.Internal.Base.>>=
+              GHC.Internal.Base.$fMonadIO
+              GHC.Internal.MVar.newEmptyMVar
+              armP_cycle_sat_s294;
+
+armP_cycle_rlB :: GHC.Internal.Types.IO GHC.Internal.Base.String
+[GblId] =
+    {} \u []
+        GHC.Internal.Base.>>=
+            GHC.Internal.Base.$fMonadIO
+            GHC.Internal.MVar.newEmptyMVar
+            armP_cycle_sat_s295;
+
+main_sat_s2ad
+  :: [GHC.Internal.Base.String] -> GHC.Internal.Types.IO ()
+[LclId, Unf=OtherCon []] =
+    {} \r [args_s296]
+        let-no-escape {
+          fail_s297 [Occ=Once10!T[1]] :: (# #) -> GHC.Internal.Types.IO ()
+          [LclId[JoinId(1)(Nothing)], Arity=1, Str=<L>, Unf=OtherCon []] =
+              {} \j [void_48_E]
+                  let {
+                    main_sat_s29a [Occ=Once1] :: [GHC.Internal.Types.Char]
+                    [LclId] =
+                        {} \u []
+                            case "usage: dead004 [A|B|C|P]"# of main_sat_s299 [Occ=Once1] {
+                            __DEFAULT -> GHC.Internal.CString.unpackCString# main_sat_s299;
+                            };
+                  } in  GHC.Internal.Err.error $dIP_r264 main_sat_s29a;
+        } in 
+          case args_s296 of {
+            [] ->
+                let {
+                  main_sat_s29G [Occ=Once1]
+                    :: GHC.Internal.Base.String -> GHC.Internal.Types.IO ()
+                  [LclId, Unf=OtherCon []] =
+                      {} \r [p_s29c]
+                          let {
+                            main_sat_s29F [Occ=Once1] :: GHC.Internal.Types.IO ()
+                            [LclId] =
+                                {p_s29c} \u []
+                                    let {
+                                      main_sat_s29k [Occ=Once1] :: [GHC.Internal.Types.Char]
+                                      [LclId] =
+                                          {} \u []
+                                              case "BLOCKED"# of main_sat_s29j [Occ=Once1] {
+                                              __DEFAULT ->
+                                              GHC.Internal.CString.unpackCString# main_sat_s29j;
+                                              }; } in
+                                    let {
+                                      main_sat_s29i [Occ=Once1] :: [GHC.Internal.Types.Char]
+                                      [LclId] =
+                                          {p_s29c} \u []
+                                              let {
+                                                main_sat_s29h [Occ=Once1] :: GHC.Internal.Types.Int
+                                                [LclId, Unf=OtherCon []] =
+                                                    GHC.Internal.Types.I#! [7#];
+                                              } in  GHC.Internal.List.take main_sat_s29h p_s29c;
+                                    } in 
+                                      case
+                                          GHC.Internal.Classes./=
+                                              $dEq_r265 main_sat_s29i main_sat_s29k
+                                      of
+                                      { GHC.Internal.Types.False ->
+                                            let {
+                                              main_sat_s29E [Occ=Once1]
+                                                :: GHC.Internal.Base.String
+                                                   -> GHC.Internal.Types.IO ()
+                                              [LclId, Unf=OtherCon []] =
+                                                  {} \r [a_s29m]
+                                                      let {
+                                                        main_sat_s29D [Occ=Once1]
+                                                          :: GHC.Internal.Types.IO ()
+                                                        [LclId] =
+                                                            {} \u []
+                                                                let {
+                                                                  main_sat_s29C [Occ=Once1]
+                                                                    :: GHC.Internal.Base.String
+                                                                       -> GHC.Internal.Types.IO ()
+                                                                  [LclId, Unf=OtherCon []] =
+                                                                      {} \r [b_s29r]
+                                                                          let {
+                                                                            main_sat_s29B [Occ=Once1]
+                                                                              :: GHC.Internal.Types.IO
+                                                                                   ()
+                                                                            [LclId] =
+                                                                                {} \u []
+                                                                                    let {
+                                                                                      main_sat_s29A [Occ=Once1]
+                                                                                        :: GHC.Internal.Base.String
+                                                                                           -> GHC.Internal.Types.IO
+                                                                                                ()
+                                                                                      [LclId,
+                                                                                       Unf=OtherCon []] =
+                                                                                          {} \r [c_s29w]
+                                                                                              let {
+                                                                                                main_sat_s29z [Occ=Once1]
+                                                                                                  :: [GHC.Internal.Types.Char]
+                                                                                                [LclId] =
+                                                                                                    {c_s29w} \u []
+                                                                                                        let {
+                                                                                                          main_sat_s29y [Occ=Once1]
+                                                                                                            :: [GHC.Internal.Types.Char]
+                                                                                                          [LclId] =
+                                                                                                              {} \u []
+                                                                                                                  case
+                                                                                                                      "C "#
+                                                                                                                  of
+                                                                                                                  main_sat_s29x [Occ=Once1]
+                                                                                                                  {
+                                                                                                                  __DEFAULT ->
+                                                                                                                  GHC.Internal.CString.unpackCString#
+                                                                                                                      main_sat_s29x;
+                                                                                                                  };
+                                                                                                        } in 
+                                                                                                          GHC.Internal.Base.++
+                                                                                                              main_sat_s29y
+                                                                                                              c_s29w;
+                                                                                              } in 
+                                                                                                GHC.Internal.System.IO.putStrLn
+                                                                                                    main_sat_s29z;
+                                                                                    } in 
+                                                                                      GHC.Internal.Base.>>=
+                                                                                          GHC.Internal.Base.$fMonadIO
+                                                                                          armC_heldThenDropped_rlA
+                                                                                          main_sat_s29A; } in
+                                                                          let {
+                                                                            main_sat_s29v [Occ=Once1]
+                                                                              :: GHC.Internal.Types.IO
+                                                                                   ()
+                                                                            [LclId] =
+                                                                                {b_s29r} \u []
+                                                                                    let {
+                                                                                      main_sat_s29u [Occ=Once1]
+                                                                                        :: [GHC.Internal.Types.Char]
+                                                                                      [LclId] =
+                                                                                          {b_s29r} \u []
+                                                                                              let {
+                                                                                                main_sat_s29t [Occ=Once1]
+                                                                                                  :: [GHC.Internal.Types.Char]
+                                                                                                [LclId] =
+                                                                                                    {} \u []
+                                                                                                        case
+                                                                                                            "B "#
+                                                                                                        of
+                                                                                                        main_sat_s29s [Occ=Once1]
+                                                                                                        {
+                                                                                                        __DEFAULT ->
+                                                                                                        GHC.Internal.CString.unpackCString#
+                                                                                                            main_sat_s29s;
+                                                                                                        };
+                                                                                              } in 
+                                                                                                GHC.Internal.Base.++
+                                                                                                    main_sat_s29t
+                                                                                                    b_s29r;
+                                                                                    } in 
+                                                                                      GHC.Internal.System.IO.putStrLn
+                                                                                          main_sat_s29u;
+                                                                          } in 
+                                                                            GHC.Internal.Base.>>
+                                                                                GHC.Internal.Base.$fMonadIO
+                                                                                main_sat_s29v
+                                                                                main_sat_s29B;
+                                                                } in 
+                                                                  GHC.Internal.Base.>>=
+                                                                      GHC.Internal.Base.$fMonadIO
+                                                                      armB_dropped_rlz
+                                                                      main_sat_s29C; } in
+                                                      let {
+                                                        main_sat_s29q [Occ=Once1]
+                                                          :: GHC.Internal.Types.IO ()
+                                                        [LclId] =
+                                                            {a_s29m} \u []
+                                                                let {
+                                                                  main_sat_s29p [Occ=Once1]
+                                                                    :: [GHC.Internal.Types.Char]
+                                                                  [LclId] =
+                                                                      {a_s29m} \u []
+                                                                          let {
+                                                                            main_sat_s29o [Occ=Once1]
+                                                                              :: [GHC.Internal.Types.Char]
+                                                                            [LclId] =
+                                                                                {} \u []
+                                                                                    case
+                                                                                        "A "#
+                                                                                    of
+                                                                                    main_sat_s29n [Occ=Once1]
+                                                                                    {
+                                                                                    __DEFAULT ->
+                                                                                    GHC.Internal.CString.unpackCString#
+                                                                                        main_sat_s29n;
+                                                                                    };
+                                                                          } in 
+                                                                            GHC.Internal.Base.++
+                                                                                main_sat_s29o
+                                                                                a_s29m;
+                                                                } in 
+                                                                  GHC.Internal.System.IO.putStrLn
+                                                                      main_sat_s29p;
+                                                      } in 
+                                                        GHC.Internal.Base.>>
+                                                            GHC.Internal.Base.$fMonadIO
+                                                            main_sat_s29q
+                                                            main_sat_s29D;
+                                            } in 
+                                              GHC.Internal.Base.>>=
+                                                  GHC.Internal.Base.$fMonadIO
+                                                  armA_held_rly
+                                                  main_sat_s29E;
+                                        GHC.Internal.Types.True ->
+                                            GHC.Internal.Base.pure
+                                                GHC.Internal.Base.$fApplicativeIO
+                                                GHC.Internal.Tuple.();
+                                      }; } in
+                          let {
+                            main_sat_s29g [Occ=Once1] :: GHC.Internal.Types.IO ()
+                            [LclId] =
+                                {p_s29c} \u []
+                                    let {
+                                      main_sat_s29f [Occ=Once1] :: [GHC.Internal.Types.Char]
+                                      [LclId] =
+                                          {p_s29c} \u []
+                                              let {
+                                                main_sat_s29e [Occ=Once1]
+                                                  :: [GHC.Internal.Types.Char]
+                                                [LclId] =
+                                                    {} \u []
+                                                        case "P "# of main_sat_s29d [Occ=Once1] {
+                                                        __DEFAULT ->
+                                                        GHC.Internal.CString.unpackCString#
+                                                            main_sat_s29d;
+                                                        };
+                                              } in  GHC.Internal.Base.++ main_sat_s29e p_s29c;
+                                    } in  GHC.Internal.System.IO.putStrLn main_sat_s29f;
+                          } in 
+                            GHC.Internal.Base.>>
+                                GHC.Internal.Base.$fMonadIO main_sat_s29g main_sat_s29F;
+                } in 
+                  GHC.Internal.Base.>>=
+                      GHC.Internal.Base.$fMonadIO armP_cycle_rlB main_sat_s29G;
+            : ds_s29H [Occ=Once1!] ds1_s29I [Occ=Once4!] ->
+                case ds_s29H of {
+                  [] -> fail_s297 GHC.Internal.Types.(##);
+                  : ds2_s29K [Occ=Once1!] ds3_s29L [Occ=Once4!] ->
+                      case ds2_s29K of {
+                      GHC.Internal.Types.C# ds4_s29N [Occ=Once1!] ->
+                      case ds4_s29N<TagProper> of {
+                        __DEFAULT -> fail_s297 GHC.Internal.Types.(##);
+                        'A'# ->
+                            case ds3_s29L of {
+                              [] ->
+                                  case ds1_s29I of {
+                                    [] ->
+                                        GHC.Internal.Base.=<<
+                                            GHC.Internal.Base.$fMonadIO
+                                            GHC.Internal.System.IO.putStrLn
+                                            armA_held_rly;
+                                    : _ [Occ=Dead] _ [Occ=Dead] ->
+                                        fail_s297 GHC.Internal.Types.(##);
+                                  };
+                              : _ [Occ=Dead] _ [Occ=Dead] -> fail_s297 GHC.Internal.Types.(##);
+                            };
+                        'B'# ->
+                            case ds3_s29L of {
+                              [] ->
+                                  case ds1_s29I of {
+                                    [] ->
+                                        GHC.Internal.Base.=<<
+                                            GHC.Internal.Base.$fMonadIO
+                                            GHC.Internal.System.IO.putStrLn
+                                            armB_dropped_rlz;
+                                    : _ [Occ=Dead] _ [Occ=Dead] ->
+                                        fail_s297 GHC.Internal.Types.(##);
+                                  };
+                              : _ [Occ=Dead] _ [Occ=Dead] -> fail_s297 GHC.Internal.Types.(##);
+                            };
+                        'C'# ->
+                            case ds3_s29L of {
+                              [] ->
+                                  case ds1_s29I of {
+                                    [] ->
+                                        GHC.Internal.Base.=<<
+                                            GHC.Internal.Base.$fMonadIO
+                                            GHC.Internal.System.IO.putStrLn
+                                            armC_heldThenDropped_rlA;
+                                    : _ [Occ=Dead] _ [Occ=Dead] ->
+                                        fail_s297 GHC.Internal.Types.(##);
+                                  };
+                              : _ [Occ=Dead] _ [Occ=Dead] -> fail_s297 GHC.Internal.Types.(##);
+                            };
+                        'P'# ->
+                            case ds3_s29L of {
+                              [] ->
+                                  case ds1_s29I of {
+                                    [] ->
+                                        GHC.Internal.Base.=<<
+                                            GHC.Internal.Base.$fMonadIO
+                                            GHC.Internal.System.IO.putStrLn
+                                            armP_cycle_rlB;
+                                    : _ [Occ=Dead] _ [Occ=Dead] ->
+                                        fail_s297 GHC.Internal.Types.(##);
+                                  };
+                              : _ [Occ=Dead] _ [Occ=Dead] -> fail_s297 GHC.Internal.Types.(##);
+                            };
+                      };
+                      };
+                };
+          };
+
+Main.main :: GHC.Internal.Types.IO ()
+[GblId] =
+    {} \u []
+        GHC.Internal.Base.>>=
+            GHC.Internal.Base.$fMonadIO
+            GHC.Internal.System.Environment.getArgs
+            main_sat_s2ad;
+
+:Main.main :: GHC.Internal.Types.IO ()
+[GblId] =
+    {} \u [] GHC.Internal.TopHandler.runMainIO Main.main;
+

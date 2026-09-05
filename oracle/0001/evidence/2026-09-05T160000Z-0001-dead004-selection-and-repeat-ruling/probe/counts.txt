@@ -1,0 +1,9 @@
+N=20 per arm
+bound ~3/20 = 15% (sampling bound, not a construction)
+process_exits=['0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0']
+P: n=20 counts={'BLOCKED': 20} unique=['BLOCKED,classifiedCount=2,a=Just "BLOCKED",b=Just "BLOCKED"']
+A: n=20 counts={'TIMEOUT': 20} unique=['TIMEOUT,tidForcedAfterWait=True']
+B: n=20 counts={'BLOCKED': 20} unique=['BLOCKED,tidDropped']
+C: n=20 counts={'BLOCKED': 20} unique=['BLOCKED,tidForcedBeforeWait=True']
+
+outcome: A=TIMEOUT 20/20, B=BLOCKED 20/20, C=BLOCKED 20/20, P=BLOCKED classifiedCount=2 20/20

@@ -1,0 +1,5 @@
+P BLOCKED,classifiedCount=2,a=Just "BLOCKED",b=Just "BLOCKED"
+A TIMEOUT,tidForcedAfterWait=True
+B BLOCKED,tidDropped
+C BLOCKED,tidForcedBeforeWait=True
+exit=0

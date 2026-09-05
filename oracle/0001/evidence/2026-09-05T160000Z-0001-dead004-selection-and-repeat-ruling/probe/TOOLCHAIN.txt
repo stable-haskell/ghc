@@ -1,0 +1,11 @@
+ghc_path=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+ghc_sha256=4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483
+expected_sha256=4239868a66604cbcc4ee3d7e080fbd3a26d6a2afa0a864873ee7911d4e6cb483
+ghc_version=The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)
+ghc_rev=2c2ebfa8a18a017f023d3681efc98e6731281abd
+compile_command=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -threaded -fforce-recomp -ddump-simpl -ddump-stg-final -ddump-to-file -o dead004 Dead004.hs
+run_command=./dead004
+rts_flags=default (no -I override; compiled -threaded so the threaded RTS is linked)
+timeout_A_B_C_us=4000000
+timeout_P_us=5000000  # matches S2Fixed
+N=20

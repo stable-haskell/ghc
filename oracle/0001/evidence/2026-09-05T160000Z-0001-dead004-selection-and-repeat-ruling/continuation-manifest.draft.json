@@ -1,0 +1,102 @@
+{
+  "goal": "0001",
+  "drafted": "2026-09-05",
+  "status": "DRAFT - not authorizing",
+  "authorizes": null,
+  "dependents_blocked": ["0002", "0003", "0004"],
+
+  "joints": {
+    "reachability": {
+      "verdict": "PASS-WITH-BOUND",
+      "basis": "7 of 8 SEMANTIC_DECISION_KEYS agree with the independent reference model on 32/32 corpus graphs; the 8th (productive_rounds) is derived from rounds by an identity the harness checks rather than assumes.",
+      "bounds": [
+        "32 graphs bound a disagreement rate at ~3/32=9.4%; 8 are trivial (no true roots) so the informative bound is ~3/24=12.5%. Not zero.",
+        "One pass per graph, so HRP-005 exactly-once ACROSS successive passes and HRP-006 terminality have no model-agreement evidence.",
+        "HRP-007/HRP-008 are VACUOUS on the shipped path and contribute no positive confirmation; the tracer cannot observe a real host-GC loss under the WeakReference prohibition.",
+        "R05/R12 survive mutation as documented equivalent mutants, killable only jointly (R15)."
+      ],
+      "controls_that_fire": [
+        "order-sensitivity: reversing the weak list moves round counts on 7/32 graphs while activation is unchanged on 32/32",
+        "crosscheck-control: Defect.NEVER_CLEAR fails the widened check on 24/32 while activated still agrees 32/32"
+      ]
+    },
+
+    "classfile": {
+      "verdict": "PASS-WITH-BOUND",
+      "basis": "Accept-side agreement between the library verifier and java -Xverify:all on real emitted, loaded classes; boundary-respecting split/shard against frozen pins.",
+      "bounds": [
+        "JVM-003's overPool is UNREACHABLE in both configurations (maxPool=16381 vs POOL_MAX=65535); the row falsifies 'the splitter shards past its own cap', not 'an over-POOL_MAX class is rejected'.",
+        "NO row exercises -Xverify:all's BYTECODE VERIFIER on a well-formed class. JVM-006 is a class-parser refusal (ClassFormatError); JVM-004 is caught by the emitter before bytes exist.",
+        "JVM-005 does not test path variation: destAbsolute has one read site, guarded by embedPath, false in the PASS configuration. It corroborates emission PURITY over 30 in-process repeats, bound ~0.1."
+      ],
+      "artifact_says": "joint=PASS",
+      "recorded_below_artifact_because": "both bounds above are invisible to the artifact"
+    },
+
+    "stack": {
+      "verdict": "PASS-WITH-BOUND",
+      "environment_dependent": true,
+      "basis": "STACK-004's static verifier with a demonstrated load-bearing accept side; two exact-string native-GHC agreements; STACK-009's overflow with a reachable falsifier.",
+      "bounds": [
+        "THE VERDICT IS A FUNCTION OF THE HOST INVOCATION. -Xss512k and any -Xint yield JOINT UNRESOLVED, exit 1. Only -Xss1m and above with JIT enabled yield PASS-WITH-BOUND. Any citation must name the invocation.",
+        "STACK-006 searches 105 DISTINCT traces (1351 encodings); complete over that space, so no 3/N bound applies, and it says nothing about >3 preemptions, >2 fibers, or the real JVM memory model.",
+        "5 of 13 primary experiments run at effective fuel 1 via yieldEvery, not the frozen fuel 64; under fuel=64 only 1 of 17 STACK-005 injection points is delivered at all.",
+        "make forbidden cannot see constants reachable only through an invokedynamic bootstrap (javap -c does not disassemble bootstrap arguments)."
+      ],
+      "corrected_this_slice": [
+        "the gate could not fail at all (no System.exit); now the verdict reaches the exit code with a firing control",
+        "STACK-005 'exhaustive over 14 transitions' was false; the swept program has 17 and index 17 is never delivered and is deliberately not swept",
+        "STACK-006 N=470 restated as 105 distinct traces",
+        "control count corrected 18 -> 17",
+        "make forbidden was evadable via Class.forName/setAccessible; verified old gate exit 0, repaired gate exit 2 on the same evasion"
+      ]
+    },
+
+    "ffi": {
+      "verdict": "PASS-WITH-BOUND",
+      "basis": "FFM matrix incl. use-after-close and callback-after-close negatives; FFI-007 now has a control that INDUCES the miss-the-push race rather than asserting it cannot occur.",
+      "bounds": [
+        "0 failures over N=100 sequential gates bounds the failure rate at ~3/100=0.03. Not zero.",
+        "The first N=100, before the sibling safe-call path was pinned, was 3/100 - all FFI-005 start-race, not FFI-007."
+      ]
+    },
+
+    "storage": {
+      "verdict": "UNRESOLVED",
+      "terminal_by_design": true,
+      "basis": "The artifact states it: THIS JOINT HAS NO PASS CRITERION. Per the frozen contract E8 informs Goals 0006/0009 rather than gating.",
+      "note": "UNRESOLVED here is the correct terminal answer, not an evidence gap. It is NOT the same kind of UNRESOLVED as an unmeasured question.",
+      "open_defect": "spikes/storage/src contains ZERO System.exit, so a harness fault cannot reach the exit code. Repair in flight; it must not be forced to a pass."
+    },
+
+    "deadlock": {
+      "verdict": "FAIL-IMPLEMENTATION",
+      "pending": "grok's audit of all 8 DEAD rows against the corrected predicate",
+      "basis": "S-6, measured against the pinned oracle: a fiber blocked on an MVar reachable only from its own stack is NOT classified while a ThreadId for it is reachable from a root. Classified iff the TSO is unreachable; the resource being unreachable is necessary but NOT sufficient. DeadlockPass.java:114 computes !marked(resource) alone.",
+      "bounds": [
+        "20/20 per arm bounds each at ~15%, plus 2 independent isolated-process re-runs. Not a construction-zero.",
+        "Scoped to: pinned 9.14 oracle, -threaded, -N1, MIO, default -I, copying GC, -O0, handle reachable from a bound thread's stack.",
+        "NOT idle deadlock detection: arms B and C were classified by an explicit performGC at 0.02-0.03s. Only the positive control witnesses the idle path.",
+        "Says nothing about -N>1, nonmoving GC, non-threaded RTS, mkWeakThreadId, StablePtr, threadStatus, or handles held only by other unreachable fibers."
+      ],
+      "repeat_budget": "one justified repeat, ruled UNSPENT (the recorded spend was against the false S-2 and was fully reverted). Governor ruling recorded for operator reversal."
+    }
+  },
+
+  "why_this_cannot_authorize_yet": [
+    "deadlock's re-grade across all 8 rows is not complete, and its prototype repair consumes the joint's only repeat.",
+    "storage's gate cannot fail; a harness fault there is currently unobservable.",
+    "stack's verdict is not a property of the spike alone - it depends on -Xss and JIT mode, which is not yet a declared, asserted part of its environment.",
+    "results/stack-cases.txt embeds an absolute path on line 1 and varies by host, so it cannot be a stable tracked artifact as produced. Operator decision outstanding.",
+    "Four of six joints carry bounds that are inherited, not discharged, by Goals 0002/0003/0004."
+  ],
+
+  "not_citable": [
+    "any stack result resting on 'make check exit 0' recorded before 2026-09-05",
+    "'JOINT stack: PASS-WITH-BOUND' without naming the -Xss and JIT mode it was measured under",
+    "STACK-005 'exhaustive over all 14 transitions'; STACK-006 'N=470' without the 105-distinct-trace qualifier; '18 negative controls'",
+    "classfile r7_unseen=0 as recorded before 2026-09-05; 'both verifiers agree' unqualified; 'JVM-006 fails closed in both directions'; JVM-005 as path-independence evidence",
+    "reachability HRP-007/HRP-008 as positive confirmation",
+    "S-2 or S-3 in any pre-2026-09-05 form; S-3 is WITHDRAWN"
+  ]
+}

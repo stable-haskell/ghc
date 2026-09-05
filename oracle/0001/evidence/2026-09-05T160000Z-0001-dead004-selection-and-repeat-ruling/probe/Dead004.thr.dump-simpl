@@ -1,0 +1,710 @@
+
+==================== Tidy Core ====================
+2026-09-05 00:20:41.453132 UTC
+
+Result size of Tidy Core
+  = {terms: 522, types: 451, coercions: 0, joins: 1/8}
+
+-- RHS size: {terms: 1, types: 0, coercions: 0, joins: 0/0}
+$trModule1_r260 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []]
+$trModule1_r260 = "main"#
+
+-- RHS size: {terms: 2, types: 0, coercions: 0, joins: 0/0}
+$trModule2_r261 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []]
+$trModule2_r261 = GHC.Internal.Types.TrNameS $trModule1_r260
+
+-- RHS size: {terms: 1, types: 0, coercions: 0, joins: 0/0}
+$trModule3_r262 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []]
+$trModule3_r262 = "Main"#
+
+-- RHS size: {terms: 2, types: 0, coercions: 0, joins: 0/0}
+$trModule4_r263 :: GHC.Internal.Types.TrName
+[GblId, Unf=OtherCon []]
+$trModule4_r263 = GHC.Internal.Types.TrNameS $trModule3_r262
+
+-- RHS size: {terms: 3, types: 0, coercions: 0, joins: 0/0}
+Main.$trModule :: GHC.Internal.Types.Module
+[GblId, Unf=OtherCon []]
+Main.$trModule
+  = GHC.Internal.Types.Module $trModule2_r261 $trModule4_r263
+
+-- RHS size: {terms: 16, types: 3, coercions: 0, joins: 0/0}
+$dIP_r264 :: GHC.Internal.Stack.Types.CallStack
+[GblId]
+$dIP_r264
+  = GHC.Internal.Stack.Types.pushCallStack
+      (GHC.Internal.CString.unpackCString# "error"#,
+       GHC.Internal.Stack.Types.SrcLoc
+         (GHC.Internal.CString.unpackCString# "main"#)
+         (GHC.Internal.CString.unpackCString# "Main"#)
+         (GHC.Internal.CString.unpackCString# "Dead004.hs"#)
+         112#
+         10#
+         112#
+         15#)
+      GHC.Internal.Stack.Types.emptyCallStack
+
+-- RHS size: {terms: 2, types: 1, coercions: 0, joins: 0/0}
+$dEq_r265 :: Eq [Char]
+[GblId]
+$dEq_r265
+  = GHC.Internal.Classes.$fEqList @Char GHC.Internal.Classes.$fEqChar
+
+-- RHS size: {terms: 2, types: 1, coercions: 0, joins: 0/0}
+$dShow_r266 :: Show [Char]
+[GblId]
+$dShow_r266
+  = GHC.Internal.Show.$fShowList @Char GHC.Internal.Show.$fShowChar
+
+-- RHS size: {terms: 2, types: 2, coercions: 0, joins: 0/0}
+$dShow1_r267 :: Show (Maybe String)
+[GblId]
+$dShow1_r267 = GHC.Internal.Show.$fShowMaybe @[Char] $dShow_r266
+
+-- RHS size: {terms: 36, types: 32, coercions: 0, joins: 0/0}
+classify_rlw :: IO () -> IO String
+[GblId, Arity=1, Unf=OtherCon []]
+classify_rlw
+  = \ (act_aBu :: IO ()) ->
+      >>=
+        @IO
+        GHC.Internal.Base.$fMonadIO
+        @(Either SomeException ())
+        @String
+        (try
+           @SomeException
+           @()
+           GHC.Internal.Exception.Type.$fExceptionSomeException
+           act_aBu)
+        (\ (r_aJP :: Either SomeException ()) ->
+           $ @GHC.Internal.Types.LiftedRep
+             @GHC.Internal.Types.LiftedRep
+             @String
+             @(IO String)
+             (pure @IO GHC.Internal.Base.$fApplicativeIO @String)
+             (case r_aJP of {
+                Left e_aJU ->
+                  case fromException
+                         @BlockedIndefinitelyOnMVar
+                         GHC.Internal.IO.Exception.$fExceptionBlockedIndefinitelyOnMVar
+                         e_aJU
+                  of {
+                    Nothing ->
+                      ++
+                        @Char
+                        (GHC.Internal.CString.unpackCString# "other:"#)
+                        (show
+                           @SomeException
+                           GHC.Internal.Exception.Type.$fShowSomeException
+                           e_aJU);
+                    Just ds_d24B ->
+                      case ds_d24B of { BlockedIndefinitelyOnMVar ->
+                      GHC.Internal.CString.unpackCString# "BLOCKED"#
+                      }
+                  };
+                Right ds_d24C ->
+                  case ds_d24C of { () ->
+                  GHC.Internal.CString.unpackCString# "completed"#
+                  }
+              }))
+
+-- RHS size: {terms: 12, types: 14, coercions: 0, joins: 0/0}
+blockedFiber_rlx :: MVar String -> IO ()
+[GblId, Arity=1, Unf=OtherCon []]
+blockedFiber_rlx
+  = \ (box_aZJ :: MVar String) ->
+      >>=
+        @IO
+        GHC.Internal.Base.$fMonadIO
+        @(MVar ())
+        @()
+        (newEmptyMVar @())
+        (\ (mv_aZN :: MVar ()) ->
+           >>=
+             @IO
+             GHC.Internal.Base.$fMonadIO
+             @String
+             @()
+             (classify_rlw (takeMVar @() mv_aZN))
+             (putMVar @String box_aZJ))
+
+-- RHS size: {terms: 48, types: 42, coercions: 0, joins: 0/0}
+armA_held_rly :: IO String
+[GblId]
+armA_held_rly
+  = >>=
+      @IO
+      GHC.Internal.Base.$fMonadIO
+      @(MVar String)
+      @String
+      (newEmptyMVar @String)
+      (\ (box_aZU :: MVar String) ->
+         >>=
+           @IO
+           GHC.Internal.Base.$fMonadIO
+           @ThreadId
+           @String
+           (forkIO (blockedFiber_rlx box_aZU))
+           (\ (tid_a157 :: ThreadId) ->
+              >>
+                @IO
+                GHC.Internal.Base.$fMonadIO
+                @()
+                @String
+                performGC
+                (>>=
+                   @IO
+                   GHC.Internal.Base.$fMonadIO
+                   @(Maybe String)
+                   @String
+                   (timeout
+                      @String
+                      (GHC.Internal.Types.I# 4000000#)
+                      (takeMVar @String box_aZU))
+                   (\ (r_a15f :: Maybe String) ->
+                      >>=
+                        @IO
+                        GHC.Internal.Base.$fMonadIO
+                        @Int
+                        @String
+                        (evaluate
+                           @Int
+                           (length
+                              @[]
+                              GHC.Internal.Data.Foldable.$fFoldableList
+                              @Char
+                              (show @ThreadId GHC.Internal.Conc.Sync.$fShowThreadId tid_a157)))
+                        (\ (n_a1hr :: Int) ->
+                           pure
+                             @IO
+                             GHC.Internal.Base.$fApplicativeIO
+                             @String
+                             (++
+                                @Char
+                                (maybe
+                                   @[Char]
+                                   @[Char]
+                                   (GHC.Internal.CString.unpackCString# "TIMEOUT"#)
+                                   (id @[Char])
+                                   r_a15f)
+                                (++
+                                   @Char
+                                   (GHC.Internal.CString.unpackCString# ",tidForcedAfterWait="#)
+                                   (show
+                                      @Bool
+                                      GHC.Internal.Show.$fShowBool
+                                      (> @Int
+                                         GHC.Internal.Classes.$fOrdInt
+                                         n_a1hr
+                                         (GHC.Internal.Types.I# 0#))))))))))
+
+-- RHS size: {terms: 31, types: 31, coercions: 0, joins: 0/0}
+armB_dropped_rlz :: IO String
+[GblId]
+armB_dropped_rlz
+  = >>=
+      @IO
+      GHC.Internal.Base.$fMonadIO
+      @(MVar String)
+      @String
+      (newEmptyMVar @String)
+      (\ (box_a1uk :: MVar String) ->
+         >>=
+           @IO
+           GHC.Internal.Base.$fMonadIO
+           @ThreadId
+           @String
+           (forkIO (blockedFiber_rlx box_a1uk))
+           (\ _ [Occ=Dead] ->
+              >>
+                @IO
+                GHC.Internal.Base.$fMonadIO
+                @()
+                @String
+                performGC
+                (>>=
+                   @IO
+                   GHC.Internal.Base.$fMonadIO
+                   @(Maybe String)
+                   @String
+                   (timeout
+                      @String
+                      (GHC.Internal.Types.I# 4000000#)
+                      (takeMVar @String box_a1uk))
+                   (\ (r_a1ul :: Maybe String) ->
+                      pure
+                        @IO
+                        GHC.Internal.Base.$fApplicativeIO
+                        @String
+                        (++
+                           @Char
+                           (maybe
+                              @[Char]
+                              @[Char]
+                              (GHC.Internal.CString.unpackCString# "TIMEOUT"#)
+                              (id @[Char])
+                              r_a1ul)
+                           (GHC.Internal.CString.unpackCString# ",tidDropped"#))))))
+
+-- RHS size: {terms: 50, types: 43, coercions: 0, joins: 0/1}
+armC_heldThenDropped_rlA :: IO String
+[GblId]
+armC_heldThenDropped_rlA
+  = >>=
+      @IO
+      GHC.Internal.Base.$fMonadIO
+      @(MVar String)
+      @String
+      (newEmptyMVar @String)
+      (\ (box_a1um :: MVar String) ->
+         >>=
+           @IO
+           GHC.Internal.Base.$fMonadIO
+           @ThreadId
+           @String
+           (forkIO (blockedFiber_rlx box_a1um))
+           (\ (tid_a1un :: ThreadId) ->
+              >>=
+                @IO
+                GHC.Internal.Base.$fMonadIO
+                @Int
+                @String
+                (evaluate
+                   @Int
+                   (length
+                      @[]
+                      GHC.Internal.Data.Foldable.$fFoldableList
+                      @Char
+                      (show @ThreadId GHC.Internal.Conc.Sync.$fShowThreadId tid_a1un)))
+                (\ (n_a1uo :: Int) ->
+                   let {
+                     forcedBefore_a1up :: Bool
+                     [LclId]
+                     forcedBefore_a1up
+                       = > @Int
+                           GHC.Internal.Classes.$fOrdInt
+                           n_a1uo
+                           (GHC.Internal.Types.I# 0#) } in
+                   >>
+                     @IO
+                     GHC.Internal.Base.$fMonadIO
+                     @()
+                     @String
+                     performGC
+                     (>>=
+                        @IO
+                        GHC.Internal.Base.$fMonadIO
+                        @(Maybe String)
+                        @String
+                        (timeout
+                           @String
+                           (GHC.Internal.Types.I# 4000000#)
+                           (takeMVar @String box_a1um))
+                        (\ (r_a1uq :: Maybe String) ->
+                           pure
+                             @IO
+                             GHC.Internal.Base.$fApplicativeIO
+                             @String
+                             (++
+                                @Char
+                                (maybe
+                                   @[Char]
+                                   @[Char]
+                                   (GHC.Internal.CString.unpackCString# "TIMEOUT"#)
+                                   (id @[Char])
+                                   r_a1uq)
+                                (++
+                                   @Char
+                                   (GHC.Internal.CString.unpackCString# ",tidForcedBeforeWait="#)
+                                   (show
+                                      @Bool GHC.Internal.Show.$fShowBool forcedBefore_a1up))))))))
+
+-- RHS size: {terms: 142, types: 132, coercions: 0, joins: 0/6}
+armP_cycle_rlB :: IO String
+[GblId]
+armP_cycle_rlB
+  = >>=
+      @IO
+      GHC.Internal.Base.$fMonadIO
+      @(MVar ())
+      @String
+      (newEmptyMVar @())
+      (\ (mvA_a1ur :: MVar ()) ->
+         >>=
+           @IO
+           GHC.Internal.Base.$fMonadIO
+           @(MVar ())
+           @String
+           (newEmptyMVar @())
+           (\ (mvB_a1us :: MVar ()) ->
+              >>=
+                @IO
+                GHC.Internal.Base.$fMonadIO
+                @(MVar String)
+                @String
+                (newEmptyMVar @String)
+                (\ (boxA_a1ut :: MVar String) ->
+                   >>=
+                     @IO
+                     GHC.Internal.Base.$fMonadIO
+                     @(MVar String)
+                     @String
+                     (newEmptyMVar @String)
+                     (\ (boxB_a1uu :: MVar String) ->
+                        >>=
+                          @IO
+                          GHC.Internal.Base.$fMonadIO
+                          @ThreadId
+                          @String
+                          (forkIO
+                             (>>=
+                                @IO
+                                GHC.Internal.Base.$fMonadIO
+                                @String
+                                @()
+                                (classify_rlw
+                                   (>>=
+                                      @IO
+                                      GHC.Internal.Base.$fMonadIO
+                                      @()
+                                      @()
+                                      (takeMVar @() mvB_a1us)
+                                      (putMVar @() mvA_a1ur)))
+                                (putMVar @String boxA_a1ut)))
+                          (\ _ [Occ=Dead] ->
+                             >>=
+                               @IO
+                               GHC.Internal.Base.$fMonadIO
+                               @ThreadId
+                               @String
+                               (forkIO
+                                  (>>=
+                                     @IO
+                                     GHC.Internal.Base.$fMonadIO
+                                     @String
+                                     @()
+                                     (classify_rlw
+                                        (>>=
+                                           @IO
+                                           GHC.Internal.Base.$fMonadIO
+                                           @()
+                                           @()
+                                           (takeMVar @() mvA_a1ur)
+                                           (putMVar @() mvB_a1us)))
+                                     (putMVar @String boxB_a1uu)))
+                               (\ _ [Occ=Dead] ->
+                                  >>=
+                                    @IO
+                                    GHC.Internal.Base.$fMonadIO
+                                    @(Maybe String)
+                                    @String
+                                    (timeout
+                                       @String
+                                       (GHC.Internal.Types.I# 5000000#)
+                                       (takeMVar @String boxA_a1ut))
+                                    (\ (a_a1uv :: Maybe String) ->
+                                       >>=
+                                         @IO
+                                         GHC.Internal.Base.$fMonadIO
+                                         @(Maybe String)
+                                         @String
+                                         (timeout
+                                            @String
+                                            (GHC.Internal.Types.I# 5000000#)
+                                            (takeMVar @String boxB_a1uu))
+                                         (\ (b_a1uw :: Maybe String) ->
+                                            let {
+                                              cnt_a1ux :: Int
+                                              [LclId]
+                                              cnt_a1ux
+                                                = length
+                                                    @[]
+                                                    GHC.Internal.Data.Foldable.$fFoldableList
+                                                    @(Maybe String)
+                                                    (filter
+                                                       @(Maybe String)
+                                                       (let {
+                                                          v_s25y :: Eq [Char]
+                                                          [LclId]
+                                                          v_s25y
+                                                            = GHC.Internal.Classes.$fEqList
+                                                                @Char
+                                                                GHC.Internal.Classes.$fEqChar } in
+                                                        let {
+                                                          v1_s25z :: Eq (Maybe [Char])
+                                                          [LclId]
+                                                          v1_s25z
+                                                            = GHC.Internal.Maybe.$fEqMaybe
+                                                                @[Char] v_s25y } in
+                                                        let {
+                                                          v2_B1
+                                                            :: Maybe String -> Maybe String -> Bool
+                                                          [LclId]
+                                                          v2_B1 = == @(Maybe String) v1_s25z } in
+                                                        let {
+                                                          v3_s25A :: [Char]
+                                                          [LclId]
+                                                          v3_s25A
+                                                            = GHC.Internal.CString.unpackCString#
+                                                                "BLOCKED"# } in
+                                                        let {
+                                                          v4_B3 :: Maybe String
+                                                          [LclId, Unf=OtherCon []]
+                                                          v4_B3
+                                                            = GHC.Internal.Maybe.Just
+                                                                @String v3_s25A } in
+                                                        \ (v5_B2 :: Maybe String) ->
+                                                          v2_B1 v5_B2 v4_B3)
+                                                       (GHC.Internal.Types.:
+                                                          @(Maybe String)
+                                                          a_a1uv
+                                                          (GHC.Internal.Types.:
+                                                             @(Maybe String)
+                                                             b_a1uw
+                                                             (GHC.Internal.Types.[]
+                                                                @(Maybe String))))) } in
+                                            case > @Int
+                                                   GHC.Internal.Classes.$fOrdInt
+                                                   cnt_a1ux
+                                                   (GHC.Internal.Types.I# 0#)
+                                            of {
+                                              False ->
+                                                pure
+                                                  @IO
+                                                  GHC.Internal.Base.$fApplicativeIO
+                                                  @String
+                                                  (++
+                                                     @Char
+                                                     (GHC.Internal.CString.unpackCString#
+                                                        "HARNESS-DEFECT,classifiedCount="#)
+                                                     (++
+                                                        @Char
+                                                        (show
+                                                           @Int
+                                                           GHC.Internal.Show.$fShowInt
+                                                           cnt_a1ux)
+                                                        (++
+                                                           @Char
+                                                           (GHC.Internal.CString.unpackCString#
+                                                              ",a="#)
+                                                           (++
+                                                              @Char
+                                                              (show
+                                                                 @(Maybe String)
+                                                                 $dShow1_r267
+                                                                 a_a1uv)
+                                                              (++
+                                                                 @Char
+                                                                 (GHC.Internal.CString.unpackCString#
+                                                                    ",b="#)
+                                                                 (show
+                                                                    @(Maybe String)
+                                                                    $dShow1_r267
+                                                                    b_a1uw))))));
+                                              True ->
+                                                pure
+                                                  @IO
+                                                  GHC.Internal.Base.$fApplicativeIO
+                                                  @String
+                                                  (++
+                                                     @Char
+                                                     (GHC.Internal.CString.unpackCString#
+                                                        "BLOCKED,classifiedCount="#)
+                                                     (++
+                                                        @Char
+                                                        (show
+                                                           @Int
+                                                           GHC.Internal.Show.$fShowInt
+                                                           cnt_a1ux)
+                                                        (++
+                                                           @Char
+                                                           (GHC.Internal.CString.unpackCString#
+                                                              ",a="#)
+                                                           (++
+                                                              @Char
+                                                              (show
+                                                                 @(Maybe String)
+                                                                 $dShow1_r267
+                                                                 a_a1uv)
+                                                              (++
+                                                                 @Char
+                                                                 (GHC.Internal.CString.unpackCString#
+                                                                    ",b="#)
+                                                                 (show
+                                                                    @(Maybe String)
+                                                                    $dShow1_r267
+                                                                    b_a1uw))))))
+                                            }))))))))
+
+-- RHS size: {terms: 153, types: 114, coercions: 0, joins: 1/1}
+main :: IO ()
+[GblId]
+main
+  = >>=
+      @IO
+      GHC.Internal.Base.$fMonadIO
+      @[String]
+      @()
+      getArgs
+      (\ (args_a1xk :: [String]) ->
+         join {
+           fail_d25p :: (# #) -> IO ()
+           [LclId[JoinId(1)(Nothing)], Arity=1, Str=<L>, Unf=OtherCon []]
+           fail_d25p _ [Occ=Dead, OS=OneShot]
+             = error
+                 @GHC.Internal.Types.LiftedRep
+                 @(IO ())
+                 (GHC.Internal.Classes.C:IP
+                    @"callStack" @GHC.Internal.Stack.Types.CallStack $dIP_r264)
+                 (GHC.Internal.CString.unpackCString#
+                    "usage: dead004 [A|B|C|P]"#) } in
+         case args_a1xk of {
+           [] ->
+             >>=
+               @IO
+               GHC.Internal.Base.$fMonadIO
+               @String
+               @()
+               armP_cycle_rlB
+               (\ (p_a1AW :: String) ->
+                  >>
+                    @IO
+                    GHC.Internal.Base.$fMonadIO
+                    @()
+                    @()
+                    (putStrLn
+                       (++ @Char (GHC.Internal.CString.unpackCString# "P "#) p_a1AW))
+                    (case /=
+                            @[Char]
+                            $dEq_r265
+                            (take @Char (GHC.Internal.Types.I# 7#) p_a1AW)
+                            (GHC.Internal.CString.unpackCString# "BLOCKED"#)
+                     of {
+                       False ->
+                         >>=
+                           @IO
+                           GHC.Internal.Base.$fMonadIO
+                           @String
+                           @()
+                           armA_held_rly
+                           (\ (a_a1AY :: String) ->
+                              >>
+                                @IO
+                                GHC.Internal.Base.$fMonadIO
+                                @()
+                                @()
+                                (putStrLn
+                                   (++ @Char (GHC.Internal.CString.unpackCString# "A "#) a_a1AY))
+                                (>>=
+                                   @IO
+                                   GHC.Internal.Base.$fMonadIO
+                                   @String
+                                   @()
+                                   armB_dropped_rlz
+                                   (\ (b_a1AZ :: String) ->
+                                      >>
+                                        @IO
+                                        GHC.Internal.Base.$fMonadIO
+                                        @()
+                                        @()
+                                        (putStrLn
+                                           (++
+                                              @Char
+                                              (GHC.Internal.CString.unpackCString# "B "#)
+                                              b_a1AZ))
+                                        (>>=
+                                           @IO
+                                           GHC.Internal.Base.$fMonadIO
+                                           @String
+                                           @()
+                                           armC_heldThenDropped_rlA
+                                           (\ (c_a1B0 :: String) ->
+                                              putStrLn
+                                                (++
+                                                   @Char
+                                                   (GHC.Internal.CString.unpackCString# "C "#)
+                                                   c_a1B0))))));
+                       True ->
+                         pure
+                           @IO GHC.Internal.Base.$fApplicativeIO @() GHC.Internal.Tuple.()
+                     }));
+           : ds_d25i ds1_d25j ->
+             case ds_d25i of {
+               [] -> jump fail_d25p GHC.Internal.Types.(##);
+               : ds2_d25k ds3_d25l ->
+                 case ds2_d25k of { GHC.Internal.Types.C# ds4_d25m ->
+                 case ds4_d25m of {
+                   __DEFAULT -> jump fail_d25p GHC.Internal.Types.(##);
+                   'A'# ->
+                     case ds3_d25l of {
+                       [] ->
+                         case ds1_d25j of {
+                           [] ->
+                             =<<
+                               @IO @String @() GHC.Internal.Base.$fMonadIO putStrLn armA_held_rly;
+                           : ipv_s25D ipv1_s25E -> jump fail_d25p GHC.Internal.Types.(##)
+                         };
+                       : ipv_s25C ipv1_s25G -> jump fail_d25p GHC.Internal.Types.(##)
+                     };
+                   'B'# ->
+                     case ds3_d25l of {
+                       [] ->
+                         case ds1_d25j of {
+                           [] ->
+                             =<<
+                               @IO
+                               @String
+                               @()
+                               GHC.Internal.Base.$fMonadIO
+                               putStrLn
+                               armB_dropped_rlz;
+                           : ipv_s25J ipv1_s25K -> jump fail_d25p GHC.Internal.Types.(##)
+                         };
+                       : ipv_s25I ipv1_s25M -> jump fail_d25p GHC.Internal.Types.(##)
+                     };
+                   'C'# ->
+                     case ds3_d25l of {
+                       [] ->
+                         case ds1_d25j of {
+                           [] ->
+                             =<<
+                               @IO
+                               @String
+                               @()
+                               GHC.Internal.Base.$fMonadIO
+                               putStrLn
+                               armC_heldThenDropped_rlA;
+                           : ipv_s25P ipv1_s25Q -> jump fail_d25p GHC.Internal.Types.(##)
+                         };
+                       : ipv_s25O ipv1_s25S -> jump fail_d25p GHC.Internal.Types.(##)
+                     };
+                   'P'# ->
+                     case ds3_d25l of {
+                       [] ->
+                         case ds1_d25j of {
+                           [] ->
+                             =<<
+                               @IO
+                               @String
+                               @()
+                               GHC.Internal.Base.$fMonadIO
+                               putStrLn
+                               armP_cycle_rlB;
+                           : ipv_s25V ipv1_s25W -> jump fail_d25p GHC.Internal.Types.(##)
+                         };
+                       : ipv_s25U ipv1_s25Y -> jump fail_d25p GHC.Internal.Types.(##)
+                     }
+                 }
+                 }
+             }
+         })
+
+-- RHS size: {terms: 2, types: 1, coercions: 0, joins: 0/0}
+:Main.main :: IO ()
+[GblId]
+:Main.main = GHC.Internal.TopHandler.runMainIO @() main
+
+

@@ -198,3 +198,75 @@ a selection that is later changed is void, not re-graded.
 The strongest invalidator for S-1 through S-4 is a further oracle capture that
 disagrees. These are 20-run observations on one host; they bound variation at
 ~15% and establish nothing at zero.
+
+## S-6. A reachable `ThreadId` prevents classification of its fiber.
+
+**Selected 2026-09-05 on measurement, after S-3 was withdrawn for having none.**
+
+A fiber blocked on an MVar that is reachable only from its own stack is **not**
+sent `BlockedIndefinitelyOnMVar` while a `ThreadId` for it is reachable from a
+root. Drop the handle, or make its last use precede the wait, and the fiber
+**is** classified at the next major GC.
+
+Equivalently: a blocked fiber is classified iff its TSO is unreachable. The
+**resource** being unreachable is NECESSARY BUT NOT SUFFICIENT.
+
+**Measured**, four top-level arms in one binary, oracle compiler above,
+`-O0 -threaded`, N=20 per arm:
+
+    P  positive control (S-2 cycle)                BLOCKED, classifiedCount=2  20/20
+    A  handle live across the wait                 TIMEOUT                     20/20
+    B  handle dropped (`_ <- forkIO`)              BLOCKED                     20/20
+    C  handle last-used BEFORE the wait            BLOCKED                     20/20
+
+Bound ~3/20 = 15% per arm. This bounds a sampling; it does not establish zero.
+
+**Why this probe is not the third failed one.** S-2's probe forked and waited in
+the same function, so no cycle existed. S-3's original probe kept the MVar
+reachable from `main`. S-3's *corrected* probe bound `tid` before the wait and
+used it after in BOTH arms, so `tid` was a free variable of the wait's
+continuation either way and the arms were identical in the only window that
+matters. Here the arms are separate top-level functions and the difference is
+confirmed in the STG dump of the real compile: the wait continuation closes over
+`tid` in A (`armA_held_sat_s273` free vars `{tid_s26J}`) and does not in B
+(`{}`) or C (`{box}`). Arm C is the discriminator: it mentions the handle in the
+same function as A but not across the wait, and it classifies.
+
+**Mechanism, source-backed.** `ThreadId#` is a pointer to the TSO — "the thread
+itself can't be garbage collected until you drop the `ThreadId`"
+(`libraries/ghc-internal/src/GHC/Internal/Conc/Sync.hs:143-146`). MVar
+`head`/`tail` queues are strong edges to blocked TSOs (`rts/sm/Scav.c:491-498`),
+which is why a reachable *resource* also prevents classification.
+
+**This selection MAY NOT be read as:**
+
+  * *that idle deadlock detection is the classifier.* It is not: B and C were
+    classified by the explicit `performGC` at 0.02-0.03 s. Only P witnesses the
+    idle path (0.46 s). Same reachability rule, same scan, different trigger.
+  * anything about `-N>1`, the nonmoving GC, or the non-threaded RTS. Under the
+    non-threaded RTS `select` gates detection on sleeping threads
+    (`rts/IOManager.c:602-607`), so a pending `timeout` would confound the
+    measurement.
+  * anything about `mkWeakThreadId`, `StablePtr`, `threadStatus`, or handles
+    held only by other *unreachable* fibers. None were measured.
+  * a language-level guarantee. GHC's own documentation calls this a
+    misfeature. This is SELECTED GHC RTS BEHAVIOUR for the pinned configuration,
+    which is what `oracle/0001/contract.json:82` asks for.
+
+**Configuration this holds for:** pinned 9.14 oracle compiler, `-threaded`,
+`-N1`, MIO manager, default `-I`, copying GC, `-O0`, handle reachable from a
+bound thread's stack.
+
+**Consequence for DEAD-004.** Its required observation is
+`tidLive=true AND mvarUnreachable=true -> blockedDelivered=false`.
+`spikes/deadlock/src/.../DeadlockPass.java:114` computes
+`deliver = !marked.contains(w.resource())` — the resource-only predicate, which
+ignores TSO reachability. That is the wrong rule, so DEAD-004 is
+**FAIL-IMPLEMENTATION**, not UNRESOLVED: GHC's behaviour here is no longer
+unknown.
+
+**Evidence.** `oracle/0001/evidence/2026-09-05T002000Z-dead004-thread-handle-probe/`
+(probe source, STG/Core dumps, per-run output, toolchain hashes), and the
+independent review that re-derived the STG free-variable sets, re-ran each arm
+as an isolated process, and traced arm A with `+RTS -S` to show two major
+collections ran with the fiber blocked and neither resurrected it.

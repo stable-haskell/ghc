@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6973,
+  "file_count": 7007,
   "files": [
     {
       "path": ".envrc",
@@ -151,8 +151,8 @@
     },
     {
       "path": "docs/architecture/SELECTED-SEMANTICS.md",
-      "bytes": 9177,
-      "sha256": "93e2df14982c90fe9307fb92bba52b7ab9b80dbf83abd4717da49ccecd868337"
+      "bytes": 13234,
+      "sha256": "b10d43d9cfffeb5d448890820613c833b85223e38566e62881611f9502f04e99"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -32693,6 +32693,176 @@
       "path": "oracle/0001/evidence/2026-09-05T150000Z-0001-stack-classfile-review-and-gate-repair/stack-check-after-exit-wiring.log",
       "bytes": 14386,
       "sha256": "523be674526e47eb3af38b0c312803ea13b9dd38bd4a6b80b8afa4e49f26c8a1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/GOVERNOR-RULING-repeat-budget.md",
+      "bytes": 2415,
+      "sha256": "fe1b09fc309a259e40d70c6d7fc39317994b849489e44a7aad4a2ff0ba0d30c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/README.md",
+      "bytes": 4090,
+      "sha256": "17ebbf9a24c34509d28489c325b02dde2d00f6dcafcefb8e0aec0bb5a688074d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/continuation-manifest.draft.json",
+      "bytes": 7577,
+      "sha256": "65fbabfaccefb9d32717f9f8633dc116e1ee2747015d67dea4640873ffb9c256"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/Dead004.hs",
+      "bytes": 3851,
+      "sha256": "a8f910ae1546fb64496e8a8f9f39cb42ae98828d09988f6c53e53d4537c6121b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/Dead004.thr.dump-simpl",
+      "bytes": 31084,
+      "sha256": "2df73d7f9e3279b76e45b12e7d9ee1e438e42ecd4275ee0291adf1dd636a7c0a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/Dead004.thr.dump-stg-final",
+      "bytes": 134408,
+      "sha256": "487e40118285c85aea4e6f632f42b7f245ea9e5f0e115a6b0471371ffd22ee7c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/HASHES.txt",
+      "bytes": 465,
+      "sha256": "413fb2301118d8ce150f916f31a51b9aae687908e36c67461bfb6a47b20490bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/README.md",
+      "bytes": 2558,
+      "sha256": "7f347fc7c0b4d4e7e0a3990b91d93bf63890239a185fa50e35e1574fa3c4766c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/REPORT.md",
+      "bytes": 2080,
+      "sha256": "f57d9c83a9a8ad9ceb84818efb482e97aeeceda0cbfb92e1e307051a159f655c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/TOOLCHAIN.txt",
+      "bytes": 761,
+      "sha256": "bda60f3b3486f5b906e29b91ea3d192b299ca7dce1e78a0bf7da1d4c7f26becc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/compile-command.txt",
+      "bytes": 175,
+      "sha256": "66f5183aaf0dba9c17c6c99aab7193865d8e564026f24b38acf7be782feca388"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/compile.log",
+      "bytes": 102,
+      "sha256": "1262606d13aef25fb91ec200543c03384d9dfda672b25dc9e45ef384ab72ce03"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/counts.txt",
+      "bytes": 590,
+      "sha256": "0724cefc57b51a641ce1eb2c34bfe36f9374771d3807c5af7de7d38efc9ca568"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/liveness.txt",
+      "bytes": 1738,
+      "sha256": "71699763472d0f380d10b5992579c538110b9c293d63ebff75b04e6a9bd27ab4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-01.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-02.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-03.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-04.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-05.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-06.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-07.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-08.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-09.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-10.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-11.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-12.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-13.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-14.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-15.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-16.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-17.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-18.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-19.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-05T160000Z-0001-dead004-selection-and-repeat-ruling/probe/runs/run-20.txt",
+      "bytes": 159,
+      "sha256": "23b51ed026850f48cd55b4c2c5ea939f8735ff9d3294b5242b2c0899eede1c27"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

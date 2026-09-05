@@ -1,0 +1,52 @@
+# Core/STG liveness of tid across the wait (Dead004.thr.dump-stg-final)
+
+Dump from the real compile:
+  ghc -O0 -threaded -fforce-recomp -ddump-simpl -ddump-stg-final -ddump-to-file
+  -o dead004 Dead004.hs
+
+FACT: four top-level arms; MVar allocated in blockedFiber, not in main.
+
+## A HELD
+
+armA_held_sat_s274 free vars: {tid_s26J, box_s26G}
+  This is the continuation after performGC, which includes timeout then
+  evaluate (length (show tid)).
+
+armA_held_sat_s273 free vars: {tid_s26J}
+  This is the continuation of timeout 4s (takeMVar box).
+
+tid IS live across A's wait. That is the HELD arm.
+
+## B DROPPED
+
+forkIO result is bound as ds_s27a (the `_` pattern) on
+armB_dropped_sat_s27n :: ThreadId -> IO String, free vars {box_s277}.
+
+armB_dropped_sat_s27m (after performGC, contains timeout) free vars: {box_s277}
+  — ds_s27a / ThreadId is NOT listed.
+
+armB_dropped_sat_s27l (timeout continuation) free vars: {}
+  — only the Maybe String result r_s27e as a lambda argument.
+
+tid is NOT a free variable of B's wait continuation.
+
+## C HELD-THEN-DROPPED
+
+evaluate (show tid) is armC_heldThenDropped_sat_s27v, free vars {tid_s27s},
+BEFORE performGC/timeout.
+
+armC_heldThenDropped_sat_s27N after evaluate: {box_s27p} \r [n_s27w]
+  — tid is not a free var; only the Int n.
+
+armC_heldThenDropped_sat_s27M (performGC then timeout) free vars:
+  {forcedBefore_s27x, box_s27p}  — Bool and box, not ThreadId.
+
+armC_heldThenDropped_sat_s27B (the timeout itself) free vars: {box_s27p}.
+
+tid is NOT live across C's wait.
+
+## Trap check
+
+S3Fixed bound tid, waited, then branched on keepTid using tid in both arms.
+Here A/B/C are separate top-level functions. The dump does not show a shared
+wait continuation that closes over tid for B or C.

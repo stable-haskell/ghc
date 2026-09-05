@@ -1,0 +1,1 @@
+/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc -O0 -threaded -fforce-recomp -ddump-simpl -ddump-stg-final -ddump-to-file -o dead004 Dead004.hs
