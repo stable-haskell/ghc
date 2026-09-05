@@ -17,12 +17,12 @@ property its criterion claims.
 | 1 | hook demonstrated after unarisation, with sentinel | DEMONSTRATED | F6 fixed |
 | 2 | general backend has no GHC-internal dependency | DEMONSTRATED (thin) | F4 fixed |
 | 3 | no Cmm/native/info-table detail in what is emitted | DEMONSTRATED (thin) | F9 fixed |
-| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED | F2, F8 fixed; F7 reclassified |
+| 4 | byte-identical bundles, 3 builds, distinct paths | DEMONSTRATED (pre-unarise only) | phase mismatch |
 | 5 | deterministic, referentially complete symbols | DEMONSTRATED | F5 fixed |
-| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED | F1, F3 fixed |
+| 6 | unsupported STG forms fail with precise diagnostics | DEMONSTRATED (pre-unarise only) | phase mismatch |
 | 7 | native GHC green; disabled path non-invasive | DEMONSTRATED | F10 fixed |
-| 8 | plugin transformations appear in exported output | NOT STARTED | no overlay |
-| 9 | adapter patch small, documented, isolated | NOTHING TO MEASURE | no overlay |
+| 8 | plugin transformations appear in exported output | DEMONSTRATED | `98558485` |
+| 9 | adapter patch small, documented, isolated | DEMONSTRATED (patch only) | `98558485` |
 | 10 | independent review finds no unresolved critical/high | NOT SATISFIED; 2nd review closed | H1 H2 H3 fixed |
 
 **Re-run on 2026-09-06 against the repaired code**, artifacts regenerated:
@@ -51,6 +51,19 @@ AC4 now runs at THREE distinct absolute paths, all outside the
 `oracle/0002/corpus/` marker the old `display_path` truncated at -- under F8
 that alone would have moved the hash. Its control adds one STG binding, with no
 new export, ref or verdict, and the hash moves from 8640fb0e to 577cbbe5.
+
+## The adapter is pointed at the wrong compilation phase
+
+`oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md`. HIGH, found
+after the overlay compiler was built and invisible without it.
+
+The adapter classifies `Initial STG:` dumps; the hook exports POST-unarise STG.
+Unarise introduces forms, so the two differ: C5Unar's actual exported STG is
+REFUSED for `word2Int#`, which occurs zero times in its pinned pre-unarise dump.
+AC6's six-accepted and AC4's bundle are therefore statements about a program the
+seam does not carry. Both are downgraded to (pre-unarise only) rather than
+withdrawn — the machinery and its controls work; they are aimed at the wrong
+phase.
 
 ## A SECOND review found three more, one CRITICAL, inside the repairs
 
