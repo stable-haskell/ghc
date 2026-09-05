@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7269,
+  "file_count": 7270,
   "files": [
     {
       "path": ".envrc",
@@ -231,8 +231,8 @@
     },
     {
       "path": "docs/spec/JSTG-V1.md",
-      "bytes": 8900,
-      "sha256": "19ba292114a607112fbef33639228c8af1cd34d589dee87ba95623a74262618c"
+      "bytes": 8940,
+      "sha256": "0004a5c7b78b0c08a78fdc66ec8993a70d6dcecef0c34a220fae63f2b903f707"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -33240,6 +33240,11 @@
       "sha256": "e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-2/FINDINGS.md",
+      "bytes": 3294,
+      "sha256": "47c357ac05433cb1a51ea8dd166907d2267741517647e5ac0660fd705cb43bfa"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
       "bytes": 3908,
       "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
@@ -34086,13 +34091,13 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 10347,
-      "sha256": "d88ebd118c06cd89a66a2541286338aa838c47d09b73acaec2c8f03b9d04398a"
+      "bytes": 12025,
+      "sha256": "f907626b94686b125c0f7e632aae8f48ab6c686c211eb6feaaa329bb192449cc"
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 7514,
-      "sha256": "1bb64da14013b90da49579460afa331b0bcadd92d5327cad2374b3dd15a080a8"
+      "bytes": 8683,
+      "sha256": "5ea1a507621b0ab4727cac80f251753c6c8e6d22f06e85e5347cfde3a9704e0d"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
