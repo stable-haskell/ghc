@@ -34051,8 +34051,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 6082,
-      "sha256": "1f59013da46500200f288bdb670ebe1e5fcae5ee623c1dcad8001467891a7f51"
+      "bytes": 6845,
+      "sha256": "a38853df889c80af26b29d13431c6dbd96857959d3e43ed8ae881c0f3bcddb1e"
     },
     {
       "path": "scripts/agent_supervisor.py",
