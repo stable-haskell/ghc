@@ -16,6 +16,13 @@ from dataclasses import dataclass, field
 
 import canonical
 
+#: Nondeterministic tokens forbidden in any field, per R3.5. Widened to match
+#: bundle.py's LEAK after the AC10 review found this reader checked only "/",
+#: so a Windows path, a pid or a timestamp validated clean -- narrower than the
+#: rule Goal 0002 had already paid to widen (its finding M5).
+LEAKY = re.compile(r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
+                   r"\d{4}-\d{2}-\d{2}T\d{2}:")
+
 #: `module.occ` per spec R2.3.
 IDENTITY = re.compile(r"^[A-Za-z][A-Za-z0-9]*\.[A-Za-z$][A-Za-z0-9_'$]*$")
 
@@ -55,9 +62,15 @@ def validate(b: canonical.Bundle) -> Result:
     # while a NO_LEAK line printed above it.
     for kind, fields in b.records:
         for f in fields:
-            if "/" in f:
-                r.fail("R3.5", f"record {kind!r} field {f!r} contains a path; "
-                               "absolute or relative, a path is a leak")
+            if LEAKY.search(f):
+                r.fail("R3.5", f"record {kind!r} field {f!r} carries a path or "
+                               "a nondeterministic token")
+    # Headers were not scanned at all: `unit=/private/tmp/build/main` was
+    # accepted. R3.5 is about the document, not only its records.
+    for k, val in b.headers:
+        if LEAKY.search(val):
+            r.fail("R3.5", f"header {k!r} value {val!r} carries a path or "
+                           "a nondeterministic token")
 
     # R3.1 — one stg digest per declared module, in modules order.
     digested = [f[0] for f in _records(b, "stg") if f]
@@ -96,6 +109,26 @@ def validate(b: canonical.Bundle) -> Result:
         if tmod not in known:
             r.fail("R3.3", f"ref to {target!r}, whose module {tmod!r} "
                            "is not declared")
+
+    # R5.1 — a REFUSE status MUST carry form, reason and source. Previously
+    # unenforced: flipping C7Reject to ACCEPT, or stripping the fields from
+    # its REFUSE, both validated clean. The spec's ONE error condition had no
+    # check and no fixture.
+    for f in _records(b, "status"):
+        if len(f) > 1 and f[1] == "REFUSE":
+            keys = {p.split("=", 1)[0] for p in f[2:] if "=" in p}
+            missing = sorted({"form", "reason", "source"} - keys)
+            if missing:
+                r.fail("R5.1", f"module {f[0]!r} is REFUSE but its record "
+                               f"lacks {missing}; a refusal must name the "
+                               "form, the reason and a source location")
+
+    # R2.2 — membership applies to stg and status too, not exports alone.
+    for kind in ("stg", "status"):
+        for f in _records(b, kind):
+            if f and f[0] not in known:
+                r.fail("R2.2", f"{kind} record names module {f[0]!r}, "
+                               "which is not in the modules header")
 
     # R5.2 — refusal propagates across refs.
     refused = {f[0] for f in _records(b, "status")

@@ -95,6 +95,57 @@ class ValidateTests(unittest.TestCase):
         bad = _add(self.model, "x-note", ("see oracle/0002/corpus/X.hs",))
         self._assert_only(bad, "R3.5")
 
+    def test_R5_1_refusal_without_form_reason_source(self) -> None:
+        """The spec's ONE error condition, previously unenforced.
+
+        Flipping C7Reject to ACCEPT, or stripping its REFUSE fields, both
+        validated clean before this check existed.
+        """
+        recs = tuple((k, ("C7Reject", "REFUSE") if (k == "status" and f and
+                                                    f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        bad = canonical.Bundle(self.model.magic, self.model.headers, recs)
+        self._assert_only(bad, "R5.1")
+
+    def test_R5_1a_flipping_a_refusal_to_accept_is_NOT_detected(self) -> None:
+        """The documented limit, asserted so it cannot regress silently.
+
+        This test passes BECAUSE the validator does not catch it. That is
+        R5.1a: the document carries a digest, not the forms, so a v1 reader
+        has no information from which to re-derive the verdict. If this ever
+        starts failing, the encoding gained the forms and R5.1a is stale.
+        """
+        recs = tuple((k, ("C7Reject", "ACCEPT") if (k == "status" and f and
+                                                    f[0] == "C7Reject") else f)
+                     for k, f in self.model.records)
+        flipped = canonical.Bundle(self.model.magic, self.model.headers, recs)
+        self.assertEqual(
+            validate.validate(flipped).errors, [],
+            "the validator now detects a flipped verdict — R5.1a in "
+            "docs/spec/JSTG-V1.md is stale and must be revised")
+
+    def test_R2_2_stg_record_names_undeclared_module(self) -> None:
+        """R2.2 was enforced for exports only; stg and status were exempt."""
+        bad = _add(self.model, "stg", ("ZZZGhost", "a" * 64))
+        self._assert_only(bad, "R2.2")
+
+    def test_R3_3_ref_source_module_undeclared(self) -> None:
+        """The arm with no test: `if 0:` on it produced ZERO failures."""
+        bad = _add(self.model, "ref", ("ZZZGhost", "C1Prim.addPrim"))
+        self._assert_only(bad, "R3.3")
+
+    def test_R3_5_windows_path_and_timestamp(self) -> None:
+        """R3.5 checked only '/', narrower than the rule Goal 0002 widened."""
+        for probe in ("C:\\Users\\bob\\out.txt", "built=2026-09-06T11:22:33"):
+            bad = _add(self.model, "x-note", (probe,))
+            self._assert_only(bad, "R3.5")
+
+    def test_R3_5_header_value_is_scanned(self) -> None:
+        """Headers were not scanned at all."""
+        hdrs = self.model.headers + (("x-where", "/private/tmp/build/main"),)
+        bad = canonical.Bundle(self.model.magic, hdrs, self.model.records)
+        self._assert_only(bad, "R3.5")
+
     def test_R5_2_accepted_module_reaches_a_refused_one(self) -> None:
         bad = _add(self.model, "ref", ("C1Prim", "C7Reject.inspect"))
         self._assert_only(bad, "R5.2")

@@ -102,6 +102,19 @@ other MUST be refused as `unclassified-stg-form`:
 **R4.2** The unboxed sum `(# Int# | Char# #)` and the unboxed 2-tuple are the
 only unboxed shapes v1 defines. *(C5Unar.)*
 
+**R4.4** A `let-no-escape { ... }` block introduces JOIN BINDERS. A join
+binder is printed with `\j` in place of `\r` or `\u`, carries
+`[LclId[JoinId(n)(...)]]` binder info, and may be `Rec`. v1 admits it as a
+binding form, not as a distinct node kind, and a reader MUST NOT treat `\j` as
+an unknown binding. *(`C4Rec-stg.txt:36` `let-no-escape {`, line 40
+`[LclId[JoinId(1)(Nothing)]...]`, line 41 `{even} \j [k]`; two join binders in
+that dump and none elsewhere.)*
+
+*Added after the AC10 review found ADR 0009's decision text names the
+let-no-escape while this document omitted it — a construct the corpus applies
+and the spec did not specify. The first version of this rule described `\j`
+from assumption; the wording above was read off the dump.*
+
 **R4.3** Unarise MAY introduce forms absent from the source. `word2Int#` is the
 instance in the corpus, from `Note [Casting slot arguments]`. A form so
 introduced has no source line, and a diagnostic naming it MUST report line 0
@@ -110,9 +123,25 @@ rather than fabricate one. *(`source=C5Unar.hs:0`.)*
 ## 5. The one error condition
 
 **R5.1** `unpackClosure#` reaches an info-table pointer and a raw closure
-payload. A document applying it MUST be refused, with the form, the reason
-`info-table-pointer-and-raw-closure-payload`, and a source location.
-*(`C7Reject-stg.txt:17`; the only denied primop the corpus applies.)*
+payload. A module applying it MUST carry `status ... REFUSE` naming the form,
+the reason `info-table-pointer-and-raw-closure-payload`, and a source
+location. A `REFUSE` record missing any of the three is invalid.
+*(`C7Reject-stg.txt:17`, the only denied primop the corpus applies;
+`validate.py` R5.1 check; `test_R5_1_refusal_without_form_reason_source`.)*
+
+**R5.1a — SCOPE, and it is a real limit.** A v1 reader CANNOT determine that a
+module *ought* to be refused. The document records a `stg` DIGEST, not the
+module's forms, so flipping `C7Reject` to `ACCEPT` produces a document this
+reader validates clean — verified. Deciding which modules are refusable is the
+adapter's job (`refuse.py`, whose classifier took thirteen review rounds), and
+the JSTG boundary checks only that a refusal, when present, is well formed.
+
+A reader that claimed otherwise would be asserting a property it has no
+information to check. Closing this would require the document to carry the
+applied forms, which is a v1 encoding change and therefore a governor
+decision, not a validator patch. *(Recorded from the AC10 review's finding 1,
+which is fixed for the well-formedness half and honestly bounded for the
+other.)*
 
 **R5.2** Refusal propagates: a module reaching a refused module through a
 cross-module reference is itself refused. The graph is `modules` per R2.2 —

@@ -45,7 +45,7 @@ def cmd_validate(path: Path) -> int:
     name = _diag_name(path)
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         # The message, not the path: OSError stringifies with the full path.
         print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
         return 2
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     name = _diag_name(a.file)
     try:
         text = a.file.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
         return 2
     r = fuzz(text, cases=a.cases, seed=a.seed)
