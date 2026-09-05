@@ -61,6 +61,10 @@ TRACKED: dict[str, list[str]] = {
         "results/c-oracle.txt",
         "results/toolchain.txt",
         "results/ffi-measurements.txt",
+        # Compared as of 2026-09-06: uaf-demo is now a `check`
+        # prerequisite, so the gate regenerates this and
+        # unsupported_stable() stops being dead code.
+        "results/unsupported-paths.txt",
     ],
     "storage": [
         "results/guard-selftest.txt",
@@ -117,9 +121,17 @@ def stack_stable(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+# Reading freed memory yields whatever happened to be there, so the VALUE is
+# meaningless while the FACT that the read returned is the observation. Only the
+# hex payload is canonicalised; the key, and whether the line is present at all,
+# still compare.
+READ_AFTER_FREE = re.compile(r"(read-after-free=)0x[0-9a-fA-F]+")
+
+
 def unsupported_stable(text: str) -> str:
     keep = []
     for line in text.splitlines():
+        line = READ_AFTER_FREE.sub(r"\g<1>0xFREED", line)
         if line.startswith("--- mode=") or line.startswith("UAF ") or line.startswith("exit="):
             keep.append(line)
             continue

@@ -33691,8 +33691,8 @@
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
-      "bytes": 11305,
-      "sha256": "cd58ca64dace9da002ec9625e7e6c97ec7d8109939806f279f19cb46be41ecbb"
+      "bytes": 11902,
+      "sha256": "0537c77fa4cc76bda4c88353621f11b2ce533eaba8434db33a864c75c5e80c37"
     },
     {
       "path": "scripts/d9c_check_preservation.py",
@@ -33991,8 +33991,8 @@
     },
     {
       "path": "spikes/ffi/Makefile",
-      "bytes": 13051,
-      "sha256": "cb0a049d1143c449d20f5e043d3d8682ec7f3068e3b03fcd67c3bcfd0132ea0b"
+      "bytes": 13351,
+      "sha256": "d940cae6a80524da66da1aab68e454b9bdfc82796cec807714bc7a3d7ba70ea2"
     },
     {
       "path": "spikes/ffi/REPORT-REGRADE.md",
@@ -34037,7 +34037,7 @@
     {
       "path": "spikes/ffi/results/unsupported-paths.txt",
       "bytes": 2295,
-      "sha256": "d62b5f0ecfb24e222849fdd8cbe550ae266db8d17e23ee450c5dbe825c504f68"
+      "sha256": "60b0a339bcb9e409a50ee4ab686aa529fd89017b6c132cef512c13d386ed7e06"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases.java",

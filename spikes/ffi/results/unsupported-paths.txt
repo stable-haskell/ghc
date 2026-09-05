@@ -6,18 +6,18 @@ UAF stale-stub arena-closed=true stub-scope-alive=false
 #
 # A fatal error has been detected by the Java Runtime Environment:
 #
-#  SIGSEGV (0xb) at pc=0x00000001170dc2b0, pid=11420, tid=5123
+#  SIGSEGV (0xb) at pc=0x00000001176642b0, pid=46915, tid=5123
 #
 # JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 # Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
 # Problematic frame:
-# v  ~StubRoutines::upcall_stub_load_target 0x00000001170dc2b0
+# v  ~StubRoutines::upcall_stub_load_target 0x00000001176642b0
 #
 # No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 #
 # An error report file with more information is saved as:
-# build/hs_err_child_11420.log
-[0.473s][warning][os] Loading hsdis library failed
+# build/hs_err_child_46915.log
+[0.123s][warning][os] Loading hsdis library failed
 #
 # If you would like to submit a bug report, please visit:
 #   https://github.com/adoptium/adoptium-support/issues
@@ -25,7 +25,7 @@ UAF stale-stub arena-closed=true stub-scope-alive=false
 exit=134
 --- mode=reinterpret
 UAF reinterpret arena-closed=true
-UAF reinterpret read-after-free=0xea572324
+UAF reinterpret read-after-free=0xe3ddafe7
 UAF reinterpret write-after-free=ok
 exit=0
 --- mode=wrong-layout
@@ -33,7 +33,7 @@ UAF wrong-layout linked=true size=16 correct-size=24
 #
 # A fatal error has been detected by the Java Runtime Environment:
 #
-#  SIGSEGV (0xb) at pc=0x000000010088b6a8, pid=11635, tid=5635
+#  SIGSEGV (0xb) at pc=0x000000010506b6a8, pid=46975, tid=4611
 #
 # JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 # Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
@@ -43,8 +43,8 @@ UAF wrong-layout linked=true size=16 correct-size=24
 # No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 #
 # An error report file with more information is saved as:
-# build/hs_err_child_11635.log
-[0.346s][warning][os] Loading hsdis library failed
+# build/hs_err_child_46975.log
+[0.141s][warning][os] Loading hsdis library failed
 #
 # If you would like to submit a bug report, please visit:
 #   https://github.com/adoptium/adoptium-support/issues

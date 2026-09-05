@@ -210,7 +210,11 @@ gate-fail: build $(RESULTS)/c-oracle.txt ## Expect non-zero (used as a proof, no
 	$(JAVA) $(JFLAGS) -Dffi.forceFail=true -cp $(BUILD) jvmghc.spike.ffi.Main \
 	  $(LIB) $(RESULTS)/c-oracle.txt $(RESULTS) $(RESULTS)/toolchain.txt
 
-check: build forbidden run ## Full gate; Main exits non-zero on joint/assertion failure
+check: build forbidden run uaf-demo ## Full gate; Main exits non-zero on joint/assertion failure
+	@# 2026-09-06 review-696 finding 9. uaf-demo was NOT a prerequisite, so the
+	@# gate never regenerated results/unsupported-paths.txt and the comparer
+	@# never saw it -- the only tracked spike artifact absent from TRACKED, with
+	@# a normaliser that was dead code. It costs about a second.
 
 clean: ## Remove build output
 	rm -rf $(BUILD) $(RESULTS)
