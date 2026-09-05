@@ -1,0 +1,75 @@
+{
+  "$id": "jstg-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated from patches/ghc/jstg/features.py and patches/ghc/jstg/canonical.py. Do not edit by hand; run schema.py.",
+  "featureRegistry": {
+    "knownHeaders": [
+      "kind",
+      "modules",
+      "not",
+      "scheme",
+      "unit"
+    ],
+    "magic": "GHC-JVM-ADAPTER-BUNDLE-v0",
+    "optionalPrefix": "x-",
+    "recordKinds": [
+      "stg",
+      "export",
+      "ref",
+      "status"
+    ],
+    "requireKeys": [
+      "requires"
+    ],
+    "supportedFeatures": []
+  },
+  "properties": {
+    "headers": {
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "magic": {
+      "const": "GHC-JVM-ADAPTER-BUNDLE-v0",
+      "type": "string"
+    },
+    "records": {
+      "items": {
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ],
+        "type": "array"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "magic",
+    "headers",
+    "records"
+  ],
+  "title": "JSTG v1 adapter bundle",
+  "type": "object"
+}

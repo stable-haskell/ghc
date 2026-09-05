@@ -5,6 +5,9 @@
     jstg validate <file>     0 valid, 2 invalid or unreadable
     jstg pretty <file>       human-readable view of a parsed Bundle
     jstg diff <a> <b>        semantic diff of two parsed Bundles
+    jstg canonicalize <file> canonical form on stdout (parse then write)
+    jstg hash <file>         sha256 of the canonical form
+    jstg feature-inventory <file>  headers and required features
     jstg fuzz <file>         bounded parser/validator fuzzing
 
 AC6 requires diagnostics to carry source, module and symbol context WITHOUT
@@ -20,6 +23,7 @@ repeatedly had to retract.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import random
 import sys
 from dataclasses import dataclass
@@ -107,6 +111,57 @@ def cmd_diff(path_a: Path, path_b: Path) -> int:
     return 0
 
 
+def cmd_canonicalize(path: Path) -> int:
+    rc, model, _name = _read_bundle(path)
+    if rc != 0 or model is None:
+        return 2
+    sys.stdout.write(canonical.write(model))
+    return 0
+
+
+def cmd_hash(path: Path) -> int:
+    rc, model, _name = _read_bundle(path)
+    if rc != 0 or model is None:
+        return 2
+    digest = hashlib.sha256(canonical.write(model).encode("utf-8")).hexdigest()
+    sys.stdout.write(digest + "\n")
+    return 0
+
+
+def cmd_feature_inventory(path: Path) -> int:
+    rc, model, name = _read_bundle(path)
+    if rc != 0 or model is None:
+        return 2
+    verdict = features.check(model)
+    if verdict.status != "ACCEPT":
+        print(f"{name}: {verdict.reason}", file=sys.stderr)
+        return 2
+    known: list[str] = []
+    optional: list[str] = []
+    required: list[str] = []
+    for key, value in model.headers:
+        if key in features.REQUIRE_KEYS:
+            required.extend(f.strip() for f in value.split(",") if f.strip())
+        elif key in features.KNOWN_HEADERS:
+            known.append(f"{key}={value}")
+        elif key.startswith(features.OPTIONAL_PREFIX):
+            optional.append(f"{key}={value}")
+    lines = [f"bundle {name}", f"known-headers {len(known)}"]
+    lines.extend(f"  {h}" for h in known)
+    lines.append(f"unknown-optional {len(optional)}")
+    if optional:
+        lines.extend(f"  {h}" for h in optional)
+    else:
+        lines.append("  (none)")
+    lines.append(f"requires {len(required)}")
+    if required:
+        lines.extend(f"  {feat}" for feat in required)
+    else:
+        lines.append("  (none)")
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
 def _roundtrip(text: str) -> None:
     """The fuzz target: parse, validate, and re-write."""
     model = canonical.parse(text)
@@ -160,6 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("diff")
     d.add_argument("a", type=Path)
     d.add_argument("b", type=Path)
+    c = sub.add_parser("canonicalize"); c.add_argument("file", type=Path)
+    h = sub.add_parser("hash"); h.add_argument("file", type=Path)
+    inv = sub.add_parser("feature-inventory"); inv.add_argument("file", type=Path)
     f = sub.add_parser("fuzz"); f.add_argument("file", type=Path)
     f.add_argument("--cases", type=int, default=400)
     f.add_argument("--seed", type=int, default=20260906)
@@ -171,6 +229,12 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_pretty(a.file)
     if a.cmd == "diff":
         return cmd_diff(a.a, a.b)
+    if a.cmd == "canonicalize":
+        return cmd_canonicalize(a.file)
+    if a.cmd == "hash":
+        return cmd_hash(a.file)
+    if a.cmd == "feature-inventory":
+        return cmd_feature_inventory(a.file)
     name = _diag_name(a.file)
     try:
         text = a.file.read_text(encoding="utf-8")

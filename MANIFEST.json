@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7274,
+  "file_count": 7277,
   "files": [
     {
       "path": ".envrc",
@@ -34066,13 +34066,18 @@
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 6318,
-      "sha256": "9e8f4a87d3ebea4bc73b2f80bd98d45f50b8cf13012c5ed0cc3790d4f41d657f"
+      "bytes": 8613,
+      "sha256": "3af8992e48de090ea1a55b24b7f7d9f6f3c098128341b737853c4deb5f034f93"
     },
     {
       "path": "patches/ghc/jstg/features.py",
       "bytes": 3737,
       "sha256": "3010f79239cd19dec8e2cb7d87225ada7ddd1c9a6a391994f6864dcfd7a69dc3"
+    },
+    {
+      "path": "patches/ghc/jstg/schema.py",
+      "bytes": 3523,
+      "sha256": "4eaebab89a2dc8ef98adbaa9bc21994581817151e97e2811ffc32286f21687ac"
     },
     {
       "path": "patches/ghc/jstg/test_canonical.py",
@@ -34081,8 +34086,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 5144,
-      "sha256": "9e30feac08da01301a749f1b9c0e33174c3a1800024ac8a27e1aba740b315005"
+      "bytes": 10618,
+      "sha256": "bea4c45f6bdfa6b2d6fad958e61ebc349903aaf5f3b8625f8f3027ceeb6f1b5c"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
@@ -34090,9 +34095,14 @@
       "sha256": "e69f60d887c3098094d28f6975b821bb0ec1194b84399bbd7f5e9ecc27372cfc"
     },
     {
+      "path": "patches/ghc/jstg/test_schema.py",
+      "bytes": 4616,
+      "sha256": "1421ed79d9228b1e0ec20c5a758d5abab8e5922c07381e5245fa7f95227b49ff"
+    },
+    {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 3798,
-      "sha256": "0c028786d50bbd30e3b29a294d7e3dec0d5daac8a8cafa856a1253e8e2cb84e3"
+      "bytes": 3838,
+      "sha256": "38054cf5e4e1b90152bcefc743e26d17bb4426e2a61ae0d7dc4318eb96f243c0"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
@@ -34258,6 +34268,11 @@
       "path": "schemas/goal-state.schema.json",
       "bytes": 2034,
       "sha256": "3cc0e66b78be00a7e9135525b21aa4dbfaeb6847e06514c773da19e8f454525e"
+    },
+    {
+      "path": "schemas/jstg-v1.schema.json",
+      "bytes": 1469,
+      "sha256": "62cdde05722fa53bd4f88d224eead13e6e1dab05157defbda585c2f93d1b32fd"
     },
     {
       "path": "schemas/leases.schema.json",

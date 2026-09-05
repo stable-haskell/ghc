@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
@@ -117,6 +118,126 @@ class FuzzTests(unittest.TestCase):
 
 def _always_raises(_text: str) -> None:
     raise RuntimeError("planted")
+
+
+class CanonicalizeHashInventoryTests(unittest.TestCase):
+    """CLI canonicalize / hash / feature-inventory. Controls that fire."""
+
+    def _run(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = cli.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_new_commands_use_shared_read_bundle(self) -> None:
+        """A fourth path.read_text is the unguarded-UTF-8 defect, again."""
+        src = (HERE / "cli.py").read_text(encoding="utf-8")
+        self.assertEqual(src.count(".read_text("), 3, src)
+        for cmd in ("cmd_canonicalize", "cmd_hash", "cmd_feature_inventory"):
+            self.assertIn(cmd, src)
+            self.assertIn("_read_bundle", src)
+
+    def test_canonicalize_is_byte_stable_on_the_frozen_bundle(self) -> None:
+        frozen = BUNDLE.read_text(encoding="utf-8")
+        rc, out, err = self._run(["canonicalize", str(BUNDLE)])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, frozen)
+
+    def test_canonicalize_is_idempotent(self) -> None:
+        rc1, once, err1 = self._run(["canonicalize", str(BUNDLE)])
+        self.assertEqual(rc1, 0, err1)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "once.txt"
+            p.write_text(once, encoding="utf-8")
+            rc2, twice, err2 = self._run(["canonicalize", str(p)])
+        self.assertEqual(rc2, 0, err2)
+        self.assertEqual(once, twice)
+
+    def test_hash_changes_when_semantics_change(self) -> None:
+        """Control: a hash that always returns a constant fails this."""
+        rc0, h0, err0 = self._run(["hash", str(BUNDLE)])
+        self.assertEqual(rc0, 0, err0)
+        with tempbundle(BUNDLE, add=("export", ("C1Prim.ghost",))) as p:
+            rc1, h1, err1 = self._run(["hash", str(p)])
+        self.assertEqual(rc1, 0, err1)
+        self.assertNotEqual(h0.strip(), h1.strip())
+        self.assertRegex(h0.strip(), r"^[0-9a-f]{64}$")
+        self.assertRegex(h1.strip(), r"^[0-9a-f]{64}$")
+
+    def test_hash_ignores_blank_line_padding(self) -> None:
+        """Blank lines are dropped by parse then write; hash must match.
+
+        Named for what it does. It was called ..._reordering, but it does
+        NOT reorder: hash is CORRECTLY order-sensitive, because R3.1-R3.3
+        make record order normative. A name promising reordering coverage
+        would have left a real gap looking covered.
+
+        A hash of the raw file bytes would fail this. A constant hash
+        would fail test_hash_changes_when_semantics_change instead.
+        """
+        rc0, h0, err0 = self._run(["hash", str(BUNDLE)])
+        self.assertEqual(rc0, 0, err0)
+        padded = "\n\n".join(BUNDLE.read_text(encoding="utf-8").splitlines()) + "\n\n"
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "padded.txt"
+            p.write_text(padded, encoding="utf-8")
+            rc1, h1, err1 = self._run(["hash", str(p)])
+        self.assertEqual(rc1, 0, err1)
+        self.assertEqual(h0.strip(), h1.strip())
+        self.assertNotIn("/Users/", h1)
+        self.assertNotIn("/private/", h1)
+
+    def test_hash_and_canonicalize_do_not_leak_paths(self) -> None:
+        rc, out, err = self._run(["hash", str(BUNDLE)])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn(str(BUNDLE.parent), out + err)
+        self.assertNotIn("/Users/", out + err)
+        rc2, out2, err2 = self._run(["canonicalize", str(BUNDLE)])
+        self.assertEqual(rc2, 0, err2)
+        self.assertNotIn(str(BUNDLE.parent), err2)
+        self.assertNotIn("/Users/", err2)
+
+    def test_feature_inventory_lists_known_headers(self) -> None:
+        rc, out, err = self._run(["feature-inventory", str(BUNDLE)])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("bundle.txt", out)
+        self.assertIn("known-headers", out)
+        self.assertIn("kind=goal0002-adapter-output", out)
+        self.assertIn("requires 0", out)
+        self.assertIn("(none)", out)
+        self.assertNotIn(str(BUNDLE.parent), out + err)
+
+    def test_feature_inventory_names_unknown_optional(self) -> None:
+        import canonical
+        import features as feat
+        m = feat.with_header(
+            canonical.parse(BUNDLE.read_text(encoding="utf-8")),
+            "x-diagnostic-hint", "anything",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "opt.txt"
+            p.write_text(canonical.write(m), encoding="utf-8")
+            rc, out, err = self._run(["feature-inventory", str(p)])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("x-diagnostic-hint=anything", out)
+        self.assertIn("unknown-optional 1", out)
+
+    def test_feature_inventory_refuses_unknown_required_feature(self) -> None:
+        """Fail-closed: unknown requires= is exit 2, named."""
+        import canonical
+        import features as feat
+        m = feat.with_header(
+            canonical.parse(BUNDLE.read_text(encoding="utf-8")),
+            "requires", "teleportation",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "req.txt"
+            p.write_text(canonical.write(m), encoding="utf-8")
+            rc, out, err = self._run(["feature-inventory", str(p)])
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("teleportation", err)
+        self.assertIn("required", err.lower())
+        self.assertNotIn(str(p.parent), out + err)
 
 
 class tempbundle:
