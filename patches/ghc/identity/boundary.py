@@ -20,6 +20,7 @@ Exit 1: usage.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -32,7 +33,26 @@ DENY_REQUIRED = ("backend/",)
 DENY_OPTIONAL = ("runtime/",)
 DENY = DENY_REQUIRED
 SKIP_PARTS = {".git", "observed", "build", "__pycache__"}
-SCAN_SUFFIX = {".hs", ".py", ".java", ".md", ".txt"}
+SCAN_SUFFIX = {".hs", ".hs-boot", ".hsc", ".py", ".java", ".md", ".txt"}
+
+#: Files where a `GHC.X` token really is a module reference, so the allowlist
+#: rule below applies. Prose in .md/.txt naming GHC.Core is not a dependency
+#: and keeps the needle behaviour instead.
+HS_SUFFIX = {".hs", ".hs-boot", ".hsc"}
+
+#: A qualified GHC module reference.
+GHC_MODULE = re.compile(r"\bGHC(?:\.[A-Z][A-Za-z0-9_']*)+")
+
+#: 2026-09-06 AC10 review, F4. FORBIDDEN below is a twelve-prefix DENYLIST, and
+#: a finite denylist cannot express "no GHC internals". GHC.Exts.Heap -- the
+#: canonical route to info tables and raw closure payloads from ordinary
+#: Haskell, via getClosureData and StgInfoTable -- matched none of the twelve,
+#: and neither did GHC.Plugins, GHC.Runtime.Heap.Layout, GHC.Linker.Types,
+#: GHC.ByteCode.Types or GHC.Utils.Outputable.
+#:
+#: Empty on purpose. The general backend is meant to have NO GHC dependency, so
+#: every entry added here is a documented exception, not a convenience.
+ALLOWED_GHC_MODULES: frozenset[str] = frozenset()
 FORBIDDEN = (
     "GHC.Stg",
     "GHC.StgToCmm",
@@ -87,6 +107,19 @@ def scan_file(
         for needle in needles:
             if needle in line:
                 hits.append((i, needle))
+    return hits
+
+
+def ghc_module_hits(path: Path) -> list[tuple[int, str]]:
+    """GHC module references in a Haskell source that are not allowlisted."""
+    if path.suffix not in HS_SUFFIX:
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    hits: list[tuple[int, str]] = []
+    for i, line in enumerate(text.splitlines(), 1):
+        for m in GHC_MODULE.finditer(line):
+            if m.group(0) not in ALLOWED_GHC_MODULES:
+                hits.append((i, m.group(0)))
     return hits
 
 
@@ -157,7 +190,7 @@ def check(repo: Path, deny: tuple[str, ...] | None = None) -> int:
             return 2
         for f in files:
             scanned += 1
-            for line, needle in scan_file(f, FORBIDDEN):
+            for line, needle in scan_file(f, FORBIDDEN) + ghc_module_hits(f):
                 rel_f = f.relative_to(repo).as_posix()
                 hits.append(
                     f"FORBIDDEN_GHC_INTERNAL path={rel_f} line={line} needle={needle}"

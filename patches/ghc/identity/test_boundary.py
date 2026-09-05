@@ -76,5 +76,49 @@ class BoundaryTests(unittest.TestCase):
             )
 
 
+class GhcInternalAllowlistTests(unittest.TestCase):
+    """2026-09-06 AC10 review, F4. RED until the check stops being a denylist.
+
+    FORBIDDEN named twelve prefixes. GHC.Exts.Heap -- the canonical route to
+    info tables and raw closures from ordinary Haskell, via getClosureData and
+    StgInfoTable -- matched none of them, nor did GHC.Plugins,
+    GHC.Runtime.Heap.Layout, GHC.Linker.Types or GHC.ByteCode.Types. A finite
+    denylist cannot express "no GHC internals"; only an allowlist can.
+    """
+
+    MODULES = (
+        "GHC.Exts.Heap",
+        "GHC.Plugins",
+        "GHC.Runtime.Heap.Layout",
+        "GHC.Linker.Types",
+        "GHC.ByteCode.Types",
+        "GHC.Utils.Outputable",
+    )
+
+    def _repo_importing(self, tmp: str, module: str) -> Path:
+        repo = Path(tmp)
+        src = repo / "backend"
+        src.mkdir(parents=True)
+        (src / "B.hs").write_text(
+            f"module B where\nimport {module}\n", encoding="utf-8")
+        return repo
+
+    def test_each_internal_import_is_caught(self) -> None:
+        for module in self.MODULES:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = self._repo_importing(tmp, module)
+                rc = boundary.check(repo)
+            self.assertEqual(rc, 2, f"{module} not caught as a GHC internal")
+
+    def test_clean_backend_still_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            src = repo / "backend"
+            src.mkdir(parents=True)
+            (src / "B.hs").write_text(
+                "module B where\nimport Data.List (sort)\n", encoding="utf-8")
+            self.assertEqual(boundary.check(repo), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
