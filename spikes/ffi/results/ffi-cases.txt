@@ -94,6 +94,7 @@ FFI-007 java_interrupt_actually_arrived=ok
 FFI-007 java_interrupt_did_not_abort_the_native_call=ok
 FFI-007 control[interruptibleIgnoresCancel]=fired observed=r=0,throwTo=defect-cancel-not-signalled,delivered=ThreadKilled,shortened=false
 FFI-007 control[skipJavaInterrupt]=fired observed=r=1,interruptObserved=false,callRanToCompletion=true
+FFI-007 control[bThrowToBeforeAPushes]=fired observed=r=0,throwTo=not-in-foreign-call,delivered=ThreadKilled,shortened=false
 FFI-007 BOUND=an interruptible foreign call is cancellable only when the callee cooperates through a channel the caller owns. For arbitrary native code the only available result is deferral to call return, and a native call that never returns wedges its fiber. No mechanism short of force-killing native code changes that, and force-killing is exactly the falsifier.
 FFI-007 S-5=SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled.
 FFI-007 agrees_with_S-5_defer_to_call_return=ok
@@ -143,7 +144,6 @@ FFI-010 platform_identity_stable_across_deschedule=ok
 FFI-010 virtual_thread_rendezvous=tidStable=true,tlsPreserved=false,err=none
 FFI-010 virtual_threads_cannot_back_a_bound_fiber=ok
 FFI-010 control[boundFiberOnVirtualThread]=fired observed=tidStable=true,tlsPreserved=false,err=none
-GATE forced_failure=FAILED
 
 ## per-case outcome
 FFI-001 = PASS
@@ -168,11 +168,11 @@ FFI-010 = PASS
 FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved over the maximal scope. The finding that a virtual thread cannot carry a bound fiber is recorded as a design constraint, not a failure.
 
 ## negative controls
-controls = 19
-controls_observed_failing = 19
+controls = 20
+controls_observed_failing = 20
 controls_vacuous = 0
 
 ## tally
 {PASS=8, PASS-WITH-BOUND=2}
-failed_assertions_by_case = {GATE=1}
-joint_ffi = FAIL-IMPLEMENTATION
+failed_assertions_by_case = {}
+joint_ffi = PASS-WITH-BOUND

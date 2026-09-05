@@ -42,6 +42,13 @@ final class Defects {
     /** FFI-007: do not actually send the Java interrupt, making the
      *  "interrupt did not shorten the call" observation vacuous. */
     static boolean skipJavaInterrupt = false;
+    /**
+     * FFI-007: let fiber B throwTo before A pushes the foreign frame.
+     * That is the miss-the-push race the deque spin used to be; the
+     * graded path pins a rendezvous instead. Observable as
+     * {@code throwTo=not-in-foreign-call}.
+     */
+    static boolean bThrowToBeforeAPushes = false;
     /** FFI-008: never close the arena, so "use after close" is not tested. */
     static boolean dontCloseArena = false;
     /** FFI-008: hand a live segment to the call that must have been rejected. */

@@ -261,6 +261,9 @@ final class Cases2 {
      * {@code ArrayDeque.isEmpty()} therefore has no happens-before edge.
      * A counts down after {@code pushForeign}; B awaits that latch before
      * {@code throwTo} / interrupt — the same pin as {@code unsafeLongCall}.
+     * {@link Defects#bThrowToBeforeAPushes} skips the pin so B completes
+     * throwTo before A pushes; that is the miss, observed as
+     * {@code throwTo=not-in-foreign-call}.
      */
     static String interruptibleCooperative() throws Throwable {
         Rt.Fiber a = Rt.newFiber("A");
@@ -291,21 +294,17 @@ final class Cases2 {
             }, "fiber-A");
             Thread tb = new Thread(() -> {
                 try {
-                    if (!aInCall.await(5, TimeUnit.SECONDS)) {
-                        return;
+                    if (!Defects.bThrowToBeforeAPushes) {
+                        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                            return;
+                        }
                     }
                     throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
                 } catch (InterruptedException e) {
                     // leave throwResult as none
                 }
             }, "fiber-B");
-            ta.start();
-            if (!aInCall.await(5, TimeUnit.SECONDS)) {
-                r[0] = -4;
-            }
-            tb.start();
-            ta.join();
-            tb.join();
+            startInterruptiblePair(ta, tb, aInCall, r);
         }
         Chk.measure("FFI-007", "cooperative_elapsed_us_of_3000000_budget", elapsedUs[0]);
         return "r=" + r[0] + ",throwTo=" + throwResult[0] + ",delivered=" + delivered[0]
@@ -337,21 +336,17 @@ final class Cases2 {
         }, "fiber-A");
         Thread tb = new Thread(() -> {
             try {
-                if (!aInCall.await(5, TimeUnit.SECONDS)) {
-                    return;
+                if (!Defects.bThrowToBeforeAPushes) {
+                    if (!aInCall.await(5, TimeUnit.SECONDS)) {
+                        return;
+                    }
                 }
                 throwResult[0] = Rt.throwToInForeignCall(a, "ThreadKilled");
             } catch (InterruptedException e) {
                 // leave throwResult as none
             }
         }, "fiber-B");
-        ta.start();
-        if (!aInCall.await(5, TimeUnit.SECONDS)) {
-            r[0] = -4;
-        }
-        tb.start();
-        ta.join();
-        tb.join();
+        startInterruptiblePair(ta, tb, aInCall, r);
         return "r=" + r[0] + ",throwTo=" + throwResult[0] + ",delivered=" + delivered[0]
                 + ",stillPendingWhenCallReturned=" + pendingWhenCallReturned[0];
     }
@@ -400,6 +395,29 @@ final class Cases2 {
                 + ",callRanToCompletion=" + (ms[0] >= 200);
     }
 
+    /**
+     * Graded path: A publishes the frame, then B runs. Defect path: B runs
+     * throwTo to completion before A is started, so peek() is empty.
+     */
+    private static void startInterruptiblePair(Thread ta, Thread tb,
+                                               CountDownLatch aInCall, int[] r)
+            throws InterruptedException {
+        if (Defects.bThrowToBeforeAPushes) {
+            tb.start();
+            tb.join();
+            ta.start();
+            ta.join();
+            return;
+        }
+        ta.start();
+        if (!aInCall.await(5, TimeUnit.SECONDS)) {
+            r[0] = -4;
+        }
+        tb.start();
+        ta.join();
+        tb.join();
+    }
+
     static void ffi007() throws Throwable {
         String coop = interruptibleCooperative();
         Chk.note("FFI-007", "cooperative", coop);
@@ -434,6 +452,12 @@ final class Cases2 {
         String c2 = javaInterruptDuringDowncall();
         Defects.skipJavaInterrupt = false;
         Chk.control("FFI-007", "skipJavaInterrupt", c2.contains("interruptObserved=true"), c2);
+
+        Defects.bThrowToBeforeAPushes = true;
+        String miss = interruptibleCooperative();
+        Defects.bThrowToBeforeAPushes = false;
+        Chk.control("FFI-007", "bThrowToBeforeAPushes",
+                miss.contains("throwTo=cancel-requested"), miss);
 
         Chk.note("FFI-007", "BOUND",
                 "an interruptible foreign call is cancellable only when the callee "
