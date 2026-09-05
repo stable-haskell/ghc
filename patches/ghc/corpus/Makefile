@@ -72,9 +72,17 @@ $(OUT)/C3Clos-final.txt: $(CORPUS)/C3Clos.hs | $(OUT) $(BUILD) verify-oracle
 	  > $@ 2>&1; \
 	R=$$?; echo $$R > $(OUT)/C3Clos.final.exit; exit $$R
 
+# Both phases are listed. The *-stg-initial.txt files were reachable only by
+# naming them explicitly, so `make dumps` would not have regenerated the
+# pre-unarise half -- and AC8's committed-artifact arm compares exactly that
+# half against the post-unarise dumps.
 dumps: $(OUT)/C1Prim-stg.txt $(OUT)/C2Data-stg.txt $(OUT)/C3Clos-stg.txt \
 	$(OUT)/C4Rec-stg.txt $(OUT)/C5Unar-stg.txt $(OUT)/C6Xmod-stg.txt \
-	$(OUT)/C7Reject-stg.txt $(OUT)/C5Unar-post.txt $(OUT)/C3Clos-final.txt ## STG dumps at -O0
+	$(OUT)/C7Reject-stg.txt $(OUT)/C5Unar-post.txt $(OUT)/C3Clos-final.txt \
+	$(OUT)/C1Prim-stg-initial.txt $(OUT)/C2Data-stg-initial.txt \
+	$(OUT)/C3Clos-stg-initial.txt $(OUT)/C4Rec-stg-initial.txt \
+	$(OUT)/C5Unar-stg-initial.txt $(OUT)/C6Xmod-stg-initial.txt \
+	$(OUT)/C7Reject-stg-initial.txt ## STG dumps at -O0, both phases
 
 # $(OUT)/C6Xmod-stg.txt must compile after C1/C2 objects exist.
 $(OUT)/C6Xmod-stg.txt: $(BUILD)/C1Prim.hi $(BUILD)/C2Data.hi

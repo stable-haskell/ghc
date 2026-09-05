@@ -1,0 +1,17 @@
+# Corpus reproducibility, 2026-09-06.
+#
+# The sixth review found that the procedure producing the committed
+# AC4/AC6/AC8 dumps existed NOWHERE in the tree: the Makefile still
+# regenerated the pre-unarise phase. Rules for both phases were added.
+# This is the check that they actually reproduce the committed
+# evidence, run into a scratch OUT so nothing committed is touched:
+#
+#   make -C patches/ghc/corpus dumps OUT=<scratch>/out BUILD=<scratch>/build
+#   cmp each against patches/ghc/corpus/observed/
+
+make dumps exit=0
+post-unarise (*-stg.txt)          byte-identical: 7/7
+pre-unarise  (*-stg-initial.txt)  byte-identical: 7/7
+
+# A rule that produces something DIFFERENT from the committed artifact
+# would leave the evidence unreproducible while looking repaired.
