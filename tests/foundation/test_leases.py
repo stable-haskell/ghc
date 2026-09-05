@@ -82,6 +82,50 @@ class LeaseTests(unittest.TestCase):
         )
         self.assertTrue(path_in_prefixes("artifacts/native-ghc/manifest.json", prefixes))
 
+    def test_every_goal_has_its_evidence_and_freeze_protected(self) -> None:
+        """2026-09-06 periodic review H3, as a CLASS.
+
+        review-696 hand-added the Goal 0002 surfaces, reasoning that a freeze
+        "exists precisely so implementation results cannot be tuned to satisfy
+        them, which only holds if the implementer cannot edit them". Goal 0003
+        then created the identical surfaces and nobody added them, so an agent
+        leased on the ACTIVE goal could rewrite the freeze that sets its own
+        bar and its own review evidence. The old test asserted the instance --
+        three literal Goal 0001 paths. This asserts the rule, over every goal
+        the state file declares, so goal 0004 cannot reintroduce it.
+        """
+        import json
+        root = Path(__file__).resolve().parents[2]
+        state = json.loads(
+            (root / "state" / "goal-state.json").read_text(encoding="utf-8"))
+        ids = [g["id"] for g in state["goals"]]
+        self.assertGreater(len(ids), 1, ids)
+        prefixes = list(PROTECTED_PREFIXES)
+        for gid in ids:
+            with self.subTest(goal=gid):
+                self.assertTrue(
+                    path_in_prefixes(f"oracle/{gid}/evidence/x/FINDINGS.md",
+                                     prefixes),
+                    f"goal {gid} evidence is writable by a leased agent")
+                self.assertTrue(
+                    path_in_prefixes(f"docs/testing/GOAL-{gid}-FREEZE.md",
+                                     prefixes),
+                    f"goal {gid} freeze is writable by a leased agent")
+
+    def test_the_normative_spec_is_not_agent_writable(self) -> None:
+        """A validator measured against a spec must not be able to edit it."""
+        self.assertTrue(
+            path_in_prefixes("docs/spec/JSTG-V1.md", list(PROTECTED_PREFIXES)))
+
+    def test_implementation_sources_stay_writable(self) -> None:
+        """The control: protection that swallowed the implementation would
+        block all delegated work while looking strictly safer."""
+        prefixes = list(PROTECTED_PREFIXES)
+        for p in ("patches/ghc/jstg/validate.py", "spikes/ffi/Makefile",
+                  "scripts/agent_leases.py"):
+            with self.subTest(path=p):
+                self.assertFalse(path_in_prefixes(p, prefixes))
+
     def test_allowing_oracle_src_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "leases.json"

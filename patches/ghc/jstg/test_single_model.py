@@ -20,14 +20,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-MODULES = (
-    "canonical.py",
-    "features.py",
-    "validate.py",
-    "cli.py",
-    "view.py",
-    "schema.py",
-)
+#: 2026-09-06 periodic review M4. This was a hand-written list of filenames,
+#: so adding `second_model.py` carrying its own @dataclass document and its
+#: own parse() satisfied the very criterion that exists to forbid it -- the
+#: reviewer verified the suite stayed green. Scanning the directory puts a new
+#: module under the rule the moment it exists, not when someone remembers.
+MODULES = tuple(sorted(
+    p.name for p in HERE.glob("*.py") if not p.name.startswith("test_")))
 
 #: Anything that serialises to or from bytes without going through the text
 #: grammar in the spec.

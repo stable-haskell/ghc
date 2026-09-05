@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7280,
+  "file_count": 7282,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 12666,
-      "sha256": "7b8f562850af578570288894aa20a7066afe9bb8f666bbd6dbc7fd430e627f55"
+      "bytes": 13409,
+      "sha256": "0b166cb4c03c832cc338b0317ec958155cbfdb880d596cb2f49badf07873e7d9"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0003-INTERFACE-MAP.md",
-      "bytes": 4369,
-      "sha256": "c0d80164ead606ff840d4a99230e890e6d8906cf01c9ec5307e2aa455cb66f96"
+      "bytes": 4526,
+      "sha256": "e4cbbc3de5c2170b67a9fb679be20da4055f0716e02078e2ac0f016be0511cd0"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -261,8 +261,8 @@
     },
     {
       "path": "docs/testing/GOAL-0003-FREEZE.md",
-      "bytes": 4434,
-      "sha256": "a1e59ab14d3e95725ed4640fed3a449023bab8a342b1354f1cc05453aec576d6"
+      "bytes": 4734,
+      "sha256": "c459b95e3d55daaf98602963ceba259154bd6503eec76a76daf8153b55f26c04"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -33101,8 +33101,8 @@
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-completion/COMPLETION-RECORD.md",
-      "bytes": 4708,
-      "sha256": "ebe89479f969aaf1101cda7ce3ddeb3fa3f0001e2d790fcdd106a6f7a82a4c44"
+      "bytes": 4867,
+      "sha256": "c179678215a315e747577932fe6f65ba00709681c80bf56e5534f458892c1cbe"
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-corpus-phase-mismatch/FINDING.md",
@@ -33156,8 +33156,8 @@
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-corpus-shapes/FINDINGS.md",
-      "bytes": 4290,
-      "sha256": "c7d093a996f8d9009076fa8754fada94023bd564f9553ea1cca956801a2f7fb2"
+      "bytes": 4773,
+      "sha256": "b64594269c4b60d7fd31fbc7ba0ca063d8062e56859c2c9b4d3c076da7b690cc"
     },
     {
       "path": "oracle/0002/evidence/2026-09-06-corpus-shapes/UNBOXED-SCAN-REPORT.md",
@@ -33268,6 +33268,11 @@
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md",
       "bytes": 19607,
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md",
+      "bytes": 6027,
+      "sha256": "df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
@@ -34071,13 +34076,13 @@
     },
     {
       "path": "patches/ghc/jstg/canonical.py",
-      "bytes": 3681,
-      "sha256": "55a605b344a295434d8f9a6790136a989b28ee4fcbb2864d7bbb64c77daf88dc"
+      "bytes": 4241,
+      "sha256": "63fff2f39935f996b77f0575a70b3183f0ab54a4824ce5cbcec01406362a0c82"
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 9470,
-      "sha256": "ebcfd3beae9f41b0e39e0efc92f48c75f71df0579e747f368e51c341a5711e6b"
+      "bytes": 9453,
+      "sha256": "4a960d04a5197010eda95ed1aaf1a2ef28dd95f77899654fa156835c8b6d612e"
     },
     {
       "path": "patches/ghc/jstg/features.py",
@@ -34096,8 +34101,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 12829,
-      "sha256": "ce9ef715c0770451804e7219b9a7392eded4df428367f21ad6b4194d02e925c5"
+      "bytes": 14374,
+      "sha256": "7dfc34d67f961b34a324d17c7b9f8adf5e422586844a6c094df54dd50f38f59b"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
@@ -34116,8 +34121,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 3838,
-      "sha256": "38054cf5e4e1b90152bcefc743e26d17bb4426e2a61ae0d7dc4318eb96f243c0"
+      "bytes": 4201,
+      "sha256": "4bb234f137fe9eee0dfaade3ce19837465b1f1fd86e98f945c716f6601be8df9"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
@@ -34326,8 +34331,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 6845,
-      "sha256": "a38853df889c80af26b29d13431c6dbd96857959d3e43ed8ae881c0f3bcddb1e"
+      "bytes": 8302,
+      "sha256": "a0cdc05b27c05fe2b4d295da011c75350f9b5116246d60daba1efd1548bd3bd9"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -34696,8 +34701,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases2.java",
-      "bytes": 47242,
-      "sha256": "039de5de06d4878277abbb63230b2dfeaa3d04e3f7a50987666d3e7338977cca"
+      "bytes": 47827,
+      "sha256": "dda894599bb82ae40869f04c9a2842144cd51fbfbcdb5939bc30aa9776273f45"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Chk.java",
@@ -35185,6 +35190,11 @@
       "sha256": "b3feca52866b699e0b697618fd5394ea1f21a0257673c45f057f60d73b01ca5d"
     },
     {
+      "path": "tests/foundation/test_gate_covers_all_suites.py",
+      "bytes": 2926,
+      "sha256": "cbc7c560da48b4aae87661498a1a195ebdda06f2b166e1fecbd116296789b19e"
+    },
+    {
       "path": "tests/foundation/test_goal_graph.py",
       "bytes": 7856,
       "sha256": "f3aa8a53b8cab88bf527b0d1c60dd8f4babd56b6bcee7efa50823aaeb374b430"
@@ -35196,8 +35206,8 @@
     },
     {
       "path": "tests/foundation/test_leases.py",
-      "bytes": 3397,
-      "sha256": "ed451fd42db074870a528d7ad556cb69dfb2980616e859908a3193a9eaa72ed0"
+      "bytes": 5726,
+      "sha256": "69642a8b63038ef6379a76a39c117cd95597a218675facbb183bd31f811679ff"
     },
     {
       "path": "tests/foundation/test_manifest.py",

@@ -109,6 +109,35 @@ class FuzzTests(unittest.TestCase):
         self.assertNotIn("no crashes possible", r.bound.lower())
         self.assertIn("does not establish zero", r.bound.lower())
 
+    def test_fuzz_detects_the_classes_it_used_to_swallow(self) -> None:
+        """Periodic review H1. `except (ValueError, KeyError, IndexError)`
+        treated all three as refusals, but only the parser raises a refusal:
+        KeyError and IndexError are exactly what an index- and dict-driven
+        validator raises when it HAS a bug. A planted IndexError fired 7 times
+        in 400 cases while the tool printed 0 crash(es). One control per
+        swallowed class, because the existing control planted a RuntimeError
+        -- the one class outside the blind spot."""
+        for exc in (IndexError("tuple index out of range"), KeyError("missing")):
+            with self.subTest(cls=type(exc).__name__):
+                def target(_t, _e=exc):
+                    raise _e
+                r = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=25,
+                             seed=7, _target=target)
+                self.assertGreater(r.crashes, 0,
+                                   f"{type(exc).__name__} still swallowed")
+
+    def test_fuzz_still_treats_a_parser_refusal_as_correct(self) -> None:
+        """The other direction: a genuine refusal must NOT count as a crash,
+        or narrowing the handler would turn every malformed draw into noise."""
+        import canonical as _c
+
+        def refuse(_t):
+            raise _c.Refusal("FAIL-CLOSED: nope")
+
+        r = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=25, seed=7,
+                     _target=refuse)
+        self.assertEqual(r.crashes, 0, r.first_crash)
+
     def test_fuzz_detects_a_planted_crash(self) -> None:
         """The control: a fuzzer that never calls the target would pass."""
         r = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=50, seed=7,

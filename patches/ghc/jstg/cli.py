@@ -206,7 +206,7 @@ def fuzz(text: str, cases: int, seed: int, _target=_roundtrip) -> FuzzResult:
         probe = "".join(s)
         try:
             _target(probe)
-        except (ValueError, KeyError, IndexError):
+        except canonical.Refusal:
             pass                       # a refusal is the correct outcome
         except Exception as exc:       # noqa: BLE001 - a crash is the finding
             crashes += 1

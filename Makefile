@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check
+.PHONY: adapter-tests help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -67,7 +67,19 @@ spikes-build-check: ## Each spike's own gate, without rewriting tracked artifact
 	@# FFI-005 1-in-18 start-order flake is NOT hidden: if it fires, ready is red.
 	@$(PYTHON) scripts/run_spike_gates.py --repo . --scratch .gate-run
 
-check: validate source-verify foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
+adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (190 tests)
+	@# 2026-09-06 periodic review H2. These suites -- essentially all the
+	@# executable evidence behind Goal 0002's completion and Goal 0003's
+	@# acceptance -- were run by NO gate. `make check` never mentioned
+	@# patches/ghc at all, while completion records cited "make ready green"
+	@# for tests it did not run. A `cd` is required: these directories have no
+	@# __init__.py, so `discover -s patches/ghc/jstg -t .` fails to import.
+	@set -e; for d in adapter identity sentinel jstg; do \
+	  echo "== patches/ghc/$$d"; \
+	  (cd patches/ghc/$$d && PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s . -p 'test_*.py') || exit 1; \
+	done
+
+check: validate source-verify adapter-tests foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 ready: spikes-build-check check review-status resources ## Scaffold AND spike gates

@@ -86,3 +86,11 @@ Blocked on: `identity.CORPUS_MOD` is `C[1-7]`-hardcoded (review 3, R8), so any
 C8 module is SILENTLY invisible to reference extraction — no refs, no edges,
 and `propagate_refusal` quietly refuses nothing. That is now a dispatched
 joint.
+
+**CORRECTION, 2026-09-06.** The block above was true when written and is no
+longer. `d17c4446` generalised `CORPUS_MOD`, and `07db1987` added propagation
+tests showing a `C8Widths` module refuses correctly. The finding is preserved
+as recorded rather than rewritten; this note supersedes its "Blocked on"
+paragraph. The 2026-09-06 periodic review flagged three documents carrying
+this stale claim; grepping the class rather than the three named instances
+turned up this fourth one.

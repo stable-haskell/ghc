@@ -103,10 +103,10 @@ def allow_sets_overlap(left: list[str], right: list[str]) -> bool:
 
 def path_in_prefixes(rel: str, prefixes: list[str]) -> bool:
     rel_n = _strip_rel_prefix(rel.replace("\\", "/"))
-    if rel_n.endswith("/"):
-        check = rel_n
-    else:
-        check = rel_n
+    # Both arms of a trailing-slash branch used to assign the same value here.
+    # Harmless, but it is the "value compared to itself" shape, sitting in the
+    # function that decides what a delegated agent may write.
+    check = rel_n
     for raw in prefixes:
         prefix = normalize_path(raw)
         if check == prefix.rstrip("/") or (check + "/").startswith(prefix) or check.startswith(prefix):
@@ -116,6 +116,33 @@ def path_in_prefixes(rel: str, prefixes: list[str]) -> bool:
 
 class LeaseError(RuntimeError):
     pass
+
+
+def _per_goal_protected() -> tuple[str, ...]:
+    """Evidence and freeze surfaces for EVERY goal, derived not listed.
+
+    2026-09-06 periodic review H3. review-696 added the Goal 0002 surfaces by
+    hand with the rationale that a freeze "exists precisely so implementation
+    results cannot be tuned to satisfy them, which only holds if the
+    implementer cannot edit them". Goal 0003 then created the identical
+    surfaces and nobody added them, so a delegated agent on the ACTIVE goal
+    could write the freeze that sets its own bar and its own review evidence.
+    The fix for a class is not a third hand-written pair.
+    """
+    import json
+    state = Path(__file__).resolve().parents[1] / "state" / "goal-state.json"
+    try:
+        ids = [g["id"] for g in json.loads(
+            state.read_text(encoding="utf-8"))["goals"]]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # FAIL-CLOSED: unreadable state must not silently drop protection.
+        raise LeaseError(
+            f"cannot derive protected surfaces from {state}: {exc}") from exc
+    out: list[str] = []
+    for gid in ids:
+        out.append(f"oracle/{gid}/evidence/")
+        out.append(f"docs/testing/GOAL-{gid}-FREEZE.md")
+    return tuple(out)
 
 
 PROTECTED_PREFIXES = (
@@ -135,14 +162,14 @@ PROTECTED_PREFIXES = (
     # tuned to satisfy them, which only holds if the implementer cannot edit
     # them.
     "oracle/0002/corpus/",
-    "oracle/0002/evidence/",
-    "docs/testing/GOAL-0002-FREEZE.md",
     "state/goal-state.json",
     "sources/manifest.json",
     "profiles/initial-profile.json",
     "artifacts/native-ghc/",
     "AGENTS.md",
-)
+    # The normative spec a validator is measured against is governor-owned.
+    "docs/spec/",
+) + _per_goal_protected()
 
 
 def acquire(

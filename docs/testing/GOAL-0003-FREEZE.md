@@ -78,4 +78,8 @@ header rather than the condition it named.
     them — only the result type can, and `Addr#` is what `unpackClosure#` uses
     for an info-table pointer.
   * The corpus exercises ONE unboxed-sum shape. Widening it is desirable and
-    blocked on `identity.CORPUS_MOD` being `C[1-7]`-hardcoded.
+    is NO LONGER BLOCKED: `identity.CORPUS_MOD` was generalised in `d17c4446`
+    to `\b([A-Z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9']*)`, and `07db1987` added
+    propagation tests showing a `C8Widths` module refuses correctly. This
+    sentence asserted the blocker for 20+ commits after it was removed;
+    corrected by the 2026-09-06 periodic review, finding M2.

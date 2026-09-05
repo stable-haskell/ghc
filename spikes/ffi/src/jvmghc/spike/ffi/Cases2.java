@@ -126,7 +126,13 @@ final class Cases2 {
                 // Observer looks BEFORE A enters, so the window is provably
                 // shut and samples=zero is forced rather than raced.
                 obs.start();
-                obsLooked.await(5, TimeUnit.SECONDS);
+                // The return was DISCARDED. On timeout the starter proceeded
+                // as though the observer had looked, and the "by construction,
+                // not by rate" claim silently did not hold for that run.
+                // Record it in the artifact instead of assuming it away.
+                if (!obsLooked.await(5, TimeUnit.SECONDS)) {
+                    nativeResult[0] = -5;
+                }
                 ta.start();
                 ta.join();
                 obs.join();
@@ -137,8 +143,12 @@ final class Cases2 {
                 }
                 obs.start();
                 // A is parked in block_until and B has not started, so the
-                // window cannot be closed when this first look happens.
-                obsLooked.await(5, TimeUnit.SECONDS);
+                // window cannot be closed when this first look happens --
+                // PROVIDED the observer actually looked. A dropped timeout
+                // would make that a hope rather than an ordering.
+                if (!obsLooked.await(5, TimeUnit.SECONDS)) {
+                    nativeResult[0] = -5;
+                }
                 tb.start();
                 ta.join();
                 tb.join();

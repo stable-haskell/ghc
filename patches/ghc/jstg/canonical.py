@@ -44,11 +44,24 @@ class Bundle:
     records: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
+class Refusal(ValueError):
+    """A document this reader declines. NOT a crash.
+
+    The fuzzer treated ValueError, KeyError and IndexError alike as
+    "a refusal is the correct outcome". Only this parser raises a refusal, and
+    KeyError/IndexError are exactly what an index- and dict-driven validator
+    raises when it has a bug -- so the instrument was blind to the two classes
+    most likely to occur, and reported 0 crashes while a planted IndexError
+    fired 7 times in 400 cases. Subclasses ValueError so existing handlers
+    keep working.
+    """
+
+
 def parse(text: str) -> Bundle:
     """Parse a bundle. Every non-blank line is accounted for."""
     lines = [ln for ln in text.split("\n") if ln != ""]
     if not lines:
-        raise ValueError("FAIL-CLOSED: empty bundle")
+        raise Refusal("FAIL-CLOSED: empty bundle")
     magic, rest = lines[0], lines[1:]
     headers: list[tuple[str, str]] = []
     records: list[tuple[str, tuple[str, ...]]] = []

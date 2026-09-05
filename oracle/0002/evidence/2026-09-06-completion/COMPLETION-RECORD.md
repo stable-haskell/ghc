@@ -33,9 +33,11 @@ Reproduce: `python3 patches/ghc/rerun_criteria.py` (15 arms),
     info-table pointer. Whether a JVM backend could turn such an `Addr#` into a
     closure reference is an architectural decision for the operator. Fail-closed
     meanwhile: such a module REFUSES.
-  * **Corpus coverage.** One unboxed-sum shape. A width-only module is addable
-    and blocked on `identity.CORPUS_MOD` being `C[1-7]`-hardcoded (review 3,
-    R8), which is a dispatched joint.
+  * **Corpus coverage.** One unboxed-sum shape. A width-only module is
+    addable, and the `identity.CORPUS_MOD` block recorded here (review 3, R8)
+    was REMOVED in `d17c4446`, with propagation tests in `07db1987`. This
+    record was written before that landed and was true when written;
+    corrected by the 2026-09-06 periodic review, finding M2.
   * **AC9's scope.** The overlay was built WITHOUT the E4 wrapper, so its tool
     paths are not normalised and it is not byte-comparable with the pinned
     oracle. AC9 speaks about the PATCH. Nothing here claims reproducibility of

@@ -68,7 +68,9 @@ These cost real time and are recorded so 0003 does not rediscover them:
   * `int2Addr#`/`addr2Int#` UNRESOLVED — an architectural decision, not a bug.
     JSTG v1 must either specify their treatment or record them as out of scope.
   * The corpus exercises one unboxed-sum shape, so the allowlist is
-    under-exercised. `identity.CORPUS_MOD` is `C[1-7]`-hardcoded, which blocks
-    adding a module; a joint is in flight.
+    under-exercised. The `identity.CORPUS_MOD` blocker is GONE — generalised
+    in `d17c4446`, with propagation tests in `07db1987`. Adding a module is
+    now a scope decision, not a technical block. (Stale claim corrected by the
+    2026-09-06 periodic review, finding M2.)
   * The overlay was built without the E4 wrapper, so no determinism claim
     attaches to the built compiler — only to the patch.
