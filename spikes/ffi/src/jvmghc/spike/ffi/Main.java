@@ -50,10 +50,12 @@ public final class Main {
         // FFI-009's unsupported-path probe runs out of process because its
         // outcome may be a fatal VM error.
         String staleStub = classifyChild(lib, "stale-stub", "FFI-009",
-                "after-close-returned=" + Upcalls.REJECTED, "after-close-returned=");
-        String wrongLayout = classifyChild(lib, "wrong-layout", "FFI-001", null, "returned=");
+                "after-close-returned=" + Upcalls.REJECTED, "after-close-returned=",
+                "UAF stale-stub arena-closed=true");
+        String wrongLayout = classifyChild(lib, "wrong-layout", "FFI-001", null, "returned=",
+                "UAF wrong-layout linked=true");
         String reinterpret = classifyChild(lib, "reinterpret", "FFI-008", null,
-                "read-after-free=");
+                "read-after-free=", "UAF reinterpret arena-closed=true");
 
         Cases.ffi001(oracleOut, wrongLayout);
         Cases.ffi002();
@@ -130,7 +132,8 @@ public final class Main {
      * safely; {@code anyResultMarker} means it produced a value instead.
      */
     private static String classifyChild(Path lib, String mode, String caseId,
-                                        String rejectMarker, String anyResultMarker) {
+                                        String rejectMarker, String anyResultMarker,
+                                        String reachedMarker) {
         try {
             String java = ProcessHandle.current().info().command().orElse("java");
             List<String> cmd = new ArrayList<>(List.of(java,
@@ -154,7 +157,22 @@ public final class Main {
             }
             if (rejectMarker != null && out.contains(rejectMarker)) return "REJECTED";
             if (out.contains(anyResultMarker)) return "DID-NOT-REJECT:returned-a-value";
-            if (code != 0) return "DID-NOT-REJECT:child-died-exit-" + code;
+            // 2026-09-05 review-696 finding 8. A non-zero exit was reported as
+            // DID-NOT-REJECT unconditionally, so a child that never reached the
+            // tested operation -- one that failed to load libspike, say --
+            // satisfied a control whose expected falsifier is that prefix. The
+            // control then fired for a reason unrelated to the platform's
+            // refusal behaviour.
+            //
+            // A death only counts as "the platform did not refuse" if the child
+            // got far enough to be refused. reachedMarker is printed by the
+            // child immediately before the operation under test.
+            if (code != 0) {
+                if (out.contains(reachedMarker)) {
+                    return "DID-NOT-REJECT:child-died-exit-" + code;
+                }
+                return "PROBE-NO-RESULT:died-before-reaching-operation-exit-" + code;
+            }
             // 2026-09-05. The last two outcomes used to be labelled
             // DID-NOT-REJECT too. They are not evidence that the platform failed
             // to refuse -- they are evidence that the PROBE produced nothing --

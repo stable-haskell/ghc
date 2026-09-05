@@ -33847,7 +33847,7 @@
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
       "bytes": 4095,
-      "sha256": "1d754bf318d89da83c7a17debeeb0410cb593dedf9887096c5d17fc7cf2f4f4f"
+      "sha256": "306db9ef6bf8d74598667a8e68be2ad9db1b2cb77a0eca99eb3a3e712f127fe5"
     },
     {
       "path": "spikes/ffi/results/toolchain.txt",
@@ -33881,8 +33881,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Main.java",
-      "bytes": 10690,
-      "sha256": "eac3c8af46cd04c50c7d9f387f3ca1ab1cabc1cf7f80ac70c701091c74d84575"
+      "bytes": 11745,
+      "sha256": "a558908020df0cfb1d7959ea5b3ba00677108454fc740faaa80a1f7ed6db32e2"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Native.java",
