@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7254,
+  "file_count": 7269,
   "files": [
     {
       "path": ".envrc",
@@ -130,6 +130,11 @@
       "sha256": "e28857b20df6137d882d9660054d5b92033186412fb97b9f3fbd450786a10df2"
     },
     {
+      "path": "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md",
+      "bytes": 4424,
+      "sha256": "2f6c398445486237092f0df86aafbf416e447b88a0905da8a0e0da9ceedfc4fc"
+    },
+    {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
       "bytes": 3604,
       "sha256": "166a45c0c3ced5a74f7f09f7705fb6513da731d3d3186a144fea4e5d21b9dd9b"
@@ -223,6 +228,11 @@
       "path": "docs/roadmap/PHASE-GATES.md",
       "bytes": 2771,
       "sha256": "ab63f071438d02cce0bead9ca6e30c8a6e487bfad0799f5484409056747e71bd"
+    },
+    {
+      "path": "docs/spec/JSTG-V1.md",
+      "bytes": 8900,
+      "sha256": "19ba292114a607112fbef33639228c8af1cd34d589dee87ba95623a74262618c"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -421,8 +431,8 @@
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 9339,
-      "sha256": "57d8865e18dde913ecae1cf66a3120a8e0fb77d4bc27f9da4ea74149e7778faf"
+      "bytes": 9340,
+      "sha256": "d9852f9b55182e8d96b7512b8cb3cf270b13467541702b4b828ef263ea31bb22"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
@@ -511,8 +521,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3141,
-      "sha256": "ef3191ce29e3c1ec47d99a046da044aee2898ced84299c0fd1649ff5d6e1108a"
+      "bytes": 3142,
+      "sha256": "3834bb8b443de0add9d1c0d7c2851ee45ba82eda78050b8a0221b7046f39ca01"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -33225,6 +33235,21 @@
       "sha256": "78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md",
+      "bytes": 3820,
+      "sha256": "e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
+      "bytes": 3908,
+      "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md",
+      "bytes": 19607,
+      "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
+    },
+    {
       "path": "oracle/README.md",
       "bytes": 321,
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
@@ -34018,6 +34043,56 @@
       "path": "patches/ghc/identity/test_identity.py",
       "bytes": 7439,
       "sha256": "d96c447676d92076f007a39ab4c557acdc6b84619ea18800c2ff8834cdbea810"
+    },
+    {
+      "path": "patches/ghc/jstg/canonical.py",
+      "bytes": 3681,
+      "sha256": "55a605b344a295434d8f9a6790136a989b28ee4fcbb2864d7bbb64c77daf88dc"
+    },
+    {
+      "path": "patches/ghc/jstg/cli.py",
+      "bytes": 4840,
+      "sha256": "ef83634c3bdb8fc128307f7c40954289692c88320c05d23d6f0dae50db0e31f2"
+    },
+    {
+      "path": "patches/ghc/jstg/features.py",
+      "bytes": 3737,
+      "sha256": "3010f79239cd19dec8e2cb7d87225ada7ddd1c9a6a391994f6864dcfd7a69dc3"
+    },
+    {
+      "path": "patches/ghc/jstg/test_canonical.py",
+      "bytes": 3494,
+      "sha256": "adea21cc5c24fb94157c15af44c24d032921ac2ffd8c5628c47fd88596f4bada"
+    },
+    {
+      "path": "patches/ghc/jstg/test_cli.py",
+      "bytes": 3817,
+      "sha256": "0368a6b4cf9f7ed9078ebc5322ef2be9f35ac1b19346377458d9c6802031c413"
+    },
+    {
+      "path": "patches/ghc/jstg/test_features.py",
+      "bytes": 2663,
+      "sha256": "e69f60d887c3098094d28f6975b821bb0ec1194b84399bbd7f5e9ecc27372cfc"
+    },
+    {
+      "path": "patches/ghc/jstg/test_single_model.py",
+      "bytes": 3787,
+      "sha256": "998f22b63ca90123de1c382ed1940e57437d3ccfbeda15db6eb29ee1941e67ab"
+    },
+    {
+      "path": "patches/ghc/jstg/test_spec_coverage.py",
+      "bytes": 4681,
+      "sha256": "9095c6064bffa235e177bcf0baf08069eadb755a9852f9d6bdcade283df86ba1"
+    },
+    {
+      "path": "patches/ghc/jstg/test_validate.py",
+      "bytes": 10347,
+      "sha256": "d88ebd118c06cd89a66a2541286338aa838c47d09b73acaec2c8f03b9d04398a"
+    },
+    {
+      "path": "patches/ghc/jstg/validate.py",
+      "bytes": 7514,
+      "sha256": "1bb64da14013b90da49579460afa331b0bcadd92d5327cad2374b3dd15a080a8"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
@@ -34996,8 +35071,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10887,
-      "sha256": "7ca42fffd014a8a7c183b67a880ff296e281de159e6f4c37b03cccaa94b01e85"
+      "bytes": 10890,
+      "sha256": "90423bd413440296947a3e2384825337bc4d105aeb938eb8840483df96410a32"
     },
     {
       "path": "tests/docs/__init__.py",
