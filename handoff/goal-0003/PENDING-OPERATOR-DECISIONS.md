@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — eleven decisions, all of them yours
+# Goal 0003 — twelve decisions, all of them yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -447,3 +447,67 @@ rerun, not evidence.
 to acceptance criteria, which is why it is yours — I have held to never
 weakening a criterion without your approval, and this would be the largest
 such change in the goal.
+
+## 12. `jstg diff` makes a false claim, and fixing it needs two tests changed
+
+Periodic review 928's H3. I implemented the fix, verified it, and **reverted
+it**, because landing it requires editing two tests and that needs you.
+
+**The defect, measured.** Take the golden bundle and swap two `export`
+records — a pure R3.2 violation, same multiset, nothing else touched:
+
+    jstg validate unsorted.txt     rc=2   R3.2: export records are not sorted
+    jstg diff bundle unsorted      rc=0   "order-only; not different"
+
+`diff` is the one command whose entire output is a JUDGEMENT rather than a
+rendering, and it asserts semantic equivalence between a conforming document
+and one the project's own validator refuses — erasing precisely the property
+they differ by.
+
+**How it opened, from the history.** `"order-only; not different"` was
+introduced by `ac3ad898`, before record order was normative. `validate.py`
+gained R3.2 in `f274f497`. `tuple(sorted(b.records))` was added later still,
+by `fb8f9c2d`, to fix an unrelated bug (duplicated records comparing equal) —
+and in doing so made `diff` blind to order across three rules the validator
+had by then begun enforcing. `_semantic`'s docstring justifies the HEADER
+sort; no justification was ever written for the record sort.
+
+**The fix, and it works.** Keep the projection — distinguishing a reordering
+from a content change is what the command is *for* — and consult the validator
+when the projections match. Measured:
+
+    swapped exports   "order differs, and it is NOT neutral: right alone
+                       fails R3.2 (R3.1/R3.2/R3.3 make RECORD order normative)"
+    header reorder    "order-only; not different"    (unchanged — header
+                                                      order is normative
+                                                      under no rule)
+    identical files   "no change"                    (unchanged)
+
+So the sentence changes **only where it was false**. Writing it also caught a
+bug in my own first attempt: it said "record order" for a header-only
+reordering, and `test_header_reorder_alone_is_still_order_only` failed. That
+test was right and my change was wrong; the version above passes it.
+
+**Why it is not landed.** Two tests assert the literal string for a case that
+is now false:
+
+* `test_order_only_is_not_different` builds `tuple(reversed(records))` of the
+  golden bundle — which breaks R3.1, R3.2 **and** R3.3 — and asserts
+  `"order-only; not different"`.
+* `test_cli_order_only` asserts the same string through the CLI, on a fixture
+  that likewise fails all three.
+
+Both encode an intent that was correct when written and was overtaken by the
+spec: that a pure reordering is semantically neutral. It is not, under three
+rules. Changing them is a test change, and the standing rule is that test
+changes need your explicit approval — so the code is reverted and the gate is
+green rather than left red or the tests quietly rewritten.
+
+**The decision.** Approve updating those two assertions to the true strings,
+and I land the fix as measured above. Decline, and `diff` keeps making a
+positive claim of equivalence about documents the validator refuses — in which
+case that limitation should be written into R1.x or the freeze, so the next
+reviewer finds it stated rather than rediscovers it.
+
+Recommended: approve. The fix narrows a false claim without removing any
+capability, and the header and identical-file cases are unchanged.
