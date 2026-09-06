@@ -147,6 +147,91 @@ class SingleModelTests(unittest.TestCase):
             "a second dataclass carries document meaning; R1.6 allows exactly "
             "one semantic model, however the decorator is spelled")
 
+    #: The document's own field signature. A second model is a second thing
+    #: carrying these, however it is spelled.
+    DOCUMENT_FIELDS = frozenset({"magic", "headers", "records"})
+
+    def test_a_second_document_model_is_caught_BY_SHAPE_not_by_spelling(self) -> None:
+        """AC10 round 12, MEDIUM -- eleven of fourteen evasions survived.
+
+        The decorator resolver closed three spellings. Round 12 then walked
+        past it eleven ways: `dataclasses.make_dataclass(...)`, which produces
+        no ClassDef to inspect at all; `class Bundle2(NamedTuple)` and a plain
+        class with `__slots__`, which are second models that are not
+        dataclasses; a decorator bound by assignment (`_model = dataclass`)
+        or returned by a function; and a second dataclass simply NAMED
+        `Verdict`, which the exemption list waves through by spelling.
+
+        That is three dimensions of one class -- the file dimension was
+        hardened once (list to glob), the decorator-spelling dimension once
+        (round 11), and this is the declaration-form dimension. Enumerating
+        forms will not end: a fourth spelling always exists.
+
+        So this asks a different question. Not "is it decorated like a model"
+        but "does it CARRY the document" -- magic, headers and records
+        together. A NamedTuple with those three fields is a second semantic
+        model whatever syntax declared it, and `canonical.Bundle` is the one
+        thing allowed to have them.
+
+        Bound, stated because it is real: this catches a second model that
+        carries the document's OWN field names. Renaming the fields evades it,
+        and no syntactic check can be complete here. It removes the eleven
+        forms round 12 demonstrated, and does not make R1.6 unfalsifiable.
+        """
+        # Scope is WIDER than MODULES on purpose. Round 12's E14 put a second
+        # model in patches/ghc/adapter/, outside this package, and the scan
+        # never looked. A semantic model does not become permissible by living
+        # one directory away.
+        sources = [q for q in sorted(HERE.parents[0].glob("*/*.py"))
+                   if not q.name.startswith("test_")]
+        self.assertGreater(len(sources), 8,
+                           "the widened scan found too few modules; it is broken")
+
+        offenders: list[str] = []
+        for q in sources:
+            name = f"{q.parent.name}/{q.name}"
+            tree = ast.parse(q.read_text(encoding="utf-8"))
+
+            for node in ast.walk(tree):
+                # (a) any class whose ANNOTATED fields carry the document,
+                #     regardless of decorator, base class or name.
+                if isinstance(node, ast.ClassDef):
+                    fields = {
+                        t.target.id for t in node.body
+                        if isinstance(t, ast.AnnAssign)
+                        and isinstance(t.target, ast.Name)
+                    }
+                    if self.DOCUMENT_FIELDS <= fields:
+                        offenders.append(f"{name}:{node.name}")
+
+                # (b) a model built without any ClassDef at all, e.g.
+                #     dataclasses.make_dataclass("Bundle2", [...]).
+                elif isinstance(node, ast.Call):
+                    fn = node.func
+                    fname = (fn.attr if isinstance(fn, ast.Attribute)
+                             else fn.id if isinstance(fn, ast.Name) else "")
+                    if fname in {"make_dataclass", "namedtuple", "NamedTuple"}:
+                        literals = {
+                            c.value for c in ast.walk(node)
+                            if isinstance(c, ast.Constant)
+                            and isinstance(c.value, str)
+                        }
+                        if self.DOCUMENT_FIELDS <= literals:
+                            offenders.append(f"{name}:{fname}(...)")
+
+        # Control: canonical.Bundle HAS this shape, so an empty result means
+        # the scan is broken rather than the tree being clean. This is the
+        # same control the decorator test carries, and it is what stops this
+        # from becoming a check that cannot fail.
+        self.assertIn(
+            "jstg/canonical.py:Bundle", offenders,
+            "the shape scan did not find canonical.Bundle, which carries "
+            "magic/headers/records; the scan is broken, not the tree clean")
+        self.assertEqual(
+            sorted(offenders), ["jstg/canonical.py:Bundle"],
+            "a second thing carries the document's fields; R1.6 allows exactly "
+            "one semantic model, however it is declared")
+
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical
         b = canonical.Bundle(magic="M", headers=(("k", "v"),),
