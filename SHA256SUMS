@@ -6662,6 +6662,7 @@ dbe1be37c2211dffa360fd6d3a969d99bacb1208898c9947dd0756079feed873  oracle/0003/ev
 0b9f053bea8d664e627de5c2f414155415ec0556b732483dd146acbd73f36e5c  oracle/0003/evidence/2026-09-06-oracle-provenance-drift/FINDING.md
 65224e9cace8a635543565256f1ca192b57a54b60c0f8734cdacf9faa6efb734  oracle/0003/evidence/2026-09-06-oracle-provenance-drift/GOAL-0004-FREEZE-INVENTORY.md
 df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d  oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md
+5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e  oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
