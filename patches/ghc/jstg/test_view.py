@@ -152,6 +152,25 @@ class DiffTests(unittest.TestCase):
         self.assertNotIn("not different", text)
         self.assertIn("changed magic", text)
 
+    def test_one_reported_difference_does_not_hide_another(self) -> None:
+        """AC10 round 7, H3. The multiset sweep was gated on the body being
+        otherwise EMPTY, so a document differing in a header value AND a
+        duplicated record reported only the header. An operator reads that
+        list as complete; round 5's own words about the empty-body case apply
+        unchanged to the incomplete one."""
+        i = next(k for k, (kk, _) in enumerate(self.model.records)
+                 if kk == "export")
+        other = canonical.Bundle(
+            self.model.magic,
+            tuple((k, "other" if k == "unit" else v)
+                  for k, v in self.model.headers),
+            self.model.records + (self.model.records[i],))
+        text = view.diff(self.model, other, "a.txt", "b.txt")
+        self.assertIn("unit", text, "the header change went unreported")
+        self.assertIn("record", text,
+                      "the duplicated record went unreported while the "
+                      "header change was reported")
+
     def test_a_duplicated_HEADER_is_a_difference_with_a_body(self) -> None:
         """AC10 round 6, H1 -- round 5's fix at the sibling it did not sweep.
 

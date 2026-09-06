@@ -228,7 +228,15 @@ def diff(
     # classes -- a duplicated record, an added unknown kind, a trailing field.
     # An operator reading that concludes the documents match. They do not.
     # Round 4 repaired the oracle and left the report; this is that sweep.
-    if len(lines) <= (1 if (name_a or name_b) else 0):
+    # ALWAYS, not only when the body is otherwise empty. AC10 round 7, H3:
+    # round 5 fixed the empty-body case and left the non-empty one, so a
+    # document differing in BOTH a header value and a duplicated record
+    # reported only the header -- an operator reads that list as complete.
+    # The multiset sweep is the only thing that sees multiplicity, unknown
+    # kinds and bare lines, so it must run whenever anything differs. Some
+    # differences are therefore named twice; a diff that repeats itself is
+    # strictly better than one that omits.
+    if True:
         # HEADERS too, not only records. Round 5 swept the record projections
         # and left this sibling: the report does `dict(a.headers)`, which
         # collapses a duplicate, while _semantic compares sorted headers and

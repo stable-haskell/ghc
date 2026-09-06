@@ -112,12 +112,27 @@ class BundleTests(unittest.TestCase):
         dropping its pid/hostname/timestamp arms. The only adapter-side test
         used a slash path, exercising one arm of five.
         """
+        # AC10 round 7, H4: the `\bpid\s+\d` arm was NOT in this list, so it
+        # could be deleted from BOTH patterns in silence while this test's
+        # name asserted every arm was covered. The arm count is pinned below
+        # so a seventh arm cannot arrive unfixtured either.
         for token in (r"build\artifacts\main", r"C:\Users\bob",
-                      r"..\..\etc", "pid=4321", "hostname=buildbox",
+                      r"..\..\etc", "pid=4321", "worker pid 4321",
+                      "hostname=buildbox",
                       "2026-09-06T10:22:", "/abs/path/here"):
             with self.subTest(token=token):
                 self.assertTrue(bundle.LEAK.search(token),
                                 f"bundle.LEAK does not see {token!r}")
+
+    def test_the_leak_pattern_has_exactly_the_arms_that_are_fixtured(self) -> None:
+        """H4's other half. Six alternatives, six covered. Adding a seventh
+        without a fixture fails here rather than passing silently."""
+        arms = bundle.LEAK.pattern.split("|")
+        self.assertEqual(
+            len(arms), 6,
+            f"LEAK now has {len(arms)} alternatives: {arms}. Add a token for "
+            "the new arm to test_leak_detects_every_arm_it_claims_to and "
+            "update this count.")
 
     def test_leak_and_leaky_are_the_same_pattern(self) -> None:
         """The property the repair's own comment says is the point, asserted.

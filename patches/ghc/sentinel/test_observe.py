@@ -184,7 +184,42 @@ class DisabledEvidenceTests(unittest.TestCase):
 
     """2026-09-06 second AC10 review, H2."""
 
+    #: AC10 round 7, H1. These assertions used HERE/"build", which is
+    #: gitignored, so on a clean checkout check_disabled returned 2 at the
+    #: MISSING-PRODUCT arm before ever reaching the check each test names --
+    #: two guards passing while measuring nothing, the un-swept siblings of
+    #: round 6's H8. Real products are built once into scratch so the verdict
+    #: has to come from the arm under test. Verified: with observe.py's
+    #: `hits` computation disabled, both tests FAIL here and passed before.
+    #: Machine-local products, for the frozen-evidence test only.
     BUILD = HERE / "build"
+    _SCRATCH = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import re as _re
+        import subprocess
+        import tempfile
+        mk = (HERE / "Makefile").read_text(encoding="utf-8")
+        oracle = Path(_re.search(r"^ORACLE_GHC \?= (.+)$", mk, _re.M).group(1).strip())
+        if not oracle.is_file():
+            raise AssertionError(
+                f"pinned oracle GHC absent: {oracle}; these guards cannot be "
+                "performed and are not being skipped")
+        cls._SCRATCH = tempfile.TemporaryDirectory()
+        d = Path(cls._SCRATCH.name)
+        r = subprocess.run(
+            ["make", "disabled", f"OUT={d}/out", f"BUILD={d}/build"],
+            cwd=str(HERE), capture_output=True, text=True)
+        if r.returncode != 0:
+            raise AssertionError(r.stdout + r.stderr)
+        cls.SBUILD = d / "build"
+        cls.SEXIT = d / "out/disabled.exit"
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._SCRATCH is not None:
+            cls._SCRATCH.cleanup()
 
     def test_no_evidence_fails_closed(self) -> None:
         self.assertEqual(observe.check_disabled(OBSERVED / "disabled.txt"), 2)
@@ -224,8 +259,8 @@ class DisabledEvidenceTests(unittest.TestCase):
                 "==================== Initial STG: ====================\n")
             self.assertEqual(
                 observe.check_disabled(
-                    bad, OBSERVED / "disabled.exit",
-                    [self.BUILD / "Sentinel.o", self.BUILD / "Sentinel.hi"]), 2)
+                    bad, self.SEXIT,
+                    [self.SBUILD / "Sentinel.o", self.SBUILD / "Sentinel.hi"]), 2)
 
     def test_adapter_dump_is_a_leak(self) -> None:
         """Finding 3: the hook becoming default-on must fail AC7.
@@ -238,8 +273,8 @@ class DisabledEvidenceTests(unittest.TestCase):
         leak = HERE / "fixtures/adapter-stg-real.txt"
         self.assertEqual(
             observe.check_disabled(
-                leak, OBSERVED / "disabled.exit",
-                [self.BUILD / "Sentinel.o"], HERE / "Sentinel.hs"), 2)
+                leak, self.SEXIT,
+                [self.SBUILD / "Sentinel.o"], HERE / "Sentinel.hs"), 2)
 
     def test_real_evidence_passes(self) -> None:
         self.assertEqual(

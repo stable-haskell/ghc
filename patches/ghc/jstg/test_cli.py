@@ -86,6 +86,41 @@ class CliDiagnosticTests(unittest.TestCase):
         q.write_bytes(head + sep + b"x-probe=\xff\xfe\x00\n" + tail)
         return d, q
 
+    def test_the_nonutf8_fixture_is_valid_except_for_its_encoding(self) -> None:
+        """The premise every non-UTF-8 test rests on, asserted.
+
+        AC10 round 7, H2. Commit d054d507 claimed this test existed. It did
+        not -- only the docstring above referenced it, because the script that
+        added it errored before reaching it and the grep-it-back-out check
+        looked for the helper rather than the guard. Sixth false claim in this
+        project's history.
+
+        Without it the fixture is disarmable: a plausible future rule -- refuse
+        a NUL in a header value, which is exactly what \xff\xfe\x00 decodes
+        to under latin-1 -- would make rc 2 arrive for a reason that is not the
+        decode, and all three decode fixtures would pass while measuring
+        nothing. That has now happened twice, via the magic check and via R2.1.
+        """
+        d, q = self._nonutf8()
+        try:
+            raw = q.read_bytes()
+            with self.assertRaises(UnicodeDecodeError):
+                raw.decode("utf-8")
+            decoded = raw.decode("latin-1")
+            import canonical as _c
+            import features as _f
+            import validate as _v
+            model = _c.parse(decoded)
+            self.assertEqual(_f.check(model).status, "ACCEPT",
+                             "fixture is refused by features.check for a "
+                             "reason other than its encoding")
+            self.assertEqual(_v.validate(model).errors, [],
+                             "fixture is refused by validate for a reason "
+                             "other than its encoding; the decode tests are "
+                             "no longer measuring the decode")
+        finally:
+            d.cleanup()
+
     def test_non_utf8_fails_closed_at_the_validate_site(self) -> None:
         """Round 1's HIGH 2 was a traceback on undecodable input. The fix
         landed in cli.py with NO fixture: narrowing the handler back to
