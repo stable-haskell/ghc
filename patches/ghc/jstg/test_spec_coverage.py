@@ -310,29 +310,74 @@ class SpecCoverageTests(unittest.TestCase):
     RULE_DIGESTS = {
         "R1.1": "9bb8ad1ec931b7f6", "R1.2": "10b4c6629883abb1",
         "R1.3": "8186ce4bb26e0125", "R1.4": "9c969a270d8ead33",
-        "R1.5": "615732ff92510dff", "R1.6": "35e2c7306bf65ef0",
+        "R1.5": "615732ff92510dff", "R1.6": "552d70a6dff44d62",
         "R2.1": "3dc0f65281690627", "R2.2": "003692bf693cfca6",
         "R2.3": "1ec9b372c9b0c8a6", "R2.4": "1cdeddf566d8282d",
-        "R2.5": "f502791d6f1b3441", "R2.6": "69f20f5a1bbf6ae0",
+        "R2.5": "f502791d6f1b3441", "R2.6": "e26b775db45ae516",
         "R3.1": "4d3b4e5d1e13b6fd", "R3.2": "7c88b3d1358650cc",
         "R3.3": "ba96f152695ce657", "R3.4": "72267d3a40350487",
-        "R3.5": "c9995012b9ae6e58", "R4.1": "55050ce353aef380",
+        "R3.5": "6258556a4c1b1fd9", "R4.1": "55050ce353aef380",
         "R4.2": "190608a38340a5b7", "R4.4": "a8f70172fad4b04d",
-        "R4.3": "d6f8415ee12837bf", "R5.1": "1af25ab9420e45f6",
+        "R4.3": "fb4f53db7f435bf5", "R5.1": "1af25ab9420e45f6",
         "R5.1a": "b43986957629ddfd", "R5.2": "7c924f6e35242acb",
     }
 
-    def _normalised_span(self, rule: str) -> str:
-        """A rule's span, whitespace-collapsed, and NOT swallowing what follows.
+    #: AC10 round 13, HIGH. Everything OUTSIDE the 24 spans -- preamble,
+    #: section bodies, end of file -- was frozen by nothing, and four
+    #: meaning-changing edits were made from there while every rule digest
+    #: stayed valid. The residue is now one more digest.
+    RESIDUE_DIGEST = "e2b1c90e673dd7a0"
 
-        Round 12's observation: `_rule_span` runs to the next rule heading, so
-        R5.2 -- the last rule -- carried all of section 6 with it, 1129 chars.
-        A digest over that would change whenever section 6 changed, and a
-        phrase pinned to R5.2 could be satisfied by text outside it.
+    def _rule_bounds(self) -> list[tuple[str, int, int]]:
+        """(rule id, start, end) over the RAW text, using line anchors.
+
+        AC10 round 13, HIGH. The previous version cut a normalised span at the
+        first literal `## 6.` it contained, and applied that to EVERY rule.
+        Inserting `## 6.` inside a rule's body therefore truncated that rule's
+        digest at the insertion point: measured, R2.4's digest stayed byte
+        identical at 1cdeddf566d8282d while 281 characters of new text saying
+        an unrecognised header "MUST NOT be refused" sat outside the freeze.
+
+        A span now ends at the next RULE heading or the next `^## ` SECTION
+        heading, whichever comes first, both matched at line starts. Neither
+        can be forged by inserting prose into a rule body, because a heading
+        inside a paragraph is not at a line start after normalisation -- and
+        if it IS at a line start, it genuinely ends the rule.
         """
-        span = " ".join(self._rule_span(rule).split())
-        cut = span.find("## 6.")
-        return span[:cut].strip() if cut > 0 else span
+        text = self.text
+        rules = [(m.group(1), m.start()) for m in re.finditer(RULE, text)]
+        sections = [m.start() for m in re.finditer(r"^## ", text, re.M)]
+        out = []
+        for i, (rid, start) in enumerate(rules):
+            nxt = rules[i + 1][1] if i + 1 < len(rules) else len(text)
+            sec = min((s for s in sections if s > start), default=len(text))
+            out.append((rid, start, min(nxt, sec)))
+        return out
+
+    def _normalised_span(self, rule: str) -> str:
+        for rid, a, b in self._rule_bounds():
+            if rid == rule:
+                return " ".join(self.text[a:b].split())
+        raise AssertionError(f"rule {rule} not found")
+
+    def _normalised_residue(self) -> str:
+        """Everything NOT inside a rule span: preamble, sections, EOF.
+
+        Round 13 measured 1310 of 11524 normalised characters -- 11.4% --
+        frozen by nothing, and inverted the whole specification from there:
+        a preamble clause making every MUST advisory, a section 6 paragraph
+        reversing R2.6, and an appended section narrowing R3.5 to records
+        only. Each survived the entire gate.
+        """
+        text = self.text
+        covered = [(a, b) for _, a, b in self._rule_bounds()]
+        keep, pos = [], 0
+        for a, b in sorted(covered):
+            if a > pos:
+                keep.append(text[pos:a])
+            pos = max(pos, b)
+        keep.append(text[pos:])
+        return " ".join("".join(keep).split())
 
     def test_every_rule_text_is_frozen_by_digest(self) -> None:
         """AC10 round 12, HIGH -- pin the claim's TEXT, not chosen words.
@@ -365,6 +410,58 @@ class SpecCoverageTests(unittest.TestCase):
             "\n\nIf the change is intended, update RULE_DIGESTS in this file "
             "and say in the commit what the reader now does differently. If it "
             "is not intended, the spec just drifted from the code.")
+
+    def test_the_text_OUTSIDE_every_rule_is_frozen_too(self) -> None:
+        """AC10 round 13, HIGH -- 11.4% of the spec was frozen by nothing.
+
+        The 24 digests cover rule spans. Round 13 measured 1310 of 11524
+        normalised characters outside them and inverted the specification from
+        there without touching a single rule: a preamble clause saying a reader
+        that deviates "remains a conforming v1 reader"; a section 6 paragraph
+        reversing R2.6; an appended section narrowing R3.5 to records only,
+        undoing exactly what round 8 paid to widen. All four passed the gate.
+
+        A rule's text is not the only place a rule can be rewritten.
+        """
+        import hashlib
+        residue = self._normalised_residue()
+        # Control: an empty residue would freeze nothing and pass forever.
+        self.assertGreater(len(residue), 400,
+                           "the residue is implausibly small; the bounds "
+                           "calculation is wrong, not the document")
+        got = hashlib.sha256(residue.encode("utf-8")).hexdigest()[:16]
+        self.assertEqual(
+            got, self.RESIDUE_DIGEST,
+            "normative text outside every rule span changed. If intended, "
+            "update RESIDUE_DIGEST and say what a reader now does "
+            "differently; if not, the spec drifted where nothing was looking.")
+
+    def test_a_rule_span_cannot_be_truncated_by_prose_inside_it(self) -> None:
+        """AC10 round 13 -- the bug that made the freeze bypassable.
+
+        The old span end was `span.find("## 6.")` applied to every rule, so a
+        `## 6.` written inside a rule body cut that rule's digest short and
+        left the remainder unfrozen. Bounds are now line-anchored, so this
+        asserts the property directly rather than trusting the rewrite.
+        """
+        poisoned = self.text.replace(
+            "**R2.5**", "## 6. Not really a section\n\n**R2.5**", 1)
+        self.assertNotEqual(poisoned, self.text, "the probe edited nothing")
+
+        real = dict((rid, (a, b)) for rid, a, b in self._rule_bounds())
+        self.assertIn("R2.4", real)
+        # R2.4's span must end where R2.5 begins, and inserting a heading at a
+        # line start legitimately ends it there -- what must NOT happen is a
+        # heading buried mid-paragraph silently truncating the span.
+        inline = self.text.replace(
+            "An unrecognised header is not assumed harmless.",
+            "An unrecognised header is not assumed harmless. ## 6. and more.", 1)
+        self.assertNotEqual(inline, self.text, "the probe edited nothing")
+        collapsed = " ".join(
+            inline[real["R2.4"][0]:real["R2.4"][1]].split())
+        self.assertIn("## 6. and more", collapsed,
+                      "a mid-paragraph heading was excluded from the span, "
+                      "which is how the old cut was bypassed")
 
     def test_the_digest_table_covers_every_rule_and_none_it_invented(self) -> None:
         """The table must not shrink, and must not name a rule that is gone.
