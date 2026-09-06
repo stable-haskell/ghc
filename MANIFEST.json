@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7323,
+  "file_count": 7324,
   "files": [
     {
       "path": ".envrc",
@@ -33325,9 +33325,14 @@
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md",
+      "bytes": 6967,
+      "sha256": "576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-flake-rates/GOVERNOR-ANALYSIS.md",
-      "bytes": 6025,
-      "sha256": "36822e42d9974236361281bab8308d2d9727e624406259216d910206771a3984"
+      "bytes": 8293,
+      "sha256": "9eb5075b40c95ab6ae0f382ee55b81b6322958bf8b62adea15a9e8d26a4fd4a7"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-flaky-gate/FINDING.md",

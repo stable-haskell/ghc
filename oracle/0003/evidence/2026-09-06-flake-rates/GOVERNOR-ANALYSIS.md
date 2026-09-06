@@ -118,3 +118,43 @@ Its single observed failure was inside a loaded `make ready`, and the
 under-load evidence here says contention does not reproduce it -- so that one
 is UNRESOLVED rather than fixed or dismissed, and one observation is not a
 rate.
+
+## Checked against source, and it corrects me
+
+The delegate's full report lands beside this. Its load-bearing claims, verified:
+
+    mkdir_race named in the Makefile        0 mentions   -> NOT in `make ready`
+    usagefile module named in the Makefile  1 mention    -> IS in the gate
+    mkdir_race's `join(timeout=5)`          a THREAD join, line 102; no subprocess
+    usagefile passing draws                 n=28, median 85.2s, MAX 118.6s
+    usagefile failures                      120.2s, 120.2s
+
+**My framing was wrong on the point that matters most.** I wrote that three
+flaky tests make `make ready` unreliable. `mkdir_race` is not a member of that
+gate — its module is named nowhere in the Makefile — so it cannot have caused
+a `make ready` failure. It is a real probabilistic test and worth fixing, but
+it is not the gate's problem.
+
+**And the usagefile finding is stronger than I put it.** I said the maximum
+observed run exceeds the budget. The sharper statement: a PASSING draw took
+118.6s against a 120s limit, with a median of 85.2s. The budget does not sit in
+the tail of the distribution, it sits *inside* it. Failures are the expected
+behaviour of that budget, not an anomaly.
+
+**The under-load null is correctly refused.** `usagefile` was 0/30 under load
+and *faster* — median 71s against 85s isolated. That does not say load is safe;
+it says the load applied was the wrong kind. A looping `make adapter-tests` is
+CPU-heavy Python and does not contend for the nix daemon or the eval cache,
+which is what this test actually waits on. The delegate says so itself rather
+than banking the zero.
+
+**And the hook test stays UNRESOLVED, correctly.** 0/30 isolated and 0/30 under
+load, which reproduces the earlier 0/6 but does NOT reproduce the original
+failure, because that one happened inside a full `make ready` — nix evals,
+provenance modules and spikes — not a Python-suite loop. The test genuinely can
+fail that way: it shells out to `nix-store -q` and `nix path-info` under a
+shared 30s preflight deadline before its resource mock is reached. What would
+settle it is 30 runs concurrent with other nix work. Combined 0/60 still bounds
+the rate only at about 5%.
+
+So of the three, exactly **one** is in the gate and has a diagnosed cause.
