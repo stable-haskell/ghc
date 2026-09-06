@@ -84,10 +84,6 @@ class GateCoversAllSuites(unittest.TestCase):
                          f"{stale}")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CheckReportCoversTheGate(unittest.TestCase):
     """`make check-report` must run exactly what `make check` runs.
 
@@ -129,3 +125,7 @@ class CheckReportCoversTheGate(unittest.TestCase):
             report - gate, set(),
             "check-report runs something the gate does not; the report would "
             "fail on work no gate requires")
+
+
+if __name__ == "__main__":
+    unittest.main()

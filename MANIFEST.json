@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7354,
+  "file_count": 7355,
   "files": [
     {
       "path": ".envrc",
@@ -33837,7 +33837,7 @@
     {
       "path": "patches/ghc/adapter/test_refuse.py",
       "bytes": 40715,
-      "sha256": "16e44b81fe92b771aae3991ba4ea554057a26211186e8449a7be84243a8cc2ee"
+      "sha256": "b45ef71acd253e42cc94d71afb138548220d3d4e663fc30ce8d5b04eddefc737"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -35532,7 +35532,7 @@
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
       "bytes": 5794,
-      "sha256": "dc00f9879d266fbf2a3e22ed55af23b3be9246ffd8d4698c61f7d1652ed2e2b9"
+      "sha256": "5f4e299c64e610a03066d3c51632f73f1a4657d62b0f6d2c1b2a4ba4e5433a95"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
@@ -35558,6 +35558,11 @@
       "path": "tests/foundation/test_manifest_excludes_lease_state.py",
       "bytes": 5124,
       "sha256": "ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829"
+    },
+    {
+      "path": "tests/foundation/test_no_test_hides_after_main.py",
+      "bytes": 3094,
+      "sha256": "e66831045ce71ee406cbae03aba788d7ef454ea70a0cb21e797a62daccada505"
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",

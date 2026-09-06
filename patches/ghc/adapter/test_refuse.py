@@ -756,10 +756,6 @@ class AllowlistIsPinnedFromItsOwnSuiteTests(unittest.TestCase):
                          "R4.1 lists forms the classifier neither allows nor denies")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class R42ExclusionIsObserved(unittest.TestCase):
     """R4.2's EXCLUSION half, observed instead of inferred.
 
@@ -827,3 +823,7 @@ class R42ExclusionIsObserved(unittest.TestCase):
         self.assertIn("(#,#)", refuse.ALLOW_FORMS)
         self.assertNotIn("(#,,#)", refuse.ALLOW_FORMS)
         self.assertNotIn("(##)", refuse.ALLOW_FORMS)
+
+
+if __name__ == "__main__":
+    unittest.main()
