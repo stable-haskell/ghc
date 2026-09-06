@@ -44,6 +44,33 @@ The check that should exist either way: assert that the store path named in
 `ORACLE_SHA256`. That test would fail today, which is the point; it cannot be
 added until the disagreement is settled, or it would be a committed red.
 
+## CORRECTION, measured after this finding was filed
+
+The finding above is accurate about the RECORD and overstated about its
+consequence. Both oracle builds were used to recompile the pinned corpus
+source and their output compared byte-for-byte:
+
+    fwm0rr1n (named in provenance)  rc=0  1215 bytes  sha a70a78571464
+    yvg3dxx4 (Makefile default)     rc=0  1215 bytes  sha a70a78571464
+    identical: True
+
+The two builds have different BINARY hashes and produce IDENTICAL STG for the
+corpus. So the provenance names a different build, not a build that produced
+different evidence.
+
+A second correction, structural: the committed `*-stg.txt` are OVERLAY output
+-- they carry the `GHC-JVM-ADAPTER-STG:` banner from Goal 0002's patched
+compiler. The ORACLE dumps are `*-stg-initial.txt` (`Initial STG:`) and
+`*-post.txt` (`Unarised STG:`). Comparing an oracle against `*-stg.txt` would
+compare the wrong tool, and the first framing of this experiment did exactly
+that.
+
+**Revised severity: a record-keeping defect with no measured evidential
+consequence.** The provenance should still be reconciled -- an artifact whose
+purpose is naming the compiler should name the one in use, and nothing
+cross-checks the two -- but no verdict, hash or dump in the corpus is affected,
+and the decision is not urgent.
+
 ## Scope
 
 No Goal 0002 or 0003 verdict depends on this. The compiles that produced the
