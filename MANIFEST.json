@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 44205,
-      "sha256": "92df0ee5a2e284f091e68d3d30c86f74f4c9b83b85eae4c83ae7cdb5f9b2aa6b"
+      "bytes": 44034,
+      "sha256": "142f49f4e04d70c6416fc10b93f158b641142ac02315f32b61a9bbe8d79b2ed4"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33251,8 +33251,8 @@
     },
     {
       "path": "oracle/0003/AC-STATUS.md",
-      "bytes": 6692,
-      "sha256": "fc2e50733071f9884c6a8caa2ad79b249766003352b5b5fce9081bf93febf3ef"
+      "bytes": 6745,
+      "sha256": "b223a6e4ae09f76a2c04e9819b03164a32df00c9550263cf262ee67d24089e06"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33376,8 +33376,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 8433,
-      "sha256": "167aa6737d85c454d1c9907bebc4f0e91daef2d7ab9438e10877f46fca18fcb1"
+      "bytes": 8448,
+      "sha256": "0b2b31b645e1cf3619ccdb5d1b2cf06705d29470bdd326ad7cbeb453520cef03"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",

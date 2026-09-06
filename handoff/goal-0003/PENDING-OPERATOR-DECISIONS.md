@@ -27,7 +27,7 @@ never change acceptance criteria myself.
 | § | one-line question | my recommendation | if you agree, cost |
 |---|---|---|---|
 | **11** | **Is AC10's R1.6 row closable at all?** R1.6 is a claim about MEANING; the gate checks TEXT. Eight rounds, guard grew 90→663 lines, each beaten by the next. **Measured since:** 2 of the 3 evasions round 18 predicted for round 19 SURVIVE the syntactic guards and are KILLED by the runtime surface guard. | **State the threat model** — now describing a gate with a runtime arm, not an admission of defeat. | one sentence in AC10 or the freeze |
-| **7** | **AC5**: "rejected before codegen" — does that mean the VALIDATOR refuses, or anything before codegen? AC5 and `GOAL-0003-FREEZE.md` disagree, and four error classes hang on it. | AC5's own words. Then 2 of 8 today, 6 of 8 after work in `refuse.py`. | one sentence; reopens 4 classes as work |
+| **7** | **AC5**: "rejected before codegen" — VALIDATOR refuses, or anything before codegen? AC5 and `GOAL-0003-FREEZE.md` disagree, and four error classes hang on it. **A re-price of mine claiming this was only a wording choice is RETRACTED — the fixture argument it rested on is contradicted by the tree.** | AC5's own words. Then 2 of 8 today, 6 of 8 after work in `refuse.py` with constructed fixtures. | one sentence; **reopens 4 classes as real work** |
 | **9** | **AC1**: it names seven categories; four are described, one partial, one unused, one a scope decision ADR 0009 already took. | AC1 is correctly scoped — say so explicitly, so the next reviewer does not re-find it. | reword AC1 |
 | **10** | **R5.2's propagated refusal has no v1 production.** Latent: 1 refused module, 0 refs into it. A guard now fails the day that changes. | Write the scope decision down; change the encoding only if a later goal needs it. | one paragraph in the spec |
 | **12** | `jstg diff` says "order-only; not different" about a pair failing R3.2. Fix written and verified; two tests assert the false string. | Approve the two assertion updates; I land the fix. | 2 test lines |
@@ -389,7 +389,9 @@ record, and R5.1's text is scoped to *"a module applying it"* — `unpackClosure
 The diagnostic even asserts a false premise, telling the author that
 `quotRemWord2#` is an ADMITTED form when being unadmitted is precisely why
 R4.1 requires the refusal. Fixing code to match a frozen spec is not a spec
-change; it is held only until AC10 round 18 stops reading `validate.py`.
+change. **LANDED at `14bf2eb4`** — `validate.py` now checks the (form,
+reason) PAIR and accepts the `unclassified-stg-form` refusal R4.1 mandates,
+with four fixtures pinning both directions. Only the R5.2 half below is open.
 
 **R5.2 is the decision.** `refuse.propagate_refusal` emits
 
@@ -718,54 +720,42 @@ is relabelled to the condition it was actually taken in.
 
 ---
 
-## §7 re-priced: both readings converge, and the stakes are far lower
+## §7 re-price RETRACTED — the argument was wrong
 
-§7 asks whether AC5's *"rejected before codegen"* means the VALIDATOR refuses
-(the freeze's reading) or anything before codegen (AC5's own words), and I
-framed the difference as **1 of 8 today versus 2 of 8 today and 6 of 8 after
-work in `refuse.py`**. That framing overstated what the permissive reading
-buys, and the correction is measurable rather than arguable.
+**I re-priced §7 from "unlocks four classes of work" down to "a wording
+choice". That was wrong, and an independent read-only audit caught it.**
 
-**The four ABSENT-but-visible classes cannot be implemented in THIS goal under
-either reading.** ADR 0009, item 2:
+My argument was that ADR 0009 item 2 requires a negative fixture *drawn from
+the corpus*, that the corpus contains no error instance of arity, case/tag or
+control-flow, and that therefore no rule for them could be written in this
+goal under either reading.
 
-> Every rule so specified gets a minimal negative fixture **drawn from the
-> corpus**, satisfying AC4 without exception.
+**The tree contradicts it.** The pinned corpus is `C1Prim, C2Data, C3Clos,
+C4Rec, C5Unar, C6Xmod, C7Reject`. The adapter's negative fixtures are
+`A4.hs, B2.hs, B2sym.hs, C1Arrow.hs, FPrim.hs, T3.hs, T4.hs` — **not one of
+them is a corpus module.** This project constructs negative fixtures as a
+matter of routine. "Drawn from the corpus" does not carry the weight I put on
+it, and the practice beside it says so.
 
-and item 4:
+The audit also placed item 4 correctly: *"a later goal that needs one of
+them"* refers to the six RESERVED FEATURES, not to dump-visible arity, case
+and control flow.
 
-> A later goal that needs one of them adds its feature name, its rules, and
-> its fixtures together, **in the goal that can actually exercise it**.
+**So §7 is a real fork and the sheet's original row is the right one.** Under
+the freeze reading the four classes need a v1 encoding change; under AC5's own
+words they are adapter work in THIS goal, with constructed dump fixtures — and
+nothing in ADR 0009 forbids that. Acting on my re-price would have closed four
+classes of work without anyone deciding them, which is precisely the thing §9
+warns about.
 
-Measured against the pinned corpus:
+**What is genuinely still open**, and the audit is right that the sheet never
+says it: whether ADR 0009 item 1 — *"the normative spec covers … what the
+corpus actually contains"* — independently forbids those rules. That is a
+second decision, and it was never put to you because I substituted a fixture
+argument for it.
 
-    Arity=   38 occurrences      case  27      let  43
-    negative fixtures for arity / case-tag / control-flow:   NONE
+**Bound, and it is the same one the audit states.** Nobody has constructed an
+arity-error dump and shown a rule can be written against it. Neither did the
+auditor. What is established is only that the fixture argument I used to close
+the question does not hold.
 
-Every occurrence is CORRECT code. The corpus exhibits the constructs and
-contains no instance of an error in any of them, so no negative fixture can be
-*drawn from* it, so no rule for them can satisfy ADR 0009 item 2 or AC4. They
-are item 4's case by construction: a later goal that can actually exercise
-them.
-
-**So the two readings differ in what they SAY and not in what happens next.**
-
-* Freeze reading: the four are impossible without a v1 encoding change.
-* AC5's-own-words reading: the four are adapter work — which ADR 0009 then
-  defers to a later goal for want of a corpus-drawn fixture.
-
-Either way nothing is written in Goal 0003, and AC5's count here is 1 of 8
-under the freeze reading or 2 of 8 under AC5's own words, the difference being
-the FFI-profile class, which `refuse.py` already rejects on labels.
-
-**What is still genuinely yours, and it is smaller than it was.** Not "does
-this unlock four classes of work" — it does not. Only: which sentence does the
-record state, and therefore what does AC5's row say. My recommendation is
-unchanged and now cheap: adopt AC5's own words, record AC5 as **2 of 8 with
-the remaining six deferred under ADR 0009 item 4**, and note that the freeze's
-stricter sentence was doing this work silently.
-
-**Bound.** This rests on reading the corpus for error instances of three
-constructs. I did not attempt to construct a fixture and prove it cannot be
-drawn; I measured that no such instance exists today, which is what ADR 0009's
-"drawn from the corpus" quantifies over.

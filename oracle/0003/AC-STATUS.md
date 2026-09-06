@@ -30,7 +30,8 @@ ever be wrong, so there is none.
 | 9 | no binary encoding, no hidden second semantic model | DEMONSTRATED |
 | 10 | independent review maps code to every rule, no unresolved critical/high | **NOT SATISFIED** |
 
-AC10 is not satisfied. **Eighteen rounds have run**; round 18 is in flight.
+AC10 is not satisfied. **Eighteen rounds have run**, and round 18's report is recorded at
+`evidence/2026-09-06-ac10-review-18/`.
 Every round from 10 onward found at least one real defect, and each of 11–17
 refuted the previous round's repair.
 
