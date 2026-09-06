@@ -6717,6 +6717,7 @@ bd9bdd3f22750e0270a93e11ae1fff2eb4fa3011e00972556ad74a54c4f4c456  oracle/0003/ev
 f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
 f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/evidence/2026-09-06-verify-corrections/FINDING.md
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
+e9574e0ac0a8e36971eaa87f343a274d4c94d251145dfba8dc59d7c4c28c9118  oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
 c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f  oracle/expected/smoke.json
