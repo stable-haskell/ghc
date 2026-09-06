@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7286,
+  "file_count": 7287,
   "files": [
     {
       "path": ".envrc",
@@ -148,6 +148,11 @@
       "path": "docs/architecture/GOAL-0003-INTERFACE-MAP.md",
       "bytes": 4526,
       "sha256": "e4cbbc3de5c2170b67a9fb679be20da4055f0716e02078e2ac0f016be0511cd0"
+    },
+    {
+      "path": "docs/architecture/GOAL-0004-INTERFACE-MAP.md",
+      "bytes": 20025,
+      "sha256": "caac499e75f0785be651e42de22529cd073f88aafb6ed818cbeceeaeb64e85cc"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
