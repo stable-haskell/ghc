@@ -72,8 +72,13 @@ See `evidence/2026-09-06-record-kind-mutation/`.
 ## Outside this goal, found while working in it
 
 46 of 118 tracked `tests/provenance` modules that no Makefile target names fail
-on a clean archive. Bisected to a single commit, `510e8193`, with two
-independent faults: a digest pinned in 36 modules of which 2 were updated, and
-a refusal that stopped happening. That is Goal 0020's territory; it is recorded
-in `evidence/2026-09-06-ungated-provenance-suites/` and is not counted for or
-against any criterion here.
+on a clean archive. A digest is pinned as `LIVE_SHA` in 33 modules and ZERO of
+them match the file they name; they have drifted into eleven distinct values,
+and sampling shows the population majority-stale since it first existed (22 of
+24 on 2026-08-24). One module was additionally bisected to `510e8193`, where a
+refusal also stopped happening. So this is not one commit breaking a healthy
+invariant -- it is an invariant written down 33 times and maintained
+approximately never. Goal 0020's territory; recorded in
+`evidence/2026-09-06-ungated-provenance-suites/` with a demonstration guard
+(`check_live_sha.py`, wired into nothing), and counted neither for nor against
+any criterion here.
