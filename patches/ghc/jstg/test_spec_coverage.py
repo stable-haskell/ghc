@@ -818,5 +818,74 @@ class CitationResolverControls(unittest.TestCase):
         self.assertEqual(unresolved_citations(span), [])
 
 
+
+class ReservedFeatureRefusalIsNotVacuousTests(unittest.TestCase):
+    """The reserved-name check is vacuous today. Prove the MECHANISM instead.
+
+    Periodic review 819 L6 and periodic review 928 L6 — the same finding, two
+    reviews apart, never closed. `test_reserved_features_match_the_policy`
+    ends with `assertNotIn(feat, features.SUPPORTED_FEATURES)` over a
+    `frozenset()`. Non-membership in the empty set holds for every input, so
+    that arm cannot fail while v1 supports nothing.
+
+    It is a legitimate future guard, and repointing it would be an amendment
+    to an existing test. So this ADDS what it cannot assert: that the REFUSAL
+    MECHANISM works, exercised against a non-empty supported set rather than
+    against the empty one shipped.
+
+    R2.6 is what makes the emptiness safe — a reader refuses every `requires`
+    value it does not support. This asserts that refusal actually depends on
+    membership, so the day `SUPPORTED_FEATURES` gains an entry, the sibling
+    check stops being vacuous and starts being load-bearing, and this test
+    says which behaviour it will then be pinning.
+    """
+
+    def test_the_requires_refusal_DEPENDS_on_the_supported_set(self) -> None:
+        import canonical
+        import features
+        self.assertEqual(
+            features.SUPPORTED_FEATURES, frozenset(),
+            "SUPPORTED_FEATURES is no longer empty; the sibling check "
+            "test_reserved_features_match_the_policy has stopped being "
+            "vacuous and should now be read as load-bearing")
+
+        reserved = sorted(re.findall(
+            r"^\| `([a-z-]+)` \|",
+            (ROOT / "docs/spec/JSTG-V1.md").read_text(encoding="utf-8"), re.M))
+        self.assertGreaterEqual(
+            len(reserved), 6, f"read implausibly few reserved names: {reserved}")
+
+        probe = reserved[0]
+        b = canonical.Bundle(
+            magic=features.MAGIC,
+            headers=(("kind", "x"), ("modules", "M"), ("requires", probe)),
+            records=(("stg", ("M", "a" * 64)),))
+
+        refused = features.check(b)
+        self.assertNotEqual(
+            refused.status, "ACCEPT",
+            f"a requires naming the reserved feature {probe!r} was ACCEPTED "
+            "while SUPPORTED_FEATURES is empty; R2.6 is not fail-closed")
+
+        # The mechanism: with the name supported, the refusal must go away.
+        # Without this half, a reader that refused EVERY requires -- supported
+        # or not -- would satisfy the assertion above and be indistinguishable.
+        original = features.SUPPORTED_FEATURES
+        try:
+            features.SUPPORTED_FEATURES = frozenset({probe})
+            accepted = features.check(b)
+        finally:
+            features.SUPPORTED_FEATURES = original
+        self.assertEqual(
+            accepted.status, "ACCEPT",
+            f"with {probe!r} in SUPPORTED_FEATURES the document is STILL "
+            "refused, so the refusal does not depend on membership and the "
+            "reserved-name check would stay vacuous even once v1 supports "
+            "something")
+        self.assertEqual(
+            features.SUPPORTED_FEATURES, frozenset(),
+            "the probe leaked: SUPPORTED_FEATURES was not restored")
+
+
 if __name__ == "__main__":
     unittest.main()
