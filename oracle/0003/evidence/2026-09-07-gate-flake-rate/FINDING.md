@@ -56,3 +56,53 @@ about running this check alongside the other sixteen, not the check itself.
 store lock is the obvious candidate — obvious, and untested, and this project
 has recorded twice what happens when an obvious candidate is adopted without
 being tested.
+
+---
+
+## The mechanism, bisected — and my recorded hypothesis was wrong
+
+This file first said the obvious candidate was *"contention or a shared store
+lock"*. **That is impossible, and I recorded it one sentence after warning
+about adopting an obvious candidate untested.**
+
+`check-report` runs the seventeen **strictly sequentially**:
+
+    for t in $(CHECKS); do $(MAKE) --no-print-directory $$t > "$$d/$$t.log"; done
+
+One `make` at a time. There is no concurrency between checks, so contention
+between them cannot be the mechanism.
+
+## The corrected hypothesis, and it also failed
+
+If not concurrency, then state left by an earlier check.
+`d9c-attribution-probe-check` is #9 of 17, so eight run before it. Ran exactly
+those eight, then `d9c`, eight times:
+
+    d9c alone                                   0 / 6   runs
+    the 8 preceding checks, then d9c            0 / 8   runs
+    a full check-report (all 17)                2 / 8   runs   <-- 25%
+
+**Zero reproductions.** The prefix does not reproduce it either.
+
+## What that leaves, stated as an exclusion rather than a theory
+
+Two hypotheses are now excluded by measurement rather than by argument:
+
+1. **Inter-check concurrency** — impossible by construction; the loop is
+   sequential.
+2. **State from the eight checks that precede it** — 0/8 with exactly that
+   prefix.
+
+What remains is uncomfortable and worth writing plainly: the failure occurs in
+a full seventeen-check run at 25%, and the eight checks that *precede* it do
+not produce it. Candidates not yet tested include the eight that run AFTER it
+(which cannot affect a completed run, so this would mean my per-run
+attribution is wrong), the `mktemp -d` log-directory redirection that
+`check-report` uses and my bisection did not, the sub-`make` invocation
+(`$(MAKE) --no-print-directory` versus a direct `make`), and cumulative
+elapsed time or resource growth across a ~40-minute run.
+
+**Status: UNRESOLVED, mechanism narrowed by two exclusions.** The rate stands
+at 2/8 in the gate and 0/22 in every reduced condition tried. Reporting a
+cause now would be the third guess in a row, and the first two were wrong —
+one impossible by construction, one refuted at 0/8.
