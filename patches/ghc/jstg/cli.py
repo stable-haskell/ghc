@@ -105,8 +105,17 @@ def cmd_validate(path: Path) -> int:
         for e in result.errors:
             print(f"{name}: {e.message}", file=sys.stderr)
         return 2
+    # AC10 round 10, M4. R2.5 requires a reader to NAME the `x-` keys it
+    # carried, and features.check does -- Verdict.unknown_optional holds them
+    # -- but this line dropped the tuple, so the surface a user reads never
+    # named them. An optional field nobody is told about is indistinguishable
+    # from one that was ignored, which is the case R2.5 exists to separate.
+    carried = ""
+    if verdict.unknown_optional:
+        carried = ("; carried uninterpreted optional header(s): "
+                   + ", ".join(verdict.unknown_optional))
     print(f"{name}: valid; {len(model.records)} records, "
-          f"{len(model.headers)} headers")
+          f"{len(model.headers)} headers{carried}")
     return 0
 
 

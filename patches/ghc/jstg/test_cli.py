@@ -36,6 +36,30 @@ class CliDiagnosticTests(unittest.TestCase):
             rc = cli.main(argv)
         return rc, out.getvalue() + err.getvalue()
 
+    def test_validate_NAMES_the_optional_headers_it_carried(self) -> None:
+        """AC10 round 10, M4.
+
+        R2.5: a reader MUST accept an `x-` key, MUST NOT interpret it, and
+        MUST NAME IT IN ITS VERDICT. features.check does name them --
+        Verdict.unknown_optional carries the keys -- but `jstg validate`
+        printed only "valid; N records, M headers" and dropped the tuple, so
+        the one surface a user actually reads never named them.
+
+        Accepting silently and accepting-and-naming are different behaviours
+        and R2.5 requires the second, which is the whole point of the rule: an
+        optional field that no one is told about is indistinguishable from one
+        that was ignored.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "with-optional.txt"
+            lines = BUNDLE.read_text(encoding="utf-8").split("\n")
+            lines.insert(1, "x-note=hello")
+            doc.write_text("\n".join(lines), encoding="utf-8")
+            rc, text = self._run(["validate", str(doc)])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("x-note", text,
+                      "R2.5 requires the verdict to NAME the optional header")
+
     def test_golden_bundle_validates_exit_zero(self) -> None:
         rc, text = self._run(["validate", str(BUNDLE)])
         self.assertEqual(rc, 0, text)
