@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7343,
+  "file_count": 7344,
   "files": [
     {
       "path": ".envrc",
@@ -33320,6 +33320,11 @@
       "sha256": "8a6645afe2bcb45070086178cfa7aa30a1bc93c98267a2cdf57869690b881d27"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac4-closed-map/FINDING.md",
+      "bytes": 11066,
+      "sha256": "797551b4276a3b40d437fd89b06ac9d844a5f77fb8b407fa33f8027d2262beb8"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md",
       "bytes": 11889,
       "sha256": "e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144"
@@ -33776,8 +33781,8 @@
     },
     {
       "path": "patches/ghc/adapter/refuse.py",
-      "bytes": 32611,
-      "sha256": "54eb1a97ae97f9f9093a4dcf3a22bcd82dbf143748045d02d33e60d2ad975959"
+      "bytes": 32638,
+      "sha256": "4eb8e4cfabc48fcdcccfb71db79b4b036eff0c5057a452ff3af379bf142cd18d"
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
@@ -34361,8 +34366,8 @@
     },
     {
       "path": "patches/ghc/jstg/features.py",
-      "bytes": 4531,
-      "sha256": "c6982884e5ec4ec2fa66c58241b9d78333f7be0f9ce9a6739d02e54b604d11fe"
+      "bytes": 4555,
+      "sha256": "d15cd3eea2f4f1eaf7ce3a8d8935c4508b45aaf395778eebf9ab0c21ebe44f25"
     },
     {
       "path": "patches/ghc/jstg/schema.py",

@@ -479,6 +479,7 @@ def classify_text(
             msg = (
                 f"REFUSE module={module} source={loc} "
                 f"form={form} reason=unclassified-stg-form"
+                f" (R4.1)"
             )
             return "REFUSE", msg
     return "ACCEPT", f"ACCEPT module={module}"

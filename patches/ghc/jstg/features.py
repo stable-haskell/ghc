@@ -55,7 +55,7 @@ def check(b: canonical.Bundle) -> Verdict:
     """
     if b.magic != MAGIC:
         return Verdict("REJECT",
-                       f"magic is {b.magic!r}, expected {MAGIC!r}; "
+                       f"R1.2: magic is {b.magic!r}, expected {MAGIC!r}; "
                        "this is not a bundle this reader understands")
 
     unknown_optional: list[str] = []
@@ -71,7 +71,7 @@ def check(b: canonical.Bundle) -> Verdict:
             if not named:
                 return Verdict(
                     "REJECT",
-                    f"header {key!r} names no feature; a {key!r} header that "
+                    f"R2.6: header {key!r} names no feature; a {key!r} header that "
                     "declares nothing is refused rather than ignored, because "
                     "v1 implements no feature and cannot honour a declaration "
                     "it cannot read")
@@ -79,7 +79,7 @@ def check(b: canonical.Bundle) -> Verdict:
                 if feat not in SUPPORTED_FEATURES:
                     return Verdict(
                         "REJECT",
-                        f"header {key!r} names required feature {feat!r}, "
+                        f"R2.6: header {key!r} names required feature {feat!r}, "
                         "which this reader does not implement; an unknown "
                         "required feature is refused rather than ignored")
             continue
@@ -90,7 +90,7 @@ def check(b: canonical.Bundle) -> Verdict:
             continue
         return Verdict(
             "REJECT",
-            f"header {key!r} is not a known key and is not marked optional "
+            f"R2.4: header {key!r} is not a known key and is not marked optional "
             f"with the {OPTIONAL_PREFIX!r} prefix; an unrecognised header is "
             "refused rather than assumed harmless")
 
