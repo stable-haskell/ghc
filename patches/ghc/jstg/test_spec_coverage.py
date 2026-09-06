@@ -261,6 +261,87 @@ class SpecCoverageTests(unittest.TestCase):
                 return self.text[pos:end]
         raise AssertionError(f"rule {rule} not found")
 
+    #: AC10 round 11, HIGH 1. The load-bearing phrase of each rule, pinned to
+    #: the rule's OWN span. Round 11 inverted sixteen normative clauses --
+    #: R2.4's "MUST be refused" to "MUST be accepted", R5.2's "propagates" to
+    #: "is local", R1.5's "MUST preserve" to "MAY drop" -- and every one
+    #: SURVIVED the whole gate. The spec could be made to assert the opposite
+    #: of what the shipped reader does, silently.
+    #:
+    #: Three rules (R2.1, R3.5, R4.2) already had this and are left to their
+    #: own dedicated tests, which check more than a phrase.
+    RULE_PHRASES = {
+        "R1.1": ["UTF-8", "LF-terminated", "trailing newline"],
+        "R1.2": ["MUST be refused without further interpretation"],
+        "R1.3": ["either a HEADER", "or a RECORD"],
+        "R1.4": ["IDEMPOTENT and byte-stable", "MUST equal", "byte for byte"],
+        "R1.5": ["MUST preserve", "is forbidden"],
+        "R1.6": ["exactly one semantic model",
+                 "MUST NOT maintain a second representation",
+                 "no binary encoding"],
+        "R2.2": ["MUST refer to a module in it"],
+        "R2.3": ["`module.occ`", "carries NO dot"],
+        "R2.4": ["MUST be refused", "not assumed harmless"],
+        "R2.5": ["MUST accept it", "MUST NOT interpret it",
+                 "MUST name it in its verdict"],
+        "R2.6": ["implements NONE", "MUST be refused"],
+        "R3.1": ["One per module in `modules` order",
+                 "content before the banner is refused, not skipped"],
+        "R3.2": ["Sorted."],
+        "R3.3": ["cross-module reference", "Sorted."],
+        "R3.4": ["ACCEPT", "REFUSE", "form=", "reason=", "source="],
+        "R4.1": ["MUST be refused as `unclassified-stg-form`"],
+        "R5.1": ["MUST carry", "REFUSE"],
+        "R5.2": ["Refusal propagates", "is itself refused"],
+    }
+
+    def test_every_rule_still_states_what_the_code_does(self) -> None:
+        """AC10 round 11, HIGH 1 -- the reverse direction of AC10's mapping.
+
+        `validate.py`'s module header says: "A rule with no check here, or a
+        check with no rule there, is a defect: the spec's coverage test holds
+        the other direction." Measured at round 11, that was false for sixteen
+        of twenty-four rules. Only ~6 constants and ~5 sentences were pinned,
+        so the normative text could be inverted -- made to say the OPPOSITE of
+        the shipped reader -- with all 269 tests green.
+
+        Code-to-rule was and is held: 48 of 48 fail-open mutations of the
+        checks were killed. This is the other direction, and a normative spec
+        that can silently contradict its own reference implementation is the
+        condition ADR 0009 exists to prevent.
+
+        Each phrase below is load-bearing: inverting the clause removes it.
+        """
+        for rule, phrases in sorted(self.RULE_PHRASES.items()):
+            # Collapse whitespace: the spec is hard-wrapped, so a load-bearing
+            # phrase routinely straddles a newline. A REFLOW must not break the
+            # pin; an INVERSION must.
+            span = " ".join(self._rule_span(rule).split())
+            # Control: an empty span would make every assertIn below fail, not
+            # pass -- but assert it anyway so a future _rule_span that returns
+            # something truthy-but-wrong cannot go unnoticed.
+            self.assertGreater(len(span), 40, f"{rule}: span implausibly short")
+            for phrase in phrases:
+                with self.subTest(rule=rule, phrase=phrase):
+                    self.assertIn(
+                        phrase, span,
+                        f"{rule} no longer states {phrase!r}. Either the code "
+                        f"changed and the rule must follow, or the rule was "
+                        f"weakened away from what the reader enforces.")
+
+    def test_the_phrase_pins_cover_every_rule_not_already_pinned(self) -> None:
+        """The pin table itself must not silently shrink.
+
+        A rule dropped from RULE_PHRASES would remove its pin with nothing
+        failing -- the same shape as the gap this closes. The three exempt
+        rules have dedicated tests that check more than a phrase.
+        """
+        dedicated = {"R2.1", "R3.5", "R4.2", "R4.3", "R4.4", "R5.1a"}
+        covered = set(self.RULE_PHRASES) | dedicated
+        missing = sorted(set(self.RULE_IDS) - covered)
+        self.assertEqual(missing, [],
+                         "these rules have no phrase pin and no dedicated test")
+
     def test_R2_1_states_the_two_rules_the_code_enforces(self) -> None:
         """AC10 round 9, M1 -- the sibling of the R3.5 pin, unswept.
 

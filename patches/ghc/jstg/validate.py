@@ -4,7 +4,15 @@
 
 Every check names the rule it enforces from `docs/spec/JSTG-V1.md`. A rule
 with no check here, or a check with no rule there, is a defect: the spec's
-coverage test holds the other direction.
+coverage test holds the other direction --
+`test_spec_coverage.test_every_rule_still_states_what_the_code_does`, which
+pins each rule's load-bearing phrase to its own span.
+
+AC10 round 11 measured that this sentence was FALSE for sixteen of the
+twenty-four rules: only a handful of constants were pinned, so the normative
+text could be inverted -- R2.4's "MUST be refused" to "MUST be accepted",
+R5.2's "propagates" to "is local" -- with the whole gate green. The claim now
+names the test that makes it true, so it can be checked rather than believed.
 
 AC3 forbids "special cases tied to GHC object identities" — nothing here reads
 a Unique, a key, or an address. Validation is over the document's own text.
