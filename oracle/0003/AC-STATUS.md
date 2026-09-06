@@ -5,7 +5,7 @@ measured at the time of writing and are reproducible with the commands named.
 
 ## Current state
 
-Measured 2026-09-06 at `683b9b11`.
+Measured 2026-09-06 at `cfa64022`.
 
 | AC | criterion (abbreviated) | state |
 |---|---|---|
@@ -20,8 +20,29 @@ Measured 2026-09-06 at `683b9b11`.
 | 9 | no binary encoding, no hidden second semantic model | DEMONSTRATED |
 | 10 | independent review maps code to every rule, no unresolved critical/high | **NOT SATISFIED** |
 
-AC10 is not satisfied. Nine rounds have run and each found real defects; a
-tenth is in flight at the time of writing. Goal 0002's AC10 needed thirteen
+AC10 is not satisfied. Ten rounds have run and each found real defects.
+
+Round 10 returned **BLOCKED BY 1 HIGH** and four MEDIUMs. Four are now closed,
+each test-first, each verified by the mutation it was written to kill:
+
+| finding | what it was | state |
+|---|---|---|
+| HIGH 1 | canonicalize/hash/pretty/diff re-emitted a document `validate` refuses under R3.5, at rc 0 with zero bytes on stderr | FIXED `cfa64022` |
+| M1 | `requires=`, `requires=,,,`, `requires= ` all accepted; empty generator skipped the later checks | FIXED `1f8f90b8` |
+| M2 | `bundle.cmd_build`'s `if leaks:` gate was wired and untested | FIXED `7eff9726` |
+| M4 | `validate` never named the `x-` headers R2.5 says it MUST | FIXED `58011cc7` |
+| M3 | `bundle-run{1,2,3}.txt` are committed documents violating R3.5 | OPEN — operator |
+| M5 | H8, `make check` red on a clean clone | OPEN — operator |
+
+M3 is not fixed here on purpose. Those three files are Goal 0002's frozen AC4
+evidence, they are byte-identical to each other so AC4's claim holds, and they
+are stale artifacts predating the emitter's basename fix — the emitter today
+produces `C7Reject.hs:15` with no leak, and since `7eff9726` a tested gate
+refuses to write one. Regenerating a completed goal's protected evidence is the
+operator's call, not this goal's.
+
+AC10 needs an eleventh round to confirm the HIGH is closed and nothing new
+arrived with the repairs. Goal 0002's AC10 needed thirteen
 rounds, including one verdict of "can be satisfied" that was issued against a
 tree where the claimed repair had never applied. No verdict is accepted here
 without checking it against the working tree.
@@ -29,7 +50,7 @@ without checking it against the working tree.
 Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 198 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 261 tests                make adapter-tests -> EXIT 0
+    four suites, 266 tests                make adapter-tests -> EXIT 0
     full gate                             make ready -> EXIT 0
 
 Reproduce:
