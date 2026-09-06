@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7352,
+  "file_count": 7353,
   "files": [
     {
       "path": ".envrc",
@@ -33525,6 +33525,11 @@
       "sha256": "edc681e4f4f0389ef08e009b52e8d4171d9c2387bcd62dd4c45cfcecb473ceb1"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-periodic-review-928/REPORT.md",
+      "bytes": 11464,
+      "sha256": "725d0d4805829f24f81479b0444c5b5991a7bb084f49d6d878ced5f19149c03d"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md",
       "bytes": 2860,
       "sha256": "5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e"
@@ -35491,8 +35496,8 @@
     },
     {
       "path": "tests/foundation/test_corpus_observed_frozen.py",
-      "bytes": 13520,
-      "sha256": "bf5d931f79923418f4297ab0b1357b30726592676f736a7b884762907db44d89"
+      "bytes": 14676,
+      "sha256": "eb3c1cd4b0817192de5ec130d71a94f8590b32901367a519d9254eb03fa076e3"
     },
     {
       "path": "tests/foundation/test_document_arithmetic.py",

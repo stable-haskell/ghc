@@ -2,19 +2,42 @@
 # SPDX-License-Identifier: Apache-2.0
 """Every tracked file under patches/ghc/corpus/observed/ is frozen by digest.
 
-AC10 round 16, M1. GOAL-0003-FREEZE.md and GOAL-0003-INTERFACE-MAP.md both
-call the observed dumps read-only fixtures, including the pre-unarise
-``*-stg-initial.txt`` phase. Nothing pinned their bytes. Three mutations
-survived the whole gate: a fabricated binding appended to
-C1Prim-stg-initial.txt; C5Unar-stg-initial.txt's banner rewritten from
-``Initial STG:`` to ``GHC-JVM-ADAPTER-STG:`` (the two phases become
-indistinguishable — corpus_pre_c5); JoinId replaced with PlainId in
-C4Rec-stg-initial.txt, the dump R4.4 names as its evidence. The post-unarise
-control (C1Prim-stg.txt) was KILLED, so the gate pinned one phase and not
-the other.
+Periodic review 928, H4. **This module's original premise was FALSE and is
+corrected here rather than quietly dropped.** It said "Nothing pinned their
+bytes. Three mutations survived the whole gate." MANIFEST.json already carried
+all 106 files with a FULL sha256 and byte count, `validate_handoff.py`
+compares both, and `make validate` is the FIRST prerequisite of `make check`.
+Re-measured in the main checkout:
 
-The set is DERIVED from git ls-files, not an allowlist. A new corpus file
-is frozen the day it lands, or the gate goes red. A lease prefix is not a
+    baseline            validate rc=0
+    corpus mutation     validate rc=2   manifest size + hash mismatch
+    restored            validate rc=0
+
+The "whole gate" in that claim was two columns, `foundation=` and
+`corpus-phase=` — 2 of 17 checks. `make validate` was never run.
+
+**The real justification, measured, and it is a good one.** `make hashes`
+regenerates MANIFEST wholesale, so a fixture edit plus one routine command
+re-pins it in silence:
+
+    corpus edit + `make hashes`   validate    rc=0   <- silently re-pinned
+    same state                    foundation  rc=2   <- THIS test still fails
+
+So the two are not redundant, they are complementary in opposite directions.
+MANIFEST is stronger for DETECTION: full hashes, whole tree, no test needed.
+This table is stronger against SILENT RE-PINNING, because a hash literal here
+shows up as a conscious diff line in review, and a regenerated manifest does
+not. That is why 253 lines of apparent duplication earn their place.
+
+What the original three mutations do establish is the ORIGINAL finding, which
+survives: `corpus_pre_c5` rewrites C5Unar-stg-initial.txt's banner from
+``Initial STG:`` to ``GHC-JVM-ADAPTER-STG:``, making the two dump phases
+indistinguishable and AC1's two-phase claim unfalsifiable from committed
+artifacts. `corpus-phase-check` is what catches that specifically; the digest
+pins catch any edit at all.
+
+The set is DERIVED from git ls-files, not an allowlist. A new corpus file is
+frozen the day it lands, or the gate goes red. A lease prefix is not a
 substitute: PROTECTED_PREFIXES is a write-access list, and no gate target
 reads it to compare bytes.
 """
