@@ -53,8 +53,9 @@ without checking it against the working tree.
 
 Per-AC evidence, with exit codes captured without pipelines:
 
-    12 modules, 198 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 266 tests                make adapter-tests -> EXIT 0
+    12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
+    four suites, 267 tests                make adapter-tests -> EXIT 0
+      adapter 63, identity 29, sentinel 18, jstg 157  (sums to the 267 above)
     full gate                             make ready -> EXIT 0
 
 Reproduce:
@@ -98,7 +99,7 @@ See `evidence/2026-09-06-record-kind-mutation/`.
 
 46 of 118 tracked `tests/provenance` modules that no Makefile target names fail
 on a clean archive. A digest is pinned as `LIVE_SHA` in 33 modules and ZERO of
-them match the file they name; they have drifted into eleven distinct values,
+them match the file they name; they have drifted into ten distinct values,
 and sampling shows the population majority-stale since it first existed (22 of
 24 on 2026-08-24). One module was additionally bisected to `510e8193`, where a
 refusal also stopped happening. So this is not one commit breaking a healthy

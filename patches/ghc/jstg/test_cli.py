@@ -14,6 +14,7 @@ establish zero.
 from __future__ import annotations
 
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,47 @@ class CliDiagnosticTests(unittest.TestCase):
             rc = cli.main(["canonicalize", str(BUNDLE)])
         self.assertEqual(rc, 0)
         self.assertEqual(err.getvalue(), "", "a valid document must warn about nothing")
+
+    def test_the_PUBLISHING_commands_warn_about_every_rule_not_just_R3_5(self) -> None:
+        """Periodic review 871, H1 — the class repaired at one instance.
+
+        Round 10's HIGH was that canonicalize/hash/pretty/diff re-emit a
+        document `validate` refuses, at rc 0 with zero bytes on stderr. The
+        repair scoped the warning to R3.5, so the original sentence stayed
+        literally true for R1.x, R2.x, R3.1-R3.4, R5.1 and R5.2: a document
+        whose only defect is a bad stg digest still got rc 0, an empty stderr,
+        and a published digest.
+
+        The R3.5-only scoping was argued from `diff`'s needs -- warning on
+        every error drowns it in R3.1-R3.3 notes about record order, which is
+        what diff exists to call "not different". That argument is sound for
+        diff and was never made for the two commands that PUBLISH. So the
+        scoping now follows the argument: canonicalize and hash say
+        everything, diff and pretty say only what gets carried out into the
+        world.
+        """
+        src = BUNDLE.read_text(encoding="utf-8")
+        digest = re.search(r"^stg\t\S+\t([0-9a-f]{64})", src, re.M).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "bad-digest.txt"
+            doc.write_text(src.replace(digest, "NOTAREALDIGEST"), encoding="utf-8")
+
+            for cmd in ("canonicalize", "hash"):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = cli.main([cmd, str(doc)])
+                self.assertEqual(rc, 0, f"{cmd} must still round-trip")
+                self.assertIn("R3.1", err.getvalue(),
+                              f"{cmd} publishes; it must not be silent about R3.1")
+
+            # pretty stays scoped to R3.5: it renders a view, it does not
+            # publish a document or a digest of one.
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = cli.main(["pretty", str(doc)])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("R3.1", err.getvalue(),
+                             "pretty is not a publishing command")
 
     def test_golden_bundle_validates_exit_zero(self) -> None:
         rc, text = self._run(["validate", str(BUNDLE)])

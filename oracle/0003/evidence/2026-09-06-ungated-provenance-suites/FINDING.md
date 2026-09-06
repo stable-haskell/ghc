@@ -145,7 +145,7 @@ against a file they name:
     checked=33  stale=33
 
 Zero of thirty-three agree with the file they claim to digest, and they have
-drifted into ELEVEN distinct values.
+drifted into TEN distinct values.
 
 **And it was never green.** Sampling history:
 
@@ -183,3 +183,33 @@ finely, and they cannot establish that no green window existed between them.
 It exits 1 today by 33 violations. Arming a red gate, or repinning 33 modules
 whose correct values depend on unresolved Goal 0020 semantics, is the
 operator's call and not this goal's.
+
+## THIRD CORRECTION, from the periodic review
+
+Two numbers above were wrong and are fixed in place.
+
+**"Eleven distinct values" is TEN.** Counted from the guard's own output:
+21x `de900dd4`, 3x `8e49b028`, 2x `e7282a3d`, and six singletons. The
+`checked=33 stale=33` figure and the guard being unwired are both confirmed;
+the distinct-value count was the one number I got wrong.
+
+**"Updated the pin in 2 modules" counted two CORRECT pins of a different
+file.** `test_optp_stage2_cabal_syntax_h2010_cross_store_shadow_rel_060700Z.py`
+and `test_optp_stage2_libffi_no_out_optp_rsp_semantic.py` do not pin
+`nix/optp_out_stable.py` with `594d9b63` at all — that is their `BASE_SHA` /
+`PROPOSED_SHA`, the digest of a frozen evidence copy, and it is right. So the
+"36 pins, all stale" framing folded two correct pins of another file into the
+count. The defensible statement is the one the guard measures: **33 modules
+bind `LIVE_SHA` against a file they name, and 33 of them are stale.**
+
+**And the 46-vs-47 difference was attributed to a cause I never measured.** I
+wrote that 47 was the working tree and 46 the clean archive. The review ran
+each of the 118 modules in both a `git archive` extraction (46 nonzero) and a
+`git clone --local` (47), and found the single differing module is not the one
+I sampled: it is
+`test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z`, which is FLAKY —
+3 failures in 8 runs, always on the concurrent-cleanup case. So 46 and 47 are
+one measurement taken twice on a population containing a ~40%-flaky member,
+and my environment explanation was a story fitted to two numbers rather than a
+cause I established. In a document whose own subject is a measurement taken
+without checking `$?`, that is the same error one level up.

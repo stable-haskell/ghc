@@ -36,10 +36,10 @@ session.
   patches/ghc/jstg       test_properties              PASS  8 tests
   patches/ghc/jstg       test_schema                  PASS  4 tests
 
-    12 modules, 198 tests, 0 failures.
+    12 modules, 204 tests, 0 failures.
 
 Full suites at the same commit: `make adapter-tests` EXIT=0, 261 tests across
-adapter (62), identity (29), sentinel (18), jstg (152).
+adapter (63), identity (29), sentinel (18), jstg (157).
 
 ## What this does and does not establish
 

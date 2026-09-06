@@ -119,7 +119,7 @@ def cmd_validate(path: Path) -> int:
     return 0
 
 
-def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
+def _read_bundle(path: Path, *, publishes: bool = False) -> tuple[int, canonical.Bundle | None, str]:
     """Parse `path`. Returns (rc, model, basename). rc 2 on failure."""
     rc, text, name = _read_document(path)
     if rc != 0:
@@ -151,16 +151,27 @@ def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
     # point of preserving what it does not recognise. The defect is the
     # SILENCE, not the acceptance. So: rc unchanged, stdout unchanged, and the
     # verdict said out loud on stderr, where it cannot contaminate a pipe.
-    # Scoped to R3.5 deliberately. A first attempt warned on EVERY validation
-    # error, which drowned `diff` in R3.1-R3.3 notes about a document whose
-    # only sin was record order -- and order is precisely what `diff` exists
-    # to report as "not different". R3.5 is categorically unlike the other
-    # rules: it governs what a document CARRIES OUT INTO THE WORLD, so
-    # re-emitting a violation is a publish, while a mis-ordered record set is
-    # a semantic question `jstg validate` already answers on demand.
+    # Periodic review 871, H1. The first version of this scoped the warning to
+    # R3.5 for ALL FOUR readers, and so left round 10's own sentence -- "rc 0
+    # with ZERO bytes on stderr, and `hash` published a digest of it" -- still
+    # true for R1.x, R2.x, R3.1-R3.4, R5.1 and R5.2. A document whose only
+    # defect was a bad stg digest was published in silence. That is the class
+    # repaired at one instance, which is this tree's most repeated mistake.
+    #
+    # The R3.5-only scoping was argued from `diff`'s needs: warning on every
+    # error drowns it in R3.1-R3.3 notes about a document whose only sin is
+    # record order, and order is what `diff` exists to call "not different".
+    # That argument is sound for `diff`, and it was never made for the two
+    # commands that PUBLISH. So the scoping now follows the argument instead
+    # of over-reaching it: a publishing reader says everything, a rendering or
+    # comparing one says only what gets carried out into the world.
+    #
+    # `e.rule` rather than `message.startswith`: the spec already numbers an
+    # R5.1a, so an R3.5a would silently join a prefix match.
     result = validate_mod.validate(model)
-    leaks = [e for e in result.errors if e.message.startswith("R3.5")]
-    for e in leaks:
+    say = result.errors if publishes else [e for e in result.errors
+                                           if e.rule == "R3.5"]
+    for e in say:
         print(f"{name}: WARNING: {e.message}", file=sys.stderr)
     return 0, model, name
 
@@ -185,7 +196,8 @@ def cmd_diff(path_a: Path, path_b: Path) -> int:
 
 
 def cmd_canonicalize(path: Path) -> int:
-    rc, model, _name = _read_bundle(path)
+    # publishes: emits the document, or a digest of it. Says everything.
+    rc, model, _name = _read_bundle(path, publishes=True)
     if rc != 0 or model is None:
         return 2
     sys.stdout.write(canonical.write(model))
@@ -193,7 +205,8 @@ def cmd_canonicalize(path: Path) -> int:
 
 
 def cmd_hash(path: Path) -> int:
-    rc, model, _name = _read_bundle(path)
+    # publishes: emits the document, or a digest of it. Says everything.
+    rc, model, _name = _read_bundle(path, publishes=True)
     if rc != 0 or model is None:
         return 2
     digest = hashlib.sha256(canonical.write(model).encode("utf-8")).hexdigest()

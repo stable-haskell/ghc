@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7312,
+  "file_count": 7313,
   "files": [
     {
       "path": ".envrc",
@@ -33246,8 +33246,8 @@
     },
     {
       "path": "oracle/0003/AC-STATUS.md",
-      "bytes": 5985,
-      "sha256": "94e88d168c9f9ef39f4338844ff691e46ba797751bf49a632ff6deae25f31c7a"
+      "bytes": 6060,
+      "sha256": "f829085b960ab87263af82f2ab44788cf091c5603082ab0bed0386160584b059"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md",
       "bytes": 4663,
-      "sha256": "2590bf6ee7af49042cb71dc4afafca507289934153628a5824d4d8e380867734"
+      "sha256": "6c61af593fe502202d5c1788e09d39ac2e25de5ed19e898c100cae0b640dc5b2"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md",
@@ -33375,6 +33375,11 @@
       "sha256": "df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-periodic-review-871/REPORT.md",
+      "bytes": 17279,
+      "sha256": "edc681e4f4f0389ef08e009b52e8d4171d9c2387bcd62dd4c45cfcecb473ceb1"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md",
       "bytes": 2860,
       "sha256": "5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e"
@@ -33406,8 +33411,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md",
-      "bytes": 8312,
-      "sha256": "fd6d7d9b7388efde3a064f7851335c6f052c8770679189ea84b24e7023eba96e"
+      "bytes": 10071,
+      "sha256": "eaba91a46633302d90a7ea0fc54dad9cedd5f472d7757a1a3adad0e3a8d6f8b3"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py",
@@ -34221,8 +34226,8 @@
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 13175,
-      "sha256": "4533f488ea0fea8c795468d60e154e251b32eedc64d7aad5d7df72a5f5a368e7"
+      "bytes": 14060,
+      "sha256": "19b0c05fa212c1ff1190b6b173b9bf0713363f36342b60bb0e9e8b32f999afa9"
     },
     {
       "path": "patches/ghc/jstg/features.py",
@@ -34241,8 +34246,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 28117,
-      "sha256": "a842e77c1cf7327fb6e44b95f7e320b2e18b7fb8b200b64890c2702004a52853"
+      "bytes": 30368,
+      "sha256": "2608eb5328b75f6098989d8b1080667a31cd0367a2e8080ccdebb530241c64ff"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
