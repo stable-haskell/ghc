@@ -152,6 +152,32 @@ class DiffTests(unittest.TestCase):
         self.assertNotIn("not different", text)
         self.assertIn("changed magic", text)
 
+    def test_a_duplicated_HEADER_is_a_difference_with_a_body(self) -> None:
+        """AC10 round 6, H1 -- round 5's fix at the sibling it did not sweep.
+
+        _semantic compares sorted headers, so a duplicate IS a difference; the
+        report does dict(a.headers), which collapses it; and the round-5
+        fallback covered records only. Result: a difference announced with an
+        EMPTY body, and with no names the whole return value was "\n".
+        features.check admits a duplicate header, so the CLI reaches this.
+        """
+        for i in range(len(self.model.headers)):
+            with self.subTest(header=self.model.headers[i][0]):
+                other = canonical.Bundle(
+                    self.model.magic,
+                    self.model.headers + (self.model.headers[i],),
+                    self.model.records)
+                text = view.diff(self.model, other, "a.txt", "b.txt")
+                body = [l for l in text.splitlines()
+                        if not l.startswith("diff ")]
+                self.assertTrue(body, f"empty body: {text!r}")
+                self.assertIn("header", body[0])
+        # and unnamed, the degenerate case that returned a bare newline
+        other = canonical.Bundle(self.model.magic,
+                                 self.model.headers + self.model.headers[:1],
+                                 self.model.records)
+        self.assertNotEqual(view.diff(self.model, other), "\n")
+
     def test_a_duplicated_record_is_a_difference(self) -> None:
         """Records were projected through frozenset/dict, so multiplicity was
         invisible: duplicating a record compared equal."""
@@ -254,9 +280,17 @@ class ReadFailureTests(unittest.TestCase):
     """
 
     def _nonutf8(self, d: Path) -> Path:
+        """Invalid ONLY because it cannot be decoded. See test_cli.py's copy.
+
+        AC10 round 6, H2: the previous version carried no `modules` header, so
+        once 52c80e59 made that a refusal, R2.1 produced rc=2 and the fixture
+        stopped measuring the decode. This is the frozen bundle -- which
+        validates -- with undecodable bytes in an `x-` header value.
+        """
         q = d / "not-utf8.txt"
-        q.write_bytes(b"GHC-JVM-ADAPTER-BUNDLE-v0\n"
-            b"unit=\xff\xfe\x00main\n")
+        raw = BUNDLE.read_bytes()
+        head, sep, tail = raw.partition(b"\n")
+        q.write_bytes(head + sep + b"x-probe=\xff\xfe\x00\n" + tail)
         return q
 
     def test_pretty_on_non_utf8_fails_closed(self) -> None:

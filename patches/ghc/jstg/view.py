@@ -229,6 +229,17 @@ def diff(
     # An operator reading that concludes the documents match. They do not.
     # Round 4 repaired the oracle and left the report; this is that sweep.
     if len(lines) <= (1 if (name_a or name_b) else 0):
+        # HEADERS too, not only records. Round 5 swept the record projections
+        # and left this sibling: the report does `dict(a.headers)`, which
+        # collapses a duplicate, while _semantic compares sorted headers and
+        # calls it a difference. So duplicating any header produced a
+        # difference with an EMPTY body -- and with no names, literally "\n".
+        # features.check ADMITS a duplicate header, so the command runs.
+        ha_c, hb_c = Counter(a.headers), Counter(b.headers)
+        for h, n in sorted((hb_c - ha_c).items()):
+            lines.append(f"added header x{n} {h[0]}={h[1]}")
+        for h, n in sorted((ha_c - hb_c).items()):
+            lines.append(f"removed header x{n} {h[0]}={h[1]}")
         ca, cb = Counter(a.records), Counter(b.records)
         for rec, n in sorted((cb - ca).items()):
             lines.append(f"added record x{n} {_show(rec)}")

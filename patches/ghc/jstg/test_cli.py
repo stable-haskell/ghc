@@ -63,11 +63,27 @@ class CliDiagnosticTests(unittest.TestCase):
         self.assertNotIn("/nonexistent/deep", text)
 
     def _nonutf8(self):
+        """A file that is INVALID ONLY because it cannot be decoded.
+
+        AC10 round 6, H2. The first version began `JSTG/1`, so the magic check
+        produced rc=2 whether or not the decode failed. The second began with
+        the valid magic but carried no `modules` header -- and when 52c80e59
+        made that a refusal, R2.1 produced rc=2 instead, disarming the fixture
+        a second time. Both passed for the wrong reason.
+
+        This is the frozen bundle, which validates, with undecodable bytes
+        injected into an `x-` header value. Under latin-1 it decodes and
+        VALIDATES (rc=0); under utf-8 it cannot be read at all. So a handler
+        that stops catching UnicodeDecodeError is the only way rc can be 2.
+        test_the_nonutf8_fixture_is_valid_except_for_its_encoding pins that
+        premise, so a future validator rule cannot silently disarm it again.
+        """
         import tempfile
         d = tempfile.TemporaryDirectory()
         q = Path(d.name) / "not-utf8.txt"
-        q.write_bytes(b"GHC-JVM-ADAPTER-BUNDLE-v0\n"
-            b"unit=\xff\xfe\x00main\n")
+        raw = BUNDLE.read_bytes()
+        head, sep, tail = raw.partition(b"\n")
+        q.write_bytes(head + sep + b"x-probe=\xff\xfe\x00\n" + tail)
         return d, q
 
     def test_non_utf8_fails_closed_at_the_validate_site(self) -> None:

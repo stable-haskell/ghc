@@ -34121,8 +34121,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 17027,
-      "sha256": "9c59ba6de68a165e85e1bd0ac0a4f7ac3bb7e3cb4ce672aae576edee53bf417e"
+      "bytes": 17991,
+      "sha256": "479edb989f53b8d71c608af9bb97c49455d96e11c830cfa3a776b9547f8b081e"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
@@ -34156,8 +34156,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
-      "bytes": 12422,
-      "sha256": "04d00dc67a22b5d5ec6208d8c7026679603c6047152f13980c9aa82df64874d3"
+      "bytes": 14320,
+      "sha256": "79cb534ee35d0e305e45bfb73b28d07d69a7c8b46b5b510a6f7ed83a9106da8b"
     },
     {
       "path": "patches/ghc/jstg/validate.py",
@@ -34166,8 +34166,8 @@
     },
     {
       "path": "patches/ghc/jstg/view.py",
-      "bytes": 7995,
-      "sha256": "152f1be1ebe739a8ac578d2506166ba72adb21c7babc3cafd123ccd0270447bc"
+      "bytes": 8731,
+      "sha256": "599c1f45bfbd4f7e19f115af61bf63ca84fec337c38f053d37d6e0e0f41ac75c"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
