@@ -61,7 +61,21 @@ def check(b: canonical.Bundle) -> Verdict:
     unknown_optional: list[str] = []
     for key, value in b.headers:
         if key in REQUIRE_KEYS:
-            for feat in (f.strip() for f in value.split(",") if f.strip()):
+            named = [f.strip() for f in value.split(",") if f.strip()]
+            # AC10 round 10, M1. An empty generator here made `requires=`,
+            # `requires=,,,` and `requires= ` ACCEPT at rc 0: the loop body
+            # never ran and the `continue` below then skipped the
+            # KNOWN_HEADERS and `x-` checks that would have refused the key.
+            # R2.6 refuses ANY requires value, and a value naming no feature
+            # is still a value.
+            if not named:
+                return Verdict(
+                    "REJECT",
+                    f"header {key!r} names no feature; a {key!r} header that "
+                    "declares nothing is refused rather than ignored, because "
+                    "v1 implements no feature and cannot honour a declaration "
+                    "it cannot read")
+            for feat in named:
                 if feat not in SUPPORTED_FEATURES:
                     return Verdict(
                         "REJECT",
