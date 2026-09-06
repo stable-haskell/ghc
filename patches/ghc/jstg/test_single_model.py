@@ -76,6 +76,77 @@ class SingleModelTests(unittest.TestCase):
             carriers, ["canonical.py:Bundle"],
             f"expected exactly one document model; found {carriers}")
 
+    def test_a_dataclass_cannot_hide_behind_an_alias_or_attribute(self) -> None:
+        """AC10 round 11, MEDIUM 2 -- the detector matched a literal name.
+
+        `test_exactly_one_dataclass_carries_document_meaning` recognises only
+        `@dataclass` and `@dataclass(...)` as ast.Name. Measured: adding a
+        second document dataclass spelled `@dataclasses.dataclass(frozen=True)`
+        SURVIVES the whole gate, and so does an aliased
+        `from dataclasses import dataclass as _dc` with `@_dc(...)`. The plain
+        spelling is correctly killed, so the rule is enforced for the way
+        someone writes it by accident and not for the way someone would write
+        it deliberately.
+
+        The FILE dimension of this rule was already hardened once, when a
+        hand-written module list let a new file carry its own model (periodic
+        review M4, list -> glob). The DECORATOR dimension was left. This is the
+        same class at a second dimension.
+
+        Rather than edit the existing detector, this resolves decorators
+        through each module's own import table, so `dataclasses.dataclass`,
+        `import dataclasses as dc` and `from dataclasses import dataclass as _dc`
+        are all the same thing to it.
+        """
+        offenders: list[str] = []
+        for name in MODULES:
+            tree = self._tree(name)
+
+            # Names bound to dataclasses.dataclass in THIS module.
+            aliases: set[str] = set()
+            modules_named_dataclasses: set[str] = {"dataclasses"}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == "dataclasses":
+                    for a in node.names:
+                        if a.name == "dataclass":
+                            aliases.add(a.asname or a.name)
+                elif isinstance(node, ast.Import):
+                    for a in node.names:
+                        if a.name == "dataclasses":
+                            modules_named_dataclasses.add(a.asname or a.name)
+
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                for dec in node.decorator_list:
+                    target = dec.func if isinstance(dec, ast.Call) else dec
+                    hit = (
+                        (isinstance(target, ast.Name) and target.id in aliases)
+                        or (isinstance(target, ast.Attribute)
+                            and target.attr == "dataclass"
+                            and isinstance(target.value, ast.Name)
+                            and target.value.id in modules_named_dataclasses)
+                    )
+                    # Same exemption the sibling test uses: Result / Error /
+                    # Verdict / FuzzResult are OUTCOMES of reading the model,
+                    # not alternative representations of the document.
+                    if hit and node.name not in {"Result", "Error", "Verdict",
+                                                 "FuzzResult"}:
+                        offenders.append(f"{name}:{node.name}")
+
+        # Control: a resolver that recognised nothing would report no
+        # offenders and pass. The tree HAS exactly one document dataclass --
+        # canonical.Bundle -- so seeing zero means the scan is broken, not
+        # that the tree is clean.
+        self.assertTrue(
+            offenders,
+            "the decorator resolver found NO dataclass at all; canonical.Bundle "
+            "exists, so this scan is broken rather than the tree being clean")
+        self.assertEqual(
+            sorted(offenders), ["canonical.py:Bundle"],
+            "a second dataclass carries document meaning; R1.6 allows exactly "
+            "one semantic model, however the decorator is spelled")
+
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical
         b = canonical.Bundle(magic="M", headers=(("k", "v"),),

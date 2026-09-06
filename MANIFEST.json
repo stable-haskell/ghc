@@ -34296,8 +34296,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 4201,
-      "sha256": "4bb234f137fe9eee0dfaade3ce19837465b1f1fd86e98f945c716f6601be8df9"
+      "bytes": 8005,
+      "sha256": "a7f75ebc6a71302c449ffcbf5e1efd7a07cd33c5a083964d4f5ba9a9b0cdac48"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
