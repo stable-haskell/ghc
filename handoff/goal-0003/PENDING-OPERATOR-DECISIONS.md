@@ -24,7 +24,7 @@ never change acceptance criteria myself.
 | ~~2~~ | **CLOSED by addition.** Rather than repoint the existing fixture, a new test runs four commands on a FAILING document — where a diagnostic actually exists — and asserts the absolute path never appears, with a control proving the diagnostic is emitted. | none needed | done |
 | ~~3~~ | **CLOSED by addition.** The floor is asserted by a new test beside it rather than added to it; verified failing when `module_edges` returns `{}`. | none needed | done |
 | **4** | The handoff-claim walk evaluates **zero** non-exempt claims. | Fix §6 first, then widen. | see §6 |
-| **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines |
+| **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines **+ 1 assertion inverted** — I applied it and measured; my earlier claim that it avoided that was wrong |
 | **6** | The claim regex matches any word after "is", so widening §4 raises ~8 findings of which ~0 are real. | Teach it `until` / `only when` / past tense, then widen §4. | regex + fixtures |
 | **8** | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
@@ -306,8 +306,20 @@ rendering a document a way of carrying it out into the world? `pretty` puts
 the content in front of a human and `feature-inventory` summarises it — both
 arguably publish, and neither has `diff`'s reason for silence. If you agree,
 the change is `publishes=True` for those two only, and `diff` keeps its
-scoping. That is a different edit from the one the entry proposed, and it does
-not require inverting the assertion I flagged.
+
+**Correction, 2026-09-07.** The sentence that stood here said the narrow
+edit "does not require inverting the assertion I flagged". **That was wrong,
+and I found it only by applying the edit and running the suite.** It still
+trips `test_the_PUBLISHING_commands_warn_about_every_rule_not_just_R3_5`,
+whose message is literally *"pretty is not a publishing command"*:
+
+    AssertionError: 'R3.1' unexpectedly found in
+      "bad-digest.txt: WARNING: R3.1: module 'C1Prim' digest ... is not 64
+       lowercase hex" : pretty is not a publishing command
+
+So §5 costs **one assertion inverted**, exactly as the original entry said.
+My audit understated it. The code change is reverted; the decision stands
+unchanged in substance and is now correctly priced.
 
 ### §4 — re-verified, and the obvious fix is the wrong one
 
