@@ -6721,7 +6721,7 @@ f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/ev
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 e9574e0ac0a8e36971eaa87f343a274d4c94d251145dfba8dc59d7c4c28c9118  oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md
 c68d9da8d87bcd5b7c04c5102190cf33e00f7a7f8ad18af356e58acc993fe2e4  oracle/0003/evidence/2026-09-07-cpu-saturation-confound/REMEASUREMENT.md
-d8e1bfe6d788f68d6baf906a09915f99879c355deda0a9a2e56458dacafa7454  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md
+a26ec0434de9e2c7f24ceffcd1adc36b5191c668360fad37f220c113023f32e4  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md
 4192da8c4f909c278133b1823e123a4de8cb053814fb0372f0d30c3d664b9848  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/HOOK-INVESTIGATIONS.md
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md

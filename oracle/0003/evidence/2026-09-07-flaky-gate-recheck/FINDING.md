@@ -60,3 +60,26 @@ they no longer approach the timeout by two orders of magnitude.
 
 `test_optp_stage2_…mkdir_race` was not measured under load, so the direction
 of its load dependence is inferred from the mechanism and is UNRESOLVED.
+
+---
+
+## The sweep this came from, and its null results
+
+Grok audited the twelve CITED evidence directories. This came from sweeping
+the other 41 for findings recorded and never closed — 55 "UNRESOLVED / still
+open / not fixed here" markers. Most were round reports whose findings were
+closed by later rounds. Checked individually:
+
+| finding | verdict |
+|---|---|
+| review 819 **M3** — the claim regex matches one phrasing, not the class | CLOSED, by me, as decision §6 |
+| review 819 **L4** — four `.hs` lack SPDX, no gate checks rule 11 | CLOSED — `test_spdx_headers` covers `.hs`; the 138 without headers are frozen `oracle/0001` evidence with documented exemptions |
+| review 819 **L6** / review 928 **L6** — the reserved-name check is vacuous | **WAS LOST**, recorded twice two reviews apart; closed by addition at `4143cf92` |
+| round 4 **HIGH 4** — `ALLOW_FORMS` admits eight forms R4.1 does not list | CLOSED — measured: nothing in `ALLOW_FORMS` is absent from R4.1's table; `unpackClosure#` appears in the table only as DENIED; three tests pin it both ways |
+| `flaky-gate` — three nix-timeout flakes | **TWO were the confound; one is real and ungated.** Above |
+| the three `hook-*` UNRESOLVED investigations | **EXPLAINED by the confound.** `HOOK-INVESTIGATIONS.md` |
+
+So the "lost findings" hypothesis was largely wrong — one genuinely lost item
+in 41 directories — and the sweep's value came from somewhere else: four
+documents whose conclusions were invalidated by a machine condition nobody
+knew about at the time.
