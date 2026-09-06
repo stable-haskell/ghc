@@ -5,53 +5,58 @@ measured at the time of writing and are reproducible with the commands named.
 
 ## Current state
 
-Measured 2026-09-06 at `b09320cc`. (An audit found the previous version's
-totals were HEAD values while the SHA named an earlier commit; the SHA and
-the numbers must move together or neither can be reproduced.)
+Measured at **HEAD**. No SHA is written here, deliberately.
+
+Periodic review 928, H1. This said "Measured 2026-09-06 at `b09320cc`"
+with a parenthetical warning that the SHA and the numbers must move
+together — directly above numbers from a different commit. Counted at each:
+`review-877` 267, `b09320cc` 282, HEAD 299. **The guard is why.**
+`tests/foundation/test_documented_suite_counts.py` forces the breakdown to
+equal the tree, so the numbers are HEAD values by construction, and nothing
+forces a SHA to follow them. A guard added to stop this drift was the
+mechanism producing it. A SHA written beside guard-enforced numbers can only
+ever be wrong, so there is none.
 
 | AC | criterion (abbreviated) | state |
 |---|---|---|
-| 1 | spec describes every v1 node/rule the corpus uses | DEMONSTRATED |
+| 1 | spec describes every v1 node/rule the corpus uses | **PARTIAL — 4 of 7 categories described; operator decision, handoff §9** |
 | 2 | canonical parse→write byte-stable and idempotent | DEMONSTRATED |
 | 3 | Goal 0002 golden bundles validate, no identity special cases | DEMONSTRATED |
 | 4 | a minimal negative fixture per rule and unknown feature | DEMONSTRATED |
-| 5 | referential/arity/tag/FFI errors rejected before codegen | DEMONSTRATED |
+| 5 | referential/arity/tag/FFI errors rejected before codegen | **PARTIAL — 1 of 8, and the 1 is reading-dependent; operator decision, handoff §7** |
 | 6 | diagnostics carry context, no nondeterministic paths | DEMONSTRATED |
 | 7 | parser/validator fuzzing bounded, no crash or hang | DEMONSTRATED |
 | 8 | unknown optional fields per policy; required features fail closed | DEMONSTRATED |
 | 9 | no binary encoding, no hidden second semantic model | DEMONSTRATED |
 | 10 | independent review maps code to every rule, no unresolved critical/high | **NOT SATISFIED** |
 
-AC10 is not satisfied. Ten rounds have run and each found real defects.
+AC10 is not satisfied. **Eighteen rounds have run**; round 18 is in flight.
+Every round from 10 onward found at least one real defect, and each of 11–17
+refuted the previous round's repair.
 
-Round 10 returned **BLOCKED BY 1 HIGH** and four MEDIUMs. Four are now closed,
-each test-first, each verified by the mutation it was written to kill:
+Periodic review 928, H2. This section used to narrate round 10 and end with
+"AC10 needs an eleventh round" — eight rounds stale, while AC1 and AC5 stood
+recorded above as DEMONSTRATED even though the completion draft graded both
+PARTIAL and the operator handoff carries the decision. Two documents that
+disagree are worse than one that is out of date, and this is the one a reader
+reaches first. It now points at the other rather than paraphrasing it.
 
-| finding | what it was | state |
-|---|---|---|
-| HIGH 1 | canonicalize/hash/pretty/diff re-emitted a document `validate` refuses under R3.5, at rc 0 with zero bytes on stderr | FIXED `cfa64022` |
-| M1 | `requires=`, `requires=,,,`, `requires= ` all accepted; empty generator skipped the later checks | FIXED `1f8f90b8` |
-| M2 | `bundle.cmd_build`'s `if leaks:` gate was wired and untested | FIXED `7eff9726` |
-| M4 | `validate` never named the `x-` headers R2.5 says it MUST | FIXED `58011cc7` |
-| M3 | `bundle-run{1,2,3}.txt` are committed documents violating R3.5 | CLOSED — not a defect `f333eebd` |
-| M5 | H8, `make check` red on a clean clone | OPEN — operator |
+**Current state lives in
+`evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md`**, which
+grades every criterion and names the round-8/9/12 evidence gap. Round reports
+are under `evidence/2026-09-06-ac10-review-<n>/`. Rounds 8, 9 and 12 left no
+directory and survive only in commit messages.
 
-M3 closed as NOT A DEFECT, and my earlier framing of it was wrong. The golden
-bundle carries seven `stg` records and `bundle-run1.txt` carries none: these
-are not v1 documents violating a rule, they are pre-`stg`-record artifacts from
-the F8-era emitter, and their `.build` sidecar preserves that defect verbatim
-by printing `NO_LEAK` over a document containing a path. Nothing validates them
-as v1 documents; AC4 rests today on a live test that builds from the emitter
-and asserts byte-identity across locations; and regenerating them would erase a
-preserved instance of F8 and delete the only tracked non-synthetic leaking
-document, which two tests added this round depend on. No operator decision is
-needed. See `evidence/2026-09-06-r34-r35-tension/`.
+Round 17's finding is the one that changed the approach: the instrument that
+kept failing was the ENUMERATED SET — of names, constructors, node types,
+directories, extensions — and six rounds had each extended one and been beaten
+by its next member. The repair at `338da982` declares what may exist instead.
 
-AC10 needs an eleventh round to confirm the HIGH is closed and nothing new
-arrived with the repairs. Goal 0002's AC10 needed thirteen
-rounds, including one verdict of "can be satisfied" that was issued against a
-tree where the claimed repair had never applied. No verdict is accepted here
-without checking it against the working tree.
+Periodic review 928's own judgement belongs here too: of 6666 lines inserted
+since `review-877`, **128 are production Python**, and three of its five HIGHs
+are errors in the guards rather than in the product. Whether a nineteenth
+round is worth more than deleting the redundant half of the suite is an open
+question for the operator, not a settled one.
 
 Per-AC evidence, with exit codes captured without pipelines:
 
