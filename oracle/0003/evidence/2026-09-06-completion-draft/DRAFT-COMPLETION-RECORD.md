@@ -17,7 +17,7 @@ Measured at `4103e6b2`.
 | 2 | DEMONSTRATED | `test_canonical`, 8 tests; parse→write byte-stable and idempotent, with a live control |
 | 3 | DEMONSTRATED | golden bundle validates rc 0; no GHC-identity special case (`test_validate`, `test_boundary`) |
 | 4 | DEMONSTRATED | one negative fixture per rule; `_assert_only` asserts each trips EXACTLY its own rule |
-| 5 | DEMONSTRATED | 52 tests in `test_validate`; referential, arity, tag, FFI errors refused before codegen |
+| 5 | **PARTIAL — 1 of 8** | AC5 names eight error classes; referential is rejected (R2.2/R3.3/R5.2). The other seven are not, and the reason is the encoding: the document carries a DIGEST of STG, not the forms, so a v1 reader cannot see a RuntimeRep or case/tag error. Criteria question, §7 of the operator handoff |
 | 6 | DEMONSTRATED | `LEAKY`/`LEAK` asserted byte-identical, four scanned surfaces, ten negative fixtures; the arm count checked by a depth-aware parser beside the naive split; `ABSPATH` pinned against widening |
 | 7 | DEMONSTRATED | bounded fuzz with a stated 3/N bound; `--cases < 1` now refused |
 | 8 | DEMONSTRATED | `x-` accepted, named in the verdict, never interpreted (both directions + control) |

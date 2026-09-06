@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 6589,
-      "sha256": "1fa28ff792c784f54507d1edc05bfa4a69aa934db0315027172145201bbaec6f"
+      "bytes": 8465,
+      "sha256": "80592bcb18d1de56b99d2cef973714d3f96f1be857e7453b27f63041c380ce68"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33341,8 +33341,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 6027,
-      "sha256": "92ec04ae64e78caf028032d93666ec7327bc41433f18bafa160605080879e845"
+      "bytes": 6237,
+      "sha256": "3495c00b5cdc5d46ca9e64bff849f8ca429dbf21bce893602a84c891367f5516"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",

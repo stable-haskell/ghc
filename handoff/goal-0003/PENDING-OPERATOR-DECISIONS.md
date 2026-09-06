@@ -1,11 +1,12 @@
-# Goal 0003 — six decisions, all of them yours, all of them test changes
+# Goal 0003 — seven decisions, all of them yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
 ## Why this file exists
 
-Six findings are blocked on the same rule: *never weaken a test; test changes
-need explicit operator approval.* Each is recorded in its own evidence
+Six findings are blocked on the same rule — *never weaken a test; test
+changes need explicit operator approval* — and a seventh, §7, is not a test
+change at all but a question about an acceptance criterion. Each is recorded in its own evidence
 directory with a reproducer, and reading twelve directories to learn what is
 being asked of you is a poor trade. This is the list.
 
@@ -98,7 +99,41 @@ gate whose false positives are resolved by editing accurate prose teaches
 exactly this, and it has now taught it to me. Details in
 `evidence/2026-09-06-handoff-claim-gate/`.
 
-## 7. Two flaky tests needing OPPOSITE remedies
+## 7. AC5 names eight error classes and one is rejected — a CRITERIA question
+
+This is new, and it is different in kind from the rest of this list. Everything
+else here is a test that could be stronger. This is a criterion the design may
+not be able to satisfy at all.
+
+AC5, verbatim: *"Referential, arity/application, RuntimeRep, case/tag,
+control-flow, safe-point/live-root, trace-descriptor, and FFI-profile errors
+are rejected before codegen."* Eight classes. Measured, **one** is rejected:
+referential, via R2.2 / R3.3 / R5.2.
+
+The reason is structural rather than an oversight. A v1 document carries
+`stg <module> <sha256>` — a DIGEST of the STG body, not the forms. A reader
+cannot reject a RuntimeRep or case/tag error inside a hash. R5.1a already
+admits exactly this shape of limit for a different case and is frozen in the
+spec.
+
+So the choice is between:
+
+* **Narrowing AC5's wording** to what a digest-carrying encoding can check,
+  citing R5.1a. The goal file forbids altering acceptance criteria after
+  results are visible "except through an explicit invalidating revision" —
+  which is precisely what this would be, and it is reserved to you.
+* **Changing the encoding** so the forms travel with the document, which is a
+  v1 encoding change and therefore a version bump under the policy.
+* **Recording AC5 as PARTIAL** in the completion record, naming one of eight,
+  and letting a later goal close it.
+
+I am not choosing. What I have done is stop the completion draft from calling
+AC5 DEMONSTRATED on a test count, and commission an analysis separating which
+of the seven are IMPOSSIBLE under this encoding from any that are merely
+ABSENT and could be written. That distinction is the whole decision, and it
+will be recorded in `evidence/2026-09-06-ac5-possible-vs-absent/`.
+
+## 8. Two flaky tests needing OPPOSITE remedies
 
 Measured across 150 draws, not asserted:
 
