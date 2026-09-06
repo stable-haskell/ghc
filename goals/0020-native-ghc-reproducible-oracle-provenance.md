@@ -53,6 +53,9 @@ alone is not proof.
    documents, this goal, Goal 0000 completion, F13 evidence, and Git
    history.
 2. Verify Goal 0000 is complete and Goal 0001 is blocked on this goal.
+   (STALE AS OF 2026-09-07: a pre-execution instruction from when 0020 was
+   active. 0020 and 0001 are both complete; kept as the record of what was
+   required then.)
 3. Run `make doctor`, `make review-status`, `make resources`,
    `make check`, and `make ready` from a clean `master` checkout.
 4. Complete the 50-commit review first if due.
@@ -204,6 +207,9 @@ attribution. Do not push.
 ## Completion record
 
 - **Outcome:** pending (Goal 0020 remains active; native oracle binary is not bound)
+  (STALE AS OF 2026-09-07: this records the outcome at the time of writing.
+  Goal 0020 is complete. Left as written rather than rewritten, because a
+  record edited to match today is no longer a record.)
 - **Prerequisite commits/artifacts verified:** Goal 0000 complete at `244aa76802020e7fbbd512f602fc2c9eb187a93d`; `ghc-src` rev `2c2ebfa8a18a017f023d3681efc98e6731281abd` narHash `sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=`
 - **Initial commit:** Goal graph `2d7906c`; this activation commit on `master`
 - **Final commit:** pending

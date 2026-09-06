@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -37,10 +38,24 @@ HANDOFF = ROOT / "handoff"
 #: goal-state.json passed clean. Cover is/remains/stays and an optional
 #: "still". A SUPERSEDED marker anywhere in the file used to exempt every
 #: claim; it now applies only to the paragraph that contains the claim.
+#: Periodic review 928 / decision §6. This captured whatever word followed
+#: "is", so "Goal 0001 is a ...", "is the", "is marked", "is not" and
+#: "is unblocked" were all read as status claims. Measured across every tracked
+#: .md outside handoff/ and oracle/: 8 hits, of which roughly none were
+#: contradictions. Only the four real statuses are captured now, which removes
+#: that class outright rather than filtering it afterwards.
 HANDOFF_CLAIM = re.compile(
-    r"Goal\s+(\d{4})\s+(?:is|remains|stays)\s+(?:still\s+)?`?(\w+)`?",
+    r"Goal\s+(\d{4})\s+(?:is|remains|stays)\s+(?:still\s+)?"
+    r"`?(complete|active|blocked|ready)`?\b",
     re.I,
 )
+#: A claim guarded by a condition is not an assertion about the present.
+#: "Goal 0001 stays blocked UNTIL 0020 completes" and "the mission is complete
+#: ONLY WHEN Goal 0019 is complete" are both true statements about the future
+#: that the old pattern read as present-tense contradictions.
+CONDITIONAL = re.compile(
+    r"\b(?:until|only\s+when|only\s+after|once|as\s+soon\s+as|"
+    r"provided\s+that|unless)\b", re.I)
 #: An assertion the author has explicitly retired stays legal.
 STALE_MARK = re.compile(r"STALE AS OF|SUPERSEDED|no longer true", re.I)
 
@@ -64,11 +79,37 @@ def _offending_handoff_claims(
     for para in _paragraphs(text):
         stale = bool(STALE_MARK.search(para))
         for m in HANDOFF_CLAIM.finditer(para):
+            # The sentence, not the paragraph: a conditional three sentences
+            # away says nothing about this claim.
+            starts = para.rfind(".", 0, m.start()) + 1
+            ends = para.find(".", m.end())
+            sentence = para[starts:ends if ends != -1 else len(para)]
+            if CONDITIONAL.search(sentence):
+                continue
             goal, claimed = m.group(1), m.group(2).lower()
             actual = (by_id.get(goal) or "").lower()
             if actual and claimed != actual and not stale:
                 offenders.append((goal, claimed, actual))
     return offenders
+
+
+
+def _claim_documents() -> list[Path]:
+    """Every tracked Markdown document that could carry a goal-status claim.
+
+    Tracked, so an untracked scratch file cannot redden the gate. `oracle/` is
+    excluded for the reason it is excluded everywhere here: it is captured
+    EVIDENCE, and a record of what was once true is not a claim about now.
+    """
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.md"], cwd=str(ROOT),
+        capture_output=True, text=True, check=True).stdout
+    paths = [q for q in out.split("\0") if q]
+    if len(paths) < 20:
+        raise AssertionError(
+            f"found only {len(paths)} tracked .md files; a sweep over an "
+            "almost-empty set passes while reading nothing")
+    return [ROOT / q for q in paths if not q.startswith("oracle/")]
 
 
 class GoalStatusConsistencyTests(unittest.TestCase):
@@ -90,7 +131,18 @@ class GoalStatusConsistencyTests(unittest.TestCase):
             self.skipTest("no handoff/ tree")
         by_id = {g["id"]: g.get("status") for g in self.state["goals"]}
         offenders = []
-        for doc in sorted(HANDOFF.rglob("*.md")):
+        # Decision §4. The walk covered handoff/ alone -- 3 documents, 1
+        # matched claim, and that claim stale-marked, so it evaluated ZERO
+        # non-exempt claims and asserted an empty list over an empty set. This
+        # file's own comment says the defect it was written for appeared "in a
+        # directory it did not read".
+        #
+        # Widening was blocked by §6: the old pattern captured whatever word
+        # followed "is", so a wider walk raised 8 findings of which roughly
+        # none were real. With the pattern narrowed to actual statuses and
+        # conditionals excluded, the same sweep raises 2, both genuine and now
+        # stale-marked. Measured before widening, not after.
+        for doc in sorted(_claim_documents()):
             text = doc.read_text(encoding="utf-8")
             for goal, claimed, actual in _offending_handoff_claims(text, by_id):
                 offenders.append(

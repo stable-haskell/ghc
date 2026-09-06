@@ -6,7 +6,8 @@ Branch: `agent/grok/0001-interface-map`
 HEAD: `ab28f3c Repair review-646 P1-1/P1-2 and complete cd2cde2's manifest`
 
 This is a map of what exists and who may write it. It is not a spike plan
-and does not propose acceptance thresholds. Goal 0001 is `ready` in
+and does not propose acceptance thresholds. STALE AS OF 2026-09-07: Goal 0001 is complete; the sentence below records
+the state when this map was written. Goal 0001 is `ready` in
 `state/goal-state.json:22`, not `active`. `state/leases.json` has
 `"leases": []`.
 

@@ -6,10 +6,13 @@ Read time: about four minutes. Everything else that could be closed has been.
 ## Decision sheet — all twelve, answerable in one pass
 
 Goal 0003 cannot close without these. Nothing here needs investigation: each
-row is measured, and the detail is in the section named. **Nine remain: four
-criteria or encoding questions, five test changes.** Three were closed without
-you — §8 by re-measurement, §2 and §3 by ADDING a test rather than amending
-one, which is the move that stays inside the standing rules. Every one is blocked on the
+row is measured, and the detail is in the section named. **Seven remain: four criteria
+or encoding questions (§7, §9, §10, §11) and three test changes (§1, §5,
+§12).** Five were closed without you — §8 by re-measurement, §2 and §3 by
+ADDING a test beside one that could not fail, and §6 and §4 by narrowing a
+matcher and widening a walk, neither of which inverts an assertion. Every one
+was found by MEASURING the claim rather than reasoning about it; §5 was
+measured too, and the measurement proved my own pricing wrong. Every one is blocked on the
 same two standing rules — never weaken a test without explicit approval, and
 never change acceptance criteria myself.
 
@@ -23,9 +26,9 @@ never change acceptance criteria myself.
 | **1** | **H8** — `make check` is red on a clean clone; it hides 14 of 17 checks and blocks Goal 0004's gate. | Retire the sentinel row; the property survives in `test_a_fresh_disabled_run_passes_on_a_clean_checkout`. | 1 test row |
 | ~~2~~ | **CLOSED by addition.** Rather than repoint the existing fixture, a new test runs four commands on a FAILING document — where a diagnostic actually exists — and asserts the absolute path never appears, with a control proving the diagnostic is emitted. | none needed | done |
 | ~~3~~ | **CLOSED by addition.** The floor is asserted by a new test beside it rather than added to it; verified failing when `module_edges` returns `{}`. | none needed | done |
-| **4** | The handoff-claim walk evaluates **zero** non-exempt claims. | Fix §6 first, then widen. | see §6 |
+| ~~4~~ | **CLOSED with §6.** The walk now covers every tracked `.md` outside `oracle/`, not 3 files; verified catching a contradiction planted in `docs/roadmap/` — the class of directory it did not read. | none needed | done |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines **+ 1 assertion inverted** — I applied it and measured; my earlier claim that it avoided that was wrong |
-| **6** | The claim regex matches any word after "is", so widening §4 raises ~8 findings of which ~0 are real. | Teach it `until` / `only when` / past tense, then widen §4. | regex + fixtures |
+| ~~6~~ | **CLOSED.** Pattern narrowed to the four real statuses and conditionals excluded: the sweep went **8 findings → 2**, both genuine and now stale-marked. No existing assertion inverted — measured, all 10 tests pass. | none needed | done |
 | **8** | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
 **If you answer only one, make it §11.** It is the single blocker on AC10, and

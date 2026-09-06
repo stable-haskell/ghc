@@ -46,8 +46,8 @@
     },
     {
       "path": "agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md",
-      "bytes": 19827,
-      "sha256": "55b6bc363e98bc038fedc71dc7ba75b946f76903944fd0da7fa33afa021b6dd6"
+      "bytes": 19938,
+      "sha256": "7b2688c3803ba07cc7630a9c74c2335079c5b560d656061c16131fc6ff74845b"
     },
     {
       "path": "agent-scratch/goal-0001/TASK-INTERFACE-MAP.md",
@@ -526,8 +526,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 26611,
-      "sha256": "a51d0324f13d9cc4b8ecd299453981825fe7619465d71a0f6de2f12e4094f6e6"
+      "bytes": 26985,
+      "sha256": "26096603b8d09c1f3ec657e342293d4c208827ac7bc3b3efbb426639244ba9d1"
     },
     {
       "path": "goals/INDEX.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 32430,
-      "sha256": "3ef1d1061f2f67f6e4306deaf40d85f75b4641af0fb8b0a0d4c85d1d9d3d4b76"
+      "bytes": 32843,
+      "sha256": "4354444bfe9b6a3e706380bf66dfd1a090312a531f7e45a41fbfeeef10a0fdd6"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -35561,8 +35561,8 @@
     },
     {
       "path": "tests/foundation/test_goal_status_consistency.py",
-      "bytes": 8192,
-      "sha256": "a4732bbb53fca664e5807770ef180ba0455ab5cc0c71a499f634fdbda927e39c"
+      "bytes": 11000,
+      "sha256": "d01f8948ee04f8f94be892cbf9981f0330270bc7dbe06ae40a751637d7857be1"
     },
     {
       "path": "tests/foundation/test_leases.py",
