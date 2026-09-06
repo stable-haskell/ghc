@@ -99,3 +99,32 @@ tests were green. Goal 0002's AC10 took thirteen rounds and one of its verdicts
 was issued against a tree where the credited repair had never applied. AC10's
 row above stays NOT SATISFIED until a fresh review says otherwise and that
 verdict is checked against the working tree.
+
+## Artifacts
+
+**53 directories under `oracle/0003/evidence/`.** Twelve are cited by this
+record, `AC-STATUS.md` or the operator handoff; the rest are the working
+record. The load-bearing ones:
+
+* **AC10 review rounds**, `../2026-09-06-ac10-review-<n>/` — rounds
+  1, 2, 3, 4, 5, 6, 7, 10, 11, 13, 14, 15, 16, 17, 18 present.
+  **Rounds 8, 9, 12 left no directory** and survive
+  only in commit messages; that gap is stated in AC10's row rather than
+  papered over.
+* **Periodic whole-tree review**, `../2026-09-06-periodic-review-928/` — 5
+  HIGH, 10 MEDIUM, 10 LOW from a cleared context, and the source of the ratio
+  finding: 128 of 6666 lines inserted in its range were production Python.
+* **Criteria analyses** — `../2026-09-06-ac5-possible-vs-absent/`,
+  `../2026-09-06-ac1-seven-categories/`, `../2026-09-07-h5-two-problems/`.
+  Each splits a criterion that had been recorded as a single verdict.
+* **H8 and the clean-clone floor** — `../2026-09-06-h8-clean-checkout/`,
+  `../2026-09-06-h8-reproducible/`,
+  `../2026-09-06-cache-retarget-feasibility/`.
+* **Measurement corrections** — `../2026-09-07-cpu-saturation-confound/`,
+  which records that ten orphaned busy-loops saturated all ten cores for
+  eighteen hours and that every wall-clock number of 2026-09-06 was taken
+  under them, with the idle re-measurement beside it.
+
+**The operator handoff, `handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md`, is
+an artifact of this goal and not a loose end.** It carries the decisions this
+record cannot make, each priced by measurement.
