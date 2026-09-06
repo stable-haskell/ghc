@@ -520,6 +520,50 @@ class ValidateTests(unittest.TestCase):
             "control failed: a defective document with an x- header was "
             "accepted, so the acceptance above proves nothing")
 
+    def test_a_GHC_named_module_gets_no_special_treatment(self) -> None:
+        """AC1-AC9 adversarial review, AC3 -- enforced by a four-name denylist.
+
+        AC3 requires the golden bundles to validate "without special cases tied
+        to GHC object identities". That was enforced by
+        `test_no_rule_mentions_a_ghc_object_identity`, an AST scan for four
+        literal names: Unique, getKey, nameUnique, getUnique. Measured: a
+        hardcoded `if mod == "GHC": continue` inserted before R2.2's membership
+        check SURVIVED all 54 tests in this file, and a document exporting
+        `GHC.Int` then produced ZERO errors. `getOccName = None` survived too.
+
+        A denylist of four identifiers is not "no special cases"; it is "not
+        those four". So this asks the question behaviourally instead: a module
+        whose name looks like GHC's must be validated exactly like any other.
+        A syntactic scan can be walked around by choosing a fifth name; a
+        behavioural assertion cannot, because the special case has to CHANGE
+        THE ANSWER to be worth adding.
+        """
+        # An export naming an undeclared module is an R2.2 violation. The
+        # module happens to be called GHC, which must not matter.
+        recs = self.model.records + (("export", ("GHC.Int",)),)
+        r = validate.validate(
+            canonical.Bundle(self.model.magic, self.model.headers, recs))
+        self.assertTrue(
+            r.errors,
+            "an export naming an undeclared module GHC was accepted; a "
+            "GHC-named module is being special-cased somewhere")
+        self.assertTrue(
+            any(e.rule == "R2.2" for e in r.errors),
+            f"expected R2.2 for an undeclared module, got "
+            f"{[e.rule for e in r.errors]}")
+
+        # Control: the identical shape with an ordinary name must fail the
+        # same way, so the assertion above is about membership and not about
+        # anything peculiar to the string "GHC".
+        recs2 = self.model.records + (("export", ("Zzz.Int",)),)
+        r2 = validate.validate(
+            canonical.Bundle(self.model.magic, self.model.headers, recs2))
+        self.assertEqual(
+            sorted({e.rule for e in r.errors}),
+            sorted({e.rule for e in r2.errors}),
+            "a GHC-named module produced a different verdict from an "
+            "ordinary one; that difference IS the special case AC3 forbids")
+
     def test_R2_1_the_not_header_value_is_never_grounds_for_refusal(self) -> None:
         """AC10 round 9, M2. R2.1 says a v1 reader MUST NOT reject a document
         on `not`'s value -- it is provenance, not semantics -- and that was
