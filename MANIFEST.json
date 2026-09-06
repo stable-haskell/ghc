@@ -33691,8 +33691,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 20713,
-      "sha256": "5cf61306aad2bc1f346f520bc7cd6ecb847bb52185a539f5d3cf62255546c3ea"
+      "bytes": 23419,
+      "sha256": "51c424c8062457610b9fd5de700d396da53b68a278dfd172138c92124e63edca"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",

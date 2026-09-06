@@ -134,6 +134,68 @@ class BundleTests(unittest.TestCase):
             "the new arm to test_leak_detects_every_arm_it_claims_to and "
             "update this count.")
 
+    @staticmethod
+    def _top_level_alternations(pattern: str) -> int:
+        """Count `|` at nesting depth zero, outside character classes.
+
+        Periodic review 871, L5. The sibling test above counts arms with
+        `pattern.split("|")`, which is right for today's pattern and wrong for
+        a plausible tomorrow's: a `|` inside `[...]` or inside a group is not
+        an alternation, and one there would make the canary miscount in either
+        direction -- silently passing a seventh arm, or failing over a sixth
+        that never changed.
+        """
+        depth = in_class = 0
+        escaped = False
+        arms = 1
+        for ch in pattern:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif in_class:
+                if ch == "]":
+                    in_class = 0
+            elif ch == "[":
+                in_class = 1
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "|" and depth == 0:
+                arms += 1
+        return arms
+
+    def test_the_arm_count_survives_a_pipe_inside_a_class_or_group(self) -> None:
+        """L5 -- the canary is right today and fragile by construction.
+
+        This does not replace the split-based count; it stands beside it, so
+        the two must agree on the real pattern, and it demonstrates on
+        synthetic patterns that the split is the one that breaks.
+        """
+        real = bundle.LEAK.pattern
+        self.assertEqual(
+            self._top_level_alternations(real), len(real.split("|")),
+            "the robust count and the naive split disagree on the SHIPPED "
+            "pattern; the sibling canary's number is the one to trust only "
+            "while they agree")
+        self.assertEqual(self._top_level_alternations(real), 6)
+
+        # Control: the two methods must actually differ somewhere, or this
+        # test is an elaborate restatement of the split. Each case below is a
+        # shape a future arm could plausibly take.
+        for pattern, arms in (
+            (r"a|[b|c]", 2),        # pipe inside a character class
+            (r"a|(b|c)", 2),        # pipe inside a group
+            (r"a|b\|c", 2),         # escaped pipe, a literal '|' to match
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self._top_level_alternations(pattern), arms)
+                self.assertNotEqual(
+                    len(pattern.split("|")), arms,
+                    f"{pattern!r} was meant to break the naive split and did "
+                    "not; pick a case that actually distinguishes them")
+
     def test_leak_and_leaky_are_the_same_pattern(self) -> None:
         """The property the repair's own comment says is the point, asserted.
 
