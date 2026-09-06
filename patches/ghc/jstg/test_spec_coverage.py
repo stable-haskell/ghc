@@ -232,6 +232,90 @@ class SpecCoverageTests(unittest.TestCase):
                 uncited.append(f"{rid} (cannot resolve {bad})")
         self.assertEqual(uncited, [], f"rules with no exercising artifact: {uncited}")
 
+    #: The rules v1 defines. AC10 round 6, H3: R5.2 could be demoted out of
+    #: the `**Rn.n**` heading form entirely and nothing failed, and a NEW
+    #: normative rule could be added with no code at all. Both are edits to
+    #: what the reader must implement, so both must be deliberate edits here.
+    #: Document order, which is NOT numeric order: R4.4 precedes R4.3 because
+    #: R4.4 was added beside the table it belongs to.
+    RULE_IDS = (
+        "R1.1", "R1.2", "R1.3", "R1.4", "R1.5", "R1.6",
+        "R2.1", "R2.2", "R2.3", "R2.4", "R2.5", "R2.6",
+        "R3.1", "R3.2", "R3.3", "R3.4", "R3.5",
+        "R4.1", "R4.2", "R4.4", "R4.3",
+        "R5.1", "R5.1a", "R5.2",
+    )
+
+    def _rule_span(self, rule: str) -> str:
+        """The text of one rule, up to the next rule heading."""
+        starts = [(m.group(1), m.start()) for m in
+                  re.finditer(r"^\*\*(R\d+\.\d+a?)\b", self.text, re.M)]
+        for i, (rid, pos) in enumerate(starts):
+            if rid == rule:
+                end = starts[i + 1][1] if i + 1 < len(starts) else len(self.text)
+                return self.text[pos:end]
+        raise AssertionError(f"rule {rule} not found")
+
+    def test_the_rule_set_is_pinned(self) -> None:
+        """Adding or removing a normative rule is a deliberate edit.
+
+        The widened pattern also fixes something the pin exposed: the module's
+        own RULE regex is `^\*\*(Rn.n)\*\*`, which never matched **R5.1a**,
+        because that heading reads `**R5.1a — SCOPE...**` and the id is not
+        followed by `**`. R5.1a has therefore been absent from every rule
+        enumeration in this file, including the citation check -- a normative
+        rule that no coverage test has ever seen.
+        """
+        found = re.findall(r"^\*\*(R\d+\.\d+a?)\b", self.text, re.M)
+        self.assertEqual(tuple(found), self.RULE_IDS)
+        self.assertIn("R5.1a", found)
+
+    def test_spec_constants_match_the_code(self) -> None:
+        """AC10 round 6, H3 -- AC10's own subject.
+
+        11 of 14 spec mutations survived the whole suite: the magic string,
+        the scheme name, R5.1's normative reason, R4.3's "line 0", R4.4's
+        `\j`, R2.1's key list. validate.py's header says "A rule with no check
+        here, or a check with no rule there, is a defect: the spec's coverage
+        test holds the other direction." That claim was false -- the
+        code->spec direction is pinned, spec->code was not pinned at all. A
+        normative constant the reader does not agree with is a rule nothing
+        enforces, however carefully it is written.
+        """
+        import features
+        import validate as _v
+        # Scoped to the rule that DEFINES each constant, not the whole
+        # document. My first version asserted the value appeared anywhere,
+        # and changing R2.3's `module.occ` still passed because the string
+        # occurs in R3.2's prose as well -- the identical defect the corpus
+        # form test was tightened for, reintroduced two tests later.
+        pairs = [
+            ("R1.2", features.MAGIC),
+            ("R2.3", _v.SCHEME),
+            ("R5.1", _v.DENIED_FORM),
+            ("R5.1", _v.REFUSAL_REASON),
+        ]
+        for rule, value in pairs:
+            with self.subTest(rule=rule, constant=value):
+                span = self._rule_span(rule)
+                self.assertIn(
+                    f"`{value}`", span,
+                    f"{rule} does not name {value!r}, which the code uses")
+        # R2.1's defined key list, read off the rule rather than assumed.
+        r21 = self.text[self.text.index("**R2.1**"):self.text.index("**R2.2**")]
+        keys = set(re.findall(r"`([a-z]+)`", r21)) & set(features.KNOWN_HEADERS)
+        self.assertEqual(
+            keys, set(features.KNOWN_HEADERS),
+            "R2.1 does not name every key features.KNOWN_HEADERS admits")
+        # R4.3's normative line number.
+        r43 = self.text[self.text.index("**R4.3**"):]
+        r43 = r43[:r43.index("\n\n")]
+        self.assertIn("line 0", r43,
+                      "R4.3 no longer says line 0, but refuse.py still emits it")
+        # R4.4's join-binder marker.
+        r44 = self.text[self.text.index("**R4.4**"):]
+        self.assertIn("`\\j`", r44[:r44.index("\n\n")])
+
     def test_every_applied_corpus_form_is_specified(self) -> None:
         """R4.1 must list exactly what the corpus applies -- no more, no less.
 
