@@ -33531,8 +33531,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 13251,
-      "sha256": "effeede8c3c39057189d4376244dc3f106f8acaacf9731590c3a6853fe56446a"
+      "bytes": 16980,
+      "sha256": "e8d1bb604e593707cb307a3f000202b5f75a4d1fc35bc10bba79d6a4f1ace478"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
@@ -34126,8 +34126,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 17991,
-      "sha256": "479edb989f53b8d71c608af9bb97c49455d96e11c830cfa3a776b9547f8b081e"
+      "bytes": 20242,
+      "sha256": "059c1c7cb390a9e05874f845fde9921f42bc24b3c27fbcaae32cf3b8d77cc9e6"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",

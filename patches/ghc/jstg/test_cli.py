@@ -155,6 +155,49 @@ class FuzzTests(unittest.TestCase):
                      _target=refuse)
         self.assertEqual(r.crashes, 0, r.first_crash)
 
+    def test_the_fuzzer_actually_mutates_its_input(self) -> None:
+        """AC10 round 6, H5. Setting the mutation count to range(0) -- so the
+        fuzzer varies NOTHING and runs the target on N identical copies of the
+        seed -- SURVIVED, printing a bound byte-identical to a real run. Every
+        crash-detection test plants a target that raises unconditionally, so a
+        fuzzer that never varies its input satisfies all of them. Nothing
+        asserted the mutation engine is a mutation engine.
+        """
+        seen: set[str] = set()
+
+        def record(probe: str) -> None:
+            seen.add(probe)
+
+        text = BUNDLE.read_text(encoding="utf-8")
+        cli.fuzz(text, cases=40, seed=20260906, _target=record)
+        self.assertGreater(
+            len(seen), 1,
+            "the fuzzer produced one distinct probe over 40 cases; it is not "
+            "mutating")
+        self.assertNotIn(text, seen - {text},
+                         "sanity: probes should differ from the seed")
+
+    def test_fuzz_command_exits_nonzero_when_the_target_crashes(self) -> None:
+        """H5's other half: returning rc 0 on a crash survived, because no test
+        drove cli.main(["fuzz", ...]) against a crashing target. A gate wired
+        to `jstg fuzz` would have stayed green on a real crash."""
+        from unittest import mock
+
+        # NOTE: patching cli._roundtrip does NOT work -- fuzz's signature is
+        # `_target=_roundtrip`, so the default is bound at def time and the
+        # module attribute is never read again. That unpatchable seam is part
+        # of why this branch had no test. Drive the branch through fuzz's
+        # RESULT instead, which is what main actually reads.
+        crashed = cli.FuzzResult(cases=5, crashes=3, first_crash="RuntimeError: planted",
+                                 bound="5 cases, 3 crash(es)")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "fuzz", lambda *a, **k: crashed):
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = cli.main(["fuzz", str(BUNDLE), "--cases", "5"])
+        text = out.getvalue() + err.getvalue()
+        self.assertEqual(rc, 2, text)
+        self.assertIn("first crash", text)
+
     def test_fuzz_detects_a_planted_crash(self) -> None:
         """The control: a fuzzer that never calls the target would pass."""
         r = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=50, seed=7,

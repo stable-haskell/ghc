@@ -18,6 +18,8 @@ import identity  # noqa: E402
 
 ROOT = HERE.parents[2]
 DUMPS = ROOT / "patches/ghc/corpus/observed"
+BUNDLE_TEXT = (ROOT / "patches/ghc/corpus/observed/bundle.txt").read_text(
+    encoding="utf-8")
 CORPUS = ROOT / "oracle/0002/corpus"
 
 
@@ -35,6 +37,73 @@ class BundleTests(unittest.TestCase):
         )
         reasons = bundle.assert_membership(text)
         self.assertTrue(any("C7Reject" in r for r in reasons))
+
+    def test_every_membership_predicate_is_individually_asserted(self) -> None:
+        """AC10 round 6, H4. assert_membership is the fail-closed gate AC4
+        rests on and five of its six predicates could be deleted with the
+        suite green. The one fixture above hands in a text that trips at least
+        three of them and asserts only `any("C7Reject" in r)` -- and BOTH
+        "missing status for C7Reject" and "C7Reject not REFUSE" contain that
+        substring, so it cannot show which check fired.
+
+        Each case below starts from the frozen bundle, which yields NO reasons,
+        and breaks exactly one thing. The expected reason list is asserted
+        exactly, so deleting any single predicate fails here.
+        """
+        base = BUNDLE_TEXT
+        self.assertEqual(bundle.assert_membership(base), [],
+                         "the frozen bundle must satisfy every predicate, or "
+                         "these one-defect variants prove nothing")
+        drop = lambda pred: "\n".join(
+            l for l in base.splitlines() if not pred(l)) + "\n"
+        cases = [
+            ("", ["EMPTY_BUNDLE"]),
+            (base.split("\n", 1)[1], ["missing magic"]),
+            (base.replace("modules=C1Prim", "modules=CZZZ", 1),
+             ["modules line missing expected seven-module set"]),
+            (drop(lambda l: l.startswith("status\tC3Clos")),
+             ["missing status for C3Clos", "C3Clos not ACCEPT"]),
+            (base.replace("status\tC1Prim\tACCEPT", "status\tC1Prim\tREFUSE", 1),
+             ["C1Prim not ACCEPT"]),
+            (base.replace("status\tC7Reject\tREFUSE", "status\tC7Reject\tACCEPT", 1),
+             ["C7Reject not REFUSE"]),
+            (drop(lambda l: l.startswith("export\t")), ["no export lines"]),
+        ]
+        for text, want in cases:
+            with self.subTest(want=want[0]):
+                self.assertEqual(bundle.assert_membership(text), want)
+
+    def test_a_failing_predicate_stops_the_build_before_MEMBERSHIP_OK(self) -> None:
+        """The other half of H4: ignoring assert_membership's result -- so
+        MEMBERSHIP_OK printed unconditionally -- also survived.
+
+        Driven by making the predicate REPORT, not by feeding a bad dump: a
+        malformed dump makes build_text raise and cmd_build returns 2 before
+        the membership gate is reached, so such a fixture asserts rc 2 and no
+        MEMBERSHIP_OK while never exercising this branch at all. My first
+        version did exactly that and the mutation survived it.
+        """
+        import io
+        from unittest import mock
+        from contextlib import redirect_stdout, redirect_stderr
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(bundle, "assert_membership",
+                               lambda _t: ["planted reason"]):
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = bundle.main(["build", "--corpus", str(CORPUS),
+                                  "--dumps", str(DUMPS)])
+        text = out.getvalue() + err.getvalue()
+        self.assertEqual(rc, 2, text)
+        self.assertNotIn("MEMBERSHIP_OK", out.getvalue())
+        self.assertIn("planted reason", text)
+
+        # Control: with no reasons the build proceeds past the gate.
+        out2, err2 = io.StringIO(), io.StringIO()
+        with mock.patch.object(bundle, "assert_membership", lambda _t: []):
+            with redirect_stdout(out2), redirect_stderr(err2):
+                bundle.main(["build", "--corpus", str(CORPUS),
+                             "--dumps", str(DUMPS)])
+        self.assertIn("MEMBERSHIP_OK", out2.getvalue())
 
     def test_leak_detects_every_arm_it_claims_to(self) -> None:
         """AC10 round 6, H6. The round-5 M4 repair widened validate.LEAKY AND
