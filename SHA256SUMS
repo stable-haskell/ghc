@@ -6671,7 +6671,8 @@ ceb25ae71e595461de82c4162536801d9c5676db7db00f3a419813564aa265cf  oracle/0003/ev
 df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d  oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md
 5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e  oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md
 c3c1593f35b8b1cfcdc1aeebb93d9031a9c6b6e5495e252db1e4c14294c5d8b8  oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md
-d93021a7398d1e05bd9d56e9f534048e0f4ee1454c0bb459f4055d333e6a27c2  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
+fd6d7d9b7388efde3a064f7851335c6f052c8770679189ea84b24e7023eba96e  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
+f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json

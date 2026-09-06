@@ -129,3 +129,57 @@ path is exactly what a gate exists to catch.
 Both faults share one root: a value with 36 copies, guarded by tests that
 nothing runs. Fixing the 34 pins without gating them restores green and
 restores the same blindness. The gate is the fix; the pins are the symptom.
+
+## SECOND CORRECTION: not a regression from health, a discipline never kept
+
+`check_live_sha.py` in this directory implements the guard proposed above:
+every module binding `LIVE = ROOT / "<path>"` and `LIVE_SHA = "<hex>"` must pin
+the digest of the file `LIVE` names. Running it changes the story twice.
+
+**All 36 pins are stale, not 34.** The live digest of `nix/optp_out_stable.py`
+today is `4dc4e509…`, which matches neither `de900dd4…` (34 modules) nor
+`594d9b63…` (2 modules). The file moved again after `510e8193`, so even the two
+that commit updated are now wrong. Restricting to modules that pin `LIVE_SHA`
+against a file they name:
+
+    checked=33  stale=33
+
+Zero of thirty-three agree with the file they claim to digest, and they have
+drifted into ELEVEN distinct values.
+
+**And it was never green.** Sampling history:
+
+    1259a0b1  2026-09-06  checked=33 stale=33
+    019dc32f  2026-09-05  checked=33 stale=33
+    22e9074c  2026-08-31  checked=33 stale=33
+    88a25070  2026-08-26  checked=33 stale=33
+    c8691d04  2026-08-24  checked=24 stale=22
+    d35e58a8  2026-08-21  checked=0  stale=0
+
+The last row is NOT the guard passing. `checked=0` means no module pinned a
+`LIVE_SHA` yet, so exit 0 there is a claim over zero observations and must not
+be read as health. From the moment these pins existed in number, 22 of 24 were
+already stale.
+
+So my "live regression" framing above was too kind to the code and too harsh
+about the moment. Both statements survive, and they are different statements:
+
+- `test_optp_stage2_base_semantic` specifically passed at `9611418d` and broke
+  at `510e8193`. That bisect stands.
+- The `LIVE_SHA` population as a whole has been majority-stale since it
+  appeared. There is no sampled commit where this guard was non-vacuously
+  green.
+
+The second is the more useful fact and the less comfortable one. This is not
+one commit that broke a healthy invariant; it is an invariant that was written
+down 33 times and maintained approximately never.
+
+**Bound:** six samples across roughly 900 commits. Six draws locate nothing
+finely, and they cannot establish that no green window existed between them.
+
+## Status of the guard
+
+`check_live_sha.py` is a demonstration, deliberately NOT wired into any target.
+It exits 1 today by 33 violations. Arming a red gate, or repinning 33 modules
+whose correct values depend on unresolved Goal 0020 semantics, is the
+operator's call and not this goal's.
