@@ -24,6 +24,30 @@ OBSERVED = HERE / "observed"
 WITNESS = "Sentinel.swapTup"
 
 
+class StgBodyFailClosedTests(unittest.TestCase):
+    """AC10 round 6, M5. The missing-banner arm of stg_body had no fixture.
+
+    The prefix-slicing sibling is fixtured (identity PreBannerContentTests).
+    Replacing `raise` with `return text` on a dump that has no banner line
+    survived. R3.1's digest rests on this function.
+    """
+
+    def test_missing_banner_fails_closed(self) -> None:
+        text = "C1Prim.addPrim = \\r [x] x;\n"
+        self.assertNotIn(observe.ADAPTER_HEADER, text)
+        with self.assertRaises(ValueError) as ctx:
+            observe.stg_body(text, observe.ADAPTER_HEADER)
+        self.assertIn("no banner line", str(ctx.exception))
+        self.assertNotIn("before the", str(ctx.exception))
+
+    def test_whitespace_only_prefix_is_kept(self) -> None:
+        """The committed dumps have a blank line ahead of the banner."""
+        banner = f"==================== {observe.ADAPTER_HEADER} ====================\nbody\n"
+        out = observe.stg_body("\n" + banner, observe.ADAPTER_HEADER)
+        self.assertTrue(out.startswith("="))
+        self.assertIn("body", out)
+
+
 class WitnessStrengthTests(unittest.TestCase):
     def test_needles_are_pinned_to_the_shapes_R4_2_names(self) -> None:
         """AC10 round 6, H7. observe.NEEDLES could be emptied ENTIRELY and the

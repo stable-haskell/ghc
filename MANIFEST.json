@@ -33536,8 +33536,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 16980,
-      "sha256": "e8d1bb604e593707cb307a3f000202b5f75a4d1fc35bc10bba79d6a4f1ace478"
+      "bytes": 17626,
+      "sha256": "e4e4e5698b974245fcfeae87305ea27f916334851188e94fa212fcfcdf95cf95"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
@@ -34101,8 +34101,8 @@
     },
     {
       "path": "patches/ghc/identity/test_identity.py",
-      "bytes": 7439,
-      "sha256": "d96c447676d92076f007a39ab4c557acdc6b84619ea18800c2ff8834cdbea810"
+      "bytes": 12019,
+      "sha256": "67086039b3c11c28c1d16016ac7d8edfc73797df1ae614dff462cd29e9a18ebc"
     },
     {
       "path": "patches/ghc/jstg/canonical.py",
@@ -34141,8 +34141,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_properties.py",
-      "bytes": 6575,
-      "sha256": "8442b601bb92d430c9168f570b6f26437ddf480f9b0f8413cfa49ec0ac9d41b0"
+      "bytes": 8842,
+      "sha256": "403a92e1de72b62c7ad827bda6f2fb97d9163208b4d1eea2eacdd25e4f7c8731"
     },
     {
       "path": "patches/ghc/jstg/test_schema.py",
@@ -34286,8 +34286,8 @@
     },
     {
       "path": "patches/ghc/sentinel/test_observe.py",
-      "bytes": 10688,
-      "sha256": "9216bf3af6559e6c9153c3f646f6d88c36e94e5f362f84fe127e64721da5d771"
+      "bytes": 11794,
+      "sha256": "dc906182ba89216692eb2ebca0d862cdb2a06bf0dcf6c8f11f5d1b4eb8ce2c8d"
     },
     {
       "path": "patches/ghc/series",

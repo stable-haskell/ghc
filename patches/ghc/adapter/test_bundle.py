@@ -138,6 +138,19 @@ class BundleTests(unittest.TestCase):
         self.assertTrue(leaks)
         self.assertTrue(any("LEAK" in x for x in leaks))
 
+    def test_committed_bundle_matches_what_build_text_emits(self) -> None:
+        """AC10 round 6, M1. The emitter and the tracked artifact were untied.
+
+        rerun_criteria AC4 compared them with .strip(), and no unit test
+        compared them at all, so either side could drift. Exact bytes:
+        build_text(CORPUS, DUMPS) == patches/ghc/corpus/observed/bundle.txt.
+        """
+        if not (DUMPS / "C7Reject-stg.txt").is_file():
+            self.fail("dumps missing")
+        built = bundle.build_text(CORPUS, DUMPS)
+        committed = (DUMPS / "bundle.txt").read_text(encoding="utf-8")
+        self.assertEqual(built, committed)
+
     def test_build_from_real_dumps(self) -> None:
         if not (DUMPS / "C7Reject-stg.txt").is_file():
             self.fail("dumps missing")

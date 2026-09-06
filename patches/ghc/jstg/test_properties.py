@@ -48,7 +48,14 @@ def _cli(argv: list[str]) -> tuple[int, str, str]:
 
 
 def generate(rng: random.Random) -> canonical.Bundle:
-    """A Bundle built from the canonical model, not a fixture."""
+    """A Bundle built from the canonical model, not a fixture.
+
+    AC10 round 6, M2. An earlier generator drew only well-formed stg/export/
+    status/ref records and headers without `=` in the value -- none of the
+    shapes canonical.py says parse exists to preserve. Every draw now also
+    carries an unknown record kind, a bare line, an empty field, and a
+    header whose VALUE contains `=`.
+    """
     nmod = rng.randint(1, 4)
     mods = [f"M{i}{rng.randint(0, 99)}" for i in range(nmod)]
     headers: list[tuple[str, str]] = [
@@ -56,6 +63,7 @@ def generate(rng: random.Random) -> canonical.Bundle:
         ("scheme", "module.occ"),
         ("unit", "main"),
         ("modules", ",".join(mods)),
+        (f"{features.OPTIONAL_PREFIX}eq", f"a={rng.randint(0, 9)}"),
     ]
     if rng.random() < 0.5:
         headers.append((f"{features.OPTIONAL_PREFIX}k{rng.randint(0, 9)}", "v"))
@@ -66,6 +74,9 @@ def generate(rng: random.Random) -> canonical.Bundle:
         records.append(("status", (m, "ACCEPT")))
     if len(mods) >= 2 and rng.random() < 0.5:
         records.append(("ref", (mods[0], f"{mods[1]}.f0")))
+    records.append(("unk" + str(rng.randint(0, 9)), ("a", "b")))
+    records.append(("bare" + str(rng.randint(0, 9)), ()))
+    records.append(("stg", (mods[0], "")))
     return canonical.Bundle(features.MAGIC, tuple(headers), tuple(records))
 
 
@@ -82,6 +93,15 @@ class GeneratedDocumentProperties(unittest.TestCase):
             self.assertEqual(once, text, f"seed={SEED} draw={i}")
             twice = canonical.write(canonical.parse(once))
             self.assertEqual(twice, once, f"seed={SEED} draw={i}")
+            # MODEL equality, not just write-idempotence. The three assertions
+            # above compare write OUTPUTS, both produced by the same writer, so
+            # a consistently LOSSY writer is invisible to them: dropping every
+            # empty record field on write survived all of them, because both
+            # sides of each comparison dropped it. Measured -- that mutant is
+            # killed only by this line.
+            self.assertEqual(
+                canonical.parse(text), b,
+                f"the model did not survive a round trip: seed={SEED} draw={i}")
 
     def _hash_property(self) -> None:
         rng = random.Random(SEED)
@@ -114,6 +134,28 @@ class GeneratedDocumentProperties(unittest.TestCase):
             v = features.check(features.with_header(b, "requires", feat))
             self.assertEqual(v.status, "REJECT", f"seed={SEED} draw={i} {feat}")
             self.assertIn(feat, v.reason)
+
+    def test_generate_draws_the_shapes_parse_exists_to_preserve(self) -> None:
+        """M2 control: a generator that never draws those shapes would
+        leave the round-trip property green over a thinner language."""
+        rng = random.Random(SEED)
+        saw_unknown = saw_bare = saw_empty = saw_eq_value = False
+        for _ in range(N):
+            b = generate(rng)
+            if any("=" in v for _, v in b.headers):
+                saw_eq_value = True
+            for kind, fields in b.records:
+                if kind not in {"stg", "export", "ref", "status"}:
+                    if fields:
+                        saw_unknown = True
+                    else:
+                        saw_bare = True
+                if any(f == "" for f in fields):
+                    saw_empty = True
+        self.assertTrue(saw_unknown, "generate never drew an unknown kind")
+        self.assertTrue(saw_bare, "generate never drew a bare line")
+        self.assertTrue(saw_empty, "generate never drew an empty field")
+        self.assertTrue(saw_eq_value, "generate never drew '=' in a header value")
 
     def test_parse_write_roundtrip_is_byte_stable_and_idempotent(self) -> None:
         self._roundtrip_property()

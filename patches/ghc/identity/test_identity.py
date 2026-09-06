@@ -181,5 +181,107 @@ class PreBannerContentTests(unittest.TestCase):
         self.assertIn("before the", str(ctx.exception))
 
 
+class FailClosedGuardTests(unittest.TestCase):
+    """AC10 round 6, M1. Seven producer-side fail-closed guards; five had no
+    fixture that could name which one fired. Each case below trips exactly
+    one guard. A fixture that trips two cannot show which caught it.
+    """
+
+    def _copy_stg(self, dest: Path, *, omit: str | None = None) -> None:
+        for src in DUMPS.glob("*-stg.txt"):
+            if omit is not None and src.name == f"{omit}-stg.txt":
+                continue
+            (dest / src.name).write_text(src.read_text(encoding="utf-8"))
+
+    def test_empty_input_is_no_dumps_at_all(self) -> None:
+        """ID-empty-input. Distinct from 'some dumps missing'."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        msg = str(ctx.exception)
+        self.assertIn("no corpus STG dumps", msg)
+        self.assertNotIn("missing dumps", msg)
+
+    def test_missing_one_dump_fails_closed(self) -> None:
+        """ID-missing-dumps. Six dumps present; C5Unar absent."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._copy_stg(d, omit="C5Unar")
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        msg = str(ctx.exception)
+        self.assertIn("missing dumps", msg)
+        self.assertIn("C5Unar", msg)
+        self.assertNotIn("no corpus STG dumps", msg)
+
+    def test_dump_missing_header_fails_closed(self) -> None:
+        """ID-header-missing. The file exists; the banner substring does not.
+
+        The assertion is the IDENTITY message, not stg_body's 'no banner
+        line', so deleting this check cannot hide behind the sibling.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._copy_stg(d)
+            p = d / "C1Prim-stg.txt"
+            p.write_text(
+                p.read_text(encoding="utf-8").replace(
+                    "GHC-JVM-ADAPTER-STG:", "NO-SUCH-BANNER:"),
+                encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        msg = str(ctx.exception)
+        self.assertIn("missing header", msg)
+        self.assertNotIn("no banner line", msg)
+
+    def test_export_absent_from_dump_fails_closed(self) -> None:
+        """ID-export-presence. Banner intact; the export ident is gone."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self._copy_stg(d)
+            p = d / "C1Prim-stg.txt"
+            text = p.read_text(encoding="utf-8")
+            self.assertIn("C1Prim.addPrim", text)
+            p.write_text(text.replace("C1Prim.addPrim", "C1Prim.hiddenPrim"),
+                         encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                identity.extract(CORPUS, d)
+        msg = str(ctx.exception)
+        self.assertIn("export C1Prim.addPrim not present", msg)
+
+    def test_dotted_module_is_rejected_on_the_producer(self) -> None:
+        """R2.3 no-dot, on identity() -- the producer, not the reader."""
+        with self.assertRaises(ValueError) as ctx:
+            identity.identity("Data.List", "map")
+        self.assertIn("invalid binder", str(ctx.exception))
+        self.assertIn("Data.List", str(ctx.exception))
+
+    def test_extract_exports_are_sorted(self) -> None:
+        """ID-exports-unsorted. C2Data's parse order is not sorted, so
+        dropping sorted() on the producer is visible here. Reader-side
+        R3.2 cannot see this."""
+        exports, _ = identity.extract(CORPUS, DUMPS)
+        self.assertEqual(exports, sorted(exports))
+        self.assertNotEqual(
+            identity.parse_exports(
+                (CORPUS / "C2Data.hs").read_text(encoding="utf-8"), "C2Data"),
+            sorted(identity.parse_exports(
+                (CORPUS / "C2Data.hs").read_text(encoding="utf-8"), "C2Data")),
+            "C2Data export order became sorted at parse; this fixture "
+            "would no longer load-bear")
+
+    def test_extract_refs_are_sorted(self) -> None:
+        """ID-refs-unsorted. findall order on C6Xmod is T, size, addPrim;
+        sorted is addPrim, T, size. Reader-side R3.3 cannot see this."""
+        _, refs = identity.extract(CORPUS, DUMPS)
+        self.assertEqual(refs, sorted(refs))
+        self.assertEqual(
+            refs,
+            [("C6Xmod", "C1Prim.addPrim"),
+             ("C6Xmod", "C2Data.T"),
+             ("C6Xmod", "C2Data.size")])
+
+
 if __name__ == "__main__":
     unittest.main()
