@@ -6646,10 +6646,10 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-f829085b960ab87263af82f2ab44788cf091c5603082ab0bed0386160584b059  oracle/0003/AC-STATUS.md
+5200bcc87f2754a71715f691e33626538c65e77c137ef926446ca10883c92aef  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
-6c61af593fe502202d5c1788e09d39ac2e25de5ed19e898c100cae0b640dc5b2  oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md
+c21a795542926b801270e48b47e7ce89787afa4fab78a422703f200d74c71815  oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md
 e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9  oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md
 25f0d28886598f24f3103bbf74ce5071b6fea49c1bce286a6e2014b3bb46a458  oracle/0003/evidence/2026-09-06-ac10-review-10/REPORT.md
 47c357ac05433cb1a51ea8dd166907d2267741517647e5ac0660fd705cb43bfa  oracle/0003/evidence/2026-09-06-ac10-review-2/FINDINGS.md
@@ -6683,8 +6683,9 @@ c07608f41288622969b2ab65a7c215f15993ff0f98f3a089d80dc1d537b8301e  oracle/0003/ev
 fb4e4552882424973eb21b10f7168f88cd4264d6f34ed07957a3c7f6080f3615  oracle/0003/evidence/2026-09-06-r42-r51a-gaps/FINDING.md
 c6f1c760c52d51674832c09ca8f532444a0cff278a48810c2cc9f1f9352c29f1  oracle/0003/evidence/2026-09-06-r42-r51a-gaps/GOVERNOR-VERIFICATION.md
 c3c1593f35b8b1cfcdc1aeebb93d9031a9c6b6e5495e252db1e4c14294c5d8b8  oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md
-eaba91a46633302d90a7ea0fc54dad9cedd5f472d7757a1a3adad0e3a8d6f8b3  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
+06f94e53941bb759c730fc0a07d631c2128c2b398b158ae408a4b7d00fb42071  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
 f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
+f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/evidence/2026-09-06-verify-corrections/FINDING.md
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json

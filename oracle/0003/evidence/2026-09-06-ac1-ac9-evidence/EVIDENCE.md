@@ -23,23 +23,26 @@ session.
 
 ## Results
 
-  patches/ghc/jstg       test_spec_coverage           PASS  16 tests
-  patches/ghc/jstg       test_canonical               PASS  8 tests
-  patches/ghc/jstg       test_validate                PASS  52 tests
-  patches/ghc/identity   test_boundary                PASS  8 tests
-  patches/ghc/adapter    test_bundle                  PASS  20 tests
-  patches/ghc/jstg       test_cli                     PASS  30 tests
-  patches/ghc/jstg       test_features                PASS  6 tests
-  patches/ghc/jstg       test_view                    PASS  24 tests
-  patches/ghc/sentinel   test_observe                 PASS  18 tests
-  patches/ghc/jstg       test_single_model            PASS  4 tests
-  patches/ghc/jstg       test_properties              PASS  8 tests
-  patches/ghc/jstg       test_schema                  PASS  4 tests
+  patches/ghc/jstg      test_spec_coverage           PASS  16 tests
+  patches/ghc/jstg      test_canonical               PASS  8 tests
+  patches/ghc/jstg      test_validate                PASS  52 tests
+  patches/ghc/identity  test_boundary                PASS  8 tests
+  patches/ghc/adapter   test_bundle                  PASS  21 tests
+  patches/ghc/jstg      test_cli                     PASS  34 tests
+  patches/ghc/jstg      test_features                PASS  7 tests
+  patches/ghc/jstg      test_view                    PASS  24 tests
+  patches/ghc/sentinel  test_observe                 PASS  18 tests
+  patches/ghc/jstg      test_single_model            PASS  4 tests
+  patches/ghc/jstg      test_properties              PASS  8 tests
+  patches/ghc/jstg      test_schema                  PASS  4 tests
 
-    12 modules, 204 tests, 0 failures.
+    12 modules, 204 tests, 0 failures. The rows above SUM to 204;
+    the audit found a version where the total was corrected and the rows
+    were not, so the sum is stated to make a future mismatch visible.
 
-Full suites at the same commit: `make adapter-tests` EXIT=0, 261 tests across
-adapter (63), identity (29), sentinel (18), jstg (157).
+Full suites at the same commit: `make adapter-tests` EXIT=0, **269** tests
+across adapter (65), identity (29), sentinel (18), jstg (157).
+65 + 29 + 18 + 157 = 269.
 
 ## What this does and does not establish
 

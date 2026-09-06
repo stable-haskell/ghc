@@ -5,7 +5,9 @@ measured at the time of writing and are reproducible with the commands named.
 
 ## Current state
 
-Measured 2026-09-06 at `cfa64022`.
+Measured 2026-09-06 at `1470b2ef`. (An audit found the previous version's
+totals were HEAD values while the SHA named an earlier commit; the SHA and
+the numbers must move together or neither can be reproduced.)
 
 | AC | criterion (abbreviated) | state |
 |---|---|---|
@@ -54,13 +56,13 @@ without checking it against the working tree.
 Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 267 tests                make adapter-tests -> EXIT 0
-      adapter 63, identity 29, sentinel 18, jstg 157  (sums to the 267 above)
+    four suites, 269 tests                make adapter-tests -> EXIT 0
+      adapter 65, identity 29, sentinel 18, jstg 157  (65+29+18+157 = 269)
     full gate                             make ready -> EXIT 0
 
 Reproduce:
 
-    make adapter-tests            # adapter 62, identity 29, sentinel 18, jstg 152
+    make adapter-tests            # adapter 65, identity 29, sentinel 18, jstg 157
     make ready                    # run ONCE; check+validate+ready runs check twice
 
 ## Deliverables

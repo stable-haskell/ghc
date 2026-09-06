@@ -1,4 +1,8 @@
-# 47 tracked test modules fail, and no gate runs them
+# Tracked test modules fail, and no gate runs them
+
+*(Title corrected: it said "47". On a clean archive the count is 46, and
+the 46-vs-47 difference is a flaky module, not an environment. See the
+corrections at the end, which supersede the numbers in the body above them.)*
 
 Found while closing AC10 round 9's M5, which observed that
 `test_gate_covers_all_suites` claims "every unit-test suite in the repository"
@@ -53,7 +57,7 @@ to settle the question. Re-run capturing the status immediately:
     601d99efe  FAIL  (HEAD)
 
 So the module passed when it was added and has failed since somewhere in
-`9611418d..cce7fdb9f`. Bound stated: that range holds 675 commits and this
+`9611418d..cce7fdb9f`. Bound stated: that range holds 75 commits and this
 sampled six of them, so the transition is located to a range, not a commit.
 
 ## Scope, and why this is not fixed here
@@ -65,7 +69,7 @@ against a tree that master does not carry.
 
 So there are two defects here and neither belongs to Goal 0003:
 
-1. **47 tracked tests fail on master.** Whether that is expected for
+1. **46 tracked tests fail on a clean archive.** Whether that is expected for
    work-in-progress pins, or a real regression, is Goal 0020's question.
 2. **No gate runs them**, so nobody would notice either way. `make check` names
    97 of 215 provenance modules explicitly, one target per module, which is why
@@ -120,14 +124,14 @@ is in the fail-OPEN direction: a case that was refused is now accepted.
 
 Whether the new behaviour is correct is Goal 0020's call, not this goal's, and
 I am not adjudicating stage2 OptP semantics here. What is in scope to say is
-that the change went unrecorded and unnoticed for 675 commits **because none of
-these 34 modules is named in the Makefile**. A fail-open change to a refusal
+that the change went unrecorded and unnoticed across that range **because none of
+these modules is named in the Makefile**. A fail-open change to a refusal
 path is exactly what a gate exists to catch.
 
 ### The structural point
 
 Both faults share one root: a value with 36 copies, guarded by tests that
-nothing runs. Fixing the 34 pins without gating them restores green and
+nothing runs. Fixing the 33 LIVE_SHA pins without gating them restores green and
 restores the same blindness. The gate is the fix; the pins are the symptom.
 
 ## SECOND CORRECTION: not a regression from health, a discipline never kept
@@ -136,7 +140,10 @@ restores the same blindness. The gate is the fix; the pins are the symptom.
 every module binding `LIVE = ROOT / "<path>"` and `LIVE_SHA = "<hex>"` must pin
 the digest of the file `LIVE` names. Running it changes the story twice.
 
-**All 36 pins are stale, not 34.** The live digest of `nix/optp_out_stable.py`
+**All the pins are stale.** *(This paragraph said "36, not 34"; both figures
+were grep hit-counts that mixed LIVE_SHA pins with other mentions. The
+defensible population is 33, established below.)* The live digest of
+`nix/optp_out_stable.py`
 today is `4dc4e509…`, which matches neither `de900dd4…` (34 modules) nor
 `594d9b63…` (2 modules). The file moved again after `510e8193`, so even the two
 that commit updated are now wrong. Restricting to modules that pin `LIVE_SHA`
@@ -189,7 +196,9 @@ operator's call and not this goal's.
 Two numbers above were wrong and are fixed in place.
 
 **"Eleven distinct values" is TEN.** Counted from the guard's own output:
-21x `de900dd4`, 3x `8e49b028`, 2x `e7282a3d`, and six singletons. The
+21x `de900dd4`, 3x `8e49b028`, 2x `e7282a3d`, and SEVEN singletons
+(21+3+2+7 = 33; an audit caught "six" here, which sums to 32 -- an
+arithmetic error inside the correction that fixed an arithmetic error). The
 `checked=33 stale=33` figure and the guard being unwired are both confirmed;
 the distinct-value count was the one number I got wrong.
 
@@ -213,3 +222,31 @@ one measurement taken twice on a population containing a ~40%-flaky member,
 and my environment explanation was a story fitted to two numbers rather than a
 cause I established. In a document whose own subject is a measurement taken
 without checking `$?`, that is the same error one level up.
+
+## FOURTH correction, from an independent audit of the third
+
+A delegate audited the corrections above and found the third one incomplete in
+exactly the way the first was: headline totals updated, adjacent figures left.
+
+    "six singletons"            21+3+2+6 = 32, not 33.  It is SEVEN.
+    "675 commits"               the named range holds 75. Fixed in two places.
+    "47 tracked tests fail"     46 on a clean archive; the title kept 47.
+    "the 34 pins" / "36 pins"   both are grep hit-counts for one digest, mixing
+                                LIVE_SHA pins with other mentions. 33 is the
+                                measured population.
+
+The "six singletons" error is the instructive one: it sits INSIDE the
+correction that fixed "eleven" to "ten". The distinct-value count was right and
+the multiplicities under it did not add to the total they were explaining.
+
+**One item of that audit is itself wrong, and is not adopted.** It reports that
+four tracked provenance files contain `594d9b63`. Measured: **2** under
+`tests/provenance/`, and 25 tree-wide counting MANIFEST, SHA256SUMS and Goal
+0001 evidence. Neither is 4. The document's "2 modules" figure stands; what
+needed retracting was its interpretation, which the third correction already
+did.
+
+That is three layers of check finding an error in the layer above, and the
+bottom layer still producing one. The lesson is not that anyone was careless —
+it is that a total and its parts are two claims, and updating one of them is a
+repair to an instance.
