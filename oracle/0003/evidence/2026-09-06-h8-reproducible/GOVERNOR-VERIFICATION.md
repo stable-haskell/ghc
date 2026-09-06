@@ -66,3 +66,55 @@ One consequence the review noted and this confirms: `adapter-tests` is third in
 NOTHING after it runs — foundation-tests, goal-status-consistency-check,
 no-tracked-build-artifacts-check and the rest are never reached. The cost of
 leaving it is larger than one red test.
+
+## H8 blocks Goal 0004's gate, which changes its priority
+
+Goal 0004's pre-execution reconciliation gate, item 3, verbatim:
+
+> Run `make doctor`, `make review-status`, `make resources`, `make check`, and
+> `make ready` from a clean `master` checkout.
+
+Measured on a `git clone --local` of HEAD:
+
+    make doctor         EXIT=0
+    make review-status  EXIT=0
+    make resources      EXIT=0
+    make check          EXIT=2   FAIL: test_real_evidence_passes
+
+So gate item 3 cannot pass while H8 stands. This is no longer a tidiness
+question about one red test; it is the next goal's entry condition.
+
+## And 13 of 16 checks never run there
+
+`check` has sixteen prerequisites and `adapter-tests` is the third, so make
+stops before the rest. Derived from the Makefile's own ordering, not from
+grepping the log:
+
+    ran or attempted:  validate, source-verify, adapter-tests
+    NEVER REACHED (13): foundation-tests, progress-report-check,
+      supervisor-launch-check, nix-realization-evaluate-check,
+      d9c-attribution-probe-check, phase0-ac6-check-unsoundness-check,
+      host-link-serial-jobs-check, no-live-authorized-check,
+      goal-status-consistency-check, manifest-inputs-check,
+      no-tracked-build-artifacts-check, supervise-realization-check,
+      native-ghc-recipe
+
+A first attempt at this list came from grepping the log for each target's name
+and reported `validate` as never having run. That was wrong — `validate` runs
+first and prints "handoff validation passed", and the string "validate" is not
+a substring of "validation". The list above is derived from make's prerequisite
+order instead, which is what actually determines it.
+
+The consequence is that a clean clone does not merely fail one test. It never
+evaluates the tracked-build-artifact ban, the goal-state consistency check, the
+manifest-inputs check, or the foundation suite at all — including
+`no-tracked-build-artifacts-check`, which is one of the two constraints that
+made H8 hard in the first place. A newcomer cloning this repository gets a
+single red test and twelve unexamined guarantees.
+
+## Revised recommendation
+
+Unchanged in substance, raised in priority. Retargeting or dropping
+`test_real_evidence_passes` is favoured, the property is verifiably held by the
+live twin on a clean clone, and it is now on the critical path to Goal 0004
+rather than a loose end. It remains a test change and therefore the operator's.
