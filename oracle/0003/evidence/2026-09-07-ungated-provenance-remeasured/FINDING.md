@@ -82,3 +82,38 @@ absent evidence path rather than an implementation living elsewhere.
 The optP/non-optP split remains by module NAME. All three modules with a
 distinct error class are `optp_stage2_*`, which is consistent with the
 attribution, and the single non-optP module was read in full.
+
+---
+
+## Follow-on: a dangling-reference sweep, and it is a clean null
+
+The one `FileNotFoundError` above referenced an absent `oracle/0001/evidence/`
+path, which raised the question of whether tests generally reference repo
+paths that no longer exist. Swept every tracked module under `tests/`:
+
+    literal repo paths referenced   754
+    genuinely dangling                0
+
+Twelve modules looked dangling at first pass. Every one was the instrument:
+
+* **`sources/*.hs`** in six provenance modules are relative to an EVIDENCE
+  directory, not the repo root; resolving them from root was my error.
+* **`does-not-exist.json`, `evidence/fake`, `goals/agent-should-not-write.md`**
+  are deliberate negative fixtures. The name says so.
+* **`test_hi_semantic_diff`** references
+  `2026-08-21T084600Z-0020-ci-stage-topology` inside an
+  `assertFalse(... .exists())`. **The absence IS the assertion** — a
+  quarantined directory that must stay removed. My sweep reported the very
+  property the test exists to enforce as a defect.
+* **`test_l1_same_drv_check_residual_151800Z`** builds its path from a
+  two-line string concatenation. My regex matched the first line only; the
+  full path exists.
+
+Both remaining candidates were checked by running the tests: **both pass, and
+both are gated**.
+
+So there is nothing here. It is recorded because the sweep is cheap to
+re-invent and the answer is not obvious, and because two of the four
+false-positive classes — an absence that is deliberate, and a string split
+across lines — are the same shape as instrument failures that have produced
+wrong numbers elsewhere in this goal.
