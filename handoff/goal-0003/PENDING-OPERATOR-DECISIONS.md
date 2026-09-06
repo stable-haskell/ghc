@@ -715,3 +715,57 @@ That is the same failure as the FFI spike's `jobs -p` cleanup recorded in
 `6d275c9f` — the one this project already paid eighteen hours for. The hogs
 were killed and the absence verified by direct observation, and the run above
 is relabelled to the condition it was actually taken in.
+
+---
+
+## §7 re-priced: both readings converge, and the stakes are far lower
+
+§7 asks whether AC5's *"rejected before codegen"* means the VALIDATOR refuses
+(the freeze's reading) or anything before codegen (AC5's own words), and I
+framed the difference as **1 of 8 today versus 2 of 8 today and 6 of 8 after
+work in `refuse.py`**. That framing overstated what the permissive reading
+buys, and the correction is measurable rather than arguable.
+
+**The four ABSENT-but-visible classes cannot be implemented in THIS goal under
+either reading.** ADR 0009, item 2:
+
+> Every rule so specified gets a minimal negative fixture **drawn from the
+> corpus**, satisfying AC4 without exception.
+
+and item 4:
+
+> A later goal that needs one of them adds its feature name, its rules, and
+> its fixtures together, **in the goal that can actually exercise it**.
+
+Measured against the pinned corpus:
+
+    Arity=   38 occurrences      case  27      let  43
+    negative fixtures for arity / case-tag / control-flow:   NONE
+
+Every occurrence is CORRECT code. The corpus exhibits the constructs and
+contains no instance of an error in any of them, so no negative fixture can be
+*drawn from* it, so no rule for them can satisfy ADR 0009 item 2 or AC4. They
+are item 4's case by construction: a later goal that can actually exercise
+them.
+
+**So the two readings differ in what they SAY and not in what happens next.**
+
+* Freeze reading: the four are impossible without a v1 encoding change.
+* AC5's-own-words reading: the four are adapter work — which ADR 0009 then
+  defers to a later goal for want of a corpus-drawn fixture.
+
+Either way nothing is written in Goal 0003, and AC5's count here is 1 of 8
+under the freeze reading or 2 of 8 under AC5's own words, the difference being
+the FFI-profile class, which `refuse.py` already rejects on labels.
+
+**What is still genuinely yours, and it is smaller than it was.** Not "does
+this unlock four classes of work" — it does not. Only: which sentence does the
+record state, and therefore what does AC5's row say. My recommendation is
+unchanged and now cheap: adopt AC5's own words, record AC5 as **2 of 8 with
+the remaining six deferred under ADR 0009 item 4**, and note that the freeze's
+stricter sentence was doing this work silently.
+
+**Bound.** This rests on reading the corpus for error instances of three
+constructs. I did not attempt to construct a fixture and prove it cannot be
+drawn; I measured that no such instance exists today, which is what ADR 0009's
+"drawn from the corpus" quantifies over.
