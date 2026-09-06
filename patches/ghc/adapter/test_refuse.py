@@ -526,6 +526,24 @@ class R43IntroducedFormLineTests(unittest.TestCase):
         line = int(loc_real.rsplit(":", 1)[1])
         self.assertGreater(line, 0)
 
+    def test_a_missing_source_file_is_not_reported_as_line_zero(self) -> None:
+        """AC10 round 5, L6. A missing .hs returned `:0`, the SAME string R4.3
+        reserves for "this form has no source line because unarise introduced
+        it". An honest unknown and a broken corpus were indistinguishable in
+        the diagnostic. `:missing` is not <file>:<line>, so a refusal citing it
+        is refused by R5.1 rather than passing as line zero."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            gone = Path(td) / "NoSuchModule.hs"
+            self.assertFalse(gone.is_file())
+            loc = refuse.source_location(gone, "anything#")
+            self.assertTrue(loc.endswith(":missing"), loc)
+            self.assertNotEqual(loc, "NoSuchModule.hs:0")
+        # and the two states stay distinguishable from R4.3's honest zero
+        self.assertEqual(
+            refuse.source_location(CORPUS / "C5Unar.hs", "word2Int#"),
+            "C5Unar.hs:0")
+
     def test_R4_3_control_holds_across_files_not_just_within_one(self) -> None:
         """A second control, in a DIFFERENT source file.
 

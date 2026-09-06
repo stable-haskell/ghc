@@ -266,7 +266,14 @@ def source_location(hs: Path, form: str) -> str:
     """Prefer the use site (`= … form`) over import/comment lines."""
     shown = display_path(hs)
     if not hs.is_file():
-        return f"{shown}:0"
+        # AC10 round 5, L6. This used to return `:0` -- the SAME string R4.3
+        # reserves for "unarise introduced this form, so it HAS no source
+        # line". Two different states in one diagnostic: an honest unknown and
+        # a broken corpus read identically. `:missing` is not `<file>:<line>`,
+        # so validate.SOURCE_LOC refuses a refusal that cites it, which is the
+        # fail-closed direction: a missing source is a defect to surface, not
+        # a line number to invent.
+        return f"{shown}:missing"
     use: list[int] = []
     mention: list[int] = []
     for i, line in enumerate(hs.read_text(encoding="utf-8").splitlines(), 1):

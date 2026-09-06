@@ -33516,8 +33516,8 @@
     },
     {
       "path": "patches/ghc/adapter/refuse.py",
-      "bytes": 32104,
-      "sha256": "071968b7b600792b213b681cfe9ea9c70615cf866370e0b20970559030adeb62"
+      "bytes": 32611,
+      "sha256": "54eb1a97ae97f9f9093a4dcf3a22bcd82dbf143748045d02d33e60d2ad975959"
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
@@ -33526,8 +33526,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 25742,
-      "sha256": "ea0eb7dac72bbbc0f9ba9dbfc331ad4be2d860f30578d488b219d17914fb4bb8"
+      "bytes": 26742,
+      "sha256": "c0e7dbdb47ab04c70a1b5b3e0ab7cd8c730465581dbe62ea2d16d365668dfcb2"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
