@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7298,
+  "file_count": 7299,
   "files": [
     {
       "path": ".envrc",
@@ -33345,6 +33345,11 @@
       "sha256": "5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md",
+      "bytes": 2326,
+      "sha256": "558a9180f981905933c3fbef900de00a9a65061d8919c1755232413ee558b0f8"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
       "bytes": 2687,
       "sha256": "f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6"
@@ -34196,13 +34201,13 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 21305,
-      "sha256": "146333b82920a7a80035fd406557feaf631ee4dcb7cc4f72a4062e40ea38f99e"
+      "bytes": 22257,
+      "sha256": "9ad8f6f27c25bb365cc30bbfb169e62bb13c71cd110e1d49c6fa2a769f5aed59"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 25999,
-      "sha256": "6a7265a8b4236f453a22cd69f805e8791b62989bb0439c8136a4ae5db5dc38a5"
+      "bytes": 28905,
+      "sha256": "80c0f4fe0ca1feb2762d967000d0e3c58ca3a6c9db328e4ad21f51a82a1c48e7"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
@@ -34211,8 +34216,8 @@
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 15978,
-      "sha256": "96667b781d813fedd50338f66b56f085163881a7aea0de0a3d0785965423c052"
+      "bytes": 17077,
+      "sha256": "326885b96ff366d645e40646b89ee3cbc5c53235b3af7f90ee182ed68cf1209a"
     },
     {
       "path": "patches/ghc/jstg/view.py",
@@ -35261,8 +35266,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 2926,
-      "sha256": "cbc7c560da48b4aae87661498a1a195ebdda06f2b166e1fecbd116296789b19e"
+      "bytes": 3860,
+      "sha256": "fa8d3e20e67d1710e5c887240cc8cc4fda41a006c6aed6787a06480737d9d55e"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",

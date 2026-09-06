@@ -153,6 +153,17 @@ def validate(b: canonical.Bundle) -> Result:
     # The repair covered the reported instance and not its sibling. Measured:
     # tightening this ALSO survived all 250 tests, so nothing constrained the
     # boundary in either direction.
+    # AC10 round 9, M3 -- the un-swept sibling of round 8's M1. That repair
+    # filtered empty elements INSIDE _declared_modules, so `modules=,,,` is
+    # refused while `modules=C1Prim,,C2Data` is silently normalised and the
+    # malformed element becomes invisible. R2.2 says modules names every module
+    # the document describes; an empty element names nothing.
+    for k, val in b.headers:
+        if k == "modules" and val and any(
+                part.strip() == "" for part in val.split(",")):
+            r.fail("R2.1", f"modules list {val!r} contains an empty element, "
+                           "which names no module")
+
     if not _declared_modules(b):
         r.fail("R2.1", "document declares no modules, so every rule "
                        "quantified over the declared modules is vacuous")
@@ -209,6 +220,14 @@ def validate(b: canonical.Bundle) -> Result:
         # grammar was applied to exports alone.
         if not IDENTITY.match(target):
             r.fail("R3.3", f"ref target {target!r} is not module.occ")
+            continue
+        # AC10 round 9, M4. R3.3 reads "a cross-module reference" and nothing
+        # checked it: `ref C1Prim C1Prim.addPrim` validated. A normative word
+        # with no check, which is the direction this module's header claims is
+        # held.
+        if src == target.split(".", 1)[0]:
+            r.fail("R3.3", f"ref from {src!r} to {target!r} is not "
+                           "cross-module; R3.3 defines a cross-module edge")
             continue
         if src not in known:
             r.fail("R3.3", f"ref from {src!r}, which is not declared")

@@ -261,6 +261,24 @@ class SpecCoverageTests(unittest.TestCase):
                 return self.text[pos:end]
         raise AssertionError(f"rule {rule} not found")
 
+    def test_R2_1_states_the_two_rules_the_code_enforces(self) -> None:
+        """AC10 round 9, M1 -- the sibling of the R3.5 pin, unswept.
+
+        Commit 537a3d29 added normative text to BOTH R3.5 and R2.1 saying what
+        the code enforces, and only R3.5 got a test. Measured: deleting either
+        of R2.1's two added sentences left all 257 tests green, so
+        validate.py's key-uniqueness and non-empty-modules checks enforced two
+        rules the spec did not state -- exactly the condition the R3.5 finding
+        was raised for.
+        """
+        span = self._rule_span("R2.1")
+        self.assertIn("MUST appear at most once", span,
+                      "validate.py refuses a repeated header key and R2.1 "
+                      "does not say so")
+        self.assertIn("MUST name at least one module", span,
+                      "validate.py refuses an empty modules list and R2.1 "
+                      "does not say so")
+
     def test_R4_2_shapes_are_pinned(self) -> None:
         """AC10 round 7, M5. Changing R4.2's `(# Int# | Char# #)` to
         `(# Word# | Char# #)` survived the whole suite: the rule's normative

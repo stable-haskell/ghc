@@ -1,6 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Every unit-test suite in the repository must be reachable from `make check`.
+"""Every suite under `patches/ghc/` must be reachable from `make check`.
+
+AC10 round 9, M5. This docstring used to claim "every unit-test suite in the
+repository", which the assertions never covered: `_adapter_dirs()` globs
+`patches/ghc/*/test_*.py` and nothing else. Measured, 118 of 215 tracked
+`tests/provenance/test_*.py` modules are named nowhere in the Makefile.
+
+Widening the assertion to the whole repository is NOT available, and the reason
+is recorded rather than assumed: 47 of those 118 modules FAIL when run --
+`OptPOutStableError not raised`, pinned hashes that no longer match -- and they
+belong to Goal 0020's in-progress `-optP` stage-2 work, whose implementation
+lives on other branches. Adding them to `check` would make the gate red for
+another goal's unfinished work. See
+oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md.
+
+So the claim is narrowed to what the assertions actually hold, which is a real
+property: a new suite added under patches/ghc/ cannot escape the gate.
 
 2026-09-06 periodic review, finding H2. `make check` did not mention
 `patches/ghc` anywhere, so 192 tests -- essentially all the executable evidence

@@ -401,6 +401,28 @@ class ValidateTests(unittest.TestCase):
         self._assert_only(
             _add(self.model, "x-note", ("..\\..\\etc",)), "R3.5")
 
+    def test_R2_1_an_empty_ELEMENT_in_the_modules_list_is_refused(self) -> None:
+        """AC10 round 9, M3. Round 8's M1 filtered empty elements inside
+        _declared_modules, so `modules=,,,` was refused while
+        `modules=C1Prim,,C2Data` was silently normalised -- the malformed
+        element invisible. The repair covered the all-empty instance and not
+        the partial one."""
+        hs = tuple((k, "C1Prim,,C2Data,C3Clos,C4Rec,C5Unar,C6Xmod,C7Reject"
+                    if k == "modules" else v)
+                   for k, v in self.model.headers)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, self.model.records), "R2.1")
+
+    def test_R3_3_a_self_referential_ref_is_refused(self) -> None:
+        """AC10 round 9, M4. R3.3 reads "a cross-module reference" and no code
+        checked it: a ref whose source and target module are the same
+        validated clean."""
+        recs = tuple((k, ("C1Prim", "C1Prim.addPrim")) if k == "ref" else (k, f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.3")
+
     def test_R2_1_an_EMPTY_modules_list_is_refused(self) -> None:
         """AC10 round 8, M1. `modules=` and `modules=,,,` both validated at
         rc 0. The presence check covered the missing-header instance and not
@@ -426,6 +448,37 @@ class ValidateTests(unittest.TestCase):
         hs = tuple((k, v) for k, v in self.model.headers if k != "modules")
         self._assert_only(
             canonical.Bundle(self.model.magic, hs, ()), "R2.1")
+
+    def test_R2_1_the_not_header_value_is_never_grounds_for_refusal(self) -> None:
+        """AC10 round 9, M2. R2.1 says a v1 reader MUST NOT reject a document
+        on `not`'s value -- it is provenance, not semantics -- and that was
+        "enforced by absence", which is indistinguishable from unenforced:
+        inserting a rule that refuses on the value survived all 257 tests.
+        Only `not=jstg-v1` was incidentally covered, by the golden bundle.
+
+        Both directions, so absence cannot masquerade as enforcement: several
+        values are accepted, and the control shows the document is otherwise
+        being validated rather than waved through.
+        """
+        for value in ("jstg-v1", "something-else-entirely", "", "v2"):
+            with self.subTest(not_value=value):
+                hs = tuple((k, value if k == "not" else v)
+                           for k, v in self.model.headers)
+                r = validate.validate(
+                    canonical.Bundle(self.model.magic, hs, self.model.records))
+                self.assertEqual(
+                    r.errors, [],
+                    f"a v1 reader rejected a document over not={value!r}, "
+                    "which R2.1 forbids")
+        # control: the same document with a real defect IS rejected, so the
+        # loop above is not passing because validation is inert.
+        broken = tuple((k, ("C1Prim",) if (k == "stg" and f and
+                                           f[0] == "C1Prim") else f)
+                       for k, f in self.model.records)
+        self.assertTrue(
+            validate.validate(
+                canonical.Bundle(self.model.magic, self.model.headers,
+                                 broken)).errors)
 
     def test_R2_1_a_header_key_appears_at_most_once(self) -> None:
         """L1: two `scheme=` lines with conflicting values both validated and
