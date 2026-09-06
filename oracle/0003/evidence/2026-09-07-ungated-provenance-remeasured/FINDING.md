@@ -1,0 +1,68 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# The 118 ungated provenance modules, re-measured — and one is misattributed
+
+`test_gate_covers_all_suites.py` justifies not gating 118 of 215
+`tests/provenance` modules like this:
+
+> 47 of those 118 modules FAIL when run — `OptPOutStableError not raised`,
+> pinned hashes that no longer match — and they belong to Goal 0020's
+> in-progress `-optP` stage-2 work, whose implementation lives on other
+> branches.
+
+Review 871 measured 46–47 failing on a clean archive and review 928 did not
+re-measure. Measured here on the working tree, every module run individually
+with a 60s timeout:
+
+    provenance modules      215
+      named in Makefile      97
+      ungated               118
+      ungated AND failing     46
+
+The count reproduces exactly. **The attribution does not.**
+
+    of the 46 failing:
+      optP-related          45
+      NOT optP               1   test_d9c_supervision_contract_characterization
+
+## The outlier, run down
+
+`test_run_supervised_d9c_default_no_output_is_1200` fails `180 != 1200`. The
+chain, verified rather than inferred:
+
+    GOAL_0020_NO_OUTPUT_SECONDS = 1200        a hard CAP (validate_... raises
+                                              only when a value EXCEEDS it)
+    d9c_caps_from_schema()      = 1200        the schema default
+    v4 probe contract caps      =  180        no_output_seconds AND
+                                              wall_seconds, with
+                                              no_output_lte_wall: True
+
+`run_supervised_d9c_check` reads the PROBE contract, because it runs a probe —
+a short-lived attribution probe whose whole budget is 180s. 180 ≤ 1200, so the
+cap is satisfied.
+
+**The test is wrong and the code is right.** It asserts the probe's effective
+no-output budget equals the SCHEMA default, conflating two different budgets
+that happen to share a cap. Nothing in the product is misconfigured, and no
+supervised job is being killed early.
+
+## What this changes
+
+Nothing in the product. Two things in the record:
+
+* **The docstring's blanket attribution is inaccurate for 1 of 46.** It reads
+  as though every ungated failure is another goal's unfinished work on another
+  branch. Forty-five are. One is a test that conflates a probe budget with a
+  schema default, and it would fail on any branch.
+* **A caveat for whoever gates these.** Turning the 118 on would surface 46
+  failures, and the fix for 45 of them is elsewhere while the fix for the
+  46th is the test itself. Anyone who reads "they belong to Goal 0020's
+  in-progress work" and stops there will spend time looking for that one on a
+  branch where it does not exist.
+
+## Bounds
+
+One run per module, 60s timeout, working tree with `.cache/` present. A module
+that fails intermittently could read as passing here; 46 is a lower bound on
+the failing set, not a measurement of it. Failure MODES were sampled on four
+modules, not all 46 — the optP/non-optP split is by module NAME, which is
+weaker evidence than reading each failure, and is stated as such.
