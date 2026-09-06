@@ -5,6 +5,13 @@ Read time: about four minutes. Everything else that could be closed has been.
 
 ## Decision sheet — all twelve, answerable in one pass
 
+> **The four criteria/encoding decisions now have their text pre-drafted in
+> `PROPOSED-WORDINGS.md`**, quoted against the exact line each would replace.
+> That makes §7, §9, §10 and §11 approve-or-reject rather than
+> decide-then-compose. Nothing there is applied.
+
+
+
 Goal 0003 cannot close without these. Nothing here needs investigation: each
 row is measured, and the detail is in the section named. **EIGHT remain: four criteria or encoding questions (§7, §9, §10, §11),
 three test changes (§1, §5, §12), and the unresolved half of §8.**
