@@ -34306,8 +34306,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 28905,
-      "sha256": "80c0f4fe0ca1feb2762d967000d0e3c58ca3a6c9db328e4ad21f51a82a1c48e7"
+      "bytes": 31387,
+      "sha256": "ec20220b8f14f3499bb067fb2a0887f021043af827cfade38034a1c2185611e6"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",

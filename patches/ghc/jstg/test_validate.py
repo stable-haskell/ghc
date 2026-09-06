@@ -449,6 +449,52 @@ class ValidateTests(unittest.TestCase):
         self._assert_only(
             canonical.Bundle(self.model.magic, hs, ()), "R2.1")
 
+    def test_R2_5_an_optional_header_VALUE_is_never_interpreted(self) -> None:
+        """AC10 round 11, LOW 2 -- the unswept sibling of round 9's M2.
+
+        R2.5 says a reader MUST accept an `x-` key, MUST NOT interpret it, and
+        MUST name it in its verdict. Acceptance and naming both have tests.
+        "MUST NOT interpret" was enforced by ABSENCE, which is
+        indistinguishable from unenforced: inserting a rule into
+        `validate.validate` that refuses when an `x-` value equals "REFUSE"
+        survived the entire gate.
+
+        Round 9 found and fixed exactly this shape for the `not` header, with
+        a both-directions test and a live control. The identical reasoning was
+        never carried across to R2.5's own clause, so it is carried now, in
+        the same shape.
+
+        The values below are chosen to be things a reader might be tempted to
+        act on -- a verdict word, a module name, a feature request, a rule id
+        -- because an interpretation bug would most plausibly key on one of
+        those rather than on an arbitrary string.
+        """
+        tempting = ("REFUSE", "ACCEPT", "C1Prim", "requires=ffi",
+                    "unpackClosure#", "modules=Z", "R3.5", "")
+        for value in tempting:
+            with self.subTest(x_value=value):
+                hs = self.model.headers + (("x-probe", value),)
+                r = validate.validate(
+                    canonical.Bundle(self.model.magic, hs, self.model.records))
+                self.assertEqual(
+                    r.errors, [],
+                    f"a v1 reader acted on x-probe={value!r}; R2.5 says an "
+                    "optional header MUST NOT be interpreted")
+
+        # Control: the same document carrying the same optional header, but
+        # with a real defect, IS rejected -- so the loop above is not passing
+        # because validation went inert once an x- header appeared.
+        broken = tuple((k, ("C1Prim",) if (k == "stg" and f and
+                                           f[0] == "C1Prim") else f)
+                       for k, f in self.model.records)
+        self.assertTrue(
+            validate.validate(
+                canonical.Bundle(self.model.magic,
+                                 self.model.headers + (("x-probe", "REFUSE"),),
+                                 broken)).errors,
+            "control failed: a defective document with an x- header was "
+            "accepted, so the acceptance above proves nothing")
+
     def test_R2_1_the_not_header_value_is_never_grounds_for_refusal(self) -> None:
         """AC10 round 9, M2. R2.1 says a v1 reader MUST NOT reject a document
         on `not`'s value -- it is provenance, not semantics -- and that was
