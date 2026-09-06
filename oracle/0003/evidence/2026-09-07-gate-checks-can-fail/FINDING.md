@@ -1,0 +1,89 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Can the gate's own checks fail? Four tested by mutation
+
+Every commit in this goal cites `check-report 17/17`. The AC10 rounds applied
+"can this check fail?" to the test suites for eighteen rounds and **never to
+the seventeen gate targets themselves**. If one of them cannot fail, every
+`17/17` reads stronger than it is.
+
+Four were tested by planting the defect each is written to catch.
+
+| check | mutation | result |
+|---|---|---|
+| `no-tracked-build-artifacts-check` | a tracked `.o` in the index | **rc=2**, naming `patches/ghc/jstg/planted.o` |
+| `validate` | a manifest sha256 set to zeros | **rc=2** |
+| `goal-status-consistency-check` | `"Goal 0019 is complete."` planted in `docs/roadmap/` | **rc=2** |
+| `source-verify` | `sources[5].sha256` set to zeros | **rc=0** — see below |
+| all four | restored | rc=0 |
+
+## `source-verify`'s scope is narrower than its name, and that is not a hole
+
+`--require-hashes` verifies each source's `nar_hash` against `flake.lock`, and
+the empty-01-index stamp's digest. It does **not** verify the recorded
+`sha256` of a hackage tarball — `sources[5]` is `hpc-0.7.0.2`, carrying both
+`nar_hash` and `sha256`, and zeroing the latter passes.
+
+**The tamper is still caught, one check earlier.** `sources/manifest.json` is
+itself pinned in `MANIFEST.json`, and `make validate` — the FIRST prerequisite
+of `check` — returns rc=2 on the same mutation. So the gate holds; what is
+narrower than it sounds is the individual target, not the whole.
+
+Worth stating because `source-verify`'s help text is *"Verify GHC/JDK/profile
+pins; fail closed on origin or hash mismatch"*, and a reader could reasonably
+run it alone and believe every recorded hash had been checked. Five of the
+fifteen sources carry a `sha256`; none of those five values is compared
+against a fetched artifact by this target.
+
+## What this does NOT establish
+
+Four of seventeen were tested. The remaining thirteen —
+`adapter-tests`, `foundation-tests`, `corpus-phase-check`,
+`progress-report-check`, `supervisor-launch-check`,
+`nix-realization-evaluate-check`, `d9c-attribution-probe-check`,
+`phase0-ac6-check-unsoundness-check`, `host-link-serial-jobs-check`,
+`no-live-authorized-check`, `manifest-inputs-check`,
+`supervise-realization-check`, `native-ghc-recipe` — were **not** mutated
+here. Three of them wrap test suites this goal has attacked at length; the
+rest have not been shown able to fail, and absence of a test is not evidence
+of a defect.
+
+Four passing mutations bound nothing: at 0 misses over 4 the rate is bounded
+at ~3/4, which is no bound at all.
+
+## The instrument, twice
+
+The first attempt at the `.o` mutation reported **rc=0 and looked like a
+hole**. `git add` had refused the file — `.gitignore` covers `.o` — so nothing
+was ever tracked and the check correctly found nothing. `git add -f` applied
+it and the check failed as it should.
+
+That is the fifth instrument error in this session's sweeps and the fifth
+caught before it became a finding. The pattern is consistent enough to state:
+**every one was a mutation that silently did not apply**, and every one would
+have read as a defect in the thing being tested.
+
+---
+
+## A third flake sighting, recorded because the family is growing
+
+Running `check-report` immediately after these mutations, it went red once on
+`d9c-attribution-probe-check` →
+`test_identity_verification_failure_enriches_exact_proc`. Round 18 listed that
+same test as known-open: *"observed once in `make check` at baseline in the
+mirror; passed twice on isolated re-run"*.
+
+Re-measured here: **0/12 in isolation**, the check alone rc=0, and
+`check-report` 17/17 on the immediate re-run. Same signature as the supervisor
+race in §8 — fails inside a full gate run, never reproduces in isolation.
+
+That makes **three** tests with this signature:
+
+    test_default_callers_use_client_pgid_only              §8, 0/170 draws
+    test_identity_verification_failure_enriches_exact_proc  0/12, this sighting
+    test_optp_stage2_...mkdir_race_070800Z                 9/20 idle, UNGATED
+
+The first two are indistinguishable by draws and share a mechanism class:
+supervision, subprocess timing, only inside a full run. **Not merged into one
+finding**, because a shared signature is not a shared cause and this project
+has recorded that inference closing a root cause wrongly twice. Recorded so a
+fourth sighting lands against a population rather than as another one-off.
