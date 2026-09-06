@@ -48,13 +48,46 @@ def _diag_name(p: Path) -> str:
     return p.name
 
 
-def cmd_validate(path: Path) -> int:
+def _read_document(path: Path) -> tuple[int, str, str]:
+    """Read a document as BYTES and enforce R1.1. Returns (rc, text, name).
+
+    AC10 round 8, L1. Every site used `path.read_text(encoding="utf-8")`, and
+    Path.read_text applies universal-newline translation, so a CRLF document
+    was silently normalised before any check saw it: `jstg validate` returned 0
+    on a CRLF bundle and on one with no trailing newline, and `canonicalize`
+    repaired both without comment. R1.1 says a document is "UTF-8 text,
+    line-oriented, LF-terminated, with a trailing newline"; only the WRITER
+    half was enforced.
+
+    Reading bytes is the only way to see what the file actually contains. This
+    is now the single read site, which is stronger than the three the previous
+    guard counted -- one place decides UTF-8 and line discipline for every
+    command.
+    """
     name = _diag_name(path)
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        # The message, not the path: OSError stringifies with the full path.
+        raw = path.read_bytes()
+    except OSError as exc:
         print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
+        return 2, "", name
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
+        return 2, "", name
+    if b"\r" in raw:
+        print(f"{name}: R1.1: document is not LF-terminated (carries CR)",
+              file=sys.stderr)
+        return 2, "", name
+    if raw and not raw.endswith(b"\n"):
+        print(f"{name}: R1.1: document has no trailing newline", file=sys.stderr)
+        return 2, "", name
+    return 0, text, name
+
+
+def cmd_validate(path: Path) -> int:
+    rc, text, name = _read_document(path)
+    if rc != 0:
         return 2
     try:
         model = canonical.parse(text)
@@ -79,11 +112,8 @@ def cmd_validate(path: Path) -> int:
 
 def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
     """Parse `path`. Returns (rc, model, basename). rc 2 on failure."""
-    name = _diag_name(path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
+    rc, text, name = _read_document(path)
+    if rc != 0:
         return 2, None, name
     try:
         model = canonical.parse(text)
@@ -247,11 +277,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_hash(a.file)
     if a.cmd == "feature-inventory":
         return cmd_feature_inventory(a.file)
-    name = _diag_name(a.file)
-    try:
-        text = a.file.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
+    rc, text, name = _read_document(a.file)
+    if rc != 0:
         return 2
     # R1.2: the SEED document is an input like any other, and this was the one
     # command that interpreted one without admitting it -- `jstg fuzz

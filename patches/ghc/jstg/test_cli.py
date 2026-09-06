@@ -86,6 +86,38 @@ class CliDiagnosticTests(unittest.TestCase):
         q.write_bytes(head + sep + b"x-probe=\xff\xfe\x00\n" + tail)
         return d, q
 
+    def test_R1_1_a_CRLF_document_is_refused(self) -> None:
+        """AC10 round 8, L1. R1.1 says a document is LF-terminated with a
+        trailing newline, and only the WRITER half was enforced: Path.read_text
+        applies universal-newline translation, so a CRLF bundle validated at
+        rc 0 and `canonicalize` repaired it without comment. The reader never
+        saw the CR. Reading bytes is the only way to see what the file holds.
+        """
+        raw = BUNDLE.read_bytes()
+        with tempfile.TemporaryDirectory() as td:
+            q = Path(td) / "crlf.txt"
+            q.write_bytes(raw.replace(b"\n", b"\r\n"))
+            rc, text = self._run(["validate", str(q)])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("R1.1", text)
+
+    def test_R1_1_a_document_without_a_trailing_newline_is_refused(self) -> None:
+        """The sibling clause of the same rule, which also validated at rc 0
+        while canonicalize emitted one more byte than it read."""
+        raw = BUNDLE.read_bytes()
+        with tempfile.TemporaryDirectory() as td:
+            q = Path(td) / "notrail.txt"
+            q.write_bytes(raw.rstrip(b"\n"))
+            rc, text = self._run(["validate", str(q)])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("R1.1", text)
+
+    def test_R1_1_the_frozen_bundle_still_passes_both_clauses(self) -> None:
+        """The control: a reader that refused every document would satisfy the
+        two tests above."""
+        rc, text = self._run(["validate", str(BUNDLE)])
+        self.assertEqual(rc, 0, text)
+
     def test_the_nonutf8_fixture_is_valid_except_for_its_encoding(self) -> None:
         """The premise every non-UTF-8 test rests on, asserted.
 
@@ -263,8 +295,23 @@ class CanonicalizeHashInventoryTests(unittest.TestCase):
         """
         import ast
         src = (HERE / "cli.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count(".read_text("), 3, src)
         tree = ast.parse(src)
+        # AC10 round 8, L1. There is now ONE read site, not three: every
+        # command routes through _read_document, which reads BYTES so it can
+        # see CRLF and a missing trailing newline that Path.read_text silently
+        # normalises away. One place decides UTF-8 and line discipline.
+        #
+        # Counted over the AST, not the source text -- a substring count also
+        # matched the helper's own DOCSTRING, which names read_text to explain
+        # why it was replaced. That is the claim-versus-thing-claimed trap this
+        # file has hit twice before.
+        reads = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr in ("read_bytes", "read_text")]
+        self.assertEqual(
+            len(reads), 1,
+            f"cli.py has {len(reads)} file-read sites; every one must go "
+            "through _read_document or the R1.1 and UTF-8 checks are bypassed")
         bodies = {n.name: n for n in ast.walk(tree)
                   if isinstance(n, ast.FunctionDef)}
         for cmd in ("cmd_canonicalize", "cmd_hash", "cmd_feature_inventory",
