@@ -867,10 +867,14 @@ sighting (round 18, then twice by me). §8 recorded the third with the note
 one-off". It has landed.
 
 Re-measured immediately after: **0/20 isolated**, **0/6 running the whole
-`d9c-attribution-probe-check`**, and `check-report` 17/17 on the re-run. So it
-fails only inside a full seventeen-check run and never when its own check is
-run alone — which is a sharper statement than "flaky", and one the earlier
-sightings could not make.
+`d9c-attribution-probe-check`**, and `check-report` 17/17 on the re-run.
+
+**Then measured in the condition it fires in — 8 consecutive `check-report`
+runs: 2 RED, both this test. 25%.** See
+`evidence/2026-09-07-gate-flake-rate/`. It is not "intermittent and hard to
+catch"; it is one run in four in the full gate and never outside it. Every
+`17/17` in this goal, mine included, is a sample from that distribution, and
+the re-run habit was hiding it.
 
 The population, all with the same signature:
 

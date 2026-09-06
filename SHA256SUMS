@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-9c010b98f7e9c3bb39a3a4a72c64c061bb15d1ab2282d1bcd62ed8f94e16dd59  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+7160335e116d4d87bef426eaa7389552e0568946a42ae610ada3abcc7143e195  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 2d212d4c5bdfd3ba06993e023cea3784bab2c9195d6910d6af328135d3b7cb66  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6724,6 +6724,7 @@ c68d9da8d87bcd5b7c04c5102190cf33e00f7a7f8ad18af356e58acc993fe2e4  oracle/0003/ev
 a26ec0434de9e2c7f24ceffcd1adc36b5191c668360fad37f220c113023f32e4  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md
 4192da8c4f909c278133b1823e123a4de8cb053814fb0372f0d30c3d664b9848  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/HOOK-INVESTIGATIONS.md
 da13f6b04a634b1f820704891572438d53446195976c5ddf6961b9af3adf47a1  oracle/0003/evidence/2026-09-07-gate-checks-can-fail/FINDING.md
+e3501b37f8d5b93feec3c32c0050b5301d15257f941aa9515ff2854be751bcdc  oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
