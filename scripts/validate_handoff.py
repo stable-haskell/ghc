@@ -11,7 +11,8 @@ import time
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# VALIDATE_HANDOFF_ROOT is a measurement aid only (unset in every gate).
+ROOT = Path(os.environ["VALIDATE_HANDOFF_ROOT"]) if os.environ.get("VALIDATE_HANDOFF_ROOT") else Path(__file__).resolve().parents[1]
 errors = []
 SKIP_DIR_NAMES = {
     ".git",
@@ -46,19 +47,75 @@ def _phase(name):
     _T_LAST = now
 
 
+def _note(name, dt, extra=""):
+    """Sub-phase sample. Does not move the main _phase cursor."""
+    if not _TIMING:
+        return
+    print(f"[timing] {name}: {dt:.3f}s{extra}", file=sys.stderr)
+
+
 def iter_repo_files():
-    for path in ROOT.rglob("*"):
-        if not path.is_file():
-            continue
-        rel_parts = path.relative_to(ROOT).parts
-        if any(part in SKIP_DIR_NAMES for part in rel_parts):
-            continue
-        # Must mirror scripts/update_hashes.py EXCLUDE exactly, or the manifest
-        # and the validator disagree about which files are covered. See the
-        # rationale there.
-        if path.relative_to(ROOT).as_posix() in MANIFEST_EXCLUDE:
-            continue
-        yield path
+    """Yield files under ROOT, skipping named administrative directories.
+
+    2026-09-06, measured before changed. `ROOT.rglob("*")` cannot prune: it
+    yielded 1.16 MILLION entries and SKIP_DIR_NAMES was applied after each
+    stat, so `.cache`, `.worktrees` and `.agent-runs` were fully descended to
+    keep ~8.5k files. That was the whole cost of this script -- two such walks
+    in the first phase plus a third afterwards at 200.7s, roughly 600s per
+    invocation, run TWICE per `make check`. Hashing 7277 files, the obvious
+    suspect, is 2.8s.
+
+    os.walk lets the skip names be deleted from `dirnames` BEFORE descending,
+    so those trees are never entered. The set of yielded files is unchanged --
+    identical membership is asserted by
+    tests/foundation/test_validate_handoff_walk.py.
+
+    With VALIDATE_HANDOFF_TIMING=1 the walk reports its own time and counts.
+    """
+    n_seen = n_notfile = n_skip = n_yield = 0
+    skip_by: dict[str, int] = {}
+    t_enum = 0.0
+    t_resume = time.perf_counter() if _TIMING else 0.0
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        # PRUNE before descending. This is the whole fix: rglob had to stat
+        # every descendant of .cache and .worktrees to then discard it.
+        pruned = [d for d in dirnames if d in SKIP_DIR_NAMES]
+        if pruned:
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIR_NAMES]
+            if _TIMING:
+                for d in pruned:
+                    skip_by[d] = skip_by.get(d, 0) + 1
+        here = Path(dirpath)
+        for name in filenames:
+            path = here / name
+            if _TIMING:
+                n_seen += 1
+            if not path.is_file():
+                if _TIMING:
+                    n_notfile += 1
+                continue
+            # Must mirror scripts/update_hashes.py EXCLUDE exactly, or the
+            # manifest and the validator disagree about which files are
+            # covered. See the rationale there.
+            if path.relative_to(ROOT).as_posix() in MANIFEST_EXCLUDE:
+                if _TIMING:
+                    n_skip += 1
+                    skip_by["MANIFEST_EXCLUDE"] = skip_by.get("MANIFEST_EXCLUDE", 0) + 1
+                continue
+            if _TIMING:
+                n_yield += 1
+                t_enum += time.perf_counter() - t_resume
+            yield path
+            if _TIMING:
+                t_resume = time.perf_counter()
+    if _TIMING:
+        t_enum += time.perf_counter() - t_resume
+        skip_s = " " + " ".join(f"{k}={v}" for k, v in sorted(skip_by.items()))
+        _note(
+            "iter_repo_files-walk",
+            t_enum,
+            f" seen={n_seen} notfile={n_notfile} skipped={n_skip} yielded={n_yield}{skip_s}",
+        )
 
 required = [
     "README.md", "GROK_HANDOFF.md", "AGENTS.md", "LICENSE", "Makefile",
@@ -70,19 +127,32 @@ required = [
     "schemas/subagent-task.schema.json", "schemas/subagent-report.schema.json",
     "inputs/01-source-cross-review.md", "MANIFEST.json", "SHA256SUMS"
 ]
+_t = time.perf_counter()
 for rel in required:
     if not (ROOT / rel).is_file():
         errors.append(f"missing required file: {rel}")
+_note("required-files", time.perf_counter() - _t)
 
 # Parse all JSON.
+_t = time.perf_counter()
+_n_json = 0
+_t_json_load = 0.0
 for path in iter_repo_files():
     if path.suffix != ".json":
         continue
+    if _TIMING:
+        _n_json += 1
+        _t_load = time.perf_counter()
     try:
         json.loads(path.read_text(encoding="utf-8"))
     except Exception as e:
         errors.append(f"invalid JSON {path.relative_to(ROOT)}: {e}")
+    if _TIMING:
+        _t_json_load += time.perf_counter() - _t_load
+_note("json-parse-total", time.perf_counter() - _t, f" n_json={_n_json}")
+_note("json-loads", _t_json_load, f" n_json={_n_json}")
 
+_t = time.perf_counter()
 state_path = ROOT / "state/goal-state.json"
 if state_path.exists():
     state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -146,6 +216,7 @@ if state_path.exists():
         visited.add(gid)
     for gid in ids:
         visit(gid)
+_note("goal-state-checks", time.perf_counter() - _t)
 
 # Required goal headings and prompt alignment.
 headings = [
@@ -156,7 +227,10 @@ headings = [
     "## Resource budget", "## Escalation and stop conditions",
     "## Commit plan", "## Completion record"
 ]
+_t = time.perf_counter()
+_n_goals = 0
 for path in sorted((ROOT / "goals").glob("[0-9][0-9][0-9][0-9]-*.md")):
+    _n_goals += 1
     text = path.read_text(encoding="utf-8")
     for h in headings:
         if h not in text:
@@ -164,13 +238,24 @@ for path in sorted((ROOT / "goals").glob("[0-9][0-9][0-9][0-9]-*.md")):
     gid = path.name[:4]
     if not text.startswith(f"# Goal {gid}"):
         errors.append(f"{path.relative_to(ROOT)} title ID mismatch")
+_note("goals-heading-parse", time.perf_counter() - _t, f" n_goals={_n_goals}")
 
 # Validate local Markdown links.
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+_t = time.perf_counter()
+_n_md = 0
+_n_links = 0
+_t_md_read = 0.0
+_t_link_resolve = 0.0
 for path in iter_repo_files():
     if path.suffix != ".md":
         continue
+    if _TIMING:
+        _n_md += 1
+        _t_read = time.perf_counter()
     text = path.read_text(encoding="utf-8")
+    if _TIMING:
+        _t_md_read += time.perf_counter() - _t_read
     for raw in link_re.findall(text):
         target = raw.strip().split()[0]
         if target.startswith(("http://", "https://", "mailto:", "#")):
@@ -178,14 +263,24 @@ for path in iter_repo_files():
         target = target.split("#", 1)[0]
         if not target:
             continue
+        if _TIMING:
+            _n_links += 1
+            _t_res = time.perf_counter()
         resolved = (path.parent / target).resolve()
         try:
             resolved.relative_to(ROOT.resolve())
         except ValueError:
             errors.append(f"link escapes root in {path.relative_to(ROOT)}: {raw}")
+            if _TIMING:
+                _t_link_resolve += time.perf_counter() - _t_res
             continue
         if not resolved.exists():
             errors.append(f"broken local link in {path.relative_to(ROOT)}: {raw}")
+        if _TIMING:
+            _t_link_resolve += time.perf_counter() - _t_res
+_note("markdown-links-total", time.perf_counter() - _t, f" n_md={_n_md} n_links={_n_links}")
+_note("markdown-read", _t_md_read, f" n_md={_n_md}")
+_note("markdown-link-resolve", _t_link_resolve, f" n_links={_n_links}")
 
 def iter_handoff_paths():
     """Paths in MANIFEST.json: git-tracked files when in a repository."""

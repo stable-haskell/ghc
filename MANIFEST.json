@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7289,
+  "file_count": 7290,
   "files": [
     {
       "path": ".envrc",
@@ -34506,8 +34506,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 9957,
-      "sha256": "b2bedfede8f8862e39be22985e38c992795d85c977cdedd27ba838dbf7875222"
+      "bytes": 13876,
+      "sha256": "dd054b7c8730108e0fc955c7101d270737f141c7c99fd0cd00bb1a8ce56872f8"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
@@ -35278,6 +35278,11 @@
       "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
       "bytes": 11227,
       "sha256": "bd3c4edd856ec65b67a2d80571ec6cc083ab5efbac2b55a9211fa96a101c3756"
+    },
+    {
+      "path": "tests/foundation/test_validate_handoff_walk.py",
+      "bytes": 4272,
+      "sha256": "6c0ecdd633e8997ff4915a06fce61ba361699c1f002e311591ed327b96c30d2f"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
