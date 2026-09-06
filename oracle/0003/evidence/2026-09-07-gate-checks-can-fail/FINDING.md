@@ -151,3 +151,41 @@ So the rule the earlier five taught — assert your anchor applied — is
 necessary and not sufficient. A mutation can apply, change real code, and
 still prove nothing, because the question is never "did I change something"
 but "did I change the thing this check claims to catch".
+
+---
+
+## Batch four: ten of seventeen, and the aiming lesson repeats
+
+    progress-report-check   rename an <h2> ("Current position")   rc=0
+    progress-report-check   remove a REQUIRED section id
+                              (id="challenges")                   rc=2
+                              FAIL: test_required_sections_and_current_gate_are_present
+
+**Ten of seventeen** now shown able to fail.
+
+The first mutation applied cleanly — the heading really was renamed — and
+still proved nothing, because "Current position" is not one of the six ids the
+test requires (`overview journey learning challenges commits next`). Removing
+one that IS required turned it red at once.
+
+That is the same aiming error as `supervisor-launch-check`, one batch later,
+made by someone who had just written the lesson down. It is easier to state
+than to obey: a mutation must target the property the check ASSERTS, and
+"looks like the kind of thing this check is about" is not the same test.
+
+## Instrument errors this session: seven, all caught
+
+Before that one, the mutation for this same check failed a seventh time in the
+older way: the glob `docs/progress/*.md` matched nothing, `$F` was empty, and
+the script tried to read `.` — `IsADirectoryError`. The report is
+`docs/progress/index.html`, not Markdown. `rc=0` again meant nothing.
+
+Tally, because the shape is now well-evidenced:
+
+    mutation silently did not apply     6   (empty var, wrong anchor,
+                                            .gitignore, failed sed x2, glob)
+    mutation applied but wrong aim      2   (supervisor-launch, progress-report)
+
+**Every one produced a plausible rc=0 that would have read as "this check
+cannot fail".** Eight opportunities to file a false finding about the gate;
+none filed, because each was checked before it was believed.
