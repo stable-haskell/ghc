@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7341,
+  "file_count": 7342,
   "files": [
     {
       "path": ".envrc",
@@ -33315,14 +33315,19 @@
       "sha256": "8a6645afe2bcb45070086178cfa7aa30a1bc93c98267a2cdf57869690b881d27"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md",
+      "bytes": 11889,
+      "sha256": "e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md",
       "bytes": 9439,
       "sha256": "dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md",
-      "bytes": 2823,
-      "sha256": "b1ccc44727a9bd4ea755c002bf0a77e5ac5918f7c85d9e34a84a854babf798ff"
+      "bytes": 5368,
+      "sha256": "1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
