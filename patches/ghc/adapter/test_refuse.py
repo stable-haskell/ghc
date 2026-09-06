@@ -329,6 +329,13 @@ class RefusalEvasionTests(unittest.TestCase):
                 "  C1Prim.k [Occ=LoopBreaker] :: Int# -> Int#\n"
                 "  [LclId[JoinId(1)(Nothing)]] = {} \\j [k] +# [k k];\n"
                 "} in C1Prim.k [x];\n")
+        # AC10 round 8, L3. The body below must actually CARRY the construct
+        # the rule is about: replacing let-no-escape/JoinId/\j with
+        # plain/LclId/\r left this test green, so its ACCEPT half was
+        # insensitive to its own subject.
+        for marker in ("let-no-escape", "JoinId", "\\j "):
+            self.assertIn(marker, join,
+                          f"the R4.4 fixture body no longer contains {marker!r}")
         status, msg = self._classify(join)
         self.assertEqual(status, "ACCEPT",
                          f"a join binder was refused; R4.4 admits it: {msg}")

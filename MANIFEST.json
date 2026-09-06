@@ -33561,8 +33561,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 31492,
-      "sha256": "e39cc2e62f2bf17539538e251558fda0e00a4dd9a06e0f427699b228de7c275f"
+      "bytes": 31930,
+      "sha256": "30acb2a2f0ee7924fac0d651608fa7229db6c2936d32d7ffc63a36b10c0fec14"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -34306,8 +34306,8 @@
     },
     {
       "path": "patches/ghc/sentinel/test_observe.py",
-      "bytes": 15857,
-      "sha256": "0ca4d0a95a213e307a937dd5b26c9c7a47204d4734c6f4c3d5fd8c96988748c0"
+      "bytes": 17133,
+      "sha256": "9edfcceda2716ce018ba22bd8fabbe77afac267238b40589bc9b6d97a8529b69"
     },
     {
       "path": "patches/ghc/series",

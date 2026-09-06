@@ -224,11 +224,35 @@ class DisabledEvidenceTests(unittest.TestCase):
     def test_no_evidence_fails_closed(self) -> None:
         self.assertEqual(observe.check_disabled(OBSERVED / "disabled.txt"), 2)
 
-    def test_unrelated_text_without_evidence_fails_closed(self) -> None:
+    def test_arbitrary_content_still_needs_the_evidence_arguments(self) -> None:
+        """AC10 round 8, L4. This was named
+        test_unrelated_text_without_evidence_fails_closed, which promised the
+        TEXT was what failed it. It is not: with no exit file and no products
+        the call returns 2 at the missing-arguments arm, exactly as
+        test_no_evidence_fails_closed does, and the content is never reached.
+
+        Renamed to what it measures, and given the counterpart it lacked:
+        unrelated text WITH complete evidence is ACCEPTED, because R-nothing
+        forbids it -- a disabled compile that emitted no STG dump header is
+        precisely what the check is looking for. The text path proper is
+        covered by test_dump_header_still_rejected_with_good_evidence.
+        """
         with tempfile.TemporaryDirectory() as td:
-            junk = Path(td) / "j.txt"
+            d = Path(td)
+            junk = d / "j.txt"
             junk.write_text("hello world, nothing to do with ghc\n")
             self.assertEqual(observe.check_disabled(junk), 2)
+            # the same text WITH evidence: accepted, so the 2 above is about
+            # the missing arguments and nothing else.
+            exitf = d / "disabled.exit"
+            exitf.write_text("0\n")
+            prod = d / "Sentinel.o"
+            prod.write_bytes(b"built")
+            import os
+            os.utime(prod, (exitf.stat().st_mtime - 1,) * 2)
+            self.assertEqual(
+                observe.check_disabled(junk, exitf, [prod],
+                                       HERE / "Sentinel.hs"), 0)
 
     def test_missing_build_product_fails_closed(self) -> None:
         self.assertEqual(
