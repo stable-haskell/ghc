@@ -306,9 +306,30 @@ def main(argv: list[str] | None = None) -> int:
     h = sub.add_parser("hash"); h.add_argument("file", type=Path)
     inv = sub.add_parser("feature-inventory"); inv.add_argument("file", type=Path)
     f = sub.add_parser("fuzz"); f.add_argument("file", type=Path)
+    # AC10 round 11, LOW 3. `--cases 0` printed "the rate is bounded at
+    # about 3/0 at 95%" and exited 0; `--cases -5` printed "3/-5".
+    # Neither is a bound, and zero cases is a claim over zero
+    # observations wearing a measurement's clothes -- in the one tool
+    # whose module docstring says the bound is printed BECAUSE "no
+    # crashes" without a bound has repeatedly had to be retracted here.
     f.add_argument("--cases", type=int, default=400)
     f.add_argument("--seed", type=int, default=20260906)
     a = p.parse_args(argv)
+
+    # AC10 round 11, LOW 3. `--cases 0` printed "the rate is bounded at
+    # about 3/0 at 95%" and exited 0; `--cases -5` printed "3/-5".
+    # Neither is a bound, and zero cases is a claim over zero
+    # observations wearing a measurement's clothes -- in the one tool
+    # whose docstring says the bound is printed BECAUSE "no crashes"
+    # without a bound has repeatedly had to be retracted here.
+    # Returned rather than raised, so it reports like every other
+    # refusal in this CLI instead of as an argparse SystemExit.
+    if a.cmd == "fuzz" and a.cases < 1:
+        print(f"--cases must be at least 1, got {a.cases}: with "
+              f"{a.cases} cases the 'about 3/N' rate bound is not a "
+              "bound, and reporting one would be a claim over zero "
+              "observations", file=sys.stderr)
+        return 2
 
     if a.cmd == "validate":
         return cmd_validate(a.file)

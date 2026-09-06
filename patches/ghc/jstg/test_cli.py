@@ -146,6 +146,33 @@ class CliDiagnosticTests(unittest.TestCase):
             self.assertNotIn("R3.1", err.getvalue(),
                              "pretty is not a publishing command")
 
+    def test_fuzz_refuses_a_case_count_that_bounds_nothing(self) -> None:
+        """AC10 round 11, LOW 3 -- the tool printed a non-bound as a bound.
+
+        `--cases 0` reported "with 0 crashes the rate is bounded at about 3/0
+        at 95%" and exited 0; `--cases -5` reported "3/-5". Neither is a
+        bound, and 0 cases is a claim over zero observations wearing a
+        measurement's clothes.
+
+        This module's own docstring says the bound is printed "because 'no
+        crashes' without a bound is the claim this project has repeatedly had
+        to retract". A bound of 3/0 is that same claim with arithmetic on top.
+        Refused at argument parsing, where a bad request is cheapest to stop.
+        """
+        for n in ("0", "-5"):
+            with self.subTest(cases=n):
+                rc, text = self._run(["fuzz", str(BUNDLE), "--cases", n])
+                self.assertEqual(rc, 2, f"--cases {n} must fail closed:\n{text}")
+                self.assertNotIn("3/0", text)
+                self.assertNotIn("3/-5", text)
+                self.assertIn("cases", text.lower())
+
+        # Control: a positive count still runs and still prints a real bound,
+        # so the guard refuses the degenerate request and nothing else.
+        rc, text = self._run(["fuzz", str(BUNDLE), "--cases", "5"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("3/5", text)
+
     def test_golden_bundle_validates_exit_zero(self) -> None:
         rc, text = self._run(["validate", str(BUNDLE)])
         self.assertEqual(rc, 0, text)
