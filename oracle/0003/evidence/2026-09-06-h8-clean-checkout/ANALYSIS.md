@@ -1,5 +1,16 @@
 # H8 — `make check` is red on a clean checkout. Operator decision required.
 
+> **CORRECTION, AC10 round 9.** This document framed the sentinel build
+> products as THE clean-checkout blocker. There was a second, and I had not
+> looked for it: `tests/foundation/test_oracle.py`'s
+> `test_host_cache_override_is_rejected` asserted that a gitignored 170 MB
+> build product exists before testing that the runner rejects it. Measured,
+> that precondition was false — the runner rejects the PATH whether or not the
+> file is there — so the assertion protected nothing and gated the test on
+> machine state. Fixed; that suite now passes on a clean clone. The Option-C
+> recommendation below would have left `make check` red anyway, which is what
+> asserting a single cause without enumerating costs.
+
 AC10 round 6, H8. Reproduced by the governor against `git archive HEAD`:
 
     sentinel  FAIL-CLOSED: disabled compile produced no [.../build/Sentinel.o]

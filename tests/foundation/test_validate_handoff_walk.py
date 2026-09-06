@@ -73,42 +73,52 @@ class WalkPrunesTests(unittest.TestCase):
             "descends into .cache and .worktrees")
 
     def test_nothing_under_a_skipped_directory_is_yielded(self) -> None:
-        """Behaviour, measured -- not a source literal.
+        """Membership, on a SYNTHETIC tree, so the result is the same anywhere.
 
-        AC10 round 8, M5. The previous version never called the walk: it
-        ast.unparsed SKIP_DIR_NAMES and grepped the text while claiming to
-        assert what is yielded.
+        AC10 round 9, H2. My previous version asserted `100 < yielded <
+        100_000` against THIS repository, and that band only separates pruned
+        from unpruned because this working tree happens to carry .cache and
+        .worktrees with a million entries. Measured by the reviewer on a clean
+        clone, removing the prune entirely moves the yield from 7311 to 7317 --
+        six files -- so the guard could not fire there at all, and a PARTIAL
+        prune (three skip names still descended) passed even here. The
+        docstring even cited `seen=928409` as justification: a machine-local
+        number offered as evidence for a general claim. Third recurrence of
+        "reports a property it did not measure", in the test written to fix
+        exactly that.
 
-        The reviewer argued membership could not detect a neutered prune,
-        because the post-filter would still reject everything under a skip
-        name. That was true of the OLD rglob code and is FALSE of this one:
-        the os.walk rewrite deleted that filter, since pruning made it
-        redundant. Measured with `pruned = []` -- which leaves the
-        `dirnames[:]` AST node in place, so the structural test above still
-        passes -- the walk reports `seen=928409 yielded=928403`. It yields the
-        skipped trees. So membership is exactly the right observable now, and
-        it is also the property that matters.
+        The walk honours VALIDATE_HANDOFF_ROOT, so this builds a tree whose
+        answer is known by construction: three files to keep, sixty-five under
+        skip names. Pruned yields exactly three. Unpruned, or partially
+        pruned, yields more -- on any machine, including a bare clone.
         """
         import os
         import re
         import subprocess
         import sys
-        env = dict(os.environ, VALIDATE_HANDOFF_TIMING="1",
-                   PYTHONDONTWRITEBYTECODE="1")
-        r = subprocess.run([sys.executable, str(SRC)], cwd=str(ROOT),
-                           capture_output=True, text=True, env=env)
-        m = re.search(r"iter_repo_files-walk:.*?yielded=(\d+)", r.stdout + r.stderr)
-        self.assertIsNotNone(
-            m, "the walk no longer reports its yield; this test measures "
-               f"nothing without it:\n{(r.stdout + r.stderr)[-400:]}")
-        yielded = int(m.group(1))
-        self.assertGreater(yielded, 100,
-                           "the walk yielded almost nothing; it is not "
-                           "measuring this repository")
-        # The tracked tree is ~8.5k files. With the prune removed it is 928k,
-        # because the skipped trees are yielded outright.
-        self.assertLess(
-            yielded, 100_000,
-            f"the walk yielded {yielded} files: it is descending into and "
-            "YIELDING skipped trees such as .cache and .worktrees")
-
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "keep").mkdir()
+            for i in range(3):
+                (root / "keep" / f"f{i}.txt").write_text("x\n")
+            for skip, n in ((".cache/deep", 40), (".worktrees/w1", 25)):
+                d = root / skip
+                d.mkdir(parents=True)
+                for i in range(n):
+                    (d / f"s{i}.txt").write_text("y\n")
+            env = dict(os.environ, VALIDATE_HANDOFF_TIMING="1",
+                       VALIDATE_HANDOFF_ROOT=str(root),
+                       PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, str(SRC)], cwd=str(ROOT),
+                               capture_output=True, text=True, env=env)
+            m = re.search(r"iter_repo_files-walk:.*?yielded=(\d+)",
+                          r.stdout + r.stderr)
+            self.assertIsNotNone(
+                m, "the walk no longer reports its yield; this test measures "
+                   f"nothing without it:\n{(r.stdout + r.stderr)[-400:]}")
+            self.assertEqual(
+                int(m.group(1)), 3,
+                f"the walk yielded {m.group(1)} of 68 files in a tree with 3 "
+                "outside skip names: it is descending into .cache or "
+                ".worktrees")

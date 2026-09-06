@@ -75,7 +75,22 @@ class OracleSmokeGuardTests(unittest.TestCase):
         self.assertNotIn("native oracle GHC not found", proc.stderr)
 
     def test_host_cache_override_is_rejected(self) -> None:
-        self.assertTrue(HOST_CACHE_GHC.is_file(), "F13 host binary must still exist to reject")
+        """AC10 round 9, H1. This began by asserting HOST_CACHE_GHC.is_file()
+        with the message "F13 host binary must still exist to reject". That
+        belief is false, and measuring it is what settled the matter: the
+        runner rejects the path whether or not the file exists --
+
+            run_oracle_0001.py --ghc .cache/ghc-native/.../ghc   (absent)
+            rc=2  "refusing unbound host binary ... .cache/ghc-native is not
+                   bound by the manifest"
+
+        Rejection is by PATH, not by existence. The assertion protected
+        nothing and gated the whole test on a gitignored 170 MB build product,
+        so `make check` was red on a clean clone for a SECOND reason that
+        oracle/0003/evidence/2026-09-06-h8-clean-checkout/ANALYSIS.md did not
+        record. Every assertion about BEHAVIOUR below is unchanged and now
+        runs everywhere instead of only on a machine carrying that binary.
+        """
         for script in RUNNERS:
             proc = _run_runner(script, ["--ghc", str(HOST_CACHE_GHC)])
             self.assertEqual(proc.returncode, 2, proc.stderr)
