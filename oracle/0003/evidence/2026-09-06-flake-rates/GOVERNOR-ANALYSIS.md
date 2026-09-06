@@ -67,3 +67,54 @@ under concurrent load, which is what the pending under-load phase is for.
 Both remedies are changes to existing tests and belong to the operator. What
 is established is that they are two different problems with two different
 fixes, and that neither indicates a defect in shipped code.
+
+## Completed picture, including the under-load phase
+
+    phase        test                fail/n   timeout  assert   seconds
+    isolated     hook_fail_fast       30/30         0       0   0.3 - 0.5   <-- ARTIFACT
+    isolated     mkdir_race           10/30         0      10   2.6 - 3.0
+    isolated     usagefile_drvpath     2/30         2       0   32.5 - 120.2
+    hook re-run  hook_fail_fast        0/30         0       0   0.8 - 6.1
+    under load   mkdir_race            8/30         0       8   2.6 - 2.9
+    under load   usagefile_drvpath     0/3          0       0   70.3 - 94.2
+
+### The 30/30 is an artifact and must not be read as a finding
+
+Those runs failed with `AttributeError` out of
+`unittest.loader._FailedTest`, in 0.3-0.5 seconds, having executed nothing.
+The delegate had addressed the test as
+`D9cExecutionPreflightHookTests.test_hook_evaluation_fail_fast_on_resource_hold`
+and the class is actually `D9cExecutionPreflightEnvPropagationTests`. The
+loader could not find it and reported an error thirty times.
+
+It caught this itself and re-ran into `isolated-hook.jsonl`, where the same
+test is **0/30**, matching the 6/6 measured earlier by hand. So the hook test
+does not flake in isolation at all; it failed once inside a full `make ready`
+under contention.
+
+This is the wrong-target class one level up from a mutation anchor: a run that
+addresses something that does not exist produces a confident-looking table of
+thirty identical results. The 0.3-second runtime is the tell -- the test takes
+0.8-6.1s when it actually runs.
+
+### Load is not the driver for either remaining test
+
+`mkdir_race`: 10/30 isolated versus 8/30 under load. The race fires or it does
+not, and CPU contention barely moves it -- consistent with a test that demands
+nondeterminism inside a fixed 2.5s window.
+
+`usagefile_drvpath`: **faster** under load (70.3-94.2s) than its isolated
+maximum (120.2s). So contention is not what pushes it past 120s either. The
+plausible driver is nix store state -- a cold evaluation costs more than a warm
+one -- which is a property of the machine's cache, not of the gate's
+parallelism. Only 3 under-load runs so far; that bounds nothing.
+
+### What this changes
+
+Nothing about the two remedies, which remain opposite and remain the
+operator's. It does remove a third item: the hook test needs no fix, because
+in 36 isolated runs across two independent measurements it has never failed.
+Its single observed failure was inside a loaded `make ready`, and the
+under-load evidence here says contention does not reproduce it -- so that one
+is UNRESOLVED rather than fixed or dismissed, and one observation is not a
+rate.

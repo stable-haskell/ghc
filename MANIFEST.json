@@ -33321,8 +33321,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-flake-rates/GOVERNOR-ANALYSIS.md",
-      "bytes": 3374,
-      "sha256": "17c6ccba2a030c31679b7c030c8749638b98a06d779739f63241b1ec5f25cf5b"
+      "bytes": 6025,
+      "sha256": "36822e42d9974236361281bab8308d2d9727e624406259216d910206771a3984"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-flaky-gate/FINDING.md",
