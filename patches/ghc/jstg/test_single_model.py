@@ -201,6 +201,72 @@ class SingleModelTests(unittest.TestCase):
     #: carrying these, however it is spelled.
     DOCUMENT_FIELDS = frozenset({"magic", "headers", "records"})
 
+    def _module_fields(self, tree: ast.AST) -> set[str]:
+        """Document field names this MODULE writes as string constants.
+
+        Round 17 HIGH 1b: hoisting the field table to module level put it
+        outside every function body, so a per-callable walk saw `for k in
+        SCHEMA` and no field names. The encoder scan counts these toward
+        every callable (338da982). The class scan uses the same set: a
+        setattr loop over a module-level FIELDS tuple is still a model.
+
+        Bound: a helper class in a module that already names the three
+        fields as strings is indistinguishable from the setattr class,
+        because the names live at module scope. Live tree: schema.py has
+        the strings and no class; canonical.py has Bundle and no
+        module-level field strings. Renaming the fields still evades.
+        """
+        return self.DOCUMENT_FIELDS & {
+            n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+    def _class_exposed_fields(self, node: ast.ClassDef) -> set[str]:
+        """Names this class EXPOSES, however they are bound.
+
+        Round 17's remaining class-shaped evasions were not new
+        constructors. They were new WAYS to attach the same three names:
+        `@property def magic`, and `setattr(self, k, v)` over a tuple of
+        field-name strings. Adding `property` or `setattr` to a recognised
+        list is the enumeration that has failed seven rounds.
+
+        The question is: does the class present `magic`, `headers` and
+        `records` as part of its interface? That interface is method names
+        (a property is a method), assigned attributes, annotations, slots,
+        `self.X` writes, keyword arguments, and exact string constants that
+        ARE those field names (what a setattr loop has to write). Not the
+        decorator. Not the builtin. The names.
+
+        This helper is scoped to the ClassDef. A field-name tuple hoisted
+        to module level is not in the node; the production scan unions
+        `_module_fields(tree)` for that, the same way the encoder scan
+        does. Renaming the fields still evades, as the shape test already
+        states.
+        """
+        fields: set[str] = set()
+        for stmt in node.body:
+            if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                fields.add(stmt.target.id)
+            if isinstance(stmt, ast.Assign):
+                names = [t.id for t in stmt.targets if isinstance(t, ast.Name)]
+                if "__slots__" in names:
+                    fields |= self._string_fields(stmt.value)
+                fields |= {n for n in names if n != "__slots__"}
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fields.add(stmt.name)
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.Assign):
+                        for t in sub.targets:
+                            if (isinstance(t, ast.Attribute)
+                                    and isinstance(t.value, ast.Name)
+                                    and t.value.id == "self"):
+                                fields.add(t.attr)
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and sub.value in self.DOCUMENT_FIELDS:
+                fields.add(sub.value)
+            if isinstance(sub, ast.keyword) and sub.arg in self.DOCUMENT_FIELDS:
+                fields.add(sub.arg)
+        return fields
+
     def test_a_second_document_model_is_caught_BY_SHAPE_not_by_spelling(self) -> None:
         """AC10 round 12, MEDIUM -- eleven of fourteen evasions survived.
 
@@ -245,6 +311,12 @@ class SingleModelTests(unittest.TestCase):
         for q in sources:
             name = q.name
             tree = ast.parse(q.read_text(encoding="utf-8"))
+            # Round 17 residuals review: setattr over a MODULE-LEVEL field
+            # table survived because `_class_exposed_fields` is scoped to
+            # the ClassDef. The encoder scan already counts the module's
+            # own string constants toward every callable (HIGH 1b,
+            # 338da982). Same treatment, same reason.
+            module_fields = self._module_fields(tree)
 
             for node in ast.walk(tree):
                 # (a) any class carrying the document, by ANNOTATION or by
@@ -253,34 +325,8 @@ class SingleModelTests(unittest.TestCase):
                 #     form was killed -- the variant verified had annotations
                 #     and died through this arm, not through __slots__.
                 if isinstance(node, ast.ClassDef):
-                    fields = {
-                        t.target.id for t in node.body
-                        if isinstance(t, ast.AnnAssign)
-                        and isinstance(t.target, ast.Name)
-                    }
-                    for stmt in node.body:
-                        # __slots__, and plain class attributes. Round 14:
-                        # `class B: magic = ""; headers = (); records = ()`
-                        # carries the document with no annotation and no
-                        # __slots__, and passed.
-                        if isinstance(stmt, ast.Assign):
-                            names = [t.id for t in stmt.targets
-                                     if isinstance(t, ast.Name)]
-                            if "__slots__" in names:
-                                fields |= self._string_fields(stmt.value)
-                            fields |= {n for n in names if n != "__slots__"}
-                        # Fields bound only in __init__ (`self.magic = ...`).
-                        # Round 14: nothing in the class body is an AnnAssign.
-                        elif isinstance(stmt, (ast.FunctionDef,
-                                               ast.AsyncFunctionDef)):
-                            for sub in ast.walk(stmt):
-                                if isinstance(sub, ast.Assign):
-                                    for t in sub.targets:
-                                        if (isinstance(t, ast.Attribute)
-                                                and isinstance(t.value, ast.Name)
-                                                and t.value.id == "self"):
-                                            fields.add(t.attr)
-                    if self.DOCUMENT_FIELDS <= fields:
+                    if self.DOCUMENT_FIELDS <= (
+                            self._class_exposed_fields(node) | module_fields):
                         offenders.append(f"{name}:{node.name}")
 
                 # (b) a model built without any ClassDef, by any of the
@@ -314,10 +360,23 @@ class SingleModelTests(unittest.TestCase):
                     fn = node.func
                     fname = (fn.attr if isinstance(fn, ast.Attribute)
                              else fn.id if isinstance(fn, ast.Name) else "")
+                    # A call that PASSES the document's field names as
+                    # keywords is constructing the document, whatever it is
+                    # called. Round 17's SimpleNamespace evasion was the
+                    # constructor SET: adding one more name to it is the
+                    # move that has failed seven rounds. Asking the
+                    # keywords is the structural question; the next evasion
+                    # is a call that uses positional args or a **dict
+                    # whose keys are not a literal.
+                    kws = {k.arg for k in node.keywords if k.arg}
+                    if self.DOCUMENT_FIELDS <= kws and fname != "Bundle":
+                        offenders.append(f"{name}:{fname}(...)")
                     # `type("B", (object,), {"magic": ..., ...})` builds a
-                    # model with no ClassDef at all. Round 14.
-                    if fname in {"make_dataclass", "namedtuple", "NamedTuple",
-                                 "TypedDict", "NamedTupleMeta", "type"}:
+                    # model with no ClassDef at all. Round 14. Kept for
+                    # the STRING-IN-ARGS form (namedtuple("B", "magic
+                    # headers records")) which has no keywords.
+                    elif fname in {"make_dataclass", "namedtuple", "NamedTuple",
+                                   "TypedDict", "NamedTupleMeta", "type"}:
                         if self.DOCUMENT_FIELDS <= self._string_fields(node):
                             offenders.append(f"{name}:{fname}(...)")
 
@@ -446,17 +505,17 @@ class SingleModelTests(unittest.TestCase):
         and another turning a list into bytes, still evades it.
         """
         CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        sources = _scanned_sources()
+        self.assertGreater(len(sources), 8, "the scan found too few modules")
         offenders: list[str] = []
-        for q in _scanned_sources():
+        for q in sources:
             tree = ast.parse(q.read_text(encoding="utf-8"))
             # AC10 round 17, HIGH 1b, second half. Hoisting the field table to
             # MODULE level put it outside every function body, so a per-callable
             # walk saw `for k in SCHEMA` and no field names at all. A serialiser
             # driven by a table declared beside it is still a serialiser, so the
             # module's own string constants count toward the callables in it.
-            module_fields = self.DOCUMENT_FIELDS & {
-                n.value for n in ast.walk(tree)
-                if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            module_fields = self._module_fields(tree)
             for fn in (n for n in ast.walk(tree) if isinstance(n, CALLABLE)):
                 named = self._named_fields(fn) | module_fields
                 if len(named) >= 2 and self._produces_bytes(fn):
@@ -485,7 +544,29 @@ class SingleModelTests(unittest.TestCase):
         caught. And a negative -- a function naming the fields that produces
         no bytes at all -- which must NOT be, so this cannot pass by simply
         returning True.
+
+        Round 17 M3: the previous version of this control parsed five
+        synthetic strings and never called `_scanned_sources()` or opened a
+        file, so it could not show the production scan VISITS anything. The
+        walk below opens every scanned source and counts callables in it.
         """
+        sources = _scanned_sources()
+        self.assertGreater(len(sources), 8, "the scan found too few modules")
+        CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        visited = 0
+        found_names: set[str] = set()
+        for q in sources:
+            tree = ast.parse(q.read_text(encoding="utf-8"))
+            visited += 1
+            for fn in ast.walk(tree):
+                if isinstance(fn, CALLABLE):
+                    found_names.add(getattr(fn, "name", "<lambda>"))
+        self.assertEqual(visited, len(sources), "the walk skipped a source")
+        self.assertIn("write", found_names,
+                      "the walk never saw canonical.write; it is not visiting "
+                      "the tree the production scan claims to scan")
+        self.assertIn("parse", found_names)
+
         must_catch = {
             "literal": "def f(magic, headers, records):\n    return b'JSTGBIN' + magic\n",
             "constructor": ("def f(magic, headers, records):\n"
@@ -617,6 +698,14 @@ class SingleModelTests(unittest.TestCase):
         evades it, exactly as the shape test's docstring concedes for renamed
         fields. R1.6 is about one semantic model, and no syntactic check
         settles that; this removes the two forms round 12 demonstrated.
+
+        Round 17: `parse, _x = _read, None` survived because the assign arm
+        matched `ast.Name` targets only. Adding `Tuple` to a list of target
+        types is the same enumeration. The name is bound if it is STOREd,
+        however nested the target: a Store `Name` `parse` is the binding,
+        whether it sits alone, in a tuple, in a list, as a with-target, or
+        as a loop variable. Next member: a binding that does not produce a
+        Store Name at all (`importlib` setattr of the module, exec).
         """
         binders: list[str] = []
         sources = _scanned_sources()
@@ -624,17 +713,16 @@ class SingleModelTests(unittest.TestCase):
 
         for q in sources:
             name = q.name
-            for node in ast.walk(ast.parse(q.read_text(encoding="utf-8"))):
+            tree = ast.parse(q.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if node.name == "parse":
                         binders.append(f"{name}:def")
-                elif isinstance(node, ast.Assign):
-                    for t in node.targets:
-                        if isinstance(t, ast.Name) and t.id == "parse":
-                            binders.append(f"{name}:assign")
-                elif isinstance(node, ast.AnnAssign):
-                    if isinstance(node.target, ast.Name) and node.target.id == "parse":
-                        binders.append(f"{name}:annassign")
+                elif isinstance(node, ast.Name):
+                    if node.id == "parse" and isinstance(node.ctx, ast.Store):
+                        binders.append(f"{name}:assign")
+                elif isinstance(node, ast.ExceptHandler) and node.name == "parse":
+                    binders.append(f"{name}:except")
                 elif isinstance(node, (ast.Import, ast.ImportFrom)):
                     for a in node.names:
                         if (a.asname or a.name.split(".")[-1]) == "parse":
@@ -657,6 +745,163 @@ class SingleModelTests(unittest.TestCase):
                 if isinstance(node, ast.FunctionDef) and node.name == "parse":
                     parsers.append(f"{name}:{node.name}")
         self.assertEqual(parsers, ["canonical.py:parse"], parsers)
+
+
+class Round17ResidualEvasionTests(unittest.TestCase):
+    """The four in-module evasions round 17 left unrepaired.
+
+    Each snippet is the measured survival, parsed with the SAME helpers the
+    production scan uses. A helper that does not see these is the scan that
+    would have left round 17 green.
+    """
+
+    def setUp(self) -> None:
+        self.scan = SingleModelTests()
+
+    def _classes(self, src: str) -> list[ast.ClassDef]:
+        return [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ClassDef)]
+
+    def _calls(self, src: str) -> list[ast.Call]:
+        return [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)]
+
+    def test_a_property_interface_carries_the_document(self) -> None:
+        src = (
+            "class Alt:\n"
+            "    @property\n"
+            "    def magic(self):\n"
+            "        return ''\n"
+            "    @property\n"
+            "    def headers(self):\n"
+            "        return ()\n"
+            "    @property\n"
+            "    def records(self):\n"
+            "        return ()\n"
+        )
+        cls = self._classes(src)[0]
+        self.assertTrue(
+            self.scan.DOCUMENT_FIELDS <= self.scan._class_exposed_fields(cls),
+            "a class whose interface IS the document fields, bound as "
+            "properties, is invisible to the shape scan")
+
+    def test_setattr_over_field_name_strings_carries_the_document(self) -> None:
+        src = (
+            "class Alt:\n"
+            "    def __init__(self, magic, headers, records):\n"
+            "        for k, v in (('magic', magic), ('headers', headers), "
+            "('records', records)):\n"
+            "            setattr(self, k, v)\n"
+        )
+        cls = self._classes(src)[0]
+        self.assertTrue(
+            self.scan.DOCUMENT_FIELDS <= self.scan._class_exposed_fields(cls),
+            "setattr over the field-name strings does not produce self.X "
+            "Assign nodes; the strings ARE the interface")
+
+    def _module_and_class(self, src: str) -> tuple[ast.AST, ast.ClassDef]:
+        tree = ast.parse(src)
+        return tree, self._classes(src)[0]
+
+    def test_a_ClassDef_alone_does_not_see_module_level_field_names(self) -> None:
+        """Characterisation of the hole the governor replayed.
+
+        Strings-inside-class is killed by `_class_exposed_fields`.
+        Strings hoisted one scope up are not in the ClassDef. This test
+        pins that, so a later change that silently walks the parent
+        from inside the helper is visible.
+        """
+        src = (
+            "FIELDS = ('magic', 'headers', 'records')\n"
+            "class Alt:\n"
+            "    def __init__(self, a, b, c):\n"
+            "        for k, v in zip(FIELDS, (a, b, c)):\n"
+            "            setattr(self, k, v)\n"
+        )
+        _, cls = self._module_and_class(src)
+        self.assertFalse(
+            self.scan.DOCUMENT_FIELDS <= self.scan._class_exposed_fields(cls),
+            "ClassDef-scoped helper now sees module strings; the "
+            "characterisation of the hoist hole is stale")
+
+    def test_setattr_over_module_level_field_names_carries_the_document(self) -> None:
+        src = (
+            "FIELDS = ('magic', 'headers', 'records')\n"
+            "class Alt:\n"
+            "    def __init__(self, a, b, c):\n"
+            "        for k, v in zip(FIELDS, (a, b, c)):\n"
+            "            setattr(self, k, v)\n"
+        )
+        tree, cls = self._module_and_class(src)
+        self.assertTrue(
+            self.scan.DOCUMENT_FIELDS <= (
+                self.scan._class_exposed_fields(cls)
+                | self.scan._module_fields(tree)),
+            "setattr over a module-level field table is the same hoist "
+            "the encoder scan already closed at 338da982")
+
+    def test_setattr_with_module_strings_and_params_named_as_fields(self) -> None:
+        src = (
+            "FIELDS = ('magic', 'headers', 'records')\n"
+            "class Alt:\n"
+            "    def __init__(self, magic, headers, records):\n"
+            "        for k, v in zip(FIELDS, (magic, headers, records)):\n"
+            "            setattr(self, k, v)\n"
+        )
+        tree, cls = self._module_and_class(src)
+        self.assertFalse(
+            self.scan.DOCUMENT_FIELDS <= self.scan._class_exposed_fields(cls),
+            "named params are ast.arg, not ClassDef-exposed names")
+        self.assertTrue(
+            self.scan.DOCUMENT_FIELDS <= (
+                self.scan._class_exposed_fields(cls)
+                | self.scan._module_fields(tree)))
+
+    def test_a_keyword_call_constructs_the_document_whatever_its_name(self) -> None:
+        src = "from types import SimpleNamespace\nns = SimpleNamespace(magic='', headers=(), records=())\n"
+        hits = []
+        for c in self._calls(src):
+            kws = {k.arg for k in c.keywords if k.arg}
+            fname = (c.func.attr if isinstance(c.func, ast.Attribute)
+                     else c.func.id if isinstance(c.func, ast.Name) else "")
+            if self.scan.DOCUMENT_FIELDS <= kws and fname != "Bundle":
+                hits.append(fname)
+        self.assertEqual(hits, ["SimpleNamespace"])
+
+    def test_parse_bound_by_tuple_unpacking_is_a_binding(self) -> None:
+        src = "parse, _x = _read, None\n"
+        stores = [
+            n for n in ast.walk(ast.parse(src))
+            if isinstance(n, ast.Name) and n.id == "parse"
+            and isinstance(n.ctx, ast.Store)
+        ]
+        self.assertTrue(stores, "tuple unpacking stores parse and the scan misses it")
+
+    def test_a_class_that_does_not_expose_the_fields_is_not_a_model(self) -> None:
+        src = (
+            "class Helper:\n"
+            "    def render(self, bundle):\n"
+            "        return bundle\n"
+        )
+        cls = self._classes(src)[0]
+        self.assertFalse(
+            self.scan.DOCUMENT_FIELDS <= self.scan._class_exposed_fields(cls))
+
+    def test_a_module_field_table_is_visible_to_every_class_in_that_module(self) -> None:
+        """Same coarseness as the encoder scan's module_fields union.
+
+        A helper sitting beside a field-name table looks like a model.
+        Live tree has no such pair.
+        """
+        src = (
+            "FIELDS = ('magic', 'headers', 'records')\n"
+            "class Helper:\n"
+            "    def render(self, bundle):\n"
+            "        return bundle\n"
+        )
+        tree, cls = self._module_and_class(src)
+        self.assertTrue(
+            self.scan.DOCUMENT_FIELDS <= (
+                self.scan._class_exposed_fields(cls)
+                | self.scan._module_fields(tree)))
 
 
 if __name__ == "__main__":

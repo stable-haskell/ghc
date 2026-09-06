@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6692,
-      "sha256": "eb5db62fc850a0681934e951844f13fb3251de9aa39433225d0efabe90536d0c"
+      "sha256": "b7591898f915d4733d8b333745b322a466867e4e457f1af885bf25dc37bb1d41"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33372,7 +33372,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 8433,
-      "sha256": "65f581d1aa78bd316121c9b272fcec09660e9fc73ffd33664b2c5f81bc2d47df"
+      "sha256": "2aeb7864b653eba811c1ec13717071b0304d29a35f64527e1bbcf7cbf34e142d"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -34446,8 +34446,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 35900,
-      "sha256": "fc7ec6367533c1b37b4f44399fa32300f2b9302795e2d4cddca2c7eeb72db384"
+      "bytes": 47268,
+      "sha256": "e2fc5ebeca6731ecfe285da8a252ac6576012eb84c3bea5fa7be5f85dcbc6164"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
