@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7320,
+  "file_count": 7321,
   "files": [
     {
       "path": ".envrc",
@@ -33318,6 +33318,11 @@
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md",
       "bytes": 19607,
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-flake-rates/GOVERNOR-ANALYSIS.md",
+      "bytes": 3374,
+      "sha256": "17c6ccba2a030c31679b7c030c8749638b98a06d779739f63241b1ec5f25cf5b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-flaky-gate/FINDING.md",
