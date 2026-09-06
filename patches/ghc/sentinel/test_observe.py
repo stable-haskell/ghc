@@ -25,6 +25,28 @@ WITNESS = "Sentinel.swapTup"
 
 
 class WitnessStrengthTests(unittest.TestCase):
+    def test_needles_are_pinned_to_the_shapes_R4_2_names(self) -> None:
+        """AC10 round 6, H7. observe.NEEDLES could be emptied ENTIRELY and the
+        whole suite stayed green, while the tool still printed "PASS: every
+        unarise-sensitive needle is present in PRE and absent in POST" at rc 0
+        -- a universally quantified PASS over an empty set, which is this
+        project's signature failure. These three are R4.2's only executable
+        evidence for the unboxed-sum claim.
+        """
+        names = [n for n, _ in observe.NEEDLES]
+        self.assertEqual(names, ["SUM_CON_LEFT", "SUM_CON_RIGHT", "TUPLE_PAT"])
+        self.assertEqual(
+            [needle for _, needle in observe.NEEDLES],
+            ["(# _| #)", "(# |_ #)", "(#,#) a"])
+
+    def test_needle_counts_over_no_needles_is_not_a_pass(self) -> None:
+        """The control: counting over an empty needle set must not look like
+        a satisfied universal."""
+        self.assertTrue(observe.NEEDLES, "NEEDLES is empty")
+        counts = observe.count_needles("(# _| #) and (#,#) a")
+        self.assertTrue(counts, "needle_counts returned nothing to check")
+        self.assertGreater(sum(counts.values()), 0)
+
     def _compare(self, post_text: str) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as td:
             post = Path(td) / "post.txt"

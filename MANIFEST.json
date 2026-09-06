@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7287,
+  "file_count": 7288,
   "files": [
     {
       "path": ".envrc",
@@ -33270,6 +33270,11 @@
       "sha256": "cf8cfb1077961f50a5af835059d434a9a91288ddd7c62b3258882600cb0ee0b4"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-6/FINDINGS.md",
+      "bytes": 4553,
+      "sha256": "ff123a20304935a02ab74282ae17feb1a45a00ae36cb32eb3ce78930beccb9f6"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
       "bytes": 3908,
       "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
@@ -33526,8 +33531,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 11847,
-      "sha256": "ccf7109a4406ab185cfc535773238efba45b7e78f4ba32c3b6050c8857d0f394"
+      "bytes": 13251,
+      "sha256": "effeede8c3c39057189d4376244dc3f106f8acaacf9731590c3a6853fe56446a"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
@@ -34276,8 +34281,8 @@
     },
     {
       "path": "patches/ghc/sentinel/test_observe.py",
-      "bytes": 5049,
-      "sha256": "b3c82ef1d66ae1deff67063ad6d4134b5dd81292ba4884dfbf3a3dee4c1833b2"
+      "bytes": 6255,
+      "sha256": "f79a8435b8b8d19d164d132da0ed061d0a983ee227baefdbf47424b3d00a0dca"
     },
     {
       "path": "patches/ghc/series",

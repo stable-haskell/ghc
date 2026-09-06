@@ -36,6 +36,33 @@ class BundleTests(unittest.TestCase):
         reasons = bundle.assert_membership(text)
         self.assertTrue(any("C7Reject" in r for r in reasons))
 
+    def test_leak_detects_every_arm_it_claims_to(self) -> None:
+        """AC10 round 6, H6. The round-5 M4 repair widened validate.LEAKY AND
+        bundle.LEAK together, but every fixture landed on the jstg side:
+        dropping the backslash arm from bundle.LEAK broke nothing, and so did
+        dropping its pid/hostname/timestamp arms. The only adapter-side test
+        used a slash path, exercising one arm of five.
+        """
+        for token in (r"build\artifacts\main", r"C:\Users\bob",
+                      r"..\..\etc", "pid=4321", "hostname=buildbox",
+                      "2026-09-06T10:22:", "/abs/path/here"):
+            with self.subTest(token=token):
+                self.assertTrue(bundle.LEAK.search(token),
+                                f"bundle.LEAK does not see {token!r}")
+
+    def test_leak_and_leaky_are_the_same_pattern(self) -> None:
+        """The property the repair's own comment says is the point, asserted.
+
+        "Kept byte-identical with validate.LEAKY, which is the point: two
+        readers disagreeing about what a leak is would let one publish what
+        the other refuses." Nothing checked it -- the reviewer had to compare
+        them by hand.
+        """
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jstg"))
+        import validate as _v
+        self.assertEqual(bundle.LEAK.pattern, _v.LEAKY.pattern)
+
     def test_leak_detects_checkout_path(self) -> None:
         text = "GHC-JVM-ADAPTER-BUNDLE-v0\npath=/Users/angerman/Projects/x\n"
         leaks = bundle.assert_no_leak(text)
