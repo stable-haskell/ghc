@@ -31,15 +31,19 @@ each test-first, each verified by the mutation it was written to kill:
 | M1 | `requires=`, `requires=,,,`, `requires= ` all accepted; empty generator skipped the later checks | FIXED `1f8f90b8` |
 | M2 | `bundle.cmd_build`'s `if leaks:` gate was wired and untested | FIXED `7eff9726` |
 | M4 | `validate` never named the `x-` headers R2.5 says it MUST | FIXED `58011cc7` |
-| M3 | `bundle-run{1,2,3}.txt` are committed documents violating R3.5 | OPEN — operator |
+| M3 | `bundle-run{1,2,3}.txt` are committed documents violating R3.5 | CLOSED — not a defect `f333eebd` |
 | M5 | H8, `make check` red on a clean clone | OPEN — operator |
 
-M3 is not fixed here on purpose. Those three files are Goal 0002's frozen AC4
-evidence, they are byte-identical to each other so AC4's claim holds, and they
-are stale artifacts predating the emitter's basename fix — the emitter today
-produces `C7Reject.hs:15` with no leak, and since `7eff9726` a tested gate
-refuses to write one. Regenerating a completed goal's protected evidence is the
-operator's call, not this goal's.
+M3 closed as NOT A DEFECT, and my earlier framing of it was wrong. The golden
+bundle carries seven `stg` records and `bundle-run1.txt` carries none: these
+are not v1 documents violating a rule, they are pre-`stg`-record artifacts from
+the F8-era emitter, and their `.build` sidecar preserves that defect verbatim
+by printing `NO_LEAK` over a document containing a path. Nothing validates them
+as v1 documents; AC4 rests today on a live test that builds from the emitter
+and asserts byte-identity across locations; and regenerating them would erase a
+preserved instance of F8 and delete the only tracked non-synthetic leaking
+document, which two tests added this round depend on. No operator decision is
+needed. See `evidence/2026-09-06-r34-r35-tension/`.
 
 AC10 needs an eleventh round to confirm the HIGH is closed and nothing new
 arrived with the repairs. Goal 0002's AC10 needed thirteen
