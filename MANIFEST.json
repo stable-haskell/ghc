@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "11b264d118999949399027a5dc5e204b1a84f439c9c1b2480a05b68db5fe9a7b"
+      "sha256": "cfa362a88a8e710712bfbcda93722b6f36c907a207a346473a35b2cde162f73b"
     },
     {
       "path": "README.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 31461,
-      "sha256": "3e00d0ba92698f489fcba9da4f85806647fb7e5b308c4583674ef04c8fe77cf9"
+      "bytes": 31695,
+      "sha256": "27959532af7da0edc046ee6078566d77a77447c069250d3c82038b10e87e08e6"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6692,
-      "sha256": "f0d7a4eb23134b564f1c89d23825697cee09eacd591d34c1b1adb8778233d7e7"
+      "sha256": "fc2e50733071f9884c6a8caa2ad79b249766003352b5b5fce9081bf93febf3ef"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33377,7 +33377,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 8433,
-      "sha256": "33bd780806c55fc8a2d4fd0ba65ee545f57791c43e9e3f92057aa5fa53757c6e"
+      "sha256": "167aa6737d85c454d1c9907bebc4f0e91daef2d7ab9438e10877f46fca18fcb1"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33851,8 +33851,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 40715,
-      "sha256": "b45ef71acd253e42cc94d71afb138548220d3d4e663fc30ce8d5b04eddefc737"
+      "bytes": 42346,
+      "sha256": "00cf97e07cb3b48556e646e912da72b74e20588b98924be2dad3a7391f671097"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -34441,8 +34441,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 33242,
-      "sha256": "da10d027b33795669e3a34e02600245d5c61af30946ccb13ed2dc3e67f654b7a"
+      "bytes": 36513,
+      "sha256": "6aa7cd9d24c5c693acb6aa83e9e3fdda163af4656daeb2d66b40bc58d748d15d"
     },
     {
       "path": "patches/ghc/jstg/test_cli_surface.py",

@@ -825,5 +825,41 @@ class R42ExclusionIsObserved(unittest.TestCase):
         self.assertNotIn("(##)", refuse.ALLOW_FORMS)
 
 
+
+class ModuleEdgesAreNotEmptyTests(unittest.TestCase):
+    """Operator decision §3, closed by ADDITION rather than by amendment.
+
+    `test_non_corpus_qualified_name_is_not_an_edge` puts BOTH of its
+    assertions inside `for src, dests in edges.items()`. If `module_edges`
+    ever returned `{}` the loop body would never run and the test would pass
+    having observed nothing. Adding a floor to it means amending an existing
+    test; this asserts the floor beside it instead.
+
+    Measured rather than assumed: the walk currently yields **1 source module
+    with 2 destinations**, so it makes two assertions today. "Cannot fail" was
+    too strong -- "unguarded, and resting on one module" is the accurate claim,
+    and one module away from vacuous is close enough to be worth pinning.
+    """
+
+    def test_module_edges_yields_something_to_assert_over(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for src in DUMPS.glob("*-stg.txt"):
+                (d / src.name).write_text(src.read_text())
+            edges = refuse.module_edges(d)
+
+        self.assertTrue(
+            edges,
+            "module_edges returned nothing, so every assertion in "
+            "test_non_corpus_qualified_name_is_not_an_edge is now a claim "
+            "over zero observations -- it will pass while checking nothing")
+        total = sum(len(v) for v in edges.values())
+        self.assertGreater(
+            total, 0,
+            f"module_edges returned {len(edges)} source(s) but no "
+            "destinations, so the inner assertions still never run")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,8 +6,10 @@ Read time: about four minutes. Everything else that could be closed has been.
 ## Decision sheet — all twelve, answerable in one pass
 
 Goal 0003 cannot close without these. Nothing here needs investigation: each
-row is measured, and the detail is in the section named. **Four are criteria
-or encoding questions; eight are test changes.** Every one is blocked on the
+row is measured, and the detail is in the section named. **Nine remain: four
+criteria or encoding questions, five test changes.** Three were closed without
+you — §8 by re-measurement, §2 and §3 by ADDING a test rather than amending
+one, which is the move that stays inside the standing rules. Every one is blocked on the
 same two standing rules — never weaken a test without explicit approval, and
 never change acceptance criteria myself.
 
@@ -19,8 +21,8 @@ never change acceptance criteria myself.
 | **10** | **R5.2's propagated refusal has no v1 production.** Latent: 1 refused module, 0 refs into it. A guard now fails the day that changes. | Write the scope decision down; change the encoding only if a later goal needs it. | one paragraph in the spec |
 | **12** | `jstg diff` says "order-only; not different" about a pair failing R3.2. Fix written and verified; two tests assert the false string. | Approve the two assertion updates; I land the fix. | 2 test lines |
 | **1** | **H8** — `make check` is red on a clean clone; it hides 14 of 17 checks and blocks Goal 0004's gate. | Retire the sentinel row; the property survives in `test_a_fresh_disabled_run_passes_on_a_clean_checkout`. | 1 test row |
-| **2** | `test_hash_and_canonicalize_do_not_leak_paths` runs on a VALID bundle, so no diagnostic is emitted and nothing could leak. Property verified true. | Point it at a failing document. Cannot turn the suite red — measured. | 1 fixture |
-| **3** | `test_non_corpus_qualified_name_is_not_an_edge` asserts inside a loop over 1 module, 2 destinations. Unguarded, not vacuous. | Add a floor. | 1 line |
+| ~~2~~ | **CLOSED by addition.** Rather than repoint the existing fixture, a new test runs four commands on a FAILING document — where a diagnostic actually exists — and asserts the absolute path never appears, with a control proving the diagnostic is emitted. | none needed | done |
+| ~~3~~ | **CLOSED by addition.** The floor is asserted by a new test beside it rather than added to it; verified failing when `module_edges` returns `{}`. | none needed | done |
 | **4** | The handoff-claim walk evaluates **zero** non-exempt claims. | Fix §6 first, then widen. | see §6 |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines |
 | **6** | The claim regex matches any word after "is", so widening §4 raises ~8 findings of which ~0 are real. | Teach it `until` / `only when` / past tense, then widen §4. | regex + fixtures |

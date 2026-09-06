@@ -688,5 +688,70 @@ class tempbundle:
         self.d.cleanup()
 
 
+
+class DiagnosticsDoNotLeakPathsTests(unittest.TestCase):
+    """Operator decision §2, closed by ADDITION rather than by amendment.
+
+    `test_hash_and_canonicalize_do_not_leak_paths` runs both commands on a
+    VALID bundle at rc 0. No diagnostic is emitted, so nothing could have
+    leaked: it asserts absence from output that never had the opportunity to
+    contain a path. Making it meaningful means repointing its fixture, and
+    that is an amendment to an existing test.
+
+    So this ADDS the observation it cannot make, and leaves it alone. R3.5
+    forbids a path anywhere in a document; AC6 requires diagnostics to carry
+    context without nondeterministic paths. The case that exercises both is a
+    document that FAILS, because only then does a diagnostic exist.
+
+    Measured before writing: the diagnostic reads
+    `leaktest.txt: WARNING: R3.2: export records are not sorted` -- the
+    BASENAME. `_diag_name` is correct, so this pins behaviour that already
+    holds rather than reporting a defect.
+    """
+
+    def _run_on_a_failing_document(self, cmd: str):
+        import os
+        import io as _io
+        from contextlib import redirect_stdout as _ro, redirect_stderr as _re
+        text = BUNDLE.read_text(encoding="utf-8").split("\n")
+        ex = [i for i, l in enumerate(text) if l.startswith("export\t")]
+        self.assertGreaterEqual(len(ex), 2, "fixture has too few exports")
+        text[ex[0]], text[ex[1]] = text[ex[1]], text[ex[0]]
+        with tempfile.TemporaryDirectory() as td:
+            deep = os.path.join(td, "unmistakable-path-segment")
+            os.makedirs(deep)
+            q = os.path.join(deep, "leaktest.txt")
+            with open(q, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(text))
+            out, err = _io.StringIO(), _io.StringIO()
+            with _ro(out), _re(err):
+                rc = cli.main([cmd, q])
+            return rc, out.getvalue() + err.getvalue(), deep
+
+    def test_a_DIAGNOSTIC_never_carries_the_absolute_path(self) -> None:
+        for cmd in ("hash", "canonicalize", "validate", "pretty"):
+            with self.subTest(command=cmd):
+                _rc, blob, deep = self._run_on_a_failing_document(cmd)
+                self.assertNotIn(
+                    deep, blob,
+                    f"`jstg {cmd}` echoed the absolute directory into its "
+                    f"output; R3.5 forbids a path anywhere and AC6 requires "
+                    f"diagnostics free of them:\n{blob[:300]}")
+                self.assertNotIn("unmistakable-path-segment", blob, blob[:300])
+
+    def test_the_failing_document_really_DOES_produce_a_diagnostic(self) -> None:
+        """The control. Without it the assertions above hold vacuously again,
+        which is the exact defect §2 records in the test this one supplements."""
+        _rc, blob, _deep = self._run_on_a_failing_document("hash")
+        self.assertTrue(
+            blob.strip(),
+            "the fixture produced no output at all, so the leak assertions "
+            "above are once more a claim over zero observations")
+        self.assertIn(
+            "R3.2", blob,
+            "the fixture no longer trips R3.2, so no diagnostic names a rule "
+            "and the leak surface is not being exercised")
+
+
 if __name__ == "__main__":
     unittest.main()
