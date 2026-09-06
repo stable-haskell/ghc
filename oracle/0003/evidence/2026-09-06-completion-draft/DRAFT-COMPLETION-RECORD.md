@@ -32,8 +32,8 @@ reflects a machine that has those products. To reproduce: seed them with
 `cp -Rp` from a tree that has built the sentinel, or accept the one failure and
 read the other three suites.
 
-Reproduce: `make adapter-tests` — EXIT 0, **290 tests** across adapter /
-identity / sentinel / jstg (70+31+18+171 = 290). This figure moves whenever a
+Reproduce: `make adapter-tests` — EXIT 0, **292 tests** across adapter /
+identity / sentinel / jstg (70+31+18+173 = 292). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

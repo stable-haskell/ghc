@@ -122,5 +122,40 @@ class CanonicalRoundTripTests(unittest.TestCase):
         self.assertNotEqual(canonical.write(mutated), self.text)
 
 
+class EveryCommittedArtifactRoundtripsTests(unittest.TestCase):
+    """AC1-AC9 adversarial review, AC2.
+
+    The freeze states R1.4 as a universal -- "for every artifact committed
+    under this specification" -- and the tests instantiated it on ONE file.
+    Four committed artifacts carry the v1 magic; three were unpinned. All four
+    roundtrip today (measured), so this pins a property that already holds
+    rather than fixing a break, which is the point: an unpinned universal is
+    one edit away from being false and nothing would say so.
+    """
+
+    def _magic_headed(self):
+        import canonical as _c
+        out = []
+        for p in sorted((ROOT / "patches/ghc/corpus/observed").glob("*.txt")):
+            head = p.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
+            if head == _c.MAGIC if hasattr(_c, "MAGIC") else head.startswith("GHC-JVM-ADAPTER-BUNDLE-"):
+                out.append(p)
+        return out
+
+    def test_every_committed_v1_artifact_roundtrips(self) -> None:
+        files = self._magic_headed()
+        # Control: a glob matching nothing would assert over an empty list.
+        self.assertGreaterEqual(
+            len(files), 4,
+            f"expected at least four magic-headed artifacts, found {len(files)}")
+        for p in files:
+            with self.subTest(artifact=p.name):
+                text = p.read_text(encoding="utf-8")
+                self.assertEqual(
+                    canonical.write(canonical.parse(text)), text,
+                    f"{p.name} does not roundtrip; R1.4 is a universal over "
+                    "committed artifacts, not a claim about bundle.txt")
+
+
 if __name__ == "__main__":
     unittest.main()

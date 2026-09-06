@@ -288,6 +288,28 @@ class SingleModelTests(unittest.TestCase):
                 #     namedtuple("B", "magic headers records") passed because
                 #     the fields were ONE space-separated string, and
                 #     TypedDict was not in the recognised call set at all.
+                # (c) a DICT carrying the document. AC1-AC9 adversarial
+                #     review: `{"magic": …, "headers": …, "records": …}` and a
+                #     function returning one survived all eight tests -- dict
+                #     is not a constructor in the set and ast.Dict was never
+                #     scanned. A mapping with those three keys is a second
+                #     representation whatever its type.
+                elif isinstance(node, ast.Dict):
+                    keys = {k.value for k in node.keys
+                            if isinstance(k, ast.Constant)
+                            and isinstance(k.value, str)}
+                    # A JSON SCHEMA naming the document's fields is a
+                    # description of the model, not a second one -- schema.py
+                    # generates exactly that and test_schema already pins it
+                    # against the live modules. Told apart STRUCTURALLY, by
+                    # its values being schema objects, rather than by
+                    # exempting a filename: exempting by name is the trap that
+                    # let a second dataclass through under the name `Verdict`.
+                    schema_shaped = bool(node.values) and all(
+                        isinstance(v, ast.Dict) for v in node.values)
+                    if self.DOCUMENT_FIELDS <= keys and not schema_shaped:
+                        offenders.append(f"{q.name}:<dict literal>")
+
                 elif isinstance(node, ast.Call):
                     fn = node.func
                     fname = (fn.attr if isinstance(fn, ast.Attribute)

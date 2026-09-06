@@ -173,6 +173,34 @@ class CliDiagnosticTests(unittest.TestCase):
         self.assertEqual(rc, 0, text)
         self.assertIn("3/5", text)
 
+    def test_fuzz_counts_a_slow_case_as_a_finding(self) -> None:
+        """AC1-AC9 adversarial review, AC7 -- "no crash/hang", half enforced.
+
+        AC7 says fuzzing has no crash OR HANG on the committed corpus. `fuzz`
+        had no deadline of any kind: a target sleeping 30 seconds simply did
+        not return, and the review measured exactly that. A hang is not a
+        crash, nothing counted it, and the criterion's second word was
+        unenforced while AC7 was recorded DEMONSTRATED.
+
+        Bound, stated rather than implied: this detects a case that RETURNS
+        slowly. A target that never returns at all still hangs the process --
+        stopping that needs a subprocess or a signal, and neither is portable
+        enough to put in the reader. What this closes is the case the criterion
+        can actually observe.
+        """
+        import time as _t
+        slow = cli.FUZZ_CASE_SECONDS + 0.2
+        r = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=1, seed=1,
+                     _target=lambda _p: _t.sleep(slow))
+        self.assertEqual(r.crashes, 1, "a case over the deadline must count")
+        self.assertIn("HANG", r.first_crash)
+
+        # Control: a fast target is not a finding, so the deadline flags
+        # slowness rather than flagging everything.
+        ok = cli.fuzz(BUNDLE.read_text(encoding="utf-8"), cases=2, seed=1,
+                      _target=lambda _p: None)
+        self.assertEqual(ok.crashes, 0, ok.first_crash)
+
     def test_golden_bundle_validates_exit_zero(self) -> None:
         rc, text = self._run(["validate", str(BUNDLE)])
         self.assertEqual(rc, 0, text)

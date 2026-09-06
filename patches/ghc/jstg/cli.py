@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import random
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -257,6 +258,13 @@ def _roundtrip(text: str) -> None:
     canonical.write(model)
 
 
+#: A single case that never returns is a hang. AC7 says "no crash/hang", and
+#: `fuzz` had no deadline at all: a target sleeping 30s simply did not return,
+#: so the criterion's second word was unenforced. Wall-clock per case, cheap
+#: and portable -- SIGALRM would not work on every platform this may run on.
+FUZZ_CASE_SECONDS = 5.0
+
+
 def fuzz(text: str, cases: int, seed: int, _target=_roundtrip) -> FuzzResult:
     """Bounded mutation fuzzing. Deterministic in `seed`."""
     rng = random.Random(seed)
@@ -279,6 +287,7 @@ def fuzz(text: str, cases: int, seed: int, _target=_roundtrip) -> FuzzResult:
             else:
                 del s[i]
         probe = "".join(s)
+        started = time.monotonic()
         try:
             _target(probe)
         except canonical.Refusal:
@@ -287,6 +296,17 @@ def fuzz(text: str, cases: int, seed: int, _target=_roundtrip) -> FuzzResult:
             crashes += 1
             if not first:
                 first = f"{exc.__class__.__name__}: {exc}"
+        # A case that returns but took longer than the deadline is a HANG for
+        # AC7's purposes, and is counted with the crashes: "no crash/hang" has
+        # two words and only the first was enforced. This cannot interrupt a
+        # target that never returns at all -- that is a bound, stated in
+        # test_fuzz_counts_a_slow_case_as_a_finding, not a claim.
+        elapsed = time.monotonic() - started
+        if elapsed > FUZZ_CASE_SECONDS:
+            crashes += 1
+            if not first:
+                first = (f"HANG: a case took {elapsed:.1f}s, over the "
+                         f"{FUZZ_CASE_SECONDS}s deadline")
     return FuzzResult(
         cases=cases, crashes=crashes, first_crash=first,
         bound=(f"{cases} cases, {crashes} crash(es); with 0 crashes the rate "
