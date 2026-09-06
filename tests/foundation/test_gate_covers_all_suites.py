@@ -86,3 +86,46 @@ class GateCoversAllSuites(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckReportCoversTheGate(unittest.TestCase):
+    """`make check-report` must run exactly what `make check` runs.
+
+    `check` is a normal prerequisite list, so make stops at the first failure.
+    On a clean clone that is `adapter-tests`, third of sixteen, and the other
+    thirteen never run -- which is precisely when their result is wanted, and
+    is why the H8 decision had to be costed by hand.
+
+    `check-report` runs each independently and reports all outcomes. That is
+    only worth having if it covers the same set: a report quietly covering
+    fewer checks than the gate is worse than no report, because it reads like
+    a clean bill.
+
+    Both directions, so neither list can gain or lose a check alone.
+    """
+
+    def _check_prereqs(self) -> set[str]:
+        text = MAKEFILE.read_text(encoding="utf-8")
+        m = re.search(r"^check:([^#\n]*)", text, re.M)
+        if m is None:
+            raise AssertionError("Makefile has no check target")
+        return set(m.group(1).split())
+
+    def _check_report_list(self) -> set[str]:
+        text = MAKEFILE.read_text(encoding="utf-8")
+        m = re.search(r"^CHECKS\s*:=\s*((?:[^\n\\]*\\\n)*[^\n]*)", text, re.M)
+        if m is None:
+            raise AssertionError("Makefile defines no CHECKS list")
+        return set(m.group(1).replace("\\\n", " ").split())
+
+    def test_check_report_covers_every_check(self) -> None:
+        gate, report = self._check_prereqs(), self._check_report_list()
+        self.assertGreater(len(gate), 10, "parsed implausibly few prerequisites")
+        self.assertEqual(
+            gate - report, set(),
+            "make check runs a check that check-report does not, so the report "
+            "would read clean while the gate fails")
+        self.assertEqual(
+            report - gate, set(),
+            "check-report runs something the gate does not; the report would "
+            "fail on work no gate requires")

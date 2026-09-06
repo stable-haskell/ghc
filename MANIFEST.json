@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 13409,
-      "sha256": "0b166cb4c03c832cc338b0317ec958155cbfdb880d596cb2f49badf07873e7d9"
+      "bytes": 15116,
+      "sha256": "63924bacf7de9315cb24e4f2bf8aa9f5efeb91488ed33734d3e08f4c9a27db27"
     },
     {
       "path": "README.md",
@@ -35506,8 +35506,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 3860,
-      "sha256": "fa8d3e20e67d1710e5c887240cc8cc4fda41a006c6aed6787a06480737d9d55e"
+      "bytes": 5794,
+      "sha256": "dc00f9879d266fbf2a3e22ed55af23b3be9246ffd8d4698c61f7d1652ed2e2b9"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
