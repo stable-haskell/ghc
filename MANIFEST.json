@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7313,
+  "file_count": 7315,
   "files": [
     {
       "path": ".envrc",
@@ -33315,6 +33315,11 @@
       "sha256": "05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-flaky-gate/FINDING.md",
+      "bytes": 2916,
+      "sha256": "04d1089aec5537f2eaa170a6da29f6effb961bdb4a3b5f224547cd54c5c1e622"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-freeze-recheck/CONCLUSION.md",
       "bytes": 2473,
       "sha256": "680a9aa1565f82811321b46d8141c63a0acfeabdbaf726751f21e60303e4fc23"
@@ -34291,8 +34296,8 @@
     },
     {
       "path": "patches/ghc/jstg/view.py",
-      "bytes": 9252,
-      "sha256": "101c9625bacbaf8f467120cbaad3aea750f01906aecca5fc0bdb794bc5863879"
+      "bytes": 9660,
+      "sha256": "4d261ca93ab9e66a7bed95655f4f08f88ab54e26e61556c298ee9ce07c652e56"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
@@ -35393,6 +35398,11 @@
       "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
       "bytes": 11227,
       "sha256": "bd3c4edd856ec65b67a2d80571ec6cc083ab5efbac2b55a9211fa96a101c3756"
+    },
+    {
+      "path": "tests/foundation/test_validate_handoff_root_is_unset_in_gates.py",
+      "bytes": 2701,
+      "sha256": "53f7356a786a38d7208d9f02d7a3291589303e1399405cf3333144ae41e50b1c"
     },
     {
       "path": "tests/foundation/test_validate_handoff_walk.py",

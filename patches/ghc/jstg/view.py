@@ -236,22 +236,28 @@ def diff(
     # kinds and bare lines, so it must run whenever anything differs. Some
     # differences are therefore named twice; a diff that repeats itself is
     # strictly better than one that omits.
-    if True:
-        # HEADERS too, not only records. Round 5 swept the record projections
-        # and left this sibling: the report does `dict(a.headers)`, which
-        # collapses a duplicate, while _semantic compares sorted headers and
-        # calls it a difference. So duplicating any header produced a
-        # difference with an EMPTY body -- and with no names, literally "\n".
-        # features.check ADMITS a duplicate header, so the command runs.
-        ha_c, hb_c = Counter(a.headers), Counter(b.headers)
-        for h, n in sorted((hb_c - ha_c).items()):
-            lines.append(f"added header x{n} {h[0]}={h[1]}")
-        for h, n in sorted((ha_c - hb_c).items()):
-            lines.append(f"removed header x{n} {h[0]}={h[1]}")
-        ca, cb = Counter(a.records), Counter(b.records)
-        for rec, n in sorted((cb - ca).items()):
-            lines.append(f"added record x{n} {_show(rec)}")
-        for rec, n in sorted((ca - cb).items()):
-            lines.append(f"removed record x{n} {_show(rec)}")
+    # Periodic review 871, L1. This block stood under a literal
+    # `if True:` -- scaffolding left from the round-5 version that ran
+    # the sweep only for an empty body. It always ran, so removing the
+    # condition changes nothing, but an unfalsifiable literal sitting in
+    # a file this project mutation-tests is the very shape the reviews
+    # hunt for, and it should not be the reader's job to prove that a
+    # guard in the guard-checking code was only ever decoration.
+    # HEADERS too, not only records. Round 5 swept the record projections
+    # and left this sibling: the report does `dict(a.headers)`, which
+    # collapses a duplicate, while _semantic compares sorted headers and
+    # calls it a difference. So duplicating any header produced a
+    # difference with an EMPTY body -- and with no names, literally "\n".
+    # features.check ADMITS a duplicate header, so the command runs.
+    ha_c, hb_c = Counter(a.headers), Counter(b.headers)
+    for h, n in sorted((hb_c - ha_c).items()):
+        lines.append(f"added header x{n} {h[0]}={h[1]}")
+    for h, n in sorted((ha_c - hb_c).items()):
+        lines.append(f"removed header x{n} {h[0]}={h[1]}")
+    ca, cb = Counter(a.records), Counter(b.records)
+    for rec, n in sorted((cb - ca).items()):
+        lines.append(f"added record x{n} {_show(rec)}")
+    for rec, n in sorted((ca - cb).items()):
+        lines.append(f"removed record x{n} {_show(rec)}")
 
     return "\n".join(lines) + "\n"
