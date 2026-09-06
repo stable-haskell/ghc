@@ -320,3 +320,59 @@ closed by widening until §6 (the regex matches anything after "is") is fixed
 contexts. Fixing §6 alone leaves §4 still evaluating zero claims. Ordering:
 §6 first, then §4's widening, verified by the eight hits above going to zero
 while a deliberately planted contradiction still fires.
+
+## 10. R5.2's propagated refusal has no v1 encoding — a version question
+
+Evidence: `oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md`.
+
+Periodic review 928's H5 said the v1 format cannot express the refusals R4.1
+and R5.2 require. Verified: **that is true of R5.2 and false of R4.1**, and
+only R5.2 needs you.
+
+**R4.1 is mine to fix and needs no decision.** R3.4's production is
+`REFUSE form=<f> reason=<r> source=<file>:<line>` for any `f` and `r`, so the
+`unclassified-stg-form` refusal R4.1 mandates is expressible. `validate.py`
+rejects it only because it applies R5.1's content checks to every REFUSE
+record, and R5.1's text is scoped to *"a module applying it"* — `unpackClosure#`.
+The diagnostic even asserts a false premise, telling the author that
+`quotRemWord2#` is an ADMITTED form when being unadmitted is precisely why
+R4.1 requires the refusal. Fixing code to match a frozen spec is not a spec
+change; it is held only until AC10 round 18 stops reading `validate.py`.
+
+**R5.2 is the decision.** `refuse.propagate_refusal` emits
+
+    REFUSE module=<m> reason=reaches-refused-module via=<v>
+
+with no form and no source — correctly, since a module refused by propagation
+applies no form and has no source line. **R3.4 gives only two productions and
+its REFUSE production requires all three fields**, so that record cannot be
+written into a conforming v1 document. No code change fixes it.
+
+Measured, and this bounds the urgency:
+
+    modules REFUSE in the pinned corpus     1   (C7Reject)
+    ref records INTO C7Reject               0
+
+So propagation never fires today and no such record has ever needed writing.
+The gap is in what v1 can DESCRIBE, not in what the pipeline emits — and it
+goes live the moment any corpus adds a `ref` into a refused module.
+
+Three ways to settle it, and it is your call:
+
+1. **Add a third production to R3.4** for a propagated refusal (reason and
+   `via`, no form, no source). This is a v1 encoding change, which
+   `JSTG-VERSION-POLICY.md` classifies as **a new version, not a v1 edit** —
+   its own words: *"a new record kind the reader must interpret … is a new
+   version"*. A production change is arguably narrower than a new kind, but
+   that is exactly the judgement I should not make alone.
+2. **Declare R5.2 out of v1's expressible scope**, the way ADR 0009 scoped
+   `safepoints`. R5.2 stays a rule the ADAPTER enforces, and v1 documents
+   simply never carry a propagated refusal. Cheapest, and honest, provided the
+   spec says so instead of leaving R3.4 silently unable.
+3. **Leave it latent and write down that it is**, with a test asserting zero
+   inbound refs to any refused module, so the day it goes live the gate says
+   so rather than the adapter emitting an unreadable record.
+
+Recommended: (3) now and (2) in writing, because it costs nothing today and
+converts a silent impossibility into a guarded one. (1) only if a future goal
+actually needs propagated refusals in the document.

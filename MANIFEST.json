@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7355,
+  "file_count": 7356,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 17655,
-      "sha256": "f0a0d46be154d27d696d52abfa20d53d2c08304fbe07a158c815bddbc8b931d0"
+      "bytes": 20629,
+      "sha256": "686a23d94a302af22698603f6a0caef9f9dd47c418fbb1b75a9826ba8116cbfe"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33603,6 +33603,11 @@
       "path": "oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md",
       "bytes": 3868,
       "sha256": "e9574e0ac0a8e36971eaa87f343a274d4c94d251145dfba8dc59d7c4c28c9118"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
+      "bytes": 4678,
+      "sha256": "83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1"
     },
     {
       "path": "oracle/README.md",
