@@ -113,6 +113,20 @@ def validate(b: canonical.Bundle) -> Result:
     declared = _declared_modules(b)
     known = set(declared)
 
+    # Periodic review 928, L3. R3.5 says the prohibition covers "a record's
+    # KIND and every field, and a header's KEY and value -- THE WHOLE
+    # DOCUMENT, not records alone." Four of the document's five surfaces were
+    # scanned. The magic line -- the first line, and part of the document --
+    # was not, so a bundle whose magic read
+    # `/private/tmp/build/GHC-JVM-ADAPTER-BUNDLE-v0` produced ZERO R3.5
+    # errors. Unreachable through the CLI, because features.check rejects any
+    # inexact magic first and every command admits before interpreting; but
+    # `validate.validate` is a library entry point, the rule says the whole
+    # document, and a surface nothing scans is how F8 happened.
+    if LEAKY.search(b.magic):
+        r.fail("R3.5", f"magic {b.magic!r} carries a path or a "
+                       "nondeterministic token")
+
     # R3.5 — no field of any record may contain '/'. Checked first and over
     # every record, because Goal 0002's F8 showed a path reaching an artifact
     # while a NO_LEAK line printed above it.
@@ -266,8 +280,30 @@ def validate(b: canonical.Bundle) -> Result:
     # checks. Comparing the raw list made any duplicate also break the order
     # comparison by length, so the order check subsumed the duplicate check
     # and disabling the latter produced zero failures -- found by mutation.
+    # Periodic review 928, M7. A module named twice in `modules=` was
+    # reported as "stg records are not in modules order" -- the only error,
+    # while the stg records were in perfect order and the defect was in the
+    # header. R2.1 has a duplicate-KEY check and an empty-element check and no
+    # duplicate-ELEMENT check, so a repeated module name fell through to the
+    # order comparison and misnamed itself. The comment three lines above
+    # warns about exactly this shape one level in: "the order check subsumed
+    # the duplicate check".
+    #
+    # Attribution stated rather than assumed: the spec does not name duplicate
+    # module NAMES. R2.1 governs the headers and requires `modules` to name at
+    # least one module, and R2.2/R3.1-R3.4/R5.2 all quantify over the declared
+    # modules -- which a repeat makes ambiguous. So it is reported under R2.1,
+    # where the defect physically is, and the order comparison below now runs
+    # against the de-duplicated list so it cannot fire falsely.
+    if len(declared) != len(set(declared)):
+        dupes = sorted({m for m in declared if declared.count(m) > 1})
+        r.fail("R2.1", f"modules names {', '.join(repr(d) for d in dupes)} "
+                       "more than once; R2.2, R3.1-R3.4 and R5.2 all quantify "
+                       "over the declared modules, so a repeat makes every "
+                       "one of them ambiguous")
+    declared_once = list(dict.fromkeys(declared))
     ordered = list(dict.fromkeys(m for m in seen_stg if m in known))
-    if ordered and ordered != [m for m in declared if m in set(ordered)]:
+    if ordered and ordered != [m for m in declared_once if m in set(ordered)]:
         r.fail("R3.1", "stg records are not in modules order")
 
     # R3.4 gives exactly TWO productions, but only the verdict TOKEN was

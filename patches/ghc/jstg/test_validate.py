@@ -752,5 +752,65 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
             "opened a hole instead of closing an over-enforcement")
 
 
+
+class WholeDocumentAndHeaderDefectsTests(unittest.TestCase):
+    """Periodic review 928, L3 and M7 -- two surfaces the reader mis-handled."""
+
+    def test_R3_5_scans_the_MAGIC_line_too(self) -> None:
+        """L3. R3.5 says "the whole document, not records alone".
+
+        Four of five surfaces were scanned: record kind, record field, header
+        key, header value. The magic -- the document's first line -- was not,
+        so a bundle whose magic carried an absolute path produced ZERO R3.5
+        errors. Unreachable through the CLI, since `features.check` rejects an
+        inexact magic first; `validate.validate` is a library entry point, and
+        a surface nothing scans is how Goal 0002's F8 happened.
+        """
+        b = canonical.Bundle(
+            magic="/private/tmp/build/GHC-JVM-ADAPTER-BUNDLE-v0",
+            headers=(("kind", "x"),),
+            records=(("stg", ("M", "a" * 64)),))
+        rules = [e.rule for e in validate.validate(b).errors]
+        self.assertIn(
+            "R3.5", rules,
+            "a path in the magic line is not reported; R3.5 covers the whole "
+            f"document, and the reader saw {rules}")
+
+    def test_a_clean_magic_does_NOT_trip_R3_5(self) -> None:
+        """The control: without it the arm above could fire on everything."""
+        b = canonical.Bundle(
+            magic="GHC-JVM-ADAPTER-BUNDLE-v0",
+            headers=(("kind", "x"),),
+            records=(("stg", ("M", "a" * 64)),))
+        self.assertNotIn(
+            "R3.5", [e.rule for e in validate.validate(b).errors],
+            "R3.5 fires on a magic carrying no path at all")
+
+    def test_a_duplicated_module_is_reported_as_a_HEADER_defect(self) -> None:
+        """M7. It was reported as "stg records are not in modules order".
+
+        The stg records were in perfect order; the defect was in the header.
+        R2.1 had a duplicate-KEY check and an empty-element check and no
+        duplicate-ELEMENT check, so a repeated module name fell through to the
+        order comparison and misnamed itself -- pointing at the wrong records
+        and the wrong rule, in a goal whose AC6 requires diagnostics to carry
+        context.
+        """
+        text = BUNDLE.read_text(encoding="utf-8")
+        dup = text.replace("modules=C1Prim,C2Data",
+                           "modules=C1Prim,C1Prim,C2Data", 1)
+        self.assertNotEqual(dup, text, "the fixture edit was inert")
+        errs = validate.validate(canonical.parse(dup)).errors
+        rules = [e.rule for e in errs]
+        self.assertIn("R2.1", rules, f"the duplicate is not reported: {rules}")
+        self.assertNotIn(
+            "R3.1", rules,
+            "the stg records are in modules order, but the duplicate still "
+            "trips the ORDER check and blames the records for a header defect")
+        self.assertTrue(
+            any("more than once" in e.message for e in errs),
+            "the diagnostic does not say what is actually wrong")
+
+
 if __name__ == "__main__":
     unittest.main()

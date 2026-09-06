@@ -14,6 +14,15 @@ from pathlib import Path
 # VALIDATE_HANDOFF_ROOT is a measurement aid only (unset in every gate).
 ROOT = Path(os.environ["VALIDATE_HANDOFF_ROOT"]) if os.environ.get("VALIDATE_HANDOFF_ROOT") else Path(__file__).resolve().parents[1]
 errors = []
+# Periodic review 928, M8. Review 871 asked for two things: a foundation
+# test asserting no Makefile recipe sets VALIDATE_HANDOFF_ROOT, AND a
+# banner when the override is honoured. The test landed; the banner did
+# not, so the fail-open it named was unchanged. That test can only see
+# tracked Makefiles -- not .envrc, a wrapper script, a CI file, or the
+# command line -- and there are more than ten worktrees one cd away.
+# Printed unconditionally and BEFORE any verdict, so it is visible on a
+# failure too, which is when knowing the tree matters most.
+print(f"validating {ROOT}", file=sys.stderr)
 SKIP_DIR_NAMES = {
     ".git",
     ".worktrees",

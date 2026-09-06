@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "85b6a2c665fa952eea00b7318027b4c40c6620afcb8e38e464f48038a4bb5148"
+      "sha256": "7d2b5d8c6db7abbdea1c0e86837785874a15a7d13d71b8dc659418312399ca12"
     },
     {
       "path": "README.md",
@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6692,
-      "sha256": "a0a987fcfd81a272f462bc2a35bb9e5d02da3e97a3499e243c19d9fc40133920"
+      "sha256": "b3aac8d85f1002660c029a412a4fe968beba958e3ace48f1cfaf70e61b8eda57"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33377,7 +33377,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 8433,
-      "sha256": "86b53d4b89ef2853366bea3b72aaddcbfabc23543408931c398da65e60bf453d"
+      "sha256": "046bffbbd2bc1ea6eede2cd6b0649b03d2fcb7f718a1cf457f3a046271d74ee0"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -34471,8 +34471,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 38195,
-      "sha256": "ca7b8fcc7e53951d8b57ca85910335cf4cb7c8bd86326e576d492bf080dcef63"
+      "bytes": 41163,
+      "sha256": "b11c6221529b359fd1258d2e528cf30adef1a97ef4406efa834db7a456e1ff09"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
@@ -34481,8 +34481,8 @@
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 19524,
-      "sha256": "4bfc1300111e9a7481908ebbb4b7a6c1b9c63f2c254285ee41a703447fbcd710"
+      "bytes": 21853,
+      "sha256": "eb259a7a46abfe32f8655d2e6225787d27fc6ef4343b7ba43a48ad101d19fa75"
     },
     {
       "path": "patches/ghc/jstg/view.py",
@@ -34816,8 +34816,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 15081,
-      "sha256": "dc61a99972597be437b18999b9de6868e76f8bd863786827014e16da2c4fa844"
+      "bytes": 15684,
+      "sha256": "58c5cdab10d759d90e86595774ab3926bb520ca36adc07e3d903dcc3909da246"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
