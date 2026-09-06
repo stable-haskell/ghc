@@ -9,7 +9,20 @@ swept to `.consumed` on 2026-09-02.
 `test_goal_blocked_pin` only checks a handful of *named* wire packages, so it
 did not catch a freshly-created marker in a new package -- one was staged for
 commit and caught only by adversarial review. This test is the generalised
-guard: it fails on ANY file named exactly `AUTHORIZED`, wherever it appears.
+guard: it fails on ANY file named exactly `AUTHORIZED` anywhere UNDER
+`oracle/0001/evidence/`, whatever its directory is called.
+
+**Corrected 2026-09-07.** This said "wherever it appears", which is false
+and was measured so: a planted `oracle/0003/AUTHORIZED` PASSES, while the
+same file under `oracle/0001/evidence/` fails with rc=2. `EVIDENCE` below
+is the scope, and line 1 of this docstring already said so.
+
+The scope is CORRECT, not merely narrower: the consumer is bounded the
+same way -- `d9c_live_attribution_probe.py` defines
+`ORACLE_0001_EVIDENCE_ROOT` and resolves the marker as
+`evidence_dir / marker_name` beneath it. So there is no gap, only a
+sentence that promised one guard and described another. If the consumer's
+scope ever widens, this walk must widen with it.
 
 Convention: rename to `AUTHORIZED.consumed` once the attempt is spent. That
 preserves the record (content unchanged) while removing the live gate.

@@ -87,3 +87,27 @@ supervision, subprocess timing, only inside a full run. **Not merged into one
 finding**, because a shared signature is not a shared cause and this project
 has recorded that inference closing a root cause wrongly twice. Recorded so a
 fourth sighting lands against a population rather than as another one-off.
+
+---
+
+## Two more checks tested; one carries a false claim about itself
+
+| check | mutation | result |
+|---|---|---|
+| `no-live-authorized-check` | `AUTHORIZED` planted under `oracle/0001/evidence/` | **rc=2**, "Live AUTHORIZED launch gate(s) found" |
+| `no-live-authorized-check` | the same file at `oracle/0003/AUTHORIZED` | rc=0 — outside its scope |
+
+The guard is live. Its DOCSTRING was not accurate: it claimed *"it fails on
+ANY file named exactly `AUTHORIZED`, wherever it appears"*, while `EVIDENCE`
+is `oracle/0001/evidence` and line 1 of the same docstring says so. Two
+sentences, eleven lines apart, describing different guards.
+
+**The scope is correct, not merely narrower**, which is why this is LOW and
+not a gap: the consumer is bounded identically —
+`d9c_live_attribution_probe.py` defines `ORACLE_0001_EVIDENCE_ROOT` and
+resolves the marker beneath it. A stray `AUTHORIZED` outside that tree is not
+a live launch gate, so not catching it is right.
+
+Corrected in place, with the measurement and the reason the scope is right, so
+the next reader is not left choosing between two sentences. Six of seventeen
+checks now tested.

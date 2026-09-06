@@ -33631,8 +33631,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-gate-checks-can-fail/FINDING.md",
-      "bytes": 4480,
-      "sha256": "6ca96668a20a0ec889d88c1facc8ab561da3f987b88b41e02ce8fb32e304240b"
+      "bytes": 5625,
+      "sha256": "a61a62a76fb328ecf6363fc757bb70a295f74172112966876e4a873347b2816f"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
@@ -36046,8 +36046,8 @@
     },
     {
       "path": "tests/provenance/test_no_live_authorized_markers.py",
-      "bytes": 1995,
-      "sha256": "cfd4ff787f16c192fc87b432a98c5e827ca3a64ea8c5b4928c5afad536f08ee0"
+      "bytes": 2700,
+      "sha256": "3577078e88e256b55af3282a75c2da205af58cd52b18fc4eee71c50ccac6e4dc"
     },
     {
       "path": "tests/provenance/test_no_tracked_build_artifacts.py",
