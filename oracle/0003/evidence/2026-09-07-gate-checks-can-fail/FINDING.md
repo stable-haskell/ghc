@@ -262,3 +262,52 @@ worst possible guide to which is which.
 rule that keeps me out of assertions applies. Recorded instead, with the two
 tests side by side, because the next person to touch the D9c caps will hit
 exactly this.
+
+---
+
+## Complete: sixteen of seventeen shown able to fail
+
+    native-ghc-recipe                flake.nix: cabal-install-317 = cabalInstall317
+                                       -> pkgs.cabal-install                    rc=2
+    nix-realization-evaluate-check   inject `import nix_realization_evaluate`
+                                       into the 047 supervisor evidence file    rc=2
+
+**Sixteen of seventeen gate targets now have a demonstrated failing mutation.**
+
+The seventeenth is `source-verify`, and it is not untested — it is recorded
+above as NARROWER than its help text: zeroing a hackage tarball's recorded
+`sha256` passes it, while `validate` (the first prerequisite of `check`)
+catches the same tamper at rc=2. So every target in the gate either fails on a
+defect it claims to catch, or is backstopped by one that does.
+
+**What that is worth, stated precisely.** `check-report 17/17` now means
+something it did not mean at the start of this sweep: sixteen of those
+seventeen have been observed rejecting a planted defect aimed at the property
+they assert. It does NOT mean the gate is complete, or that each check catches
+everything in its domain — one killing mutation per target bounds nothing. It
+means none of the seventeen is a check that cannot fail, which was the open
+question.
+
+## Instrument errors: ten, all caught, none filed
+
+Two more in this batch, both of the search-found-the-wrong-thing kind:
+
+* `native-ghc.nix` has no `sha256 = "…"` / `rev = "…"` to zero — the anchor
+  assertion fired, `ANCHOR NOT FOUND`, and the `rc=0` beside it meant nothing.
+  The test asserts about `flake.nix` and the `Makefile`, not about a pin in
+  that file.
+* The 047 subject is `EV047 / name` — evidence files — and my extractor looked
+  for `SCRIPTS / "…"`, printing `subject: scripts/?`.
+
+Final tally for the session:
+
+    mutation silently did not apply    8
+    mutation applied but wrong aim     2
+                                      --
+                                      10   caught: 10   filed as findings: 0
+
+Every one produced a plausible `rc=0`. The discipline that caught all ten is
+mechanical and worth stating as the deliverable of this sweep: **assert the
+anchor exists before mutating, assert the mutation changed the file, and check
+that the thing you changed is the thing the check asserts.** Two of the ten
+passed the first two tests and failed the third.
