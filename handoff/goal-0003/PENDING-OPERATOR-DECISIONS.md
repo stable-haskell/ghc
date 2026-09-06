@@ -280,7 +280,43 @@ the change is `publishes=True` for those two only, and `diff` keeps its
 scoping. That is a different edit from the one the entry proposed, and it does
 not require inverting the assertion I flagged.
 
-### §4 — not re-verified
+### §4 — re-verified, and the obvious fix is the wrong one
 
-The handoff-claim walk was not re-measured in this audit. It stays as
-originally recorded; treat it as the least fresh of the four.
+Measured on the live tree. The walk covers `handoff/**/*.md` — **3 documents,
+1 matched claim, and that claim is stale-marked**, so **0 non-exempt claims
+are evaluated**. It asserts an empty offender list over an empty set, exactly
+as recorded. Not "cannot fail" in principle: a contradicting claim in
+`handoff/` would fire. It evaluates nothing today.
+
+**The tempting fix is to widen the directory. Do not, not as it stands.** The
+file's own comment says it was written for this defect appearing "in a
+directory it did not read", so widening looks obviously right. Measured
+against every tracked `.md` outside `handoff/` and `oracle/`, it produces
+**8 hits** — and reading each one, the large majority are not contradictions
+at all:
+
+| file | text | what it really is |
+|---|---|---|
+| `GROK_HANDOFF.md:64` | "complete **only when** Goal 0019 is complete" | a DEFINITION of done, about the future |
+| `goals/0001:159` | "stays blocked **until** 0020 completes" | a CONDITIONAL, self-limiting |
+| `docs/roadmap/PHASE-GATES.md:15` | the same "until" clause | conditional |
+| `goals/0020:206` | "Outcome: pending (Goal 0020 **remains active**)" | a HISTORICAL record of a moment |
+| `docs/adr/0003`, `GOAL-0004-INTERFACE-MAP`, `goals/0000`, `INTERFACE-OWNERSHIP-MAP` | captured `a`, `the`, `marked`, `not`, `unblocked`, `ready` | pure regex artifact — `HANDOFF_CLAIM` takes whatever word follows "is" |
+*Every quotation in the table above is SUPERSEDED as an assertion — it is
+EVIDENCE of what another file says, not a claim by this one. That marker is
+mechanically required, and the reason is the finding itself: adding this table
+turned `make foundation-tests` red, because `HANDOFF_CLAIM` cannot distinguish
+QUOTING a claim from MAKING one, and `handoff/` is the one tree it walks. The
+check fired on a document written to describe the check's own false positives.*
+
+So widening the walk today would raise roughly eight findings of which
+approximately zero are real, in a gate that must stay green. That is how a
+check gets disabled, and it is **§6's false-positive problem** arriving in
+practice rather than in theory.
+
+**The two are one decision, not two.** §4 (the walk sees nothing) cannot be
+closed by widening until §6 (the regex matches anything after "is") is fixed
+— it must first understand `until`, `only when`, and past-tense record
+contexts. Fixing §6 alone leaves §4 still evaluating zero claims. Ordering:
+§6 first, then §4's widening, verified by the eight hits above going to zero
+while a deliberately planted contradiction still fires.
