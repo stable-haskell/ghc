@@ -236,8 +236,8 @@
     },
     {
       "path": "docs/spec/JSTG-V1.md",
-      "bytes": 10144,
-      "sha256": "a5cbfaf4e572394306831eb358eca0637b98b1d4ee15c19286c7e5fca509a04b"
+      "bytes": 10268,
+      "sha256": "abe3cc16d4f74ebe86e6eb50069f6b2a37540ed498b62d0e62f18b89a1574052"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -33526,8 +33526,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 25728,
-      "sha256": "d184a6a4756b45f208e006180fd232336cd43344a151975b89391a3041e56017"
+      "bytes": 25742,
+      "sha256": "ea0eb7dac72bbbc0f9ba9dbfc331ad4be2d860f30578d488b219d17914fb4bb8"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -34141,8 +34141,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 6539,
-      "sha256": "6e0e650df9a91b4e8094cb2c80f04fc899337df10f413a294f2bc246ad36dcd8"
+      "bytes": 13989,
+      "sha256": "79a61a01770081b5234768e0cd00cdcf0e0099c39173eb615deaf77ab8ba3ae4"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
@@ -34361,8 +34361,8 @@
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
-      "bytes": 11902,
-      "sha256": "0537c77fa4cc76bda4c88353621f11b2ce533eaba8434db33a864c75c5e80c37"
+      "bytes": 12266,
+      "sha256": "0d6a9f431dc48c7cfddd7275f80cb16211b06ce1d5cb0043ab1a06b888cd7c68"
     },
     {
       "path": "scripts/d9c_check_preservation.py",
@@ -35186,8 +35186,8 @@
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",
-      "bytes": 5940,
-      "sha256": "2525fc56282d27c7a195cdc6149981f9bbe83f9cbb0681b0b5b28d6b69f92ac7"
+      "bytes": 6665,
+      "sha256": "53383e01c3212ac4b19d055e314e302609a2c15de20474e210ddcf88336fbd4c"
     },
     {
       "path": "tests/foundation/test_env.py",

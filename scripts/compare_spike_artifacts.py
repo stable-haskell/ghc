@@ -241,8 +241,14 @@ def stable(spike: str, rel: str, text: str) -> str:
             return "\n".join(keep) + "\n"
         text = nix_norm(text)
         if name == "ffi-cases.txt":
-            # FFI-006 start-order control: samples=zero vs nonzero across runs.
-            text = re.sub(r"samples=(zero|nonzero)", "samples=S", text)
+            # e16190ae made samples= path-deterministic (nonzero on the
+            # primary and release observations; zero on
+            # bCompletesBeforeAEntersCall). Measured 2026-09-06: primary
+            # N=30 all nonzero, release N=30 all nonzero, full-suite
+            # b_first N=15 all zero. N runs bound a flip at about 3/N
+            # and never establish zero; these runs showed no flips, so
+            # the field is graded rather than erased. child-died-exit
+            # still varies by pid.
             text = re.sub(r"child-died-exit-\d+", "child-died-exit-N", text)
         return text if text.endswith("\n") else text + "\n"
     if spike == "storage":

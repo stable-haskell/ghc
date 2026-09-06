@@ -43,7 +43,7 @@ order. Dropping an unrecognised line breaks R1.4 and is forbidden.
 
 **R1.6** There is exactly one semantic model. A reader MUST NOT maintain a
 second representation with independent meaning, and v1 defines no binary
-encoding. *(AC9.)*
+encoding. *(AC9; `test_single_model.py`.)*
 
 ## 2. Headers
 
@@ -59,7 +59,7 @@ of `bundle.txt`; `test_frozen_bundle_is_accepted`.)*
 
 **R2.2** `modules` is a comma-separated list naming every module the document
 describes. Every `stg`, `export` and `status` record MUST refer to a module in
-it. *(`modules=C1Prim,...,C7Reject`.)*
+it. *(`modules=C1Prim,C2Data,C3Clos,C4Rec,C5Unar,C6Xmod,C7Reject`.)*
 
 **R2.3** `scheme` names the identity scheme. v1 defines `module.occ`: an
 identity is a module name, a `.`, and an occurrence name. The module part
@@ -122,14 +122,14 @@ other MUST be refused as `unclassified-stg-form`:
 *(Measured across all seven post-unarise dumps; `refuse.forms_in_dump`.)*
 
 **R4.2** The unboxed sum `(# Int# | Char# #)` and the unboxed 2-tuple are the
-only unboxed shapes v1 defines. *(C5Unar.)*
+only unboxed shapes v1 defines. *(`C5Unar.hs`; `C5Unar-stg.txt`.)*
 
 **R4.4** A `let-no-escape { ... }` block introduces JOIN BINDERS. A join
 binder is printed with `\j` in place of `\r` or `\u`, carries
 `[LclId[JoinId(n)(...)]]` binder info, and may be `Rec`. v1 admits it as a
 binding form, not as a distinct node kind, and a reader MUST NOT treat `\j` as
 an unknown binding. *(`C4Rec-stg.txt:36` `let-no-escape {`, line 40
-`[LclId[JoinId(1)(Nothing)]...]`, line 41 `{even} \j [k]`; two join binders in
+`[LclId[JoinId(1)(Nothing)]`, line 41 `{even} \j [k]`; two join binders in
 that post-unarise dump; `C4Rec-stg-initial.txt` carries `JoinId` too.)*
 
 *Added after the AC10 review found ADR 0009's decision text names the
@@ -140,7 +140,8 @@ from assumption; the wording above was read off the dump.*
 **R4.3** Unarise MAY introduce forms absent from the source. `word2Int#` is the
 instance in the corpus, from `Note [Casting slot arguments]`. A form so
 introduced has no source line, and a diagnostic naming it MUST report line 0
-rather than fabricate one. *(`source=C5Unar.hs:0`.)*
+rather than fabricate one. *(`refuse.source_location`;
+`test_R4_3_introduced_form_reports_line_zero`.)*
 
 ## 5. The one error condition
 

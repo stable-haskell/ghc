@@ -81,10 +81,29 @@ class CompareSpikeArtifactsTests(unittest.TestCase):
         b = "cc_resolved_path      = /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-clang-wrapper-21.1.8/bin/clang\njoint_ffi = PASS-WITH-BOUND\n"
         self.assertEqual([], compare_file("ffi", "results/toolchain.txt", a, b))
 
-    def test_ffi_start_order_samples_are_variable(self) -> None:
-        a = "FFI-006 b_first_start_order=r=1,samples=zero,holderAlwaysA=true\njoint_ffi = PASS-WITH-BOUND\n"
-        b = "FFI-006 b_first_start_order=r=1,samples=nonzero,holderAlwaysA=true\njoint_ffi = PASS-WITH-BOUND\n"
-        self.assertEqual([], compare_file("ffi", "results/ffi-cases.txt", a, b))
+    def test_ffi_samples_field_is_graded(self) -> None:
+        """samples= is no longer erased.
+
+        Measured 2026-09-06 against spikes/ffi (src untouched): primary
+        N=30 all samples=nonzero, release N=30 all samples=nonzero,
+        full-suite b_first N=15 all samples=zero. N runs bound a flip at
+        about 3/N and never establish zero; no flips were observed.
+        e16190ae claims the zero on bCompletesBeforeAEntersCall and the
+        nonzero on the primary are forced by construction. The comparer
+        therefore treats a samples= change as a semantic mismatch.
+        """
+        a = (
+            "FFI-006 b_first_start_order=r=1,samples=zero,"
+            "holderAlwaysA=unobserved\njoint_ffi = PASS-WITH-BOUND\n"
+        )
+        b = (
+            "FFI-006 b_first_start_order=r=1,samples=nonzero,"
+            "holderAlwaysA=unobserved\njoint_ffi = PASS-WITH-BOUND\n"
+        )
+        self.assertTrue(compare_file("ffi", "results/ffi-cases.txt", a, b))
+        self.assertEqual(
+            [], compare_file("ffi", "results/ffi-cases.txt", a, a)
+        )
 
     def test_ffi_joint_change_fails(self) -> None:
         a = "joint_ffi = PASS-WITH-BOUND\nFFI-001 disagreeing_keys=ok\n"

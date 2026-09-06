@@ -18,33 +18,6 @@ CORPUS = ROOT / "oracle/0002/corpus"
 
 
 class RefuseTests(unittest.TestCase):
-    def test_R4_3_a_form_with_no_source_line_reports_line_0(self) -> None:
-        """AC10 round 5, HIGH 5. R4.3: a form unarise introduced has no source
-        line and a diagnostic naming it MUST report line 0 rather than
-        fabricate one. Changing refuse.py's `else 0` to `else 1` -- fabricating
-        a line, which the rule forbids -- survived all 199 tests, and no test
-        anywhere asserted a `:0` location. "Do not report a value you did not
-        measure" is this project's signature failure, and it was the one rule
-        with no fixture.
-        """
-        hs = CORPUS / "C5Unar.hs"
-        self.assertTrue(hs.is_file(), hs)
-        self.assertNotIn("word2Int#", hs.read_text(encoding="utf-8"),
-                         "C5Unar.hs now mentions word2Int#; R4.3's premise "
-                         "(unarise INTRODUCED it, so it has no source line) "
-                         "no longer holds and this fixture is measuring "
-                         "something else")
-        self.assertEqual(refuse.source_location(hs, "word2Int#"),
-                         "C5Unar.hs:0")
-
-    def test_R4_3_a_form_that_IS_in_the_source_reports_its_real_line(self) -> None:
-        """The control: if source_location always returned :0 the test above
-        would pass while the function measured nothing."""
-        hs = CORPUS / "C7Reject.hs"
-        loc = refuse.source_location(hs, "unpackClosure#")
-        self.assertTrue(loc.startswith("C7Reject.hs:"), loc)
-        self.assertNotEqual(loc, "C7Reject.hs:0", loc)
-
     def test_c7_refused_with_location_and_form(self) -> None:
         if not (DUMPS / "C7Reject-stg.txt").is_file():
             self.fail("C7Reject dump missing")
@@ -530,6 +503,40 @@ class CorpusModOutsideC17Tests(unittest.TestCase):
         for src, dests in edges.items():
             self.assertNotIn("GHC", dests, f"{src} -> {dests}")
             self.assertNotIn("Internal", dests, f"{src} -> {dests}")
+
+
+class R43IntroducedFormLineTests(unittest.TestCase):
+    """R4.3: a form unarise introduces has no source line.
+
+    AC10 round 4 MEDIUM 2. Changing `else 0` to `else 1` in
+    refuse.source_location — fabricating a source line — survived every
+    test. word2Int# is absent from C5Unar.hs; the diagnostic must report
+    line 0. A form that IS in the source must still get a real line, so a
+    constant-zero implementation cannot hide here.
+    """
+
+    def test_R4_3_introduced_form_reports_line_zero(self) -> None:
+        hs = CORPUS / "C5Unar.hs"
+        src = hs.read_text(encoding="utf-8")
+        self.assertNotIn("word2Int#", src)
+        loc = refuse.source_location(hs, "word2Int#")
+        self.assertEqual(loc, "C5Unar.hs:0")
+        loc_real = refuse.source_location(hs, "pickSum")
+        self.assertNotEqual(loc_real, "C5Unar.hs:0")
+        line = int(loc_real.rsplit(":", 1)[1])
+        self.assertGreater(line, 0)
+
+    def test_R4_3_control_holds_across_files_not_just_within_one(self) -> None:
+        """A second control, in a DIFFERENT source file.
+
+        The control above uses `pickSum` in C5Unar.hs, which pins the
+        constant-zero hypothesis tightly within one file. This one shows the
+        real-line path works on another file entirely, so a per-file accident
+        cannot satisfy both.
+        """
+        loc = refuse.source_location(CORPUS / "C7Reject.hs", "unpackClosure#")
+        self.assertTrue(loc.startswith("C7Reject.hs:"), loc)
+        self.assertGreater(int(loc.rsplit(":", 1)[1]), 0, loc)
 
 
 if __name__ == "__main__":
