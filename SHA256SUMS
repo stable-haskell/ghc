@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-62cdaaec13744bff44d81837a059ff37c14c29fcfb85d31ea4ec5e94b5b36e03  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+ae25a12b7a23f3e21a6bba10aab1dd0ae7ee36043f15e4446275f200a4958e5f  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 2d212d4c5bdfd3ba06993e023cea3784bab2c9195d6910d6af328135d3b7cb66  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6653,7 +6653,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 2f8d9337b9a50cd514709938878ee16ae3b56719d259d0e0d280aed449228bb4  oracle/0003/evidence/2026-09-06-ac1-ac9-adversarial/FINDING.md
 e258b6b7275c1454829e29e09d44f9e73261b10c797f6197f4c2931a5caba073  oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md
-d7f9a40fc6a8225b6cf44f8d2ddf8b729e013917a6f17b169699c1431eb9750c  oracle/0003/evidence/2026-09-06-ac1-seven-categories/FINDING.md
+f9df09045b59ab05682fcc0cced4a3fc5edb427703bcc7e30d70eed1a5f98724  oracle/0003/evidence/2026-09-06-ac1-seven-categories/FINDING.md
 e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9  oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md
 25f0d28886598f24f3103bbf74ce5071b6fea49c1bce286a6e2014b3bb46a458  oracle/0003/evidence/2026-09-06-ac10-review-10/REPORT.md
 eef606121a6e0f6c43aba22c94d3e2b3ef4cc39c1de58d379cb8682beb8126dd  oracle/0003/evidence/2026-09-06-ac10-review-16/GOVERNOR-VERIFICATION.md
@@ -6673,7 +6673,7 @@ dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2  oracle/0003/ev
 e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144  oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md
 dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86  oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md
 1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e  oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md
-3aa90830d2ac98bb744620eae17301c624913ec6ed1d49e48a0ca713d7ef1f36  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
+f870ebdac9b18f426b5e42bc2a54757e23ca191ee361cae9631f25504728413d  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
 4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96  oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md
 05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801  oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md
 576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8  oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md
@@ -6687,7 +6687,7 @@ e1e323f078393a58c4aa8cfc7a0e0a1b9e09f485d9555339666ce911c279f3f5  oracle/0003/ev
 beb239e9d8fff1d28df3da60340a64e68152026269f87c6135c91c5811cf588c  oracle/0003/evidence/2026-09-06-h8-clean-checkout/ANALYSIS.md
 ceb25ae71e595461de82c4162536801d9c5676db7db00f3a419813564aa265cf  oracle/0003/evidence/2026-09-06-h8-clean-checkout/THIRD-OPTION.md
 9430c90f2bfd413183fb6c090d1d82ed33e5e56770f9e5ba0e8a41de4d906c3e  oracle/0003/evidence/2026-09-06-h8-reproducible/FINDING.md
-f449769f13aa9f8f3bcf7526c91c5d8733a6750a2045e9e4e9151569e2b626ba  oracle/0003/evidence/2026-09-06-h8-reproducible/GOVERNOR-VERIFICATION.md
+95392fabf3f9d1fe8dffb8e3b96ea38ed3b794f05f5e9deeaad6d37729e40ec3  oracle/0003/evidence/2026-09-06-h8-reproducible/GOVERNOR-VERIFICATION.md
 87684bdb3cf89a2b3fe4da0d3d7e9dbdaa157d564d678b36b46115d9839538bb  oracle/0003/evidence/2026-09-06-handoff-claim-gate/FINDING.md
 695e3f5e48e7915299fc225ff037d6de78a53d21464fe25399a6eac6d96ccbc8  oracle/0003/evidence/2026-09-06-hook-during-make-ready/FINDING.md
 6d7a534c715bc67e8776904c86b9bf61f819901a5c92b8e6d5b476e984d1cb39  oracle/0003/evidence/2026-09-06-hook-during-make-ready/GOVERNOR-VERIFICATION.md

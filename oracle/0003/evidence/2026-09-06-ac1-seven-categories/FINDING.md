@@ -14,7 +14,7 @@ coverage". That phrase held a second finding.
 | edge | **described** | the three `ref` records |
 | error condition | **described** | `unpackClosure#`, R5.1 |
 | feature | **described as policy** | empty `requires`, §6 reserved names |
-| representation | **PARTIAL** | R4.2 names two unboxed shapes. `Addr#` occurs **42 times across all seven modules** and is not among them |
+| representation | **PARTIAL** | R4.2 names two unboxed shapes. `Addr#` occurs **19 times across the seven adapter dumps** and is not among them |
 | safe-point | **unused** | a reserved §6 name is not a description |
 | node | **SCOPE, not gap** | forms stand in for the AST; ADR 0009 scoped v1 to eight forms, two shapes, one ref, one let-no-escape, one error — deliberately not the AST |
 
@@ -35,7 +35,10 @@ stated situation and the ADR's own reason for not specifying safepoints.
 
 Measured:
 
-    Addr# in the seven corpus modules' dumps      42   (all 7 modules)
+    Addr# in the seven ADAPTER dumps (*-stg.txt)  19   (all 7 modules)
+    the same across BOTH dump phases              42   <- what I first
+                                                       reported, and it
+                                                       double-counts
     Addr# in docs/spec/JSTG-V1.md                  1   -- §6 only
     Addr# in patches/ghc/jstg/validate.py          0
     Addr# in patches/ghc/adapter/refuse.py         7

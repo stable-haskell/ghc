@@ -231,8 +231,8 @@ AC1 requires the spec to describe every **node, representation, ID, edge,
 safe-point, feature and error condition** the corpus uses. Graded against
 source: four described, one partial, one unused, one scope.
 
-* **representation — PARTIAL.** `Addr#` occurs 42 times across all seven
-  modules. R4.2 names two unboxed shapes and `Addr#` is not among them. The
+* **representation — PARTIAL.** `Addr#` occurs 19 times across the seven ADAPTER
+  dumps (42 if both dump phases are counted, which double-counts). R4.2 names two unboxed shapes and `Addr#` is not among them. The
   spec's single mention is §6's reserved `casts` feature, describing
   `int2Addr#`/`addr2Int#` as UNRESOLVED — a different thing from the corpus's
   `$tc'One1 :: GHC.Internal.Prim.Addr#` type annotation.

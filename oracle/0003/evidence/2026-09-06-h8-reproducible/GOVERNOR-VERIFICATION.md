@@ -56,6 +56,19 @@ under every branch rather than a choice among three guesses:
 - **Retarget or drop `test_real_evidence_passes`** — favoured by the
   measurement. The property survives in the live twin, verified passing on a
   clean clone, and `make check` would go green there.
+
+**SUPERSEDED 2026-09-07, and this is the sentence a Goal 0004 gate would
+copy.** Measured end-to-end on a real `git clone --local`: retiring the row
+takes `adapter-tests` to rc=0, and `check-report` from **15/17 to 16/17** —
+NOT green. `native-ghc-recipe` still fails there, on the unreproducible
+173 MB artifact this same directory documents. The claim above is right that
+the row is what blocks `adapter-tests` and wrong that it is the only thing
+between a clean clone and a green gate.
+
+The "13 of 16 checks never run there" heading below is also retracted: that
+was true when `check` stopped at the first failure, and `check-report` now
+runs all seventeen independently. See `PENDING-OPERATOR-DECISIONS.md` §1 for
+the measured price, which is the source of truth.
 - **`skipUnless`** — would be the first skip in these suites and skips the one
   row that cannot run while the twin still covers the property. Weaker than
   retargeting and I no longer recommend it.
