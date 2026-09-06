@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7322,
+  "file_count": 7323,
   "files": [
     {
       "path": ".envrc",
@@ -33247,7 +33247,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6233,
-      "sha256": "5200bcc87f2754a71715f691e33626538c65e77c137ef926446ca10883c92aef"
+      "sha256": "4cc648c620ea0feb3a1cd5dd4f8b574c9095a89034b66433a02583dcf69c86e4"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33262,7 +33262,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md",
       "bytes": 4851,
-      "sha256": "c21a795542926b801270e48b47e7ce89787afa4fab78a422703f200d74c71815"
+      "sha256": "e258b6b7275c1454829e29e09d44f9e73261b10c797f6197f4c2931a5caba073"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md",
@@ -33311,8 +33311,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 4054,
-      "sha256": "87da849204e25f222b387a958abf4b8c83c0180089107550bce12da6779b2edb"
+      "bytes": 4193,
+      "sha256": "40fe8f4cc16eab37cfa2043e8893262ecc8237996a9c6ff99dd51191fabceac0"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -35358,6 +35358,11 @@
       "path": "tests/foundation/test_compare_spike_artifacts.py",
       "bytes": 6665,
       "sha256": "53383e01c3212ac4b19d055e314e302609a2c15de20474e210ddcf88336fbd4c"
+    },
+    {
+      "path": "tests/foundation/test_document_arithmetic.py",
+      "bytes": 3476,
+      "sha256": "935514fe591a72ca26ccf5bc4875a211563bd9d4d7407147885c987c6d22ff59"
     },
     {
       "path": "tests/foundation/test_env.py",

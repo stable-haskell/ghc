@@ -40,9 +40,9 @@ session.
     the audit found a version where the total was corrected and the rows
     were not, so the sum is stated to make a future mismatch visible.
 
-Full suites at the same commit: `make adapter-tests` EXIT=0, **269** tests
-across adapter (65), identity (29), sentinel (18), jstg (157).
-65 + 29 + 18 + 157 = 269.
+Full suites at the same commit: `make adapter-tests` EXIT=0, **275** tests
+across adapter (66), identity (29), sentinel (18), jstg (162).
+66 + 29 + 18 + 162 = 275.
 
 ## What this does and does not establish
 
