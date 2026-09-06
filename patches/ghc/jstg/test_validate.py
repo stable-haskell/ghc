@@ -689,5 +689,68 @@ class ValidateTests(unittest.TestCase):
     # rewritten, because the real check already exists.
 
 
+
+class R41RefusalIsAcceptedTests(unittest.TestCase):
+    """Periodic review 928, H5 -- the reader refused what the spec mandates.
+
+    R4.1: "a document applying any other MUST be refused as
+    `unclassified-stg-form`". R3.4's production is
+    `REFUSE form=<f> reason=<r> source=<file>:<line>` for ANY f and r, so
+    that record is expressible. `validate.py` rejected it anyway, because it
+    applied R5.1's CONTENT checks to every REFUSE record -- and R5.1's text is
+    scoped to "a module APPLYING IT", `unpackClosure#`.
+
+    The diagnostic asserted a false premise on the way out: "a refusal citing
+    an ADMITTED form is incoherent", of `quotRemWord2#`, which is not
+    admitted. Being unadmitted is exactly why R4.1 requires the refusal.
+
+    The check is now the PAIR, and these fixtures pin both directions so the
+    repair cannot drift back into either over- or under-enforcement.
+    """
+
+    def _bundle_with(self, status_line: str) -> str:
+        text = BUNDLE.read_text(encoding="utf-8")
+        orig = [l for l in text.split("\n") if l.startswith("status\tC7Reject\t")]
+        self.assertEqual(len(orig), 1, "fixture no longer has one C7Reject status")
+        out = text.replace(orig[0], status_line)
+        self.assertNotEqual(out, text, "the fixture edit was inert")
+        return out
+
+    def _errors(self, text: str):
+        return validate.validate(canonical.parse(text)).errors
+
+    def test_an_R4_1_unclassified_refusal_is_ACCEPTED(self) -> None:
+        errs = self._errors(self._bundle_with(
+            "status\tC7Reject\tREFUSE\tform=quotRemWord2#\t"
+            "reason=unclassified-stg-form\tsource=C7Reject.hs:12"))
+        self.assertEqual(
+            [e.rule for e in errs], [],
+            "the reader refuses the refusal R4.1 MANDATES: "
+            + "; ".join(e.message for e in errs))
+
+    def test_R5_1s_reason_still_requires_R5_1s_form(self) -> None:
+        errs = self._errors(self._bundle_with(
+            "status\tC7Reject\tREFUSE\tform=quotRemWord2#\t"
+            "reason=info-table-pointer-and-raw-closure-payload\t"
+            "source=C7Reject.hs:1"))
+        self.assertIn("R5.1", [e.rule for e in errs], "the pair is not enforced")
+
+    def test_R5_1s_form_still_requires_R5_1s_reason(self) -> None:
+        errs = self._errors(self._bundle_with(
+            "status\tC7Reject\tREFUSE\tform=unpackClosure#\t"
+            "reason=unclassified-stg-form\tsource=C7Reject.hs:1"))
+        self.assertIn("R5.1", [e.rule for e in errs], "the pair is not enforced")
+
+    def test_an_UNNAMED_reason_is_still_refused(self) -> None:
+        """The control. Without it, scoping the check could have been a hole."""
+        errs = self._errors(self._bundle_with(
+            "status\tC7Reject\tREFUSE\tform=banana\treason=because\t"
+            "source=C7Reject.hs:1"))
+        self.assertIn(
+            "R5.1", [e.rule for e in errs],
+            "an arbitrary reason validates; scoping R5.1's content checks "
+            "opened a hole instead of closing an over-enforcement")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,6 +49,10 @@ DENIED_FORM = "unpackClosure#"
 #: The reason R5.1 names normatively. A refusal citing anything else is not
 #: the refusal the spec defines.
 REFUSAL_REASON = "info-table-pointer-and-raw-closure-payload"
+#: R4.1: "a document applying any other MUST be refused as
+#: `unclassified-stg-form`". A refusal citing it names a form that is NOT
+#: admitted, which is the opposite of R5.1's case and equally valid.
+UNCLASSIFIED_REASON = "unclassified-stg-form"
 
 #: `<file>:<line>` per R3.4, with no path separator (R3.5).
 SOURCE_LOC = re.compile(r"^[A-Za-z0-9_.-]+:\d+$")
@@ -331,15 +335,41 @@ def validate(b: canonical.Bundle) -> Result:
             if not all(kv[k] for k in ("form", "reason", "source")):
                 r.fail("R5.1", f"module {f[0]!r} has an empty field in its "
                                "REFUSE record")
-            elif kv["form"] != DENIED_FORM:
-                r.fail("R5.1", f"module {f[0]!r} refuses form "
-                               f"{kv['form']!r}, but R5.1 denies "
-                               f"{DENIED_FORM!r}; a refusal citing an ADMITTED "
-                               "form is incoherent")
-            elif kv["reason"] != REFUSAL_REASON:
-                r.fail("R5.1", f"module {f[0]!r} cites reason "
-                               f"{kv['reason']!r}; R5.1 names "
+            # Periodic review 928, H5. These two arms applied R5.1's CONTENT
+            # to EVERY REFUSE record, and R5.1's text is scoped: "unpackClosure#
+            # reaches an info-table pointer ... A module APPLYING IT must carry
+            # status REFUSE naming the form, the reason ... and a source
+            # location." Its last sentence -- "a REFUSE record missing any of
+            # the three is invalid" -- is about PRESENCE, which R3.4 already
+            # requires, not about which form a refusal may name.
+            #
+            # R4.1 REQUIRES a document applying an unadmitted form to be
+            # refused as `unclassified-stg-form`, and R3.4's production takes
+            # any form= and any reason=. So the reader was refusing a document
+            # the spec mandates, and saying, of a form that is not admitted,
+            # that it is:
+            #
+            #   "refuses form 'quotRemWord2#', but R5.1 denies
+            #    'unpackClosure#'; a refusal citing an ADMITTED form is
+            #    incoherent"
+            #
+            # The check is the PAIR, and it stays fail-closed: an unknown
+            # reason is still invalid, so `form=banana reason=because` is
+            # refused exactly as before.
+            elif kv["reason"] == REFUSAL_REASON and kv["form"] != DENIED_FORM:
+                r.fail("R5.1", f"module {f[0]!r} cites R5.1's reason "
+                               f"{REFUSAL_REASON!r} but refuses form "
+                               f"{kv['form']!r}; that reason names "
+                               f"{DENIED_FORM!r}")
+            elif kv["form"] == DENIED_FORM and kv["reason"] != REFUSAL_REASON:
+                r.fail("R5.1", f"module {f[0]!r} refuses {DENIED_FORM!r} but "
+                               f"cites reason {kv['reason']!r}; R5.1 names "
                                f"{REFUSAL_REASON!r}")
+            elif kv["reason"] not in (REFUSAL_REASON, UNCLASSIFIED_REASON):
+                r.fail("R5.1", f"module {f[0]!r} cites reason "
+                               f"{kv['reason']!r}; the spec names "
+                               f"{REFUSAL_REASON!r} (R5.1) and "
+                               f"{UNCLASSIFIED_REASON!r} (R4.1)")
             elif not SOURCE_LOC.match(kv["source"]):
                 r.fail("R5.1", f"module {f[0]!r} source {kv['source']!r} is "
                                "not <file>:<line>")
