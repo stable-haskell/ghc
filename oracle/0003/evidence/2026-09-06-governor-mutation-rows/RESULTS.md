@@ -160,3 +160,34 @@ control.
 **Bound:** ten rules of roughly nineteen. The unmutated remainder is not
 thereby untested; it is unmeasured, and I am not rounding that to either
 verdict.
+
+## Auditing the delegate's anchors: one row measured the wrong rule
+
+Every delegate row carrying file+line+anchor was checked against source, with
+docstrings and comments stripped via AST, asking two questions: does the anchor
+occur exactly once, and does the recorded line hold executable code.
+
+One row fails. R2.4's anchor is `        return Verdict(` — eight spaces — and
+that string occurs THREE times in `features.py`:
+
+    line 57  the magic check            (R1.2)
+    line 66  the required-feature branch (R2.6; its 20-space indent CONTAINS
+             the 8-space anchor as a substring)
+    line 77  the unknown-header branch   (R2.4, the intended target)
+
+The harness substitutes with `text.replace(old, new, 1)` and asserts nothing
+about uniqueness, so it mutated line 57. The row is therefore a duplicate of
+its own R1.2 row: it killed, but it measured the magic check, and R2.4 is
+unmeasured in that matrix.
+
+R2.4 is nonetheless guarded — measured here with a unique anchor,
+`if key in KNOWN_HEADERS:` -> `if True:`, KILLED. The defect is in the row's
+attribution, not in the code.
+
+The other eighteen rows pass the audit. The only other flag was the no-op
+control's anchor sitting on a comment line, which is what a no-op control is
+supposed to be — a false positive of my own checker, not a defect in theirs.
+
+This is why the discipline says assert the anchor occurs exactly once before
+substituting. Without it a non-unique anchor silently scores a different rule,
+and the resulting table looks exactly like a correct one.
