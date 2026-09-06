@@ -51,3 +51,49 @@ at end of file.
 The rows above are the re-run after the controls survived. The numbers are
 identical, which is exactly why the control matters -- an invalid run and a
 valid one produced the same table, and only the control distinguishes them.
+
+## The R4 family: checking the delegate's report against source
+
+The delegate's matrix reported R4.1, R4.2, R4.3, R4.4 and R5.1a as SURVIVED.
+Read the rows and the verdict does not mean what it says:
+
+    "verdict": "SURVIVED",
+    "mutation": "none — no fail-open site in
+                 validate.py/features.py/canonical.py/cli.py"
+
+**A row that was never mutated is not a survivor; it is an unrun row.** Filing
+it as SURVIVED reports a hole where no observation was made — a claim over zero
+observations, wearing the label of a measurement. Every one of that matrix's
+five survivors is of this kind, so it currently contains no genuine survivor at
+all.
+
+The cause is scope. The delegate searched only the four `jstg/` modules. The R4
+family is enforced in `patches/ghc/adapter/refuse.py`: the allowlist test at
+line 477, `DENY_FORMS` above it at 469, and `source_location` for R4.3.
+
+## Rows run at the real sites, refuse.py control SURVIVED
+
+    R4.1  if form not in ALLOW_FORMS -> if False           KILLED
+    R4.1  add "bogusOp#" (not in R4.1's table) to allowlist KILLED
+    R4.1  drop "+#" (listed) from the allowlist            KILLED
+    R4.3  fabricate a line: else 0 -> else 1               KILLED
+    R4.3  collapse :missing back into :0                   KILLED
+    R4.4  make a join binder refuse as an unknown form     KILLED
+
+R4.2 has `test_R4_2_shapes_are_pinned` and R4.4 has
+`test_R4_4_a_join_binder_is_admitted_not_treated_as_unknown`, both of which the
+delegate's scope missed as well.
+
+So the R4 family is guarded, in both directions where both directions apply,
+and the reported survivors were an artifact of where the delegate looked.
+
+## My own wrong call, recorded
+
+Before running those, I mutated `ALLOW_FORMS` by adding `unpackClosure#`, saw
+it survive, and wrote it up as a HOLE — the denied form admitted with every
+test green. That was wrong for two independent reasons, either of which alone
+sinks it. `DENY_FORMS` is tested BEFORE the allowlist and returns, so the entry
+is unreachable; and `unpackClosure#` appears in R4.1's own table (marked
+DENIED), so `test_allowlist_matches_R4_1_in_both_directions` compares
+`allow - listed` and finds nothing. The mutation changed no behaviour. A
+survivor is only evidence when the mutation would have changed something.
