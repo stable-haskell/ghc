@@ -38,7 +38,16 @@ sys.path.insert(0, str(HERE))
 #: is not caught here. `scripts/` is included because round 14 put a working
 #: second model there and nothing looked.
 def _scanned_sources() -> list[Path]:
-    roots = [HERE.parents[0], HERE.parents[2] / "scripts"]
+    # AC10 round 15, MEDIUM -- the file dimension for the FOURTH time. 50
+    # files were scanned and 308 were not: spikes/ and nix/ hold product code
+    # and were invisible.
+    #
+    # oracle/ is deliberately NOT scanned, and that is a boundary rather than
+    # an oversight: it is 741 files of CAPTURED EVIDENCE -- dumps, measurement
+    # JSON, frozen artefacts -- not code this goal ships. A second model there
+    # would be a record of one, not an implementation of one.
+    root = HERE.parents[2]
+    roots = [HERE.parents[0], root / "scripts", root / "spikes", root / "nix"]
     out: list[Path] = []
     for r in roots:
         if r.is_dir():

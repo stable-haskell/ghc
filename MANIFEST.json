@@ -34386,8 +34386,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 22165,
-      "sha256": "20f6560b70267ad2b59ffa5122d7ad67b0e4b2b1b46e257c2e14ca91a6906b93"
+      "bytes": 22694,
+      "sha256": "ec2b03cf741fee43ee0f542a4d8f59db5972f719e46a885d71f6f4b315f2e923"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
@@ -34596,8 +34596,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 8669,
-      "sha256": "9137b4b8b7c70c542ab1af49371c159ba652569c2f4eab8052af1a64ba3c3cb0"
+      "bytes": 8961,
+      "sha256": "fc0ded2c9dabce5c0d8d1d11e4e40b644e2d77b4dc7cd2fdc9d0f7e4edacabed"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -35496,8 +35496,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 7322,
-      "sha256": "b661561cefe021fe5c34dcf1f6798b67a36fff541b72dd84e72d517ff295fb4a"
+      "bytes": 8062,
+      "sha256": "79ef623419bc077903854ca5ce577b176594f739122b01a2ecb9348c9d84bf99"
     },
     {
       "path": "tests/foundation/test_oracle.py",

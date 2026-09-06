@@ -154,6 +154,11 @@ PROTECTED_PREFIXES = (
     # agent could be leased write access to it. docs/spec/ and docs/adr/
     # were protected; the third normative directory was not.
     "docs/policy/",
+    # AC10 round 15, MEDIUM. docs/architecture/ holds the interface maps
+    # a goal's agents read before touching code -- GOAL-0004-INTERFACE-MAP
+    # told them where wall time goes and was wrong for four commits. It
+    # was in neither the frozen set nor here.
+    "docs/architecture/",
     "oracle/expected/",
     "oracle/protected/",
     "oracle/0001/contract.json",

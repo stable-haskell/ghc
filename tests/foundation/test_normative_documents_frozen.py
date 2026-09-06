@@ -98,8 +98,21 @@ HEAD = re.compile(r"^## .*$", re.M)
 
 class NormativeDocumentTests(unittest.TestCase):
     def test_every_normative_document_is_frozen(self) -> None:
-        # Control: an empty table would freeze nothing and pass forever.
-        self.assertGreaterEqual(len(NORMATIVE_DOCS), 5)
+        # AC10 round 15, MEDIUM. This was assertGreaterEqual(len(...), 5) --
+        # a CARDINALITY guard, so swapping a normative document out for any
+        # other file kept the count and passed. RULE_DIGESTS is guarded by
+        # identity against RULE_IDS; this was not, and one line reversed round
+        # 14's repair. Identity here too.
+        self.assertEqual(
+            sorted(NORMATIVE_DOCS), sorted([
+                "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md",
+                "docs/policy/JSTG-VERSION-POLICY.md",
+                "docs/spec/JSTG-V1.md",
+                "docs/testing/GOAL-0003-FREEZE.md",
+                "goals/0003-jstg-v1-specification-and-validator.md",
+            ]),
+            "the normative document SET changed; adding one is deliberate and "
+            "removing one must not be possible by keeping the count")
         stale = []
         for rel, want in sorted(NORMATIVE_DOCS.items()):
             p = ROOT / rel
