@@ -33636,8 +33636,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
-      "bytes": 3061,
-      "sha256": "5f76f5f1618a4071b40dd02917db24ed022db04cb3105b7b23697b0f8a4f3aa1"
+      "bytes": 3813,
+      "sha256": "13f4cddb1aeda7a1622dc12c5807a4ef1ba1e62354dcbbee8824f2584359fdeb"
     },
     {
       "path": "oracle/README.md",
@@ -35571,8 +35571,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 5801,
-      "sha256": "1503bab01c2054e5f8e4e88286ec76948f548cf00081f50174f2c80c6016386f"
+      "bytes": 6533,
+      "sha256": "5b22839a17bd7e716b016f9b4ef2cb770fc6957c71de3b43dbe2f13e2f5f2397"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",

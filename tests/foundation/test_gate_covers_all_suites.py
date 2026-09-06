@@ -8,10 +8,24 @@ repository", which the assertions never covered: `_adapter_dirs()` globs
 `tests/provenance/test_*.py` modules are named nowhere in the Makefile.
 
 Widening the assertion to the whole repository is NOT available, and the reason
-is recorded rather than assumed: 47 of those 118 modules FAIL when run --
-`OptPOutStableError not raised`, pinned hashes that no longer match -- and they
-belong to Goal 0020's in-progress `-optP` stage-2 work, whose implementation
-lives on other branches. Adding them to `check` would make the gate red for
+is recorded rather than assumed. Re-measured 2026-09-07, each module run
+individually: **46 of those 118 FAIL**, by error class
+
+    AssertionError        43     pinned values that no longer match
+    OptPOutStableError     2
+    FileNotFoundError      1     a referenced oracle/0001 evidence path is absent
+
+**45 are `optp_stage2_*` and belong to Goal 0020's `-optP` stage-2 work, whose
+implementation lives on other branches. One does not.**
+`test_d9c_supervision_contract_characterization` fails `180 != 1200` because
+it asserts a PROBE's no-output budget equals the SCHEMA default: the v4 probe
+contract specifies 180s with `no_output_lte_wall`, the schema says 1200, and
+`GOAL_0020_NO_OUTPUT_SECONDS` is a hard CAP that 180 satisfies. That test is
+wrong and the code is right, and it would fail on any branch — so anyone
+gating these who reads only the sentence above will hunt for it where it does
+not exist. See `oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/`.
+
+Adding them to `check` would make the gate red for
 another goal's unfinished work. See
 oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md.
 

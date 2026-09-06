@@ -63,6 +63,22 @@ Nothing in the product. Two things in the record:
 
 One run per module, 60s timeout, working tree with `.cache/` present. A module
 that fails intermittently could read as passing here; 46 is a lower bound on
-the failing set, not a measurement of it. Failure MODES were sampled on four
-modules, not all 46 — the optP/non-optP split is by module NAME, which is
-weaker evidence than reading each failure, and is stated as such.
+the failing set, not a measurement of it.
+
+**The sampling caveat is now removed.** All 46 failure modes were read, not
+four:
+
+    AssertionError        43     pinned values that no longer match
+    OptPOutStableError     2
+    FileNotFoundError      1     a referenced oracle/0001 evidence path is absent
+
+This sharpens the docstring's characterisation as well as its attribution. It
+says the failures are *"`OptPOutStableError not raised`, pinned hashes that no
+longer match"* — and `OptPOutStableError` accounts for **2 of 46**. The 43
+AssertionErrors are consistent with "pinned hashes that no longer match"; the
+FileNotFoundError is a third mode neither phrase covers, and its cause is an
+absent evidence path rather than an implementation living elsewhere.
+
+The optP/non-optP split remains by module NAME. All three modules with a
+distinct error class are `optp_stage2_*`, which is consistent with the
+attribution, and the single non-optP module was read in full.
