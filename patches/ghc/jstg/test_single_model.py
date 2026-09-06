@@ -26,6 +26,27 @@ sys.path.insert(0, str(HERE))
 #: own parse() satisfied the very criterion that exists to forbid it -- the
 #: reviewer verified the suite stayed green. Scanning the directory puts a new
 #: module under the rule the moment it exists, not when someone remembers.
+#: AC10 round 14, MEDIUM 4. THREE scans in this file had three different
+#: scopes: the binary-serialiser scan globbed jstg only, the entry-point scan
+#: one directory level, and the shape scan rglob'd patches/ghc. Each was
+#: widened separately, in a different round, after a reviewer walked past it.
+#: One list, used by all three, so a widening happens once and cannot drift
+#: apart again.
+#:
+#: Test modules are excluded deliberately and that is a stated bound: a test
+#: MUST be able to construct a bundle, so a second model hidden in a test file
+#: is not caught here. `scripts/` is included because round 14 put a working
+#: second model there and nothing looked.
+def _scanned_sources() -> list[Path]:
+    roots = [HERE.parents[0], HERE.parents[2] / "scripts"]
+    out: list[Path] = []
+    for r in roots:
+        if r.is_dir():
+            out += [q for q in sorted(r.rglob("*.py"))
+                    if not q.name.startswith("test_")]
+    return out
+
+
 MODULES = tuple(sorted(
     p.name for p in HERE.glob("*.py") if not p.name.startswith("test_")))
 
@@ -40,8 +61,11 @@ class SingleModelTests(unittest.TestCase):
         return ast.parse((HERE / name).read_text(encoding="utf-8"))
 
     def test_no_binary_serialiser_is_imported(self) -> None:
-        for name in MODULES:
-            for node in ast.walk(self._tree(name)):
+        srcs = _scanned_sources()
+        self.assertGreater(len(srcs), 8, "the scan found too few modules")
+        for q in srcs:
+            name = str(q)
+            for node in ast.walk(ast.parse(q.read_text(encoding="utf-8"))):
                 mods = []
                 if isinstance(node, ast.Import):
                     mods = [a.name.split(".")[0] for a in node.names]
@@ -204,15 +228,13 @@ class SingleModelTests(unittest.TestCase):
         # patches/ghc/jstg/legacy/model.py (one below) was invisible. That is
         # the file dimension for the THIRD time -- list, then one level, now
         # recursive. rglob ends the sequence.
-        root = HERE.parents[0]
-        sources = [q for q in sorted(root.rglob("*.py"))
-                   if not q.name.startswith("test_")]
+        sources = _scanned_sources()
         self.assertGreater(len(sources), 8,
                            "the widened scan found too few modules; it is broken")
 
         offenders: list[str] = []
         for q in sources:
-            name = str(q.relative_to(root))
+            name = q.name
             tree = ast.parse(q.read_text(encoding="utf-8"))
 
             for node in ast.walk(tree):
@@ -228,11 +250,27 @@ class SingleModelTests(unittest.TestCase):
                         and isinstance(t.target, ast.Name)
                     }
                     for stmt in node.body:
-                        if (isinstance(stmt, ast.Assign)
-                                and any(isinstance(t, ast.Name)
-                                        and t.id == "__slots__"
-                                        for t in stmt.targets)):
-                            fields |= self._string_fields(stmt.value)
+                        # __slots__, and plain class attributes. Round 14:
+                        # `class B: magic = ""; headers = (); records = ()`
+                        # carries the document with no annotation and no
+                        # __slots__, and passed.
+                        if isinstance(stmt, ast.Assign):
+                            names = [t.id for t in stmt.targets
+                                     if isinstance(t, ast.Name)]
+                            if "__slots__" in names:
+                                fields |= self._string_fields(stmt.value)
+                            fields |= {n for n in names if n != "__slots__"}
+                        # Fields bound only in __init__ (`self.magic = ...`).
+                        # Round 14: nothing in the class body is an AnnAssign.
+                        elif isinstance(stmt, (ast.FunctionDef,
+                                               ast.AsyncFunctionDef)):
+                            for sub in ast.walk(stmt):
+                                if isinstance(sub, ast.Assign):
+                                    for t in sub.targets:
+                                        if (isinstance(t, ast.Attribute)
+                                                and isinstance(t.value, ast.Name)
+                                                and t.value.id == "self"):
+                                            fields.add(t.attr)
                     if self.DOCUMENT_FIELDS <= fields:
                         offenders.append(f"{name}:{node.name}")
 
@@ -245,8 +283,10 @@ class SingleModelTests(unittest.TestCase):
                     fn = node.func
                     fname = (fn.attr if isinstance(fn, ast.Attribute)
                              else fn.id if isinstance(fn, ast.Name) else "")
+                    # `type("B", (object,), {"magic": ..., ...})` builds a
+                    # model with no ClassDef at all. Round 14.
                     if fname in {"make_dataclass", "namedtuple", "NamedTuple",
-                                 "TypedDict", "NamedTupleMeta"}:
+                                 "TypedDict", "NamedTupleMeta", "type"}:
                         if self.DOCUMENT_FIELDS <= self._string_fields(node):
                             offenders.append(f"{name}:{fname}(...)")
 
@@ -255,11 +295,11 @@ class SingleModelTests(unittest.TestCase):
         # same control the decorator test carries, and it is what stops this
         # from becoming a check that cannot fail.
         self.assertIn(
-            "jstg/canonical.py:Bundle", offenders,
+            "canonical.py:Bundle", offenders,
             "the shape scan did not find canonical.Bundle, which carries "
             "magic/headers/records; the scan is broken, not the tree clean")
         self.assertEqual(
-            sorted(offenders), ["jstg/canonical.py:Bundle"],
+            sorted(offenders), ["canonical.py:Bundle"],
             "a second thing carries the document's fields; R1.6 allows exactly "
             "one semantic model, however it is declared")
 
@@ -290,12 +330,11 @@ class SingleModelTests(unittest.TestCase):
         settles that; this removes the two forms round 12 demonstrated.
         """
         binders: list[str] = []
-        sources = [q for q in sorted(HERE.parents[0].glob("*/*.py"))
-                   if not q.name.startswith("test_")]
+        sources = _scanned_sources()
         self.assertGreater(len(sources), 8, "the scan found too few modules")
 
         for q in sources:
-            name = f"{q.parent.name}/{q.name}"
+            name = q.name
             for node in ast.walk(ast.parse(q.read_text(encoding="utf-8"))):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if node.name == "parse":
@@ -314,10 +353,10 @@ class SingleModelTests(unittest.TestCase):
 
         # Control: canonical.py DOES define parse, so an empty result means
         # the scan is broken rather than the tree clean.
-        self.assertIn("jstg/canonical.py:def", binders,
+        self.assertIn("canonical.py:def", binders,
                       "the scan did not find canonical.parse; it is broken")
         self.assertEqual(
-            sorted(binders), ["jstg/canonical.py:def"],
+            sorted(binders), ["canonical.py:def"],
             "a second entry point named `parse` exists; one model gets one "
             "way in, however the name is bound")
 
