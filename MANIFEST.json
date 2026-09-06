@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 38053,
-      "sha256": "a97059323b11868d0a9d339e6d363c81fdf2016de245c5095021b94da21ecf40"
+      "bytes": 40002,
+      "sha256": "c291b3ffcf03e9363a0c8d7e55575c64b80f777dfd4fd5ee2e74f02d7efc2586"
     },
     {
       "path": "inputs/01-source-cross-review.md",

@@ -1,14 +1,22 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — twelve decisions, all of them yours
+# Goal 0003 — twelve decisions, four closed, eight yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
 ## Decision sheet — all twelve, answerable in one pass
 
 Goal 0003 cannot close without these. Nothing here needs investigation: each
-row is measured, and the detail is in the section named. **Seven remain: four criteria
-or encoding questions (§7, §9, §10, §11) and three test changes (§1, §5,
-§12).** Five were closed without you — §8 by re-measurement, §2 and §3 by
+row is measured, and the detail is in the section named. **EIGHT remain: four criteria or encoding questions (§7, §9, §10, §11),
+three test changes (§1, §5, §12), and the unresolved half of §8.**
+
+*Counting correction, 2026-09-07.* I reported "seven" in several commit
+messages while this sheet showed eight. §8 asked about TWO flaky tests
+needing opposite remedies. Re-measurement closed one of them — the 120 s
+nix timeout was the environment, not the check — and I then dropped the
+row from the count although its second half, the
+`test_default_callers_use_client_pgid_only` supervisor race, is still
+open. I had even written that it was open, in the same message that
+counted seven. Found by auditing this sheet against its own sections. Five were closed without you — §8 by re-measurement, §2 and §3 by
 ADDING a test beside one that could not fail, and §6 and §4 by narrowing a
 matcher and widening a walk, neither of which inverts an assertion. Every one
 was found by MEASURING the claim rather than reasoning about it; §5 was
@@ -29,7 +37,7 @@ never change acceptance criteria myself.
 | ~~4~~ | **CLOSED with §6.** The walk now covers every tracked `.md` outside `oracle/`, not 3 files; verified catching a contradiction planted in `docs/roadmap/` — the class of directory it did not read. | none needed | done |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines **+ 1 assertion inverted** — I applied it and measured; my earlier claim that it avoided that was wrong |
 | ~~6~~ | **CLOSED.** Pattern narrowed to the four real statuses and conditionals excluded: the sweep went **8 findings → 2**, both genuine and now stale-marked. No existing assertion inverted — measured, all 10 tests pass. | none needed | done |
-| **8** | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
+| **8** *(half open)* | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
 **If you answer only one, make it §11.** It is the single blocker on AC10, and
 the other eleven are closable work.
@@ -648,3 +656,31 @@ an admission that the row cannot be closed.
 
 My recommendation is unchanged in shape and stronger in evidence: **A**, and
 if you decline it, **B**. Not C.
+
+
+---
+
+## §8's open half — the supervisor race, measured but not resolved
+
+The timeout half is closed by measurement: the 120 s nix deadline had ~100x
+headroom on an idle machine and the recorded distribution was the environment.
+
+**This half is not.** `test_default_callers_use_client_pgid_only` fails with
+*"Expected `_descendant_count` to have been called"* — rounds 16 and 18 both
+hit it, round 16 nearly attributed a mutation KILL to it, and round 18 called
+it a race between `/bin/echo` exiting and the supervisor's first sample.
+
+Measured here: it reddened `check-report` once, then **0/12 failures in
+isolation** and 17/17 on the immediate re-run. So it is intermittent and
+load-sensitive.
+
+**0 failures in 12 draws bounds its rate at about 3/12 = 25%. That is no bound
+at all**, and it is precisely the inference this project has twice recorded as
+having closed a root cause wrongly. So it is neither dismissed as a flake nor
+attributed to a cause.
+
+What would settle it, and why I have not done it: the mechanism is a race, so
+the useful measurement is many draws under controlled load, and the machine
+now has a known-good idle baseline to run them against. That is measurement
+work, not a decision — but it belongs with the remedy choice for the other
+flake, which IS yours, so it is recorded here rather than done in isolation.
