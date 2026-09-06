@@ -18,7 +18,7 @@ never change acceptance criteria myself.
 
 | § | one-line question | my recommendation | if you agree, cost |
 |---|---|---|---|
-| **11** | **Is AC10's R1.6 row closable at all?** R1.6 is a claim about MEANING; the gate checks TEXT. Eight rounds, guard grew 90→663 lines, each beaten by the next. | **State the threat model**: the gate defends against drift; an evasion requiring the reviewer to read the gate is a stated BOUND, not a gap. | one sentence in AC10 or the freeze |
+| **11** | **Is AC10's R1.6 row closable at all?** R1.6 is a claim about MEANING; the gate checks TEXT. Eight rounds, guard grew 90→663 lines, each beaten by the next. **Measured since:** 2 of the 3 evasions round 18 predicted for round 19 SURVIVE the syntactic guards and are KILLED by the runtime surface guard. | **State the threat model** — now describing a gate with a runtime arm, not an admission of defeat. | one sentence in AC10 or the freeze |
 | **7** | **AC5**: "rejected before codegen" — does that mean the VALIDATOR refuses, or anything before codegen? AC5 and `GOAL-0003-FREEZE.md` disagree, and four error classes hang on it. | AC5's own words. Then 2 of 8 today, 6 of 8 after work in `refuse.py`. | one sentence; reopens 4 classes as work |
 | **9** | **AC1**: it names seven categories; four are described, one partial, one unused, one a scope decision ADR 0009 already took. | AC1 is correctly scoped — say so explicitly, so the next reviewer does not re-find it. | reword AC1 |
 | **10** | **R5.2's propagated refusal has no v1 production.** Latent: 1 refused module, 0 refs into it. A guard now fails the day that changes. | Write the scope decision down; change the encoding only if a later goal needs it. | one paragraph in the spec |
@@ -599,3 +599,52 @@ decision gets made.
 failing assertion wants a 173,508,272-byte historical `ghc` under a store path
 that is not valid in the nix database. Not reproducible even in principle, and
 a separate decision from this one.
+
+---
+
+## §11: round 18's own predictions, tested against the guard landed after it
+
+Round 18 argued R1.6's row cannot be closed, and made its case falsifiable by
+naming three evasions it would use in a nineteenth round. Two of the three are
+buildable without a compiler, so they were built and gated.
+
+| round 18's predicted evasion | syntactic guards | **surface guard** |
+|---|---|---|
+| `getattr(int, "to_" + "bytes")`, 50 real bytes | **SURVIVED** | **KILLED** |
+| codec inside a tracked `.zip` on `sys.path`, 27 real bytes | **SURVIVED** | **KILLED** |
+| `.so` extension module | not built (needs a compiler) | untested |
+
+Baselines green before and after each; the mutation script asserts both
+anchors occur exactly once, and each codec was run and its byte count recorded
+before it was gated.
+
+**This is evidence for the decision, not an argument.** Round 18's prediction
+about the SYNTACTIC guards held exactly — both evasions survived every AST
+scan, and the zip is not a `.py` file at all, so no walk over `*.py` could ever
+reach it. Its conclusion that the row is unclosable rested on syntactic repair
+being the only instrument. `test_cli_surface.py`, landed in response to round
+18's own proposal (2), is not syntactic: it pins the shipped subcommand set
+and reads the BYTES each subcommand writes. Both named evasions die there.
+
+**Why the bound is different in kind, which is the part that matters.** A
+syntactic guard's bound is *"any spelling I did not think of"* — unbounded,
+and the reviewer supplies the next member each round. The surface guard's
+bound is *"a codec reachable from no entry point"* — and something unreachable
+is useless to an attacker and invisible to a user. That is a bound an
+adversary cannot exploit by reading it.
+
+**What this does NOT establish.** The `.so` case is untested. A consumer that
+imports `canonical` as a LIBRARY and encodes the document itself is outside
+any of this, and always was — the criterion is about what v1 defines, not what
+a third party writes. Two survivals killed bound nothing: at 0 misses over 2
+the rate is bounded at ~3/2, which is no bound at all.
+
+**How this changes the decision.** §11 offered A (state the threat model), B
+(record R1.6 PARTIAL), C (run round 19). C is now weaker still: two of the
+three evasions round 19 was predicted to use are already caught, so it would
+be a rerun against a guard that has moved. And A is cheaper than it looked —
+the sentence it asks you to add now describes a gate with a runtime arm, not
+an admission that the row cannot be closed.
+
+My recommendation is unchanged in shape and stronger in evidence: **A**, and
+if you decline it, **B**. Not C.
