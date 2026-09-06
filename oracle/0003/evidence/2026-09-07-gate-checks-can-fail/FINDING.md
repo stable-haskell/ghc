@@ -224,3 +224,41 @@ apply" and worth naming separately: the harness was searching, found
 something, and the something was wrong rather than absent.
 
 Running tally: **8 instrument errors, 8 caught, 0 filed as findings.**
+
+---
+
+## Batch six: fourteen of seventeen — and a test whose name contradicts itself
+
+    supervise-realization-check    neuter initial_state()             rc=2
+    d9c-attribution-probe-check    replace the AUTHORIZED marker name rc=2
+
+**Fourteen of seventeen.** Untested: `nix-realization-evaluate-check`,
+`native-ghc-recipe`, and `source-verify` (recorded narrow, backstopped).
+
+### The find, which corrects nothing but explains a confusion
+
+Listing that check's tests surfaced this, in a GATED file:
+
+    def test_probe_caps_no_output_is_1200(self) -> None:
+        self.assertEqual(self.contract["caps"]["no_output_seconds"], 180)
+
+**The name says 1200. The assertion says 180.** Its sibling two lines down is
+honest — `test_probe_wall_less_than_oracle_14400` asserts `<= 14400` and then
+`== 180`. So the probe budget was cut from 1200 to 180, the assertions were
+updated, and this one name was not.
+
+This sits directly beside the §8 confusion. The ungated
+`test_run_supervised_d9c_default_no_output_is_1200` fails `180 != 1200`, and
+its first assertion — `d9c_caps_from_schema().no_output_seconds == 1200` —
+PASSES; only its second, comparing what `run_supervised_d9c_check` actually
+passes against the CAP, fails. My earlier analysis holds: the schema says
+1200, the probe contract says 180, and the runner correctly uses the probe's.
+
+But a reader auditing this area meets two tests named `..._is_1200`, one
+passing while asserting 180 and one failing at 180, and the names are the
+worst possible guide to which is which.
+
+**Not renamed.** Renaming changes an existing test's identity, and the same
+rule that keeps me out of assertions applies. Recorded instead, with the two
+tests side by side, because the next person to touch the D9c caps will hit
+exactly this.
