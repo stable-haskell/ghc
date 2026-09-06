@@ -33346,8 +33346,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md",
-      "bytes": 2326,
-      "sha256": "558a9180f981905933c3fbef900de00a9a65061d8919c1755232413ee558b0f8"
+      "bytes": 3656,
+      "sha256": "b6b8eee5180d7d765d355e2b53a9d6a66ec651afbcbbc8209ecd1fbd176ce4c4"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",

@@ -9,7 +9,8 @@ while asserting only over `patches/ghc/`.
     tracked tests/provenance/test_*.py      215
     named anywhere in the Makefile           97
     NOT named                               118
-    of those 118, FAILING when run           47
+    of those 118, FAILING on a clean archive 46
+    (47 in this working tree; one differs)
 
 Each of the 118 was run individually (`python3 -m unittest
 tests.provenance.<module>`), not as a batch — a batch invocation silently
@@ -26,6 +27,34 @@ Sampled `tests.provenance.test_optp_stage2_base_semantic`:
           AssertionError: '4dc4e509…' != 'de900dd4…'
 
 An expected error that is not raised, and a pinned hash that no longer matches.
+
+## CORRECTION AND CONFIRMATION, measured after filing
+
+Two things above needed fixing, and the second changes the verdict.
+
+**The count.** "47 failing" was measured in the WORKING TREE. On a clean
+`git archive HEAD` the number is **46 of 118**. One module
+(`test_optp_stage2_base_semantic`) I first read as locally contaminated is not:
+it fails in both.
+
+**They are a REGRESSION, confirmed.** My first bisect reported PASS at every
+sampled commit and was measuring nothing:
+
+    printf "%s %s" "$(echo $c | head -c 9)" "$([ $? -eq 0 ] && echo PASS || echo FAIL)"
+
+The first command substitution runs and resets `$?`, so the second reads the
+exit of `head`, not of the test run. Every PASS was an artifact — the
+exit-code trap this project's standing rules name, inside the measurement meant
+to settle the question. Re-run capturing the status immediately:
+
+    9611418d  PASS   Propose bounded base library --make OptP semantic fix
+    cce7fdb9f  FAIL  Record 043100Z host-starvation contamination finding
+    c46736212  FAIL  …
+    601d99efe  FAIL  (HEAD)
+
+So the module passed when it was added and has failed since somewhere in
+`9611418d..cce7fdb9f`. Bound stated: that range holds 675 commits and this
+sampled six of them, so the transition is located to a range, not a commit.
 
 ## Scope, and why this is not fixed here
 
