@@ -97,3 +97,29 @@ is unreachable; and `unpackClosure#` appears in R4.1's own table (marked
 DENIED), so `test_allowlist_matches_R4_1_in_both_directions` compares
 `allow - listed` and finds nothing. The mutation changed no behaviour. A
 survivor is only evidence when the mutation would have changed something.
+
+## R5.1, which the delegate filed as having nothing to mutate
+
+Its row reads `"none — the rule is the absence of a check"`. R5.1 is the
+denial of `unpackClosure#`, and `DENY_FORMS` at `refuse.py:149` is a very
+concrete site:
+
+    R5.1  if form in DENY_FORMS -> if False                    KILLED
+    R5.1  move unpackClosure# from DENY_FORMS into ALLOW_FORMS KILLED
+
+The second is the one that matters: it is the whole fail-open path, the denied
+form admitted rather than refused, and a test catches it. The first kills too
+because the diagnostic's REASON is pinned, not merely its exit code — with the
+deny branch skipped the form still falls through to the allowlist and is
+refused, but as `unclassified-stg-form` rather than
+`info-table-pointer-and-raw-closure-payload`, and that difference is asserted.
+
+## Totals for the governor's rows
+
+Fourteen mutations across eight distinct rules (R1.1, R2.4, R2.6, R3.5, R4.1,
+R4.3, R4.4, R5.1), every one KILLED, with a surviving no-op control for each of
+the four files touched (validate.py, features.py, cli.py, refuse.py).
+
+**Bound:** eight rules of roughly nineteen, and mutation kills show a test
+notices a specific broken behaviour — not that the rule is fully specified or
+that other breakages would be caught.
