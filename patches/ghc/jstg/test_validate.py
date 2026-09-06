@@ -812,5 +812,61 @@ class WholeDocumentAndHeaderDefectsTests(unittest.TestCase):
             "the diagnostic does not say what is actually wrong")
 
 
+
+class R52PropagationIsLatentTests(unittest.TestCase):
+    """R5.2's propagated refusal has no v1 encoding. Guard the latency.
+
+    Periodic review 928's H5, second half, recorded as operator decision §10.
+    `refuse.propagate_refusal` emits
+
+        REFUSE module=<m> reason=reaches-refused-module via=<v>
+
+    with no form and no source -- correctly, since a module refused by
+    PROPAGATION applies no form and has no source line to cite. R3.4 gives
+    only two productions and its REFUSE production requires all three fields,
+    so that record cannot be written into a conforming v1 document. No code
+    change fixes it: closing it means a third production, which
+    JSTG-VERSION-POLICY.md classifies as a new version.
+
+    **It is latent, not live.** Measured on the pinned corpus: one module is
+    REFUSE and zero refs point into it, so propagation never fires and no such
+    record has ever needed writing.
+
+    That is a property of THIS corpus, not of v1, and nothing was watching it.
+    The day a corpus adds a `ref` into a refused module, the adapter emits a
+    record no reader can accept -- silently, at the seam between two
+    components that each behave correctly. This test makes that day loud
+    instead: it fails, and its message says the encoding decision has come due.
+
+    Landed without waiting on §10 because it ADDS a guard rather than changing
+    a rule or a test; the decision it guards remains the operator's.
+    """
+
+    def test_no_ref_points_into_a_refused_module(self) -> None:
+        b = canonical.parse(BUNDLE.read_text(encoding="utf-8"))
+        refused = {f[0] for k, f in b.records
+                   if k == "status" and len(f) > 1 and f[1] == "REFUSE"}
+        refs = [(f[0], f[1]) for k, f in b.records
+                if k == "ref" and len(f) >= 2]
+
+        self.assertTrue(
+            refused,
+            "the corpus has no refused module at all, so this guard is "
+            "watching nothing; if that is intended, retire it")
+        self.assertTrue(
+            refs, "the corpus has no ref edges, so this guard cannot fire")
+
+        into = sorted({(s, t) for s, t in refs if t.split(".")[0] in refused})
+        self.assertEqual(
+            into, [],
+            "a ref now points into a refused module, so R5.2 propagation "
+            "fires and `refuse.propagate_refusal` will emit\n"
+            "    REFUSE module=<m> reason=reaches-refused-module via=<v>\n"
+            "which R3.4 has no production for -- no form, no source. The v1 "
+            "encoding question recorded as operator decision §10 has come "
+            "due; it is no longer latent:\n  "
+            + "\n  ".join(f"{s} -> {t}" for s, t in into))
+
+
 if __name__ == "__main__":
     unittest.main()

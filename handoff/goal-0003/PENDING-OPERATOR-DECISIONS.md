@@ -3,6 +3,32 @@
 
 Read time: about four minutes. Everything else that could be closed has been.
 
+## Decision sheet — all twelve, answerable in one pass
+
+Goal 0003 cannot close without these. Nothing here needs investigation: each
+row is measured, and the detail is in the section named. **Four are criteria
+or encoding questions; eight are test changes.** Every one is blocked on the
+same two standing rules — never weaken a test without explicit approval, and
+never change acceptance criteria myself.
+
+| § | one-line question | my recommendation | if you agree, cost |
+|---|---|---|---|
+| **11** | **Is AC10's R1.6 row closable at all?** R1.6 is a claim about MEANING; the gate checks TEXT. Eight rounds, guard grew 90→663 lines, each beaten by the next. | **State the threat model**: the gate defends against drift; an evasion requiring the reviewer to read the gate is a stated BOUND, not a gap. | one sentence in AC10 or the freeze |
+| **7** | **AC5**: "rejected before codegen" — does that mean the VALIDATOR refuses, or anything before codegen? AC5 and `GOAL-0003-FREEZE.md` disagree, and four error classes hang on it. | AC5's own words. Then 2 of 8 today, 6 of 8 after work in `refuse.py`. | one sentence; reopens 4 classes as work |
+| **9** | **AC1**: it names seven categories; four are described, one partial, one unused, one a scope decision ADR 0009 already took. | AC1 is correctly scoped — say so explicitly, so the next reviewer does not re-find it. | reword AC1 |
+| **10** | **R5.2's propagated refusal has no v1 production.** Latent: 1 refused module, 0 refs into it. A guard now fails the day that changes. | Write the scope decision down; change the encoding only if a later goal needs it. | one paragraph in the spec |
+| **12** | `jstg diff` says "order-only; not different" about a pair failing R3.2. Fix written and verified; two tests assert the false string. | Approve the two assertion updates; I land the fix. | 2 test lines |
+| **1** | **H8** — `make check` is red on a clean clone; it hides 14 of 17 checks and blocks Goal 0004's gate. | Retire the sentinel row; the property survives in `test_a_fresh_disabled_run_passes_on_a_clean_checkout`. | 1 test row |
+| **2** | `test_hash_and_canonicalize_do_not_leak_paths` runs on a VALID bundle, so no diagnostic is emitted and nothing could leak. Property verified true. | Point it at a failing document. Cannot turn the suite red — measured. | 1 fixture |
+| **3** | `test_non_corpus_qualified_name_is_not_an_edge` asserts inside a loop over 1 module, 2 destinations. Unguarded, not vacuous. | Add a floor. | 1 line |
+| **4** | The handoff-claim walk evaluates **zero** non-exempt claims. | Fix §6 first, then widen. | see §6 |
+| **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines |
+| **6** | The claim regex matches any word after "is", so widening §4 raises ~8 findings of which ~0 are real. | Teach it `until` / `only when` / past tense, then widen §4. | regex + fixtures |
+| **8** | Two flaky tests need opposite remedies. **Re-measure first**: every timing number was taken while ten busy-loops saturated all ten cores. | Re-measure on the idle machine before deciding anything. | nothing yet |
+
+**If you answer only one, make it §11.** It is the single blocker on AC10, and
+the other eleven are closable work.
+
 ## Why this file exists
 
 Six findings are blocked on the same rule — *never weaken a test; test

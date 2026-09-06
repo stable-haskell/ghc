@@ -61,8 +61,8 @@ question for the operator, not a settled one.
 Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 320 tests                make adapter-tests -> EXIT 0
-      adapter 74, identity 31, sentinel 18, jstg 197  (74+31+18+197 = 320)
+    four suites, 321 tests                make adapter-tests -> EXIT 0
+      adapter 74, identity 31, sentinel 18, jstg 198  (74+31+18+198 = 321)
     full gate                             make ready -> EXIT 0
 
 Reproduce — on a machine holding the untracked sentinel build products. On a
@@ -71,7 +71,7 @@ so these numbers are not reproducible from a bare checkout and do not claim to
 be:
 
 
-    make adapter-tests            # adapter 74, identity 31, sentinel 18, jstg 197
+    make adapter-tests            # adapter 74, identity 31, sentinel 18, jstg 198
     make ready                    # run ONCE; check+validate+ready runs check twice
 
 ## Deliverables
