@@ -33611,8 +33611,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md",
-      "bytes": 3868,
-      "sha256": "e9574e0ac0a8e36971eaa87f343a274d4c94d251145dfba8dc59d7c4c28c9118"
+      "bytes": 5646,
+      "sha256": "ad9ce3283cb9dc8ef099c68590d66b6d37f0422072277c2fc7ba65f0ee384946"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-cpu-saturation-confound/REMEASUREMENT.md",
