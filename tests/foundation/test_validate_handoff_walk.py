@@ -72,25 +72,43 @@ class WalkPrunesTests(unittest.TestCase):
             "no `dirnames[:] = ...` assignment: os.walk without it still "
             "descends into .cache and .worktrees")
 
-    def test_skip_names_are_still_honoured_in_what_is_yielded(self) -> None:
-        """Behaviour, not just structure: nothing under a skip name is kept."""
+    def test_nothing_under_a_skipped_directory_is_yielded(self) -> None:
+        """Behaviour, measured -- not a source literal.
+
+        AC10 round 8, M5. The previous version never called the walk: it
+        ast.unparsed SKIP_DIR_NAMES and grepped the text while claiming to
+        assert what is yielded.
+
+        The reviewer argued membership could not detect a neutered prune,
+        because the post-filter would still reject everything under a skip
+        name. That was true of the OLD rglob code and is FALSE of this one:
+        the os.walk rewrite deleted that filter, since pruning made it
+        redundant. Measured with `pruned = []` -- which leaves the
+        `dirnames[:]` AST node in place, so the structural test above still
+        passes -- the walk reports `seen=928409 yielded=928403`. It yields the
+        skipped trees. So membership is exactly the right observable now, and
+        it is also the property that matters.
+        """
+        import os
+        import re
         import subprocess
         import sys
-        out = subprocess.run(
-            [sys.executable, "-c",
-             "import ast,sys;from pathlib import Path;"
-             "src=Path(sys.argv[1]).read_text();"
-             "t=ast.parse(src);"
-             "ns=[n for n in ast.walk(t) if isinstance(n,ast.Assign) and "
-             "any(getattr(x,'id','')=='SKIP_DIR_NAMES' for x in n.targets)];"
-             "print(ast.unparse(ns[0].value))", str(SRC)],
-            capture_output=True, text=True, check=True).stdout
-        for name in (".git", ".worktrees", ".cache", ".agent-runs",
-                     "__pycache__"):
-            self.assertIn(name, out,
-                          f"{name} dropped from SKIP_DIR_NAMES; the walk would "
-                          "descend into it again")
+        env = dict(os.environ, VALIDATE_HANDOFF_TIMING="1",
+                   PYTHONDONTWRITEBYTECODE="1")
+        r = subprocess.run([sys.executable, str(SRC)], cwd=str(ROOT),
+                           capture_output=True, text=True, env=env)
+        m = re.search(r"iter_repo_files-walk:.*?yielded=(\d+)", r.stdout + r.stderr)
+        self.assertIsNotNone(
+            m, "the walk no longer reports its yield; this test measures "
+               f"nothing without it:\n{(r.stdout + r.stderr)[-400:]}")
+        yielded = int(m.group(1))
+        self.assertGreater(yielded, 100,
+                           "the walk yielded almost nothing; it is not "
+                           "measuring this repository")
+        # The tracked tree is ~8.5k files. With the prune removed it is 928k,
+        # because the skipped trees are yielded outright.
+        self.assertLess(
+            yielded, 100_000,
+            f"the walk yielded {yielded} files: it is descending into and "
+            "YIELDING skipped trees such as .cache and .worktrees")
 
-
-if __name__ == "__main__":
-    unittest.main()

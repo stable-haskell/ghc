@@ -34306,8 +34306,8 @@
     },
     {
       "path": "patches/ghc/sentinel/test_observe.py",
-      "bytes": 13384,
-      "sha256": "8c4937812a5a1a6710f1f20afbb56477da1463420cefe8b0c3d5cb602c0ed364"
+      "bytes": 15857,
+      "sha256": "0ca4d0a95a213e307a937dd5b26c9c7a47204d4734c6f4c3d5fd8c96988748c0"
     },
     {
       "path": "patches/ghc/series",
@@ -35301,8 +35301,8 @@
     },
     {
       "path": "tests/foundation/test_validate_handoff_walk.py",
-      "bytes": 4272,
-      "sha256": "6c0ecdd633e8997ff4915a06fce61ba361699c1f002e311591ed327b96c30d2f"
+      "bytes": 5361,
+      "sha256": "aee2585cb1d74ee4066a3f61f7db978c567360d22b38a345cf8aebb87704eba1"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

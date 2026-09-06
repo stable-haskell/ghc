@@ -236,6 +236,56 @@ class DisabledEvidenceTests(unittest.TestCase):
                 OBSERVED / "disabled.txt", OBSERVED / "disabled.exit",
                 [self.BUILD / "NoSuch.o"]), 2)
 
+    def test_a_failed_compile_is_not_evidence_of_a_successful_one(self) -> None:
+        """AC10 round 8, HIGH 1. check_disabled has four fail-closed arms and
+        two were fixtured. Deleting THIS one survived all 250 tests, and it is
+        a live fail-open: with it gone, a recorded compiler exit of 1 -- a
+        compile that FAILED -- is accepted as evidence that the disabled path
+        compiled cleanly, and the tool prints the value it is ignoring.
+
+        This is the function AC7's non-invasiveness claim rests on, built
+        arm-by-arm across three review rounds, so an unfixtured arm here is
+        exactly where a regression would go unnoticed.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            prod = d / "Sentinel.o"
+            prod.write_bytes(b"built")
+            exitf = d / "disabled.exit"
+            exitf.write_text("1\n")          # the compile FAILED
+            self.assertEqual(
+                observe.check_disabled(
+                    OBSERVED / "disabled.txt", exitf, [prod],
+                    HERE / "Sentinel.hs"), 2)
+            # control: the identical inputs with a SUCCESSFUL exit are accepted,
+            # so this test cannot pass by refusing everything.
+            exitf.write_text("0\n")
+            import os
+            os.utime(prod, (exitf.stat().st_mtime - 1,) * 2)
+            self.assertEqual(
+                observe.check_disabled(
+                    OBSERVED / "disabled.txt", exitf, [prod],
+                    HERE / "Sentinel.hs"), 0)
+
+    def test_a_product_postdating_the_recorded_exit_fails_closed(self) -> None:
+        """The fourth arm, also unfixtured. A product written AFTER the run
+        finished did not come from that run -- which is precisely why a
+        product rebuilt after `git archive` is refused, and therefore why H8's
+        Option A is unavailable. That option analysis turned on behaviour the
+        suite did not constrain."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            exitf = d / "disabled.exit"
+            exitf.write_text("0\n")
+            prod = d / "Sentinel.o"
+            prod.write_bytes(b"built later")
+            import os
+            os.utime(prod, (exitf.stat().st_mtime + 60,) * 2)
+            self.assertEqual(
+                observe.check_disabled(
+                    OBSERVED / "disabled.txt", exitf, [prod],
+                    HERE / "Sentinel.hs"), 2)
+
     def test_stale_product_fails_closed(self) -> None:
         """R4: a product older than the recorded run is not evidence."""
         with tempfile.TemporaryDirectory() as td:
