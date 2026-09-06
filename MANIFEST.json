@@ -241,8 +241,8 @@
     },
     {
       "path": "docs/spec/JSTG-V1.md",
-      "bytes": 10327,
-      "sha256": "358d3c301e48a30ecf5bebebc1a86aa325635b346672ec7484052e97f75f4a4c"
+      "bytes": 11625,
+      "sha256": "261efbd1f092d3f8eda158a2e2670a4cbefd2a483d20270b5129491188f6accf"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -34176,8 +34176,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 19873,
-      "sha256": "d787cf074e569b56d1e028d2827103d77c72f97a4b7edac986172e1c40049f96"
+      "bytes": 21305,
+      "sha256": "146333b82920a7a80035fd406557feaf631ee4dcb7cc4f72a4062e40ea38f99e"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",

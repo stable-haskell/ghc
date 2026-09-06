@@ -54,8 +54,19 @@ treat it as a version claim, and MUST NOT reject a document on its value: it is
 provenance, not semantics. *(The AC10 review noted a v1 reader validating a
 document whose own header says `not=jstg-v1`; that is intended and now stated.)*
  Order is
-emission order and is canonical. *(`features.KNOWN_HEADERS`; the five headers
-of `bundle.txt`; `test_frozen_bundle_is_accepted`.)*
+emission order and is canonical.
+
+A key MUST appear at most once: two headers with the same key and different
+values are a contradiction the reader cannot resolve. `modules` MUST be present
+and MUST name at least one module — R2.2, R3.1-R3.4 and R5.2 all quantify over
+the declared modules, so a document declaring none satisfies every one of them
+vacuously while the reader reports "valid" having checked nothing.
+
+*Both stated after AC10 round 8: the code enforced them and the rule did not
+name them.* *(`features.KNOWN_HEADERS`; the five headers of `bundle.txt`;
+`test_frozen_bundle_is_accepted`;
+`test_R2_1_a_header_key_appears_at_most_once`;
+`test_R2_1_an_EMPTY_modules_list_is_refused`.)*
 
 **R2.2** `modules` is a comma-separated list naming every module the document
 describes. Every `stg`, `export` and `status` record MUST refer to a module in
@@ -99,9 +110,20 @@ Sorted. Three in the corpus, all from `C6Xmod`. *(`ref C6Xmod C1Prim.addPrim`.)*
 `status  <module>  REFUSE  form=<f>  reason=<r>  source=<file>:<line>` — the
 admissibility verdict. *(`status C7Reject REFUSE form=unpackClosure#`.)*
 
-**R3.5** No field of any record may contain `/`. A path — absolute OR relative
-— is a leak and MUST be refused. *(Goal 0002 F8: `NO_LEAK` once printed over
-`source=oracle/0002/corpus/C7Reject.hs:15`.)*
+**R3.5** A document MUST NOT carry a path or a nondeterministic token. This
+covers a record's KIND and every field, and a header's KEY and value — the
+whole document, not records alone. Refused tokens: `/` and `\` (a path,
+absolute OR relative, in either separator), `pid=`/`pid:`/`pid <digits>`,
+`hostname=`, and an ISO timestamp `YYYY-MM-DDThh:`.
+
+*Widened from "no field of any record may contain `/`" after AC10 round 8
+found the code refusing six token classes and scanning two surfaces that the
+rule named none of — "a check with no rule there is a defect" cuts both ways,
+and the code was right. The reader and the emitter share one pattern
+(`validate.LEAKY`, `bundle.LEAK`), asserted equal, because two readers
+disagreeing about what a leak is would let one publish what the other
+refuses.* *(Goal 0002 F8: `NO_LEAK` once printed over
+`source=oracle/0002/corpus/C7Reject.hs:15`; `test_leak_detects_every_arm_it_claims_to`.)*
 
 ## 4. Forms the corpus uses
 

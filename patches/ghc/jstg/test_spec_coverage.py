@@ -417,10 +417,37 @@ class SpecCoverageTests(unittest.TestCase):
             sorted(listed - allow - deny), [],
             "R4.1 lists forms the classifier neither allows nor denies")
 
-    def test_no_rule_promises_a_path(self) -> None:
-        """R3.5 forbids paths in records; the spec must not itself show one
-        as permitted."""
-        self.assertIn("A path — absolute OR relative", self.text)
+    def test_R3_5_states_the_prohibition_the_code_enforces(self) -> None:
+        """AC10 round 8, L2 and M4.
+
+        This was `assertIn("A path — absolute OR relative", self.text)`: one
+        literal sentence, anywhere in the document, while the name claimed a
+        universal over rules it never enumerated. A rule permitting a path
+        added inside another section would have survived it, and rewording
+        R3.5 broke it for a reason unrelated to its subject.
+
+        It now asserts what R3.5's own span says, and that every token class
+        the shared LEAKY/LEAK pattern refuses is NAMED there -- the reverse
+        direction of AC10's mapping, which validate.py's header claims is
+        held and which round 8 found unheld for six behaviours.
+        """
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "patches/ghc/jstg"))
+        import validate as _v
+        span = self._rule_span("R3.5")
+        self.assertIn("MUST NOT carry a path", span)
+        for token, why in (("`\\`", "backslash separator"),
+                           ("pid", "process id"),
+                           ("hostname", "host name"),
+                           ("timestamp", "ISO timestamp")):
+            with self.subTest(token=why):
+                self.assertIn(token, span,
+                              f"LEAKY refuses {why} and R3.5 does not name it")
+        # and the two surfaces beyond record fields
+        self.assertIn("KIND", span)
+        self.assertIn("KEY", span)
+        # the arm count the rule now describes must match the pattern
+        self.assertEqual(len(_v.LEAKY.pattern.split("|")), 6, _v.LEAKY.pattern)
 
 
 class CitationResolverControls(unittest.TestCase):
