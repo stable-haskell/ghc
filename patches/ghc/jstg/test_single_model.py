@@ -238,6 +238,58 @@ class SingleModelTests(unittest.TestCase):
                              records=(("r", ("a",)),))
         self.assertIsInstance(canonical.write(b), str)
 
+    def test_a_second_ENTRY_POINT_is_caught_however_it_is_bound(self) -> None:
+        """AC10 round 12, the parse dimension of the same class.
+
+        `test_no_module_defines_a_second_parse` matches `ast.FunctionDef` with
+        `name == "parse"`. Round 12 walked past it twice: `async def parse`
+        is an `AsyncFunctionDef`, a different node type, and `parse = _read`
+        binds the name by assignment with no function definition at all.
+        Both measured surviving the whole gate.
+
+        This is the third time one class has been repaired one dimension at a
+        time -- file, decorator spelling, declaration form -- so this closes
+        the binding FORM rather than adding two more names to match: any way
+        the name `parse` comes to exist in a module counts, whether by `def`,
+        `async def`, assignment, or import alias.
+
+        Bound: this catches the NAME. A second entry point called `read_doc`
+        evades it, exactly as the shape test's docstring concedes for renamed
+        fields. R1.6 is about one semantic model, and no syntactic check
+        settles that; this removes the two forms round 12 demonstrated.
+        """
+        binders: list[str] = []
+        sources = [q for q in sorted(HERE.parents[0].glob("*/*.py"))
+                   if not q.name.startswith("test_")]
+        self.assertGreater(len(sources), 8, "the scan found too few modules")
+
+        for q in sources:
+            name = f"{q.parent.name}/{q.name}"
+            for node in ast.walk(ast.parse(q.read_text(encoding="utf-8"))):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.name == "parse":
+                        binders.append(f"{name}:def")
+                elif isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name) and t.id == "parse":
+                            binders.append(f"{name}:assign")
+                elif isinstance(node, ast.AnnAssign):
+                    if isinstance(node.target, ast.Name) and node.target.id == "parse":
+                        binders.append(f"{name}:annassign")
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for a in node.names:
+                        if (a.asname or a.name.split(".")[-1]) == "parse":
+                            binders.append(f"{name}:import")
+
+        # Control: canonical.py DOES define parse, so an empty result means
+        # the scan is broken rather than the tree clean.
+        self.assertIn("jstg/canonical.py:def", binders,
+                      "the scan did not find canonical.parse; it is broken")
+        self.assertEqual(
+            sorted(binders), ["jstg/canonical.py:def"],
+            "a second entry point named `parse` exists; one model gets one "
+            "way in, however the name is bound")
+
     def test_no_module_defines_a_second_parse(self) -> None:
         """One entry point into the model. Two would drift."""
         parsers = []
