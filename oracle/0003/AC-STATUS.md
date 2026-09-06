@@ -60,7 +60,11 @@ Per-AC evidence, with exit codes captured without pipelines:
       adapter 70, identity 31, sentinel 18, jstg 171  (70+31+18+171 = 290)
     full gate                             make ready -> EXIT 0
 
-Reproduce:
+Reproduce — on a machine holding the untracked sentinel build products. On a
+clean clone `make adapter-tests` exits 2 at `test_real_evidence_passes` (H8),
+so these numbers are not reproducible from a bare checkout and do not claim to
+be:
+
 
     make adapter-tests            # adapter 70, identity 31, sentinel 18, jstg 171
     make ready                    # run ONCE; check+validate+ready runs check twice
