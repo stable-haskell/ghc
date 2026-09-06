@@ -16,11 +16,16 @@ from dataclasses import dataclass, field
 
 import canonical
 
-#: Nondeterministic tokens forbidden in any field, per R3.5. Widened to match
+#: Nondeterministic tokens forbidden in any field, per R3.5.
+#: 2026-09-06 AC10 round 5, M4. The Windows arm was `\\\\` -- TWO escaped
+#: backslashes, so it required a DOUBLED separator and `build\\out\\main`
+#: and `..\\..\\etc` validated clean, while the comment claimed a Windows
+#: path was the defect it repaired. Any single backslash is now a leak;
+#: the pinned corpus contains none, measured. Widened to match
 #: bundle.py's LEAK after the AC10 review found this reader checked only "/",
 #: so a Windows path, a pid or a timestamp validated clean -- narrower than the
 #: rule Goal 0002 had already paid to widen (its finding M5).
-LEAKY = re.compile(r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
+LEAKY = re.compile(r"/|\\|\bpid[=:]|\bpid\s+\d|\bhostname=|"
                    r"\d{4}-\d{2}-\d{2}T\d{2}:")
 
 #: R2.3 names one identity scheme for v1. The VALUE was never checked, so

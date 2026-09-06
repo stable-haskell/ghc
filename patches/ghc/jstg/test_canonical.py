@@ -27,6 +27,44 @@ import canonical  # noqa: E402
 
 
 class CanonicalRoundTripTests(unittest.TestCase):
+    def test_unrecognised_RECORD_KIND_is_preserved_not_dropped(self) -> None:
+        """AC10 round 5, M1. R1.5 requires a reader to preserve records it does
+        not recognise. Guarding the parser to keep only stg|export|ref|status
+        SURVIVED every test: the existing fixture uses a bare line with no
+        separator, exercising only the else-branch. Its own docstring says it
+        exists because mutation showed that branch unexercised -- and the
+        identical reasoning was never applied to the tab-separated branch
+        beside it.
+        """
+        text = BUNDLE.read_text(encoding="utf-8")
+        extra = "weird-kind\tfield-a\tfield-b\n"
+        padded = text + extra
+        model = canonical.parse(padded)
+        kinds = [k for k, _ in model.records]
+        self.assertIn("weird-kind", kinds, "unrecognised record kind dropped")
+        self.assertEqual(canonical.write(model), padded,
+                         "unrecognised record not round-tripped verbatim")
+
+    def test_R1_4_bounded_claim_holds_and_the_unrestricted_one_does_not(self) -> None:
+        """The documented limit, asserted so it cannot regress silently.
+
+        R1.4 used to say write(parse(x)) == x for every x. It is false: R1.3
+        makes a blank line no line, so padding round-trips to the unpadded
+        form. The spec was narrowed to the claim the code makes; this pins
+        BOTH halves, so neither the rule nor the parser can drift without a
+        test noticing.
+        """
+        text = BUNDLE.read_text(encoding="utf-8")
+        # the bounded claim: idempotent over its own output, exact on artifacts
+        self.assertEqual(canonical.write(canonical.parse(text)), text)
+        once = canonical.write(canonical.parse(text))
+        self.assertEqual(canonical.write(canonical.parse(once)), once)
+        # and the unrestricted claim is FALSE, by design
+        padded = text + "\n\n"
+        self.assertNotEqual(canonical.write(canonical.parse(padded)), padded,
+                            "blank-line padding now round-trips; R1.4's "
+                            "narrowed wording is stale")
+
     def setUp(self) -> None:
         if not BUNDLE.is_file():
             self.fail(f"frozen golden bundle missing: {BUNDLE}")

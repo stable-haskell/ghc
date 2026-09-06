@@ -38,7 +38,12 @@ KIND = "goal0002-adapter-output"
 #: \\server\share) contains no '/', so the slash rule alone let it through
 #: NO_LEAK. Both spellings are now caught.
 LEAK = re.compile(
-    r"/|\\\\|[A-Za-z]:\\|\bpid[=:]|\bhostname=|"
+    # 2026-09-06 AC10 round 5, M4. Kept byte-identical with validate.LEAKY,
+    # which is the point: two readers disagreeing about what a leak is would
+    # let one publish what the other refuses. The Windows arm required a
+    # DOUBLED backslash, so `build\out\main` passed while bundle.py printed
+    # "NO_LEAK: no path/time/pid/hostname in bundle" over it.
+    r"/|\\|\bpid[=:]|\bpid\s+\d|\bhostname=|"
     r"\d{4}-\d{2}-\d{2}T\d{2}:"
 )
 STATUS_RE = re.compile(r"^status\t([A-Za-z0-9]+)\t(ACCEPT|REFUSE)\b")

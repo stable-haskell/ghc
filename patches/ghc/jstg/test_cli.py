@@ -160,12 +160,64 @@ class CanonicalizeHashInventoryTests(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_new_commands_use_shared_read_bundle(self) -> None:
-        """A fourth path.read_text is the unguarded-UTF-8 defect, again."""
+        """A fourth path.read_text is the unguarded-UTF-8 defect, again.
+
+        AC10 round 5, L1: the loop body used to be `assertIn("_read_bundle",
+        src)` executed once per command against the WHOLE FILE, which the
+        `def _read_bundle` line satisfies on its own. It never related a
+        command to the shared reader. Parse the function bodies instead.
+        """
+        import ast
         src = (HERE / "cli.py").read_text(encoding="utf-8")
         self.assertEqual(src.count(".read_text("), 3, src)
-        for cmd in ("cmd_canonicalize", "cmd_hash", "cmd_feature_inventory"):
-            self.assertIn(cmd, src)
-            self.assertIn("_read_bundle", src)
+        tree = ast.parse(src)
+        bodies = {n.name: n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef)}
+        for cmd in ("cmd_canonicalize", "cmd_hash", "cmd_feature_inventory",
+                    "cmd_pretty", "cmd_diff"):
+            self.assertIn(cmd, bodies, f"{cmd} is gone")
+            called = {c.func.id for c in ast.walk(bodies[cmd])
+                      if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+            self.assertIn("_read_bundle", called,
+                          f"{cmd} does not read through the shared reader")
+
+    def test_fuzz_refuses_a_seed_document_it_does_not_admit(self) -> None:
+        """AC10 round 5, M2. Six commands admitted; fuzz did not, so
+        `jstg fuzz badmagic.txt` printed a bound at rc=0 over a document R1.2
+        says must be refused without further interpretation."""
+        text = BUNDLE.read_text(encoding="utf-8")
+        bad = "NOT-A-JSTG-DOCUMENT\n" + text.split("\n", 1)[1]
+        with tempfile.TemporaryDirectory() as td:
+            q = Path(td) / "badmagic.txt"
+            q.write_text(bad, encoding="utf-8")
+            rc, out, err = self._run(["fuzz", str(q), "--cases", "5"])
+        self.assertEqual(rc, 2, out + err)
+        self.assertNotIn("3/", out)
+
+    def test_the_fuzz_target_actually_parses_validates_and_writes(self) -> None:
+        """M2's other half: each of the three stages could be deleted from
+        _roundtrip with the suite green, because the only assertion was
+        crashes == 0, which a shrunken target satisfies trivially. AC7's bound
+        would keep printing about a validator the fuzzer no longer ran."""
+        from unittest import mock
+        import canonical as _c
+        import features as _f
+        import validate as _v
+        seen = set()
+
+        def mark(name, real):
+            def f(*a, **k):
+                seen.add(name)
+                return real(*a, **k)
+            return f
+
+        with mock.patch.object(_c, "parse", mark("parse", _c.parse)), \
+             mock.patch.object(_f, "check", mark("check", _f.check)), \
+             mock.patch.object(_v, "validate", mark("validate", _v.validate)), \
+             mock.patch.object(_c, "write", mark("write", _c.write)):
+            cli._roundtrip(BUNDLE.read_text(encoding="utf-8"))
+        self.assertEqual(seen, {"parse", "check", "validate", "write"},
+                         f"fuzz target skipped stages: {seen}")
 
     def test_canonicalize_is_byte_stable_on_the_frozen_bundle(self) -> None:
         frozen = BUNDLE.read_text(encoding="utf-8")

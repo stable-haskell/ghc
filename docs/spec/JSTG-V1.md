@@ -22,9 +22,20 @@ tab — or a RECORD — tab-separated, first field the kind. A line that is
 neither is preserved verbatim per R1.5. *(`canonical.parse`, header/record
 split; `test_parse_is_lossless_for_every_line`.)*
 
-**R1.4** Canonical form is byte-stable and idempotent: `write(parse(x))` MUST
-equal `x` byte for byte, and `parse` MUST be total over its own output.
-*(`test_canonical.py`, three rounds.)*
+**R1.4** Canonical form is IDEMPOTENT and byte-stable over its own output:
+`write(parse(write(b)))` MUST equal `write(b)` byte for byte, and `parse` MUST
+be total over its own output. For every artifact committed under this
+specification, `write(parse(x))` MUST equal `x`.
+
+This is deliberately NOT the unrestricted claim that `write(parse(x))` equals
+`x` for EVERY input. R1.3 treats a blank line as no line, so a document padded
+with blank lines round-trips to its unpadded form and the byte equality fails
+by design — `canonicalize` on a padded document emits fewer bytes than it read.
+Two tests REQUIRE that behaviour (`test_hash_ignores_blank_line_padding`,
+`test_hash_is_padding_invariant_and_semantically_sensitive`), so the parser is
+right and the earlier unrestricted wording was the error. A rule stated more
+broadly than its code can hold is a rule no artifact can satisfy.
+*(`test_canonical.py`, three rounds; corrected from AC10 round 5, finding M3.)*
 
 **R1.5** A reader MUST preserve headers and records it does not recognise, in
 order. Dropping an unrecognised line breaks R1.4 and is forbidden.

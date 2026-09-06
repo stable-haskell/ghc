@@ -253,6 +253,20 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, UnicodeDecodeError) as exc:
         print(f"{name}: cannot read ({exc.__class__.__name__})", file=sys.stderr)
         return 2
+    # R1.2: the SEED document is an input like any other, and this was the one
+    # command that interpreted one without admitting it -- `jstg fuzz
+    # badmagic.txt` printed a bound at rc=0. The mutated PROBES are of course
+    # not admitted; that is the point of fuzzing. Admission happens here, on
+    # the seed, using the text already read, so no fourth read site appears.
+    try:
+        seed_model = canonical.parse(text)
+    except canonical.Refusal as exc:
+        print(f"{name}: {exc}", file=sys.stderr)
+        return 2
+    verdict = features.check(seed_model)
+    if verdict.status != "ACCEPT":
+        print(f"{name}: {verdict.reason}", file=sys.stderr)
+        return 2
     r = fuzz(text, cases=a.cases, seed=a.seed)
     print(f"{name}: {r.bound}")
     if r.crashes:

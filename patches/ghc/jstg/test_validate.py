@@ -373,6 +373,29 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, hs, self.model.records),
             "R2.3")
 
+    def test_R3_5_drive_less_windows_path_is_a_leak(self) -> None:
+        """AC10 round 5, M4. LEAKY's Windows arm was `\\\\` -- TWO escaped
+        backslashes -- so it required a DOUBLED separator and
+        `build\\artifacts\\main` validated clean while bundle.py printed
+        "NO_LEAK: no path/time/pid/hostname in bundle" over it. The comment
+        beside the pattern named a Windows path as the defect it repaired.
+        """
+        hs = self.model.headers + (("x-outdir", "build\\artifacts\\main"),)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, self.model.records),
+            "R3.5")
+
+    def test_R3_5_relative_windows_path_in_a_record_field(self) -> None:
+        """The same pattern in a record rather than a header: the class.
+
+        Carried on an unrecognised kind, which R1.5 says a reader preserves,
+        so R3.5 is the only rule that can fire. Putting it in a `ref` target
+        also trips R3.3 (not module.occ), and a fixture that trips two rules
+        cannot show which check caught it.
+        """
+        self._assert_only(
+            _add(self.model, "x-note", ("..\\..\\etc",)), "R3.5")
+
     def test_R2_1_a_header_key_appears_at_most_once(self) -> None:
         """L1: two `scheme=` lines with conflicting values both validated and
         dict() silently kept the first, so the contradiction was invisible."""
