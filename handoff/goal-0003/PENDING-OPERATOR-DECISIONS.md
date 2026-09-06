@@ -679,8 +679,39 @@ at all**, and it is precisely the inference this project has twice recorded as
 having closed a root cause wrongly. So it is neither dismissed as a flake nor
 attributed to a cause.
 
-What would settle it, and why I have not done it: the mechanism is a race, so
-the useful measurement is many draws under controlled load, and the machine
-now has a known-good idle baseline to run them against. That is measurement
-work, not a decision — but it belongs with the remedy choice for the other
-flake, which IS yours, so it is recorded here rather than done in isolation.
+### Measured, 2026-09-07
+
+Deferring this was weak reasoning — establishing a rate is measurement, not a
+decision — so it was measured.
+
+    under 10 busy-loops (load ~40)   0 / 60 draws failed
+    at low load (load1 6.8)          0 / 60 draws failed
+    the whole suite, low load        0 / 12 runs failed
+
+**132 draws, zero reproductions**, across the two conditions that bracket
+every observation of it. Combined with the three sightings in the gate
+(rounds 16 and 18, and once here), the picture is a failure that occurs inside
+a full `check-report` and not when the test or its suite is run directly.
+
+**What that bounds, and it is not much.** 0 failures in 132 draws bounds the
+rate at about 3/132 ≈ 2.3% for THOSE conditions. It does not bound the rate in
+the condition where it actually fires, which was never reproduced here: a full
+seventeen-check run, where this suite competes with nix evaluations and
+builds. Reporting "0/132, therefore fixed" would be the rule-of-three error
+this project has twice recorded as closing a root cause wrongly.
+
+**So the honest state is UNRESOLVED, with the mechanism narrowed.** It is not
+reproducible in isolation at any load I applied; it has only ever been seen
+under the full gate. Round 18's reading — a race between `/bin/echo` exiting
+and the supervisor's first sample — is consistent with that and remains
+untested.
+
+**A methodological correction that belongs with this measurement.** The first
+run above was labelled "idle" and was not: ten busy-loops from my own earlier
+contention control were still running, orphaned, 65 minutes after a cleanup
+that reported "hogs remaining: 0". My verification was a `grep` over PIDs that
+returned the wrong answer, and I did not check it against a direct listing.
+That is the same failure as the FFI spike's `jobs -p` cleanup recorded in
+`6d275c9f` — the one this project already paid eighteen hours for. The hogs
+were killed and the absence verified by direct observation, and the run above
+is relabelled to the condition it was actually taken in.
