@@ -213,3 +213,74 @@ Recommended: (1), with the wording fixed. The scope decision in ADR 0009 is
 real, deliberate and defensible; what is not defensible is AC1 being recorded
 DEMONSTRATED while its literal text is not met, because that hides the
 decision — the same way `GOAL-0003-FREEZE.md` was quietly deciding AC5.
+
+---
+
+## Audit of §2–§5, re-verified at c6139ce7
+
+These were written ~30 commits ago. Re-measured against the tree, because a
+stale handoff is how this project has repeatedly made the wrong call. All four
+still stand, but two are **sharper than stated** and one carries a
+counter-argument the original entry did not mention.
+
+### §2 — the property HOLDS; only the observation is missing
+
+`test_hash_and_canonicalize_do_not_leak_paths` runs both commands on a VALID
+bundle at rc 0. No diagnostic is emitted, so nothing could have leaked; the
+test asserts absence from output that never had the opportunity.
+
+**Measured what it should test.** On a document that fails R3.2, both commands
+emit a diagnostic and it reads:
+
+    leaktest.txt: WARNING: R3.2: export records are not sorted
+
+Basename, not the absolute path. So `_diag_name` is CORRECT, and pointing the
+test at a failing document will not turn the suite red — it converts a vacuous
+assertion into a real one at no cost. That is a materially easier decision
+than the entry implied.
+
+### §3 — not vacuous today, but one module from it
+
+`test_non_corpus_qualified_name_is_not_an_edge`: both assertions sit inside
+`for src, dests in edges.items()` (`test_refuse.py:594-596`). Measured, the
+loop runs over exactly **1 source module with 2 destinations** — so it makes
+two assertions today and would make zero if `module_edges` ever returned `{}`.
+Nothing asserts a floor. "Cannot fail" was too strong; "unguarded, and
+currently resting on one module" is the accurate claim.
+
+### §5 — confirmed, and the code argues the other side
+
+Confirmed live. Against a document whose exports are unsorted (R3.2):
+
+    validate           rc=2
+    pretty             rc=0   stderr 0 bytes
+    feature-inventory  rc=0   stderr 0 bytes
+
+But `cli.py:143-170` documents a deliberate design the entry did not quote,
+and it changes the decision:
+
+* **The rc 0 is intended and correct.** R1.4 and R1.5 require lossless
+  round-trip, so a reader MUST be able to canonicalize a non-conforming
+  document in order to inspect it. *"The defect is the SILENCE, not the
+  acceptance."* Do not "fix" the exit code.
+* **The scoping is deliberate too.** A PUBLISHING reader says everything; a
+  RENDERING or COMPARING one says only R3.5 — what gets carried out into the
+  world. Measured: `hash` and `canonicalize` pass `publishes=True`
+  (`cli.py:201,210`); `pretty`, `diff` and `feature-inventory` do not
+  (`:181,189,192,219`).
+* The stated reason is `diff`: warning on every error drowns it in R3.1–R3.3
+  notes about a document whose only sin is record order, *and order is what
+  `diff` exists to call "not different"*. That argument is sound for `diff`.
+
+**So the real question is narrower than "apply `publishes=True`":** is
+rendering a document a way of carrying it out into the world? `pretty` puts
+the content in front of a human and `feature-inventory` summarises it — both
+arguably publish, and neither has `diff`'s reason for silence. If you agree,
+the change is `publishes=True` for those two only, and `diff` keeps its
+scoping. That is a different edit from the one the entry proposed, and it does
+not require inverting the assertion I flagged.
+
+### §4 — not re-verified
+
+The handoff-claim walk was not re-measured in this audit. It stays as
+originally recorded; treat it as the least fresh of the four.
