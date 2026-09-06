@@ -5,7 +5,7 @@ measured at the time of writing and are reproducible with the commands named.
 
 ## Current state
 
-Measured 2026-09-06 at `b34fe0ee`. (An audit found the previous version's
+Measured 2026-09-06 at `bf6388a4`. (An audit found the previous version's
 totals were HEAD values while the SHA named an earlier commit; the SHA and
 the numbers must move together or neither can be reproduced.)
 
@@ -56,13 +56,13 @@ without checking it against the working tree.
 Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 275 tests                make adapter-tests -> EXIT 0
-      adapter 66, identity 29, sentinel 18, jstg 162  (66+29+18+162 = 275)
+    four suites, 280 tests                make adapter-tests -> EXIT 0
+      adapter 66, identity 29, sentinel 18, jstg 167  (66+29+18+167 = 280)
     full gate                             make ready -> EXIT 0
 
 Reproduce:
 
-    make adapter-tests            # adapter 66, identity 29, sentinel 18, jstg 162
+    make adapter-tests            # adapter 66, identity 29, sentinel 18, jstg 167
     make ready                    # run ONCE; check+validate+ready runs check twice
 
 ## Deliverables

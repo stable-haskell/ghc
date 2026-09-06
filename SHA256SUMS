@@ -6646,7 +6646,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-4cc648c620ea0feb3a1cd5dd4f8b574c9095a89034b66433a02583dcf69c86e4  oracle/0003/AC-STATUS.md
+171940a15373ae4f7dc2b2d1dba80ccc27c047a98228ea93f8a2f72f960632b4  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 e258b6b7275c1454829e29e09d44f9e73261b10c797f6197f4c2931a5caba073  oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md
@@ -6659,7 +6659,7 @@ cf8cfb1077961f50a5af835059d434a9a91288ddd7c62b3258882600cb0ee0b4  oracle/0003/ev
 ff123a20304935a02ab74282ae17feb1a45a00ae36cb32eb3ce78930beccb9f6  oracle/0003/evidence/2026-09-06-ac10-review-6/FINDINGS.md
 dbe1be37c2211dffa360fd6d3a969d99bacb1208898c9947dd0756079feed873  oracle/0003/evidence/2026-09-06-ac10-review-7/AC-EVIDENCE.md
 8a6645afe2bcb45070086178cfa7aa30a1bc93c98267a2cdf57869690b881d27  oracle/0003/evidence/2026-09-06-ac10-review-7/FINDINGS.md
-40fe8f4cc16eab37cfa2043e8893262ecc8237996a9c6ff99dd51191fabceac0  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
+21d4b8fa531bae14aaa2333564388a833d9e0e309caf9b9e6b68d862ab7822e3  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
 4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96  oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md
 05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801  oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md
 576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8  oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md
@@ -7071,6 +7071,7 @@ efc14633757e1bebb5174a6b7312c487a3cd4cb209bc824da0cf851c8917be8d  spikes/storage
 09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff  tests/foundation/test_0001_contract.py
 53383e01c3212ac4b19d055e314e302609a2c15de20474e210ddcf88336fbd4c  tests/foundation/test_compare_spike_artifacts.py
 935514fe591a72ca26ccf5bc4875a211563bd9d4d7407147885c987c6d22ff59  tests/foundation/test_document_arithmetic.py
+2bc88dca4806aa4cd94ca88e8f1d15a9df0a7dd277790deb53309c6d5ddc7b64  tests/foundation/test_documented_suite_counts.py
 658c6ceed1e08322f1187b1c5f88eeb3325941c6cb811c01aeccffef1476a98c  tests/foundation/test_env.py
 deb314ecf79cd583bd0b33cf19173e88ebd9a28de33a88e6e119422558d8a661  tests/foundation/test_env_nix_toolchain.py
 b3feca52866b699e0b697618fd5394ea1f21a0257673c45f057f60d73b01ca5d  tests/foundation/test_evidence_supervise_no_output.py

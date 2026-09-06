@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7324,
+  "file_count": 7325,
   "files": [
     {
       "path": ".envrc",
@@ -33247,7 +33247,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6233,
-      "sha256": "4cc648c620ea0feb3a1cd5dd4f8b574c9095a89034b66433a02583dcf69c86e4"
+      "sha256": "171940a15373ae4f7dc2b2d1dba80ccc27c047a98228ea93f8a2f72f960632b4"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33312,7 +33312,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 4193,
-      "sha256": "40fe8f4cc16eab37cfa2043e8893262ecc8237996a9c6ff99dd51191fabceac0"
+      "sha256": "21d4b8fa531bae14aaa2333564388a833d9e0e309caf9b9e6b68d862ab7822e3"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -35368,6 +35368,11 @@
       "path": "tests/foundation/test_document_arithmetic.py",
       "bytes": 3476,
       "sha256": "935514fe591a72ca26ccf5bc4875a211563bd9d4d7407147885c987c6d22ff59"
+    },
+    {
+      "path": "tests/foundation/test_documented_suite_counts.py",
+      "bytes": 4597,
+      "sha256": "2bc88dca4806aa4cd94ca88e8f1d15a9df0a7dd277790deb53309c6d5ddc7b64"
     },
     {
       "path": "tests/foundation/test_env.py",
