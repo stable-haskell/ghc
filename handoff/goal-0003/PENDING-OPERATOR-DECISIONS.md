@@ -1,4 +1,5 @@
-# Goal 0003 — seven decisions, all of them yours
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Goal 0003 — ten decisions, all of them yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -44,7 +45,7 @@ Three things make this the decision that matters most:
   `make doctor`, `review-status`, `resources`, `check` and `ready` to pass from
   a clean `master` checkout. Measured: the first three exit 0 and `check`
   exits 2.
-* **It hides 13 of 16 checks.** `adapter-tests` is third in `check`'s
+* **It hides 14 of 17 checks** (13 of 16 when this was written; `corpus-phase-check` landed since).** `adapter-tests` is third in `check`'s
   prerequisite list, so on a clean clone `no-tracked-build-artifacts-check`,
   the foundation suite, `goal-status-consistency-check` and ten others never
   run at all.

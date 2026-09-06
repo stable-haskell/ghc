@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check
+.PHONY: adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -75,7 +75,7 @@ corpus-phase-check: ## AC1 two-phase dump comparison + self-compare control (com
 	@# fail) is in that subset.
 	@$(PYTHON) patches/ghc/rerun_criteria.py --gate-committed
 
-adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (190 tests)
+adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (308 tests)
 	@# 2026-09-06 periodic review H2. These suites -- essentially all the
 	@# executable evidence behind Goal 0002's completion and Goal 0003's
 	@# acceptance -- were run by NO gate. `make check` never mentioned
@@ -87,7 +87,7 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (190 tests)
 	  (cd patches/ghc/$$d && PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s . -p 'test_*.py') || exit 1; \
 	done
 
-# The sixteen checks `check-report` runs. `check` keeps its LITERAL
+# The checks `check-report` runs. `check` keeps its LITERAL
 # prerequisite list, because tests/foundation/test_gate_covers_all_suites.py
 # parses that line to prove adapter-tests is gated, and a guard must not be
 # bent to fit a refactor. test_check_report_covers_every_check binds the two
@@ -104,9 +104,12 @@ check: validate source-verify adapter-tests foundation-tests corpus-phase-check 
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
 	@# `check` is a normal prerequisite list, so make stops at the first failure.
-	@# On a clean clone that is adapter-tests, third of sixteen, and the other
-	@# thirteen never run -- which is exactly when their result is wanted. All
-	@# sixteen targets have NO prerequisites of their own (verified), so running
+	@# On a clean clone that is adapter-tests, third in the list, so every
+	@# check after it never runs -- which is exactly when their result is
+	@# wanted. No count is written here: review 928's M1 found 'sixteen' in
+	@# five places three lines above a recipe printing 17/17, and a number
+	@# maintained by hand in a comment is a number that drifts. Every target
+	@# in CHECKS has NO prerequisites of its own (verified), so running
 	@# them one at a time costs the same as one `check` pass, not two.
 	@d=$$(mktemp -d); fail=0; n=0; \
 	for t in $(CHECKS); do \

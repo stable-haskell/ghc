@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 15634,
-      "sha256": "05b6c5699875cd804c6ca4e958c8145121bf958b8be21977feaaeb4a3bc69135"
+      "bytes": 15868,
+      "sha256": "2e6591e9a5cff2f9173729a9a44dd4834199f3c2fb42a73878d35afc1664b50a"
     },
     {
       "path": "README.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 20629,
-      "sha256": "686a23d94a302af22698603f6a0caef9f9dd47c418fbb1b75a9826ba8116cbfe"
+      "bytes": 20742,
+      "sha256": "a91b19b5ab32dedee93e8d58848c4fd88238468a28668a3b1e75836f8d8337b7"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -35516,8 +35516,8 @@
     },
     {
       "path": "tests/foundation/test_documented_suite_counts.py",
-      "bytes": 4597,
-      "sha256": "2bc88dca4806aa4cd94ca88e8f1d15a9df0a7dd277790deb53309c6d5ddc7b64"
+      "bytes": 6188,
+      "sha256": "f14e3e8c824d31aa15639a709a23deca959b6b30089bbc6bedafb1e10c6ec3b9"
     },
     {
       "path": "tests/foundation/test_env.py",
@@ -35536,8 +35536,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 5794,
-      "sha256": "5f4e299c64e610a03066d3c51632f73f1a4657d62b0f6d2c1b2a4ba4e5433a95"
+      "bytes": 5801,
+      "sha256": "1503bab01c2054e5f8e4e88286ec76948f548cf00081f50174f2c80c6016386f"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",

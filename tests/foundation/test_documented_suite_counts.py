@@ -66,6 +66,36 @@ class DocumentedSuiteCountTests(unittest.TestCase):
                 keep.append(ROOT / rel)
         return keep
 
+    def test_the_MAKEFILE_help_count_matches_the_tree(self) -> None:
+        """Periodic review 928, M1/L1 -- the count a developer actually reads.
+
+        `make help` prints `adapter-tests: ... (N tests)`, and N had said 190
+        since the commit that wrote it, against a tree of 308. It was already
+        stale when written: that commit's own subject says "192".
+
+        This guard could not see it. Its scope is `.md` files named
+        `AC-STATUS.md` or containing "completion", so the Makefile -- the one
+        place a developer reads a count without opening an evidence
+        directory -- was outside it. Neither could `test_document_arithmetic`,
+        which matches `a + b = n` in digits only.
+
+        The alternative was deleting the number. That loses the information
+        for the reader most likely to want it, so the number stays and the
+        guard grows to cover it instead.
+        """
+        text = (ROOT / "Makefile").read_text(encoding="utf-8")
+        m = re.search(r"^adapter-tests:.*?\((\d+) tests\)", text, re.M)
+        self.assertIsNotNone(
+            m, "the adapter-tests help line no longer carries a `(N tests)` "
+               "count; if that was deliberate, delete this test in the same "
+               "commit rather than leaving it unable to fail")
+        documented = int(m.group(1))
+        tree = sum(_static_counts().values())
+        self.assertEqual(
+            documented, tree,
+            f"`make help` advertises {documented} adapter tests; the tree has "
+            f"{tree}. This is the count a developer reads first.")
+
     def test_every_documented_suite_breakdown_matches_the_tree(self) -> None:
         counts = _static_counts()
         # Control: the counter itself must find tests. Zero would make every

@@ -88,8 +88,9 @@ class CheckReportCoversTheGate(unittest.TestCase):
     """`make check-report` must run exactly what `make check` runs.
 
     `check` is a normal prerequisite list, so make stops at the first failure.
-    On a clean clone that is `adapter-tests`, third of sixteen, and the other
-    thirteen never run -- which is precisely when their result is wanted, and
+    On a clean clone that is `adapter-tests`, third in the list, so every
+    check after it never runs -- which is precisely when their result is
+    wanted, and
     is why the H8 decision had to be costed by hand.
 
     `check-report` runs each independently and reports all outcomes. That is
