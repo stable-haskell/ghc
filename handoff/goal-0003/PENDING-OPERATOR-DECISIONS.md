@@ -23,7 +23,7 @@ never change acceptance criteria myself.
 | **9** | **AC1**: it names seven categories; four are described, one partial, one unused, one a scope decision ADR 0009 already took. | AC1 is correctly scoped — say so explicitly, so the next reviewer does not re-find it. | reword AC1 |
 | **10** | **R5.2's propagated refusal has no v1 production.** Latent: 1 refused module, 0 refs into it. A guard now fails the day that changes. | Write the scope decision down; change the encoding only if a later goal needs it. | one paragraph in the spec |
 | **12** | `jstg diff` says "order-only; not different" about a pair failing R3.2. Fix written and verified; two tests assert the false string. | Approve the two assertion updates; I land the fix. | 2 test lines |
-| **1** | **H8** — `make check` is red on a clean clone; it hides 14 of 17 checks and blocks Goal 0004's gate. | Retire the sentinel row; the property survives in `test_a_fresh_disabled_run_passes_on_a_clean_checkout`. | 1 test row |
+| **1** | **H8** — `make check` is red on a clean clone and blocks Goal 0004's gate. **Now measured end-to-end on a real clone:** as-is **15/17** (`adapter-tests`, `native-ghc-recipe`); retiring the one row → **16/17**, `adapter-tests` rc=0 with all four suites running. The property survives: `test_a_fresh_disabled_run_passes_on_a_clean_checkout` PASSES on the clean clone via a live compile. | Retire the row. | 1 test row + a count refresh |
 | ~~2~~ | **CLOSED by addition.** Rather than repoint the existing fixture, a new test runs four commands on a FAILING document — where a diagnostic actually exists — and asserts the absolute path never appears, with a control proving the diagnostic is emitted. | none needed | done |
 | ~~3~~ | **CLOSED by addition.** The floor is asserted by a new test beside it rather than added to it; verified failing when `module_edges` returns `{}`. | none needed | done |
 | ~~4~~ | **CLOSED with §6.** The walk now covers every tracked `.md` outside `oracle/`, not 3 files; verified catching a contradiction planted in `docs/roadmap/` — the class of directory it did not read. | none needed | done |
@@ -554,3 +554,48 @@ reviewer finds it stated rather than rediscovers it.
 
 Recommended: approve. The fix narrows a false claim without removing any
 capability, and the header and identical-file cases are unchanged.
+
+---
+
+## §1 measured end-to-end, 2026-09-07
+
+The entry above was argued. It is now measured, on a real `git clone --local`
+— which has `.git`, no `.cache`, and no `sentinel/build`.
+
+    clean clone, as is        check-report  15/17
+                              failing: adapter-tests, native-ghc-recipe
+
+    retire test_real_evidence_passes, refresh the documented counts, rehash
+
+    clean clone, retired      check-report  16/17
+                              failing: native-ghc-recipe
+                              adapter-tests rc=0, suites 75 / 31 / 17 / 200
+
+**The recommendation holds and the property is not lost.** On the clean clone
+`test_observe` fails on that one row and nothing else (1 of 18), while
+`test_a_fresh_disabled_run_passes_on_a_clean_checkout` PASSES there — a live
+compile into scratch, `compiler_exit=0 products=['Sentinel.o','Sentinel.hi']`,
+asserting the disabled path emitted no STG dump header. It needs no untracked
+build product, which is the whole of H8.
+
+**Two corrections to what this entry used to say.**
+
+*"It hides 13 of 16 checks"* is obsolete. That was true when `check` stopped
+at the first failure. `check-report` runs all seventeen independently, so a
+clean clone now reports 15 passing and names both failures. Retiring the row
+buys one of those two, not thirteen.
+
+The cost is *"1 test row **plus a count refresh**"*. Deleting the row alone
+turns `foundation-tests` red, because `test_documented_suite_counts` forces
+the documented breakdown to equal the tree. Measured: the clean clone reaches
+16/17 only after AC-STATUS, the completion draft and the Makefile help line
+are updated together with the deletion. An earlier attempt of mine reported
+this as "retiring made it worse, 11/17 → 10/17" — that was my own instrument,
+editing a tracked file without re-running `make hashes`, and it is recorded
+here because a measurement taken with a broken method is how the wrong
+decision gets made.
+
+**What remains after it, and it is unchanged:** `native-ghc-recipe`, whose
+failing assertion wants a 173,508,272-byte historical `ghc` under a store path
+that is not valid in the nix database. Not reproducible even in principle, and
+a separate decision from this one.
