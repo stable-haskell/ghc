@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7328,
+  "file_count": 7331,
   "files": [
     {
       "path": ".envrc",
@@ -33388,6 +33388,21 @@
       "path": "oracle/0003/evidence/2026-09-06-handoff-claim-gate/FINDING.md",
       "bytes": 3013,
       "sha256": "87684bdb3cf89a2b3fe4da0d3d7e9dbdaa157d564d678b36b46115d9839538bb"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-hook-during-make-ready/FINDING.md",
+      "bytes": 3353,
+      "sha256": "695e3f5e48e7915299fc225ff037d6de78a53d21464fe25399a6eac6d96ccbc8"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-hook-during-make-ready/GOVERNOR-VERIFICATION.md",
+      "bytes": 2388,
+      "sha256": "6d7a534c715bc67e8776904c86b9bf61f819901a5c92b8e6d5b476e984d1cb39"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-hook-during-make-ready/hook-during-make-ready.jsonl",
+      "bytes": 65157,
+      "sha256": "9605b9adaf51334a91a5974365aef7f20449bfc69e8c0bbb909fb1bbc87a5bba"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-hook-nix-load/FINDING.md",
