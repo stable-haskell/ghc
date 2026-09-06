@@ -123,3 +123,40 @@ the four files touched (validate.py, features.py, cli.py, refuse.py).
 **Bound:** eight rules of roughly nineteen, and mutation kills show a test
 notices a specific broken behaviour — not that the rule is fully specified or
 that other breakages would be caught.
+
+## Spot-checking the delegate's R1-R3 kills, and R5.2
+
+Its R4/R5.1 rows were wrong about where the code lives, so its R1-R3 kills were
+re-run at sites chosen from source rather than taken on trust:
+
+    R1.2  if b.magic != MAGIC -> if False                     KILLED
+    R5.2  bad = sorted(... == "REFUSE") -> bad = []           KILLED
+    R5.2  changed = True -> changed = False (fixpoint skipped) KILLED
+
+R5.2 needed the same scope correction: `propagate_refusal` is defined at
+`adapter/refuse.py:551`, not in validate.py, and my first anchor matched
+nothing there. The harness reported ANCHOR-NOT-UNIQUE and refused to score the
+row, which is what that guard is for — a wrong-file anchor would otherwise have
+produced a silent no-mutation "kill".
+
+Both R5.2 directions matter and both are held: refusal never propagating, and
+propagating without reaching a fixpoint so a chain A -> B -> refused leaves A
+accepted.
+
+Worth noting what `propagate_refusal`'s own docstring records: this function's
+repair was once claimed in a commit message, in a filed FINDINGS.md and in an
+AC-STATUS row, and never applied, because the replace anchor did not match and
+nothing checked. Third such no-op in this tree. That is the same failure my
+ANCHOR-NOT-UNIQUE guard just prevented, which is why the guard exists rather
+than trusting the substitution to have happened.
+
+## Running totals
+
+Eighteen mutations across ten distinct rules — R1.1, R1.2, R2.4, R2.6, R3.5,
+R4.1, R4.3, R4.4, R5.1, R5.2 — every one KILLED, each touched file
+(validate.py, features.py, cli.py, refuse.py) carrying its own surviving no-op
+control.
+
+**Bound:** ten rules of roughly nineteen. The unmutated remainder is not
+thereby untested; it is unmeasured, and I am not rounding that to either
+verdict.
