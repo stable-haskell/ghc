@@ -34286,8 +34286,8 @@
     },
     {
       "path": "patches/ghc/sentinel/test_observe.py",
-      "bytes": 6255,
-      "sha256": "f79a8435b8b8d19d164d132da0ed061d0a983ee227baefdbf47424b3d00a0dca"
+      "bytes": 10688,
+      "sha256": "9216bf3af6559e6c9153c3f646f6d88c36e94e5f362f84fe127e64721da5d771"
     },
     {
       "path": "patches/ghc/series",

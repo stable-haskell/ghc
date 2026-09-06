@@ -75,6 +75,89 @@ class WitnessStrengthTests(unittest.TestCase):
 
 
 class DisabledEvidenceTests(unittest.TestCase):
+    def test_tracked_disabled_evidence_is_what_a_fresh_run_produces(self) -> None:
+        """The committed artifact is genuine, checkable on a clean checkout.
+
+        H8's other half. test_real_evidence_passes guards the TRACKED evidence
+        but needs gitignored products to do it, so it cannot run on a fresh
+        clone. This compares the tracked dump and exit code against a live
+        disabled run into scratch directories: if the committed evidence were
+        fabricated, stale, or captured from a different compiler, it would
+        differ. Measured equal today (both sha256 e3b0c442.../9a271f2a...).
+        """
+        import re as _re
+        import subprocess
+        import tempfile
+        mk = (HERE / "Makefile").read_text(encoding="utf-8")
+        oracle = Path(_re.search(r"^ORACLE_GHC \?= (.+)$", mk, _re.M).group(1).strip())
+        self.assertTrue(oracle.is_file(),
+                        f"pinned oracle GHC absent: {oracle}; not skipping")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            r = subprocess.run(
+                ["make", "disabled", f"OUT={d}/out", f"BUILD={d}/build"],
+                cwd=str(HERE), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for name in ("disabled.txt", "disabled.exit"):
+                with self.subTest(artifact=name):
+                    self.assertEqual(
+                        (HERE / "observed" / name).read_bytes(),
+                        (d / "out" / name).read_bytes(),
+                        f"tracked {name} differs from what a live disabled "
+                        "run produces")
+
+    def test_a_fresh_disabled_run_passes_on_a_clean_checkout(self) -> None:
+        """AC10 round 6, H8 -- the property, verified WITHOUT machine-local state.
+
+        test_real_evidence_passes needs `build/Sentinel.o` and `.hi`, which are
+        gitignored, so the sentinel suite fails on any `git archive` of HEAD and
+        `make check` is red on a fresh clone. Rebuilding those products in place
+        does NOT fix it: check_disabled requires a product to lie between its
+        source and the recorded exit in time, and git stamps everything at
+        checkout, so a product built afterwards postdates the recorded exit and
+        is correctly refused. Tracking the products is barred by
+        no-tracked-build-artifacts-check.
+
+        This runs the disabled target into SCRATCH directories, so the dump, the
+        exit code and the products are generated together and their mtimes are
+        consistent by construction, and the tracked evidence is not written --
+        verified byte-identical after the run. It checks the same property the
+        frozen fixture does, from a live compile rather than a stale capture.
+
+        It FAILS rather than skips when the pinned oracle is unavailable: a
+        check that quietly does nothing is the defect this file exists to
+        prevent.
+        """
+        import re as _re
+        import subprocess
+        import tempfile
+        mk = (HERE / "Makefile").read_text(encoding="utf-8")
+        m = _re.search(r"^ORACLE_GHC \?= (.+)$", mk, _re.M)
+        self.assertIsNotNone(m, "Makefile no longer names ORACLE_GHC")
+        oracle = Path(m.group(1).strip())
+        self.assertTrue(
+            oracle.is_file(),
+            f"pinned oracle GHC absent: {oracle}. This check cannot be "
+            "performed; it is not being skipped.")
+        before = [(HERE / "observed" / n).read_bytes()
+                  for n in ("disabled.txt", "disabled.exit")]
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            r = subprocess.run(
+                ["make", "disabled", f"OUT={d}/out", f"BUILD={d}/build"],
+                cwd=str(HERE), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(
+                observe.check_disabled(
+                    d / "out/disabled.txt", d / "out/disabled.exit",
+                    [d / "build/Sentinel.o", d / "build/Sentinel.hi"]),
+                0)
+        after = [(HERE / "observed" / n).read_bytes()
+                 for n in ("disabled.txt", "disabled.exit")]
+        self.assertEqual(before, after,
+                         "the fresh run rewrote tracked evidence, which "
+                         "run_spike_gates.py exists to prevent")
+
     """2026-09-06 second AC10 review, H2."""
 
     BUILD = HERE / "build"
