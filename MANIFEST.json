@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7361,
+  "file_count": 7362,
   "files": [
     {
       "path": ".envrc",
@@ -33623,6 +33623,11 @@
       "path": "oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md",
       "bytes": 3054,
       "sha256": "d8e1bfe6d788f68d6baf906a09915f99879c355deda0a9a2e56458dacafa7454"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-flaky-gate-recheck/HOOK-INVESTIGATIONS.md",
+      "bytes": 2661,
+      "sha256": "4192da8c4f909c278133b1823e123a4de8cb053814fb0372f0d30c3d664b9848"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
