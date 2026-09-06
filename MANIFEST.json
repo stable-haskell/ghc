@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7307,
+  "file_count": 7310,
   "files": [
     {
       "path": ".envrc",
@@ -33265,6 +33265,11 @@
       "sha256": "e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-10/REPORT.md",
+      "bytes": 25299,
+      "sha256": "25f0d28886598f24f3103bbf74ce5071b6fea49c1bce286a6e2014b3bb46a458"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-2/FINDINGS.md",
       "bytes": 3294,
       "sha256": "47c357ac05433cb1a51ea8dd166907d2267741517647e5ac0660fd705cb43bfa"
@@ -33373,6 +33378,16 @@
       "path": "oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md",
       "bytes": 2860,
       "sha256": "5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-r34-r35-tension/FINDING.md",
+      "bytes": 6281,
+      "sha256": "c07608f41288622969b2ab65a7c215f15993ff0f98f3a089d80dc1d537b8301e"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-r34-r35-tension/GOVERNOR-VERIFICATION.md",
+      "bytes": 3193,
+      "sha256": "881bbae386dc609f59aa6fe7c0f170b78cf727dc0a53bd83346fb66d636b7889"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md",

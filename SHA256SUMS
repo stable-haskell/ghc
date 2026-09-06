@@ -6650,6 +6650,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 2590bf6ee7af49042cb71dc4afafca507289934153628a5824d4d8e380867734  oracle/0003/evidence/2026-09-06-ac1-ac9-evidence/EVIDENCE.md
 e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9  oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md
+25f0d28886598f24f3103bbf74ce5071b6fea49c1bce286a6e2014b3bb46a458  oracle/0003/evidence/2026-09-06-ac10-review-10/REPORT.md
 47c357ac05433cb1a51ea8dd166907d2267741517647e5ac0660fd705cb43bfa  oracle/0003/evidence/2026-09-06-ac10-review-2/FINDINGS.md
 1ce4d46b55cf7449725e93d4fdcdd5c37a38dc29ab45952d54fd09fb4a31d6e6  oracle/0003/evidence/2026-09-06-ac10-review-3/FINDINGS.md
 b4b171e16c67419cc80b2903939d4aac69e694915bb83d65152f62e9bf62cef7  oracle/0003/evidence/2026-09-06-ac10-review-4/FINDINGS.md
@@ -6672,6 +6673,8 @@ bf9231588e65b224019c130b719b36e8f7472891a77b71629defc482f857226c  oracle/0003/ev
 65224e9cace8a635543565256f1ca192b57a54b60c0f8734cdacf9faa6efb734  oracle/0003/evidence/2026-09-06-oracle-provenance-drift/GOAL-0004-FREEZE-INVENTORY.md
 df86adbe3e04f3725af66a380477f0f3ff2fc36b0bf167e1b9f1b37530ce145d  oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md
 5b3d04b46384499428de550030c86fd87d6992c2e61bcca43014b224efd36c0e  oracle/0003/evidence/2026-09-06-prerequisite-verification/VERIFICATION.md
+c07608f41288622969b2ab65a7c215f15993ff0f98f3a089d80dc1d537b8301e  oracle/0003/evidence/2026-09-06-r34-r35-tension/FINDING.md
+881bbae386dc609f59aa6fe7c0f170b78cf727dc0a53bd83346fb66d636b7889  oracle/0003/evidence/2026-09-06-r34-r35-tension/GOVERNOR-VERIFICATION.md
 c3c1593f35b8b1cfcdc1aeebb93d9031a9c6b6e5495e252db1e4c14294c5d8b8  oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md
 fd6d7d9b7388efde3a064f7851335c6f052c8770679189ea84b24e7023eba96e  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
 f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
