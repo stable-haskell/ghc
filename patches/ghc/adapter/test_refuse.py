@@ -329,6 +329,47 @@ class RefusalEvasionTests(unittest.TestCase):
         self.assertEqual(status2, "REFUSE",
                          f"classifier accepted an unadmitted form: {msg2}")
 
+    def test_a_foreign_refusal_is_OUTSIDE_v1_not_a_v1_refusal_record(self) -> None:
+        """AC10 round 7, M2 -- a seam, resolved by ADR 0009 rather than by a
+        spec change.
+
+        The adapter emits `form=foreign:stg_unpackClosurezh`, and the v1 reader
+        REFUSES that record, because R5.1 names `unpackClosure#` as its one
+        denied form. The reviewer read that as the two halves disagreeing about
+        R5.1's vocabulary. Measured, they do not: the pinned corpus contains NO
+        foreign heads in either phase, and section 6 reserves `ffi` for exactly
+        `__primcall`/`__ffi_*` foreign calls. A module reaching a closure
+        through a foreign call is therefore OUTSIDE v1, and a producer emitting
+        one must declare `requires=ffi`, which a v1 reader refuses under R2.6.
+
+        So the reader rejecting the record is correct, and the disagreement is
+        ADR 0009 working. This pins it both ways so neither half can drift into
+        silently accepting a construct v1 does not define.
+        """
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jstg"))
+        import canonical as _c
+        import validate as _v
+        status, msg = self._classify(
+            "C1Prim.f = \\r [x] ccall stg_unpackClosurezh [x];\n")
+        self.assertEqual(status, "REFUSE", msg)
+        self.assertIn("form=foreign:stg_unpackClosurezh", msg)
+        # and that form is NOT a well-formed v1 R5.1 refusal
+        doc = _c.Bundle(
+            "GHC-JVM-ADAPTER-BUNDLE-v0",
+            (("kind", "probe"), ("scheme", "module.occ"), ("unit", "main"),
+             ("modules", "C1Prim")),
+            (("stg", ("C1Prim", "a" * 64)),
+             ("status", ("C1Prim", "REFUSE",
+                         "form=foreign:stg_unpackClosurezh",
+                         "reason=" + _v.REFUSAL_REASON,
+                         "source=C1Prim.hs:1"))))
+        rules = {e.rule for e in _v.validate(doc).errors}
+        self.assertIn(
+            "R5.1", rules,
+            "the v1 reader now ACCEPTS a foreign form; section 6 reserves it "
+            "under `ffi`, so v1 must not define it")
+
     def test_unknown_foreign_call_is_refused(self) -> None:
         status, msg = self._classify(
             "C1Prim.g = \\r [x] ccall mysteryEntry [x];\n")

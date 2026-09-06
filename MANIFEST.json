@@ -33551,8 +33551,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 28746,
-      "sha256": "b70ceed09f6106084c9e3da9627bbb94e377ebad5c3074e7e59e9d8e00d9769f"
+      "bytes": 30909,
+      "sha256": "d35fac8f68d6a02413874a148472ee3795443de5eaad2c934eda940c6f9cdd30"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
