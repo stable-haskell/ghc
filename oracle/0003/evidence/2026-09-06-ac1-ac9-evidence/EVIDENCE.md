@@ -60,3 +60,29 @@ being quietly absorbed here:
   record is accepted; the spec argues the first and is silent on the second.
   Measured, judged correct per R1.5, and recorded in
   `2026-09-06-record-kind-mutation/` -- not a defect, but unstated.
+
+## The CLI deliverable, exercised rather than grepped
+
+The deliverable list was first checked by grepping `cli.py` for registered
+subcommand names, which is source presence and the goal says that is not
+satisfaction. Each command run against the golden bundle
+(`patches/ghc/corpus/observed/bundle.txt`):
+
+    validate           EXIT=0  bundle.txt: valid; 32 records, 5 headers
+    canonicalize       EXIT=0  GHC-JVM-ADAPTER-BUNDLE-v0
+    hash               EXIT=0  9917dd52302baa8f5ed277397ce494d7b45d7…
+    pretty             EXIT=0  bundle bundle.txt
+    feature-inventory  EXIT=0  bundle bundle.txt
+    diff (self)        EXIT=0  no change
+
+and the negative direction, which is the half that matters:
+
+    validate <file whose first line is NOT-THE-MAGIC>
+    EXIT=2  magic is 'NOT-THE-MAGIC', expected 'GHC-JVM-ADAPTER-BUNDLE-v0'
+
+So `validate` exits non-zero on a refused document and names what it expected,
+rather than exiting 0 with a diagnostic nobody reads.
+
+One cross-goal check falls out for free: `hash` reports `9917dd52…`, which is
+the bundle digest Goal 0002's own AC-STATUS cites. The two goals' records agree
+about the same artifact, measured independently through different code paths.
