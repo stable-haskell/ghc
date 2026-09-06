@@ -6675,6 +6675,9 @@ ceb25ae71e595461de82c4162536801d9c5676db7db00f3a419813564aa265cf  oracle/0003/ev
 9430c90f2bfd413183fb6c090d1d82ed33e5e56770f9e5ba0e8a41de4d906c3e  oracle/0003/evidence/2026-09-06-h8-reproducible/FINDING.md
 f449769f13aa9f8f3bcf7526c91c5d8733a6750a2045e9e4e9151569e2b626ba  oracle/0003/evidence/2026-09-06-h8-reproducible/GOVERNOR-VERIFICATION.md
 87684bdb3cf89a2b3fe4da0d3d7e9dbdaa157d564d678b36b46115d9839538bb  oracle/0003/evidence/2026-09-06-handoff-claim-gate/FINDING.md
+50c0539042c72cf1252ad93c9444a6d7d6b5d99d1f79976d38a0ed1bea6c80ec  oracle/0003/evidence/2026-09-06-hook-nix-load/FINDING.md
+40eb438b3fb961b827db38e78b5648270d429881ba93767a7ee24d7fbc57531f  oracle/0003/evidence/2026-09-06-hook-nix-load/GOVERNOR-VERIFICATION.md
+37849c25ad1096007adeada1311e95d22ea9abe5dd74a12a3270adc21233445a  oracle/0003/evidence/2026-09-06-hook-nix-load/hook-nix-load.jsonl
 bf9231588e65b224019c130b719b36e8f7472891a77b71629defc482f857226c  oracle/0003/evidence/2026-09-06-mutation-matrix/GOVERNOR-VERIFICATION.md
 5c2e78c6bc36d276f8dc5d54b41b4d206ad57037f43b1840b662bdefb513e815  oracle/0003/evidence/2026-09-06-mutation-matrix/REPORT.md
 0b9f053bea8d664e627de5c2f414155415ec0556b732483dd146acbd73f36e5c  oracle/0003/evidence/2026-09-06-oracle-provenance-drift/FINDING.md
