@@ -37,7 +37,7 @@ never change acceptance criteria myself.
 | ~~4~~ | **CLOSED with §6.** The walk now covers every tracked `.md` outside `oracle/`, not 3 files; verified catching a contradiction planted in `docs/roadmap/` — the class of directory it did not read. | none needed | done |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines **+ 1 assertion inverted** — I applied it and measured; my earlier claim that it avoided that was wrong |
 | ~~6~~ | **CLOSED.** Pattern narrowed to the four real statuses and conditionals excluded: the sweep went **8 findings → 2**, both genuine and now stale-marked. No existing assertion inverted — measured, all 10 tests pass. | none needed | done |
-| **8** *(half open)* | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
+| **8** *(half open)* | Two flaky tests need opposite remedies. **156 draws, 0 reproductions** — incl. 24 full `foundation-tests` runs, the condition it has only ever failed in. Rate bounded at ~3/24 = 12.5%, which does NOT contradict the three sightings. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
 **If you answer only one, make it §11.** It is the single blocker on AC10, and
 the other eleven are closable work.
@@ -701,6 +701,31 @@ the condition where it actually fires, which was never reproduced here: a full
 seventeen-check run, where this suite competes with nix evaluations and
 builds. Reporting "0/132, therefore fixed" would be the rule-of-three error
 this project has twice recorded as closing a root cause wrongly.
+
+### The condition it actually fires in, measured
+
+The draws above were the test alone and its suite alone. Every real sighting
+was inside a full `make foundation-tests`, which is a different condition —
+148 tests, all modules imported, this suite running after the rest. That was
+never measured, so it was measured:
+
+    24 consecutive `make foundation-tests` runs      0 failures
+
+**No reproduction in the condition where it has only ever appeared.** Totals
+now: 132 isolated draws + 24 full-suite runs = **156, zero reproductions**,
+against three sightings inside `check-report`.
+
+**That still does not close it, and the arithmetic says why.** 0 failures in
+24 runs of the right condition bounds its rate at about 3/24 = 12.5%. Three
+sightings across a few dozen `check-report` runs is loosely consistent with a
+rate under 12.5%, so these 24 runs do not contradict the sightings — they fail
+to reproduce them, which is a weaker statement.
+
+What is now excluded: it is not a plain race in the test, the suite, or the
+full foundation module set, at either load. What remains: something present in
+`check-report` and absent here — most plausibly concurrency with the nix
+checks, which is the one thing 24 bare `foundation-tests` runs do not
+reproduce.
 
 **So the honest state is UNRESOLVED, with the mechanism narrowed.** It is not
 reproducible in isolation at any load I applied; it has only ever been seen
