@@ -758,3 +758,72 @@ class AllowlistIsPinnedFromItsOwnSuiteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class R42ExclusionIsObserved(unittest.TestCase):
+    """R4.2's EXCLUSION half, observed instead of inferred.
+
+    AC10 round 17 graded R4.2 "PARTLY". The inclusion half is pinned over real
+    observations. The exclusion half -- "the unboxed sum and the unboxed
+    2-tuple are the ONLY unboxed shapes v1 defines", so a 3-tuple must be
+    refused -- had no test that CLASSIFIED a document applying `(#,,#)` or
+    `(##)` and observed REFUSE.
+
+    What existed was `test_ubx_apply_adapter_sees_tuple_constructors`, which
+    asserts those forms come out of `forms_in_dump` -- the EXTRACTOR. That
+    they are then refused was set arithmetic: they are absent from
+    `ALLOW_FORMS`, and R4.1's unclassified arm refuses what is not allowed.
+    True, and never watched happening. This project's own standard calls that
+    a claim over zero observations.
+
+    Measured, and each shape is isolated so that neither hides behind the
+    other -- a single REFUSE naming `(#,,#)` would say nothing about `(##)`.
+    """
+
+    FIXTURE = HERE / "fixtures/ubx-apply-adapter-real.txt"
+    SOURCE = ROOT / "oracle/0002/corpus/C5Unar.hs"
+
+    def _classify(self, text: str):
+        return refuse.classify_text("UbxApply", text, self.SOURCE)
+
+    def _without(self, text: str, *tokens: str) -> str:
+        out = "\n".join(
+            l for l in text.split("\n") if not any(t in l for t in tokens))
+        for t in tokens:
+            self.assertNotIn(t, out, f"{t} survived removal; the mutation is inert")
+        return out
+
+    def test_a_wider_tuple_is_refused_and_names_itself(self) -> None:
+        text = self.FIXTURE.read_text()
+        self.assertIn("(#,,#)", text, "fixture no longer applies a 3-tuple")
+        status, msg = self._classify(text)
+        self.assertEqual(status, "REFUSE", msg)
+        self.assertIn("form=(#,,#)", msg, msg)
+
+    def test_the_nullary_tuple_is_refused_ON_ITS_OWN(self) -> None:
+        """`(##)` independently, not masked by the 3-tuple refusing first."""
+        text = self._without(self.FIXTURE.read_text(), "(#,,#)")
+        self.assertIn("(##)", text, "nothing left to observe")
+        status, msg = self._classify(text)
+        self.assertEqual(status, "REFUSE", msg)
+        self.assertIn("form=(##)", msg, msg)
+
+    def test_the_ADMITTED_2_tuple_is_accepted_while_present(self) -> None:
+        """The control, and the half that makes the two above mean something.
+
+        Without this, every assertion here is satisfied by a classifier that
+        refuses everything. `(#,#)` remains in the text and the verdict is
+        ACCEPT, so the refusals above are about the SHAPE and not about the
+        document containing an unboxed tuple at all.
+        """
+        text = self._without(
+            self.FIXTURE.read_text(), "(#,,#)", "(##)", "int2Word#")
+        self.assertIn("(#,#)", text, "the admitted 2-tuple was removed too")
+        status, msg = self._classify(text)
+        self.assertEqual(status, "ACCEPT", msg)
+
+    def test_the_two_wider_shapes_are_absent_from_the_allowlist(self) -> None:
+        """Why they refuse -- pinned, so a later widening trips here first."""
+        self.assertIn("(#,#)", refuse.ALLOW_FORMS)
+        self.assertNotIn("(#,,#)", refuse.ALLOW_FORMS)
+        self.assertNotIn("(##)", refuse.ALLOW_FORMS)

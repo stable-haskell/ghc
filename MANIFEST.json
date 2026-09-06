@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6463,
-      "sha256": "b0a8e33a497acd1821077dd461e904f0b4573109c63aef5df10938ace2d6b568"
+      "sha256": "a00fa1a00983f9603f871299e9732ab112df7e19cfa82e2c08279eba519102a2"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33372,7 +33372,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 8433,
-      "sha256": "2fc631a63a26846ffd7cb1621ac86ec206085e7b2cab27b8e3dcad4e75d7513e"
+      "sha256": "65f581d1aa78bd316121c9b272fcec09660e9fc73ffd33664b2c5f81bc2d47df"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33821,8 +33821,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 37428,
-      "sha256": "b57eb5d321da8b868043b1e72028f0a0a3b96c6ee029f50a28545e0b03c11c82"
+      "bytes": 40715,
+      "sha256": "16e44b81fe92b771aae3991ba4ea554057a26211186e8449a7be84243a8cc2ee"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
