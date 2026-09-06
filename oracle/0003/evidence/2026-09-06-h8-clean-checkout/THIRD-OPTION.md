@@ -49,3 +49,27 @@ which is real work and belongs in a goal, not in a skip decorator.
 
 Prefer the skip guard over retirement. Prefer reproducible products over both,
 if someone is willing to fund it.
+
+## One more measurement, and it cuts against the skip
+
+Measured at `5c530c51`, verbose run of all four suites:
+
+    adapter   ran=62   skipped=0   expected-failure=0
+    identity  ran=29   skipped=0   expected-failure=0
+    sentinel  ran=18   skipped=0   expected-failure=0
+    jstg      ran=152  skipped=0   expected-failure=0
+
+and `grep -rn "@unittest.skip\|skipUnless\|skipIf\|expectedFailure"` over
+`patches/ghc/*/test_*.py` returns nothing.
+
+So these suites contain no skip today. The 261 green tests all actually run,
+which is why the board can be read at face value. A `skipUnless` guard for H8
+would be the FIRST skip in them, and it would establish the pattern that a test
+too awkward to run gets a decorator instead of a fix.
+
+That does not sink the option -- an explicit skip still beats a guaranteed red
+that trains everyone to ignore the gate. But it does sharpen the ordering:
+reproducible build products with a recorded timestamp is the fix, the skip is
+the stopgap, and retirement remains the worst of the three. If the skip is
+chosen, it should carry the reproducible-products work as a named follow-up
+rather than closing the question.
