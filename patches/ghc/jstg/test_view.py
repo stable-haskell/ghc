@@ -312,6 +312,28 @@ class ReadFailureTests(unittest.TestCase):
         q.write_bytes(head + sep + b"x-probe=\xff\xfe\x00\n" + tail)
         return q
 
+    def test_the_nonutf8_fixture_here_is_valid_except_for_its_encoding(self) -> None:
+        """AC10 round 8, M3 -- round 7's H2 at the copy it did not sweep.
+
+        This module duplicates test_cli.py's `_nonutf8`, and its docstring says
+        so, but only test_cli.py got the premise guard. Measured: making THIS
+        fixture decodable survived all 250 tests, so the two tests below would
+        have gone on measuring the magic check instead of the decode handler.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            q = self._nonutf8(Path(td))
+            raw = q.read_bytes()
+            with self.assertRaises(UnicodeDecodeError):
+                raw.decode("utf-8")
+            import features as _f
+            import validate as _v
+            model = canonical.parse(raw.decode("latin-1"))
+            self.assertEqual(_f.check(model).status, "ACCEPT")
+            self.assertEqual(_v.validate(model).errors, [],
+                             "the fixture is refused for a reason other than "
+                             "its encoding; these tests no longer measure the "
+                             "decode")
+
     def test_pretty_on_non_utf8_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             q = self._nonutf8(Path(td))

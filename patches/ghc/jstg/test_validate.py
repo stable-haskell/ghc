@@ -401,6 +401,19 @@ class ValidateTests(unittest.TestCase):
         self._assert_only(
             _add(self.model, "x-note", ("..\\..\\etc",)), "R3.5")
 
+    def test_R2_1_an_EMPTY_modules_list_is_refused(self) -> None:
+        """AC10 round 8, M1. `modules=` and `modules=,,,` both validated at
+        rc 0. The presence check covered the missing-header instance and not
+        the empty-value sibling, while every rule quantified over the declared
+        modules stayed vacuously satisfied -- the failure the check's own
+        comment names."""
+        for value in ("", ",,,"):
+            with self.subTest(modules=value):
+                hs = tuple((k, value if k == "modules" else v)
+                           for k, v in self.model.headers)
+                self._assert_only(
+                    canonical.Bundle(self.model.magic, hs, ()), "R2.1")
+
     def test_R2_1_a_document_with_no_modules_header_is_refused(self) -> None:
         """AC10 round 5, L4. A magic-only document reported `valid; 0 records,
         0 headers` rc=0. R2.2/R3.1-R3.4/R5.2 all quantify over the declared

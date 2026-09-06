@@ -301,7 +301,15 @@ class RefusalEvasionTests(unittest.TestCase):
             # unclassified-foreign-call instead of R5.1's normative reason.
             # The primop sibling DENY_FORMS IS reason-asserted -- the class
             # repaired at one instance.
-            self.assertIn(refuse.DENY_FOREIGN["stg_unpackClosurezh"], msg,
+            # AC10 round 8, M2. This read
+            # `assertIn(refuse.DENY_FOREIGN["stg_unpackClosurezh"], msg)` --
+            # the code's own constant against the code's own output, so
+            # changing the reason to "wrong-reason-not-in-R5.1" survived all
+            # 250 tests. The empty-DENY_FOREIGN mutation it was written for was
+            # killed only by a KeyError raised inside the assertion itself, not
+            # by observing a wrong reason. The primop sibling pins the LITERAL;
+            # this now does the same, sixteenth recurrence of one class.
+            self.assertIn("info-table-pointer-and-raw-closure-payload", msg,
                           f"{head}: refused, but not for R5.1's reason: {msg}")
 
     def test_R4_4_a_join_binder_is_admitted_not_treated_as_unknown(self) -> None:

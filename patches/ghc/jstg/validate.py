@@ -146,8 +146,15 @@ def validate(b: canonical.Bundle) -> Result:
     # without it every one of those rules is vacuously satisfied and the
     # reader reports "valid" having checked nothing. That is this project's
     # signature failure at document scope.
-    if not any(k == "modules" for k, _ in b.headers):
-        r.fail("R2.1", "document carries no `modules` header, so every rule "
+    # AC10 round 8, M1. This checked the key's PRESENCE, not that it names
+    # anything, so `modules=` and `modules=,,,` both validated at rc 0 with
+    # "0 records, 1 headers" -- every rule quantified over the declared modules
+    # vacuously satisfied, which is the exact failure the comment below names.
+    # The repair covered the reported instance and not its sibling. Measured:
+    # tightening this ALSO survived all 250 tests, so nothing constrained the
+    # boundary in either direction.
+    if not _declared_modules(b):
+        r.fail("R2.1", "document declares no modules, so every rule "
                        "quantified over the declared modules is vacuous")
 
     # R2.1 — a header key may appear once. Two `scheme=` lines with different
