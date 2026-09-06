@@ -153,6 +153,48 @@ class BundleTests(unittest.TestCase):
         self.assertTrue(leaks)
         self.assertTrue(any("LEAK" in x for x in leaks))
 
+    def test_the_leak_gate_STOPS_the_build_and_writes_no_bundle(self) -> None:
+        """AC10 round 10, M2 -- the gate was wired and nothing tested it.
+
+        `if leaks:` in cmd_build survived mutation to `if False:` across all
+        four suites. LEAK's arms are tested individually and the pattern is
+        asserted equal to validate.LEAKY, but nothing checked that a DETECTED
+        leak actually stops the build. Detecting a leak and refusing to
+        publish it are two different behaviours and only the first was held.
+
+        The leaking document is not synthetic. `bundle-run1.txt` is tracked
+        and carries `source=oracle/0002/corpus/C7Reject.hs:15`, which `jstg
+        validate` refuses under R3.5 while `canonicalize` re-emits at rc 0.
+        It passes membership, so it reaches the leak gate instead of stopping
+        at an earlier one -- asserted below, because a fixture that stopped
+        earlier would make this test pass for the wrong reason.
+        """
+        leaking = (DUMPS / "bundle-run1.txt").read_text(encoding="utf-8")
+        self.assertTrue(bundle.assert_no_leak(leaking),
+                        "premise: the fixture must actually leak")
+        self.assertEqual(bundle.assert_membership(leaking), [],
+                         "premise: it must reach the LEAK gate, not stop at membership")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bundle.txt"
+            buf, err = io.StringIO(), io.StringIO()
+            real_build_text = bundle.build_text
+            bundle.build_text = lambda *a, **k: leaking
+            try:
+                with redirect_stdout(buf), redirect_stderr(err):
+                    code = bundle.main([
+                        "build", "--corpus", str(CORPUS),
+                        "--dumps", str(DUMPS), "--out", str(out),
+                    ])
+            finally:
+                bundle.build_text = real_build_text
+
+        self.assertEqual(code, 2, "a leaking bundle must fail closed")
+        self.assertFalse(out.exists(), "a leaking bundle must not be written")
+        self.assertIn("FAIL-CLOSED", err.getvalue())
+        self.assertIn("LEAK", err.getvalue())
+        self.assertNotIn("NO_LEAK", buf.getvalue())
+
     def test_committed_bundle_matches_what_build_text_emits(self) -> None:
         """AC10 round 6, M1. The emitter and the tracked artifact were untied.
 
