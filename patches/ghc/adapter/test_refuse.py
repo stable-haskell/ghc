@@ -3,6 +3,7 @@
 """Drive shipped refuse.classify_module / classify_text / classify_all."""
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -644,6 +645,50 @@ class R43IntroducedFormLineTests(unittest.TestCase):
         loc = refuse.source_location(CORPUS / "C7Reject.hs", "unpackClosure#")
         self.assertTrue(loc.startswith("C7Reject.hs:"), loc)
         self.assertGreater(int(loc.rsplit(":", 1)[1]), 0, loc)
+
+
+class AllowlistIsPinnedFromItsOwnSuiteTests(unittest.TestCase):
+    """Periodic review 871, L8.
+
+    `ALLOW_FORMS` is this module's own constant, and until now nothing in this
+    module's own suite pinned it. Adding `"(##)"` back to it SURVIVED the whole
+    adapter suite -- 63 tests, all green -- and was caught only by
+    `test_allowlist_matches_R4_1_in_both_directions`, which lives in
+    `patches/ghc/jstg/test_spec_coverage.py`.
+
+    `make adapter-tests` runs all four suites, so the GATE holds and this was
+    filed LOW. The hazard is local: anyone running this suite alone while
+    editing this file gets a green board about the classifier's own allowlist.
+    A constant should be guarded from where it is defined, not only from
+    another package that happens to be in the same gate.
+
+    This duplicates a check rather than moving it. That is deliberate: the jstg
+    test pins the spec-to-classifier agreement as a SPEC concern, and this pins
+    it as a CLASSIFIER concern. Deleting either would leave a real gap.
+    """
+
+    def _r4_1_table(self) -> set[str]:
+        text = (ROOT / "docs/spec/JSTG-V1.md").read_text(encoding="utf-8")
+        span = text[text.index("**R4.1**"):text.index("**R4.2**")]
+        return set(re.findall(r"^\| `([^`]+)` \|", span, re.M))
+
+    def test_allow_forms_carries_nothing_R4_1_does_not_list(self) -> None:
+        listed = self._r4_1_table()
+        # Control: a regex matching nothing would make the difference empty and
+        # this test green having compared against an empty table.
+        self.assertGreaterEqual(len(listed), 8, listed)
+        self.assertTrue(refuse.ALLOW_FORMS, "ALLOW_FORMS is empty")
+        self.assertEqual(
+            sorted(set(refuse.ALLOW_FORMS) - listed), [],
+            "the classifier ADMITS a form R4.1 does not list; R4.1 says a "
+            "document applying any other form MUST be refused")
+
+    def test_every_form_R4_1_lists_is_allowed_or_denied(self) -> None:
+        listed = self._r4_1_table()
+        self.assertGreaterEqual(len(listed), 8, listed)
+        unhandled = sorted(listed - set(refuse.ALLOW_FORMS) - set(refuse.DENY_FORMS))
+        self.assertEqual(unhandled, [],
+                         "R4.1 lists forms the classifier neither allows nor denies")
 
 
 if __name__ == "__main__":

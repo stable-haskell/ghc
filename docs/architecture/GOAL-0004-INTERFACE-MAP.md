@@ -234,12 +234,21 @@ Default extra deny, carried from the Goal 0003 map and still right:
    0004 work may be this race, not the kernel. Do not "fix" it by weakening
    the comparer.
 
-3. **`validate_handoff` dominates `make check`.**
-   `scripts/validate_handoff.py` says it in the file: "This script dominates
-   `make check`: three gate runs were killed waiting on it." Timing is off
-   unless `VALIDATE_HANDOFF_TIMING=1`. The walk is `ROOT.rglob` over thousands
-   of tracked files. Budget wall time for `make check` as "validate first,
-   then the rest"; do not assume a kernel unit-test run is the long pole.
+3. **`validate_handoff` NO LONGER dominates `make check`.**
+   *Corrected 2026-09-06 (periodic review 871, L2). This paragraph said the
+   walk is `ROOT.rglob` over thousands of tracked files and told you to budget
+   `make check` as "validate first, then the rest". That was true when the map
+   landed at `b99e5a17` and false four commits later.*
+
+   `43fd9d1f` replaced the `rglob` with an `os.walk` that deletes skip
+   directories from `dirnames` BEFORE descending, so the tree is pruned rather
+   than stat-ed and post-filtered. Measured after: **6.5 s**, against roughly
+   600 s before. Timing is still off unless `VALIDATE_HANDOFF_TIMING=1`.
+
+   So do NOT budget validate as the long pole. This document exists to tell the
+   next goal's agents where wall time goes, and for four commits it told them
+   the opposite of the truth -- which is the cost of writing a performance note
+   about code that is still moving.
 
 4. **`patches/ghc` suites were outside the gate until `b685a089`.** Periodic
    review H2, recorded in

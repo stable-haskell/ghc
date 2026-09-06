@@ -151,8 +151,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0004-INTERFACE-MAP.md",
-      "bytes": 20025,
-      "sha256": "caac499e75f0785be651e42de22529cd073f88aafb6ed818cbeceeaeb64e85cc"
+      "bytes": 20521,
+      "sha256": "72f2bd41f6596fc8c4cc906a4a158a4331a4227ede440c1d605737e0e6af0c50"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -33671,8 +33671,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 31930,
-      "sha256": "30acb2a2f0ee7924fac0d651608fa7229db6c2936d32d7ffc63a36b10c0fec14"
+      "bytes": 34211,
+      "sha256": "c7b577cdaeb00ffdd38577497d98950256d03ce44d324b05318bf33df1f085fe"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
