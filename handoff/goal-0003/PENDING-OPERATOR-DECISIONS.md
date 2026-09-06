@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — twelve decisions, four closed, eight yours
+# Goal 0003 — fifteen decisions, four closed, eleven yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -857,3 +857,106 @@ arity-error dump and shown a rule can be written against it. Neither did the
 auditor. What is established is only that the fixture argument I used to close
 the question does not hold.
 
+
+## 12a. A fourth sighting, and the flake population is now three tests
+
+`test_identity_verification_failure_enriches_exact_proc` reddened
+`check-report` again while this sheet was being written — the **fourth**
+sighting (round 18, then twice by me). §8 recorded the third with the note
+"so a fourth sighting lands against a population rather than as another
+one-off". It has landed.
+
+Re-measured immediately after: **0/20 isolated**, **0/6 running the whole
+`d9c-attribution-probe-check`**, and `check-report` 17/17 on the re-run. So it
+fails only inside a full seventeen-check run and never when its own check is
+run alone — which is a sharper statement than "flaky", and one the earlier
+sightings could not make.
+
+The population, all with the same signature:
+
+    test_default_callers_use_client_pgid_only              0/170 draws
+    test_identity_verification_failure_enriches_exact_proc  0/32 draws, 4 gate sightings
+    test_optp_stage2_…mkdir_race_070800Z                   9/20 idle, UNGATED (§13)
+
+The first two are supervision/subprocess tests that never reproduce in
+isolation at any load. The third is different in kind — it fails readily and
+nothing runs it.
+
+**Still not merged into one cause**, for the reason given before: a shared
+signature is not a shared mechanism, and this project has twice recorded that
+inference closing a root cause wrongly. What has changed is that two of the
+three now have enough draws to say something narrow and true: *not reproducible
+outside a full gate run*, which points at cross-check interaction rather than
+at either test.
+
+**Nothing for you to decide here** beyond §8 and §13. Recorded because the
+population is what makes the next sighting interpretable.
+
+## 13. A test failing 45% of the time that no gate runs
+
+Evidence: `oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md`.
+
+`test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z` fails **9 of 20
+runs on an idle machine**, and `grep -c mkdir_race Makefile` is **0** — it is
+one of the 118 provenance modules no target names, against 97 the Makefile
+does name. That is why `check-report` is 17/17 while a test in the tree fails
+nearly half the time.
+
+It asserts a race DID fire within a budget, so it is unfalsifiable in the
+direction that matters: a pass proves the race occurred once; a failure proves
+only that it did not this time. Contention makes it MORE likely to pass, which
+is why §8 originally described two flakes needing opposite remedies.
+
+**Three options, all test changes:**
+
+1. **Retire it.** It cannot establish the absence of the race it looks for.
+2. **Make it deterministic, then gate it.** The property is presumably worth
+   holding; the current form cannot hold it.
+3. **Leave it ungated and say so in the file**, so the next person to run the
+   provenance suite is not surprised by a 45% failure.
+
+Recommended: (2) if the property matters, (1) if it does not. Not (3) alone —
+a test nothing runs and nobody trusts is worse than no test.
+
+## 14. The reference model's 22 unit tests are run by nothing
+
+Evidence: `.../2026-09-07-ungated-provenance-remeasured/FINDING.md`.
+
+`spikes/reachability/reference/test_reference_model.py` — 22 tests, all
+passing, named by no Makefile target and by no `GATE_TARGET` entry.
+`reachability`'s gate is `verify` = `test negative crosscheck
+crosscheck-control mutants`, none of which runs them.
+
+The model is NOT unverified: `crosscheck` drives it through its CLI and
+compares against the Java tracer, which FREEZE-CRITERIA E1 requires. What is
+unrun is the 22 tests that `invariants.py` and `negative_controls.py` both
+name as asserting their properties — so a defect visible to those and not to
+the CLI comparison would pass.
+
+**The decision is yours because it edits a COMPLETED goal's spike Makefile**
+(Goal 0001). One line in the `test` target. The tests pass today, so gating
+them costs nothing now and buys the invariant checks later.
+
+## 15. A gated test whose name says 1200 and whose assertion says 180
+
+Evidence: `.../2026-09-07-gate-checks-can-fail/FINDING.md`.
+
+    def test_probe_caps_no_output_is_1200(self) -> None:
+        self.assertEqual(self.contract["caps"]["no_output_seconds"], 180)
+
+The probe budget was cut from 1200 to 180, the assertion was updated, the name
+was not. Its sibling `test_probe_wall_less_than_oracle_14400` is honest about
+the same change.
+
+It matters because an auditor of the D9c caps meets **two** tests named
+`..._is_1200` — this one passing while asserting 180, and the ungated
+`test_run_supervised_d9c_default_no_output_is_1200` failing at 180 — and the
+names are the worst available guide to which is which.
+
+**Renaming changes an existing test's identity**, so it needs your word.
+Nothing is broken; this is purely legibility, and cheap.
+
+---
+
+*Fifteen decisions now. §11 still gates AC10; §13–§15 came from sweeps run
+after the original twelve were written and are all small.*
