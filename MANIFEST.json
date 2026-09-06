@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7303,
+  "file_count": 7304,
   "files": [
     {
       "path": ".envrc",
@@ -33318,6 +33318,11 @@
       "path": "oracle/0003/evidence/2026-09-06-freeze-recheck/RECHECK.md",
       "bytes": 33717,
       "sha256": "7e98f1a40f0392037719aed9eb51140b8859fbb9546fbbe2a10fa36807a13c86"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-governor-mutation-rows/RESULTS.md",
+      "bytes": 2546,
+      "sha256": "fd0be1516cd3a3b61a2ab52cc5c7329b6ed3b1d5f7a464c833a4f5546876ff1a"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-h4-allowlist-reconciliation/DECISION.md",
