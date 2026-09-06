@@ -24,7 +24,7 @@ never change acceptance criteria myself.
 | **4** | The handoff-claim walk evaluates **zero** non-exempt claims. | Fix §6 first, then widen. | see §6 |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines |
 | **6** | The claim regex matches any word after "is", so widening §4 raises ~8 findings of which ~0 are real. | Teach it `until` / `only when` / past tense, then widen §4. | regex + fixtures |
-| **8** | Two flaky tests need opposite remedies. **Re-measure first**: every timing number was taken while ten busy-loops saturated all ten cores. | Re-measure on the idle machine before deciding anything. | nothing yet |
+| **8** | Two flaky tests need opposite remedies. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
 **If you answer only one, make it §11.** It is the single blocker on AC10, and
 the other eleven are closable work.
