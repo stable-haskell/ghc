@@ -34186,8 +34186,8 @@
     },
     {
       "path": "patches/ghc/jstg/cli.py",
-      "bytes": 11750,
-      "sha256": "e0474a382946ed5dd0cd69e4771928bcf3f36b318662e3dfbbb7d4fc22f1f028"
+      "bytes": 13175,
+      "sha256": "4533f488ea0fea8c795468d60e154e251b32eedc64d7aad5d7df72a5f5a368e7"
     },
     {
       "path": "patches/ghc/jstg/features.py",
@@ -34206,8 +34206,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 25721,
-      "sha256": "5fb3f8e6bfa33fbe6b90066d82ce555c42b49672a98464b3d34b552c37eb2784"
+      "bytes": 28117,
+      "sha256": "a842e77c1cf7327fb6e44b95f7e320b2e18b7fb8b200b64890c2702004a52853"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",

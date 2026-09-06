@@ -60,6 +60,50 @@ class CliDiagnosticTests(unittest.TestCase):
         self.assertIn("x-note", text,
                       "R2.5 requires the verdict to NAME the optional header")
 
+    def test_a_transforming_command_WARNS_about_what_validate_refuses(self) -> None:
+        """AC10 round 10, HIGH 1.
+
+        canonicalize/hash/pretty/diff read through _read_bundle, which admits
+        (R1.2/R2.4/R2.6) and never validates. A document `jstg validate`
+        refuses under R3.5 was therefore re-emitted at rc 0 with ZERO bytes on
+        stderr, and `hash` published a digest of it.
+
+        Refusing is NOT the fix and would be a defect of its own: R1.4 and
+        R1.5 require lossless round-trip, so a reader must be able to
+        canonicalize a non-conforming document precisely in order to inspect
+        it. The defect is the silence, not the acceptance. rc stays 0 and
+        stdout is unchanged so piping still works; what changes is that the
+        document is no longer re-emitted without a word.
+
+        The offending document is tracked, not synthetic: bundle-run1.txt
+        carries source=oracle/0002/corpus/C7Reject.hs:15, a stale artifact
+        from before the emitter learned to write a bare basename.
+        """
+        leaking = ROOT / "patches/ghc/corpus/observed/bundle-run1.txt"
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = cli.main(["canonicalize", str(leaking)])
+        self.assertEqual(rc, 0,
+                         "round-trip must still succeed; R1.5 requires preservation")
+        self.assertIn("GHC-JVM-ADAPTER-BUNDLE-v0", out.getvalue(),
+                      "stdout must still carry the document verbatim")
+        self.assertIn("R3.5", err.getvalue(), "the warning must name the rule")
+        self.assertNotIn("R3.5", out.getvalue(),
+                         "the warning must not contaminate the emitted document")
+
+    def test_the_golden_bundle_transforms_with_a_SILENT_stderr(self) -> None:
+        """The control for the test above.
+
+        A warning that fired on every document would satisfy that test while
+        making the tool useless, so this pins the other direction: a
+        conforming document still transforms with nothing on stderr.
+        """
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = cli.main(["canonicalize", str(BUNDLE)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(err.getvalue(), "", "a valid document must warn about nothing")
+
     def test_golden_bundle_validates_exit_zero(self) -> None:
         rc, text = self._run(["validate", str(BUNDLE)])
         self.assertEqual(rc, 0, text)

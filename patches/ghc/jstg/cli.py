@@ -139,6 +139,29 @@ def _read_bundle(path: Path) -> tuple[int, canonical.Bundle | None, str]:
     if verdict.status != "ACCEPT":
         print(f"{name}: {verdict.reason}", file=sys.stderr)
         return 2, None, name
+
+    # AC10 round 10, HIGH 1. Admission is not validation, and these four
+    # commands stopped at admission: a document `jstg validate` refuses under
+    # R3.5 was re-emitted at rc 0 with ZERO bytes on stderr, and `hash`
+    # published a digest of it.
+    #
+    # Refusing here would be a defect of its own. R1.4 and R1.5 require
+    # lossless round-trip, so a reader MUST be able to canonicalize a
+    # non-conforming document in order to inspect it -- that is the whole
+    # point of preserving what it does not recognise. The defect is the
+    # SILENCE, not the acceptance. So: rc unchanged, stdout unchanged, and the
+    # verdict said out loud on stderr, where it cannot contaminate a pipe.
+    # Scoped to R3.5 deliberately. A first attempt warned on EVERY validation
+    # error, which drowned `diff` in R3.1-R3.3 notes about a document whose
+    # only sin was record order -- and order is precisely what `diff` exists
+    # to report as "not different". R3.5 is categorically unlike the other
+    # rules: it governs what a document CARRIES OUT INTO THE WORLD, so
+    # re-emitting a violation is a publish, while a mis-ordered record set is
+    # a semantic question `jstg validate` already answers on demand.
+    result = validate_mod.validate(model)
+    leaks = [e for e in result.errors if e.message.startswith("R3.5")]
+    for e in leaks:
+        print(f"{name}: WARNING: {e.message}", file=sys.stderr)
     return 0, model, name
 
 
