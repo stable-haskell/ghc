@@ -148,6 +148,12 @@ def _per_goal_protected() -> tuple[str, ...]:
 PROTECTED_PREFIXES = (
     "goals/",
     "docs/adr/",
+    # AC10 round 14, HIGH 2. docs/policy/JSTG-VERSION-POLICY.md opens
+    # "Normative for Goal 0003", is this goal's compatibility-policy
+    # deliverable, and is what AC8 is measured against -- and a delegated
+    # agent could be leased write access to it. docs/spec/ and docs/adr/
+    # were protected; the third normative directory was not.
+    "docs/policy/",
     "oracle/expected/",
     "oracle/protected/",
     "oracle/0001/contract.json",

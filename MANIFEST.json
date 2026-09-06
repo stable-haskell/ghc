@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7335,
+  "file_count": 7336,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 5420,
-      "sha256": "73af9367ec133f2185787ab8eb875725e86a2da10bfeb3779e654c94f4b60c61"
+      "bytes": 6136,
+      "sha256": "a3570c5048d655a6a37ed4092f0698dbef06a7a41a4284871dcd084a93fbc276"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -34571,8 +34571,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 8302,
-      "sha256": "a0cdc05b27c05fe2b4d295da011c75350f9b5116246d60daba1efd1548bd3bd9"
+      "bytes": 8669,
+      "sha256": "9137b4b8b7c70c542ab1af49371c159ba652569c2f4eab8052af1a64ba3c3cb0"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -35468,6 +35468,11 @@
       "path": "tests/foundation/test_manifest_excludes_lease_state.py",
       "bytes": 5124,
       "sha256": "ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829"
+    },
+    {
+      "path": "tests/foundation/test_normative_documents_frozen.py",
+      "bytes": 5779,
+      "sha256": "fbf62745f28f6233d7d7ba351c682c71389075cadb62ab7328eb7b1fd6630d50"
     },
     {
       "path": "tests/foundation/test_oracle.py",

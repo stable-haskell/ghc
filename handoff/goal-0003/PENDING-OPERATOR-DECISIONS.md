@@ -14,9 +14,20 @@ being asked of you is a poor trade. This is the list.
 
 ## 1. H8 — and it is the one that blocks the next goal
 
-`make check` is RED on a clean clone. Exactly one test fails there,
+`make check` is RED on a clean clone. The FIRST test to fail there is
 `test_observe.DisabledEvidenceTests.test_real_evidence_passes`, which needs
 untracked sentinel build products carrying their ORIGINAL mtimes.
+
+**Corrected 2026-09-06 (AC10 round 14, MEDIUM 3).** This paragraph said
+"exactly one test fails there". That was the first failure, not the only one.
+With the sentinel products seeded so `adapter-tests` passes, `make check`
+continues and fails again later — `.cache/` is gitignored with zero tracked
+files and `make clean` deletes it, so a clone lacks the forensics products
+that several `tests/provenance` modules read. **Retiring or retargeting the
+one named row will therefore NOT make `check` green on a clean clone.** That
+does not change what the row itself is worth, but it does change the reason
+given for it below, and a decision should not rest on a premise its author has
+since measured to be wrong.
 
 Three things make this the decision that matters most:
 
