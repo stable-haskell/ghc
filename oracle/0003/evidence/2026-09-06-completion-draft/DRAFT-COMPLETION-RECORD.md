@@ -24,8 +24,8 @@ Measured at `4103e6b2`.
 | 9 | DEMONSTRATED | one thing carries the document, caught by SHAPE not spelling — annotations, `__slots__`, plain attributes, `__init__` binding, `type()`, `make_dataclass`/`namedtuple`/`TypedDict`; one entry point however the name is bound; and the binary-encoder scan now shares that scope instead of globbing one package |
 | 10 | **NOT SATISFIED** | fourteen rounds. Each of 11-14 refuted the previous repair by choosing its own mutations: phrases that held words not claims, a freeze bypassable by a heading inside a rule, a freeze covering one file of four normative documents. All repaired; round 15 pending |
 
-Reproduce: `make adapter-tests` — EXIT 0, **289 tests** across adapter /
-identity / sentinel / jstg (70+31+18+170 = 289). This figure moves whenever a
+Reproduce: `make adapter-tests` — EXIT 0, **290 tests** across adapter /
+identity / sentinel / jstg (70+31+18+171 = 290). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

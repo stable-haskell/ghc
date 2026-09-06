@@ -303,6 +303,57 @@ class SingleModelTests(unittest.TestCase):
             "a second thing carries the document's fields; R1.6 allows exactly "
             "one semantic model, however it is declared")
 
+    #: A function that both names the document's fields and produces bytes is
+    #: a binary encoder for the document, whatever it imports.
+    BYTES_PRODUCERS = frozenset({
+        "to_bytes", "from_bytes", "pack", "unpack", "encode", "decode",
+        "tobytes", "frombytes", "dumps", "loads",
+    })
+
+    def test_no_function_ENCODES_the_document_to_bytes(self) -> None:
+        """AC10 round 15, HIGH 1 -- the binary half was an import allowlist.
+
+        R1.6 forbids a binary encoding. The check for it asks which MODULES a
+        file imports, against a nine-name set. Round 15 wrote a length-prefixed
+        `JSTGBIN1` codec that imports only `canonical` -- no pickle, no struct,
+        no marshal -- and it SURVIVED, including when wired in as a seventh CLI
+        subcommand. Its scope was widened three times across three rounds; its
+        PREDICATE was never touched.
+
+        The predicate is the thing. A binary encoder for this document is a
+        function that names the document's fields and produces bytes, whatever
+        it imports -- `int.to_bytes` and a `b"..."` literal need no import at
+        all. So this asks that, and the import allowlist stays beside it: one
+        catches a known serialiser arriving, the other catches one written by
+        hand.
+
+        Bound: this catches a function that does BOTH in one place. A codec
+        split across two functions, one assembling fields and another turning a
+        list into bytes, evades it -- as every syntactic check here is bounded,
+        and stated so.
+        """
+        offenders: list[str] = []
+        for q in _scanned_sources():
+            tree = ast.parse(q.read_text(encoding="utf-8"))
+            for fn in (n for n in ast.walk(tree)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
+                names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+                has_bytes_literal = any(
+                    isinstance(c, ast.Constant) and isinstance(c.value, bytes)
+                    for c in ast.walk(fn))
+                produces_bytes = bool(names & self.BYTES_PRODUCERS) or has_bytes_literal
+                names_document = len(self.DOCUMENT_FIELDS & names) >= 2
+                if produces_bytes and names_document:
+                    offenders.append(f"{q.name}:{fn.name}")
+
+        self.assertEqual(
+            offenders, [],
+            "a function names the document's fields and produces bytes; R1.6 "
+            "says v1 defines no binary encoding, and the import allowlist "
+            "beside this check cannot see a codec written by hand:\n"
+            + "\n".join(offenders))
+
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical
         b = canonical.Bundle(magic="M", headers=(("k", "v"),),

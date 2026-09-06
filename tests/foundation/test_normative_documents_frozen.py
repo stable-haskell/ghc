@@ -35,12 +35,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+#: AC10 round 15, HIGH 2. The set was four documents because four had been
+#: attacked. `goals/0003-…md` carries the ACCEPTANCE CRITERIA this review is
+#: measured against, and was frozen by nothing: weakening AC10's own wording
+#: from "no unresolved critical/high" to "no unresolved critical" survived the
+#: whole gate. GOAL-0003-FREEZE.md, which IS frozen, quotes the rule that these
+#: criteria must not move -- so the document forbidding the edit was pinned and
+#: the document it protects was not.
 NORMATIVE_DOCS = {
-    "docs/spec/JSTG-V1.md": "f63b280db4bba6d7",
-    "docs/policy/JSTG-VERSION-POLICY.md": "e31840e39fd0c363",
-    "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md": "58879c10b1c46dc2",
-    "docs/testing/GOAL-0003-FREEZE.md": "98efdaf6b06c8292",
+    "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
+    "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
+    "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md": "978787aef8fb6c75",
+    "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
+    "goals/0003-jstg-v1-specification-and-validator.md": "d6f9bd682dfff316",
 }
+
+
+def _normalise(text: str) -> str:
+    """Line endings and trailing space only. LEADING space is preserved.
+
+    AC10 round 15, HIGH 3. This used `" ".join(text.split())`, chosen so a
+    reflow would not trip the pin. That also made INDENTATION invisible, and
+    indentation is semantically load-bearing in Markdown: indenting
+    `## Changes that force a version bump` by four spaces turns the heading
+    into a code block, so the three version-bump rules render inside the
+    preceding "Compatible additions (no version bump)" section -- the opposite
+    of what they say. Measured: the digest was byte-identical before and after,
+    e31840e39fd0c363 both times.
+
+    A reflow now trips the pin. That cost was accepted for the spec's per-rule
+    digests in round 13 for the same reason: editing a normative document
+    should cost a conscious line.
+    """
+    return "\n".join(
+        l.rstrip() for l in text.replace("\r\n", "\n").split("\n")).strip()
 
 SECTION_ORDER = (
     "## 1. Document and encoding",
@@ -71,12 +99,12 @@ HEAD = re.compile(r"^## .*$", re.M)
 class NormativeDocumentTests(unittest.TestCase):
     def test_every_normative_document_is_frozen(self) -> None:
         # Control: an empty table would freeze nothing and pass forever.
-        self.assertGreaterEqual(len(NORMATIVE_DOCS), 4)
+        self.assertGreaterEqual(len(NORMATIVE_DOCS), 5)
         stale = []
         for rel, want in sorted(NORMATIVE_DOCS.items()):
             p = ROOT / rel
             self.assertTrue(p.is_file(), f"{rel} is gone; retire or repoint this pin")
-            text = " ".join(p.read_text(encoding="utf-8").split())
+            text = _normalise(p.read_text(encoding="utf-8"))
             self.assertGreater(len(text), 500, f"{rel} is implausibly short")
             got = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
             if got != want:
