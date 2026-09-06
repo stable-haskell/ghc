@@ -18,16 +18,24 @@ being asked of you is a poor trade. This is the list.
 `test_observe.DisabledEvidenceTests.test_real_evidence_passes`, which needs
 untracked sentinel build products carrying their ORIGINAL mtimes.
 
-**Corrected 2026-09-06 (AC10 round 14, MEDIUM 3).** This paragraph said
-"exactly one test fails there". That was the first failure, not the only one.
-With the sentinel products seeded so `adapter-tests` passes, `make check`
-continues and fails again later — `.cache/` is gitignored with zero tracked
-files and `make clean` deletes it, so a clone lacks the forensics products
-that several `tests/provenance` modules read. **Retiring or retargeting the
-one named row will therefore NOT make `check` green on a clean clone.** That
-does not change what the row itself is worth, but it does change the reason
-given for it below, and a decision should not rest on a premise its author has
-since measured to be wrong.
+**Corrected twice, 2026-09-06.** First: this said "exactly one test fails
+there", which was the first failure and not the only one. Second, and more
+usefully: I then implied the remainder was a broad surface — 22 modules
+reading `.cache/`, five gated, 179 GB untracked. Measured on a fresh clone
+with no `.cache/` at all, the five gated modules run 35 tests and report
+**one failure and six skips**. Two pass outright, two skip, one fails.
+
+So after this decision, **exactly one assertion** keeps `check` red on a clean
+clone: `test_original_copy_tree_preserved`. It wants a 173,508,272-byte
+historical `ghc` under a store path verified NOT VALID in the nix database —
+no deriver, and not the current bind. A fresh build is hours under a four-hour
+cap and yields a different hash by construction, so the artifact is not
+reproducible even in principle.
+
+That makes your question narrower and answerable: retiring the sentinel row
+gets `check` to one remaining failure, and that failure is a provenance claim
+about a specific unreproducible artifact rather than a property a test could
+re-derive. Full costing in `evidence/2026-09-06-cache-retarget-feasibility/`.
 
 Three things make this the decision that matters most:
 
