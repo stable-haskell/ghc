@@ -359,6 +359,18 @@ class SingleModelTests(unittest.TestCase):
         names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
         names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
         names |= {n.arg for n in ast.walk(fn) if isinstance(n, ast.arg)}
+        # AC10 round 17, HIGH 1b and M2. A field-driven serialiser -- which is
+        # how serialisers are actually written -- holds its field names as
+        # STRING CONSTANTS and reaches them with getattr, naming zero fields to
+        # a walk that reads only identifiers. The sibling shape scan already had
+        # `_string_fields` for exactly this, added in round 13 when
+        # namedtuple("B", "magic headers records") passed; it was not reused
+        # here. And `ast.keyword` is not `ast.arg`, so Bundle(magic=..., ...) --
+        # the most legible way to build the document -- also named nothing.
+        names |= {n.value for n in ast.walk(fn)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        names |= {n.arg for n in ast.walk(fn)
+                  if isinstance(n, ast.keyword) and n.arg}
         return self.DOCUMENT_FIELDS & names
 
     def _produces_bytes(self, fn: ast.AST) -> bool:
@@ -373,13 +385,33 @@ class SingleModelTests(unittest.TestCase):
             if isinstance(n, ast.Constant) and isinstance(n.value, bytes):
                 return True
             if isinstance(n, ast.Call):
+                # AC10 round 17, HIGH 1. This read only the ATTRIBUTE half, so
+                # `bytes.fromhex(...)` resolved to "fromhex" while the literal
+                # identifier `bytes` sat unread in the value half -- collected
+                # by the vocabulary arm below and compared against a set that
+                # does not contain it. The constructor's own name was in the
+                # source, and every one of the four arms looked past it.
                 f = n.func
-                who = f.id if isinstance(f, ast.Name) else (
-                    f.attr if isinstance(f, ast.Attribute) else None)
-                if who in self.BYTES_CONSTRUCTORS:
+                who = {f.id} if isinstance(f, ast.Name) else set()
+                if isinstance(f, ast.Attribute):
+                    who = {f.attr}
+                    if isinstance(f.value, ast.Name):
+                        who.add(f.value.id)
+                if who & self.BYTES_CONSTRUCTORS:
                     return True
-        names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
-        names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        # `json.dumps` and `json.loads` are TEXT in Python 3 -- dumps returns
+        # str. The vocabulary holds "dumps"/"loads" for pickle and marshal,
+        # which are bytes. Reading only the attribute half conflated them, and
+        # `schema.py:generate`, annotated `-> str` and returning
+        # `json.dumps(...)`, was flagged as a binary encoder. Same value-half
+        # blindness as round 17's HIGH 1, in the opposite direction.
+        TEXT_QUALIFIED = {("json", "dumps"), ("json", "loads")}
+        names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Attribute):
+                qual = n.value.id if isinstance(n.value, ast.Name) else None
+                if (qual, n.attr) not in TEXT_QUALIFIED:
+                    names.add(n.attr)
         if names & self.BYTES_PRODUCERS:
             return True
         ret = getattr(fn, "returns", None)
@@ -417,8 +449,17 @@ class SingleModelTests(unittest.TestCase):
         offenders: list[str] = []
         for q in _scanned_sources():
             tree = ast.parse(q.read_text(encoding="utf-8"))
+            # AC10 round 17, HIGH 1b, second half. Hoisting the field table to
+            # MODULE level put it outside every function body, so a per-callable
+            # walk saw `for k in SCHEMA` and no field names at all. A serialiser
+            # driven by a table declared beside it is still a serialiser, so the
+            # module's own string constants count toward the callables in it.
+            module_fields = self.DOCUMENT_FIELDS & {
+                n.value for n in ast.walk(tree)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)}
             for fn in (n for n in ast.walk(tree) if isinstance(n, CALLABLE)):
-                if len(self._named_fields(fn)) >= 2 and self._produces_bytes(fn):
+                named = self._named_fields(fn) | module_fields
+                if len(named) >= 2 and self._produces_bytes(fn):
                     who = getattr(fn, "name", "<lambda>")
                     offenders.append(f"{q.name}:{who}")
 
@@ -474,6 +515,82 @@ class SingleModelTests(unittest.TestCase):
             self._produces_bytes(fn),
             "the predicate fires on a function that produces only TEXT, so a "
             "green from it would mean nothing")
+
+
+    #: AC10 round 17. Every R1.6 evasion in rounds 16 and 17 -- nine of them,
+    #: across two rounds -- was a NEW MODULE placed under `patches/ghc/`:
+    #: binfmt.py, altmodel.py, wirelambda.py and six more. Each was caught only
+    #: if some predicate recognised its spelling, and each round found a
+    #: spelling the predicate did not know: `bytearray`, then `bytes.fromhex`,
+    #: then an alias, then a field table, then `dict(` instead of `{`.
+    #:
+    #: The instrument that keeps failing is the ENUMERATED SET -- of names, of
+    #: constructors, of node types. `features.py`'s own module docstring records
+    #: that a name list failed three times in Goal 0002 and was replaced by an
+    #: ALLOWLIST each time. This is that replacement.
+    #:
+    #: A new module under the adapter subtree is a finding until someone adds it
+    #: here deliberately. That is spelling-independent: it does not matter what
+    #: the codec calls its bytes step, because the file it lives in is new.
+    #:
+    #: BOUND, stated because it is the whole limit of this check: it catches a
+    #: NEW FILE. A codec added inside an already-listed module -- canonical.py,
+    #: cli.py -- is invisible here, and the predicate scans below remain the
+    #: only thing looking for that. Nor does it cover `scripts/`, `nix/` or
+    #: `spikes/`, which are active development areas where a pinned file set
+    #: would be red every week; the predicate scans still cover those.
+    ADAPTER_MODULES = frozenset({
+        "patches/ghc/ac8_more_plugins_rerun.py",
+        "patches/ghc/ac8_plugin_rerun.py",
+        "patches/ghc/ac8_rerun.py",
+        "patches/ghc/rerun_criteria.py",
+        "patches/ghc/adapter/ac4_rerun.py",
+        "patches/ghc/adapter/bundle.py",
+        "patches/ghc/adapter/refuse.py",
+        "patches/ghc/identity/boundary.py",
+        "patches/ghc/identity/identity.py",
+        "patches/ghc/jstg/canonical.py",
+        "patches/ghc/jstg/cli.py",
+        "patches/ghc/jstg/features.py",
+        "patches/ghc/jstg/schema.py",
+        "patches/ghc/jstg/validate.py",
+        "patches/ghc/jstg/view.py",
+        "patches/ghc/sentinel/observe.py",
+    })
+
+    def test_no_MODULE_appears_under_the_adapter_without_being_declared(self) -> None:
+        """AC10 round 17 -- the structural answer to nine spelling evasions.
+
+        Rounds 11-17 each extended an enumeration and were beaten by the next
+        member of it. Round 17 said so plainly: "a repair that extends one more
+        enumeration should be expected to fail round 18." So this does not
+        enumerate what a codec looks like. It declares what may EXIST.
+
+        Both directions. An undeclared module is a second implementation until
+        someone says otherwise; a declared module that has vanished is a stale
+        entry that would silently shrink the guarded set.
+        """
+        here = HERE.parents[2]
+        found = {
+            str(q.relative_to(here))
+            for q in (here / "patches" / "ghc").rglob("*.py")
+            if not q.name.startswith("test_")
+        }
+        self.assertGreater(
+            len(found), 8,
+            "the walk found almost nothing; a guard over an empty set passes "
+            "while protecting nothing")
+        self.assertEqual(
+            found - self.ADAPTER_MODULES, set(),
+            "a module exists under patches/ghc/ that is not declared. R1.6 says "
+            "there is exactly ONE semantic model and v1 defines no binary "
+            "encoding. If this module is legitimate, add it to ADAPTER_MODULES "
+            "in the same commit that introduces it, and say in the message what "
+            "it carries:\n  " + "\n  ".join(sorted(found - self.ADAPTER_MODULES)))
+        self.assertEqual(
+            self.ADAPTER_MODULES - found, set(),
+            "ADAPTER_MODULES names a module that no longer exists; a stale "
+            "entry shrinks the set this guards without anyone noticing")
 
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical
