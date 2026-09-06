@@ -282,35 +282,59 @@ _note("markdown-links-total", time.perf_counter() - _t, f" n_md={_n_md} n_links=
 _note("markdown-read", _t_md_read, f" n_md={_n_md}")
 _note("markdown-link-resolve", _t_link_resolve, f" n_links={_n_links}")
 
-def iter_handoff_paths():
-    """Paths in MANIFEST.json: git-tracked files when in a repository."""
+def iter_handoff_paths(*, use_git: bool = True):
+    """Paths in MANIFEST.json: git-tracked files when in a repository.
+
+    Periodic review 928, M6. The git branch lists tracked files, including
+    six under `agent-scratch/`. The fallback walked `iter_repo_files()`,
+    which prunes `agent-scratch` as an administrative directory, so a
+    `git archive` extraction -- every tracked file present on disk, no
+    `.git` -- reported those six as "absent" and failed `make validate`.
+    `agent-scratch` is the only skip name that contains tracked files.
+
+    The fallback therefore walks the tree itself: it still prunes the
+    expensive untracked trees (`.cache`, `.worktrees`, …) but it visits
+    `agent-scratch`, and it skips a *file* named `.git` (a gitfile in a
+    worktree, which `os.walk` yields because skip names only pruned
+    directories).
+    """
     # Must mirror scripts/update_hashes.py EXCLUDE exactly, or the manifest and
     # the validator disagree about which files are covered. state/leases.json is
     # transient coordination state that agents mutate during normal operation;
     # see the rationale in update_hashes.py.
     exclude = {"MANIFEST.json", "SHA256SUMS", "state/leases.json"}
     suffixes = (".zip", ".hi", ".o")
-    proc = subprocess.run(
-        ["git", "ls-files"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        rels = []
-        for path in sorted(iter_repo_files()):
+    if use_git:
+        proc = subprocess.run(
+            ["git", "ls-files"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            rels = []
+            for rel in sorted(proc.stdout.splitlines()):
+                if not rel or rel in exclude or rel.endswith(suffixes):
+                    continue
+                if (ROOT / rel).is_file():
+                    rels.append(rel)
+            return rels
+    rels = []
+    skip_dirs = SKIP_DIR_NAMES - {"agent-scratch"}
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        here = Path(dirpath)
+        for name in filenames:
+            if name in SKIP_DIR_NAMES:
+                continue
+            path = here / name
+            if not path.is_file():
+                continue
             rel = path.relative_to(ROOT).as_posix()
             if rel in exclude or rel.endswith(suffixes):
                 continue
             rels.append(rel)
-        return rels
-    rels = []
-    for rel in sorted(proc.stdout.splitlines()):
-        if not rel or rel in exclude or rel.endswith(suffixes):
-            continue
-        if (ROOT / rel).is_file():
-            rels.append(rel)
-    return rels
+    return sorted(rels)
 
 
 # Manifest/hash validation.

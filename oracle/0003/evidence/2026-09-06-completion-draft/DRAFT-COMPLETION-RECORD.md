@@ -8,7 +8,7 @@ disclaimer AC-EVIDENCE v2 carries, for the same reason: a value under a moving
 target must not be ratified stale.
 
 Measured at `575ac4f2`, gate re-run in the MAIN checkout: `make adapter-tests`
-EXIT 0, 308 tests (74 / 31 / 18 / 185).
+EXIT 0, 313 tests (74 / 31 / 18 / 190).
 
 ## The criteria, and what each rests on
 
@@ -33,8 +33,8 @@ reflects a machine that has those products. To reproduce: seed them with
 `cp -Rp` from a tree that has built the sentinel, or accept the one failure and
 read the other three suites.
 
-Reproduce: `make adapter-tests` — EXIT 0, **308 tests** across adapter /
-identity / sentinel / jstg (74+31+18+185 = 308). This figure moves whenever a
+Reproduce: `make adapter-tests` — EXIT 0, **313 tests** across adapter /
+identity / sentinel / jstg (74+31+18+190 = 313). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

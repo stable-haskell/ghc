@@ -30,13 +30,30 @@ sys.path.insert(0, str(HERE))
 #: scopes: the binary-serialiser scan globbed jstg only, the entry-point scan
 #: one directory level, and the shape scan rglob'd patches/ghc. Each was
 #: widened separately, in a different round, after a reviewer walked past it.
-#: One list, used by all three, so a widening happens once and cannot drift
-#: apart again.
+#: `_scanned_sources` is that widened list: jstg + scripts + spikes + nix.
+#:
+#: MODULES is a second, narrower scope: the six non-test files in this
+#: package. Three tests still use it (one-dataclass, decorator alias, parse
+#: FunctionDef). Widening those to `_scanned_sources` is wrong -- scripts
+#: and spikes are full of dataclasses that are not document models
+#: (SupervisorResult, Graph, ...). The shape scan, which asks whether a
+#: class CARRIES magic/headers/records, is the one that must see every
+#: root. The header that claimed "one list, used by all three" was false
+#: (periodic review 928, M9).
 #:
 #: Test modules are excluded deliberately and that is a stated bound: a test
 #: MUST be able to construct a bundle, so a second model hidden in a test file
 #: is not caught here. `scripts/` is included because round 14 put a working
 #: second model there and nothing looked.
+def _base_name(node) -> str:
+    """Dotted name of a class base, however it is spelled."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return _base_name(node.value) + "." + node.attr
+    return ""
+
+
 def _scanned_sources() -> list[Path]:
     # AC10 round 15, MEDIUM -- the file dimension for the FOURTH time. 50
     # files were scanned and 308 were not: spikes/ and nix/ hold product code
@@ -56,6 +73,12 @@ def _scanned_sources() -> list[Path]:
     return out
 
 
+#: Floor for `_scanned_sources`. patches/ghc alone is 16 non-test files;
+#: scripts+spikes+nix add the other 50. A floor of 8 lets a regression drop
+#: three of four roots and stay green (periodic review 928, M9).
+SCAN_FLOOR = 50
+
+
 MODULES = tuple(sorted(
     p.name for p in HERE.glob("*.py") if not p.name.startswith("test_")))
 
@@ -71,7 +94,7 @@ class SingleModelTests(unittest.TestCase):
 
     def test_no_binary_serialiser_is_imported(self) -> None:
         srcs = _scanned_sources()
-        self.assertGreater(len(srcs), 8, "the scan found too few modules")
+        self.assertGreater(len(srcs), SCAN_FLOOR, "the scan found too few modules")
         for q in srcs:
             name = str(q)
             for node in ast.walk(ast.parse(q.read_text(encoding="utf-8"))):
@@ -85,6 +108,20 @@ class SingleModelTests(unittest.TestCase):
                         m, BINARY_SERIALISERS,
                         f"{name} imports binary serialiser {m!r}; R1.6 "
                         "forbids a binary encoding in v1")
+
+    def test_the_scan_floor_is_above_a_single_root(self) -> None:
+        """Periodic review 928, M9. patches/ghc alone is 16 files.
+
+        SCAN_FLOOR must exceed that, so dropping scripts/spikes/nix cannot
+        hide behind a floor of 8. And the live scan must clear the floor.
+        """
+        ghc = HERE.parents[0]
+        one_root = [q for q in ghc.rglob("*.py") if not q.name.startswith("test_")]
+        self.assertGreater(
+            SCAN_FLOOR, len(one_root),
+            f"SCAN_FLOOR={SCAN_FLOOR} is not above patches/ghc ({len(one_root)}); "
+            "dropping the extra roots would still clear it")
+        self.assertGreater(len(_scanned_sources()), SCAN_FLOOR)
 
     def test_exactly_one_dataclass_carries_document_meaning(self) -> None:
         """A second model with independent meaning is what R1.6 forbids.
@@ -304,7 +341,7 @@ class SingleModelTests(unittest.TestCase):
         # the file dimension for the THIRD time -- list, then one level, now
         # recursive. rglob ends the sequence.
         sources = _scanned_sources()
-        self.assertGreater(len(sources), 8,
+        self.assertGreater(len(sources), SCAN_FLOOR,
                            "the widened scan found too few modules; it is broken")
 
         offenders: list[str] = []
@@ -506,7 +543,7 @@ class SingleModelTests(unittest.TestCase):
         """
         CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
         sources = _scanned_sources()
-        self.assertGreater(len(sources), 8, "the scan found too few modules")
+        self.assertGreater(len(sources), SCAN_FLOOR, "the scan found too few modules")
         offenders: list[str] = []
         for q in sources:
             tree = ast.parse(q.read_text(encoding="utf-8"))
@@ -551,7 +588,7 @@ class SingleModelTests(unittest.TestCase):
         walk below opens every scanned source and counts callables in it.
         """
         sources = _scanned_sources()
-        self.assertGreater(len(sources), 8, "the scan found too few modules")
+        self.assertGreater(len(sources), SCAN_FLOOR, "the scan found too few modules")
         CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
         visited = 0
         found_names: set[str] = set()
@@ -673,6 +710,52 @@ class SingleModelTests(unittest.TestCase):
             "ADAPTER_MODULES names a module that no longer exists; a stale "
             "entry shrinks the set this guards without anyone noticing")
 
+    def test_every_test_NAMED_module_under_the_adapter_is_really_a_test(self) -> None:
+        """AC10 round 18, H1 -- the allowlist's own exemption was the hole.
+
+        `ADAPTER_MODULES` skips `test_*` files. That exclusion was inherited
+        from `_scanned_sources()`, where it is a legitimate bound: a test MUST
+        be able to construct a bundle, so a second model in a test file is a
+        consumer, not a second implementation. Copying it into a check whose
+        entire claim is WHAT MAY EXIST declared that anything named `test_*`
+        may exist, undeclared, in the guarded directory.
+
+        Round 18 shipped a working codec as `test_wire.py`, imported by
+        `cli.py` in the ordinary way and reachable as a subcommand. It is not
+        a test hidden in a test file; it is product code with a five-character
+        prefix. Measured: the allowlist and all four AST scans passed it
+        (rc=0) while it emitted 36 bytes carrying six distinct control bytes.
+        `test_documented_suite_counts` counts test METHODS and saw zero;
+        `unittest discover` imported it and ran nothing.
+
+        The exemption is removed rather than the enumeration extended: a
+        `test_`-named module under the adapter must actually define a
+        TestCase. Fourteen such files exist and every one is a real suite.
+        """
+        here = HERE.parents[2]
+        offenders: list[str] = []
+        checked = 0
+        for q in sorted((here / "patches" / "ghc").rglob("test_*.py")):
+            checked += 1
+            tree = ast.parse(q.read_text(encoding="utf-8"))
+            has_case = any(
+                isinstance(n, ast.ClassDef)
+                and any(_base_name(b).endswith("TestCase") for b in n.bases)
+                for n in ast.walk(tree))
+            if not has_case:
+                offenders.append(str(q.relative_to(here)))
+
+        self.assertGreater(
+            checked, 8,
+            "found implausibly few test_-named modules; a sweep over an empty "
+            "set passes while checking nothing")
+        self.assertEqual(
+            offenders, [],
+            "a module under patches/ghc is named test_* but defines no "
+            "TestCase, so ADAPTER_MODULES exempts it while it ships as "
+            "ordinary product code -- which is exactly how round 18's codec "
+            "reached the CLI undeclared:\n  " + "\n  ".join(offenders))
+
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical
         b = canonical.Bundle(magic="M", headers=(("k", "v"),),
@@ -709,7 +792,7 @@ class SingleModelTests(unittest.TestCase):
         """
         binders: list[str] = []
         sources = _scanned_sources()
-        self.assertGreater(len(sources), 8, "the scan found too few modules")
+        self.assertGreater(len(sources), SCAN_FLOOR, "the scan found too few modules")
 
         for q in sources:
             name = q.name

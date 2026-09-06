@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — ten decisions, all of them yours
+# Goal 0003 — eleven decisions, all of them yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -377,3 +377,73 @@ Three ways to settle it, and it is your call:
 Recommended: (3) now and (2) in writing, because it costs nothing today and
 converts a silent impossibility into a guarded one. (1) only if a future goal
 actually needs propagated refusals in the document.
+
+## 11. AC10's R1.6 row cannot be closed by any repair of the kind this loop makes
+
+Evidence: `oracle/0003/evidence/2026-09-06-ac10-review-18/REPORT.md` §5.
+
+This is the decision that unblocks Goal 0003, and it is the one I cannot make.
+
+**What has converged, measured.** Round 10 was the last round whose HIGH was a
+validator behaviour. Rounds 17 and 18 between them mutated twelve validator
+reject branches; **twelve of twelve were killed by the test named for the
+rule.** Twenty-two of the 24 rules have a runtime reject branch and an
+observed kill; R5.1a is an explicit, tested absence. **On the evidence, AC10
+is satisfied for 23 of 24 rules.**
+
+**What cannot converge.** R1.6 says there is one semantic model and no binary
+encoding. That is a statement about MEANING; the gate checks TEXT. Whether a
+program computes a second representation of the document is not decidable from
+its syntax, so every syntactic guard is an enumerated approximation, and the
+reviewer who reads the guard writes the next member. That is the record, not a
+prediction — the guard grew 90 → 663 lines across rounds 11–17, each step
+beaten by the next round, and round 18 beat the 663-line version six ways in
+one sitting using the guard's own exclusion, its own extension, its own roots,
+and the file walker's own symlink semantics.
+
+**The threat model is the inconsistency, and it is ours not theirs.** The
+adversary is permitted to edit `cli.py` and add files, and forbidden — by
+convention only — to edit the guard. Nothing enforces that. An adversary with
+commit access defeats any in-repo gate by editing the gate. So the only
+attacker an in-repo gate can defend against is drift: accident, a well-meaning
+contributor adding a second model without thinking. **Against that attacker
+the guards are strong**, and they now include a runtime one.
+
+### What I have already done, so the decision is not urgent
+
+* **Landed the runtime surface guard** (round 18's proposal 2), which is not a
+  syntactic check: it pins the shipped subcommand set and asserts every
+  subcommand's stdout is UTF-8 with no control byte but LF and TAB. Verified
+  against round 18's own H1 — a working codec in `test_wire.py` reachable as
+  `jstg binary`:
+
+      baseline          surface=0  allowlist=0
+      H1 wired in       surface=1  allowlist=0   <- allowlist SURVIVED
+      restored          surface=0  allowlist=0
+
+* **Removed the allowlist's `test_` exemption** (proposal 3), so the same
+  codec now dies to both instruments independently.
+
+### The decision
+
+**Option A — state the threat model.** Add to AC10, or to the freeze, that
+R1.6's gate defends against non-adversarial drift, and that an evasion
+requiring the reviewer to read the gate and write around it is recorded as a
+STATED BOUND rather than graded as a gap, provided the shipped surface is
+covered at runtime. With that sentence, rounds 15–18's R1.6 HIGHs become
+bounds and the row is satisfiable. Without it, it is not, and no repair I make
+changes that.
+
+**Option B — record AC10 as PARTIAL on R1.6** with the bound stated, and stop
+running rounds. Honest, and it leaves the goal closable.
+
+**Option C — run round 19.** Round 18 has already named three evasions it
+would use: a tracked zip on `sys.path`, a codec from
+`getattr(int, "to_" + "bytes")`, and a `.so` extension module that no check in
+the tree examines. A round whose result has been predicted in advance is a
+rerun, not evidence.
+
+**Recommended: A, and if you decline it, B.** Not C. Note that A is a change
+to acceptance criteria, which is why it is yours — I have held to never
+weakening a criterion without your approval, and this would be the largest
+such change in the goal.

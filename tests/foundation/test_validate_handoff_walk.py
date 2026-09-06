@@ -122,3 +122,39 @@ class WalkPrunesTests(unittest.TestCase):
                 f"the walk yielded {m.group(1)} of 68 files in a tree with 3 "
                 "outside skip names: it is descending into .cache or "
                 ".worktrees")
+
+
+class HandoffPathSetTests(unittest.TestCase):
+    """Periodic review 928, M6. The two branches of iter_handoff_paths
+    must agree on tracked files. The walk tests above only compare rglob
+    to os.walk inside iter_repo_files; they never look at the git branch.
+    """
+
+    def test_the_fallback_does_not_report_tracked_files_as_absent(self) -> None:
+        """`GIT_DIR` pointing nowhere forces the filesystem branch.
+
+        That is the `git archive` case: the files are on disk, git is
+        not. Before the repair this failed with six 'absent' agent-scratch
+        paths that were sitting in the tree.
+        """
+        import os
+        import subprocess
+        import sys
+        env = dict(os.environ)
+        env["GIT_DIR"] = "/no-such-git"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env.pop("VALIDATE_HANDOFF_ROOT", None)
+        r = subprocess.run(
+            [sys.executable, str(SRC)], cwd=str(ROOT),
+            capture_output=True, text=True, env=env)
+        err = r.stderr + r.stdout
+        absent = [ln for ln in err.splitlines()
+                  if "absent file agent-scratch/" in ln]
+        self.assertEqual(
+            absent, [],
+            "the fallback still treats tracked agent-scratch files as "
+            f"absent:\n" + "\n".join(absent))
+        # Bound: a dirty tree with untracked files outside skip dirs
+        # (H8's sentinel/build, for example) can still fail the fallback
+        # with "manifest missing file". A git-archive extraction has no
+        # such files; this test does not require rc=0.

@@ -251,16 +251,6 @@ class SpecCoverageTests(unittest.TestCase):
         "R5.1", "R5.1a", "R5.2",
     )
 
-    def _rule_span(self, rule: str) -> str:
-        """The text of one rule, up to the next rule heading."""
-        starts = [(m.group(1), m.start()) for m in
-                  re.finditer(RULE, self.text)]
-        for i, (rid, pos) in enumerate(starts):
-            if rid == rule:
-                end = starts[i + 1][1] if i + 1 < len(starts) else len(self.text)
-                return self.text[pos:end]
-        raise AssertionError(f"rule {rule} not found")
-
     #: AC10 round 11, HIGH 1. The load-bearing phrase of each rule, pinned to
     #: the rule's OWN span. Round 11 inverted sixteen normative clauses --
     #: R2.4's "MUST be refused" to "MUST be accepted", R5.2's "propagates" to
@@ -328,7 +318,7 @@ class SpecCoverageTests(unittest.TestCase):
     #: stayed valid. The residue is now one more digest.
     RESIDUE_DIGEST = "e2b1c90e673dd7a0"
 
-    def _rule_bounds(self) -> list[tuple[str, int, int]]:
+    def _rule_bounds(self, text: str | None = None) -> list[tuple[str, int, int]]:
         """(rule id, start, end) over the RAW text, using line anchors.
 
         AC10 round 13, HIGH. The previous version cut a normalised span at the
@@ -343,8 +333,13 @@ class SpecCoverageTests(unittest.TestCase):
         can be forged by inserting prose into a rule body, because a heading
         inside a paragraph is not at a line start after normalisation -- and
         if it IS at a line start, it genuinely ends the rule.
+
+        `text` defaults to the live spec. The truncation guard must pass a
+        poisoned document here; computing bounds on `self.text` and slicing
+        a different string is how that guard passed with the old cut restored
+        (periodic review 928, M3).
         """
-        text = self.text
+        text = self.text if text is None else text
         rules = [(m.group(1), m.start()) for m in re.finditer(RULE, text)]
         sections = [m.start() for m in re.finditer(r"^## ", text, re.M)]
         out = []
@@ -443,25 +438,39 @@ class SpecCoverageTests(unittest.TestCase):
         `## 6.` written inside a rule body cut that rule's digest short and
         left the remainder unfrozen. Bounds are now line-anchored, so this
         asserts the property directly rather than trusting the rewrite.
-        """
-        poisoned = self.text.replace(
-            "**R2.5**", "## 6. Not really a section\n\n**R2.5**", 1)
-        self.assertNotEqual(poisoned, self.text, "the probe edited nothing")
 
-        real = dict((rid, (a, b)) for rid, a, b in self._rule_bounds())
-        self.assertIn("R2.4", real)
-        # R2.4's span must end where R2.5 begins, and inserting a heading at a
-        # line start legitimately ends it there -- what must NOT happen is a
-        # heading buried mid-paragraph silently truncating the span.
-        inline = self.text.replace(
+        Periodic review 928, M3: the previous version of this test built a
+        poisoned document, asserted it differed from `self.text`, and never
+        used it again. Bounds were computed on the unmodified spec, then a
+        second string was sliced with those offsets, so the assertion held
+        by arithmetic even with round 13's cut reinstated. Bounds are now
+        computed ON the poisoned text.
+        """
+        marker = " ## 6. and more."
+        poisoned = self.text.replace(
             "An unrecognised header is not assumed harmless.",
-            "An unrecognised header is not assumed harmless. ## 6. and more.", 1)
-        self.assertNotEqual(inline, self.text, "the probe edited nothing")
-        collapsed = " ".join(
-            inline[real["R2.4"][0]:real["R2.4"][1]].split())
+            "An unrecognised header is not assumed harmless." + marker, 1)
+        self.assertNotEqual(poisoned, self.text, "the probe edited nothing")
+        bounds = {rid: (a, b) for rid, a, b in self._rule_bounds(poisoned)}
+        self.assertIn("R2.4", bounds)
+        a, b = bounds["R2.4"]
+        collapsed = " ".join(poisoned[a:b].split())
         self.assertIn("## 6. and more", collapsed,
                       "a mid-paragraph heading was excluded from the span, "
                       "which is how the old cut was bypassed")
+
+    def test_R5_2_span_does_not_swallow_section_6(self) -> None:
+        """Periodic review 928, M5. `_rule_span` ended at the next rule, so
+        R5.2's 302-character body was returned as 1134 characters of section 6.
+        Phrase pins ran on that leaky span. `_rule_bounds` ends at the next
+        `^## ` heading; the reserved-feature table must not be inside R5.2.
+        """
+        span = self._normalised_span("R5.2")
+        self.assertNotIn(
+            "hierarchical-modules", span,
+            "R5.2's span includes section 6's reserved-feature table; "
+            "the leaky next-rule cut is still in use")
+        self.assertGreater(len(span), 40, "R5.2's span is implausibly short")
 
     def test_the_digest_table_covers_every_rule_and_none_it_invented(self) -> None:
         """The table must not shrink, and must not name a rule that is gone.
@@ -535,10 +544,10 @@ class SpecCoverageTests(unittest.TestCase):
             # Collapse whitespace: the spec is hard-wrapped, so a load-bearing
             # phrase routinely straddles a newline. A REFLOW must not break the
             # pin; an INVERSION must.
-            span = " ".join(self._rule_span(rule).split())
+            span = self._normalised_span(rule)
             # Control: an empty span would make every assertIn below fail, not
-            # pass -- but assert it anyway so a future _rule_span that returns
-            # something truthy-but-wrong cannot go unnoticed.
+            # pass -- but assert it anyway so a future bounds helper that
+            # returns something truthy-but-wrong cannot go unnoticed.
             self.assertGreater(len(span), 40, f"{rule}: span implausibly short")
             for phrase in phrases:
                 with self.subTest(rule=rule, phrase=phrase):
@@ -571,7 +580,7 @@ class SpecCoverageTests(unittest.TestCase):
         rules the spec did not state -- exactly the condition the R3.5 finding
         was raised for.
         """
-        span = self._rule_span("R2.1")
+        span = self._normalised_span("R2.1")
         self.assertIn("MUST appear at most once", span,
                       "validate.py refuses a repeated header key and R2.1 "
                       "does not say so")
@@ -592,7 +601,7 @@ class SpecCoverageTests(unittest.TestCase):
         them, they are not admitted forms. Asserting otherwise would have
         pinned a relationship that does not exist.
         """
-        span = self._rule_span("R4.2")
+        span = self._normalised_span("R4.2")
         self.assertIn("(# Int# | Char# #)", span,
                       "R4.2's sum shape changed; observe.NEEDLES still "
                       "witnesses the old one")
@@ -644,7 +653,7 @@ class SpecCoverageTests(unittest.TestCase):
         ]
         for rule, value in pairs:
             with self.subTest(rule=rule, constant=value):
-                span = self._rule_span(rule)
+                span = self._normalised_span(rule)
                 self.assertIn(
                     f"`{value}`", span,
                     f"{rule} does not name {value!r}, which the code uses")
@@ -752,7 +761,7 @@ class SpecCoverageTests(unittest.TestCase):
         import sys as _sys
         _sys.path.insert(0, str(ROOT / "patches/ghc/jstg"))
         import validate as _v
-        span = self._rule_span("R3.5")
+        span = self._normalised_span("R3.5")
         self.assertIn("MUST NOT carry a path", span)
         for token, why in (("`\\`", "backslash separator"),
                            ("pid", "process id"),
