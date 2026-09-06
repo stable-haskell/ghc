@@ -295,6 +295,39 @@ class RefusalEvasionTests(unittest.TestCase):
             status, msg = self._classify(
                 f"C1Prim.f = \\r [x] {head} stg_unpackClosurezh [x];\n")
             self.assertEqual(status, "REFUSE", f"{head} head accepted: {msg}")
+            # AC10 round 7, M1. Only the STATUS was asserted, so emptying
+            # DENY_FOREIGN survived: the module was still refused, but by the
+            # empty-ALLOW_FOREIGN catch-all with reason
+            # unclassified-foreign-call instead of R5.1's normative reason.
+            # The primop sibling DENY_FORMS IS reason-asserted -- the class
+            # repaired at one instance.
+            self.assertIn(refuse.DENY_FOREIGN["stg_unpackClosurezh"], msg,
+                          f"{head}: refused, but not for R5.1's reason: {msg}")
+
+    def test_R4_4_a_join_binder_is_admitted_not_treated_as_unknown(self) -> None:
+        """AC10 round 7, M3. R4.4 says a reader MUST NOT treat `\\j` as an
+        unknown binding, and grep for `\\j`, JoinId or let-no-escape across all
+        sources returned only the spec-text assertion itself -- the rule had NO
+        enforcing code and no fixture naming it. It was 'enforced by absence',
+        which is indistinguishable from unenforced.
+
+        Both directions, so absence cannot masquerade as enforcement: a join
+        binder is ACCEPTED, and the same body with an unadmitted form in its
+        place is REFUSED. If `\\j` ever started being refused, the first
+        assertion fails; if the classifier stopped refusing anything, the
+        second does.
+        """
+        join = ("C1Prim.h = \\r [x] let-no-escape {\n"
+                "  C1Prim.k [Occ=LoopBreaker] :: Int# -> Int#\n"
+                "  [LclId[JoinId(1)(Nothing)]] = {} \\j [k] +# [k k];\n"
+                "} in C1Prim.k [x];\n")
+        status, msg = self._classify(join)
+        self.assertEqual(status, "ACCEPT",
+                         f"a join binder was refused; R4.4 admits it: {msg}")
+        # control: the same shape carrying a form v1 does not admit
+        status2, msg2 = self._classify(join.replace("+# [k k]", "quux# [k k]"))
+        self.assertEqual(status2, "REFUSE",
+                         f"classifier accepted an unadmitted form: {msg2}")
 
     def test_unknown_foreign_call_is_refused(self) -> None:
         status, msg = self._classify(

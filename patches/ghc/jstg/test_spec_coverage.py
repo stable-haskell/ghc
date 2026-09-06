@@ -23,7 +23,12 @@ SPEC = ROOT / "docs/spec/JSTG-V1.md"
 for _p in ("patches/ghc/adapter", "patches/ghc/identity", "patches/ghc/sentinel"):
     sys.path.insert(0, str(ROOT / _p))
 
-RULE = re.compile(r"^\*\*(R\d+\.\d+)\*\*", re.M)
+#: AC10 round 7, M4. This matched `**Rn.n**` only, so **R5.1a** -- whose
+#: heading reads `**R5.1a — SCOPE...**` -- was invisible to the citation
+#: check. Round 6 widened the pattern inside two tests and left this one, so
+#: one normative rule was never citation-checked. Widened at the source, which
+#: is where it should have been.
+RULE = re.compile(r"^\*\*(R\d+\.\d+a?)\b", re.M)
 #: Citation parenthetical: italic *( ... ).  Period may sit inside or
 #: after the closing paren (`*(AC9.)*` vs *(`foo`.)*).
 PAREN = re.compile(r"\*\((.*?)\)\.?\*", re.S)
@@ -249,15 +254,39 @@ class SpecCoverageTests(unittest.TestCase):
     def _rule_span(self, rule: str) -> str:
         """The text of one rule, up to the next rule heading."""
         starts = [(m.group(1), m.start()) for m in
-                  re.finditer(r"^\*\*(R\d+\.\d+a?)\b", self.text, re.M)]
+                  re.finditer(RULE, self.text)]
         for i, (rid, pos) in enumerate(starts):
             if rid == rule:
                 end = starts[i + 1][1] if i + 1 < len(starts) else len(self.text)
                 return self.text[pos:end]
         raise AssertionError(f"rule {rule} not found")
 
+    def test_R4_2_shapes_are_pinned(self) -> None:
+        """AC10 round 7, M5. Changing R4.2's `(# Int# | Char# #)` to
+        `(# Word# | Char# #)` survived the whole suite: the rule's normative
+        shapes were pinned to nothing.
+
+        The pin is to what R4.2 actually CLAIMS. My first version also required
+        every observe.NEEDLES entry to appear in R4.2 or R4.1's table, and it
+        failed -- correctly. The sum-con needles `(# _| #)`/`(# |_ #)` are
+        PRE-unarise constructor applications, deliberately absent from R4.1
+        since the allowlist was narrowed; they witness that unarise ELIMINATES
+        them, they are not admitted forms. Asserting otherwise would have
+        pinned a relationship that does not exist.
+        """
+        span = self._rule_span("R4.2")
+        self.assertIn("(# Int# | Char# #)", span,
+                      "R4.2's sum shape changed; observe.NEEDLES still "
+                      "witnesses the old one")
+        self.assertIn("2-tuple", span)
+        # the 2-tuple IS an admitted form, so it must be in R4.1's table too
+        table = self.text[self.text.index("**R4.1**"):self.text.index("**R4.2**")]
+        self.assertIn("`(#,#)`", table,
+                      "R4.2 names the 2-tuple as defined but R4.1 does not "
+                      "admit it")
+
     def test_the_rule_set_is_pinned(self) -> None:
-        """Adding or removing a normative rule is a deliberate edit.
+        r"""Adding or removing a normative rule is a deliberate edit.
 
         The widened pattern also fixes something the pin exposed: the module's
         own RULE regex is `^\*\*(Rn.n)\*\*`, which never matched **R5.1a**,
@@ -266,12 +295,12 @@ class SpecCoverageTests(unittest.TestCase):
         enumeration in this file, including the citation check -- a normative
         rule that no coverage test has ever seen.
         """
-        found = re.findall(r"^\*\*(R\d+\.\d+a?)\b", self.text, re.M)
+        found = RULE.findall(self.text)
         self.assertEqual(tuple(found), self.RULE_IDS)
         self.assertIn("R5.1a", found)
 
     def test_spec_constants_match_the_code(self) -> None:
-        """AC10 round 6, H3 -- AC10's own subject.
+        r"""AC10 round 6, H3 -- AC10's own subject.
 
         11 of 14 spec mutations survived the whole suite: the magic string,
         the scheme name, R5.1's normative reason, R4.3's "line 0", R4.4's

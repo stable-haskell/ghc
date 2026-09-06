@@ -168,7 +168,7 @@ productions. The AC10 confirmation round found the wider claim false for
 exactly that document: the form was in the record the whole time, and R4.1
 names it DENIED. Closing the remaining, genuinely-unknowable case would require
 the document to carry the applied forms, which is a v1 encoding change and
-therefore a governor decision, not a validator patch. *(Recorded from the AC10
+therefore a governor decision, not a validator patch. *(`test_R5_1a_flipping_a_refusal_to_accept_is_NOT_detected`; recorded from the AC10
 review's finding 1 and narrowed by its confirmation round.)*
 
 **R5.2** Refusal propagates: a module reaching a refused module through a
