@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7334,
+  "file_count": 7335,
   "files": [
     {
       "path": ".envrc",
@@ -558,6 +558,11 @@
       "path": "handoff/goal-0001/PENDING-OPERATOR-DECISION.md",
       "bytes": 5320,
       "sha256": "e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce"
+    },
+    {
+      "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
+      "bytes": 5420,
+      "sha256": "73af9367ec133f2185787ab8eb875725e86a2da10bfeb3779e654c94f4b60c61"
     },
     {
       "path": "inputs/01-source-cross-review.md",
