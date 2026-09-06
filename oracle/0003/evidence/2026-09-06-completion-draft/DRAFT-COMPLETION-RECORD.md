@@ -7,7 +7,8 @@ an edit to one row rather than a document written under time pressure. The same
 disclaimer AC-EVIDENCE v2 carries, for the same reason: a value under a moving
 target must not be ratified stale.
 
-Measured at `4103e6b2`.
+Measured at `575ac4f2`, gate re-run in the MAIN checkout: `make adapter-tests`
+EXIT 0, 294 tests (70 / 31 / 18 / 175).
 
 ## The criteria, and what each rests on
 
@@ -17,12 +18,12 @@ Measured at `4103e6b2`.
 | 2 | DEMONSTRATED | `test_canonical`, 8 tests; parse→write byte-stable and idempotent, with a live control |
 | 3 | DEMONSTRATED | golden bundle validates rc 0; no GHC-identity special case (`test_validate`, `test_boundary`) |
 | 4 | DEMONSTRATED | one negative fixture per rule; `_assert_only` asserts each trips EXACTLY its own rule |
-| 5 | **PARTIAL — 1 of 8** | AC5 names eight error classes; referential is rejected (R2.2/R3.3/R5.2). The other seven are not, and the reason is the encoding: the document carries a DIGEST of STG, not the forms, so a v1 reader cannot see a RuntimeRep or case/tag error. Criteria question, §7 of the operator handoff |
+| 5 | **PARTIAL — 1 of 8, and the 1 is reading-dependent** | The eight classes split four ways, evidenced against the seven corpus dumps: **1** already rejected (referential, R2.2/R3.3/R5.2); **4** absent from the validator but VISIBLE TO THE ADAPTER, which reads a dump printing `Arity=` 16×, `case` 13×, `let` 20×; **2** impossible under any reading (safe-point/live-root, trace-descriptor — zero hits for every token either concept would leave, in the dumps and in `validate.py` alike); **1** rejected by the adapter but not the validator (FFI-profile, labels only). Which count is correct depends on a document: AC5 says "rejected before codegen" and does not say WHERE, while `GOAL-0003-FREEZE.md` item 3 says it means the validator refuses. The freeze is frozen, so the strict reading binds and the answer is 1 of 8 — but on AC5's own words it is 2 of 8 today and 6 of 8 after work in `refuse.py`. A freeze sentence is making a scope decision nobody took. §7 of the operator handoff |
 | 6 | DEMONSTRATED | `LEAKY`/`LEAK` asserted byte-identical, four scanned surfaces, ten negative fixtures; the arm count checked by a depth-aware parser beside the naive split; `ABSPATH` pinned against widening |
 | 7 | DEMONSTRATED | bounded fuzz with a stated 3/N bound; `--cases < 1` now refused |
 | 8 | DEMONSTRATED | `x-` accepted, named in the verdict, never interpreted (both directions + control) |
 | 9 | DEMONSTRATED | one thing carries the document, caught by SHAPE not spelling — annotations, `__slots__`, plain attributes, `__init__` binding, `type()`, `make_dataclass`/`namedtuple`/`TypedDict`; one entry point however the name is bound; and the binary-encoder scan now shares that scope instead of globbing one package |
-| 10 | **NOT SATISFIED** | fourteen rounds. Each of 11-14 refuted the previous repair by choosing its own mutations: phrases that held words not claims, a freeze bypassable by a heading inside a rule, a freeze covering one file of four normative documents. All repaired; round 15 pending |
+| 10 | **NOT SATISFIED** | Sixteen rounds. Each of 11–16 refuted the previous repair by choosing its own mutations: phrases that held words not claims; a freeze bypassable by a heading inside a rule; a freeze covering one file of four normative documents; a fifth document unfrozen; and round 16 — a binary codec over `bytearray`/`ord`/`chr` that a ten-name vocabulary could not see, the same predicate blind to `ast.Lambda` (a blind spot round 12 closed elsewhere and round 15 reintroduced), and a document freeze that was still an allowlist, omitting the seam ADR and both architecture documents. All three closed and verified by replaying the reviewer's own mutations, controls green both sides; `NORMATIVE_DOCS` is now DERIVED, 5 → 23. M1/M2/L1/L2 remain open. **No round has yet failed to find a HIGH**, which is the honest reason this row is not DEMONSTRATED. **Provenance gap:** rounds 8, 9 and 12 left no evidence directory — 9 and 12 are known real only from commits `601d99ef`, `6e10a45e` |
 
 **What these numbers assume, stated because a reproduce line that omits it is
 a claim about one machine.** `make adapter-tests` exits 2 on a clean clone —
@@ -32,8 +33,8 @@ reflects a machine that has those products. To reproduce: seed them with
 `cp -Rp` from a tree that has built the sentinel, or accept the one failure and
 read the other three suites.
 
-Reproduce: `make adapter-tests` — EXIT 0, **293 tests** across adapter /
-identity / sentinel / jstg (70+31+18+174 = 293). This figure moves whenever a
+Reproduce: `make adapter-tests` — EXIT 0, **294 tests** across adapter /
+identity / sentinel / jstg (70+31+18+175 = 294). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

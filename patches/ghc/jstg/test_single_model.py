@@ -334,56 +334,146 @@ class SingleModelTests(unittest.TestCase):
             "a second thing carries the document's fields; R1.6 allows exactly "
             "one semantic model, however it is declared")
 
-    #: A function that both names the document's fields and produces bytes is
-    #: a binary encoder for the document, whatever it imports.
+    #: A callable that both names the document's fields and produces bytes is
+    #: a binary encoder for the document, whatever it imports and whatever it
+    #: NAMES its byte-producing step. Round 16 wrote one over `bytearray`,
+    #: `memoryview`, `ord` and `chr`, none of which a name list held.
     BYTES_PRODUCERS = frozenset({
         "to_bytes", "from_bytes", "pack", "unpack", "encode", "decode",
         "tobytes", "frombytes", "dumps", "loads",
     })
+    #: Constructors that MAKE a bytes-like object. Asked structurally, as a
+    #: call to one of these, not as a name appearing anywhere in the body.
+    BYTES_CONSTRUCTORS = frozenset({"bytes", "bytearray", "memoryview"})
+
+    def _named_fields(self, fn: ast.AST) -> set:
+        """Which document fields does this callable name?
+
+        Attributes (`b.magic`), bare names (`magic`), AND PARAMETERS. The
+        parameter arm was found by this scan's own control: a function
+        `def f(magic, headers, records)` that uses only one of them in its
+        body names the document just as plainly, but parameters are `ast.arg`
+        nodes, so a walk collecting Name and Attribute counted one field and
+        the codec fell under the >= 2 threshold.
+        """
+        names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
+        names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        names |= {n.arg for n in ast.walk(fn) if isinstance(n, ast.arg)}
+        return self.DOCUMENT_FIELDS & names
+
+    def _produces_bytes(self, fn: ast.AST) -> bool:
+        """Does this callable construct a bytes-like object?
+
+        Three independent reasons, so that defeating one is not enough:
+        a `b"..."` literal; a CALL to a bytes-like constructor; or a name
+        from the serialiser vocabulary. The second is the one that does not
+        depend on guessing what the author called their step.
+        """
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Constant) and isinstance(n.value, bytes):
+                return True
+            if isinstance(n, ast.Call):
+                f = n.func
+                who = f.id if isinstance(f, ast.Name) else (
+                    f.attr if isinstance(f, ast.Attribute) else None)
+                if who in self.BYTES_CONSTRUCTORS:
+                    return True
+        names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
+        names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        if names & self.BYTES_PRODUCERS:
+            return True
+        ret = getattr(fn, "returns", None)
+        return isinstance(ret, ast.Name) and ret.id in self.BYTES_CONSTRUCTORS
 
     def test_no_function_ENCODES_the_document_to_bytes(self) -> None:
-        """AC10 round 15, HIGH 1 -- the binary half was an import allowlist.
+        """AC10 round 16, HIGH 1 and HIGH 2 -- the predicate, twice.
 
-        R1.6 forbids a binary encoding. The check for it asks which MODULES a
-        file imports, against a nine-name set. Round 15 wrote a length-prefixed
-        `JSTGBIN1` codec that imports only `canonical` -- no pickle, no struct,
-        no marshal -- and it SURVIVED, including when wired in as a seventh CLI
-        subcommand. Its scope was widened three times across three rounds; its
-        PREDICATE was never touched.
+        Round 15 replaced an import allowlist with a predicate. Round 16 beat
+        the predicate two ways, and each needs its own repair.
 
-        The predicate is the thing. A binary encoder for this document is a
-        function that names the document's fields and produces bytes, whatever
-        it imports -- `int.to_bytes` and a `b"..."` literal need no import at
-        all. So this asks that, and the import allowlist stays beside it: one
-        catches a known serialiser arriving, the other catches one written by
-        hand.
+        HIGH 1: `produces_bytes` was a TEN-NAME VOCABULARY. A working codec
+        built from `bytearray`, `bytes(...)`, `memoryview`, `ord` and `chr`,
+        with its magic written `bytearray([0x4A, ...])` so no `b"..."` literal
+        appeared, named none of the ten and SURVIVED -- round-tripping 1462
+        bytes through an eighth CLI subcommand. An enumerated name list is the
+        instrument this file's own history says failed at the import dimension;
+        it failed again one layer in. So bytes production is now asked
+        STRUCTURALLY: a call to a bytes-like CONSTRUCTOR, which a codec cannot
+        avoid making, whatever it calls its function.
 
-        Bound: this catches a function that does BOTH in one place. A codec
-        split across two functions, one assembling fields and another turning a
-        list into bytes, evades it -- as every syntactic check here is bounded,
-        and stated so.
+        HIGH 2: the walk visited `FunctionDef` and `AsyncFunctionDef`. A
+        module-level `emit = lambda b: ...` using `to_bytes`, `.encode` AND
+        bytes literals over all three document fields -- every ingredient the
+        predicate looks for -- was INVISIBLE, because `ast.Lambda` is neither
+        node type. Round 12 found this exact blind spot at the entry-point scan
+        and closed it there; the scan added in round 15 reintroduced it. The
+        class repaired at one instance. `Lambda` is walked here now.
+
+        Bound, unchanged and restated: this catches a callable that does BOTH
+        in one place. A codec split across two callables, one assembling fields
+        and another turning a list into bytes, still evades it.
         """
+        CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
         offenders: list[str] = []
         for q in _scanned_sources():
             tree = ast.parse(q.read_text(encoding="utf-8"))
-            for fn in (n for n in ast.walk(tree)
-                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-                names = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
-                names |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
-                has_bytes_literal = any(
-                    isinstance(c, ast.Constant) and isinstance(c.value, bytes)
-                    for c in ast.walk(fn))
-                produces_bytes = bool(names & self.BYTES_PRODUCERS) or has_bytes_literal
-                names_document = len(self.DOCUMENT_FIELDS & names) >= 2
-                if produces_bytes and names_document:
-                    offenders.append(f"{q.name}:{fn.name}")
+            for fn in (n for n in ast.walk(tree) if isinstance(n, CALLABLE)):
+                if len(self._named_fields(fn)) >= 2 and self._produces_bytes(fn):
+                    who = getattr(fn, "name", "<lambda>")
+                    offenders.append(f"{q.name}:{who}")
 
         self.assertEqual(
             offenders, [],
-            "a function names the document's fields and produces bytes; R1.6 "
+            "a callable names the document's fields and produces bytes; R1.6 "
             "says v1 defines no binary encoding, and the import allowlist "
             "beside this check cannot see a codec written by hand:\n"
             + "\n".join(offenders))
+
+    def test_the_bytes_ENCODER_scan_can_actually_fire(self) -> None:
+        """AC10 round 16, M3 -- the only scan in this file with no control.
+
+        Its three siblings each assert the scan finds a known instance, on the
+        stated ground that a green over zero positive observations is not
+        evidence. The scan written to close round 15's HIGH had none: it
+        asserted an empty list against a predicate never shown to match
+        anything. Round 16's `bin_bytearray` SURVIVED it, and a green that
+        cannot be distinguished from a broken predicate is why that matters.
+
+        So: three synthetic encoders, one per reason `_produces_bytes` fires,
+        plus a lambda for the node type round 16 walked past. Each MUST be
+        caught. And a negative -- a function naming the fields that produces
+        no bytes at all -- which must NOT be, so this cannot pass by simply
+        returning True.
+        """
+        must_catch = {
+            "literal": "def f(magic, headers, records):\n    return b'JSTGBIN' + magic\n",
+            "constructor": ("def f(magic, headers, records):\n"
+                            "    out = bytearray([0x4A])\n"
+                            "    return out\n"),
+            "vocabulary": ("def f(magic, headers, records):\n"
+                           "    return magic.encode('utf-8') + headers\n"),
+            "lambda": "f = lambda magic, headers, records: bytearray([0x4A, len(records)])\n",
+            "annotation": ("def f(magic, headers, records) -> bytes:\n"
+                           "    return magic + headers\n"),
+        }
+        CALLABLE = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        for why, src in must_catch.items():
+            with self.subTest(reason=why):
+                fns = [n for n in ast.walk(ast.parse(src)) if isinstance(n, CALLABLE)]
+                self.assertTrue(fns, f"{why}: parsed no callable at all")
+                hit = [f for f in fns
+                       if self._produces_bytes(f) and len(self._named_fields(f)) >= 2]
+                self.assertTrue(
+                    hit, f"the scan MISSES a {why} encoder -- its green is "
+                         "a claim over zero positive observations")
+
+        clean = ("def f(magic, headers, records):\n"
+                 "    return '\\n'.join([magic, headers, records])\n")
+        fn = next(n for n in ast.walk(ast.parse(clean)) if isinstance(n, CALLABLE))
+        self.assertFalse(
+            self._produces_bytes(fn),
+            "the predicate fires on a function that produces only TEXT, so a "
+            "green from it would mean nothing")
 
     def test_the_writer_produces_text_not_bytes(self) -> None:
         import canonical

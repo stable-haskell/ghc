@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7346,
+  "file_count": 7348,
   "files": [
     {
       "path": ".envrc",
@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6463,
-      "sha256": "631faa69351b40da8e010c6a57ed58496b2f864677e743d713c5ea419e84383e"
+      "sha256": "51ab782b1e415eeeb7650d60dbc80abec30c3e7eb4c04031a7c829f7c3c82c9f"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33283,6 +33283,16 @@
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-10/REPORT.md",
       "bytes": 25299,
       "sha256": "25f0d28886598f24f3103bbf74ce5071b6fea49c1bce286a6e2014b3bb46a458"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-16/GOVERNOR-VERIFICATION.md",
+      "bytes": 4785,
+      "sha256": "eef606121a6e0f6c43aba22c94d3e2b3ef4cc39c1de58d379cb8682beb8126dd"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-16/REPORT.md",
+      "bytes": 6274,
+      "sha256": "1826cbf27c11fe0e0cd13e36b1e0be8040cadf9aaf38308ca124ee550d6eeb0b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-2/FINDINGS.md",
@@ -33351,8 +33361,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 6237,
-      "sha256": "3495c00b5cdc5d46ca9e64bff849f8ca429dbf21bce893602a84c891367f5516"
+      "bytes": 7731,
+      "sha256": "417c829f0d20b1eb1edd03717d2df86b13892f5b6c942877a51f1716b5348fcc"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -34411,8 +34421,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_single_model.py",
-      "bytes": 24165,
-      "sha256": "c7bd210779c7f2de37825196e4a881875384beb2f7fc245801f21e4408d055ff"
+      "bytes": 29222,
+      "sha256": "fda4c0d628ba131c2a2516bb604942a9b45de1a1b0ffc3fbb5ef5856d297729c"
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
@@ -35521,8 +35531,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 8062,
-      "sha256": "79ef623419bc077903854ca5ce577b176594f739122b01a2ecb9348c9d84bf99"
+      "bytes": 13913,
+      "sha256": "7336441c40a7dc9f79c7205210c7cd8c0161dc05b2022446661d059ac422d4e7"
     },
     {
       "path": "tests/foundation/test_oracle.py",

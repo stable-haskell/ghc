@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -42,10 +43,81 @@ ROOT = Path(__file__).resolve().parents[2]
 #: whole gate. GOAL-0003-FREEZE.md, which IS frozen, quotes the rule that these
 #: criteria must not move -- so the document forbidding the edit was pinned and
 #: the document it protects was not.
+#: AC10 round 16, HIGH 3. The set was an ALLOWLIST, and it grew by one
+#: document per attack: 1 -> 4 -> 5. Round 16 took the sixth. Three
+#: inversions survived the whole gate:
+#:
+#:   * `JSTG-V1-DESIGN.md`  -- "a binary encoding must represent the same
+#:     abstract JSTG model and preserve canonical hashing" rewritten to "IS
+#:     PART OF v1 ... need not preserve canonical hashing". A normative design
+#:     document asserting the exact opposite of R1.6.
+#:   * `adr/0001-post-unarise-jstg-seam.md` -- the ADR creating the seam v1
+#:     exists to normalise, whose Decision paragraph R3.5 and AC6 implement;
+#:     "normalized, deterministic, versioned" and "may not import GHC internal
+#:     modules" rewritten to "goals rather than requirements" and "may import".
+#:   * `GOAL-0003-INTERFACE-MAP.md` -- a fixture's "read-only" flipped to
+#:     "WRITABLE".
+#:
+#: Round 15's repair for the same class had been to add `docs/architecture/`
+#: to `agent_leases.PROTECTED_PREFIXES`. That is a LEASE-ALLOCATION list: it
+#: governs which paths an agent may be granted write access to, and no gate
+#: target reads it to compare a document against anything. The repair
+#: addressed a different threat from the one the mutation demonstrated.
+#:
+#: So the set is DERIVED, not listed. An allowlist can only promise that the
+#: documents on it cannot be swapped out; it says nothing about the next one.
+#: A new normative document is now frozen the day it lands, or the gate goes
+#: red -- fail-closed, in the direction that costs a conscious line.
+NORMATIVE_ROOTS = ("docs/spec/", "docs/policy/", "docs/adr/", "docs/architecture/")
+NORMATIVE_FILES = ("docs/testing/GOAL-0003-FREEZE.md",)
+NORMATIVE_GLOB = "goals/0003-"
+
+
+def _derived_normative_paths() -> frozenset:
+    """Every tracked Markdown document under the normative roots.
+
+    Tracked, not globbed: an untracked scratch file in `docs/` must not be
+    able to turn the gate red, and a normative document that is not committed
+    is not normative yet.
+    """
+    out = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=str(ROOT),
+        capture_output=True, text=True, check=True).stdout
+    paths = [q for q in out.split("\0") if q]
+    if len(paths) < 100:
+        raise AssertionError(
+            "git ls-files returned %d paths; the derivation is not seeing the "
+            "tree, and an empty derivation would make this freeze vacuous"
+            % len(paths))
+    return frozenset(
+        q for q in paths if q.endswith(".md") and (
+            q.startswith(NORMATIVE_ROOTS)
+            or q in NORMATIVE_FILES
+            or q.startswith(NORMATIVE_GLOB)))
+
+
 NORMATIVE_DOCS = {
-    "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
-    "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
+    "docs/adr/0001-post-unarise-jstg-seam.md": "3288311b01297ba1",
+    "docs/adr/0002-explicit-semantic-stack.md": "5322f5e501496601",
+    "docs/adr/0003-host-objects-with-semantic-reachability.md": "b10713a96512b946",
+    "docs/adr/0004-runtime-owned-scheduler.md": "8a864463cdf2a16d",
+    "docs/adr/0005-native-ffi-profile-through-standard-ffm.md": "0d5dd35725117f56",
+    "docs/adr/0006-versioned-compatibility-profiles.md": "e6bf3030d91b0930",
+    "docs/adr/0007-stable-haskell-ghc-9.14-origin.md": "5b900109824c3946",
+    "docs/adr/0008-clojure-stm-prior-art.md": "a62fbf2f99c7594c",
     "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md": "978787aef8fb6c75",
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
+    "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
+    "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
+    "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "331ca71930662710",
+    "docs/architecture/INVARIANTS.md": "544864f638758f1c",
+    "docs/architecture/JSTG-V1-DESIGN.md": "fd33f699aceb9979",
+    "docs/architecture/REACHABILITY-AND-GC.md": "e40f4a0dbad93929",
+    "docs/architecture/RTS-SEMANTICS.md": "fca520f2273a3ac8",
+    "docs/architecture/SELECTED-SEMANTICS.md": "d09909c833a49a39",
+    "docs/architecture/SPIKE-LANGUAGE-IS-NOT-BACKEND-LANGUAGE.md": "161b75a69b517ef2",
+    "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
+    "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     "goals/0003-jstg-v1-specification-and-validator.md": "d6f9bd682dfff316",
 }
@@ -103,22 +175,24 @@ class NormativeDocumentTests(unittest.TestCase):
         # other file kept the count and passed. RULE_DIGESTS is guarded by
         # identity against RULE_IDS; this was not, and one line reversed round
         # 14's repair. Identity here too.
-        self.assertEqual(
-            sorted(NORMATIVE_DOCS), sorted([
-                "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md",
-                "docs/policy/JSTG-VERSION-POLICY.md",
-                "docs/spec/JSTG-V1.md",
-                "docs/testing/GOAL-0003-FREEZE.md",
-                "goals/0003-jstg-v1-specification-and-validator.md",
-            ]),
-            "the normative document SET changed; adding one is deliberate and "
-            "removing one must not be possible by keeping the count")
+        # AC10 round 16, HIGH 3. This asserted the set equalled a HARDCODED
+        # LIST OF FIVE. That caught a swap among those five and nothing else:
+        # it could not notice a sixth normative document arriving unfrozen,
+        # and three did -- JSTG-V1-DESIGN.md, adr/0001 and the interface map,
+        # each inverted with the whole gate green. The set is derived now, and
+        # test_the_frozen_set_IS_the_derived_set asserts the table IS that
+        # derivation in both directions, which subsumes the list this replaced.
         stale = []
         for rel, want in sorted(NORMATIVE_DOCS.items()):
             p = ROOT / rel
             self.assertTrue(p.is_file(), f"{rel} is gone; retire or repoint this pin")
             text = _normalise(p.read_text(encoding="utf-8"))
-            self.assertGreater(len(text), 500, f"{rel} is implausibly short")
+            # Floor, not a measurement: the digest is what pins content, and
+            # truncation changes it. This only catches a document emptied
+            # while its pin was updated in the same careless motion. The
+            # shortest real normative document is ADR 0006 at 400 chars, so
+            # 200 is below every genuine document and above an empty one.
+            self.assertGreater(len(text), 200, f"{rel} is implausibly short")
             got = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
             if got != want:
                 stale.append(f"{rel}: frozen {want}, now {got}")
@@ -127,6 +201,35 @@ class NormativeDocumentTests(unittest.TestCase):
             "a normative document changed:\n" + "\n".join(stale) +
             "\n\nIf intended, update NORMATIVE_DOCS here and say in the commit "
             "what a reader must now do differently.")
+
+    def test_the_frozen_set_IS_the_derived_set(self) -> None:
+        """AC10 round 16, HIGH 3 -- what makes the derivation load-bearing.
+
+        Freezing a derived set is only worth more than an allowlist if the
+        table is asserted to BE the derivation. Without this, adding a
+        normative document and forgetting to freeze it costs nothing, and the
+        set silently becomes an allowlist again -- which is how it stood at
+        five documents while three inversions in the sixth, seventh and eighth
+        survived the whole gate.
+
+        Both directions. A document under a normative root and absent from the
+        table is unfrozen. A key in the table that no longer derives is a stale
+        pin, guarding a path that may not exist.
+        """
+        derived = _derived_normative_paths()
+        pinned = frozenset(NORMATIVE_DOCS)
+        self.assertEqual(
+            derived - pinned, frozenset(),
+            "a normative document is not frozen; add it to NORMATIVE_DOCS "
+            "with its digest, or it can be rewritten with the gate green")
+        self.assertEqual(
+            pinned - derived, frozenset(),
+            "NORMATIVE_DOCS pins a path that is no longer a tracked normative "
+            "document; a stale pin guards nothing")
+        self.assertGreater(
+            len(derived), 15,
+            "the derivation collapsed to a handful of documents; a freeze over "
+            "an accidentally-empty set passes without protecting anything")
 
     def test_the_spec_SECTION_ARRANGEMENT_is_frozen(self) -> None:
         """Content freezes do not pin where a rule SITS."""
