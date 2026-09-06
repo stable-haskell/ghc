@@ -3,6 +3,35 @@
 
 Read time: about four minutes. Everything else that could be closed has been.
 
+## How much to trust the recommendations below
+
+Every row here carries my recommendation. Three independent read-only audits
+have now checked my claims about this goal, and **each found errors, and every
+error ran in the same direction — making the record look better, or a decision
+look smaller, than it was:**
+
+| audit | what it found in my work |
+|---|---|
+| decision sheet | §7 re-priced from "reopens four classes of work" to "a wording choice", on a fixture argument the tree contradicts; the sheet said seven open while its own rows said eight |
+| AC-STATUS + draft | periodic review 928's **H1 reintroduced by me in the completion draft** — a SHA 33 commits stale beside guard-forced counts, in the one file that becomes the record; a withdrawn `skipUnless` recommendation left standing; a 120.2s figure superseded by re-measurement |
+| cited evidence | `Addr#` reported as **42×** when the adapter sees **19** — I counted both dump phases, and a document cited beside it already said 19; `h8-reproducible` claiming a retirement makes `make check` "green" when it reaches 16/17 |
+
+Four errors I found myself and corrected are in the same direction: §5's cost
+understated, §1's blast radius overstated as "hides 13 of 16", the seven/eight
+miscount, and a "retiring made it worse" result produced by my own broken
+instrument.
+
+**What this does not mean.** The measurements are reproducible and the commands
+are in the commit messages; nothing here rests on my summary alone. The errors
+were in framing, pricing and arithmetic, not in the gate results.
+
+**What it does mean.** Where a row states a MEASUREMENT, it has usually been
+checked by someone else. Where a row states a RECOMMENDATION, it has not, and
+the base rate above is the reason to read the evidence directory rather than
+the recommendation. §7 is the sharpest case: my recommendation there was
+outright wrong until an audit refuted it, and it is the only decision that
+changes what Goal 0003 still has to build.
+
 ## Decision sheet — all twelve, answerable in one pass
 
 > **The four criteria/encoding decisions now have their text pre-drafted in
