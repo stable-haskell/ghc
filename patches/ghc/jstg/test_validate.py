@@ -196,6 +196,31 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers, recs),
             "R3.4")
 
+    def test_R3_4_REFUSE_carrying_a_field_the_production_does_not_give(self) -> None:
+        """AC10 round 13, MEDIUM 2 -- the REFUSE arm had a live check, no test.
+
+        `STATUS_ARITY = {"ACCEPT": 2, "REFUSE": 5}` bounds R3.4's two
+        productions, and the check is real: a REFUSE record with a sixth field
+        is refused. But widening `"REFUSE": 5` to 99 SURVIVED the whole gate,
+        while the identical widening of `"ACCEPT"` was killed by two fixtures.
+        The ACCEPT arm carried negative cases and the REFUSE arm carried none
+        -- class repaired at one instance, at fixture level, and the first
+        fail-open survivor recorded against this validator.
+
+        Kept disjoint from R5.1's fixtures on purpose: those REMOVE a required
+        field and must trip R5.1, this one ADDS a field the production does
+        not give and must trip R3.4. `_assert_only` enforces the distinction,
+        so a fixture drifting into the neighbouring rule fails rather than
+        passing for the wrong reason.
+        """
+        recs = tuple(
+            (k, f + ("junk=whatever",)
+             if (k == "status" and f and f[0] == "C7Reject") else f)
+            for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.4")
+
     def test_R3_4_status_with_no_verdict_at_all(self) -> None:
         """The old guard was `if len(f) > 1 and ...`, so a status record
         carrying only a module name skipped every check silently. A guard

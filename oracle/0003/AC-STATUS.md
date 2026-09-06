@@ -56,13 +56,13 @@ without checking it against the working tree.
 Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
-    four suites, 282 tests                make adapter-tests -> EXIT 0
-      adapter 66, identity 29, sentinel 18, jstg 169  (66+29+18+169 = 282)
+    four suites, 283 tests                make adapter-tests -> EXIT 0
+      adapter 66, identity 29, sentinel 18, jstg 170  (66+29+18+170 = 283)
     full gate                             make ready -> EXIT 0
 
 Reproduce:
 
-    make adapter-tests            # adapter 66, identity 29, sentinel 18, jstg 169
+    make adapter-tests            # adapter 66, identity 29, sentinel 18, jstg 170
     make ready                    # run ONCE; check+validate+ready runs check twice
 
 ## Deliverables

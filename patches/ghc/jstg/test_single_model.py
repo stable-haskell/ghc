@@ -13,6 +13,7 @@ two days. Nobody asserted it was wrong; a test asked what it actually encoded.
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -147,6 +148,22 @@ class SingleModelTests(unittest.TestCase):
             "a second dataclass carries document meaning; R1.6 allows exactly "
             "one semantic model, however the decorator is spelled")
 
+    @staticmethod
+    def _string_fields(node: ast.AST) -> set[str]:
+        """Field names in a node's string constants and dict keys.
+
+        A field list is written at least four ways: separate constants
+        ["magic", "headers"], one space-separated string "magic headers", one
+        comma-separated string, and TypedDict's dict keys. Splitting on
+        whitespace and commas covers all four, which is why round 13's
+        namedtuple evasion worked -- the old check compared whole constants.
+        """
+        out: set[str] = set()
+        for c in ast.walk(node):
+            if isinstance(c, ast.Constant) and isinstance(c.value, str):
+                out |= {p for p in re.split(r"[\s,]+", c.value) if p}
+        return out
+
     #: The document's own field signature. A second model is a second thing
     #: carrying these, however it is spelled.
     DOCUMENT_FIELDS = frozenset({"magic", "headers", "records"})
@@ -182,41 +199,55 @@ class SingleModelTests(unittest.TestCase):
         # model in patches/ghc/adapter/, outside this package, and the scan
         # never looked. A semantic model does not become permissible by living
         # one directory away.
-        sources = [q for q in sorted(HERE.parents[0].glob("*/*.py"))
+        # AC10 round 13, MEDIUM 1. `glob("*/*.py")` is exactly one directory
+        # deep, so a model in patches/ghc/legacy_model.py (one above) or in
+        # patches/ghc/jstg/legacy/model.py (one below) was invisible. That is
+        # the file dimension for the THIRD time -- list, then one level, now
+        # recursive. rglob ends the sequence.
+        root = HERE.parents[0]
+        sources = [q for q in sorted(root.rglob("*.py"))
                    if not q.name.startswith("test_")]
         self.assertGreater(len(sources), 8,
                            "the widened scan found too few modules; it is broken")
 
         offenders: list[str] = []
         for q in sources:
-            name = f"{q.parent.name}/{q.name}"
+            name = str(q.relative_to(root))
             tree = ast.parse(q.read_text(encoding="utf-8"))
 
             for node in ast.walk(tree):
-                # (a) any class whose ANNOTATED fields carry the document,
-                #     regardless of decorator, base class or name.
+                # (a) any class carrying the document, by ANNOTATION or by
+                #     __slots__. Round 13: a __slots__ class with no
+                #     annotations survived, and my own commit claimed that
+                #     form was killed -- the variant verified had annotations
+                #     and died through this arm, not through __slots__.
                 if isinstance(node, ast.ClassDef):
                     fields = {
                         t.target.id for t in node.body
                         if isinstance(t, ast.AnnAssign)
                         and isinstance(t.target, ast.Name)
                     }
+                    for stmt in node.body:
+                        if (isinstance(stmt, ast.Assign)
+                                and any(isinstance(t, ast.Name)
+                                        and t.id == "__slots__"
+                                        for t in stmt.targets)):
+                            fields |= self._string_fields(stmt.value)
                     if self.DOCUMENT_FIELDS <= fields:
                         offenders.append(f"{name}:{node.name}")
 
-                # (b) a model built without any ClassDef at all, e.g.
-                #     dataclasses.make_dataclass("Bundle2", [...]).
+                # (b) a model built without any ClassDef, by any of the
+                #     constructors that take field names as data. Round 13:
+                #     namedtuple("B", "magic headers records") passed because
+                #     the fields were ONE space-separated string, and
+                #     TypedDict was not in the recognised call set at all.
                 elif isinstance(node, ast.Call):
                     fn = node.func
                     fname = (fn.attr if isinstance(fn, ast.Attribute)
                              else fn.id if isinstance(fn, ast.Name) else "")
-                    if fname in {"make_dataclass", "namedtuple", "NamedTuple"}:
-                        literals = {
-                            c.value for c in ast.walk(node)
-                            if isinstance(c, ast.Constant)
-                            and isinstance(c.value, str)
-                        }
-                        if self.DOCUMENT_FIELDS <= literals:
+                    if fname in {"make_dataclass", "namedtuple", "NamedTuple",
+                                 "TypedDict", "NamedTupleMeta"}:
+                        if self.DOCUMENT_FIELDS <= self._string_fields(node):
                             offenders.append(f"{name}:{fname}(...)")
 
         # Control: canonical.Bundle HAS this shape, so an empty result means
