@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check
+.PHONY: adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -67,6 +67,14 @@ spikes-build-check: ## Each spike's own gate, without rewriting tracked artifact
 	@# FFI-005 1-in-18 start-order flake is NOT hidden: if it fires, ready is red.
 	@$(PYTHON) scripts/run_spike_gates.py --repo . --scratch .gate-run
 
+corpus-phase-check: ## AC1 two-phase dump comparison + self-compare control (committed artifacts only)
+	@# AC10 round 16, M1. rerun_criteria.py was the only consumer of
+	@# *-stg-initial.txt and no Makefile target ran it. --gate-committed
+	@# is the subset that does not need the overlay or sentinel/build
+	@# (H8). The control arm (initial dump compared with itself must
+	@# fail) is in that subset.
+	@$(PYTHON) patches/ghc/rerun_criteria.py --gate-committed
+
 adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (190 tests)
 	@# 2026-09-06 periodic review H2. These suites -- essentially all the
 	@# executable evidence behind Goal 0002's completion and Goal 0003's
@@ -84,14 +92,14 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (190 tests)
 # parses that line to prove adapter-tests is gated, and a guard must not be
 # bent to fit a refactor. test_check_report_covers_every_check binds the two
 # lists instead, so they cannot drift.
-CHECKS := validate source-verify adapter-tests foundation-tests \
+CHECKS := validate source-verify adapter-tests foundation-tests corpus-phase-check \
   progress-report-check supervisor-launch-check nix-realization-evaluate-check \
   d9c-attribution-probe-check phase0-ac6-check-unsoundness-check \
   host-link-serial-jobs-check no-live-authorized-check \
   goal-status-consistency-check manifest-inputs-check \
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe
 
-check: validate source-verify adapter-tests foundation-tests progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
+check: validate source-verify adapter-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)

@@ -106,15 +106,45 @@ ARMS = [
 ]
 
 
-def main() -> int:
+#: Arms that read only committed dumps / sources — no overlay compiler,
+#: no gitignored sentinel/build products. These are what `make check`
+#: can run on a tree that has the fixtures and nothing else.
+#:
+#: The whole harness still exists for a machine that has the overlay and
+#: the sentinel products. Wiring THAT into `make check` would re-introduce
+#: H8 (sentinel/build) and an overlay-compiler dependency. The control
+#: this task exists to exercise is the AC1 self-compare of
+#: C5Unar-stg-initial.txt, which is in this subset.
+GATE_COMMITTED_LABELS = frozenset({
+    "committed dumps: adapter phase is post-unarise",
+    "CONTROL comparing the initial dump with ITSELF must fail",
+    "committed bundle.txt matches what bundle.py builds",
+    "no GHC-internal import under backend/",
+    "no Cmm-level token in emitted output",
+    "deterministic, referentially complete symbols",
+    "six accepted, C7Reject refused",
+})
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args not in ([], ["--gate-committed"]):
+        print("usage: rerun_criteria.py [--gate-committed]", file=sys.stderr)
+        return 2
+    selected = ARMS
+    if args == ["--gate-committed"]:
+        selected = [a for a in ARMS if a[1] in GATE_COMMITTED_LABELS]
+        if len(selected) != len(GATE_COMMITTED_LABELS):
+            print("GATE_COMMITTED_LABELS drifted from ARMS", file=sys.stderr)
+            return 2
     bad = 0
-    for ac, label, argv, want in ARMS:
-        p = subprocess.run(argv, capture_output=True, text=True, cwd=str(REPO))
+    for ac, label, argv_arm, want in selected:
+        p = subprocess.run(argv_arm, capture_output=True, text=True, cwd=str(REPO))
         got = p.returncode
         ok = got == want
         bad += 0 if ok else 1
         print(f"{ac}\t{'ok ' if ok else 'BAD'}\texit={got}\twant={want}\t{label}")
-    print(f"arms={len(ARMS)} failed={bad}")
+    print(f"arms={len(selected)} failed={bad}")
     return 0 if bad == 0 else 2
 
 

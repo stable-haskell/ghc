@@ -173,6 +173,11 @@ PROTECTED_PREFIXES = (
     # tuned to satisfy them, which only holds if the implementer cannot edit
     # them.
     "oracle/0002/corpus/",
+    # AC10 round 16, M1. The observed dumps (both dump phases) are fixtures
+    # two normative documents call read-only. A lease prefix is not a
+    # content gate — tests/foundation/test_corpus_observed_frozen.py is —
+    # but a delegate must still not be granted write access to them.
+    "patches/ghc/corpus/",
     "state/goal-state.json",
     "sources/manifest.json",
     "profiles/initial-profile.json",

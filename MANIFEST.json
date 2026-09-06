@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7349,
+  "file_count": 7350,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 15116,
-      "sha256": "63924bacf7de9315cb24e4f2bf8aa9f5efeb91488ed33734d3e08f4c9a27db27"
+      "bytes": 15634,
+      "sha256": "05b6c5699875cd804c6ca4e958c8145121bf958b8be21977feaaeb4a3bc69135"
     },
     {
       "path": "README.md",
@@ -34501,8 +34501,8 @@
     },
     {
       "path": "patches/ghc/rerun_criteria.py",
-      "bytes": 6183,
-      "sha256": "d363e3c194f3809a5a66f1a4b892d0dd85257f91f5182944de7b399b5bebc3ba"
+      "bytes": 7637,
+      "sha256": "42e0730d94c04d6d9d2c620312d7292f2bcabe08ae053bcc28b307e42c405f03"
     },
     {
       "path": "patches/ghc/sentinel/.gitignore",
@@ -34636,8 +34636,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 8961,
-      "sha256": "fc0ded2c9dabce5c0d8d1d11e4e40b644e2d77b4dc7cd2fdc9d0f7e4edacabed"
+      "bytes": 9281,
+      "sha256": "199c3a05fc87d4d46c33e78e696467ba4517fcab395b8ee9524b4f70db8734e4"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -35480,6 +35480,11 @@
       "sha256": "53383e01c3212ac4b19d055e314e302609a2c15de20474e210ddcf88336fbd4c"
     },
     {
+      "path": "tests/foundation/test_corpus_observed_frozen.py",
+      "bytes": 13520,
+      "sha256": "bf5d931f79923418f4297ab0b1357b30726592676f736a7b884762907db44d89"
+    },
+    {
       "path": "tests/foundation/test_document_arithmetic.py",
       "bytes": 3476,
       "sha256": "935514fe591a72ca26ccf5bc4875a211563bd9d4d7407147885c987c6d22ff59"
@@ -35521,8 +35526,8 @@
     },
     {
       "path": "tests/foundation/test_leases.py",
-      "bytes": 5726,
-      "sha256": "69642a8b63038ef6379a76a39c117cd95597a218675facbb183bd31f811679ff"
+      "bytes": 6425,
+      "sha256": "01c78ecd62e39707cd52ffccd73a302dca20ed6fe49ea96e9f5cdbfe4ad72991"
     },
     {
       "path": "tests/foundation/test_manifest.py",

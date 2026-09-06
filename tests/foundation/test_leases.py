@@ -117,6 +117,22 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(
             path_in_prefixes("docs/spec/JSTG-V1.md", list(PROTECTED_PREFIXES)))
 
+    def test_the_observed_corpus_is_not_agent_writable(self) -> None:
+        """AC10 round 16, M1. Fixtures called read-only must not be leasable.
+
+        This is a LEASE check, not a content pin. Round 16 walked through
+        PROTECTED_PREFIXES on docs/architecture/ because no gate compared
+        bytes. The bytes live in test_corpus_observed_frozen.py.
+        """
+        prefixes = list(PROTECTED_PREFIXES)
+        self.assertTrue(
+            path_in_prefixes(
+                "patches/ghc/corpus/observed/C5Unar-stg-initial.txt",
+                prefixes))
+        self.assertTrue(
+            path_in_prefixes(
+                "patches/ghc/corpus/observed/C1Prim-stg.txt", prefixes))
+
     def test_implementation_sources_stay_writable(self) -> None:
         """The control: protection that swallowed the implementation would
         block all delegated work while looking strictly safer."""
