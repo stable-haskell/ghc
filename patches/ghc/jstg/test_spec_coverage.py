@@ -491,6 +491,20 @@ class SpecCoverageTests(unittest.TestCase):
         a KEY -- would not notice. It then confirmed the emptied pin is a real
         fail-open by inverting R2.4 alongside it.
         """
+        # AC10 sweep, class 5. This test loops over RULE_PHRASES, so emptying
+        # the TABLE made it pass over nothing -- verified: with
+        # `RULE_PHRASES = {}` both this and
+        # test_every_rule_still_states_what_the_code_does PASS in isolation,
+        # and only test_the_phrase_pins_cover_every_rule_not_already_pinned
+        # saves the gate. The pair was sound and either half alone was not, so
+        # an edit deleting that sibling would have opened the hole in silence.
+        # This half no longer depends on the other one being there.
+        self.assertEqual(
+            sorted(self.RULE_PHRASES), sorted(set(self.RULE_IDS) - {
+                "R2.1", "R3.5", "R4.2", "R4.3", "R4.4", "R5.1a"}),
+            "RULE_PHRASES no longer covers exactly the non-dedicated rules; "
+            "emptying or shrinking it must fail HERE, not only in a sibling")
+
         for rule, phrases in sorted(self.RULE_PHRASES.items()):
             with self.subTest(rule=rule):
                 self.assertTrue(phrases, f"{rule}'s phrase list is empty")
