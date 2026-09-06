@@ -7,8 +7,19 @@ an edit to one row rather than a document written under time pressure. The same
 disclaimer AC-EVIDENCE v2 carries, for the same reason: a value under a moving
 target must not be ratified stale.
 
-Measured at `575ac4f2`, gate re-run in the MAIN checkout: `make adapter-tests`
-EXIT 0, 324 tests (75 / 31 / 18 / 200).
+Measured at **HEAD**. No SHA is written here, and that is the point.
+
+An independent audit found this line reading "Measured at `575ac4f2` … 324
+tests" — a commit **33 behind HEAD**, beside counts that
+`test_documented_suite_counts` forces to equal the tree. That is periodic
+review 928's H1 exactly, reintroduced in the one file that becomes the
+completion record, while `AC-STATUS.md` three directories away already carried
+the sentence explaining why a SHA beside guard-enforced numbers can only ever
+be wrong. This document was that sentence's counterexample.
+
+The numbers below are HEAD values by construction: the guard goes red until
+they are. Nothing forces a SHA to follow them, so none is written. Use
+`git log` for the commit; the gate output is the measurement.
 
 ## The criteria, and what each rests on
 
@@ -57,11 +68,15 @@ intermittently red on unrelated nix subprocess timeouts; see below.
   * **The handoff-claim gate is also false-positive-prone**, comparing an
     English adjective to a state enum. Its only observed effect was one true
     sentence being reworded to dodge it.
-  * **Two flaky gate tests needing OPPOSITE fixes.** `usagefile_drvpath` times
-    out at a 120s budget with a measured maximum of 120.2s; `mkdir_race` never
-    times out and asserts that a race DID fire inside 2.5s, failing when the
-    nondeterminism does not occur. A third, `hook_fail_fast`, is 0/36 in
-    isolation and its single loaded failure is UNRESOLVED.
+  * **Two flaky gate tests needing OPPOSITE fixes — half of this is now
+    closed by measurement.** `usagefile_drvpath`'s 120.2s maximum was the
+    ENVIRONMENT: ten orphaned busy-loops were saturating all ten cores when it
+    was recorded. Re-measured idle, the median is **1.11s** with ~100x
+    headroom, so no remedy is needed. `mkdir_race` and the supervisor race
+    remain; the latter is 0 in 170 draws across four conditions, which does
+    not contradict its three sightings. Current state and the remaining ask —
+    instrument the test rather than choose a remedy — are in
+    `handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md` §8, not restated here.
   * **R4.2's corpus dimension.** Nothing would catch a new unboxed TYPE added
     to `C5Unar.hs`; a third unboxed APPLICATION is an R4.1 event and is
     refused. This is ADR 0009's corpus-bounded scope working as designed, and

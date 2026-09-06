@@ -97,8 +97,17 @@ matches what generation produces.
 **H8 — `make check` is red on a clean clone.** `test_real_evidence_passes`
 needs untracked sentinel build products carrying their original mtimes. Every
 row above therefore reflects a machine that has them. Building them fails the
-mtime rule and tracking them is barred; a `skipUnless` guard is the best option
-found and is a test change, so it waits on the operator.
+mtime rule and tracking them is barred.
+
+**Superseded.** This recommended a `skipUnless` guard. That recommendation is
+withdrawn — it would be the first skip in suites that currently have zero.
+Measured since, on a real clean clone: `check-report` is **15/17**, and
+retiring the one row takes it to **16/17** with `adapter-tests` rc=0, while
+`test_a_fresh_disabled_run_passes_on_a_clean_checkout` holds the property from
+a live compile. The decision and its full price live in
+`handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md` §1, which is the source of
+truth; this file does not restate it, because restating is how the two came to
+disagree.
 See `evidence/2026-09-06-h8-clean-checkout/`.
 
 **An unstated asymmetry under AC9.** An unrecognised header is refused (R2.4,
