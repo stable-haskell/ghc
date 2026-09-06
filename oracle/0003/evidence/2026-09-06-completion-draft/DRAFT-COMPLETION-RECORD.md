@@ -13,16 +13,16 @@ Measured at `4103e6b2`.
 
 | AC | State | Rests on |
 |---|---|---|
-| 1 | DEMONSTRATED | `test_spec_coverage`, 16 tests; every rule cites an artifact; the rule set is pinned |
+| 1 | DEMONSTRATED | every rule cites an artifact; the rule set is pinned; each rule's TEXT frozen by digest, the text outside every rule frozen too, and the section arrangement pinned so a heading move cannot relocate a rule |
 | 2 | DEMONSTRATED | `test_canonical`, 8 tests; parse→write byte-stable and idempotent, with a live control |
 | 3 | DEMONSTRATED | golden bundle validates rc 0; no GHC-identity special case (`test_validate`, `test_boundary`) |
 | 4 | DEMONSTRATED | one negative fixture per rule; `_assert_only` asserts each trips EXACTLY its own rule |
 | 5 | DEMONSTRATED | 52 tests in `test_validate`; referential, arity, tag, FFI errors refused before codegen |
-| 6 | DEMONSTRATED | `LEAKY`/`LEAK` asserted byte-identical, four scanned surfaces, ten negative fixtures |
+| 6 | DEMONSTRATED | `LEAKY`/`LEAK` asserted byte-identical, four scanned surfaces, ten negative fixtures; the arm count checked by a depth-aware parser beside the naive split; `ABSPATH` pinned against widening |
 | 7 | DEMONSTRATED | bounded fuzz with a stated 3/N bound; `--cases < 1` now refused |
 | 8 | DEMONSTRATED | `x-` accepted, named in the verdict, never interpreted (both directions + control) |
-| 9 | DEMONSTRATED | one dataclass carries document meaning, however the decorator is spelled |
-| 10 | **NOT SATISFIED** | eleven rounds; round 11 returned BLOCKED BY 1 HIGH, now repaired; round 12 pending |
+| 9 | DEMONSTRATED | one thing carries the document, caught by SHAPE not spelling — annotations, `__slots__`, plain attributes, `__init__` binding, `type()`, `make_dataclass`/`namedtuple`/`TypedDict`; one entry point however the name is bound; and the binary-encoder scan now shares that scope instead of globbing one package |
+| 10 | **NOT SATISFIED** | fourteen rounds. Each of 11-14 refuted the previous repair by choosing its own mutations: phrases that held words not claims, a freeze bypassable by a heading inside a rule, a freeze covering one file of four normative documents. All repaired; round 15 pending |
 
 Reproduce: `make adapter-tests` — EXIT 0, **289 tests** across adapter /
 identity / sentinel / jstg (70+31+18+170 = 289). This figure moves whenever a
@@ -57,6 +57,16 @@ intermittently red on unrelated nix subprocess timeouts; see below.
     to `C5Unar.hs`; a third unboxed APPLICATION is an R4.1 event and is
     refused. This is ADR 0009's corpus-bounded scope working as designed, and
     is recorded rather than assumed.
+  * **What no syntactic check settles.** AC9's detectors catch twelve
+    demonstrated carrier forms; renaming the document's fields evades them, and
+    a second model inside a `test_*` module is excluded deliberately so tests
+    can construct bundles. Both bounds are stated in the tests themselves.
+  * **The class repaired at one instance.** Every review round from 11 to 14
+    found this, and a proactive sweep then found four more fail-open constants
+    before round 15 could. The pattern is not that any one repair was careless;
+    it is that a repair aimed at a reported instance leaves the class open, and
+    the only reliable counter has been someone else choosing their own
+    mutations.
 
 ## What this draft must not become
 
