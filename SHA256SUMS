@@ -6699,6 +6699,9 @@ c07608f41288622969b2ab65a7c215f15993ff0f98f3a089d80dc1d537b8301e  oracle/0003/ev
 fb4e4552882424973eb21b10f7168f88cd4264d6f34ed07957a3c7f6080f3615  oracle/0003/evidence/2026-09-06-r42-r51a-gaps/FINDING.md
 c6f1c760c52d51674832c09ca8f532444a0cff278a48810c2cc9f1f9352c29f1  oracle/0003/evidence/2026-09-06-r42-r51a-gaps/GOVERNOR-VERIFICATION.md
 c3c1593f35b8b1cfcdc1aeebb93d9031a9c6b6e5495e252db1e4c14294c5d8b8  oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md
+af085894fe764fa04e6197eb15fd94a40a7a3f43d29d0573861757aa7bfd7063  oracle/0003/evidence/2026-09-06-sweep-remainder/FINDING.md
+bd9bdd3f22750e0270a93e11ae1fff2eb4fa3011e00972556ad74a54c4f4c456  oracle/0003/evidence/2026-09-06-sweep-remainder/GOVERNOR-VERIFICATION.md
+587ef6526b874a2cd5df797cd21bd54fe4688fbf1af5d21dd7f7e15f0b72b805  oracle/0003/evidence/2026-09-06-sweep-remainder/class5-population.json
 06f94e53941bb759c730fc0a07d631c2128c2b398b158ae408a4b7d00fb42071  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md
 f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
 f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/evidence/2026-09-06-verify-corrections/FINDING.md

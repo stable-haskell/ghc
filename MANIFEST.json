@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7338,
+  "file_count": 7341,
   "files": [
     {
       "path": ".envrc",
@@ -33508,6 +33508,21 @@
       "path": "oracle/0003/evidence/2026-09-06-record-kind-mutation/FINDING.md",
       "bytes": 2632,
       "sha256": "c3c1593f35b8b1cfcdc1aeebb93d9031a9c6b6e5495e252db1e4c14294c5d8b8"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-sweep-remainder/FINDING.md",
+      "bytes": 4705,
+      "sha256": "af085894fe764fa04e6197eb15fd94a40a7a3f43d29d0573861757aa7bfd7063"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-sweep-remainder/GOVERNOR-VERIFICATION.md",
+      "bytes": 2871,
+      "sha256": "bd9bdd3f22750e0270a93e11ae1fff2eb4fa3011e00972556ad74a54c4f4c456"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-sweep-remainder/class5-population.json",
+      "bytes": 18022,
+      "sha256": "587ef6526b874a2cd5df797cd21bd54fe4688fbf1af5d21dd7f7e15f0b72b805"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ungated-provenance-suites/FINDING.md",
