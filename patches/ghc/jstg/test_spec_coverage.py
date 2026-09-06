@@ -295,6 +295,114 @@ class SpecCoverageTests(unittest.TestCase):
         "R5.2": ["Refusal propagates", "is itself refused"],
     }
 
+    #: AC10 round 12, HIGH. The phrase table below holds WORDS; round 12
+    #: inverted 25 clauses across all 24 rules leaving every pinned phrase
+    #: intact, and all 25 survived. `assertIn` cannot see an added exception
+    #: clause, an inverted sentence that carries no pin, or a phrase that
+    #: occurs twice where only one occurrence is flipped.
+    #:
+    #: A bigger phrase table is the wrong instrument for the property. This
+    #: freezes each rule's whitespace-normalised span by digest, so ANY change
+    #: to a rule's normative text fails until someone updates the digest here
+    #: -- the same "must be a deliberate edit" mechanism RULE_IDS already uses
+    #: for headings. A reflow changes the digest too, and that is accepted:
+    #: the spec is normative, and editing it should cost a conscious line.
+    RULE_DIGESTS = {
+        "R1.1": "9bb8ad1ec931b7f6", "R1.2": "10b4c6629883abb1",
+        "R1.3": "8186ce4bb26e0125", "R1.4": "9c969a270d8ead33",
+        "R1.5": "615732ff92510dff", "R1.6": "35e2c7306bf65ef0",
+        "R2.1": "3dc0f65281690627", "R2.2": "003692bf693cfca6",
+        "R2.3": "1ec9b372c9b0c8a6", "R2.4": "1cdeddf566d8282d",
+        "R2.5": "f502791d6f1b3441", "R2.6": "69f20f5a1bbf6ae0",
+        "R3.1": "4d3b4e5d1e13b6fd", "R3.2": "7c88b3d1358650cc",
+        "R3.3": "ba96f152695ce657", "R3.4": "72267d3a40350487",
+        "R3.5": "c9995012b9ae6e58", "R4.1": "55050ce353aef380",
+        "R4.2": "190608a38340a5b7", "R4.4": "a8f70172fad4b04d",
+        "R4.3": "d6f8415ee12837bf", "R5.1": "1af25ab9420e45f6",
+        "R5.1a": "b43986957629ddfd", "R5.2": "7c924f6e35242acb",
+    }
+
+    def _normalised_span(self, rule: str) -> str:
+        """A rule's span, whitespace-collapsed, and NOT swallowing what follows.
+
+        Round 12's observation: `_rule_span` runs to the next rule heading, so
+        R5.2 -- the last rule -- carried all of section 6 with it, 1129 chars.
+        A digest over that would change whenever section 6 changed, and a
+        phrase pinned to R5.2 could be satisfied by text outside it.
+        """
+        span = " ".join(self._rule_span(rule).split())
+        cut = span.find("## 6.")
+        return span[:cut].strip() if cut > 0 else span
+
+    def test_every_rule_text_is_frozen_by_digest(self) -> None:
+        """AC10 round 12, HIGH -- pin the claim's TEXT, not chosen words.
+
+        Round 12 established that phrase pins are satisfiable by an inverted
+        rule: 25 of 25 inversions it chose itself left every pinned phrase in
+        place and passed the whole gate. Weakening by ADDITION is the clearest
+        case -- add "unless the value is empty, which is accepted" to R2.6 and
+        every pinned phrase is still present.
+
+        A digest per rule removes the choice of what to look at. Changing any
+        normative text now fails here, and the author must update the digest
+        deliberately, which is the point: a spec that can drift from its
+        reference implementation silently is what ADR 0009 exists to prevent.
+
+        This does NOT verify the text still describes the code -- no string
+        check can. It makes drift impossible to commit unnoticed, which is a
+        strictly weaker and actually achievable property.
+        """
+        import hashlib
+        stale = []
+        for rule, want in sorted(self.RULE_DIGESTS.items()):
+            got = hashlib.sha256(
+                self._normalised_span(rule).encode("utf-8")).hexdigest()[:16]
+            if got != want:
+                stale.append(f"{rule}: frozen {want}, now {got}")
+        self.assertEqual(
+            stale, [],
+            "a rule's normative text changed:\n" + "\n".join(stale) +
+            "\n\nIf the change is intended, update RULE_DIGESTS in this file "
+            "and say in the commit what the reader now does differently. If it "
+            "is not intended, the spec just drifted from the code.")
+
+    def test_the_digest_table_covers_every_rule_and_none_it_invented(self) -> None:
+        """The table must not shrink, and must not name a rule that is gone.
+
+        Dropping a rule from RULE_DIGESTS would remove its freeze with nothing
+        failing -- the exact shape round 12 found in the phrase table's own
+        anti-shrink guard, which checked that keys EXIST and never that they
+        carry anything.
+        """
+        self.assertEqual(sorted(self.RULE_DIGESTS), sorted(self.RULE_IDS),
+                         "RULE_DIGESTS and RULE_IDS disagree about the rule set")
+        for rule, d in sorted(self.RULE_DIGESTS.items()):
+            with self.subTest(rule=rule):
+                self.assertRegex(d, r"^[0-9a-f]{16}$",
+                                 f"{rule}'s digest is not a digest")
+                self.assertGreater(
+                    len(self._normalised_span(rule)), 60,
+                    f"{rule}'s span is implausibly short; a digest over a "
+                    "near-empty span would freeze nothing")
+
+    def test_no_phrase_list_is_empty_or_trivial(self) -> None:
+        """AC10 round 12, MEDIUM -- the phrase table's own guard checked keys.
+
+        Measured by round 12: `"R2.4": []` survives, and so does `"R2.4":
+        ["a"]`. A rule's pin could be emptied with the key left in place, and
+        the anti-shrink guard -- which asserts only that every rule appears as
+        a KEY -- would not notice. It then confirmed the emptied pin is a real
+        fail-open by inverting R2.4 alongside it.
+        """
+        for rule, phrases in sorted(self.RULE_PHRASES.items()):
+            with self.subTest(rule=rule):
+                self.assertTrue(phrases, f"{rule}'s phrase list is empty")
+                for phrase in phrases:
+                    self.assertGreaterEqual(
+                        len(phrase), 4,
+                        f"{rule} pins {phrase!r}, which is too short to carry "
+                        "a claim")
+
     def test_every_rule_still_states_what_the_code_does(self) -> None:
         """AC10 round 11, HIGH 1 -- the reverse direction of AC10's mapping.
 
