@@ -227,9 +227,14 @@ class ValidateTests(unittest.TestCase):
                           "source=C7Reject.hs:15")
                       if (k == "status" and f and f[0] == "C7Reject") else f)
                      for k, f in self.model.records)
-        self._assert_only(
-            canonical.Bundle(self.model.magic, self.model.headers, recs),
-            "R5.1")
+        model = canonical.Bundle(self.model.magic, self.model.headers, recs)
+        self._assert_only(model, "R5.1")
+        # AC10 round 5, L2: every empty field is ALSO caught by the value
+        # checks that follow ("" != DENIED_FORM), so disabling this arm broke
+        # no test -- _assert_only compares rule ids and cannot tell which arm
+        # fired. Assert the arm's own message, or the subsumption that
+        # validate.py warns about elsewhere is reintroduced here.
+        self.assertIn("empty field", validate.validate(model).errors[0].message)
 
     # ---- AC10 round 4: two CRITICAL and three HIGH, each reproduced at rc=0
     def test_R3_5_path_in_a_record_KIND(self) -> None:
@@ -395,6 +400,19 @@ class ValidateTests(unittest.TestCase):
         """
         self._assert_only(
             _add(self.model, "x-note", ("..\\..\\etc",)), "R3.5")
+
+    def test_R2_1_a_document_with_no_modules_header_is_refused(self) -> None:
+        """AC10 round 5, L4. A magic-only document reported `valid; 0 records,
+        0 headers` rc=0. R2.2/R3.1-R3.4/R5.2 all quantify over the declared
+        modules, so with no `modules` header every one of them is vacuously
+        satisfied and the reader announces "valid" having checked nothing --
+        this project's signature failure, at document scope."""
+        # Records removed too: with no `modules`, every export/stg/status also
+        # trips R2.2, and a fixture that fires four rules cannot show which
+        # check caught the one it is named for.
+        hs = tuple((k, v) for k, v in self.model.headers if k != "modules")
+        self._assert_only(
+            canonical.Bundle(self.model.magic, hs, ()), "R2.1")
 
     def test_R2_1_a_header_key_appears_at_most_once(self) -> None:
         """L1: two `scheme=` lines with conflicting values both validated and

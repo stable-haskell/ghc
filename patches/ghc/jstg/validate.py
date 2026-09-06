@@ -139,6 +139,17 @@ def validate(b: canonical.Bundle) -> Result:
                    f"{kind} record {list(fields)!r} carries {len(fields)} "
                    f"field(s); its production gives exactly {want}")
 
+    # R2.1 — `modules` is required. AC10 round 5, L4: a magic-only document,
+    # and one with `modules` removed, both reported `valid; 0 records, 0
+    # headers` at rc=0. R2.2 defines `modules` as naming every module the
+    # document describes, and R2.2/R3.1-R3.4/R5.2 all quantify over it, so
+    # without it every one of those rules is vacuously satisfied and the
+    # reader reports "valid" having checked nothing. That is this project's
+    # signature failure at document scope.
+    if not any(k == "modules" for k, _ in b.headers):
+        r.fail("R2.1", "document carries no `modules` header, so every rule "
+                       "quantified over the declared modules is vacuous")
+
     # R2.1 — a header key may appear once. Two `scheme=` lines with different
     # values both validated and dict() silently kept the first, so the
     # document carried a contradiction the reader could not see.

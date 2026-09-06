@@ -34146,8 +34146,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 24025,
-      "sha256": "c18be7e65f37ebb693ba3c74aebe602edd20d8fcd3ad504f8b6ffb706f6a2ea4"
+      "bytes": 25291,
+      "sha256": "f2f214e8786669e1a6c69bbd0ee975c4727f9b304e6e8aff59fdc6ddad67340e"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
@@ -34156,8 +34156,8 @@
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 14805,
-      "sha256": "531ad2a599c7d78d688d1e3724f6b80d84718e393b3d913f46415ce728e16d8a"
+      "bytes": 15505,
+      "sha256": "d99847950382a376a001a5dbb54c2a82ff4e51cc2a2a96cef990b7b3f3762a98"
     },
     {
       "path": "patches/ghc/jstg/view.py",
