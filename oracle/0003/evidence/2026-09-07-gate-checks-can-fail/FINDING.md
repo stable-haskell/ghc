@@ -189,3 +189,38 @@ Tally, because the shape is now well-evidenced:
 **Every one produced a plausible rc=0 that would have read as "this check
 cannot fail".** Eight opportunities to file a false finding about the gate;
 none filed, because each was checked before it was believed.
+
+---
+
+## Batch five: twelve of seventeen
+
+    phase0-ac6-check-unsoundness-check   inject "native-ghc.nix" into
+                                           nix/phase0-selfref-probe.nix       rc=2
+                                           FAIL: test_neither_fixture_references_native_ghc_oracle
+
+    host-link-serial-jobs-check          is_host_make_link_invocation()
+                                           forced to return False             rc=2
+                                           FAIL: test_explicit_make_with_o_and_no_stop_flags_is_link
+
+**Twelve of seventeen** shown able to fail. Remaining untested:
+`nix-realization-evaluate-check`, `d9c-attribution-probe-check`,
+`supervise-realization-check`, `native-ghc-recipe` — the four that shell out
+to nix — plus `source-verify`, separately recorded as narrow and backstopped.
+
+## An eighth instrument error, and it is a new spelling of an old one
+
+Locating the host-link module, my extractor was
+`grep -oE 'tests\.[a-z_.0-9]+'` and the module is
+`test_optp_stage2_host_link_serial_jobs_073000Z` — **the character class
+excluded the trailing uppercase `Z`**. It produced a real-looking module name
+that does not exist, the file lookup found nothing, and the batch reported
+`subject file: none`.
+
+That is the same family as the empty `$M` that produced "12/12 failures" and
+the glob that produced `IsADirectoryError`: **a pattern that silently matches
+less than it should**. Three of the eight are now character-class or glob
+errors specifically, which is a sharper category than "the mutation did not
+apply" and worth naming separately: the harness was searching, found
+something, and the something was wrong rather than absent.
+
+Running tally: **8 instrument errors, 8 caught, 0 filed as findings.**
