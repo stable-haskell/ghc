@@ -117,3 +117,52 @@ re-invent and the answer is not obvious, and because two of the four
 false-positive classes — an absence that is deliberate, and a string split
 across lines — are the same shape as instrument failures that have produced
 wrong numbers elsewhere in this goal.
+
+---
+
+## Follow-on 2: one more ungated test file, outside `tests/`
+
+The ungated question was asked of `tests/provenance`. Asked of the whole tree
+— every tracked `test_*.py` outside `oracle/` — one more falls through, and it
+is not in `tests/` at all:
+
+    spikes/reachability/reference/test_reference_model.py    22 tests, all pass
+
+**Nothing runs it.** `grep -c 'test_reference_model\|unittest'
+spikes/reachability/Makefile` = **0**. `run_spike_gates.py` refuses to guess a
+target — it raises `NO NAMED GATE TARGET` unless the spike is in `GATE_TARGET`
+— and for `reachability` it names `verify`, which is
+`test negative crosscheck crosscheck-control mutants`. None of those five runs
+the model's unit tests.
+
+**Severity is low, and the reason matters.** The reference model is NOT
+unverified: `crosscheck` drives it through its own CLI (`cli.py corpus`,
+`cli.py corpus-decisions`) and compares its decisions against the Java tracer,
+which is the artefact FREEZE-CRITERIA E1 requires and the one the crosscheck
+target's own comment says "moves this joint off UNRESOLVED". So the model is
+exercised end-to-end every gate run. What is not run is its 22 unit tests —
+the ones `invariants.py` and `negative_controls.py` both name as the thing
+that asserts their properties.
+
+So a defect the crosscheck cannot see — an invariant the model's own tests
+check but its CLI output does not expose — would not be caught.
+
+**Not fixed here.** Adding it to the spike's `test` target is a Makefile
+change to a COMPLETED goal's spike (Goal 0001), and the same standing rule
+that keeps me out of test assertions makes that the operator's call rather
+than a strengthening I take unilaterally. Recorded with the measurement so the
+choice is cheap: the tests pass today, so gating them costs nothing now and
+buys the invariant checks later.
+
+## The corrected picture of gate coverage, whole tree
+
+    patches/ghc/{adapter,identity,sentinel,jstg}   GATED   adapter-tests iterates
+                                                          the four bare names
+    tests/docs, tests/foundation                  GATED
+    tests/provenance                              97 of 215 gated
+    spikes/reachability/reference                 UNGATED (this finding)
+
+My first pass called adapter, identity and sentinel ungated. That was the
+instrument again: the recipe iterates `for d in adapter identity sentinel
+jstg`, so the Makefile contains the bare directory names and my search for the
+full paths missed them. Checked against the recipe text before reporting.
