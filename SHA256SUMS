@@ -109,7 +109,7 @@ a51d0324f13d9cc4b8ecd299453981825fe7619465d71a0f6de2f12e4094f6e6  goals/0020-nat
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-80592bcb18d1de56b99d2cef973714d3f96f1be857e7453b27f63041c380ce68  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+e2c9803afbbf2c3e23b50f4beb7511278d8ad0ee3b752b7a0a83ac1e5ed2ec3c  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
 78b0e7d7be171f19691fcbfe14be87bcb468ee2b5329b481aeabf97fe321d3ae  nix/bootstrap-tools.json
@@ -6662,6 +6662,8 @@ ff123a20304935a02ab74282ae17feb1a45a00ae36cb32eb3ce78930beccb9f6  oracle/0003/ev
 dbe1be37c2211dffa360fd6d3a969d99bacb1208898c9947dd0756079feed873  oracle/0003/evidence/2026-09-06-ac10-review-7/AC-EVIDENCE.md
 8a6645afe2bcb45070086178cfa7aa30a1bc93c98267a2cdf57869690b881d27  oracle/0003/evidence/2026-09-06-ac10-review-7/FINDINGS.md
 797551b4276a3b40d437fd89b06ac9d844a5f77fb8b407fa33f8027d2262beb8  oracle/0003/evidence/2026-09-06-ac4-closed-map/FINDING.md
+8f3ad474eb6bc2f983f74cea4c235e8b2817d351b86f6a957605fd10e5dea573  oracle/0003/evidence/2026-09-06-ac5-possible-vs-absent/FINDING.md
+dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2  oracle/0003/evidence/2026-09-06-ac5-possible-vs-absent/GOVERNOR-VERIFICATION.md
 e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144  oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md
 dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86  oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md
 1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e  oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md

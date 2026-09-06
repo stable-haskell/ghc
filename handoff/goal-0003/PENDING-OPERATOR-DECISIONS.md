@@ -127,11 +127,32 @@ So the choice is between:
 * **Recording AC5 as PARTIAL** in the completion record, naming one of eight,
   and letting a later goal close it.
 
-I am not choosing. What I have done is stop the completion draft from calling
-AC5 DEMONSTRATED on a test count, and commission an analysis separating which
-of the seven are IMPOSSIBLE under this encoding from any that are merely
-ABSENT and could be written. That distinction is the whole decision, and it
-will be recorded in `evidence/2026-09-06-ac5-possible-vs-absent/`.
+**The analysis is done, and it splits four ways rather than two:**
+
+    ALREADY-REJECTED by the validator          1   referential
+    ABSENT but visible to the ADAPTER          4   arity, RuntimeRep,
+                                                   case/tag, control-flow
+    IMPOSSIBLE under any reading               2   safe-point/live-root,
+                                                   trace-descriptor
+    REJECTED, but by the adapter not validator 1   FFI-profile (labels only)
+
+Evidenced, not argued: `Arity=` appears 16 times in the corpus dumps, `case`
+13, `let` 20 — so four classes are visible to `refuse.py`, which reads the
+dump. Safe points and trace descriptors score **zero** on every token either
+concept would leave, in all seven dumps.
+
+**And the analysis found a tension nobody had noticed.** AC5 says "rejected
+before codegen" and does not say WHERE. `GOAL-0003-FREEZE.md` item 3 says it
+means *the validator* refuses. Those disagree for exactly the four ABSENT
+classes: read AC5 alone and they are writable work in the adapter; read the
+freeze and they need a v1 encoding change, which is a version bump.
+
+The freeze is one of the five frozen normative documents, so the stricter
+reading currently binds — which silently converts four classes from "work
+someone could do" into "requires changing v1". That is the decision, and it
+was being made by a sentence in a freeze document rather than by you.
+
+Full split in `evidence/2026-09-06-ac5-possible-vs-absent/`.
 
 ## 8. Two flaky tests needing OPPOSITE remedies
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7344,
+  "file_count": 7346,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 8465,
-      "sha256": "80592bcb18d1de56b99d2cef973714d3f96f1be857e7453b27f63041c380ce68"
+      "bytes": 9590,
+      "sha256": "e2c9803afbbf2c3e23b50f4beb7511278d8ad0ee3b752b7a0a83ac1e5ed2ec3c"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33323,6 +33323,16 @@
       "path": "oracle/0003/evidence/2026-09-06-ac4-closed-map/FINDING.md",
       "bytes": 11066,
       "sha256": "797551b4276a3b40d437fd89b06ac9d844a5f77fb8b407fa33f8027d2262beb8"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-ac5-possible-vs-absent/FINDING.md",
+      "bytes": 10585,
+      "sha256": "8f3ad474eb6bc2f983f74cea4c235e8b2817d351b86f6a957605fd10e5dea573"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-ac5-possible-vs-absent/GOVERNOR-VERIFICATION.md",
+      "bytes": 2542,
+      "sha256": "dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md",
