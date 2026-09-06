@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7292,
+  "file_count": 7294,
   "files": [
     {
       "path": ".envrc",
@@ -33308,6 +33308,16 @@
       "path": "oracle/0003/evidence/2026-09-06-h8-clean-checkout/ANALYSIS.md",
       "bytes": 3493,
       "sha256": "2716ce7c46b849a4c3df54b30ea4412cc836879d6177f840d7c154bafcf4cc6c"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-oracle-provenance-drift/FINDING.md",
+      "bytes": 2595,
+      "sha256": "888b0e2e1105f3bc87379a94f0814d1c49c38a0fe657e685fd6f3cf1302a4d77"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-oracle-provenance-drift/GOAL-0004-FREEZE-INVENTORY.md",
+      "bytes": 25182,
+      "sha256": "65224e9cace8a635543565256f1ca192b57a54b60c0f8734cdacf9faa6efb734"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-periodic-review-819/FINDINGS.md",
