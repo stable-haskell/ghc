@@ -175,3 +175,41 @@ The hook test's single observed failure is UNRESOLVED and needs no decision:
 0/150 across five populations, and the hypothesised mechanism is ruled out —
 `path-info` stays under 1.2s while a phase0 eval runs, and the target that runs
 that test completes before the long-eval targets begin.
+
+## 9. AC1 names seven categories and four are described — the AC5 question again
+
+Evidence: `oracle/0003/evidence/2026-09-06-ac1-seven-categories/FINDING.md`.
+
+AC1 requires the spec to describe every **node, representation, ID, edge,
+safe-point, feature and error condition** the corpus uses. Graded against
+source: four described, one partial, one unused, one scope.
+
+* **representation — PARTIAL.** `Addr#` occurs 42 times across all seven
+  modules. R4.2 names two unboxed shapes and `Addr#` is not among them. The
+  spec's single mention is §6's reserved `casts` feature, describing
+  `int2Addr#`/`addr2Int#` as UNRESOLVED — a different thing from the corpus's
+  `$tc'One1 :: GHC.Internal.Prim.Addr#` type annotation.
+* **node — SCOPE.** ADR 0009's inventory counted `case` and `let`; its
+  decision paragraph deliberately did not take them, while taking
+  `let-no-escape` (now R4.4). Reopening that is an encoding change.
+* **safe-point — UNUSED.** A reserved §6 name is not a description.
+
+Neither gap reaches a v1 document: `stg` records carry a sha256 digest, so
+`validate.py` has **0** hits for `Addr` while `refuse.py` has **7**.
+
+**This is AC5's question in a second place.** The criterion is phrased against
+artifacts the encoding does not carry, and the answer changes with which
+document you read as binding. Two ways to settle it, and it is your call:
+
+1. **AC1 is correctly scoped** — "describes what the corpus uses" means what
+   v1 CARRIES, and a documented deliberate non-specification (§6 + `refuse.py`)
+   counts as describing. AC1 returns to DEMONSTRATED and the wording should say
+   so explicitly, so the next reviewer does not re-find this.
+2. **AC1 is literally unmet** — three of seven categories are not descriptions.
+   Closing it means either a spec rule for `Addr#` (a digest-updating edit to a
+   frozen document) or an AC1 rewording (a criteria change, which needs you).
+
+Recommended: (1), with the wording fixed. The scope decision in ADR 0009 is
+real, deliberate and defensible; what is not defensible is AC1 being recorded
+DEMONSTRATED while its literal text is not met, because that hides the
+decision — the same way `GOAL-0003-FREEZE.md` was quietly deciding AC5.

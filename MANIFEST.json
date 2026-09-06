@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7348,
+  "file_count": 7349,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 9590,
-      "sha256": "e2c9803afbbf2c3e23b50f4beb7511278d8ad0ee3b752b7a0a83ac1e5ed2ec3c"
+      "bytes": 11813,
+      "sha256": "d8c156c7052c22acc1c465208a3d1dda9c3ea0084f433134a32a14fe844ec955"
     },
     {
       "path": "inputs/01-source-cross-review.md",
@@ -33275,6 +33275,11 @@
       "sha256": "e258b6b7275c1454829e29e09d44f9e73261b10c797f6197f4c2931a5caba073"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac1-seven-categories/FINDING.md",
+      "bytes": 3871,
+      "sha256": "d7f9a40fc6a8225b6cf44f8d2ddf8b729e013917a6f17b169699c1431eb9750c"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-ac10-review-1/FINDINGS.md",
       "bytes": 3820,
       "sha256": "e55fa49750d32ed20aace6c1a09c33eef45234f2a46cd6c5e729b4d83a375ae9"
@@ -33361,8 +33366,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 7731,
-      "sha256": "417c829f0d20b1eb1edd03717d2df86b13892f5b6c942877a51f1716b5348fcc"
+      "bytes": 8433,
+      "sha256": "3b6ac159a35aafa77d943a88cb7d137266b7357f6f4d21ac6a8351099925ab60"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",

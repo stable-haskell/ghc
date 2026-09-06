@@ -14,7 +14,7 @@ EXIT 0, 294 tests (70 / 31 / 18 / 175).
 
 | AC | State | Rests on |
 |---|---|---|
-| 1 | DEMONSTRATED | every rule cites an artifact; the rule set is pinned; each rule's TEXT frozen by digest, the text outside every rule frozen too, and the section arrangement pinned so a heading move cannot relocate a rule |
+| 1 | **PARTIAL — 4 of 7 categories described** | Every rule cites an artifact; the rule set is pinned; each rule's TEXT frozen by digest, the text outside every rule frozen too, and the section arrangement pinned so a heading move cannot relocate a rule. But AC1 names SEVEN categories, and graded: ID, edge, error condition and feature are described; **representation is PARTIAL** (`Addr#` occurs 42× across all seven modules, and the spec's one mention is a §6 reserved feature name about *casts*); safe-point is a reserved name, not a description; and **node is a scope decision** ADR 0009 took deliberately — its inventory counted `case`/`let` and its decision paragraph did not take them. Neither the representation nor the node row reaches a v1 document at all: `stg` records carry a digest, so `validate.py` has 0 hits for `Addr` while the adapter has 7. Same criteria question as AC5, §9 of the operator handoff |
 | 2 | DEMONSTRATED | `test_canonical`, 8 tests; parse→write byte-stable and idempotent, with a live control |
 | 3 | DEMONSTRATED | golden bundle validates rc 0; no GHC-identity special case (`test_validate`, `test_boundary`) |
 | 4 | DEMONSTRATED | one negative fixture per rule; `_assert_only` asserts each trips EXACTLY its own rule |
