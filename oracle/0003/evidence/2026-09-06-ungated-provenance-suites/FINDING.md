@@ -79,3 +79,53 @@ cannot escape the gate.
 Recorded for the operator. The question worth answering is whether those 47
 should pass on master at all — if they should, this is a live regression nobody
 was watching; if they should not, they belong behind a target that says so.
+
+## LOCATED: one commit, two independent regressions
+
+A correct bisect over the 75-commit range narrows to a single commit.
+
+    GOOD  0b15e3df3  (parent)
+    BAD   510e8193d  Wire libffi no_out_optp rsp semantic helper 594d9b63
+                     to native-ghc.   nix/optp_out_stable.py +1298 lines
+
+Three of three sampled modules that exist at the parent pass there and fail at
+this commit. Two separate faults, in different test classes, so neither masks
+the other.
+
+### A. A pin with 36 copies and no single source of truth
+
+`nix/optp_out_stable.py` is hashed and the digest pinned literally in test
+modules. The commit changed the file, so the digest moved
+`de900dd4…` -> `594d9b63…`, and updated the pin in **2** modules. **34** still
+carry the old digest today:
+
+    pinning NEW (594d9b63):  2 modules
+    pinning OLD (de900dd4): 34 modules
+
+That is an exact grep count, not a sample. It is the dominant cause of the 46
+failures, and it is mechanical: the value has 36 homes and nothing requires
+them to agree. The commit's own subject line quotes the new digest, so the
+author knew the value moved; what was missing was any way to find the other 34.
+
+### B. A refusal that no longer happens
+
+Independently, `BaseSemanticNegativeTests` fails 1 of 6 with
+
+    test_library_probe_false_without_x_no_implicit_prelude
+    AssertionError: OptPOutStableError not raised
+
+The test asserts `transform()` refuses with `error_code == "missing-source"`.
+It does not refuse. This is a behaviour change, not stale bookkeeping, and it
+is in the fail-OPEN direction: a case that was refused is now accepted.
+
+Whether the new behaviour is correct is Goal 0020's call, not this goal's, and
+I am not adjudicating stage2 OptP semantics here. What is in scope to say is
+that the change went unrecorded and unnoticed for 675 commits **because none of
+these 34 modules is named in the Makefile**. A fail-open change to a refusal
+path is exactly what a gate exists to catch.
+
+### The structural point
+
+Both faults share one root: a value with 36 copies, guarded by tests that
+nothing runs. Fixing the 34 pins without gating them restores green and
+restores the same blindness. The gate is the fix; the pins are the symptom.
