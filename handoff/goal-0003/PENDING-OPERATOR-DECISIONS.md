@@ -37,7 +37,7 @@ never change acceptance criteria myself.
 | ~~4~~ | **CLOSED with §6.** The walk now covers every tracked `.md` outside `oracle/`, not 3 files; verified catching a contradiction planted in `docs/roadmap/` — the class of directory it did not read. | none needed | done |
 | **5** | `pretty`/`feature-inventory` render a refused document silently. The rc 0 is deliberate and correct; only the SCOPING is open. | `publishes=True` for those two only; `diff` keeps its scoping. | 2 lines **+ 1 assertion inverted** — I applied it and measured; my earlier claim that it avoided that was wrong |
 | ~~6~~ | **CLOSED.** Pattern narrowed to the four real statuses and conditionals excluded: the sweep went **8 findings → 2**, both genuine and now stale-marked. No existing assertion inverted — measured, all 10 tests pass. | none needed | done |
-| **8** *(half open)* | Two flaky tests need opposite remedies. **156 draws, 0 reproductions** — incl. 24 full `foundation-tests` runs, the condition it has only ever failed in. Rate bounded at ~3/24 = 12.5%, which does NOT contradict the three sightings. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
+| **8** *(half open)* | Two flaky tests need opposite remedies. **170 draws over 4 conditions, 0 reproductions** — including the nix-concurrency hypothesis, now tested and NOT supported. Draws are exhausted as an instrument; the ask is now **instrument the test**, not choose a remedy. Was: **156 draws, 0 reproductions** — incl. 24 full `foundation-tests` runs, the condition it has only ever failed in. Rate bounded at ~3/24 = 12.5%, which does NOT contradict the three sightings. **Re-measured on the idle machine**: median 85.4s → **1.11s**, 0/12 failures, and 10 deliberate hogs reproduce 8.4× of the slowdown on demand. The 120s deadline has ~100× headroom, not marginal. | No remedy needed for the timeout; it was the environment. Re-derive anything resting on those wall-clock numbers. | nothing — measured |
 
 **If you answer only one, make it §11.** It is the single blocker on AC10, and
 the other eleven are closable work.
@@ -726,6 +726,43 @@ full foundation module set, at either load. What remains: something present in
 `check-report` and absent here — most plausibly concurrency with the nix
 checks, which is the one thing 24 bare `foundation-tests` runs do not
 reproduce.
+
+### The nix-concurrency hypothesis, tested and NOT supported
+
+My own analysis left one candidate standing: *"something in `check-report` and
+absent here, most plausibly concurrency with the nix checks."* That was a
+hypothesis, so it was tested — `make foundation-tests` run with
+`nix-realization-evaluate-check` and `d9c-attribution-probe-check` executing
+concurrently, which is the shape of the real gate:
+
+    14 runs, foundation-tests concurrent with two nix checks    0 failures
+
+The concurrent checks demonstrably ran (28 logs, the d9c one 123 KB each run),
+so the condition was applied and not merely intended.
+
+**Cumulative: 170 draws across four conditions, zero reproductions.**
+
+    isolated, the test alone            120     0
+    isolated, under 10 busy-loops        60     0   (relabelled; see below)
+    the suite alone                      12     0
+    full foundation-tests                24     0
+    foundation-tests + 2 nix checks      14     0
+
+Against **three sightings**, every one inside a full `check-report`.
+
+**Draws are now exhausted as an instrument, and that is the finding.** 0 in 14
+bounds the concurrent condition at ~3/14 ≈ 21%; 0 in 170 bounds the tested
+conditions at ~1.8%. Neither contradicts three sightings — a rate of 1% would
+produce them and would need roughly 300 draws to show up once. Continuing to
+draw is no longer informative.
+
+**What would settle it, and it is not more runs.** Instrument the test:
+`_descendant_count` is asserted to have been called, so record WHEN the
+supervisor takes its first sample relative to the child's exit, and log both
+on failure. Three sightings with a timestamp each would identify the window;
+170 silent passes do not. That is a test change — it adds instrumentation to
+an existing test — so it is yours, and it is a smaller and more useful ask
+than the remedy choice this row originally posed.
 
 **So the honest state is UNRESOLVED, with the mechanism narrowed.** It is not
 reproducible in isolation at any load I applied; it has only ever been seen
