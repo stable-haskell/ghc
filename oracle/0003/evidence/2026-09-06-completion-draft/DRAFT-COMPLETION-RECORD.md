@@ -24,8 +24,8 @@ Measured at `4103e6b2`.
 | 9 | DEMONSTRATED | one dataclass carries document meaning, however the decorator is spelled |
 | 10 | **NOT SATISFIED** | eleven rounds; round 11 returned BLOCKED BY 1 HIGH, now repaired; round 12 pending |
 
-Reproduce: `make adapter-tests` — EXIT 0, **283 tests** across adapter /
-identity / sentinel / jstg (66+29+18+170 = 283). This figure moves whenever a
+Reproduce: `make adapter-tests` — EXIT 0, **289 tests** across adapter /
+identity / sentinel / jstg (70+31+18+170 = 289). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

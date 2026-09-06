@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7336,
+  "file_count": 7337,
   "files": [
     {
       "path": ".envrc",
@@ -33252,7 +33252,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 6233,
-      "sha256": "f59acf89f27c6f535ef00ab2a06626051841820d76d8efb2962c178ec7468435"
+      "sha256": "13881af00382067e32cc66fc7d8c625ade7098e97fb8bc5be3ed7854ba1ee888"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33315,9 +33315,14 @@
       "sha256": "8a6645afe2bcb45070086178cfa7aa30a1bc93c98267a2cdf57869690b881d27"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md",
+      "bytes": 9439,
+      "sha256": "dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 4193,
-      "sha256": "697affce5f9f5933d34ac012cb29511a574bdb0498c8edf42bfcc1650a7577f2"
+      "sha256": "f4fdcb09192f6dd57208664c886353730aa87def26cb732160361f43f5f9cfee"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33751,8 +33756,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 34211,
-      "sha256": "c7b577cdaeb00ffdd38577497d98950256d03ce44d324b05318bf33df1f085fe"
+      "bytes": 37428,
+      "sha256": "b57eb5d321da8b868043b1e72028f0a0a3b96c6ee029f50a28545e0b03c11c82"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -34306,8 +34311,8 @@
     },
     {
       "path": "patches/ghc/identity/test_boundary.py",
-      "bytes": 6285,
-      "sha256": "5ef3e7299d705e55a5a7cd21b03d1cb5431c74eaa93f6cdc9868ad6e4f46d70c"
+      "bytes": 7720,
+      "sha256": "dee94eed6111487c36292af02b4582b660c7927ce9cb0e174f0851a0bde72b91"
     },
     {
       "path": "patches/ghc/identity/test_identity.py",

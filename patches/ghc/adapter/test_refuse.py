@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import bundle  # noqa: E402
 import refuse  # noqa: E402
 
 ROOT = HERE.parents[2]
@@ -645,6 +646,70 @@ class R43IntroducedFormLineTests(unittest.TestCase):
         loc = refuse.source_location(CORPUS / "C7Reject.hs", "unpackClosure#")
         self.assertTrue(loc.startswith("C7Reject.hs:"), loc)
         self.assertGreater(int(loc.rsplit(":", 1)[1]), 0, loc)
+
+
+class ForeignAllowlistIsPinnedTests(unittest.TestCase):
+    """A class sweep found this: a live check whose constant no test pins.
+
+    `ALLOW_FOREIGN` is EMPTY, and empty is the policy -- an unclassified
+    foreign call is refused. Measured: adding `"strlen"`, a label the suite
+    actually observes in a real dump, SURVIVED all four suites.
+    `test_real_compiler_ffi_label_is_seen` checks only that `foreign_heads`
+    SEES `strlen`, never that `classify_text` refuses it, so the allowlist can
+    grow without a test dying.
+
+    Same shape as `STATUS_ARITY["REFUSE"]`: a real check, a real constant, and
+    no fixture over the arm that matters.
+    """
+
+    def test_the_foreign_allowlist_is_empty_and_stays_empty(self) -> None:
+        self.assertEqual(
+            set(refuse.ALLOW_FOREIGN), set(),
+            "ALLOW_FOREIGN gained an entry. v1 classifies no foreign call as "
+            "admissible; a label added here is refused nowhere else.")
+
+    def test_an_allowlisted_foreign_label_would_be_ADMITTED(self) -> None:
+        """The consequence, so the pin above is not merely a value check."""
+        text = (HERE / "fixtures/foreign-prim-real.txt").read_text()
+        # The real fixture carries stg_unpackClosurezh as well, and DENY_FOREIGN
+        # is checked first, so it refuses for that label and says nothing about
+        # strlen. Strip it, so what remains isolates the arm under test --
+        # otherwise this passes for the wrong reason.
+        isolated = "\n".join(l for l in text.splitlines()
+                             if "unpackClosure" not in l)
+        self.assertIn("strlen", refuse.foreign_heads(isolated),
+                      "premise: the stripped fixture must still carry strlen")
+        self.assertEqual(
+            [h for h in refuse.foreign_heads(isolated) if h in refuse.DENY_FORMS],
+            [], "premise: no denied form remains, or the refusal below is "
+                "about the wrong label")
+
+        verdict, msg = refuse.classify_text(
+            "C5Unar", isolated, ROOT / "oracle/0002/corpus/C5Unar.hs")
+        self.assertEqual(verdict, "REFUSE", msg)
+        self.assertIn("strlen", msg)
+        self.assertIn("unclassified-foreign-call", msg)
+
+
+class AbsolutePathDetectorTests(unittest.TestCase):
+    """`bundle.ABSPATH` is a live leak detector its own tests never exercise.
+
+    Widening `{2,}` to `{99,}` -- so a path needs ninety-nine segments before
+    it counts -- SURVIVED the whole gate. The emitter's absolute-path arm could
+    be disabled by a one-character edit.
+    """
+
+    def test_a_two_segment_absolute_path_is_detected(self) -> None:
+        self.assertTrue(bundle.ABSPATH.search("/Users/someone"),
+                        "ABSPATH no longer matches a two-segment absolute path")
+
+    def test_the_quantifier_still_admits_short_paths(self) -> None:
+        """The mutation that survived: requiring more segments than exist."""
+        for path in ("/a/b", "/nix/store", "/Users/angerman/Projects"):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    bundle.ABSPATH.search(path),
+                    f"{path!r} is an absolute path and must be detected")
 
 
 class AllowlistIsPinnedFromItsOwnSuiteTests(unittest.TestCase):

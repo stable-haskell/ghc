@@ -157,5 +157,36 @@ class EmitSuffixCoverageTests(unittest.TestCase):
         self.assertEqual(rc, 0, "the real refusal reason must not trip the Cmm scan")
 
 
+class BoundaryConstantsArePinnedTests(unittest.TestCase):
+    """A class sweep found two live checks whose constants no test pins.
+
+    `ALLOWED_GHC_MODULES` is EMPTY, and empty IS the policy: no GHC internal
+    is an allowed import. Adding `"GHC.Stg"` SURVIVED all four suites, because
+    the internal-import tests inject `GHC.Exts.Heap` and never assert the
+    allowlist is empty.
+
+    `SCAN_SUFFIX` decides which files are scanned at all. Dropping `".py"`
+    SURVIVED, so a Python file carrying a forbidden token would not be looked
+    at -- the existing tests inject `.hs`, `.txt` and `.refuse`.
+
+    Both are the shape the sweep was looking for: a real check, a real
+    constant, and no fixture over the constant itself.
+    """
+
+    def test_no_ghc_module_is_allowlisted(self) -> None:
+        self.assertEqual(
+            set(boundary.ALLOWED_GHC_MODULES), set(),
+            "ALLOWED_GHC_MODULES gained an entry; the backend boundary "
+            "forbids GHC internals, and an entry here admits one silently")
+
+    def test_every_source_suffix_that_can_carry_a_token_is_scanned(self) -> None:
+        for suffix in (".hs", ".py", ".java"):
+            with self.subTest(suffix=suffix):
+                self.assertIn(
+                    suffix, boundary.SCAN_SUFFIX,
+                    f"{suffix} left SCAN_SUFFIX; a file of that kind carrying "
+                    "a forbidden token would not be scanned at all")
+
+
 if __name__ == "__main__":
     unittest.main()
