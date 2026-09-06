@@ -295,6 +295,32 @@ class ValidateTests(unittest.TestCase):
             canonical.Bundle(self.model.magic, self.model.headers, recs),
             "R3.3")
 
+    def test_R3_3_ref_record_with_one_endpoint(self) -> None:
+        """AC10 round 5 HIGH 6. Round 4 added the arity check for THREE kinds
+        and fixtures for two: dropping `"ref": 2` from RECORD_ARITY survived.
+        Round 4's own closing matrix claimed every row was killed by its own
+        fixture; this row had none."""
+        recs = tuple((k, (f[0],) if k == "ref" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.3")
+
+    def test_R3_3_ref_record_with_a_trailing_field(self) -> None:
+        recs = tuple((k, (f + ("junk=whatever",)) if k == "ref" else f)
+                     for k, f in self.model.records)
+        self._assert_only(
+            canonical.Bundle(self.model.magic, self.model.headers, recs),
+            "R3.3")
+
+    def test_R3_4_status_record_with_zero_fields(self) -> None:
+        """HIGH 3, the live fail-open: a bare `status` line validated CLEAN
+        while bare stg/export/ref were all refused. RECORD_ARITY cannot hold
+        status, whose two productions differ in length, so it kept a
+        `continue` -- and skipping a malformed record is how it becomes
+        invisible."""
+        self._assert_only(_add(self.model, "status", ()), "R3.4")
+
     def test_R2_3_a_dotted_module_name_is_refused(self) -> None:
         """§6 reserves `hierarchical-modules`; validate.py:IDENTITY is the only
         thing refusing them, and widening it to allow dots survived every test

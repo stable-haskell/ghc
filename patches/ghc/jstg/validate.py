@@ -229,6 +229,14 @@ def validate(b: canonical.Bundle) -> Result:
     seen_status: list[str] = []
     for f in _records(b, "status"):
         if not f:
+            # AC10 round 5, HIGH 3 -- the un-swept sibling of round 4's arity
+            # fix. RECORD_ARITY covers stg/export/ref but cannot cover status,
+            # whose two productions have different lengths, so status kept its
+            # `continue` and a bare `status` line validated CLEAN while all
+            # three siblings were refused. Skipping a malformed record is how
+            # it becomes invisible.
+            r.fail("R3.4", "status record carries no fields; R3.4 gives two "
+                           "productions and an empty record matches neither")
             continue
         if f[0] in seen_status:
             r.fail("R3.4", f"module {f[0]!r} has more than one status")

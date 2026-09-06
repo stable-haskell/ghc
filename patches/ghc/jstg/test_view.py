@@ -157,8 +157,15 @@ class DiffTests(unittest.TestCase):
         invisible: duplicating a record compared equal."""
         other = canonical.Bundle(self.model.magic, self.model.headers,
                                  self.model.records + self.model.records[:1])
-        self.assertNotIn("not different",
-                         view.diff(self.model, other, "a.txt", "b.txt"))
+        text = view.diff(self.model, other, "a.txt", "b.txt")
+        self.assertNotIn("not different", text)
+        # Round 5 HIGH 1: assertNotIn alone is satisfied by an EMPTY report,
+        # and that is exactly what diff produced -- a difference announced
+        # with nothing listed. Assert the report SAYS something, as
+        # test_a_changed_magic_is_not_order_only already did.
+        body = [l for l in text.splitlines() if not l.startswith("diff ")]
+        self.assertTrue(body, f"difference reported with an empty body: {text!r}")
+        self.assertIn("record", body[0])
 
     def test_an_added_unrecognised_record_is_a_difference(self) -> None:
         """R1.5 makes a reader PRESERVE unrecognised records. Reporting a
@@ -167,8 +174,11 @@ class DiffTests(unittest.TestCase):
         other = canonical.Bundle(
             self.model.magic, self.model.headers,
             self.model.records + (("weird", ("a", "b")),))
-        self.assertNotIn("not different",
-                         view.diff(self.model, other, "a.txt", "b.txt"))
+        text = view.diff(self.model, other, "a.txt", "b.txt")
+        self.assertNotIn("not different", text)
+        body = [l for l in text.splitlines() if not l.startswith("diff ")]
+        self.assertTrue(body, f"difference reported with an empty body: {text!r}")
+        self.assertIn("weird", text)
 
     def test_digest_change_is_reported(self) -> None:
         recs = []
@@ -245,7 +255,8 @@ class ReadFailureTests(unittest.TestCase):
 
     def _nonutf8(self, d: Path) -> Path:
         q = d / "not-utf8.txt"
-        q.write_bytes(b"JSTG/1\n\xff\xfe\x00binary\n")
+        q.write_bytes(b"GHC-JVM-ADAPTER-BUNDLE-v0\n"
+            b"unit=\xff\xfe\x00main\n")
         return q
 
     def test_pretty_on_non_utf8_fails_closed(self) -> None:

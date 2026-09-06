@@ -8,6 +8,8 @@ Spec R1.6 / AC9: one model, one parse.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 import canonical
 
 DIGEST_PREFIX = 12
@@ -117,6 +119,12 @@ def pretty(b: canonical.Bundle, name: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
+def _show(rec: tuple) -> str:
+    """A record as one readable line: kind then fields."""
+    kind, fields = rec
+    return " ".join((kind,) + tuple(fields)) if fields else kind
+
+
 def _semantic(b: canonical.Bundle) -> tuple:
     """Order-insensitive projection of the fields diff reports.
 
@@ -212,5 +220,19 @@ def diff(
             lines.append(f"added digest {m} {_abbrev(db[m])}")
         elif m in da and m not in db:
             lines.append(f"removed digest {m} {_abbrev(da[m])}")
+
+    # Every projection above goes through set() or dict(), so multiplicity,
+    # unrecognised kinds, bare lines and fields past the projected ones are
+    # invisible to the REPORT even though _semantic sees them. Round 5 found
+    # diff announcing a DIFFERENCE with an entirely empty body in 9 of 12
+    # classes -- a duplicated record, an added unknown kind, a trailing field.
+    # An operator reading that concludes the documents match. They do not.
+    # Round 4 repaired the oracle and left the report; this is that sweep.
+    if len(lines) <= (1 if (name_a or name_b) else 0):
+        ca, cb = Counter(a.records), Counter(b.records)
+        for rec, n in sorted((cb - ca).items()):
+            lines.append(f"added record x{n} {_show(rec)}")
+        for rec, n in sorted((ca - cb).items()):
+            lines.append(f"removed record x{n} {_show(rec)}")
 
     return "\n".join(lines) + "\n"

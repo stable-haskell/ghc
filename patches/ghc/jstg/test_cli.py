@@ -66,7 +66,8 @@ class CliDiagnosticTests(unittest.TestCase):
         import tempfile
         d = tempfile.TemporaryDirectory()
         q = Path(d.name) / "not-utf8.txt"
-        q.write_bytes(b"JSTG/1\n\xff\xfe\x00binary\n")
+        q.write_bytes(b"GHC-JVM-ADAPTER-BUNDLE-v0\n"
+            b"unit=\xff\xfe\x00main\n")
         return d, q
 
     def test_non_utf8_fails_closed_at_the_validate_site(self) -> None:

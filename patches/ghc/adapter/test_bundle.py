@@ -127,6 +127,40 @@ class BundleContentSensitivityTests(unittest.TestCase):
                 text += "C1Prim.extraLocal = \\r [d] +## [d d];\n"
             (dest / src.name).write_text(text)
 
+    def _copy_with_same_line_count_edit(self, dest: Path) -> None:
+        """Change body CONTENT without changing the line COUNT."""
+        for src in DUMPS.glob("*-stg.txt"):
+            text = src.read_text()
+            if src.name == "C1Prim-stg.txt":
+                assert "+## [" in text, "fixture anchor moved"
+                text = text.replace("+## [", "+#  [", 1)
+            (dest / src.name).write_text(text)
+
+    def test_digest_tracks_body_CONTENT_not_merely_its_length(self) -> None:
+        """AC10 round 5, HIGH 4.
+
+        test_body_change_changes_the_bundle APPENDS a line, so it varies
+        content and length together and cannot separate them: replacing the
+        digest with a line COUNT survived it. That is Goal 0002's F2 at
+        reduced strength -- "a raw-closure primop can pass AC6 while leaving
+        the published hash untouched" -- and the control written to stop F2
+        recurring could not see it. This edit keeps the line count identical.
+        """
+        real = bundle.build_text(CORPUS, DUMPS)
+        with tempfile.TemporaryDirectory() as td:
+            other = Path(td)
+            self._copy_with_same_line_count_edit(other)
+            a = (DUMPS / "C1Prim-stg.txt").read_text()
+            b = (other / "C1Prim-stg.txt").read_text()
+            self.assertEqual(len(a.splitlines()), len(b.splitlines()),
+                             "the edit changed the line count; it must not")
+            self.assertNotEqual(a, b, "the edit changed nothing")
+            mutated = bundle.build_text(CORPUS, other)
+        self.assertNotEqual(
+            real, mutated,
+            "the bundle digest is blind to body CONTENT: an edit that keeps "
+            "the line count identical left it unchanged")
+
     def test_body_change_changes_the_bundle(self) -> None:
         real = bundle.build_text(CORPUS, DUMPS)
         with tempfile.TemporaryDirectory() as td:

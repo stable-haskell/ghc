@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7285,
+  "file_count": 7286,
   "files": [
     {
       "path": ".envrc",
@@ -33260,6 +33260,11 @@
       "sha256": "b4b171e16c67419cc80b2903939d4aac69e694915bb83d65152f62e9bf62cef7"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-06-ac10-review-5/FINDINGS.md",
+      "bytes": 5482,
+      "sha256": "cf8cfb1077961f50a5af835059d434a9a91288ddd7c62b3258882600cb0ee0b4"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
       "bytes": 3908,
       "sha256": "4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96"
@@ -33516,13 +33521,13 @@
     },
     {
       "path": "patches/ghc/adapter/test_bundle.py",
-      "bytes": 10091,
-      "sha256": "106b7c939d0f18cb16cfb0a9e32abc37981c12442f2e2b22e592d72d921f9a2f"
+      "bytes": 11847,
+      "sha256": "ccf7109a4406ab185cfc535773238efba45b7e78f4ba32c3b6050c8857d0f394"
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 24195,
-      "sha256": "faeaadfe82bf3fe6879d18e8ab00628cae3c5051cd29f813ca9ae8486080375a"
+      "bytes": 25728,
+      "sha256": "d184a6a4756b45f208e006180fd232336cd43344a151975b89391a3041e56017"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",
@@ -34111,8 +34116,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli.py",
-      "bytes": 14374,
-      "sha256": "7dfc34d67f961b34a324d17c7b9f8adf5e422586844a6c094df54dd50f38f59b"
+      "bytes": 14412,
+      "sha256": "e8cfa4537cc41c60f769d1f781369830412145612cf26f315b92e582f6bfb8a1"
     },
     {
       "path": "patches/ghc/jstg/test_features.py",
@@ -34141,23 +34146,23 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 21538,
-      "sha256": "75e3aefa0e928fc4cf8f4216d09c772ed9a9068c041aa0d807476d507a37fff8"
+      "bytes": 22862,
+      "sha256": "ebc1602f3de397311506fc42feb86ef195728251f8e045ab07152c47e5cb0874"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
-      "bytes": 11718,
-      "sha256": "f9e97611410382b75969cf447056d8feb2a9d39c2da12e220abebe64644009aa"
+      "bytes": 12422,
+      "sha256": "04d00dc67a22b5d5ec6208d8c7026679603c6047152f13980c9aa82df64874d3"
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 13886,
-      "sha256": "bf469cfddf4561644b711b2e07595acd3ce7ae17e20c8b28f7ab5c1a1621968a"
+      "bytes": 14468,
+      "sha256": "cde5e102347e4a9fda9dd34dd16cd3697179d236b784c61c8ab1dbbd34d9491c"
     },
     {
       "path": "patches/ghc/jstg/view.py",
-      "bytes": 6919,
-      "sha256": "685b45496eb9d3ad1abe2b54126170d2405ba762935d6dc6c4e3ea075bb3c604"
+      "bytes": 7995,
+      "sha256": "152f1be1ebe739a8ac578d2506166ba72adb21c7babc3cafd123ccd0270447bc"
     },
     {
       "path": "patches/ghc/plugin/Ac8Frontend.hs",
@@ -34486,8 +34491,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 9245,
-      "sha256": "8bedb0c8f09427ab7f06adaa40c4ebff3920f0f9eaa4fe7432fb329cedfaeb4b"
+      "bytes": 9957,
+      "sha256": "b2bedfede8f8862e39be22985e38c992795d85c977cdedd27ba838dbf7875222"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",

@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import os
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -25,6 +27,23 @@ SKIP_DIR_NAMES = {
 
 
 MANIFEST_EXCLUDE = {"SHA256SUMS", "MANIFEST.json", "state/leases.json"}
+
+
+# 2026-09-06. This script dominates `make check`: three gate runs were killed
+# waiting on it. Per-phase wall time, default OFF, enabled with
+# VALIDATE_HANDOFF_TIMING=1. Instrument first, measure second, hypothesise
+# third -- a code read is not a profile.
+_TIMING = os.environ.get("VALIDATE_HANDOFF_TIMING") == "1"
+_T_LAST = time.perf_counter()
+
+
+def _phase(name):
+    global _T_LAST
+    if not _TIMING:
+        return
+    now = time.perf_counter()
+    print(f"[timing] {name}: {now - _T_LAST:.3f}s", file=sys.stderr)
+    _T_LAST = now
 
 
 def iter_repo_files():
@@ -207,11 +226,14 @@ def sha256(path):
             h.update(chunk)
     return h.hexdigest()
 
+_phase("goal-and-doc-checks")
 manifest_path = ROOT / "MANIFEST.json"
 if manifest_path.exists():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     entries = {x["path"]: x for x in manifest.get("files", [])}
+    _phase("manifest-load")
     actual_paths = iter_handoff_paths()
+    _phase("git-ls-files")
     for rel in actual_paths:
         path = ROOT / rel
         e = entries.get(rel)
@@ -222,6 +244,7 @@ if manifest_path.exists():
                 errors.append(f"manifest size mismatch {rel}")
             if e.get("sha256") != sha256(path):
                 errors.append(f"manifest hash mismatch {rel}")
+    _phase("per-file-stat-and-sha256")
     extra = sorted(set(entries) - set(actual_paths))
     for rel in extra:
         errors.append(f"manifest contains absent file {rel}")
@@ -229,6 +252,7 @@ if manifest_path.exists():
         errors.append("manifest file_count mismatch")
 
 # Source preservation marker.
+_phase("manifest-extras")
 source = ROOT / "inputs/01-source-cross-review.md"
 if source.exists():
     text = source.read_text(encoding="utf-8")
