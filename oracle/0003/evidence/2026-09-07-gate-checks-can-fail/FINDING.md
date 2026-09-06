@@ -111,3 +111,43 @@ a live launch gate, so not catching it is right.
 Corrected in place, with the measurement and the reason the scope is right, so
 the next reader is not left choosing between two sentences. Six of seventeen
 checks now tested.
+
+---
+
+## Batch three: eight of seventeen now tested
+
+| check | mutation | result |
+|---|---|---|
+| `manifest-inputs-check` | `artifacts/native-ghc/manifest.json` `inputs[0]` → `"TAMPERED"` | **rc=2** |
+| `supervisor-launch-check` | disable the `forbidden_keys` rejection | **rc=2**, `FAIL: test_hand_promoted_note_rejected` |
+| `corpus-phase-check` | (proven earlier) `C5Unar` banner rewrite | **rc=2** |
+
+Running total, checks shown able to fail: `validate`,
+`no-tracked-build-artifacts-check`, `goal-status-consistency-check`,
+`no-live-authorized-check`, `manifest-inputs-check`,
+`supervisor-launch-check`, `corpus-phase-check` — plus `adapter-tests` and
+`foundation-tests`, which eighteen AC10 rounds have attacked directly. Nine of
+seventeen.
+
+**Untested:** `source-verify` (shown NARROW, backstopped by `validate`),
+`progress-report-check`, `nix-realization-evaluate-check`,
+`d9c-attribution-probe-check`, `phase0-ac6-check-unsoundness-check`,
+`host-link-serial-jobs-check`, `supervise-realization-check`,
+`native-ghc-recipe`.
+
+## The instrument, a sixth time — and this one is a different mistake
+
+`supervisor-launch-check` first reported **rc=0** when I disabled "the first
+raising guard" in `verify_supervisor_launch.py`. That looked like a check
+which cannot fail. It was not: the guard I disabled is one no fixture
+exercises.
+
+The five earlier instrument errors were all *mutations that silently did not
+apply*. This one applied perfectly and was simply **aimed at the wrong
+thing** — a branch the test never reaches. Mutating the property the test
+ASSERTS (`forbidden_keys`) turned it red immediately.
+
+So the rule the earlier five taught — assert your anchor applied — is
+necessary and not sufficient. A mutation can apply, change real code, and
+still prove nothing, because the question is never "did I change something"
+but "did I change the thing this check claims to catch".
