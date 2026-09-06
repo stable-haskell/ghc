@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7315,
+  "file_count": 7317,
   "files": [
     {
       "path": ".envrc",
@@ -33353,6 +33353,16 @@
       "path": "oracle/0003/evidence/2026-09-06-h8-clean-checkout/THIRD-OPTION.md",
       "bytes": 3559,
       "sha256": "ceb25ae71e595461de82c4162536801d9c5676db7db00f3a419813564aa265cf"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-h8-reproducible/FINDING.md",
+      "bytes": 7932,
+      "sha256": "9430c90f2bfd413183fb6c090d1d82ed33e5e56770f9e5ba0e8a41de4d906c3e"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-06-h8-reproducible/GOVERNOR-VERIFICATION.md",
+      "bytes": 3465,
+      "sha256": "edb8e1cba9a15a85792bbfeee927121d79123e0f5233bdb9a90ee547bfea9142"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-mutation-matrix/GOVERNOR-VERIFICATION.md",
