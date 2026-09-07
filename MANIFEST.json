@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7379,
+  "file_count": 7380,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 64379,
-      "sha256": "890be090a4ad302ed488e0dfe3f4a82d3a3ab90b8e18b0f21c68bb328d3f8721"
+      "bytes": 66106,
+      "sha256": "02e4f503753e9e8bef79de98dd845d56cb2048b1b4f32d42f64bf40e48620196"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33705,9 +33705,14 @@
       "sha256": "756ec3c59c35ab6f52d5f2dd3adcc928e3ab6014ba559f7b748bd21ccde0f86a"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H7-check-report-recipe-unbound.md",
+      "bytes": 1934,
+      "sha256": "b4de078ff5639a70f6329f888267aef6df0d653fd9b41005d0bb96200896691c"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/REPORT.md",
-      "bytes": 5349,
-      "sha256": "6abe959268751057fe1bda5f05c3ee9ed8b5e13330bc096caed519bc87c7d834"
+      "bytes": 5982,
+      "sha256": "a4d2c581c5b44db925602d4396501a142ba6afecdd3eff3ab7b5693b3662ced9"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/REVIEW-TRIAGE.md",

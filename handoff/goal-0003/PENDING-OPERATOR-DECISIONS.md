@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — eighteen decisions, four closed, fourteen yours
+# Goal 0003 — nineteen decisions, four closed, fifteen yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -1053,6 +1053,39 @@ every `goals/NNNN-*.md` except 0003 — 0000, 0001, 0002 and the next goal 0004.
 docstring claim — "a new normative document is now frozen the day it lands, or
 the gate goes red" — stays false for six directories. Worth correcting the
 docstring in that case, so the next reviewer is not misled by it.
+
+## 19. May I strengthen four existing guards? (16, 17, 18b and this)
+
+Evidence: `oracle/0003/evidence/2026-09-07-periodic-review-983/H7-check-report-recipe-unbound.md`
+
+**This one asks for all four together, because they are one question.**
+
+`test_check_report_covers_every_check` compares two sets of *names* —
+`check:`'s prerequisites and the `CHECKS :=` variable. It never reads the
+`check-report:` recipe. Demonstrated in an isolated mirror: gutting the loop to
+`for t in validate` while leaving `CHECKS` listing all 17 leaves the guard green
+(4 tests OK) and makes `check-report` report over one check.
+
+That matters here specifically: **"17/17" is a number the recipe prints about
+itself**, and it is what this review and the completion record cite as evidence
+the gate is green.
+
+### The four, and what each would add
+
+| | guard | the strengthening | lines |
+|---|---|---|---|
+| **16** | slice2 reaper drain | assert drained state per test, not once at module exit, to name the leaker | ~5 |
+| **17** | attribution | derive the forbidden set from rule 12 instead of two literal lists | ~10 |
+| **18b** | normative freeze | bind the directory roots, or declare which directories are normative | policy first |
+| **19** | `check-report` | parse the recipe; assert its loop iterates `$(CHECKS)` | ~3 |
+
+**None weakens anything.** All four add assertions. The standing rule reserves
+test changes regardless of direction, which is why they are asked rather than
+done — and 18b genuinely is policy, not mechanics.
+
+**One word covers all four**, or take them individually. If you decline: each
+guard keeps its current reach, which is recorded in the evidence above so the
+next reviewer is not misled about what is covered.
 
 ## 13. A test failing 45% of the time that no gate runs
 

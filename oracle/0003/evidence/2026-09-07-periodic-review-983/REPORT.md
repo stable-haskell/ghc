@@ -15,7 +15,12 @@ else is listed as a candidate and explicitly marked unverified. This is not
 ceremony — three of the governor's own conclusions this week were wrong in the
 flattering direction, so a delegate's report is weaker evidence than that.
 
-**Verdict: 5 HIGH, 2 fixed in-review, 1 correcting an operator-facing claim.**
+**Verdict: 7 HIGH, 2 fixed in-review, 1 correcting an operator-facing claim,
+1 correcting a finding of this review's own.**
+
+**Green baseline, established after every fix:** `make check-report` **17/17,
+rc=0**, at `fbff29cb`. The earlier run in this review was 16/17 — reddened by
+this review's own H1 commit message, see the H1 correction.
 
 ## Findings
 
@@ -26,6 +31,8 @@ flattering direction, so a delegate's report is weaker evidence than that.
 | H3 | HIGH | `patches/ghc/jstg/validate.py:404` | A refusal citing an **admitted** form as `unclassified-stg-form` validated clean — all 7 | **fixed** |
 | H4 | HIGH | `scripts/supervise_nix_realization.py:71` | `ROOT` pointed outside the repository; nix built with `cwd` outside the tree | **fixed** |
 | H5 | HIGH | `patches/ghc/jstg/test_cli_surface.py` | The runtime guard's premise is false for ASCII armour; §11 cited it as broader than it is | §11 corrected |
+| H6 | HIGH | `tests/foundation/test_normative_documents_frozen.py:71` | The freeze derivation's four directory prefixes are unbound; a live freeze document is outside them | filed §18 |
+| H7 | HIGH | `tests/foundation/test_gate_covers_all_suites.py:132` | `check-report`'s recipe is bound to `CHECKS` by name, not behaviour; the loop can narrow unseen | filed §19 |
 
 ### H1 — the attribution guard checks one vendor's one trailer
 
