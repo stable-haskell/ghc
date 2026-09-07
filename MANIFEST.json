@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7382,
+  "file_count": 7384,
   "files": [
     {
       "path": ".envrc",
@@ -35605,6 +35605,11 @@
       "sha256": "31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14"
     },
     {
+      "path": "tests/foundation/UNGATED-PROVENANCE.json",
+      "bytes": 7756,
+      "sha256": "a1c2fe6bea01448cbce1667c249ab346ce692c7cc8618b9227616820fb0cd0b7"
+    },
+    {
       "path": "tests/foundation/fakes/denylist.py",
       "bytes": 201,
       "sha256": "136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425"
@@ -35733,6 +35738,11 @@
       "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
       "bytes": 11227,
       "sha256": "bd3c4edd856ec65b67a2d80571ec6cc083ab5efbac2b55a9211fa96a101c3756"
+    },
+    {
+      "path": "tests/foundation/test_ungated_provenance_pinned.py",
+      "bytes": 3721,
+      "sha256": "0d613ff01b76be37791e5aadbf29305781f8a80b23f57ccfeffe76c1fb40fecd"
     },
     {
       "path": "tests/foundation/test_validate_handoff_root_is_unset_in_gates.py",
