@@ -273,7 +273,7 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(_field(r.stdout, "values"), "3")
 
     def _pick_sum(self) -> Binding:
-        # C5Unar.pickSum: case us of { DEFAULT -> word2Int#; 2# -> 0# }
+        # C5Unar-stg.txt:22 case us<TagProper> of tag { DEFAULT; 2# }
         return Binding(
             identity="C5Unar.pickSum",
             source_arity=1,
@@ -284,6 +284,7 @@ class ExecuteTests(unittest.TestCase):
                     ("__DEFAULT", App("word2Int#", (SlotRef("us1"),))),
                     ("2#", Lit("0#")),
                 ),
+                bound="tag",
             ),
         )
 
@@ -304,6 +305,37 @@ class ExecuteTests(unittest.TestCase):
             ["--set-long", "0=0", "--set-long", "1=99"],
         )
         self.assertEqual(_field(r.stdout, "values"), "99")
+
+    def test_branching_bound_shadows_and_runs(self) -> None:
+        """H2: STG `of i` on a two-alt case. i=1,n=-1 is 0, not old i."""
+        b = Binding(
+            identity="C1Prim.shadow",
+            slots=("i", "n"),
+            body=Case(
+                App("+#", (SlotRef("i"), SlotRef("n"))),
+                (("0#", SlotRef("i")), ("__DEFAULT", SlotRef("i"))),
+                bound="i",
+            ),
+        )
+        r0 = self._run(b, ["--set-long", "0=1", "--set-long", "1=-1"])
+        self.assertEqual(_field(r0.stdout, "values"), "0")
+        r7 = self._run(b, ["--set-long", "0=3", "--set-long", "1=4"])
+        self.assertEqual(_field(r7.stdout, "values"), "7")
+
+    def test_branching_bound_without_shadow_runs(self) -> None:
+        b = Binding(
+            identity="C1Prim.tagOf",
+            slots=("t",),
+            body=Case(
+                "t",
+                (("0#", SlotRef("b")), ("__DEFAULT", SlotRef("b"))),
+                bound="b",
+            ),
+        )
+        r = self._run(b, ["--set-long", "0=0"])
+        self.assertEqual(_field(r.stdout, "values"), "0")
+        r = self._run(b, ["--set-long", "0=5"])
+        self.assertEqual(_field(r.stdout, "values"), "5")
 
     def test_pickSum_scrutinee_above_2_32_is_not_tag_2(self) -> None:
         """F1: l2i turns 2^32+2 into 2, so tag 2# fires. Expected DEFAULT."""

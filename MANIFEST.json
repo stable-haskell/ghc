@@ -141,13 +141,13 @@
     },
     {
       "path": "backend/lowering/ir.py",
-      "bytes": 4629,
-      "sha256": "21c51632d6be957ed46845cc8ce55772f819f7182e5cb56aa1cb8aeeae13c915"
+      "bytes": 4739,
+      "sha256": "706d76d69a713ad1e8e6de253956aeaf1db378ec77bdd8535899707ee90a647c"
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 12933,
-      "sha256": "8f627ae196f21b7002c647b6904f7f7196df57a2f8547696067e51ba8a7c345b"
+      "bytes": 13008,
+      "sha256": "46e5bbb80a0bc2750f62fdd752deab437ed2e3fa1f5b54cc17be6f8a9856b358"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 12546,
-      "sha256": "b2b249611df544ca3c9514f767721d6f0115906648982947f8bca8a510fe9d3e"
+      "bytes": 13669,
+      "sha256": "ac7db1883942217d00b6ee44421017718712897c5ab3439adcece3ee4d6f18fb"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -251,8 +251,8 @@
     },
     {
       "path": "backend/tests/test_corpus_lower.py",
-      "bytes": 8651,
-      "sha256": "84c04e97ec818830b29541573f0b122900ecdcb0f4fbe1dae718a2912aa56bd6"
+      "bytes": 8676,
+      "sha256": "1d8ae4255f2d297a30908bbfe2841048b4f0f793cea0091d87b56df447dc2229"
     },
     {
       "path": "backend/tests/test_determinism.py",
@@ -266,8 +266,8 @@
     },
     {
       "path": "backend/tests/test_execute.py",
-      "bytes": 15175,
-      "sha256": "339248cb3b85fa02b8d21e703a989c2718dd48bf416c0c1f7eb60e32692065be"
+      "bytes": 16413,
+      "sha256": "4a961b2b29dc412b2ee420ec295f7230429d7fd32c0b8e5fb845a37574e5b7be"
     },
     {
       "path": "backend/tests/test_identity_binding.py",
@@ -281,8 +281,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 17996,
-      "sha256": "f2db7787a25c07f52a2f1d8edfa23097d8990db59b6ee7ae3c8a0d8e4549701a"
+      "bytes": 19849,
+      "sha256": "c98bb9c3283a468ae6831ed5f1ede99694e845b459355c96400466386fd8a06a"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -301,8 +301,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 9036,
-      "sha256": "4cb17f61e84f3b402e0859f025f04968e18ea30dcbc3dcfca54be9f22a5ae707"
+      "bytes": 9575,
+      "sha256": "a39e3c4065a72e06b60ed66cd0aefbb5bff075b6c7106615b8148272ce44e73d"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -316,8 +316,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 24104,
-      "sha256": "ffb7fe8f4cd835a3d3e1425fe3d44516f030fea122de9cfaeaecb44b29ba9f3f"
+      "bytes": 26851,
+      "sha256": "b61c4cb2ce676d67c08f7a0802af607975adceb9b750c11364c4e0540fe0316b"
     },
     {
       "path": "backend/tests/test_split_determinism.py",

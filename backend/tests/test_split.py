@@ -263,6 +263,72 @@ class JoinLocalTests(unittest.TestCase):
         self.assertEqual(have, {"odd", "even"})
 
 
+class FallthroughCaseSplitTests(unittest.TestCase):
+    """H3: OpCase is not terminating unless every alt terminates."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.work = Path(tempfile.mkdtemp(prefix="jvm-h3-"))
+        cls.cp = compile_skeleton(cls.work / "cp")
+        # 164 × +# + fall-through CASE is the last op that still fits
+        # SPLIT_BLOCK_MAX with a continue; the next +# starts shard 1.
+        # 164 + 40 = 204.
+        n0, n1 = 164, 40
+        ops: list = [OpApply("+#", (0, 1), (1,)) for _ in range(n0)]
+        ops.append(OpCase(1, (("__DEFAULT", ()),)))
+        ops.extend(OpApply("+#", (0, 1), (1,)) for _ in range(n1))
+        ops.append(OpReturn((1,)))
+        cls.block = _named_block(tuple(ops))
+        cls.n_total = n0 + n1
+
+    def _run(self, data: bytes, binary: str, member: str, dest: Path):
+        dest.write_bytes(data)
+        return subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", binary,
+                "--method", member,
+                "--set-long", "0=1",
+                "--set-long", "1=0",
+            ],
+            capture_output=True, text=True,
+        )
+
+    def test_fallthrough_case_split_runs_the_whole_chain(self) -> None:
+        """Unsplit and split both print values=204. continue_to must be set."""
+        unsplit, binary, member = emit_block(
+            self.block, self.work / "unsplit", self.cp
+        )
+        r = self._run(unsplit, binary, member, self.work / "unsplit.class")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), "204")
+
+        plan = plan_block(self.block)
+        self.assertGreater(len(plan.shards), 1)
+        self.assertIsNotNone(plan.shards[0].continue_to)
+
+        data, binary, members = emit_class(
+            plan.blocks,
+            self.work / "split",
+            self.cp,
+            continues=tuple(s.continue_to for s in plan.shards),
+        )
+        r = self._run(data, binary, members[0], self.work / "split.class")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), "204")
+
+    def test_check_plan_refuses_a_broken_continue_chain(self) -> None:
+        """Non-final shard with continue_to=None is a typed refusal."""
+        a = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        b = _named_block((OpReturn((1,)),), shard=1)
+        planted = Plan((Shard(0, a, None), Shard(1, b, None)))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        self.assertIn("continue", str(ctx.exception).lower())
+
+
 class EstimateBoundTests(unittest.TestCase):
     def test_estimate_is_an_upper_bound_on_emitted_code(self) -> None:
         work = Path(tempfile.mkdtemp(prefix="jvm-est-"))

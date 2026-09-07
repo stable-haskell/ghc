@@ -280,6 +280,8 @@ def _lower_case(
         seen.append(tag)
         # M1: sibling alts may bind the same name. Snapshot like joins.
         saved = bank.snapshot()
+        if expr.bound is not None:
+            bank.alias(expr.bound, src)
         body_ops, dests = _lower_expr(body, bank, depth + 1)
         bank.restore(saved)
         if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):

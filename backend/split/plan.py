@@ -188,11 +188,23 @@ def _group_cost(ops: list[Op], joins: tuple[Join, ...], continuing: bool) -> int
     return n
 
 
-def _terminates(ops: list[Op]) -> bool:
+def _terminates(ops: list[Op] | tuple[Op, ...]) -> bool:
+    """True when control cannot fall through the last op.
+
+    OpCase terminates only if every alternative terminates. The op
+    kind is not that property: a DEFAULT alt of APPLY then more
+    block ops is a fall-through.
+    """
     if not ops:
         return False
     last = ops[-1]
-    return isinstance(last, (OpReturn, OpJump, OpCase))
+    if isinstance(last, (OpReturn, OpJump)):
+        return True
+    if isinstance(last, OpCase):
+        if not last.alts:
+            return False
+        return all(_terminates(body) for _tag, body in last.alts)
+    return False
 
 
 def _rename(block: Block, shard: int) -> str:
@@ -240,6 +252,19 @@ def plan_block(block: Block) -> Plan:
             i += 1
         if not cur:
             raise Refusal("empty shard")
+        # Fall-through CASE as the last op of a non-final shard: the
+        # emitter binds ``after`` and returns when nothing follows in
+        # THIS method (moreFollows=false), so the plan's continue is
+        # dead bytecode. Peel the CASE onto the next shard, where
+        # remaining ops make moreFollows true.
+        if (
+            i < len(body)
+            and len(cur) > 1
+            and isinstance(cur[-1], OpCase)
+            and not _terminates(cur)
+        ):
+            cur = cur[:-1]
+            i -= 1
         groups.append((cur, _joins_needed(cur, block)))
 
     assigned = {j.label for _ops, js in groups for j in js}
@@ -376,6 +401,10 @@ def check_plan(plan: Plan) -> None:
             )
         if parsed.identity != s.block.identity:
             raise Refusal("shard identity drifted")
+        if i + 1 < len(plan.shards) and s.continue_to is None:
+            raise Refusal(
+                f"shard {s.index} is not final and has no continue"
+            )
     pool = estimate_pool(plan)
     if pool > POOL_MAX:
         raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")

@@ -327,6 +327,7 @@ class LocalControlTests(unittest.TestCase):
                     ("__DEFAULT", App("word2Int#", (SlotRef("us1"),))),
                     ("2#", Lit("0#")),
                 ),
+                bound="tag",
             ),
         )
         block = lower(b, FROZEN)
@@ -425,6 +426,53 @@ class StrictSeqTests(unittest.TestCase):
         self.assertEqual(
             forms, ["I#", "D#", "+#", "int2Double#", "+##", "+##", "D#"]
         )
+
+
+class BranchBoundTests(unittest.TestCase):
+    def test_branching_bound_shadows_the_outer_slot(self) -> None:
+        """H2: bound=i on a two-alt case; alts must see the scrutinee, not old i."""
+        from lowering.ir import OpApply, OpCase, OpReturn
+
+        b = Binding(
+            identity="C1Prim.shadow",
+            slots=("i", "n"),
+            body=Case(
+                App("+#", (SlotRef("i"), SlotRef("n"))),
+                (("0#", SlotRef("i")), ("__DEFAULT", SlotRef("i"))),
+                bound="i",
+            ),
+        )
+        block = lower(b, FROZEN)
+        applies = [op for op in block.body if isinstance(op, OpApply)]
+        self.assertEqual(len(applies), 1)
+        dest = applies[0].dests[0]
+        self.assertNotEqual(dest, 0, "bound must not keep the old i slot")
+        cases = [op for op in block.body if isinstance(op, OpCase)]
+        self.assertEqual(len(cases), 1)
+        for _tag, alt in cases[0].alts:
+            rets = [op for op in alt if isinstance(op, OpReturn)]
+            self.assertTrue(rets)
+            self.assertEqual(rets[-1].slots, (dest,))
+
+    def test_branching_bound_without_shadow_is_the_scrutinee(self) -> None:
+        from lowering.ir import OpCase, OpReturn
+
+        b = Binding(
+            identity="C1Prim.tag",
+            slots=("t",),
+            body=Case(
+                "t",
+                (("0#", SlotRef("b")), ("__DEFAULT", SlotRef("b"))),
+                bound="b",
+            ),
+        )
+        block = lower(b, FROZEN)
+        cases = [op for op in block.body if isinstance(op, OpCase)]
+        self.assertEqual(len(cases), 1)
+        self.assertEqual(cases[0].scrutinee, 0)
+        for _tag, alt in cases[0].alts:
+            rets = [op for op in alt if isinstance(op, OpReturn)]
+            self.assertEqual(rets[-1].slots, (0,))
 
 
 class SiblingAltTests(unittest.TestCase):

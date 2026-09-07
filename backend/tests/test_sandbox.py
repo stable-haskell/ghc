@@ -26,6 +26,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent
@@ -155,7 +156,15 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(_field(r.stdout, "outside"), "read")
 
     def test_sandboxed_probe_attempts_fail(self) -> None:
-        r = self._launch_probe(sandboxed=True)
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_TOKEN": CANARY,
+                "OPENAI_API_KEY": CANARY,
+                "AWS_SECRET_ACCESS_KEY": AWS_CANARY,
+            },
+        ):
+            r = self._launch_probe(sandboxed=True)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "cred"), "absent")
         self.assertEqual(_field(r.stdout, "socket"), "fail")
@@ -227,19 +236,26 @@ class SandboxTests(unittest.TestCase):
         self.open_env_count = n
 
     def test_allowlist_drops_aws_and_the_count(self) -> None:
-        """F7: planted AWS_SECRET_ACCESS_KEY must not reach the child."""
-        open_env = os.environ.copy()
-        open_env["AWS_SECRET_ACCESS_KEY"] = AWS_CANARY
-        r_open = self._launch_census(open_env)
-        open_n = int(_field(r_open.stdout, "env-count") or "0")
-        env = _child_env()
-        self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
-        r = self._launch_census(env)
+        """F7: planted AWS_SECRET_ACCESS_KEY must not reach the child.
+
+        Canaries are planted in os.environ so _child_env actually
+        filters them. A filter that returns dict(os.environ) must fail.
+        """
+        with patch.dict(os.environ, {"AWS_SECRET_ACCESS_KEY": AWS_CANARY}):
+            r_open = self._launch_census(os.environ.copy())
+            open_n = int(_field(r_open.stdout, "env-count") or "0")
+            env = _child_env()
+            self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+            for name in env:
+                self.assertTrue(
+                    name in _CHILD_ALLOW or name.startswith("LC_"),
+                    f"allowlist leaked {name}",
+                )
+            r = self._launch_census(env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "aws-canary"), "absent")
         child_n = int(_field(r.stdout, "env-count") or "0")
         self.assertLess(child_n, open_n, f"open={open_n} allow={child_n}")
-        self.assertLess(child_n, 172, f"allowlist still has {child_n} names")
 
 
 if __name__ == "__main__":

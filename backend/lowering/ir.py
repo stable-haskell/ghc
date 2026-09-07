@@ -101,8 +101,10 @@ class Case:
     """Unboxed 2-sum dispatch (R4.2), or strict sequencing (§4a).
 
     ``scrutinee`` may be an expression, not only a slot name. ``bound``
-    is the ``of`` binder for a ``__DEFAULT``-only case that sequences
-    a primop result into a slot. No new applied form is admitted.
+    is the STG ``of`` binder: alternatives see that name as the
+    scrutinee value, and it shadows an outer slot of the same name
+    for the alts' scope only. Strict sequencing and branching both
+    honour it. No new applied form is admitted.
     """
 
     scrutinee: "Expr | str"

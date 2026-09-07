@@ -107,6 +107,7 @@ def _pick_sum() -> Binding:
                  )),
                 ("2#", Lit("0#")),
             ),
+            bound="tag",
         ),
     )
 
