@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `2a302950`, not from commit
+Everything below is derived from the tree at `3fb38de7`, not from commit
 prose. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
 ~3/N and never establish zero.
@@ -19,8 +19,8 @@ satisfied by source presence or by an agent's report.
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | **NOT MET** | HIGH-H: the file-credential denial is an enumeration whose controls are both vacuous — deleting all four deny lines, or restoring `HOME`, each leaves the suite 9/9. The profile is aimed by the harness's `Path.home()` while the child resolves `user.home` from passwd, so overriding `HOME` denies the wrong directory. Environment inheritance is bounded and has a failing control; **file** credentials are not. Repair 12 in flight |
-| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | two Fable reviews. HIGH-A closed; HIGH-H open, plus MEDIUM-J (a regression the consolidation introduced) and a MEDIUM-C residual. Repair 12 in flight |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, 17 tests. Env: an allowlist of **17** names plus `LC_*`; a planted credential reaches nothing, and the control fails when the allowlist grows. Files: a measured read set (JDK home, CoreServices, work dir), so `$TMPDIR` outside the work dir is now denied. **Bounds**: macOS-only; `file-read-metadata` and `file-map-executable` unfiltered; `file-write*` still covers the host TMPDIR tree; `Launch` itself is not sandboxed; the JDK path assumes a nix Temurin layout |
+| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | three Fable reviews. HIGH-A, HIGH-H, MEDIUM-J closed. **HIGH-M open**: the join rule guards `check_plan` while `emit_block` bypasses it, and no rule asks whether the final shard terminates. Repair 13 dispatched |
 
 ## AC2 — the bound, stated exactly
 
@@ -87,15 +87,6 @@ The security review also returned 7 MEDIUMs. Three of them — a forgeable
 guards classes rather than the loader — are governor-owned questions about
 the admission and loading boundaries rather than local bugs, and are recorded
 in the review evidence for disposition.
-
-## AC9 now has the protection its pass was resting on
-
-The mechanism was always correct — 174 parent variables reduce to 10 and
-three planted credentials reach nothing — but until repair 7 the suite's own
-control planted its canary in a copy of `os.environ` while the filter reads
-`os.environ`, so deleting the allowlist left the tests green. The control now
-fails when the allowlist is removed, verified in the main checkout. AC9's
-pass no longer rests on a one-off measurement.
 
 ## Reviewing the fixes was worth more than the fixes
 

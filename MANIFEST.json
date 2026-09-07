@@ -34231,8 +34231,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 11198,
-      "sha256": "f92e96912caea8b955e3383ac0ab18c4351a28e21d5265bf21eea7f6bd5fac49"
+      "bytes": 10830,
+      "sha256": "a29e03b650c916bb412bfe35d3477b6754bda74a7c9ac51cc2ed7ced753f7954"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34346,8 +34346,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-test-count-correction/REPORT.md",
-      "bytes": 2731,
-      "sha256": "3a82f2f346b678c51fbe2da97a2c4efcf3e684a58ba5c94d9c6533b6eb04116e"
+      "bytes": 4561,
+      "sha256": "35f5bde6b63d1317f13d6080a9269d0998d00042137fd0c9186ec14b08a87f14"
     },
     {
       "path": "oracle/README.md",

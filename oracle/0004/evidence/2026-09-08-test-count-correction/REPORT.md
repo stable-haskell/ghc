@@ -58,3 +58,43 @@ The rule going forward: a test count is a measurement like any other. Read it
 from `make backend-tests` in the main checkout, or from the backend suite's
 own labelled line — never from the first regex match in a gate log, and never
 from a delegate's report.
+
+---
+
+## Correction to this correction (2026-09-08, after Fable's third review)
+
+**The numbers above are right. The cause is wrong.**
+
+This report blamed the 215-vs-200 gap on `.cache/` being gitignored and
+absent from worktrees. Measured directly afterwards:
+
+```
+git archive HEAD | tar -x   (no .cache at all)   make backend-tests -> Ran 218, OK
+backend tests referencing .cache                                     -> 0
+.worktrees/0004-twins HEAD                                           -> 3bf9266a
+main HEAD                                                            -> 3fb38de7
+```
+
+A tree with **no** `.cache` runs the full suite. No backend test reads
+`.cache` at all. The worktree was simply **five commits behind** and had
+exactly the tests that existed at `3bf9266a`.
+
+So the gap was **staleness**, not skipping.
+
+## Why this matters more than the number did
+
+The supervising goal lists `.cache`-absence-causes-silent-skips as a known
+hazard, and I reached for it because it fit the shape of the observation —
+a worktree number lower than the main tree's. I did not test it. One command
+(`git archive` into a tree with no `.cache`) refutes it.
+
+That is the same error as the original, one level up: the first was quoting a
+measurement I had not made, the second was asserting a mechanism I had not
+tested. Both times the check was cheap and I substituted a plausible story
+for it. A documented hazard that matches the symptom is a hypothesis, not a
+diagnosis — and this project's own rules say never to speculate about a root
+cause, which is precisely what a remembered failure mode invites.
+
+The practical rule stands and gains a clause: read a test count from
+`make backend-tests` in the main checkout — and when a delegate's number
+disagrees, **check the worktree's HEAD before reaching for any explanation.**
