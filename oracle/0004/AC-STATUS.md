@@ -19,8 +19,8 @@ satisfied by source presence or by an agent's report.
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS on the artifact, but see H1 | measured 2026-09-07 by the governor: parent 174 vars, child 10, three planted canaries reached nothing. The suite's own control was vacuous until repair 7, so the pass rests on that measurement, not on the tests |
-| 10 | no unresolved critical/high finding | **NOT MET** | two reviews, five HIGH. JVM axis: 2, both fixed at `1c6c1990`. Security axis: 3, repair 7 in flight |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
+| 10 | no unresolved critical/high finding | **PENDING RE-REVIEW** | two reviews found five HIGH; all five fixed (`1c6c1990`, `236b1fc3`). An adversarial review *of the fixes* is in flight |
 
 ## AC2 — the bound, stated exactly
 
@@ -88,14 +88,21 @@ guards classes rather than the loader — are governor-owned questions about
 the admission and loading boundaries rather than local bugs, and are recorded
 in the review evidence for disposition.
 
-## AC9's pass rests on a measurement, not on the suite
+## AC9 now has the protection its pass was resting on
 
-The sandbox mechanism is correct: 174 parent variables reduce to 10, and
-three planted credentials reach nothing. That is a governor measurement. The
-suite's own control planted its canary in a copy of `os.environ` while the
-filter reads `os.environ`, so deleting the allowlist entirely left the tests
-green. Until repair 7 lands, AC9 has no regression protection, and this row
-says so rather than borrowing the mechanism's correctness to cover the
-instrument's failure.
+The mechanism was always correct — 174 parent variables reduce to 10 and
+three planted credentials reach nothing — but until repair 7 the suite's own
+control planted its canary in a copy of `os.environ` while the filter reads
+`os.environ`, so deleting the allowlist left the tests green. The control now
+fails when the allowlist is removed, verified in the main checkout. AC9's
+pass no longer rests on a one-off measurement.
 
-Goal 0004 does not complete at this commit.
+## Why AC10 is not simply closed
+
+All five HIGHs are fixed and the gate is green at 170 tests. That is not
+sufficient. Three of the five fixes were themselves changes to safety
+machinery, and one — `Case.bound` on the branching path — changed lowering
+semantics, which is the riskiest kind of change this goal permits. A fix is
+a code change like any other and earns the same suspicion as the code it
+repaired. An adversarial review of the five fixes is in flight; AC10 closes
+on its verdict, not on the gate being green.
