@@ -34146,8 +34146,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-pid-marker-never-written/FINDING.md",
-      "bytes": 5852,
-      "sha256": "cd580c20a077d042da6173328c013fdadf9f5995353d5546e9de284b33dd93dc"
+      "bytes": 6962,
+      "sha256": "3add57e4a9e584c2c4565042b52c1b29c2575bc2efc303fdb0622c7884fde903"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt",

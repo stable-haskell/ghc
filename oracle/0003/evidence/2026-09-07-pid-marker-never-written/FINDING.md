@@ -151,3 +151,31 @@ both belong here.
 **The real test is the gate over time.** Mode 1 (`retain_incomplete` at line
 4555) is untouched by this fix and remains open; it fired on draw 5 of the
 before-set and is not explained by the fixture race.
+
+---
+
+# Cumulative after the fix: 0 in 18, and the gate came back 18/18
+
+Six further isolated draws, all clean, taken after the full gate reported
+`d9c-attribution-probe-check PASS` — because one green gate run is one draw,
+not a rate, and this investigation has twice mistaken the two.
+
+```
+before the fix   2 failures /  8 draws   (25%)
+after the fix    0 failures / 18 draws
+```
+
+Both statistics, because they answer different questions:
+
+* **Rule of three** — 0/18 bounds the rate at ~3/18 ≈ **16%**. On its own that
+  is uninformative: it does not even exclude the pre-fix 25%.
+* **Likelihood** — if the rate were still 25%, eighteen consecutive clean draws
+  has probability `0.75^18 = 0.6%`.
+
+So: strong evidence the fixture race was the dominant mode, and **still not
+zero**. Mode 1 (`retain_incomplete` refusing at branch 8 with
+`sole_wait_claimed=True, wait_invoked=False`) is untouched by this fix and
+remains open with an exact diagnosis.
+
+The first full gate of this session to report **18/18** did so with this check
+green. That is worth one line and not more: it is the nineteenth draw.
