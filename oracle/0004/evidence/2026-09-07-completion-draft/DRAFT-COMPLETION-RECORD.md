@@ -11,7 +11,7 @@ with no artifact behind it says "pending", never a plausible sentence.
   invalidating revision, at a 16/17 gate stated honestly rather than re-rolled
 - **Initial active-goal commit:** `d6b6c01d` "Activate Goal 0004 in a
   dedicated commit"
-- **Commits:** 26 on `master` from `d6b6c01d` through `e8d1ac45` at the
+- **Commits:** 33 on `master` from `d6b6c01d` through `8260f1f6` at the
   time of drafting
 - **Final commit:** pending
 - **Interfaces and protected paths reconciled:**
@@ -24,9 +24,14 @@ with no artifact behind it says "pending", never a plausible sentence.
   `estimator`. Every one integrated by governor re-run in the main checkout,
   never on the delegate's report. Two writers plus one read-only reviewer,
   one heavy build at a time, per `docs/operations/RESOURCE-BUDGETS.md`
-- **Independent reviewer and findings:** step 8's review returned AC10 NOT
-  MET with nine HIGHs; all nine closed across five repair rounds; a fresh
-  adversarial review is in flight and its verdict is not yet known
+- **Independent reviewer and findings:** three review rounds. Step 8's
+  review returned AC10 NOT MET with nine HIGHs, all closed across five repair
+  rounds. Two further reviews then ran on **different axes** — JVM
+  (classfile/verifier/classloader/naming) and security (trust boundaries,
+  sandboxing) — and returned five more HIGHs between them, **with no overlap
+  in either direction**. Running a single reviewer would have found at most
+  three of the five. All five are fixed; a third review, of the fixes
+  themselves, is in flight and decides AC10
 - **Exact commands and results:** `make ready` rc=0 at `0a7f68a6`, 155
   backend tests, 0 failures. Individual controls are recorded per criterion
   in `oracle/0004/AC-STATUS.md`
@@ -36,14 +41,24 @@ with no artifact behind it says "pending", never a plausible sentence.
   `MANIFEST.json` / `SHA256SUMS` regenerated per commit
 - **CPU/RSS/disk/process/model/log use:** pending
 - **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
+- **Defects and permanent regressions:** fourteen HIGHs found and closed
+  across the goal. No permanent regression. Seven MEDIUMs from the security
+  review are dispositioned in `evidence/2026-09-07-medium-disposition/`: four
+  fixed, one deferred to the next repair round (M1), one graded BOUND with a
+  stated re-grade trigger (M4), and one recorded as a Goal 0005 entry
+  condition (M6 — the loader guards classes, not the loader, which goes live
+  the moment cross-module calls are emitted)
 - **Architecture/security/licensing decisions:** ADR 0009 bounds the backend
   to a corpus-derived alphabet; R4.1's seven admitted forms were deliberately
   NOT widened when `1.5#` (Float#) and `5##` (Word#) were found unhandled —
   they refuse by name instead, because widening the alphabet is a governor
   decision and a later goal's work
 - **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
+- **Remaining uncertainty:** every determinism and soak claim is a bound, not
+  a proof — N=20 gives ~3/20, and the estimator's ~40 forms give ~3/40. The
+  minimum estimator code margin is 11 bytes. All evidence is macOS/APFS on
+  one JDK; no other platform was exercised. Twelve of the corpus bundle's
+  fifteen exports are refused by named rule rather than compiled
 - **Detached clean-checkout result:** `make backend-tests` rc=0, 160 tests,
   **0 skipped**, from a bare clone detached at `e8d1ac45` with no `.cache/`
   and no build products. `make check` rc=2 there, at
