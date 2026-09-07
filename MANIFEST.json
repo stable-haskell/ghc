@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7467,
+  "file_count": 7474,
   "files": [
     {
       "path": ".envrc",
@@ -98,6 +98,26 @@
       "path": "backend/admit/admit.py",
       "bytes": 3495,
       "sha256": "24da226c2c85aca805202252d9f11b690ae4146285dacb4020df2d7d9617bc81"
+    },
+    {
+      "path": "backend/adversarial/Keep.java",
+      "bytes": 370,
+      "sha256": "8ab372fa8c3717e0f98bc2a24cb0acd9e4089d3b6a5cfcf8eca29912c0e4328e"
+    },
+    {
+      "path": "backend/adversarial/PlantLeak.java",
+      "bytes": 483,
+      "sha256": "2e53656db794642dcbbcad30e7d6521c32c6f53359054c41853bb124f48f644a"
+    },
+    {
+      "path": "backend/adversarial/PlantSandboxProbe.java",
+      "bytes": 1622,
+      "sha256": "b7f15c63b9f3407ae41a0b4cd54bb70288dfbbdefb63408274425823acb7e096"
+    },
+    {
+      "path": "backend/adversarial/Soak.java",
+      "bytes": 2189,
+      "sha256": "3f44ae87154dda3ddb126c49dc31da13a5ce83d99bb86c3df05e32b67af4a7b9"
     },
     {
       "path": "backend/emit/Emit.java",
@@ -220,6 +240,11 @@
       "sha256": "856acf5a570f07a920d7d5c2f7a7184b9873c912a4257e27966ce9c81450b071"
     },
     {
+      "path": "backend/tests/test_adversarial_corpus.py",
+      "bytes": 10378,
+      "sha256": "334aa4ccd6c45cf5fd348ef3e716aa58da8c2cc6514da6b576a0d5ffa69d774b"
+    },
+    {
       "path": "backend/tests/test_determinism.py",
       "bytes": 3818,
       "sha256": "79fefd172eb1036952876c2cfe82dcc4149c814469f9ce82863d5c57f5e5ebba"
@@ -265,9 +290,19 @@
       "sha256": "78147eb078ddf6bc7da5cb0cb20e62f342cba69621b0a0781b876a89f18c0322"
     },
     {
+      "path": "backend/tests/test_sandbox.py",
+      "bytes": 6137,
+      "sha256": "ca6ddebd17703a44f8ade2b1396cf31de2096935f5e47e100a10c439096ae397"
+    },
+    {
       "path": "backend/tests/test_slot_identity.py",
       "bytes": 2584,
       "sha256": "ce71eab3fd83c276c96ef80322b2ddcc43d1a9cec900f59f7df4855ba2bc7bfb"
+    },
+    {
+      "path": "backend/tests/test_soak.py",
+      "bytes": 4218,
+      "sha256": "d2c2fdfc8ac5688400544beb8c57d255e5f73581e7d7b30d5a6287bacf2b97f5"
     },
     {
       "path": "backend/tests/test_split.py",
