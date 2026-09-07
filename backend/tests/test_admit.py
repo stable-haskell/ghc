@@ -136,6 +136,41 @@ class KernelEntryTests(unittest.TestCase):
         self.assertFalse(isinstance(ctx.exception, KeyError))
         self.assertTrue(ctx.exception.reason)
 
+    def test_forged_Admitted_is_refused(self) -> None:
+        """M2: a public dataclass is not a check. Only admit() seals the token."""
+        import canonical
+        from admit.admit import lower_admitted
+
+        forged = Admitted(
+            bundle=canonical.parse("TOTAL-GARBAGE\nexport\tGhost.f\n"),
+        )
+        ghost = Binding(
+            identity="Ghost.f",
+            slots=("a", "b"),
+            body=App("+#", (SlotRef("a"), SlotRef("b"))),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower_admitted(forged, ghost, FROZEN)
+        self.assertEqual(ctx.exception.rule, "AC1")
+        self.assertIn("admit", str(ctx.exception).lower())
+        block = lower_admitted(admit(GOLDEN), _swap(), FROZEN)
+        self.assertEqual(block.identity, "C5Unar.swapTup")
+
+    def test_refuse_status_is_not_admitted_for_lowering(self) -> None:
+        """M3: C7Reject.inspect is exported but the module status is REFUSE."""
+        inspect = Binding(
+            identity="C7Reject.inspect",
+            slots=("a", "b"),
+            body=App("+#", (SlotRef("a"), SlotRef("b"))),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower_bundle(GOLDEN, inspect, FROZEN)
+        self.assertIn("C7Reject.inspect", str(ctx.exception))
+        self.assertIn("REFUSE", str(ctx.exception))
+        self.assertIn("unpackClosure#", str(ctx.exception))
+        block = lower_bundle(GOLDEN, _swap(), FROZEN)
+        self.assertEqual(block.identity, "C5Unar.swapTup")
+
     def test_ghost_identity_is_refused_even_when_the_bundle_is_golden(self) -> None:
         """F5: admit the text, then lower Ghost.f — not an export."""
         ghost = Binding(

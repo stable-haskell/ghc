@@ -254,6 +254,17 @@ class ExecuteTests(unittest.TestCase):
         )
         self.assertEqual(_field(r.stdout, "dvalues"), "1.5")
 
+    def test_dotless_exponent_double_runs(self) -> None:
+        """M7: 1e5## must not die as NumberFormatException inside Emit."""
+        r = self._run(
+            Binding(identity="C1Prim.litD", slots=(), body=Lit("1e5##")),
+            [],
+        )
+        self.assertTrue(
+            _field(r.stdout, "dvalues") in ("100000.0", "100000"),
+            r.stdout,
+        )
+
     def test_corpus_double_hash_literal_runs(self) -> None:
         r = self._run(
             Binding(identity="C1Prim.litD", slots=(), body=Lit("2.0##")),

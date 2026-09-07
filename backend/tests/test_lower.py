@@ -116,7 +116,7 @@ class AlphabetTests(unittest.TestCase):
 
     def test_corpus_double_hash_literal_lowers(self) -> None:
         """F8: C6Xmod-stg.txt writes 2.0## and 0.0##."""
-        for text in ("2.0##", "0.0##"):
+        for text in ("2.0##", "0.0##", "1.0e10##"):
             with self.subTest(text=text):
                 b = Binding(
                     identity="C1Prim.addPrim",
@@ -138,6 +138,21 @@ class AlphabetTests(unittest.TestCase):
         self.assertIn("1.5#", msg)
         self.assertIn("Float#", msg)
         self.assertIn("R4.1", msg)
+
+    def test_dotless_exponent_double_is_not_an_opaque_java_crash(self) -> None:
+        """M7: 1e5## and -3e2## are Double#; Emit.java keys on '.'."""
+        from lowering.ir import OpLit
+
+        for text in ("1e5##", "-3e2##"):
+            with self.subTest(text=text):
+                block = lower(
+                    Binding(identity="C1Prim.addPrim", slots=(), body=Lit(text)),
+                    FROZEN,
+                )
+                lits = [op for op in block.body if isinstance(op, OpLit)]
+                self.assertTrue(lits, block.body)
+                stored = lits[0].text
+                self.assertIn(".", stored, stored)
 
     def test_word_hash_literal_is_refused_naming_the_rule(self) -> None:
         """F8: 5## is Word#. word2Int# exists; a Word# atom is not R4.1."""

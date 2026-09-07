@@ -148,6 +148,21 @@ def _lit_kind(text: str) -> str:
     return ""
 
 
+def _emit_double_inner(inner: str) -> str:
+    """One Double# classifier for lower and the DENY emitter.
+
+    Emit.java (DENY) picks parseDouble vs parseLong by ``indexOf('.')``.
+    GHC writes ``1e5##`` with no decimal point. Insert ``.0`` before the
+    exponent so the stored form is a double on that side too.
+    """
+    if "." in inner:
+        return inner
+    m = re.match(r"^([+-]?\d+)([eE][+-]?\d+)$", inner)
+    if m:
+        return m.group(1) + ".0" + m.group(2)
+    return inner + ".0"
+
+
 def _emit_lit_text(text: str, kind: str) -> str:
     """Emit.java strips one trailing # and treats a '.' as double.
 
@@ -156,7 +171,7 @@ def _emit_lit_text(text: str, kind: str) -> str:
     """
     if kind == "Double#":
         inner = text[:-2] if text.endswith("##") else text[:-1]
-        return inner + "#"
+        return _emit_double_inner(inner) + "#"
     return text
 
 

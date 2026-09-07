@@ -96,8 +96,8 @@
     },
     {
       "path": "backend/admit/admit.py",
-      "bytes": 4072,
-      "sha256": "9528a25385178e25e9bc88401ee7a8b0e82f5b6fe851663dcb143fddf9649e6d"
+      "bytes": 5232,
+      "sha256": "038fbb6403f9b6610db2f67a17e02a5f680b42f149b7708472d3d299007bbecd"
     },
     {
       "path": "backend/adversarial/Keep.java",
@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 9839,
-      "sha256": "987f7dc1d40b4a0c0f1dcf238c47e49acf05925bd8df6fdfd2ae88f65b73c7a8"
+      "bytes": 10049,
+      "sha256": "d883001503591c010f5e036387e919572f94cdd6c93ff435aae843c78ca072f0"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 13008,
-      "sha256": "46e5bbb80a0bc2750f62fdd752deab437ed2e3fa1f5b54cc17be6f8a9856b358"
+      "bytes": 13529,
+      "sha256": "09aa7c685faab933656de415d774d99c088b435d2a0e5968103a2cb2d3bb9658"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -241,8 +241,8 @@
     },
     {
       "path": "backend/tests/test_admit.py",
-      "bytes": 5884,
-      "sha256": "2b26e1e8dbdac11c3b62ec43710f04f71c5408ad69bbf03974ef7232a6d55cfb"
+      "bytes": 7394,
+      "sha256": "5dfc8b4868e10ad38578c3b3bf6707440827aee344620ea375166452120fa62b"
     },
     {
       "path": "backend/tests/test_adversarial_corpus.py",
@@ -266,8 +266,8 @@
     },
     {
       "path": "backend/tests/test_execute.py",
-      "bytes": 16413,
-      "sha256": "4a961b2b29dc412b2ee420ec295f7230429d7fd32c0b8e5fb845a37574e5b7be"
+      "bytes": 16793,
+      "sha256": "c1acb02364f1290f388656bc7d6018f3a93fbc89c5978f5ba333e5d2c791b5c1"
     },
     {
       "path": "backend/tests/test_identity_binding.py",
@@ -281,8 +281,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 19849,
-      "sha256": "c98bb9c3283a468ae6831ed5f1ede99694e845b459355c96400466386fd8a06a"
+      "bytes": 20507,
+      "sha256": "b84b6d033e54fa8acf704a36c55ee4be745349ea9df3caeacb21cb09eb8a4689"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -291,8 +291,8 @@
     },
     {
       "path": "backend/tests/test_module_class.py",
-      "bytes": 8414,
-      "sha256": "f681e0caf30bbd34381d52d3b79a5ad8b20e0793175b6f88675f4778ddde5221"
+      "bytes": 8954,
+      "sha256": "73bf3d67505ff3c0de464b6aed1e078adc461d4134c9d3cc00d949c1604fd1ca"
     },
     {
       "path": "backend/tests/test_names.py",

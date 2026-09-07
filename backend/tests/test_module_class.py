@@ -178,6 +178,19 @@ public final class DefineTwice {
             emit_class((add_b, swap), self.work / "mix", self.cp)
         self.assertIn("distinct modules", str(ctx.exception))
 
+    def test_unknown_continue_target_is_refused(self) -> None:
+        """M5: continue must name a member of this class, not a lazy NoSuchMethodError."""
+        add_b = lower(_add(), FROZEN)
+        with self.assertRaises(Refusal) as ctx:
+            emit_class(
+                (add_b,),
+                self.work / "badcont",
+                self.cp,
+                continues=("noSuchMethod$s9",),
+            )
+        self.assertIn("noSuchMethod$s9", str(ctx.exception))
+        self.assertIn("continue", str(ctx.exception).lower())
+
     def test_xml_then_XML_does_not_overwrite_a_classfile(self) -> None:
         """HIGH-1: emit_class refuses a target path that already holds other bytes."""
         xml = lower(

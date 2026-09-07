@@ -32,7 +32,7 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from lowering.ir import Binding, Block
@@ -56,15 +56,20 @@ class Refusal(ValueError):
         self.rule = rule
 
 
+# Identity token minted only by admit(). lower_admitted checks `is`.
+_SEAL = object()
+
+
 @dataclass(frozen=True)
 class Admitted:
     """A bundle that passed features.check and validate.validate.
 
-    Constructed only by ``admit``. There is no public builder from raw
-    headers.
+    Constructed only by ``admit``. ``lower_admitted`` refuses a token
+    whose seal was not minted there — a public dataclass is not a check.
     """
 
     bundle: canonical.Bundle
+    _seal: object = field(default=None, repr=False, compare=False)
 
 
 def _rule_from_features(reason: str) -> str:
@@ -87,7 +92,7 @@ def admit(text: str) -> Admitted:
     if result.errors:
         err = result.errors[0]
         raise Refusal(err.message, rule=err.rule)
-    return Admitted(bundle=bundle)
+    return Admitted(bundle=bundle, _seal=(_SEAL, id(bundle)))
 
 
 def _export_identities(admitted: Admitted) -> frozenset[str]:
@@ -96,6 +101,21 @@ def _export_identities(admitted: Admitted) -> frozenset[str]:
         for kind, fields in admitted.bundle.records
         if kind == "export" and fields
     )
+
+
+def _refuse_status(admitted: Admitted, identity: str) -> str | None:
+    """Status record for this identity's module, or None if ACCEPT/absent."""
+    module = identity.split(".", 1)[0]
+    for kind, fields in admitted.bundle.records:
+        if kind != "status" or len(fields) < 2:
+            continue
+        if fields[0] == module and fields[1] == "REFUSE":
+            extra = " ".join(fields[2:])
+            return (
+                f"identity {identity} is not admitted for lowering; "
+                f"status {module} REFUSE" + (f" {extra}" if extra else "")
+            )
+    return None
 
 
 def lower_admitted(
@@ -110,6 +130,14 @@ def lower_admitted(
             "lowering requires an admitted bundle; a docstring is not a check",
             rule="AC1",
         )
+    if admitted._seal != (_SEAL, id(admitted.bundle)):
+        raise Refusal(
+            "forged Admitted token; only admit() may construct one",
+            rule="AC1",
+        )
+    refused = _refuse_status(admitted, binding.identity)
+    if refused is not None:
+        raise Refusal(refused, rule="AC1")
     exports = _export_identities(admitted)
     if binding.identity not in exports:
         raise Refusal(

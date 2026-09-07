@@ -194,6 +194,12 @@ def emit_class(
         continues = tuple(None for _ in blocks)
     if len(continues) != len(blocks):
         raise Refusal("continues length does not match blocks")
+    have = frozenset(members)
+    for c in continues:
+        if c is not None and c not in have:
+            raise Refusal(
+                f"continue target {c!r} is not a member of this class"
+            )
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
