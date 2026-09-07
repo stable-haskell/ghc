@@ -116,6 +116,7 @@ NORMATIVE_DOCS = {
     "docs/architecture/RTS-SEMANTICS.md": "fca520f2273a3ac8",
     "docs/architecture/SELECTED-SEMANTICS.md": "d09909c833a49a39",
     "docs/architecture/SPIKE-LANGUAGE-IS-NOT-BACKEND-LANGUAGE.md": "161b75a69b517ef2",
+    "docs/architecture/GOAL-0004-NAMING-AND-LINK-MANIFEST.md": "948362c7028bcb34",
     "docs/architecture/GOAL-0004-JVM-IR-AND-BLOCK-ABI.md": "1949437c62c37000",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",

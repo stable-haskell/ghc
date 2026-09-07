@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7422,
+  "file_count": 7423,
   "files": [
     {
       "path": ".envrc",
@@ -158,6 +158,11 @@
       "path": "docs/architecture/GOAL-0004-JVM-IR-AND-BLOCK-ABI.md",
       "bytes": 4758,
       "sha256": "71361fe15a829f0c96ccb83f2a77aac64a2601d95a054621184297547079952a"
+    },
+    {
+      "path": "docs/architecture/GOAL-0004-NAMING-AND-LINK-MANIFEST.md",
+      "bytes": 3913,
+      "sha256": "a8f37af07f4dd5992ecc5b5eab29fe41861ac592ab754dac10bb6988eacbc559"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -35896,8 +35901,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 14196,
-      "sha256": "c8ca23ecf1ae2559f8666055d28901b2928e9f482155e3e98a1fd1d6eee77b90"
+      "bytes": 14279,
+      "sha256": "25c42e9590fc9eb4dfae5d73c308acc5de893ae9082037d21d9d5b7a53ef0057"
     },
     {
       "path": "tests/foundation/test_oracle.py",
