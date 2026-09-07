@@ -6888,6 +6888,7 @@ f339cfc8e4007a1173aee2f7001a7a60542df78e99717578dee1e82527f6c0b6  oracle/0004/ev
 b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c  oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md
 4676fa8de3584b235a25be4a37b6ac2ce80b02b175190c2bf188e85d2004d7f4  oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md
 35f5bde6b63d1317f13d6080a9269d0998d00042137fd0c9186ec14b08a87f14  oracle/0004/evidence/2026-09-08-test-count-correction/REPORT.md
+cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e  oracle/0004/evidence/2026-09-08-tree-wide-review-49/REPORT.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
 c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f  oracle/expected/smoke.json
