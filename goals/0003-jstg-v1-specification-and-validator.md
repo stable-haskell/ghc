@@ -143,6 +143,87 @@ Prefer the following coherent sequence; split only when needed to keep commits b
 
 Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. Do not push.
 
+## Invalidating revision 1 — AC10's threat model (2026-09-07)
+
+**Authorised by the operator on 2026-09-07 ("A′, else B"). Separately committed
+with rationale, per `AGENTS.md` and this goal's own rule that criteria may be
+altered after results are visible only through an explicit invalidating
+revision.**
+
+### What is revised
+
+AC10 reads *"no unresolved critical/high gap"* and nowhere defines **gap** or
+**severity**. This revision supplies that definition, once, for **all of AC10**
+— not for one rule. It does not change any criterion's words.
+
+### The threat model, in artifact terms
+
+A finding against any normative rule is graded by what it says about the
+**artifact**, never by what the reviewer had to read to construct it:
+
+* **HIGH** — the shipped artifact, as committed, contains or emits a second
+  semantic model or binary encoding; **or** a plausible non-adversarial change
+  would introduce one that no instrument catches. Drift is the attacker.
+* **BOUND** — the finding requires deliberately constructing code designed to
+  evade a **named instrument whose coverage is stated below**, and the
+  construction is outside that stated coverage. A bound is recorded, not
+  waived, and it must name the instrument and the uncovered dimension.
+
+The prior wording considered for this revision classified findings by whether
+the reviewer *"had to read the gate"*. That is rejected: AC10 requires mapping
+code to every rule, so every reviewer reads every gate, which would make the
+test vacuous. Severity attaches to the artifact.
+
+### Coverage, stated — this is what makes a BOUND meaningful
+
+R1.6/AC9 is checked at three levels. Each is named with what it does **not**
+cover, because an unstated bound is a hopeful one.
+
+1. **Syntactic scans** (`test_single_model.py`) over tracked `*.py` under
+   `patches/ghc`, `scripts/`, `spikes/`, `nix/`. **Not covered:** any
+   construction not enumerated; a codec split across two callables (its own
+   docstring concedes this); `test_*.py` files, which are excluded from
+   `_scanned_sources()`.
+2. **Byte and behaviour pins** (`test_cli_golden.py`) — exact sha256 of stdout
+   **and stderr** and the exit status for every shipped subcommand across every
+   pinned option on the frozen bundle; no file created or changed in an
+   isolated run directory; output invariant under a changed environment.
+   **Not covered:** other **values** of pinned options; inputs other than the
+   frozen bundle; a trigger variable absent from the ambient environment.
+3. **Load and surface pins** — `test_import_audit.py` records every repo module
+   imported **as the import happens** (`sys.addaudithook`, resolved via
+   `spec.origin`); `test_cli_argument_surface.py` pins subcommands, options and
+   positionals read from the parser, and requires argparse to be the sole
+   dispatcher. **Not covered:** the **contents** of an already-permitted module,
+   since the audit is file-granular.
+
+### Why this is a revision and not a waiver
+
+It was earned rather than asserted. An independent reviewer defeated the first
+three instruments in five ways and got 216/216 green with a working codec;
+three of those (a file channel, dispatch before argparse, blinding the audit
+via `sys.modules`) were **repaired and verified against their own attacks**.
+The four that remain are named above as uncovered dimensions rather than
+discovered later.
+
+Evidence: `oracle/0003/evidence/2026-09-07-fable-review-decision-11/`,
+`-aprime-attack-round/`, `-import-audit-instrument/`, `-cli-golden-instrument/`,
+`-argument-surface-instrument/`.
+
+### Effect on prior findings
+
+Rounds 15–18's R1.6 HIGHs are re-graded **BOUND** where they fall in a stated
+uncovered dimension, and stay **HIGH** otherwise. Each re-grade must cite the
+dimension. A finding that the artifact emits a second encoding through a
+**covered** surface remains HIGH regardless of how it was constructed.
+
+### AC9
+
+The spec binds R1.6 to AC9. AC9 asks whether the rule **holds** in the present
+tree; AC10 asks whether review can **certify** it. AC9's grade is unchanged and
+now carries this coverage statement explicitly, so a later reader cannot take
+DEMONSTRATED as unbounded.
+
 ## Completion record
 
 - **Outcome:** pending

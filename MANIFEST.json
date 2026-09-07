@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 9340,
-      "sha256": "d9852f9b55182e8d96b7512b8cb3cf270b13467541702b4b828ef263ea31bb22"
+      "bytes": 13522,
+      "sha256": "83b2fa9140caadf398127c422604d07820950874573c8845a15c4aaecbdb2260"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
@@ -35821,8 +35821,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 13913,
-      "sha256": "7336441c40a7dc9f79c7205210c7cd8c0161dc05b2022446661d059ac422d4e7"
+      "bytes": 14100,
+      "sha256": "b5857f1bcc6ed6b3b1629ace122e69c1f74daa250a7315bb69f585a61063ffab"
     },
     {
       "path": "tests/foundation/test_oracle.py",
