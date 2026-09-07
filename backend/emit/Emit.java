@@ -139,8 +139,8 @@ public final class Emit {
       System.exit(1);
     }
     String text = Files.readString(Path.of(in), StandardCharsets.UTF_8);
-    Model m = parse(text);
-    byte[] bytes = emit(m);
+    List<Model> models = parseAll(text);
+    byte[] bytes = emit(models);
     List<VerifyError> verr = ClassFile.of().verify(bytes);
     if (!verr.isEmpty()) {
       System.err.println("library-verify: " + verr.get(0).getMessage());
@@ -176,7 +176,7 @@ public final class Emit {
     return "absent";
   }
 
-  static Model parse(String text) {
+  static List<Model> parseAll(String text) {
     String[] raw = text.split("\n", -1);
     List<String> lines = new ArrayList<>();
     for (int i = 0; i < raw.length; i++) {
@@ -187,53 +187,64 @@ public final class Emit {
     if (lines.isEmpty() || !"GHC-JVM-BLOCK-v0".equals(lines.get(0))) {
       throw new IllegalArgumentException("missing GHC-JVM-BLOCK-v0");
     }
-    Model m = new Model();
-    int i = 1;
+    List<Model> out = new ArrayList<>();
+    int i = 0;
     while (i < lines.size()) {
-      String[] p = split(lines.get(i));
-      if (p.length == 0) {
-        i++;
-        continue;
+      if (!"GHC-JVM-BLOCK-v0".equals(lines.get(i))) {
+        throw new IllegalArgumentException("bad line: " + lines.get(i));
       }
-      switch (p[0]) {
-        case "identity" -> {
-          m.identity = p[1];
+      i++;
+      Model m = new Model();
+      while (i < lines.size() && !"GHC-JVM-BLOCK-v0".equals(lines.get(i))) {
+        String[] p = split(lines.get(i));
+        if (p.length == 0) {
           i++;
+          continue;
         }
-        case "class" -> {
-          m.className = p[1];
-          i++;
+        switch (p[0]) {
+          case "identity" -> {
+            m.identity = p[1];
+            i++;
+          }
+          case "class" -> {
+            m.className = p[1];
+            i++;
+          }
+          case "member" -> {
+            m.member = p[1];
+            i++;
+          }
+          case "slots" -> {
+            m.slots = Integer.parseInt(p[1]);
+            i++;
+          }
+          case "params" -> {
+            m.params = Integer.parseInt(p[1]);
+            i++;
+          }
+          case "join" -> {
+            String lab = p[1];
+            int[] ps = p.length > 2 ? csv(p[2]) : new int[0];
+            i++;
+            List<Op> body = new ArrayList<>();
+            i = parseOps(lines, i, body, "endjoin");
+            i++; // consume endjoin
+            m.joins.add(new Join(lab, ps, body));
+          }
+          case "op" -> {
+            List<Op> one = new ArrayList<>();
+            i = parseOps(lines, i, one, "NO_TERM");
+            m.body.addAll(one);
+          }
+          default -> throw new IllegalArgumentException("bad line: " + lines.get(i));
         }
-        case "member" -> {
-          m.member = p[1];
-          i++;
-        }
-        case "slots" -> {
-          m.slots = Integer.parseInt(p[1]);
-          i++;
-        }
-        case "params" -> {
-          m.params = Integer.parseInt(p[1]);
-          i++;
-        }
-        case "join" -> {
-          String lab = p[1];
-          int[] ps = p.length > 2 ? csv(p[2]) : new int[0];
-          i++;
-          List<Op> body = new ArrayList<>();
-          i = parseOps(lines, i, body, "endjoin");
-          i++; // consume endjoin
-          m.joins.add(new Join(lab, ps, body));
-        }
-        case "op" -> {
-          List<Op> one = new ArrayList<>();
-          i = parseOps(lines, i, one, "NO_TERM");
-          m.body.addAll(one);
-        }
-        default -> throw new IllegalArgumentException("bad line: " + lines.get(i));
       }
+      if (m.className == null || m.member == null) {
+        throw new IllegalArgumentException("block missing class or member");
+      }
+      out.add(m);
     }
-    return m;
+    return out;
   }
 
   private static int parseOps(List<String> lines, int i, List<Op> out, String term) {
@@ -318,8 +329,31 @@ public final class Emit {
     return i;
   }
 
-  static byte[] emit(Model m) {
-    ClassDesc thisClass = ClassDesc.of(m.className);
+  static byte[] emit(List<Model> models) {
+    if (models.isEmpty()) {
+      throw new IllegalArgumentException("no blocks");
+    }
+    String className = models.get(0).className;
+    int slots = 0;
+    List<String> members = new ArrayList<>();
+    for (int i = 0; i < models.size(); i++) {
+      Model m = models.get(i);
+      if (m.className == null || !className.equals(m.className)) {
+        throw new IllegalArgumentException("blocks of distinct classes");
+      }
+      if (m.member == null || m.member.isEmpty()) {
+        throw new IllegalArgumentException("missing member");
+      }
+      if (members.contains(m.member)) {
+        throw new IllegalArgumentException("duplicate member " + m.member);
+      }
+      members.add(m.member);
+      if (m.slots > slots) {
+        slots = m.slots;
+      }
+    }
+    ClassDesc thisClass = ClassDesc.of(className);
+    final int nslots = slots;
     ClassFile cf = ClassFile.of();
     return cf.build(
         thisClass,
@@ -330,13 +364,16 @@ public final class Emit {
               ClassDesc.ofDescriptor("I"),
               fb -> {
                 fb.withFlags(AccessFlag.PUBLIC, AccessFlag.STATIC, AccessFlag.FINAL);
-                fb.with(ConstantValueAttribute.of(m.slots));
+                fb.with(ConstantValueAttribute.of(nslots));
               });
-          clb.withMethodBody(
-              m.member,
-              mt("(Lghcjvm/runtime/Bank;)V"),
-              ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
-              cob -> emitMethod(cob, m));
+          for (int i = 0; i < models.size(); i++) {
+            final Model one = models.get(i);
+            clb.withMethodBody(
+                one.member,
+                mt("(Lghcjvm/runtime/Bank;)V"),
+                ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+                cob -> emitMethod(cob, one));
+          }
         });
   }
 
@@ -414,8 +451,8 @@ public final class Emit {
         cob.invokevirtual(bank(), "setLong", mt("(IJ)V"));
       }
       case "(#,#)" -> {
-        copyLong(cob, op.args[0], op.dests[0]);
-        copyLong(cob, op.args[1], op.dests[1]);
+        copySlot(cob, op.args[0], op.dests[0]);
+        copySlot(cob, op.args[1], op.dests[1]);
       }
       case "I#" -> {
         cob.aload(0);
@@ -450,6 +487,20 @@ public final class Emit {
     loadInt(cob, src);
     cob.invokevirtual(bank(), "getLong", mt("(I)J"));
     cob.invokevirtual(bank(), "setLong", mt("(IJ)V"));
+  }
+
+  /**
+   * Slots are untyped in the IR (HIGH-3). Copying only the long lane
+   * drops a boxed {@code I}/{@code D}. Copy both lanes.
+   */
+  private static void copySlot(CodeBuilder cob, int src, int dest) {
+    copyLong(cob, src, dest);
+    cob.aload(0);
+    loadInt(cob, dest);
+    cob.aload(0);
+    loadInt(cob, src);
+    cob.invokevirtual(bank(), "getObj", mt("(I)Ljava/lang/Object;"));
+    cob.invokevirtual(bank(), "setObj", mt("(ILjava/lang/Object;)V"));
   }
 
   private static void emitUnbox(CodeBuilder cob, Op op) {
@@ -495,7 +546,7 @@ public final class Emit {
     }
     Join j = joins.get(ji);
     for (int k = 0; k < op.args.length; k++) {
-      copyLong(cob, op.args[k], j.params[k]);
+      copySlot(cob, op.args[k], j.params[k]);
     }
     cob.goto_(joinLabels.get(ji));
   }

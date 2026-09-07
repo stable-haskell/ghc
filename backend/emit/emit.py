@@ -151,11 +151,32 @@ def classfile_dir(root: Path, binary: str) -> Path:
     return root.joinpath(*binary.split(".")) .with_suffix(".class")
 
 
-def emit_block(block: Block, work: Path) -> tuple[bytes, str, str]:
-    """Return (class_bytes, binary_name, member_name)."""
-    named = parse_qualified(block.name)
-    cp = compile_skeleton(work / "cp")
-    enc = encode_block(block)
+def emit_class(
+    blocks: list[Block] | tuple[Block, ...],
+    work: Path,
+    cp: Path | None = None,
+) -> tuple[bytes, str, tuple[str, ...]]:
+    """Emit one class for one module. Return (bytes, binary_name, members).
+
+    Names fix ``class = ghcjvm.p{profile}.{module}``. Two bindings of the
+    same module are two methods of that class, not two classes (HIGH-2).
+    """
+    if not blocks:
+        raise Refusal("no blocks")
+    named = [parse_qualified(b.name) for b in blocks]
+    class_name = named[0].class_name
+    for n in named:
+        if n.class_name != class_name:
+            raise Refusal(
+                f"blocks of distinct modules: {named[0].identity} vs {n.identity}"
+            )
+    members = tuple(n.member_name for n in named)
+    if len(set(members)) != len(members):
+        raise Refusal("duplicate member in module class")
+    work.mkdir(parents=True, exist_ok=True)
+    if cp is None:
+        cp = compile_skeleton(work / "cp")
+    enc = "".join(encode_block(b) for b in blocks)
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"
@@ -166,8 +187,13 @@ def emit_block(block: Block, work: Path) -> tuple[bytes, str, str]:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise Refusal(f"Emit rc={r.returncode}: {r.stderr or r.stdout}")
-    data = dest.read_bytes()
-    return data, named.class_name, named.member_name
+    return dest.read_bytes(), class_name, members
+
+
+def emit_block(block: Block, work: Path, cp: Path | None = None) -> tuple[bytes, str, str]:
+    """Return (class_bytes, binary_name, member_name) for a one-method class."""
+    data, binary, members = emit_class((block,), work, cp)
+    return data, binary, members[0]
 
 
 def inspect_clinit(class_bytes: bytes, work: Path) -> str:

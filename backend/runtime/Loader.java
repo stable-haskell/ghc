@@ -4,19 +4,23 @@ package ghcjvm.runtime;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
+import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.attribute.StackMapTableAttribute;
 import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LookupSwitchInstruction;
 import java.lang.classfile.instruction.TableSwitchInstruction;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Generated classes enter the JVM only through here. Verification is a
- * precondition of {@code defineClass}: an unverified class is refused, not
- * defined, so it cannot be executed.
+ * Generated classes enter the JVM only through {@link #define}. Verification
+ * and a non-empty {@code <clinit>} check are preconditions of
+ * {@code defineClass}: an unverified or initializing class is refused, not
+ * defined, so it cannot be executed. Launch has no {@code Class.forName}
+ * path on the application loader for a generated class.
  *
  * Stack-map presence is named when a major-50+ method with control flow
  * lacks a StackMapTable, instead of collapsing into a generic VerifyError.
@@ -85,6 +89,41 @@ public final class Loader extends ClassLoader {
     if (!errs.isEmpty()) {
       throw new Unverified("verify-error", identity, jvmName, errs.get(0).getMessage());
     }
+    String clinit = clinitKind(model);
+    if (!"absent".equals(clinit) && !"empty".equals(clinit)) {
+      throw new Unverified("clinit", identity, jvmName, clinit);
+    }
+  }
+
+  /**
+   * Same classification as {@code Emit.inspectClinit}: absent / empty /
+   * invoke / code. A non-empty {@code <clinit>} evaluates something;
+   * generated classes must not.
+   */
+  static String clinitKind(ClassModel cm) {
+    for (MethodModel meth : cm.methods()) {
+      if (!meth.methodName().equalsString("<clinit>")) {
+        continue;
+      }
+      Optional<CodeAttribute> code = meth.findAttribute(Attributes.code());
+      if (code.isEmpty()) {
+        return "empty";
+      }
+      for (var el : code.get()) {
+        if (el instanceof InvokeInstruction) {
+          return "invoke";
+        }
+        if (el instanceof Instruction insn) {
+          String n = insn.opcode().name();
+          if ("RETURN".equals(n) || "NOP".equals(n)) {
+            continue;
+          }
+          return "code";
+        }
+      }
+      return "empty";
+    }
+    return "absent";
   }
 
   static boolean hasStackMapTable(CodeAttribute code) {

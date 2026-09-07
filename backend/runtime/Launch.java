@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.runtime;
 
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -82,25 +83,32 @@ public final class Launch {
       usage();
       System.exit(1);
     }
-    Class<?> cls;
+    byte[] bytes;
     if (bytesPath != null) {
-      byte[] bytes = Files.readAllBytes(Path.of(bytesPath));
-      Loader loader = new Loader();
-      try {
-        cls = loader.define(binary, bytes, method);
-      } catch (Loader.Unverified u) {
-        System.out.println("refused=" + u.reason);
-        if (!u.identity.isEmpty()) {
-          System.out.println("identity=" + u.identity);
-        }
-        System.out.println("name=" + u.jvmName);
-        System.exit(2);
-        return;
-      }
-      Class.forName(binary, true, loader);
+      bytes = Files.readAllBytes(Path.of(bytesPath));
     } else {
-      cls = Class.forName(binary);
+      String res = binary.replace('.', '/') + ".class";
+      try (InputStream in = Launch.class.getClassLoader().getResourceAsStream(res)) {
+        if (in == null) {
+          throw new ClassNotFoundException(binary);
+        }
+        bytes = in.readAllBytes();
+      }
     }
+    Loader loader = new Loader();
+    Class<?> cls;
+    try {
+      cls = loader.define(binary, bytes, method);
+    } catch (Loader.Unverified u) {
+      System.out.println("refused=" + u.reason);
+      if (!u.identity.isEmpty()) {
+        System.out.println("identity=" + u.identity);
+      }
+      System.out.println("name=" + u.jvmName);
+      System.exit(2);
+      return;
+    }
+    Class.forName(binary, true, loader);
     System.out.println("loaded=" + cls.getName());
     if (loadOnly) {
       System.out.println("load-only=1");

@@ -32,9 +32,12 @@ from lowering.ir import (  # noqa: E402
     Binding,
     Block,
     Case,
+    JoinBinder,
+    Jump,
     Lit,
     OpApply,
     OpReturn,
+    Ret,
     SlotRef,
     Unbox,
 )
@@ -253,6 +256,44 @@ class ExecuteTests(unittest.TestCase):
             ["--set-long", "0=0", "--set-long", "1=99"],
         )
         self.assertEqual(_field(r.stdout, "values"), "99")
+
+    def test_jump_passes_a_boxed_value(self) -> None:
+        """HIGH-3: copyLong drops Bank.getObj; a boxed join arg must survive."""
+        r = self._run(
+            Binding(
+                identity="C1Prim.passBox",
+                slots=("box",),
+                body=Jump("k", (SlotRef("box"),)),
+                joins=(JoinBinder("k", ("x",), Ret((SlotRef("x"),))),),
+            ),
+            ["--set-I", "0=42"],
+        )
+        self.assertEqual(_field(r.stdout, "ovalues"), "I:42")
+
+    def test_jump_then_unbox_I(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.jumpUnbox",
+                slots=("box",),
+                body=Jump("k", (SlotRef("box"),)),
+                joins=(
+                    JoinBinder("k", ("x",), Unbox("I#", "x", "n", SlotRef("n"))),
+                ),
+            ),
+            ["--set-I", "0=42"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "42")
+
+    def test_pair_of_boxed_values(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C5Unar.pairBox",
+                slots=("a", "b"),
+                body=App("(#,#)", (SlotRef("a"), SlotRef("b"))),
+            ),
+            ["--set-I", "0=10", "--set-I", "1=20"],
+        )
+        self.assertEqual(_field(r.stdout, "ovalues"), "I:10,I:20")
 
 
 class DestAliasControlTests(unittest.TestCase):

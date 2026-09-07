@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7459,
+  "file_count": 7463,
   "files": [
     {
       "path": ".envrc",
@@ -101,8 +101,8 @@
     },
     {
       "path": "backend/emit/Emit.java",
-      "bytes": 19004,
-      "sha256": "6c73e1ff8801f2be67fca3674c84246665a4483e29df0e494871725560746b29"
+      "bytes": 20947,
+      "sha256": "46a7107df52b3e65901f16c54b03131b86785fe69491b2656ab8263ebf5ea231"
     },
     {
       "path": "backend/emit/__init__.py",
@@ -111,8 +111,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 5958,
-      "sha256": "b242a0a9cb55d9ec4ce48b158221219b55aa77b4a051e12ec71f83b6108620ae"
+      "bytes": 6974,
+      "sha256": "4eb6b6f08e51f8b1369a946567562d28e9a6a41803b2be3931962c78198c4762"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -161,13 +161,13 @@
     },
     {
       "path": "backend/runtime/Launch.java",
-      "bytes": 5504,
-      "sha256": "bb0d2432f858cfb4706b1ee8e8c58740ae735c7e4b963269147e5868207e5c50"
+      "bytes": 5755,
+      "sha256": "fc39b55dc8cdae38fd304cc65213a68b95e78c46e26daec925ed4b75177a4bb9"
     },
     {
       "path": "backend/runtime/Loader.java",
-      "bytes": 5268,
-      "sha256": "34b672d8676ef560756ab4e9b4d4214effe7d9462bb40bb83ef1124de9d5d0e5"
+      "bytes": 6589,
+      "sha256": "d80ad31b8807bb9393f4481f8de662e7419daddcaede341d145aa594d85f01d8"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -190,6 +190,11 @@
       "sha256": "feffea1f23bab901e751b3bfa170b42ee0d0482216eee0641a5aafb8604d5426"
     },
     {
+      "path": "backend/tests/plant/PlantClinitCaf.java",
+      "bytes": 698,
+      "sha256": "31fa876061574556f06c85bb306465cda34fa6719b86cf2bd45ff26e05069202"
+    },
+    {
       "path": "backend/tests/plant/PlantNoStackMap.java",
       "bytes": 2375,
       "sha256": "87c15c0557321f8c492545dfe75bd80de177da1aa7002b26cfef9f182a1b0692"
@@ -205,19 +210,29 @@
       "sha256": "856acf5a570f07a920d7d5c2f7a7184b9873c912a4257e27966ce9c81450b071"
     },
     {
+      "path": "backend/tests/test_determinism.py",
+      "bytes": 3818,
+      "sha256": "79fefd172eb1036952876c2cfe82dcc4149c814469f9ce82863d5c57f5e5ebba"
+    },
+    {
       "path": "backend/tests/test_emit.py",
       "bytes": 8812,
       "sha256": "1c658e7a9f39a5e73931aed468580993c4014dbc3322f0667efc1c0b2d372b75"
     },
     {
       "path": "backend/tests/test_execute.py",
-      "bytes": 9835,
-      "sha256": "5f556815f7ba0ab372c03faa8918653f680dc8ae5e0f6b025e0a843d96fdf116"
+      "bytes": 11209,
+      "sha256": "af98c6ae355e4a5958767855b456b5025ce0b598255f26a2fbe29aa97f2f81e0"
     },
     {
       "path": "backend/tests/test_identity_binding.py",
       "bytes": 2754,
       "sha256": "65a321b9d94ef4afb3dac954d9492a989e8bde301e96ce513820ed7645a75f6b"
+    },
+    {
+      "path": "backend/tests/test_loader_door.py",
+      "bytes": 4285,
+      "sha256": "6c71fd0fc64ea7299ddf1d994c01285f995cf3ae9756fdc66ef6bfa431929999"
     },
     {
       "path": "backend/tests/test_lower.py",
@@ -228,6 +243,11 @@
       "path": "backend/tests/test_manifest.py",
       "bytes": 8370,
       "sha256": "821a625d362c6f4d5d3de113ead2dd0f2c147820d3fe5d6efc43996ce9bafeef"
+    },
+    {
+      "path": "backend/tests/test_module_class.py",
+      "bytes": 6023,
+      "sha256": "db2d34d6e56da97ef4b6b64ed4245e950a05646e92236869b95b87ff5c84c227"
     },
     {
       "path": "backend/tests/test_names.py",
