@@ -14,13 +14,13 @@ satisfied by source presence or by an agent's report.
 | 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`, `test_identity_binding.py` |
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
-| 4 | adversarial oversized input split/sharded without overflow | **NOT MET** | budgets sound (estimator audited over ~40 forms, two pool under-estimates fixed), but two consecutive fall-through cases strand a shard and the chain silently produces nothing. Repair 8 in flight |
+| 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator audited over ~40 forms (~3/40), two pool under-estimates fixed; the peel is now a loop and `check_plan` refuses a non-final shard ending on a non-terminating case. No stranding at ncase 1/2/3/5 |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS | `test_manifest.py` (missing/duplicate/profile, 9 negatives), `test_names.py` |
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
-| 10 | no unresolved critical/high finding | **NOT MET** | three reviews, seven HIGH. Five fixed; two more found *in the fixes* (`A` peel, `C` tautological control), repair 8 in flight |
+| 10 | no unresolved critical/high finding | **PENDING** | three reviews, seven HIGH, all closed. The goal-completion review is in flight with Fable 5.1, per the routing rule |
 
 ## AC2 — the bound, stated exactly
 
