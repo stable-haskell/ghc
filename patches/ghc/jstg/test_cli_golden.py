@@ -31,6 +31,15 @@ import subprocess
 import sys
 import unittest
 
+def _dir_state(d: pathlib.Path) -> dict:
+    """Every file under `d`, with its size and content digest."""
+    out = {}
+    for f in sorted(d.rglob("*")):
+        if f.is_file():
+            b = f.read_bytes()
+            out[f.relative_to(d).as_posix()] = (len(b), hashlib.sha256(b).hexdigest())
+    return out
+
 HERE = pathlib.Path(__file__).resolve().parent
 CLI = HERE / "cli.py"
 BUNDLE = HERE.parents[0] / "corpus/observed/bundle.txt"
@@ -70,6 +79,42 @@ class CliGoldenTests(unittest.TestCase):
         self.assertGreater(total, 500,
                            "the golden records almost no output; it would pass "
                            "against a tool that printed nothing")
+
+    def test_no_subcommand_WRITES_A_FILE(self) -> None:
+        """Adversarial round A′-1, F1: the document left by a third channel.
+
+        This test pinned stdout, stderr and the exit status. A reviewer had
+        `canonicalize` write a binary sidecar beside its input; every guard
+        stayed green and the suite's own run produced the payload.
+
+        The observation runs in an isolated directory, not the working tree.
+        My first repair compared `git status` before and after, which is blind
+        to a payload that ALREADY exists -- the first run creates it and every
+        later run sees no change. That is the same "manufactures its own
+        evidence" flaw the finding is about, one level up.
+        """
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            box = pathlib.Path(tmp)
+            target = box / BUNDLE.name
+            shutil.copy2(BUNDLE, target)
+            before = _dir_state(box)
+            for cmd in sorted(INVOCATIONS):
+                argv = [str(target) if a == str(BUNDLE) else a
+                        for a in INVOCATIONS[cmd]]
+                subprocess.run(
+                    [sys.executable, str(CLI), cmd.split()[0], *argv],
+                    capture_output=True, cwd=str(HERE), timeout=120)
+            after = _dir_state(box)
+        self.assertEqual(
+            before, after,
+            "a shipped subcommand created or changed a file. Anything written "
+            "to disk is a channel the stdout and stderr goldens cannot see, "
+            "and that is exactly how a binary encoding left the process while "
+            "every guard stayed green.\n"
+            f"appeared: {sorted(set(after) - set(before))}\n"
+            f"changed:  {sorted(k for k in set(after) & set(before) if after[k] != before[k])}")
 
     def test_every_subcommand_emits_its_GOLDEN_bytes(self) -> None:
         """The instrument. Armour is irrelevant: the bytes are pinned."""

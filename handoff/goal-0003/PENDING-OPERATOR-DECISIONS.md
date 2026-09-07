@@ -620,10 +620,42 @@ all of AC10, then one round tasked with exploiting the *stated* bound.
 > | 2 | `test_import_audit` | every repo module loaded | a **working** codec in a `test_`-named module — both other guards blind |
 > | 3 | `test_cli_argument_surface` | subcommands and arguments, **from the parser** | `hash --wire`; a `metavar=`-hidden subcommand — surface guard blind to both |
 >
+> ### RETRACTED by an adversarial round, 2026-09-07
+>
+> Evidence: `evidence/2026-09-07-aprime-attack-round/`. A fresh reviewer got
+> **216/216 adapter tests green with a working binary encoding in the shipped
+> tool**, five independent triggers, one of them inside my stated bound.
+>
+> The claim below is too strong in every clause. The honest statement: on the
+> ten `(subcommand, argv)` tuples in `CLI-GOLDEN.json`, with no trigger
+> variable set, stdout/stderr/exit status are fixed and the repo files in
+> `sys.modules` **at process end** are within `PERMITTED_LOADS`. Nothing is
+> established about other argv (including other **values** of pinned options),
+> code paths reached **before** `parse_args`, effects that are not streams, the
+> **contents** of a permitted module, or a `sys.modules` entry the tool removed.
+>
+> **F1 fixed:** `canonicalize` wrote a binary sidecar beside its input and every
+> guard stayed green — the suite's own run produced the payload.
+> `test_no_subcommand_WRITES_A_FILE` now runs the subcommands against a copy in
+> a temp directory and digests it before and after. My *first* repair compared
+> `git status` before/after and was blind to a payload that already existed;
+> that is the same flaw one level up, and it was caught only because the repair
+> failed to fail the attack it was written for.
+>
+> **F2–F7 stand, unfixed:** dispatch before `argparse` (so the parser is not the
+> decider); `sys.modules.pop` blinds the audit while its own control still
+> passes; option **values** are not covered; a codec inside a permitted module
+> is invisible by construction; an env-var trigger; and a `test_`-named file is
+> still unscanned.
+>
+> **This is evidence for your decision, not against it.** It is the first R1.6
+> round here whose result was not predicted in advance, and it produced a
+> repair rather than another enumeration.
+
 > Together: no undeclared module loads, no unpinned argument exists, and every
 > pinned argument's bytes are fixed on the frozen bundle. **The remaining bound
 > is inputs other than the frozen corpus bundle** — stated, finite, and not
-> extensible by reading the tests, which is the property no syntactic guard in
+extensible by reading the tests, which is the property no syntactic guard in
 > rounds 11–18 ever had.
 >
 > **What is now left for you is smaller than it was.** Not "grade an

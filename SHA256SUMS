@@ -3,7 +3,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 8e51f9516d39968bcf46521fb1a9e66cd0c65ffad53104c2a158ce9eba6efa94  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-cb5cd1b9994d75f958b693ba0ac57f2c2a8600a32760a3d8ab78fc24df706a1d  Makefile
+78c5dea74e8dac5684117278aad51420ddadf581ed7153ed8db73dc75d25bce2  Makefile
 471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03  README.md
 41b65d50e747f5700058923994549908a94317044bbde545e2be54f6354685bf  agent-scratch/goal-0001/FREEZE-CRITERIA.md
 7b2688c3803ba07cc7630a9c74c2335079c5b560d656061c16131fc6ff74845b  agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md
@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-d9368862ef6d348032f7961970eab3eddadf3fbbb2f34c516d9aef5ccf108e17  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+7885b78821c31a9a02753284b3d31178f120f249ba1bb4562ee93a2328840d24  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 2d212d4c5bdfd3ba06993e023cea3784bab2c9195d6910d6af328135d3b7cb66  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6648,7 +6648,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-d447a761e783c6e9e924d95dbeaed6d387a2583bfe55401d36a06516bc508704  oracle/0003/AC-STATUS.md
+bb3474298e7a452dccad2871b242cac1373d63cbdddcefa41fff8fab2db4d677  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 2f8d9337b9a50cd514709938878ee16ae3b56719d259d0e0d280aed449228bb4  oracle/0003/evidence/2026-09-06-ac1-ac9-adversarial/FINDING.md
@@ -6673,7 +6673,7 @@ dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2  oracle/0003/ev
 e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144  oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md
 dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86  oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md
 1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e  oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md
-0530c2b617aeafa88dd256489033d034450ad442e004a174586161597f64d332  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
+5a18967282421e600c17cd91b6d180ed5683593b16a57d38b054453efb8dd5eb  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
 4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96  oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md
 05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801  oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md
 576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8  oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md
@@ -6722,6 +6722,7 @@ f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/ev
 20f6d7cb67608b71f08984f00865b2275a8902640f3d5f1a16a1e39c17fa031f  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md
 c3274b51f86a475702df4563bdb63c9a6cd879c5216b245c009b14a8a8a3f159  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/arity-invariant-measurement.txt
 43d17fc512c9f61b51e19840e79786353eb7c2fb958341df5c4bc196144aaf88  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/per-module-token-counts.txt
+027a5a537ec9207e3448803b2e5fc8022094420828cbb44a2774b67cf23bf742  oracle/0003/evidence/2026-09-07-aprime-attack-round/FINDING.md
 d3b008c210dff2e0b52c3393050875fe646f3b34ddb5f8f026f80a43d8dfe254  oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md
 180e45a0b7e8701f6515e4aeddd08836669ec535ce63d6407c93a4500e0043b3  oracle/0003/evidence/2026-09-07-cli-golden-instrument/FINDING.md
 ad9ce3283cb9dc8ef099c68590d66b6d37f0422072277c2fc7ba65f0ee384946  oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md
@@ -6929,7 +6930,7 @@ d15cd3eea2f4f1eaf7ce3a8d8935c4508b45aaf395778eebf9ab0c21ebe44f25  patches/ghc/js
 0bd0fa8566fa63c3df9367574fb14013ec13b616ab72ca9f556a73c6372a54ce  patches/ghc/jstg/test_canonical.py
 6aa7cd9d24c5c693acb6aa83e9e3fdda163af4656daeb2d66b40bc58d748d15d  patches/ghc/jstg/test_cli.py
 e13fea525d3d41c090491cd585180424384ed240e35156e191c4b6f047ae59a2  patches/ghc/jstg/test_cli_argument_surface.py
-2628dae88cb007d62a807b2afd82c51d8ecfd72a8ed3104ed1a34138cb61c38f  patches/ghc/jstg/test_cli_golden.py
+f7947d86d7054f6bc95c9f71dc7f9d683a5b78ba255bfd44fe00be4a854c4a93  patches/ghc/jstg/test_cli_golden.py
 fa592b497a2cb2927af834e96a2abb42ecb2de075eda5b1d486dfb9d620e6edc  patches/ghc/jstg/test_cli_surface.py
 4ce325a808c09f3ebb579625c45c7b3079aee689ac3d3329ce6416669826c85e  patches/ghc/jstg/test_features.py
 e70296519be82bc4d6a88226cdae5e57180c547ef31849872d463899951cafdf  patches/ghc/jstg/test_import_audit.py
