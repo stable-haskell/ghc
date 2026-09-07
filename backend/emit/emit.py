@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Python face of the emitter: encode a Block and invoke Emit.java.
+
+The Class-File API lives in Java. This module does not import it, and
+``backend/lowering/ir.py`` does not either (AC7). Names come from
+``backend/naming`` via the Block's already-assigned ``name``.
+
+Uncovered (GOAL-0004-FREEZE.md §2):
+
+* Splitting / sharding (planning pass, later step).
+* Semantic correctness of every primop beyond verifier-acceptance;
+  ``+#`` is exercised, the rest are emitted and verified.
+* Classfile SourceFile / LineNumberTable; they are omitted so a path
+  cannot leak into the artifact (R3.5 / LEAKY).
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from lowering.ir import (
+    Block,
+    Op,
+    OpApply,
+    OpCase,
+    OpJump,
+    OpLit,
+    OpReturn,
+    OpUnbox,
+)
+from naming.names import parse_qualified
+
+HERE = Path(__file__).resolve().parent
+BACKEND = HERE.parent
+RUNTIME_SRC = BACKEND / "runtime"
+EMIT_SRC = HERE
+
+_JAVA = os.environ.get("JAVA", "java")
+_JAVAC = os.environ.get("JAVAC", "javac")
+
+
+class Refusal(ValueError):
+    """Emission declined. Not a crash."""
+
+
+def _csv(xs: tuple[int, ...]) -> str:
+    return ",".join(str(x) for x in xs)
+
+
+def _enc_ops(ops: tuple[Op, ...], lines: list[str]) -> None:
+    for op in ops:
+        if isinstance(op, OpApply):
+            lines.append(
+                f"op APPLY {op.form} args {_csv(op.args)} dests {_csv(op.dests)}"
+            )
+        elif isinstance(op, OpUnbox):
+            lines.append(f"op UNBOX {op.form} {op.scrutinee} {op.dest}")
+        elif isinstance(op, OpLit):
+            lines.append(f"op LIT {op.text} {op.dest}")
+        elif isinstance(op, OpJump):
+            lines.append(f"op JUMP {op.label} args {_csv(op.args)}")
+        elif isinstance(op, OpReturn):
+            lines.append(f"op RETURN {_csv(op.slots)}")
+        elif isinstance(op, OpCase):
+            lines.append(f"op CASE {op.scrutinee}")
+            for tag, body in op.alts:
+                lines.append(f"alt {tag}")
+                _enc_ops(body, lines)
+            lines.append("endcase")
+        else:
+            raise Refusal(f"no emission for {type(op).__name__}")
+
+
+def _max_slot(block: Block) -> int:
+    m = -1
+
+    def hit(n: int) -> None:
+        nonlocal m
+        if n > m:
+            m = n
+
+    def walk(ops: tuple[Op, ...]) -> None:
+        for op in ops:
+            if isinstance(op, OpApply):
+                for n in op.args:
+                    hit(n)
+                for n in op.dests:
+                    hit(n)
+            elif isinstance(op, OpUnbox):
+                hit(op.scrutinee)
+                hit(op.dest)
+            elif isinstance(op, OpLit):
+                hit(op.dest)
+            elif isinstance(op, OpJump):
+                for n in op.args:
+                    hit(n)
+            elif isinstance(op, OpReturn):
+                for n in op.slots:
+                    hit(n)
+            elif isinstance(op, OpCase):
+                hit(op.scrutinee)
+                for _tag, body in op.alts:
+                    walk(body)
+
+    for n in block.params:
+        hit(n)
+    walk(block.body)
+    for j in block.joins:
+        for n in j.params:
+            hit(n)
+        walk(j.body)
+    return m + 1 if m >= 0 else 0
+
+
+def encode_block(block: Block) -> str:
+    named = parse_qualified(block.name)
+    lines = [
+        "GHC-JVM-BLOCK-v0",
+        f"identity {block.identity}",
+        f"class {named.class_name}",
+        f"member {named.member_name}",
+        f"slots {_max_slot(block)}",
+        f"params {len(block.params)}",
+    ]
+    _enc_ops(block.body, lines)
+    for j in block.joins:
+        lines.append(f"join {j.label} {_csv(j.params)}")
+        _enc_ops(j.body, lines)
+        lines.append("endjoin")
+    return "\n".join(lines) + "\n"
+
+
+def compile_skeleton(out: Path) -> Path:
+    """javac --release 25 runtime + emit into ``out``. Returns ``out``."""
+    out.mkdir(parents=True, exist_ok=True)
+    sources = sorted(RUNTIME_SRC.glob("*.java")) + sorted(EMIT_SRC.glob("*.java"))
+    if not sources:
+        raise Refusal("no Java sources under backend/runtime or backend/emit")
+    cmd = [_JAVAC, "--release", "25", "-d", str(out), *[str(p) for p in sources]]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refusal(f"javac failed rc={r.returncode}: {r.stderr}")
+    return out
+
+
+def classfile_dir(root: Path, binary: str) -> Path:
+    """Package path for a binary name. Caller chooses ``root``."""
+    return root.joinpath(*binary.split(".")) .with_suffix(".class")
+
+
+def emit_block(block: Block, work: Path) -> tuple[bytes, str, str]:
+    """Return (class_bytes, binary_name, member_name)."""
+    named = parse_qualified(block.name)
+    cp = compile_skeleton(work / "cp")
+    enc = encode_block(block)
+    block_txt = work / "block.txt"
+    block_txt.write_text(enc, encoding="utf-8")
+    dest = work / "emitted.class"
+    cmd = [
+        _JAVA, "-cp", str(cp), "ghcjvm.emit.Emit",
+        "--in", str(block_txt), "--out", str(dest),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refusal(f"Emit rc={r.returncode}: {r.stderr or r.stdout}")
+    data = dest.read_bytes()
+    return data, named.class_name, named.member_name
+
+
+def inspect_clinit(class_bytes: bytes, work: Path) -> str:
+    cp = compile_skeleton(work / "cp")
+    dest = work / "inspect.class"
+    dest.write_bytes(class_bytes)
+    cmd = [_JAVA, "-cp", str(cp), "ghcjvm.emit.Emit", "--inspect", str(dest)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refusal(f"inspect rc={r.returncode}: {r.stderr or r.stdout}")
+    line = r.stdout.strip().splitlines()[-1]
+    if not line.startswith("clinit="):
+        raise Refusal(f"inspect produced no clinit= line: {r.stdout!r}")
+    return line.split("=", 1)[1]
