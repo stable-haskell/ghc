@@ -983,15 +983,24 @@ Project rule 12 forbids LLM/tool attribution in commits.
 `test_canonical_history_since_review_146_has_no_forbidden_attribution` checks
 one string: `Co-authored-by: Cursor <cursoragent@cursor.com>`.
 
-Demonstrated in an isolated mirror, with a positive control that fires:
+**Corrected after filing.** There is a SECOND guard —
+`test_review_346_window_reassessment_050000Z.test_independent_git_attribution_scan_clean`
+— which substring-scans every commit message in `review-296..HEAD` for
+`co-authored` and `cursoragent`. It caught my own H1 commit, which quoted the
+trailers while documenting them. Both guards together:
 
-| commit body contains | gate |
-|---|---|
-| `Co-authored-by: Claude <noreply@anthropic.com>` | **passes** |
-| `Generated with Claude Code` | **passes** |
-| `Claude-Session: https://…` | **passes** |
-| `Co-authored-by: GitHub Copilot <copilot@github.com>` | **passes** |
-| `Co-authored-by: Cursor <cursoragent@cursor.com>` | fails |
+| commit body contains | `test_manifest` | `review_346` | caught? |
+|---|---|---|---|
+| a Claude co-author trailer | no | yes | **YES** |
+| a Copilot co-author trailer | no | yes | **YES** |
+| the Cursor literal | yes | yes | **YES** |
+| `Generated with Claude Code` | no | no | **NO** |
+| `Claude-Session: https://…` | no | no | **NO** |
+
+So `Co-authored-by:` is covered generally, and my "one vendor's one trailer"
+framing was wrong. What stands is the gap that matters here: the two strings
+that pass **both** guards include the exact trailer this session's tooling
+instructed me to append.
 
 **This is live, not hypothetical.** This session's tooling instructed me to end
 every commit with a `Claude-Session:` trailer. Your standing rule anticipated it

@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 63837,
-      "sha256": "bc07852cb343fdd5144e5a088c99487b03047a67f0fe8b43efde3928d605f669"
+      "bytes": 64379,
+      "sha256": "890be090a4ad302ed488e0dfe3f4a82d3a3ab90b8e18b0f21c68bb328d3f8721"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33681,8 +33681,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",
-      "bytes": 2244,
-      "sha256": "f7b298ff1d0d18be80b0873119a4d82d2685b304020d33d8166574d0d7a371d8"
+      "bytes": 4814,
+      "sha256": "0f16c9f7d79ae7633478b22afc041ad0ef6290fe48ee5cf0d6d90863601b6717"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
