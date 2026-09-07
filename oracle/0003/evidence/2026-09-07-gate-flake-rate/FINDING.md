@@ -86,12 +86,25 @@ those eight, then `d9c`, eight times:
 
 ## What that leaves, stated as an exclusion rather than a theory
 
-Two hypotheses are now excluded by measurement rather than by argument:
+One hypothesis is excluded and one is **not**, and I first wrote that both
+were:
 
-1. **Inter-check concurrency** — impossible by construction; the loop is
-   sequential.
-2. **State from the eight checks that precede it** — 0/8 with exactly that
-   prefix.
+1. **Inter-check concurrency** — excluded, and by construction rather than by
+   measurement: the loop is sequential, so there is nothing to contend.
+2. **State from the eight preceding checks** — **NOT excluded.** 0/8 sounds
+   decisive and is not. If the prefix reproduced at the same 25% rate, the
+   chance of seeing zero failures in eight draws is `0.75^8 = 10%`. A 10%
+   outcome is not evidence of absence; it is a slightly quiet sample.
+
+   To put `P(0 failures) < 5%` under that null needs **n ≥ 11**
+   (`0.75^11 = 4.2%`); sixteen draws would give `0.75^16 = 1.0%`. Eight more
+   draws are running for that reason.
+
+**This is the rule of three in the other direction, and I broke it.** The
+project's standing rule says N non-occurrences bound a rate at ~3/N and never
+establish zero — 3/8 ≈ 38%, which is far above the 25% being tested, so eight
+clean draws could never have excluded it. I wrote "excluded by measurement"
+about a number that excluded nothing.
 
 What remains is uncomfortable and worth writing plainly: the failure occurs in
 a full seventeen-check run at 25%, and the eight checks that *precede* it do
