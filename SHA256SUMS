@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-590fb6e5565db65683cf16f29f275fb1f54b1d6b9fe567d02f76d98fe211beb7  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+9492067eecbe5fb8ebe675581784f7003805189cf0067b9cec1b935b0568d2bb  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 a11594dcf3ce2f5fa18a2c3754b1eb14c011fee992f00ceda476f294face226a  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6756,6 +6756,7 @@ a04d7aaad07ea2c15fc2feaa234f9bfc3958a2c03c29a50a9eec197b9971c61a  oracle/0003/ev
 b7e90fef3d3e2edc5a4c801a997472ec09bfd4701dc7264cd61391d1f645f089  oracle/0003/evidence/2026-09-07-periodic-review-983/H12-live-launch-marker-outside-the-walk.md
 6e85e63578682f0a3836d4e8d66f0b55e7de593974e8a14fa1d2df5f827d7866  oracle/0003/evidence/2026-09-07-periodic-review-983/H13-magic-scan-covers-one-of-six-arms.md
 cda13f95c5dbbf6f2ba0fcb3ea4abdb883eb57ed267a4f9ac1e5277f01fc54a6  oracle/0003/evidence/2026-09-07-periodic-review-983/H14-reason-check-was-not-pinned-exact.md
+f6e346b9432672448db31fcebed5755473e19e586cc9b15270411f317081dbb8  oracle/0003/evidence/2026-09-07-periodic-review-983/H15-duplicate-module-check-has-no-rule.md
 08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61  oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md
 b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f  oracle/0003/evidence/2026-09-07-periodic-review-983/H3-r41-reason-widening-dropped-the-admitted-half.md
 6b910ff9aff598a7500be0e5dd7b965a82ccfe826ff4ce8f61c1cb35bb4b9326  oracle/0003/evidence/2026-09-07-periodic-review-983/H4-supervisor-ROOT-pointed-outside-the-repo.md

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — twenty decisions, four closed, sixteen yours
+# Goal 0003 — twenty-one decisions, five closed, sixteen yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -1285,6 +1285,31 @@ the gate check runs before the drv check, so these two outcomes separate cleanly
 **If you decline both:** the walk keeps a property it does not have for one of
 two consumers, and its docstring keeps saying otherwise. At minimum the
 docstring should be corrected, which I can do on a word.
+
+## 21. A check with no rule: duplicate module names under R2.1
+
+Evidence: `oracle/0003/evidence/2026-09-07-periodic-review-983/H15-duplicate-module-check-has-no-rule.md`
+
+`validate.py`'s own docstring sets the standard: *"a rule with no check here, or
+a check with no rule there, is a defect."* `modules=M1,M1,M2` produces
+`R2.1: modules names 'M1' more than once`, and R2.1's frozen span says only that
+a **key** must appear at most once. It contains no clause about duplicate module
+names — the code comment says so itself: *"R2.1 has a duplicate-KEY check and an
+empty-element check and no duplicate-ELEMENT check."*
+
+The *behaviour* is right and was hard-won (review 928's M7: a duplicate module
+used to be misreported as an stg ordering defect). Only the citation is
+baseless.
+
+| | repair | why it is yours |
+|---|---|---|
+| **a** | add a duplicate-element clause to R2.1 | the spec is frozen; this needs an invalidating revision |
+| **b** | remove the check | it removes enforcement that catches a real malformed document |
+
+**If you decline both:** the reader keeps a check that is right in behaviour and
+wrong in citation, and `test_R2_1_states_the_two_rules_the_code_enforces` keeps
+asserting two rules while the code enforces three — so the guard written to
+catch this exact drift cannot see it.
 
 ## 13. A test failing 45% of the time that no gate runs
 
