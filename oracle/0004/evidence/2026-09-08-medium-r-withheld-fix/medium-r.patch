@@ -1,0 +1,42 @@
+--- orig.py	2026-09-08 08:53:19.908400000 +0900
++++ new.py	2026-09-08 08:53:19.997243013 +0900
+@@ -232,6 +232,7 @@
+     omit_read: frozenset[str] | set[str] = frozenset(),
+     omit_write: frozenset[str] | set[str] = frozenset(),
+     omit_sys: frozenset[str] | set[str] = frozenset(),
++    write_scratch: Path | None = None,
+ ) -> str:
+     """Deny-default allow-list. Every allow is load-bearing by drop-one.
+ 
+@@ -289,7 +290,12 @@
+     for p in deny_literals:
+         lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
+     if "work" not in omit_w:
+-        lines.append(_allow_write_work(work))
++        # MEDIUM-R: emit and Launch complete with NO write allow (rc=0,
++        # values=3). The work-wide allow covered cp/ -- the classpath Launch
++        # loads -- and every .sb profile, so a child could truncate
++        # Launch.class or rewrite the profile the NEXT launch is given.
++        if write_scratch is not None:
++            lines.append(_allow_write_work(write_scratch.resolve()))
+     lines.append("(deny network*)")
+     return "\n".join(lines) + "\n"
+ 
+@@ -956,7 +962,7 @@
+         self.assertIn(_ALLOW_READ_ROOT, profile)
+         self.assertIn(_allow_read_jdk(), profile)
+         self.assertIn(_ALLOW_READ_CORESERVICES, profile)
+-        self.assertIn(_allow_write_work(self.work), profile)
++        self.assertNotIn(_allow_write_work(self.work), profile)
+         self.assertNotIn('(subpath "/private/var/folders")', profile)
+         self.assertNotIn('(subpath "/private/tmp")', profile)
+         self.assertNotIn("(allow file-map-executable)", profile)
+@@ -1150,7 +1156,7 @@
+         workwrite.unlink()
+ 
+         profile = _sandbox_profile(self.work)
+-        self.assertIn(_allow_write_work(self.work), profile)
++        self.assertNotIn(_allow_write_work(self.work), profile)
+         self.assertNotIn('(subpath "/private/var/folders")', profile)
+         self.assertNotIn('(subpath "/private/tmp")', profile)
+         prof = self.work / "ac9-write.sb"

@@ -6,7 +6,9 @@ Identities are built from names.IDENTITY's alphabet (module.occ with
 ``$`` / ``'``) and from name_entity's shard encoding, not from a list
 copied out of other tests.
 
-N=12 generated names bound a defect rate at ~3/N. Does NOT cover:
+N=12 generated names, enumerated by construction rather than sampled, so
+this is coverage and not a rate -- the rule of three needs independent
+draws. Does NOT cover:
 
 * JVM name-length limits;
 * occurrences outside R2.3 (name_entity refuses);

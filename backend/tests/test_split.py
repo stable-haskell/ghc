@@ -922,7 +922,8 @@ class ExhaustiveEstimateBoundTests(unittest.TestCase):
     * a hostile ``OpApply`` form not in ADMITTED_FORMS (the emitter
       refuses; the COST_APPLY default of 64 is not a measured bound).
 
-    N passing cases bound a defect rate at ~3/N; they never prove the
+    N enumerated cases are coverage, not a rate -- the rule of three needs
+    independent draws, and these are chosen. They never prove the
     estimator correct. Dimensions not varied: UTF-8 length of the
     generated class name, multi-binding class pool sharing, ``goto_w``
     vs ``goto`` (offsets in these fixtures fit a signed short).

@@ -3,7 +3,9 @@
 """AC8: classloader unload/soak. N generations, then GC.
 
 N=20 loads through a fresh Loader each time. 0 remaining loaders bound
-the leak rate at ~3/20, never "no leak" unqualified
+a COUNT of 20 loader generations with 0 remaining. Successive generations
+share a heap and a GC schedule in one JVM, so they are not independent
+draws and no leak RATE is claimed -- and never "no leak" unqualified
 (GOAL-0004-FREEZE.md §3).
 
 Control: a planted method that stashes the loader in a parent-loader
@@ -38,7 +40,7 @@ FROZEN = "ab" * 32
 JAVA = os.environ.get("JAVA", "java")
 JAVAC = os.environ.get("JAVAC", "javac")
 N = 20
-BOUND = "~3/20"
+OBSERVED = "0 of 20 generations remained"  # a count; see the docstring
 
 
 def _field(stdout: str, name: str) -> str:
@@ -135,7 +137,7 @@ class SoakTests(unittest.TestCase):
         )
 
     def test_n_emitted_loaders_are_reclaimed(self) -> None:
-        """0 remaining in N=20, bounding the leak rate at ~3/20."""
+        """0 remaining of 20 generations -- a count in one JVM, not a rate."""
         r = self._soak(
             self.clean_bytes, self.clean_binary, self.clean_member, [],
         )
@@ -145,7 +147,7 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(
             alive,
             0,
-            f"{alive} loaders remained after {N} generations (bound {BOUND}); "
+            f"{alive} loaders remained after {N} generations ({OBSERVED}); "
             + r.stdout,
         )
         self.assertEqual(int(_field(r.stdout, "alive-classes")), 0, r.stdout)

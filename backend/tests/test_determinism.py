@@ -3,7 +3,9 @@
 """AC2: emitted class bytes are identical across N clean builds.
 
 N=20 runs from a fresh cwd, a fresh TMPDIR, and a distinct PYTHONHASHSEED.
-0 variations in 20 builds bound the variation rate at ~3/20, never
+20 builds produced 0 variations. That is a COUNT, not a rate: repeated
+emissions of one fixture in one process are not independent draws, so the
+rule of three does not apply and no probability bound is claimed. Never
 "deterministic" unqualified (GOAL-0004-NAMING-AND-LINK-MANIFEST.md §4;
 GOAL-0004-FREEZE.md §3).
 
@@ -37,7 +39,7 @@ BACKEND = HERE.parent
 sys.path.insert(0, str(BACKEND))
 
 N = 20
-BOUND = "~3/20"
+OBSERVED = "0 variations in 20 builds"  # a count; see the module docstring
 
 FROZEN = "ab" * 32
 
@@ -90,7 +92,7 @@ class DeterminismTests(unittest.TestCase):
         cls.cp = compile_skeleton(cls.work / "cp")
 
     def test_n_clean_emits_are_byte_identical(self) -> None:
-        """0 variations in N=20, bounding the variation rate at ~3/20."""
+        """0 variations in 20 builds -- a count over one fixture, not a rate."""
         blobs: list[bytes] = []
         for i in range(N):
             cwd = Path(tempfile.mkdtemp(prefix=f"jvm-det-cwd-{i}-"))
@@ -122,7 +124,7 @@ class DeterminismTests(unittest.TestCase):
         self.assertEqual(
             variants,
             0,
-            f"{variants} variations in {N} builds (bound {BOUND}); "
+            f"{variants} variations in {N} builds ({OBSERVED}); "
             f"sizes={[len(b) for b in blobs]}",
         )
         self.assertEqual(len(blobs), N)

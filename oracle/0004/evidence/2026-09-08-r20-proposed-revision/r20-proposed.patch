@@ -1,0 +1,44 @@
+--- /tmp/r20-old.md	2026-09-08 08:54:22.581513829 +0900
++++ /tmp/r20-new.md	2026-09-08 08:54:22.580021365 +0900
+@@ -23,6 +23,41 @@
+ When both hold, AC10 is PASS-WITH-BOUND and the bound is the union of the
+ two rounds' stated coverage — not a claim of absence.
+ 
++### Record-only commits (amendment 1, PROPOSED — not accepted)
++
++A commit touching only `oracle/**`, `docs/testing/**`, `MANIFEST.json` and
++`SHA256SUMS` does not force another round. The next round verifies it by
++hash rather than by review.
++
++Without this, the rule cannot terminate: the commit that *records* the second
++clean round is itself a commit after that round, so it forces a further one,
++whose record forces another. Rounds 6 and 7 both hit this — `f16c16b4` and
++`4ec99006` landed after round 7's pin and contain no code.
++
++**This does not lower the bar.** A record-only commit cannot introduce a
++HIGH in the code, because it contains none. If any file outside those four
++paths changes, the carve-out does not apply and a round is forced as before.
++
++### Unchanged code (amendment 2, PROPOSED — not accepted)
++
++The second of the two clean rounds counts even when the range since the first
++contains no code change, provided it re-runs the authoritative suite in a
++clean export of the pinned commit and re-executes the controls behind any
++instrument the first round's repairs touched.
++
++Without this, a clean round makes the next round uncountable — the rule
++rewards a gratuitous code change purely to make a round count, which is
++worse than the problem it solves. Independent review of unchanged code can
++still produce new evidence; round 7 found three record defects and a
++provenance gap in code it had already seen.
++
++### The no-unresolved-HIGH bar is untouched
++
++Neither amendment relaxes clause 1. Two consecutive rounds must still return
++**no HIGH in the code**, and clause 2 still requires every MEDIUM closed or
++declared with its measurement. A round that finds a HIGH resets the count
++regardless of what kind of commits preceded it.
++
+ ### What does not stop the rounds
+ 
+ * The suite going green. It has gone green over fifteen HIGH findings.

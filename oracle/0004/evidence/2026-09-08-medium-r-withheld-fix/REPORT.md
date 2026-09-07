@@ -43,33 +43,55 @@ The write plant passes `write_scratch=self.work / "scratch"`. The production
 profile then grants no write at all, so a sandboxed child cannot reach `cp/`
 or any `.sb` file.
 
-## Why it is withheld — the approval I am asking for
+## Why it is withheld — naming the instruction source precisely
 
-It changes **four** existing assertions, verified by opening the file at HEAD that currently require the write
-allow to be *present* in the production profile:
+`medium-r.patch` in this directory is the **exact** diff, applied and
+diffed rather than sketched. It changes 14 lines: the `write_scratch`
+parameter, the conditional emit, and **two** `assertIn` -> `assertNotIn`
+conversions at what are currently `test_sandbox.py:959` and `:1153`. The
+other two sites I listed are not assertion changes and need no approval:
+`:218` is the order-guard exemption and `:1210` is the drop-one control,
+both of which continue to work unchanged.
 
-* `test_sandbox.py:959`  `assertIn(_allow_write_work(self.work), profile)`
-* `test_sandbox.py:1153` `assertIn(_allow_write_work(self.work), profile)`
-* `test_sandbox.py:1210` `assertNotIn(...)` — the drop-one control, which
-  would need its meaning restated
-* `test_sandbox.py:218`  the order-guard exemption, which no longer needs to
-  exempt a rule that is not emitted
+**The instruction source, stated precisely rather than conflated.** Two
+rules were in play and I had been treating them as one:
 
-The standing rule is that a test change needs explicit operator approval. I
-implemented this fix once and reverted it rather than land it unilaterally.
+* The project's general rule is *"never change tests to match a broken or
+  newly wrong program unless the user explicitly approves; if tests seem
+  wrong, ask first with a clear rationale."* That prohibition does **not**
+  squarely cover this change: the program is not broken or newly wrong, and
+  the tests are not wrong either — they faithfully encode a weaker profile I
+  am proposing to tighten.
+* The supervising check-in carries a **broader** standing rule: *"Never
+  weaken a test; test changes need explicit operator approval."* That is the
+  rule that binds here, and it is an operator instruction rather than my
+  interpretation.
 
-**These assertions would get stricter, not weaker** — the production profile
-would be asserted to contain *no* write allow, and the write capability
-would exist only where a test explicitly asks for it. But "stricter" is my
-judgement, and the rule does not carve out an exception for the author's own
-assessment of their change. Round 6 also noted, fairly, that the same commit
-which withheld this fix had deleted a test and rewritten assertions without
-approval — so the line has not been applied consistently, and I would rather
-over-ask than continue that.
+So: the ask is required by the supervisor's standing rule, not by the
+general anti-masking rule. I had been citing the latter, which overstated
+the constraint and made a routine tightening look like a prohibited edit.
 
-**The ask:** may I change those four assertions to require the absence of a
-write allow in the production profile, and route the write plant through an
-explicit `write_scratch` opt-in?
+**What the change does to the assertions:** they get stricter. The
+production profile would be asserted to contain **no** write allow, and the
+write capability would exist only where a test names a scratch directory.
+That is my assessment, and the standing rule does not exempt the author's
+own assessment — which is why this is an ask and not a fait accompli.
 
-If the answer is no, MEDIUM-R stays declared with its measurements, which is
-what the record says today.
+## The evidence it already rests on
+
+* Round 5 measured the weakness: `Launch.class` truncated 6484 -> 1 bytes; a
+  two-launch sequence where launch 1 rewrote the profile to `(allow
+  default)` and launch 2 listed the home, `count=252`.
+* Round 6 re-measured every row independently and reproduced all of it.
+* Round 6 also established the boundary: symlink, `..`, hard link and rename
+  all fail, so a single launch cannot escape — the weakness is cross-launch.
+* Emit and `Launch` complete with no write allow at all: rc=0, `values=3`.
+
+## The ask
+
+May I apply `medium-r.patch` — converting two assertions from requiring the
+write allow's presence to requiring its absence, and routing the write plant
+through an explicit `write_scratch` opt-in?
+
+If the answer is no, MEDIUM-R stays declared with the measurements above,
+which is what the record says today.

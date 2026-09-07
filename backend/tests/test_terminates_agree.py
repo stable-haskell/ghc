@@ -6,7 +6,8 @@ Shapes come from lowering.ir.Op, not from a list copied out of this
 file. A new Op constructor without a fixture fails
 test_ir_op_union_is_exactly_the_fixture_set.
 
-N=18 passing cases bound a defect rate at ~3/N; they never prove the two
+N=18 cases, enumerated by construction rather than sampled: coverage, not a
+rate -- the rule of three needs independent draws. They never prove the two
 implementations identical on every tree. Does NOT cover:
 
 * join-body termination (both functions are asked about a method body);

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7538,
+  "file_count": 7540,
   "files": [
     {
       "path": ".envrc",
@@ -301,8 +301,8 @@
     },
     {
       "path": "backend/tests/test_determinism.py",
-      "bytes": 5590,
-      "sha256": "d28444249b537ece93bb378789168aa20f1d4579b6d62f6edb9cae33f811ce08"
+      "bytes": 5804,
+      "sha256": "fab037a801394c990ab53cb3064b01792da93f9eb0c1299db015859335472801"
     },
     {
       "path": "backend/tests/test_emit.py",
@@ -316,8 +316,8 @@
     },
     {
       "path": "backend/tests/test_identity_agree.py",
-      "bytes": 4330,
-      "sha256": "b53e882433b96c99516e569c9b4c2c0d40dc1c5d2b3b2dc1192a4c91741545d9"
+      "bytes": 4431,
+      "sha256": "fc6ee32d21b5a5410252d7754af5de8674e4c764221f11e04a8d726e671fa8b6"
     },
     {
       "path": "backend/tests/test_identity_binding.py",
@@ -331,8 +331,8 @@
     },
     {
       "path": "backend/tests/test_ldc_agree.py",
-      "bytes": 3593,
-      "sha256": "c47312bda672e02bc060f80e3061b55477d1bf625030ba6c62aef7dd1890071b"
+      "bytes": 3686,
+      "sha256": "d9e2e56694b49173eaf5c38a5b51c1ae9496d3cf755ae2ee0db66c3f72a441c8"
     },
     {
       "path": "backend/tests/test_loader_door.py",
@@ -371,23 +371,23 @@
     },
     {
       "path": "backend/tests/test_soak.py",
-      "bytes": 5685,
-      "sha256": "9ef2e869bb092df6323fb425648c56b7b7336db2f3b9aac57b11f6cc375d8b03"
+      "bytes": 5911,
+      "sha256": "877e2d101e59bfc564aefe22580d72fa5abdbcb71f8800562a549bdc1ce79941"
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 45259,
-      "sha256": "4373831b48c8b4f7c10b08c233b8d2f97b2a5769bbcbbb643553244990440cc6"
+      "bytes": 45330,
+      "sha256": "7b29a000e6453ab140c6034a276076a9f371d5c05a00fa2b059a0fc7e917503c"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
-      "bytes": 3525,
-      "sha256": "0c614333ea6a237987c4dfd3d1486210f48bd1767066f9520d515864234cd09d"
+      "bytes": 3689,
+      "sha256": "7c934a4a1e6a7a08b1417d5c3d81c41fd71beb127aba0bb5ece3ce12e4c8cdac"
     },
     {
       "path": "backend/tests/test_terminates_agree.py",
-      "bytes": 5603,
-      "sha256": "2697dca29a508b1fb60df94aff5cb9de49b614d7075842ee908b928b035c8ece"
+      "bytes": 5682,
+      "sha256": "951c9000549ff4a486a49edd3a3a7230be2b52b7668166c7cdaad335eb1eae34"
     },
     {
       "path": "backend/tests/test_verify.py",
@@ -34456,13 +34456,23 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 3467,
-      "sha256": "672ccd8c49b953428bf65822f4345911bc767026c2503ec6dc4b39594556195d"
+      "bytes": 4630,
+      "sha256": "b68954c6ac9b12ca11c0e99e19035282073b61279d8bacf95e743bc0d6c02ce7"
     },
     {
-      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/proposed.patch",
-      "bytes": 926,
-      "sha256": "9471a72037098d40c84ab7b07f2a5e8f969f689e457b653aa856075c0a35a92d"
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
+      "bytes": 1996,
+      "sha256": "f351b6f6c0176c274d2c9cb0803b8aa435f7757b509fdc7cf9465c7520a66ec1"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
+      "bytes": 3433,
+      "sha256": "740689912a7fe8d0e1004673d2ba622a330231fdc2f930dc6a55a569cdab7cc1"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-proposed.patch",
+      "bytes": 2160,
+      "sha256": "46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",

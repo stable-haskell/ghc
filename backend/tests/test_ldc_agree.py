@@ -6,7 +6,8 @@ Bounds come from Emit.loadInt (iconst -1..5, bipush byte, sipush
 short, else ldc) and from plan._needs_ldc_int (signed short). A new
 boundary without a fixture is a blind spot.
 
-N=13 passing cases bound a defect rate at ~3/N. Does NOT cover:
+N=13 cases, enumerated by construction rather than sampled, so this is
+coverage and not a rate -- the rule of three needs independent draws. Does NOT cover:
 
 * iconst vs bipush vs sipush among the non-ldc values (the pool
   decision is only ldc vs not);

@@ -3,7 +3,9 @@
 """AC2 for a split input: plan text and class bytes across N clean builds.
 
 N=20 runs from a fresh cwd, a fresh TMPDIR, and a distinct PYTHONHASHSEED.
-0 variations in 20 builds bound the variation rate at ~3/20
+20 builds produced 0 variations -- a COUNT over one fixture, not a rate.
+Repeated emissions are not independent draws, so the rule of three does not
+apply here
 (GOAL-0004-FREEZE.md §3). Comparison is bytes, not a digest of a digest.
 
 The input is an oversized +# chain so the plan actually shards.
@@ -22,7 +24,7 @@ BACKEND = HERE.parent
 sys.path.insert(0, str(BACKEND))
 
 N = 20
-BOUND = "~3/20"
+OBSERVED = "0 variations in 20 builds"  # a count; see the module docstring
 FROZEN = "ab" * 32
 
 
@@ -68,7 +70,7 @@ class SplitDeterminismTests(unittest.TestCase):
         cls.cp = compile_skeleton(cls.work / "cp")
 
     def test_n_clean_split_emits_are_byte_identical(self) -> None:
-        """0 variations in N=20, bounding the variation rate at ~3/20."""
+        """0 variations in 20 builds -- a count over one fixture, not a rate."""
         blobs: list[bytes] = []
         for i in range(N):
             cwd = Path(tempfile.mkdtemp(prefix=f"jvm-sdet-cwd-{i}-"))
@@ -100,7 +102,7 @@ class SplitDeterminismTests(unittest.TestCase):
         self.assertEqual(
             variants,
             0,
-            f"{variants} variations in {N} builds (bound {BOUND}); "
+            f"{variants} variations in {N} builds ({OBSERVED}); "
             f"sizes={[len(b) for b in blobs]}",
         )
         self.assertEqual(len(blobs), N)
