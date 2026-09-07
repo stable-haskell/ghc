@@ -14,6 +14,14 @@ Controls observed failing, then restored:
 * a SourceFile attribute built from user.dir + nanoTime()
 * join emission ordered by hash() of the join label
 * method order following block presentation order (F3)
+
+Method order is fixed TWICE and independently: emit.py sorts by member name
+before encoding, and Emit.java sorts again before writing. Either alone
+determines the order, so perturbing ONE site leaves this test green. A
+mutation control on method order must perturb BOTH or it proves nothing.
+Measured 2026-09-07: single-site controls survived; the two-site control
+gave 10 variations in 20 builds. See
+oracle/0004/evidence/2026-09-07-ac2-determinism-control/.
 """
 from __future__ import annotations
 

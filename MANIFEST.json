@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7477,
+  "file_count": 7482,
   "files": [
     {
       "path": ".envrc",
@@ -256,8 +256,8 @@
     },
     {
       "path": "backend/tests/test_determinism.py",
-      "bytes": 5129,
-      "sha256": "bd721011e2de6b1f0087bac7bbc5aabd565d7303f7e000c12cc2c0b8a5fd9cd6"
+      "bytes": 5590,
+      "sha256": "d28444249b537ece93bb378789168aa20f1d4579b6d62f6edb9cae33f811ce08"
     },
     {
       "path": "backend/tests/test_emit.py",
@@ -34178,6 +34178,31 @@
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
       "bytes": 7990,
       "sha256": "61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md",
+      "bytes": 2573,
+      "sha256": "a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log",
+      "bytes": 530,
+      "sha256": "11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-A-python-hash.log",
+      "bytes": 530,
+      "sha256": "67d72eaacc7c1e0578a047251d488208327563cf95b072836600dd31616e1fd3"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-C-java-sort-removed.log",
+      "bytes": 530,
+      "sha256": "50379a6263ede132d80de44ee773505ca19c498a99f913978c169870b1fad9fc"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-D-both-sites.log",
+      "bytes": 2298,
+      "sha256": "0c3140bf93c3c24b1fd44edd6b44fb87992ba33cd5fb67cd19a071ede5646873"
     },
     {
       "path": "oracle/README.md",

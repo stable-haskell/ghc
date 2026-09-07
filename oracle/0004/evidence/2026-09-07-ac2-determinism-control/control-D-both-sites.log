@@ -1,0 +1,27 @@
+test_emit_class_bytes_do_not_depend_on_presentation_order (backend.tests.test_determinism.DeterminismTests.test_emit_class_bytes_do_not_depend_on_presentation_order)
+F3: emit_class((add, mki)) and emit_class((mki, add)) must match. ... FAIL
+test_n_clean_emits_are_byte_identical (backend.tests.test_determinism.DeterminismTests.test_n_clean_emits_are_byte_identical)
+0 variations in N=20, bounding the variation rate at ~3/20. ... FAIL
+
+======================================================================
+FAIL: test_emit_class_bytes_do_not_depend_on_presentation_order (backend.tests.test_determinism.DeterminismTests.test_emit_class_bytes_do_not_depend_on_presentation_order)
+F3: emit_class((add, mki)) and emit_class((mki, add)) must match.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac2mirror/backend/tests/test_determinism.py", line 146, in test_emit_class_bytes_do_not_depend_on_presentation_order
+    self.assertEqual(a, b, f"byte-identical=False sizes={len(a)},{len(b)}")
+AssertionError: b'\xc[165 chars]\x00\naddPrim$s0\x01\x00\x18(Lghcjvm/runtime/B[1121 chars]\x00' != b'\xc[165 chars]\x00\x06mkI$s0\x01\x00\x18(Lghcjvm/runtime/Ban[1113 chars]\x00' : byte-identical=False sizes=573,573
+
+======================================================================
+FAIL: test_n_clean_emits_are_byte_identical (backend.tests.test_determinism.DeterminismTests.test_n_clean_emits_are_byte_identical)
+0 variations in N=20, bounding the variation rate at ~3/20.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/ac2mirror/backend/tests/test_determinism.py", line 114, in test_n_clean_emits_are_byte_identical
+    self.assertEqual(
+AssertionError: 10 != 0 : 10 variations in 20 builds (bound ~3/20); sizes=[1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090, 1090]
+
+----------------------------------------------------------------------
+Ran 2 tests in 4.530s
+
+FAILED (failures=2)
