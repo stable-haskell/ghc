@@ -954,6 +954,14 @@ recovered tracebacks plus a `tearDownModule` firing on the module's own
 `owned_client_reaper_active_count() == 0` guard. See §12a and
 `evidence/2026-09-07-gate-flake-rate/`.
 
+**Scope widened, review 983 H9.** A **third** intermittent mode appeared in
+this module during review 983 — `test_darwin_leader_exit_with_live_descendant_via_stable_path`
+reading an **empty pid file** (`int('')`). A leaked reaper slot does not explain
+that; it is a read-before-write race on a grandchild's startup. So instrumenting
+the slot, below, would not have caught it. My earlier "one defect, several
+faces" conclusion is **withdrawn**: the module has multiple child-process
+lifecycle races, and the slot explains two of three observed modes.
+
 **What needs you:** the two steps to proof both require editing a test file.
 
 | | what it would add | why it is yours |

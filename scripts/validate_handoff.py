@@ -228,14 +228,22 @@ if state_path.exists():
 _note("goal-state-checks", time.perf_counter() - _t)
 
 # Required goal headings and prompt alignment.
-headings = [
-    "## Context", "## Objective", "## Pre-execution reconciliation gate",
-    "## Non-goals", "## Protected surfaces", "## Deliverables",
-    "## Implementation sequence", "## Multi-agent decomposition",
-    "## Acceptance criteria", "## Test and evidence matrix",
-    "## Resource budget", "## Escalation and stop conditions",
-    "## Commit plan", "## Completion record"
-]
+#
+# Review 983, H8. This list was 14 entries against a `goals/TEMPLATE.md` that
+# has 15, and nothing read the template. The missing one was
+# "## Hypotheses or required outcomes" -- the section that makes a goal
+# falsifiable, so a goal file could drop the part stating what would refute it
+# and validate clean. All 21 goal files carry it; nothing required them to.
+#
+# The list is now DERIVED from the template and the template is asserted
+# non-trivial, so the two cannot drift again. A deliberate divergence has to be
+# an edit to TEMPLATE.md, which is a conscious line in a diff.
+_template = (ROOT / "goals" / "TEMPLATE.md").read_text(encoding="utf-8")
+headings = [ln.rstrip() for ln in _template.splitlines() if ln.startswith("## ")]
+if len(headings) < 14:
+    errors.append(
+        f"goals/TEMPLATE.md yields only {len(headings)} headings; the goal "
+        "heading check would be vacuous")
 _t = time.perf_counter()
 _n_goals = 0
 for path in sorted((ROOT / "goals").glob("[0-9][0-9][0-9][0-9]-*.md")):
