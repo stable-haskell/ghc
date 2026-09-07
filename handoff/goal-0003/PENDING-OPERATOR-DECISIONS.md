@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — nineteen decisions, four closed, fifteen yours
+# Goal 0003 — twenty decisions, four closed, sixteen yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -1211,6 +1211,40 @@ done — and 18b genuinely is policy, not mechanics.
 **One word covers all four**, or take them individually. If you decline: each
 guard keeps its current reach, which is recorded in the evidence above so the
 next reviewer is not misled about what is covered.
+
+## 20. A live-launch marker the guard cannot see — highest severity
+
+Evidence: `oracle/0003/evidence/2026-09-07-periodic-review-983/H12-live-launch-marker-outside-the-walk.md`
+
+`test_no_live_authorized_markers` walks `oracle/0001/evidence/` and its
+docstring states **"there is no gap"** because the consumer is bounded the same
+way. That is true of the consumer it names. **There are two.**
+
+`scripts/supervise_nix_realization.py` — gate machinery,
+`supervise-realization-check` is in `CHECKS` — applies no confinement to
+`--evidence-dir` or `--gate`. Demonstrated with `--dry-run`, launching nothing;
+the gate check runs before the drv check, so these two outcomes separate cleanly:
+
+```
+--evidence-dir agent-scratch/2026-09-02-second-realization
+   -> refused: drv missing …                    <- THE GATE PASSED
+--evidence-dir <scratch dir, no marker>  (control)
+   -> refused: no AUTHORIZED marker at …
+```
+
+**And that marker exists today**, untracked, at
+`agent-scratch/2026-09-02-second-realization/AUTHORIZED`.
+
+**The decision, because both repairs carry policy:**
+
+| | repair | the policy part |
+|---|---|---|
+| **a** | confine the consumer to the walked root | its default `--evidence-dir` is `scripts/`, already outside that root, so confinement changes default behaviour and someone must say what the legitimate root is |
+| **b** | widen the walk to the repository | a test change, and it goes **red immediately** on the marker above — possibly correct, but removing or exempting a live authorization marker is yours |
+
+**If you decline both:** the walk keeps a property it does not have for one of
+two consumers, and its docstring keeps saying otherwise. At minimum the
+docstring should be corrected, which I can do on a word.
 
 ## 13. A test failing 45% of the time that no gate runs
 
