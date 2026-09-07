@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7408,
+  "file_count": 7409,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "c56071b6cfc01f5f75ea58fef95f244f1edc3ca995be57c167c6147544cbd818"
+      "sha256": "7bc050f449e0633d4ed40380fd0a79a2dce6e47bd8b5d3451ae28da5e923f0c0"
     },
     {
       "path": "README.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 13522,
-      "sha256": "83b2fa9140caadf398127c422604d07820950874573c8845a15c4aaecbdb2260"
+      "bytes": 14846,
+      "sha256": "eef27184329ba9948d60ed802f833b201d0b3fcc43c411cb0a86acf314e4011c"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 9514,
-      "sha256": "6956968feb0602fb2ecf00998381c7dfa5f8db0120962106beb2e6563085b5ca"
+      "sha256": "10b0cda0113fbcc2acd9483d7f2889b2b7bd9398dbc88c0f96ef550af6804334"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "2029164dc889909cd5977933cd1a3985d090a4ce08ad298fa56ce7f71e9f6e58"
+      "sha256": "78f9a8a05d684809d08ed376cc03c97b33855906dbc4fbb8464575ca125e2e9b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33608,6 +33608,11 @@
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
       "bytes": 2687,
       "sha256": "f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-ac10-round-19/FINDING.md",
+      "bytes": 3444,
+      "sha256": "2c9180657fc520bef12820f393f866ff94721f2805100b080a767c27660c2f44"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md",
@@ -34666,8 +34671,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli_argument_surface.py",
-      "bytes": 8730,
-      "sha256": "b5e83e74e1115ab0334d70200d03b2b23581e8454b398ea97fa91cb6103630d1"
+      "bytes": 9567,
+      "sha256": "93ab5f80fb28d2a7f6cf81597395ec73cc96c681e0a0c237d24db2e09b8453ab"
     },
     {
       "path": "patches/ghc/jstg/test_cli_golden.py",
@@ -34686,8 +34691,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_import_audit.py",
-      "bytes": 8721,
-      "sha256": "102433b82fa81762f8742b0015ef790c9ec04755018f74eb050ca23e9c71bd2a"
+      "bytes": 10947,
+      "sha256": "d7abb79852158b2d2438008e0c75f5ac80d2551f4d8edc0793a1ed3c1a9b5c15"
     },
     {
       "path": "patches/ghc/jstg/test_properties.py",
@@ -35826,8 +35831,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 14100,
-      "sha256": "b5857f1bcc6ed6b3b1629ace122e69c1f74daa250a7315bb69f585a61063ffab"
+      "bytes": 14115,
+      "sha256": "960eed45b9e92843401c2fa6730dcdf55fa45459e1c7ac2cc874b24c760c253c"
     },
     {
       "path": "tests/foundation/test_oracle.py",

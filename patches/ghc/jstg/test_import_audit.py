@@ -91,6 +91,14 @@ def _hook(event, args):
         fn = getattr(code, "co_filename", None)
         if fn:
             _seen.append(("file", fn))
+    elif event == "open":
+        # AC10 round 19, HIGH 1. The golden's file check digests a temp
+        # directory the process does not run in, so a write to CWD, /tmp or any
+        # absolute path was invisible. This records every path opened for
+        # WRITING, wherever it points -- the channel, not one directory.
+        path, mode = (args + (None, None))[:2]
+        if isinstance(mode, str) and any(c in mode for c in "wxa+"):
+            _seen.append(("wrote", str(path)))
 
 sys.addaudithook(_hook)
 
@@ -108,6 +116,8 @@ except Exception as exc:
 loaded = []
 import importlib.util as _iu
 for kind, name in dict.fromkeys(_seen):
+    if kind == "wrote":
+        continue
     if kind == "file":
         try:
             fp = pathlib.Path(name)
@@ -140,8 +150,19 @@ for kind, name in dict.fromkeys(_seen):
         continue
     if p.is_relative_to(repo):
         loaded.append(p.relative_to(repo).as_posix())
+wrote = sorted({n for k, n in _seen if k == "wrote"})
+print("WROTE " + json.dumps(wrote), file=sys.stderr)
 print("AUDIT " + json.dumps(sorted(set(loaded))), file=sys.stderr)
 '''
+
+
+def _writes_for(cmd: str) -> list:
+    """Every path the subcommand opened for writing, wherever it points."""
+    _, err = _loads_for(cmd)
+    line = [l for l in err.splitlines() if l.startswith("WROTE ")]
+    if not line:
+        raise AssertionError(f"no write list for {cmd!r}")
+    return json.loads(line[-1][len("WROTE "):])
 
 
 def _loads_for(cmd: str) -> tuple[list[str], str]:
@@ -186,6 +207,32 @@ class ImportAuditTests(unittest.TestCase):
             + "\nA module the shipped tool loads is part of the shipped tool. "
               "Either it is legitimate and belongs in PERMITTED_LOADS as a "
               "deliberate line in a diff, or it is a second semantic model.")
+
+    def test_no_subcommand_OPENS_A_FILE_FOR_WRITING(self) -> None:
+        """AC10 round 19, HIGH 1 — the file channel, closed at the channel.
+
+        The golden's file check digests a temp directory the process does not
+        run in, so a payload written to CWD, `/tmp`, `$HOME` or any absolute
+        path was invisible. Writing a scratch or cache file is also the most
+        plausible NON-adversarial slip of any evasion found so far, which under
+        the threat model makes it HIGH rather than a bound.
+
+        This observes the channel instead of one directory: every path opened
+        for writing, wherever it points.
+        """
+        offenders = {}
+        for cmd in sorted(INVOCATIONS):
+            w = [p for p in _writes_for(cmd)
+                 if "__pycache__" not in p and not p.endswith(".pyc")]
+            if w:
+                offenders[cmd] = w
+        self.assertEqual(
+            offenders, {},
+            "these subcommands opened a file for writing:\n"
+            + json.dumps(offenders, indent=2)
+            + "\nA shipped subcommand that writes is emitting on a channel no "
+              "byte-golden can see. If the write is legitimate, it belongs in "
+              "this test as a deliberate exception.")
 
     def test_every_shipped_subcommand_is_audited(self) -> None:
         """The set audited here must equal the set the tool ships."""

@@ -210,6 +210,30 @@ Evidence: `oracle/0003/evidence/2026-09-07-fable-review-decision-11/`,
 `-aprime-attack-round/`, `-import-audit-instrument/`, `-cli-golden-instrument/`,
 `-argument-surface-instrument/`.
 
+### Amendment 1a (2026-09-07) — round 19 found two coverage claims undelivered
+
+Round 19 tested the declaration above rather than the code, which is what a
+stated coverage is for, and found two claims the instruments did not deliver.
+Both are repaired; the coverage text above is amended accordingly.
+
+* **The file claim** said "no file created or changed in an isolated run
+  directory". The instrument ran in the package directory while digesting a
+  temp directory, so writes to CWD, `/tmp`, `$HOME` or any absolute path were
+  invisible. It is now enforced **at the channel**: every path opened for
+  writing is recorded, wherever it points. Level 2 covers files written
+  anywhere by an audited invocation, not one directory.
+* **The dispatcher claim** said instrument 3 "requires argparse to be the sole
+  dispatcher". It checked only `main()`'s AST subtree and four tokens, so a
+  helper reading `sys.argv` defeated it. `cli.py` has no legitimate use of
+  `sys.argv`, so the invariant is now module-wide, and the runtime sweep covers
+  fourteen tokens.
+
+Neither was an enumeration failure. Both were **scope** failures — an instrument
+observing the wrong thing while claiming the right one — which is the class a
+declared coverage exists to expose.
+
+Evidence: `oracle/0003/evidence/2026-09-07-ac10-round-19/`.
+
 ### Effect on prior findings
 
 Rounds 15–18's R1.6 HIGHs are re-graded **BOUND** where they fall in a stated

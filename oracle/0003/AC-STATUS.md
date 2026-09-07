@@ -63,7 +63,7 @@ Per-AC evidence, with exit codes captured without pipelines:
 
     12 modules, 204 tests, 0 failures     evidence/2026-09-06-ac1-ac9-evidence/
     four suites, 325 tests                make adapter-tests -> EXIT 0
-      adapter 75, identity 31, sentinel 18, jstg 219  (75+31+18+219 = 343)
+      adapter 75, identity 31, sentinel 18, jstg 220  (75+31+18+220 = 344)
     full gate                             make ready -> EXIT 0
 
 Reproduce — on a machine holding the untracked sentinel build products. On a
@@ -72,7 +72,7 @@ so these numbers are not reproducible from a bare checkout and do not claim to
 be:
 
 
-    make adapter-tests            # adapter 75, identity 31, sentinel 18, jstg 219
+    make adapter-tests            # adapter 75, identity 31, sentinel 18, jstg 220
     make ready                    # run ONCE; check+validate+ready runs check twice
 
 ## Deliverables

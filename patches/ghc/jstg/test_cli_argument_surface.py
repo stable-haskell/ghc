@@ -165,17 +165,30 @@ class CliArgumentSurfaceTests(unittest.TestCase):
             f"line {parse_line}. A command dispatched there never reaches the "
             "parser, so pinning the parser's surface says nothing about it.")
 
-        argv_reads = [n.lineno for n in ast.walk(main)
-                      if isinstance(n, ast.Attribute) and n.attr == "argv"
-                      and n.lineno < parse_line]
+        # AC10 round 19, HIGH 2. This used to walk only main()'s subtree, so
+        # factoring the pre-argparse dispatch into a HELPER that reads sys.argv
+        # there defeated it: main referenced only its own `argv` parameter.
+        # cli.py has no legitimate use of sys.argv at all -- argparse reads it
+        # internally when argv is None -- so the invariant is module-wide, and
+        # a helper has nowhere left to stand.
+        argv_reads = [n.lineno for n in ast.walk(tree)
+                      if isinstance(n, ast.Attribute) and n.attr == "argv"]
         self.assertEqual(
             argv_reads, [],
-            f"main() reads sys.argv at line(s) {argv_reads} before parse_args "
-            f"at line {parse_line}; argparse is not the sole dispatcher.")
+            f"cli.py reads sys.argv at line(s) {argv_reads}. argparse reads it "
+            "on its own; any other read is a dispatch path that does not go "
+            "through the parser, so pinning the parser's surface would say "
+            "nothing about it.")
 
     def test_an_UNKNOWN_token_is_refused_BY_ARGPARSE(self) -> None:
         """The runtime half of F2: a token off the surface must not work."""
-        for token in ("wire", "unwire", "dump", "encode"):
+        # Round 19, HIGH 2: probing four names is an enumerated set. A wider,
+        # structured sweep costs nothing and does not depend on guessing the
+        # attacker's vocabulary.
+        tokens = ("wire", "unwire", "dump", "encode", "brine", "pack",
+                  "emit", "serialize", "export", "x", "wire2", "Wire",
+                  "--wire", "-w")
+        for token in tokens:
             with self.subTest(token=token):
                 p = subprocess.run(
                     [sys.executable, str(CLI), token, str(HERE.parents[0] /

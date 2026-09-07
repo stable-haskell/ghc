@@ -119,10 +119,10 @@ NORMATIVE_DOCS = {
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
-    # Invalidating revision 1 (AC10 threat model), operator-authorised
-    # 2026-09-07. Re-pinned deliberately: this line IS the conscious diff
-    # the freeze table exists to require.
-    "goals/0003-jstg-v1-specification-and-validator.md": "24c989f05187caba",
+    # Invalidating revision 1 + amendment 1a (AC10 threat model),
+    # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
+    # the conscious diff the freeze table exists to require.
+    "goals/0003-jstg-v1-specification-and-validator.md": "1f8160ecbef82a24",
 }
 
 
