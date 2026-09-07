@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7377,
+  "file_count": 7379,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 61802,
-      "sha256": "607e771f2616734c2b4845af6f57b887c142444070f0fdfc7dff71991cf30d43"
+      "bytes": 63837,
+      "sha256": "bc07852cb343fdd5144e5a088c99487b03047a67f0fe8b43efde3928d605f669"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33698,6 +33698,16 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H4-supervisor-ROOT-pointed-outside-the-repo.md",
       "bytes": 1562,
       "sha256": "6b910ff9aff598a7500be0e5dd7b965a82ccfe826ff4ce8f61c1cb35bb4b9326"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H6-freeze-derivation-covers-four-directories.md",
+      "bytes": 2900,
+      "sha256": "756ec3c59c35ab6f52d5f2dd3adcc928e3ab6014ba559f7b748bd21ccde0f86a"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/REPORT.md",
+      "bytes": 5349,
+      "sha256": "6abe959268751057fe1bda5f05c3ee9ed8b5e13330bc096caed519bc87c7d834"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/REVIEW-TRIAGE.md",

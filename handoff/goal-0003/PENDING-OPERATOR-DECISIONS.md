@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — seventeen decisions, four closed, thirteen yours
+# Goal 0003 — eighteen decisions, four closed, fourteen yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -1009,6 +1009,41 @@ to one literal without a test going red.
 
 **If you decline:** rule 12 stays enforced by operator vigilance rather than by
 the gate, which is the status quo and has held so far.
+
+## 18. Which documents are normative — the freeze covers four directories
+
+Evidence: `oracle/0003/evidence/2026-09-07-periodic-review-983/H6-freeze-derivation-covers-four-directories.md`
+
+Converting `NORMATIVE_DOCS` from an allowlist to a derivation was right, and the
+derived set is pinned both directions. But the derivation's inputs are four
+hardcoded directory prefixes plus one hardcoded filename, and nothing binds
+them. The class was repaired at the document dimension and reopened at the
+directory dimension.
+
+Verified here against `git ls-files`, not taken from the reviewer's report.
+
+**The instance that makes it live:** `docs/testing/GOAL-0002-FREEZE.md` — whose
+own first sentence is *"Nothing below may be changed after implementation
+results are visible except by an explicit invalidating revision"* — is **not
+frozen**, while its sibling `GOAL-0003-FREEZE.md` sits in `NORMATIVE_FILES` by
+hand.
+
+Also outside: all of `docs/operations/` (including
+`SECURITY-AND-SUPPLY-CHAIN.md`), all of `docs/roadmap/`,
+`docs/research/SOURCE-REGISTER.md`, five more `docs/testing/` documents, and
+every `goals/NNNN-*.md` except 0003 — 0000, 0001, 0002 and the next goal 0004.
+
+**Two questions, and only one is mechanical:**
+
+| | ask | my read |
+|---|---|---|
+| **a** | add `docs/testing/GOAL-0002-FREEZE.md` to `NORMATIVE_FILES` | mechanical — same category as the entry already there. One line. I would do this on a word from you. |
+| **b** | declare which of the other ~16 are normative | **governance, and yours.** Freezing a document says it may not be edited without an invalidating revision. Deriving the roots automatically would decide that silently for every future directory too, which is why I did not just do it. |
+
+**If you decline both:** the freeze covers what it covers today, and its
+docstring claim — "a new normative document is now frozen the day it lands, or
+the gate goes red" — stays false for six directories. Worth correcting the
+docstring in that case, so the next reviewer is not misled by it.
 
 ## 13. A test failing 45% of the time that no gate runs
 
