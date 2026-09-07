@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7419,
+  "file_count": 7420,
   "files": [
     {
       "path": ".envrc",
@@ -33768,6 +33768,11 @@
       "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.txt",
       "bytes": 102,
       "sha256": "955afa0b66138c40543cb8b61b65d7379f8079c85c026fcd6d9ca2a5d1b51a33"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-mode1-diagnosed/FINDING.md",
+      "bytes": 2836,
+      "sha256": "7d444cfec535dc127944ff9ffe51d1ae4426e25f652c442840327cce7fcbb25e"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",

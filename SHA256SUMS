@@ -6751,6 +6751,7 @@ a3645890c8ab2ced0433b456a3b8c783f24934bc0eded53e16047d8d5f30b517  oracle/0003/ev
 c6bd300e415f0519cb5780a7f9ec83589fc3bd05b1a838661b4235b95b3d31c2  oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-single-model.log
 a04d7aaad07ea2c15fc2feaa234f9bfc3958a2c03c29a50a9eec197b9971c61a  oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.bin
 955afa0b66138c40543cb8b61b65d7379f8079c85c026fcd6d9ca2a5d1b51a33  oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.txt
+7d444cfec535dc127944ff9ffe51d1ae4426e25f652c442840327cce7fcbb25e  oracle/0003/evidence/2026-09-07-mode1-diagnosed/FINDING.md
 0f16c9f7d79ae7633478b22afc041ad0ef6290fe48ee5cf0d6d90863601b6717  oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md
 4b2665763d08811ffd4a8c34fdbccd7a30c036485c4d5e92629399e482e7446b  oracle/0003/evidence/2026-09-07-periodic-review-983/H10-SUITES-is-unbound.md
 71315a655dc24b98b12db89c6ccdd777d58966b88d9e9a322ffbf571f2121ac2  oracle/0003/evidence/2026-09-07-periodic-review-983/H11-two-main-blocks-hide-a-class.md
