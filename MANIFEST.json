@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7374,
+  "file_count": 7375,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "c4ed39be9a400e211a994169f18809b490c5d3f63636db18d12981d36b6910a0"
+      "sha256": "db4d546c0453cd31c4d9672eed14aaa2263c0d3a18853e132c3f8aec0c67283d"
     },
     {
       "path": "README.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 8834,
-      "sha256": "4f492046343684574187a36482b6f54364082b31bc6b6afae22ea914e7173bb1"
+      "sha256": "d72a26c2a91e83ae39feef9b4bf2c6fc703c4f41ddd6b13bfdf2f33214ec8c6c"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "0eafb8075f51b339beb4c1ac1817502e3deb6788595aac26739158b8ab142a33"
+      "sha256": "5bf312cabf9eca7a19e800af1fa12e695f311a24bb060e72f74a16b6a3ea3b6a"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33688,6 +33688,11 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
       "bytes": 3009,
       "sha256": "08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H3-r41-reason-widening-dropped-the-admitted-half.md",
+      "bytes": 1976,
+      "sha256": "b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
@@ -34546,13 +34551,13 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 42440,
-      "sha256": "d2d9777e7717b972037d28878831648dd59cca325e15f39488ceeab85f61154d"
+      "bytes": 43606,
+      "sha256": "3cdba3e830e6455183c46c2eeed569012f52659ced374d53d4f855f020a7bb6b"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 43859,
-      "sha256": "cca5bb15c1cbfc0e37dda20913b1cae87bb7cd0e03a6b4262ac7a11be4f7e8c0"
+      "bytes": 45785,
+      "sha256": "aa2513b94fabf06dc9ce26736ecbb528f0ea3ac98f27e63ea5690d8b0959028a"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",
@@ -34561,8 +34566,8 @@
     },
     {
       "path": "patches/ghc/jstg/validate.py",
-      "bytes": 21853,
-      "sha256": "eb259a7a46abfe32f8655d2e6225787d27fc6ef4343b7ba43a48ad101d19fa75"
+      "bytes": 23048,
+      "sha256": "406ddd83e6cbcf08f6397783c9cc6395e085b5d05231bc187470bb89be7b545c"
     },
     {
       "path": "patches/ghc/jstg/view.py",

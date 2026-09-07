@@ -741,6 +741,44 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
             "reason=unclassified-stg-form\tsource=C7Reject.hs:1"))
         self.assertIn("R5.1", [e.rule for e in errs], "the pair is not enforced")
 
+    def test_an_ADMITTED_form_cannot_be_refused_as_UNCLASSIFIED(self) -> None:
+        """Periodic review 983, H1 -- the half the reason-widening dropped.
+
+        Accepting UNCLASSIFIED_REASON was right for an UNADMITTED form; R4.1
+        MANDATES that refusal. It was applied to every form, so a record
+        asserting R4.1's table does not classify a form that table ADMITS
+        validated clean. All seven, because the defect was in the arm and not
+        in any one spelling -- a single fixture here would be the enumerated
+        set that keeps failing in this tree.
+        """
+        import refuse
+        self.assertTrue(refuse.ALLOW_FORMS, "no admitted forms to test")
+        for form in sorted(refuse.ALLOW_FORMS):
+            with self.subTest(form=form):
+                errs = self._errors(self._bundle_with(
+                    f"status\tC7Reject\tREFUSE\tform={form}\t"
+                    f"reason=unclassified-stg-form\tsource=C7Reject.hs:15"))
+                self.assertIn(
+                    "R5.1", [e.rule for e in errs],
+                    f"refusing ADMITTED form {form!r} as unclassified "
+                    "validates clean")
+
+    def test_the_R4_1_MANDATED_refusal_is_still_accepted(self) -> None:
+        """The control for the test above.
+
+        Without it, the fix could have been a re-narrowing that reinstated the
+        over-enforcement the widening existed to remove.
+        """
+        import refuse
+        unadmitted = "quotRemWord2#"
+        self.assertNotIn(unadmitted, refuse.ALLOW_FORMS,
+                         "control form is admitted; it no longer controls")
+        errs = self._errors(self._bundle_with(
+            f"status\tC7Reject\tREFUSE\tform={unadmitted}\t"
+            "reason=unclassified-stg-form\tsource=C7Reject.hs:12"))
+        self.assertEqual([e.rule for e in errs], [],
+                         "the reader refuses the refusal R4.1 MANDATES")
+
     def test_an_UNNAMED_reason_is_still_refused(self) -> None:
         """The control. Without it, scoping the check could have been a hole."""
         errs = self._errors(self._bundle_with(

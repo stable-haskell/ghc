@@ -744,6 +744,30 @@ class SpecCoverageTests(unittest.TestCase):
             sorted(listed - allow - deny), [],
             "R4.1 lists forms the classifier neither allows nor denies")
 
+    def test_validate_ADMITTED_FORMS_matches_R4_1(self) -> None:
+        """Review 983, H1 -- validate.py now carries a SECOND copy of R4.1.
+
+        The reader needs the admitted table to reject a refusal citing an
+        admitted form, and it cannot import the adapter. Two copies of an
+        enumerated set is the drift this tree keeps paying for, so both are
+        pinned to the spec and to each other, in both directions.
+        """
+        import validate
+        import refuse
+        table = self.text[self.text.index("**R4.1**"):
+                          self.text.index("**R4.2**")]
+        listed = set(re.findall(r"^\| `([^`]+)` \|", table, re.M))
+        self.assertGreaterEqual(len(listed), 8, listed)
+        admitted = set(validate.ADMITTED_FORMS)
+        self.assertTrue(admitted, "ADMITTED_FORMS is empty")
+        self.assertEqual(
+            sorted(admitted - listed), [],
+            "validate.ADMITTED_FORMS holds forms R4.1 does not list")
+        self.assertEqual(
+            sorted(admitted ^ set(refuse.ALLOW_FORMS)), [],
+            "the reader's admitted table and the classifier's allowlist have "
+            "drifted apart")
+
     def test_R3_5_states_the_prohibition_the_code_enforces(self) -> None:
         """AC10 round 8, L2 and M4.
 

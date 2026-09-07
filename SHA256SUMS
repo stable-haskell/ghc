@@ -3,7 +3,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 8e51f9516d39968bcf46521fb1a9e66cd0c65ffad53104c2a158ce9eba6efa94  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-c4ed39be9a400e211a994169f18809b490c5d3f63636db18d12981d36b6910a0  Makefile
+db4d546c0453cd31c4d9672eed14aaa2263c0d3a18853e132c3f8aec0c67283d  Makefile
 471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03  README.md
 41b65d50e747f5700058923994549908a94317044bbde545e2be54f6354685bf  agent-scratch/goal-0001/FREEZE-CRITERIA.md
 7b2688c3803ba07cc7630a9c74c2335079c5b560d656061c16131fc6ff74845b  agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md
@@ -6648,7 +6648,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-4f492046343684574187a36482b6f54364082b31bc6b6afae22ea914e7173bb1  oracle/0003/AC-STATUS.md
+d72a26c2a91e83ae39feef9b4bf2c6fc703c4f41ddd6b13bfdf2f33214ec8c6c  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 2f8d9337b9a50cd514709938878ee16ae3b56719d259d0e0d280aed449228bb4  oracle/0003/evidence/2026-09-06-ac1-ac9-adversarial/FINDING.md
@@ -6673,7 +6673,7 @@ dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2  oracle/0003/ev
 e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144  oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md
 dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86  oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md
 1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e  oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md
-0eafb8075f51b339beb4c1ac1817502e3deb6788595aac26739158b8ab142a33  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
+5bf312cabf9eca7a19e800af1fa12e695f311a24bb060e72f74a16b6a3ea3b6a  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
 4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96  oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md
 05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801  oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md
 576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8  oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md
@@ -6735,6 +6735,7 @@ b4c5752b084bea3b29b7ec1af71729b33c46e83d4eb49d5c2fbc64709e3ca96c  oracle/0003/ev
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
 f7b298ff1d0d18be80b0873119a4d82d2685b304020d33d8166574d0d7a371d8  oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md
 08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61  oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md
+b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f  oracle/0003/evidence/2026-09-07-periodic-review-983/H3-r41-reason-widening-dropped-the-admitted-half.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
@@ -6906,10 +6907,10 @@ fa592b497a2cb2927af834e96a2abb42ecb2de075eda5b1d486dfb9d620e6edc  patches/ghc/js
 403a92e1de72b62c7ad827bda6f2fb97d9163208b4d1eea2eacdd25e4f7c8731  patches/ghc/jstg/test_properties.py
 1421ed79d9228b1e0ec20c5a758d5abab8e5922c07381e5245fa7f95227b49ff  patches/ghc/jstg/test_schema.py
 0f994d16a8c228c4ce90fc518280cd213e6285ecd4577c937765d58bf1104c72  patches/ghc/jstg/test_single_model.py
-d2d9777e7717b972037d28878831648dd59cca325e15f39488ceeab85f61154d  patches/ghc/jstg/test_spec_coverage.py
-cca5bb15c1cbfc0e37dda20913b1cae87bb7cd0e03a6b4262ac7a11be4f7e8c0  patches/ghc/jstg/test_validate.py
+3cdba3e830e6455183c46c2eeed569012f52659ced374d53d4f855f020a7bb6b  patches/ghc/jstg/test_spec_coverage.py
+aa2513b94fabf06dc9ce26736ecbb528f0ea3ac98f27e63ea5690d8b0959028a  patches/ghc/jstg/test_validate.py
 6230832c5f1333ef04616fce3d9d2d1d036867d0e3e3d33c96531b1873f59fa6  patches/ghc/jstg/test_view.py
-eb259a7a46abfe32f8655d2e6225787d27fc6ef4343b7ba43a48ad101d19fa75  patches/ghc/jstg/validate.py
+406ddd83e6cbcf08f6397783c9cc6395e085b5d05231bc187470bb89be7b545c  patches/ghc/jstg/validate.py
 4d261ca93ab9e66a7bed95655f4f08f88ab54e26e61556c298ee9ce07c652e56  patches/ghc/jstg/view.py
 ccf138a86aeceae9b9d79d27c3d8e10d364fd694082e863d29b4d6f8af101cc2  patches/ghc/plugin/Ac8Frontend.hs
 a49588b808b871642ba4a2fd89938ba3cfac93c3e4a7dc744b289e0fd3a67fd6  patches/ghc/plugin/Ac8FrontendLoad.hs

@@ -54,6 +54,21 @@ REFUSAL_REASON = "info-table-pointer-and-raw-closure-payload"
 #: admitted, which is the opposite of R5.1's case and equally valid.
 UNCLASSIFIED_REASON = "unclassified-stg-form"
 
+#: R4.1's admitted table. Periodic review 983, H1: widening the accepted
+#: reasons to include UNCLASSIFIED_REASON was right for an UNADMITTED form
+#: (`quotRemWord2#`, which R4.1 mandates be refused exactly so) but it was
+#: applied to every form. `form=+# reason=unclassified-stg-form` then validated
+#: clean -- a refusal asserting that R4.1's own table does not classify a form
+#: that table admits. The constant above already said this ("names a form that
+#: is NOT admitted"); nothing checked it.
+#:
+#: Cross-pinned to the spec table and to `refuse.ALLOW_FORMS` in BOTH
+#: directions by `test_spec_coverage.test_validate_ADMITTED_FORMS_matches_R4_1`,
+#: so this second copy cannot drift from the first.
+ADMITTED_FORMS = frozenset({
+    "+#", "+##", "D#", "I#", "(#,#)", "int2Double#", "word2Int#",
+})
+
 #: `<file>:<line>` per R3.4, with no path separator (R3.5).
 SOURCE_LOC = re.compile(r"^[A-Za-z0-9_.-]+:\d+$")
 
@@ -401,6 +416,12 @@ def validate(b: canonical.Bundle) -> Result:
                 r.fail("R5.1", f"module {f[0]!r} refuses {DENIED_FORM!r} but "
                                f"cites reason {kv['reason']!r}; R5.1 names "
                                f"{REFUSAL_REASON!r}")
+            elif (kv["reason"] == UNCLASSIFIED_REASON
+                  and kv["form"] in ADMITTED_FORMS):
+                r.fail("R5.1", f"module {f[0]!r} refuses {kv['form']!r} as "
+                               f"{UNCLASSIFIED_REASON!r}, but R4.1 admits that "
+                               "form; a refusal citing an ADMITTED form is "
+                               "incoherent")
             elif kv["reason"] not in (REFUSAL_REASON, UNCLASSIFIED_REASON):
                 r.fail("R5.1", f"module {f[0]!r} cites reason "
                                f"{kv['reason']!r}; the spec names "
