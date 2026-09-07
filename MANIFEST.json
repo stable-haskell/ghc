@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7452,
+  "file_count": 7453,
   "files": [
     {
       "path": ".envrc",
@@ -33888,6 +33888,11 @@
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/prefix-draw-14-different-assertion.log",
       "bytes": 106544,
       "sha256": "59ba2deb30822969c0cdf0bd2f95a1357e731b132e7be92eec0f31836469763b"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-goal0004-ac-coverage-census/FINDING.md",
+      "bytes": 2671,
+      "sha256": "18d439f647873a13f1cb214a73b85c63ad9f9de1943593e955f654f8de9910e4"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
