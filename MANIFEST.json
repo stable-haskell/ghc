@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7502,
+  "file_count": 7504,
   "files": [
     {
       "path": ".envrc",
@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 11014,
-      "sha256": "fa89d063882083208484e307193f536056fc158b8571843bd4db34d6cc99473d"
+      "bytes": 10409,
+      "sha256": "170f62f20c138bc4f2631951c92e4e2e4d712c49ed538db560bc654717279a2b"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -245,6 +245,11 @@
       "sha256": "87c15c0557321f8c492545dfe75bd80de177da1aa7002b26cfef9f182a1b0692"
     },
     {
+      "path": "backend/tests/plant/PlantTerminates.java",
+      "bytes": 1133,
+      "sha256": "c0ef3a4cd75727df7309f75c5a908ffd3e0fe7e5f3736ecccd4c3f8537b9e199"
+    },
+    {
       "path": "backend/tests/test_admission_is_the_only_path.py",
       "bytes": 3344,
       "sha256": "a5cec0732a35260ed16785ad659b01d2773bdd22fc7a1c0ff4d7bcd0d3b22f5e"
@@ -326,13 +331,18 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 33350,
-      "sha256": "24372677252fdcd2178c5c7864927153dc00c172dbb89c2ab444003d4b9af36f"
+      "bytes": 34032,
+      "sha256": "5f8fb6051c1771932e487aed316407dabc22a76857dc65932ad436a0f4fa39ee"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
       "bytes": 3525,
       "sha256": "0c614333ea6a237987c4dfd3d1486210f48bd1767066f9520d515864234cd09d"
+    },
+    {
+      "path": "backend/tests/test_terminates_agree.py",
+      "bytes": 5603,
+      "sha256": "2697dca29a508b1fb60df94aff5cb9de49b614d7075842ee908b928b035c8ece"
     },
     {
       "path": "backend/tests/test_verify.py",

@@ -33,7 +33,8 @@ from lowering.ir import (
     OpUnbox,
 )
 from naming.names import parse_qualified
-from split.plan import _terminates
+from split.plan import Plan, Shard, check_plan
+from split.plan import Refusal as PlanRefusal
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent
@@ -202,7 +203,13 @@ def emit_class(
                 f"continue target {c!r} is not a member of this class"
             )
     if any(c is not None for c in continues):
-        _refuse_continue_shapes(blocks, continues)
+        shards = tuple(
+            Shard(i, b, c) for i, (b, c) in enumerate(zip(blocks, continues))
+        )
+        try:
+            check_plan(Plan(shards))
+        except PlanRefusal as exc:
+            raise Refusal(str(exc)) from exc
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
@@ -230,31 +237,6 @@ def emit_class(
     marker.write_text(class_name, encoding="utf-8")
     tmp.unlink(missing_ok=True)
     return data, class_name, members
-
-
-def _refuse_continue_shapes(
-    blocks: list[Block] | tuple[Block, ...],
-    continues: tuple[str | None, ...],
-) -> None:
-    """Refuse continuation shapes check_plan would refuse.
-
-    emit_class used to accept continues without consulting the
-    planner's checker, so a fall-through CASE at the end of a
-    non-final shard emitted {@code clearResults; return} and dropped
-    the continuation.
-    """
-    n = len(blocks)
-    for i, (b, cont) in enumerate(zip(blocks, continues)):
-        if i + 1 >= n:
-            break
-        if cont is None and not _terminates(b.body):
-            raise Refusal(f"shard {i} is not final and has no continue")
-        if (
-            b.body
-            and isinstance(b.body[-1], OpCase)
-            and not _terminates(b.body)
-        ):
-            raise Refusal(f"shard {i} ends on a fall-through CASE")
 
 
 def _refuse_dest_overwrite(

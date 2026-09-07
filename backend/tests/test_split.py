@@ -482,6 +482,21 @@ class ContinueChainTests(unittest.TestCase):
         ))
         check_plan(planted)
 
+    def test_emit_class_refuses_a_continue_cycle(self) -> None:
+        """Consolidation: a cycle rule on check_plan reaches emit_class for free."""
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=1)
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_class(
+                (s0, s1),
+                Path(tempfile.mkdtemp(prefix="jvm-cyc-")),
+                continues=(_member(1), _member(0)),
+            )
+        msg = str(ctx.exception).lower()
+        self.assertIn("cycle", msg)
+        self.assertIn("0", str(ctx.exception))
+        self.assertIn("1", str(ctx.exception))
+
 
 class EstimateBoundTests(unittest.TestCase):
     def test_estimate_is_an_upper_bound_on_emitted_code(self) -> None:
