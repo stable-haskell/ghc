@@ -19,8 +19,8 @@ satisfied by source presence or by an agent's report.
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py` allowlist; measured 2026-09-07: parent 174 vars, child 10, three planted canaries reached nothing |
-| 10 | no unresolved critical/high finding | **NOT MET** | JVM-axis review: 2 HIGH (case-fold class collision, unbounded `methods_count`), repair in flight; security-axis review still running |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS on the artifact, but see H1 | measured 2026-09-07 by the governor: parent 174 vars, child 10, three planted canaries reached nothing. The suite's own control was vacuous until repair 7, so the pass rests on that measurement, not on the tests |
+| 10 | no unresolved critical/high finding | **NOT MET** | two reviews, five HIGH. JVM axis: 2, both fixed at `1c6c1990`. Security axis: 3, repair 7 in flight |
 
 ## AC2 — the bound, stated exactly
 
@@ -70,16 +70,32 @@ thin enough that a later change could erase it without any test noticing.
 
 ## AC10 — not met at this commit
 
-The JVM-axis review returned 2 HIGH. Both are confirmed, both are real, and
-neither is an evasion of a declared bound:
+Two independent reviews on different axes returned five HIGHs between them.
+Running one reviewer would have found at most three; neither axis subsumes
+the other, and neither found the other's findings.
 
-* a case-fold class collision silently swaps compiled code between two
-  legal Haskell module names (`Xml` / `XML`), reproduced by the governor;
-* `methods_count` is a `u2` that no budget check bounds.
+**JVM axis, both fixed at `1c6c1990`:** a case-fold class collision that
+silently swaps compiled code between two legal Haskell module names, and an
+unbounded `methods_count`. Both fixed by refusing, not by adding capability.
 
-Repair 6 is in flight; both fixes are refusals, not capability. A second
-review on the security axis is still running, so this row cannot close even
-when repair 6 lands — AC10 asks for *no unresolved* HIGH, and one reviewer's
-silence is not the other's verdict.
+**Security axis, repair 7 in flight:** the F7 credential control cannot fail;
+`Case.bound` is discarded on the branching path and returns a wrong value;
+`_terminates` breaks the shard chain silently.
+
+The security review also returned 7 MEDIUMs. Three of them — a forgeable
+`Admitted` token, an export check that ignores `status`, and a `Loader` that
+guards classes rather than the loader — are governor-owned questions about
+the admission and loading boundaries rather than local bugs, and are recorded
+in the review evidence for disposition.
+
+## AC9's pass rests on a measurement, not on the suite
+
+The sandbox mechanism is correct: 174 parent variables reduce to 10, and
+three planted credentials reach nothing. That is a governor measurement. The
+suite's own control planted its canary in a copy of `os.environ` while the
+filter reads `os.environ`, so deleting the allowlist entirely left the tests
+green. Until repair 7 lands, AC9 has no regression protection, and this row
+says so rather than borrowing the mechanism's correctness to cover the
+instrument's failure.
 
 Goal 0004 does not complete at this commit.
