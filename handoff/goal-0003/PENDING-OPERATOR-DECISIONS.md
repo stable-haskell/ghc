@@ -500,6 +500,22 @@ the guards are strong**, and they now include a runtime one.
 
 ### What I have already done, so the decision is not urgent
 
+> **CORRECTION, review 983 H5 — the runtime guard is narrower than I said
+> here.** It defines "binary" as *control bytes or non-UTF-8*. A
+> base64-armoured pickle of the document is pure ASCII, so it passes both of
+> its assertions. That follows by construction from the guard's own
+> `ALLOWED_CONTROL = {0x09, 0x0A}` plus a UTF-8 decode; no harness is needed to
+> see it. The guard still does what the bullet below claims against round 18's
+> control-byte codec, and that result stands — but it is **not** general
+> coverage of "a second encoding leaving the process", which is how I described
+> it when recommending option A. A reviewer also reports payloads on **stderr**
+> pass unread, and that a `metavar=` hides a subcommand from the `--help`
+> scrape; those two I have not verified myself.
+>
+> This does not change the recommendation — A is still preferable to B, and
+> both to C — but it does change the price. Option A's sentence should say the
+> runtime guard covers the *stdout byte class*, not that it closes the class.
+
 * **Landed the runtime surface guard** (round 18's proposal 2), which is not a
   syntactic check: it pins the shipped subcommand set and asserts every
   subcommand's stdout is UTF-8 with no control byte but LF and TAB. Verified

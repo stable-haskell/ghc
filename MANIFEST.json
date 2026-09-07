@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7375,
+  "file_count": 7377,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 60760,
-      "sha256": "6f64730d441805ed27a3cadb954c68f2d053e519f3c8dbbb323d56f0dd112088"
+      "bytes": 61802,
+      "sha256": "607e771f2616734c2b4845af6f57b887c142444070f0fdfc7dff71991cf30d43"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33695,6 +33695,16 @@
       "sha256": "b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H4-supervisor-ROOT-pointed-outside-the-repo.md",
+      "bytes": 1562,
+      "sha256": "6b910ff9aff598a7500be0e5dd7b965a82ccfe826ff4ce8f61c1cb35bb4b9326"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/REVIEW-TRIAGE.md",
+      "bytes": 3192,
+      "sha256": "321377da5421be8f8e132f0b214528857745bdce14649d94d985f80a0ab2c034"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
       "bytes": 7990,
       "sha256": "61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62"
@@ -34891,8 +34901,8 @@
     },
     {
       "path": "scripts/supervise_nix_realization.py",
-      "bytes": 16649,
-      "sha256": "b15a43f5fd79cbac3a9ce6f6d55ff086be387b0752144bdc1d1a3404237309bc"
+      "bytes": 17214,
+      "sha256": "95e6495f1ce9c4b270c9fff5326193883b98cd2bfae8717f0c3ff033e1f934ad"
     },
     {
       "path": "scripts/update_hashes.py",
@@ -36861,8 +36871,8 @@
     },
     {
       "path": "tests/provenance/test_supervise_nix_realization.py",
-      "bytes": 16653,
-      "sha256": "96b0a2a71daab89d2098a9f322908313a4150a5a3d3dbcc77b8ba798df7d8441"
+      "bytes": 18343,
+      "sha256": "5c328d9644e04df874f373ec9a76c1c8b1480595af3a1d3f86be07e51a801ff4"
     },
     {
       "path": "tests/provenance/test_supervisor_launch_verification.py",

@@ -339,5 +339,44 @@ class EnvelopeTests(unittest.TestCase):
             assert_envelope(["nix", "build", "git+file:///repo#pkg"])
 
 
+
+class SupervisorRootAnchorTests(unittest.TestCase):
+    """Review 983, H4 -- ROOT pointed outside the repository.
+
+    The module read `HERE.parents[1]` under the comment
+    "agent-scratch/<dir> -> repo root". That was correct while the file lived
+    in `agent-scratch/<dir>/`; after the move to `scripts/` it overshot by one,
+    so SCRIPTS named a non-existent directory and `run_build(cwd=ROOT)` ran the
+    nix build outside the tree. The import that the dead sys.path insert was
+    meant to enable kept working, because a script's own directory is on
+    sys.path anyway -- which is why nothing noticed.
+
+    These assert the anchor rather than the spelling, so moving the file again
+    fails here instead of silently resolving somewhere else.
+    """
+
+    def _mod(self):
+        import importlib
+        return importlib.import_module("supervise_nix_realization")
+
+    def test_ROOT_is_the_repository_root(self) -> None:
+        mod = self._mod()
+        self.assertTrue(
+            (mod.ROOT / ".git").exists(),
+            f"ROOT {mod.ROOT} is not the repository root")
+        self.assertTrue(
+            (mod.ROOT / "Makefile").is_file(),
+            f"ROOT {mod.ROOT} has no Makefile")
+
+    def test_SCRIPTS_exists_and_holds_the_evaluator_it_imports(self) -> None:
+        mod = self._mod()
+        self.assertTrue(
+            mod.SCRIPTS.is_dir(),
+            f"SCRIPTS {mod.SCRIPTS} does not exist; the sys.path insert is "
+            "inert and the evaluator import survives only by accident")
+        self.assertTrue(
+            (mod.SCRIPTS / "nix_realization_evaluate.py").is_file(),
+            "SCRIPTS does not contain the module this file imports from it")
+
 if __name__ == "__main__":
     unittest.main()

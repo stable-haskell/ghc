@@ -68,7 +68,15 @@ from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]  # agent-scratch/<dir> -> repo root
+# Review 983, H4. This read `HERE.parents[1]` with the comment
+# "agent-scratch/<dir> -> repo root", which was true while the file lived in
+# `agent-scratch/<dir>/`. It now lives in `scripts/`, so parents[1] overshot by
+# one and ROOT pointed at the directory ABOVE the repository. Consequences:
+# SCRIPTS named a path that does not exist, so the sys.path insert below was
+# inert and the `nix_realization_evaluate` import succeeded only because a
+# script's own directory is added to sys.path automatically; and the nix build
+# at run_build(cwd=ROOT) ran outside the repository.
+ROOT = HERE.parent  # scripts/ -> repo root
 SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
