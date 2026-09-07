@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7403,
+  "file_count": 7404,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 72446,
-      "sha256": "6c33059de43b6c6f8599c3a1375407c4ca8f806704c54ab6e3a29db82007f54c"
+      "bytes": 72927,
+      "sha256": "59e48a3e9e866e1875fdd9fd6fa88ef372a2d79bdf584a32909c6bbfd8f9af4c"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33748,6 +33748,11 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",
       "bytes": 4814,
       "sha256": "0f16c9f7d79ae7633478b22afc041ad0ef6290fe48ee5cf0d6d90863601b6717"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H10-SUITES-is-unbound.md",
+      "bytes": 2134,
+      "sha256": "4b2665763d08811ffd4a8c34fdbccd7a30c036485c4d5e92629399e482e7446b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",

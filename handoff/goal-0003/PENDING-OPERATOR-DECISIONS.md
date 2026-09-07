@@ -1189,8 +1189,15 @@ the gate is green.
 | **17** | attribution | derive the forbidden set from rule 12 instead of two literal lists | ~10 |
 | **18b** | normative freeze | bind the directory roots, or declare which directories are normative | policy first |
 | **19** | `check-report` | parse the recipe; assert its loop iterates `$(CHECKS)` | ~3 |
+| **19b** | `SUITES` | derive it from the directory listing instead of hardcoding four names | ~3 |
 
-**None weakens anything.** All four add assertions. The standing rule reserves
+**19b, added 2026-09-07 and demonstrated:** adding a fifth suite directory with
+7 tests, then wiring it into the Makefile as the coverage guard demands, leaves
+`test_documented_suite_counts` **green** while `make help` understates the tree
+by 7. Both sides of its comparison come from the stale tuple. Evidence:
+`evidence/2026-09-07-periodic-review-983/H10-SUITES-is-unbound.md`.
+
+**None weakens anything.** All five add assertions. The standing rule reserves
 test changes regardless of direction, which is why they are asked rather than
 done — and 18b genuinely is policy, not mechanics.
 
