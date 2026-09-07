@@ -18,6 +18,7 @@ BACKEND = HERE.parent
 sys.path.insert(0, str(BACKEND))
 
 from emit.emit import (  # noqa: E402
+    Refusal as EmitRefusal,
     compile_skeleton,
     emit_block,
     emit_class,
@@ -362,6 +363,28 @@ class FallthroughCaseSplitTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "values"), want)
 
+    def test_nested_fallthrough_case_runs_the_ops_after(self) -> None:
+        """HIGH-A: Emit.terminates must recurse into CASE alts, like plan._terminates.
+
+        [CASE(0#:[add, CASE(0#:[add], DEFAULT:[add])], DEFAULT:[add]), add, RETURN]
+        used to print values= empty because the inner CASE was treated as
+        terminating and emitted clearResults; return.
+        """
+        add = OpApply("+#", (0, 1), (1,))
+        inner = OpCase(1, (
+            ("0#", (add,)),
+            ("__DEFAULT", (add,)),
+        ))
+        outer = OpCase(1, (
+            ("0#", (add, inner)),
+            ("__DEFAULT", (add,)),
+        ))
+        block = _named_block((outer, add, OpReturn((1,))))
+        data, binary, member = emit_block(block, self.work / "nested-ft", self.cp)
+        r = self._run(data, binary, member, self.work / "nested-ft.class")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), "3")
+
     def test_check_plan_refuses_nonfinal_fallthrough_case(self) -> None:
         """A: continue_to set is not enough if the shard ends on fall-through CASE."""
         s0 = _named_block(
@@ -375,6 +398,23 @@ class FallthroughCaseSplitTests(unittest.TestCase):
         ))
         with self.assertRaises(Refusal) as ctx:
             check_plan(planted)
+        msg = str(ctx.exception).lower()
+        self.assertTrue("case" in msg or "fall" in msg, ctx.exception)
+
+    def test_emit_class_refuses_nonfinal_fallthrough_case(self) -> None:
+        """MEDIUM-B: emit_class must not accept a shape check_plan would refuse."""
+        s0 = _named_block(
+            (OpApply("+#", (0, 1), (1,)), OpCase(1, (("__DEFAULT", ()),))),
+            shard=0,
+        )
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_class(
+                (s0, s1),
+                self.work / "bypass",
+                self.cp,
+                continues=("addPrim$s1", None),
+            )
         msg = str(ctx.exception).lower()
         self.assertTrue("case" in msg or "fall" in msg, ctx.exception)
 

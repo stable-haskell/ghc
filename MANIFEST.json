@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7497,
+  "file_count": 7498,
   "files": [
     {
       "path": ".envrc",
@@ -121,8 +121,8 @@
     },
     {
       "path": "backend/emit/Emit.java",
-      "bytes": 22904,
-      "sha256": "18b8e489e3bd1835fa202fe91ac9fe56504ddbcd4c03b00b5a23b9b7a14142f7"
+      "bytes": 23903,
+      "sha256": "db4bdbee5458eef7217203129931e2e67998d272bbc5982e97a140fea642f93f"
     },
     {
       "path": "backend/emit/__init__.py",
@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 10028,
-      "sha256": "309bd36d8e4fb9ff39ff7704850671ac6b9519e35a6df70a363d76cacf278b42"
+      "bytes": 11014,
+      "sha256": "fa89d063882083208484e307193f536056fc158b8571843bd4db34d6cc99473d"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 14113,
-      "sha256": "42bd436962ed4ee6cb7270dd15aba095636258eaa6a09c0e342917eb11396294"
+      "bytes": 14191,
+      "sha256": "67df8b487643b8d825bd63521c6310b43c77e7cdb1b29d096b0df8d48debee26"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -233,6 +233,11 @@
       "path": "backend/tests/plant/PlantEnvCensus.java",
       "bytes": 814,
       "sha256": "e5cfb432fea1e52faee0fe8f62f063940b5422e0984f292423a3f0022c43edcd"
+    },
+    {
+      "path": "backend/tests/plant/PlantHomeCred.java",
+      "bytes": 1153,
+      "sha256": "77f108405f9a226f7cf44c2a0bdbd3d9878e6578aea6a928f6ca23e51fc29c2c"
     },
     {
       "path": "backend/tests/plant/PlantNoStackMap.java",
@@ -306,8 +311,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 10315,
-      "sha256": "4c28867e1d2628247d67a1be0e44a12a900508028259b254a45ca00109c04a3c"
+      "bytes": 15894,
+      "sha256": "9c6d031651cd9454b996fd6616612203ade0966d04272fa777cae8b20eb2f52a"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -321,8 +326,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 29610,
-      "sha256": "749705fe239745d372f5380719acaa27e12b36afb7416ce357a00ee549d9671e"
+      "bytes": 31297,
+      "sha256": "1c8792bbd210a9f59774ed0a317571cf6b0df9aeb269202d4c8b6f570485335a"
     },
     {
       "path": "backend/tests/test_split_determinism.py",

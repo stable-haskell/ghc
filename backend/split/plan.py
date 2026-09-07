@@ -191,6 +191,7 @@ def _group_cost(ops: list[Op], joins: tuple[Join, ...], continuing: bool) -> int
 def _terminates(ops: list[Op] | tuple[Op, ...]) -> bool:
     """True when control cannot fall through the last op.
 
+    Twin of the emitter's terminates() in backend/emit. Change both together.
     OpCase terminates only if every alternative terminates. The op
     kind is not that property: a DEFAULT alt of APPLY then more
     block ops is a fall-through.

@@ -411,8 +411,9 @@ public final class Emit {
       joinNames.add(m.joins.get(j).label);
       joinLabels.add(cob.newLabel());
     }
-    emitOps(cob, m.body, joinNames, joinLabels, m.joins);
-    if (m.cont != null && !m.cont.isEmpty()) {
+    boolean hasCont = m.cont != null && !m.cont.isEmpty();
+    emitOps(cob, m.body, joinNames, joinLabels, m.joins, hasCont);
+    if (hasCont) {
       cob.aload(0);
       cob.invokestatic(
           ClassDesc.of(m.className), m.cont, mt("(Lghcjvm/runtime/Bank;)V"));
@@ -420,12 +421,17 @@ public final class Emit {
     }
     for (int j = 0; j < m.joins.size(); j++) {
       cob.labelBinding(joinLabels.get(j));
-      emitOps(cob, m.joins.get(j).body, joinNames, joinLabels, m.joins);
+      emitOps(cob, m.joins.get(j).body, joinNames, joinLabels, m.joins, false);
     }
   }
 
   private static void emitOps(
-      CodeBuilder cob, List<Op> ops, List<String> joinNames, List<Label> joinLabels, List<Join> joins) {
+      CodeBuilder cob,
+      List<Op> ops,
+      List<String> joinNames,
+      List<Label> joinLabels,
+      List<Join> joins,
+      boolean moreAfterList) {
     for (int i = 0; i < ops.size(); i++) {
       Op op = ops.get(i);
       switch (op.kind) {
@@ -434,7 +440,12 @@ public final class Emit {
         case "LIT" -> emitLit(cob, op);
         case "JUMP" -> emitJump(cob, op, joinNames, joinLabels, joins);
         case "RETURN" -> emitReturn(cob, op);
-        case "CASE" -> emitCase(cob, op, joinNames, joinLabels, joins, i + 1 < ops.size());
+        // moreAfterList: nested in an alt, or a shard continue follows.
+        // i+1 < size alone is the same defect as treating CASE as
+        // terminating — the inner CASE is last in the alt.
+        case "CASE" -> emitCase(
+            cob, op, joinNames, joinLabels, joins,
+            i + 1 < ops.size() || moreAfterList);
         default -> throw new IllegalArgumentException("op " + op.kind);
       }
     }
@@ -622,16 +633,35 @@ public final class Emit {
   }
 
   /**
+   * Twin of {@code plan.py:_terminates}. Change both together.
+   *
    * True when the last op already leaves the method or jumps to a join.
-   * A following {@code goto after} is then dead, and binding {@code after}
-   * at end-of-code is an out-of-range branch target (HIGH-1).
+   * A CASE terminates only if every alternative terminates — the op
+   * kind is not that property. Treating every CASE as terminating made
+   * a nested fall-through CASE emit {@code clearResults; return} and
+   * drop the rest of the block.
    */
   private static boolean terminates(List<Op> body) {
     if (body == null || body.isEmpty()) {
       return false;
     }
-    String k = body.get(body.size() - 1).kind;
-    return "RETURN".equals(k) || "JUMP".equals(k) || "CASE".equals(k);
+    Op last = body.get(body.size() - 1);
+    String k = last.kind;
+    if ("RETURN".equals(k) || "JUMP".equals(k)) {
+      return true;
+    }
+    if ("CASE".equals(k)) {
+      if (last.alts == null || last.alts.isEmpty()) {
+        return false;
+      }
+      for (int i = 0; i < last.alts.size(); i++) {
+        if (!terminates(last.alts.get(i).body)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   private static void emitCase(
@@ -675,7 +705,9 @@ public final class Emit {
         continue;
       }
       cob.labelBinding(bodies.get(a));
-      emitOps(cob, op.alts.get(a).body, joinNames, joinLabels, joins);
+      // Alt bodies continue to this CASE's after (or return). A nested
+      // fall-through CASE is last in the alt, so moreAfterList is true.
+      emitOps(cob, op.alts.get(a).body, joinNames, joinLabels, joins, true);
       if (!terminates(op.alts.get(a).body)) {
         cob.goto_(after);
         needAfter = true;
@@ -683,7 +715,7 @@ public final class Emit {
     }
     cob.labelBinding(def);
     if (defAlt >= 0) {
-      emitOps(cob, op.alts.get(defAlt).body, joinNames, joinLabels, joins);
+      emitOps(cob, op.alts.get(defAlt).body, joinNames, joinLabels, joins, true);
       if (!terminates(op.alts.get(defAlt).body)) {
         needAfter = true;
       }
