@@ -96,8 +96,16 @@ def _hook(event, args):
         # directory the process does not run in, so a write to CWD, /tmp or any
         # absolute path was invisible. This records every path opened for
         # WRITING, wherever it points -- the channel, not one directory.
-        path, mode = (args + (None, None))[:2]
-        if isinstance(mode, str) and any(c in mode for c in "wxa+"):
+        # AC10 round 20, HIGH 1. This read only the string `mode`, so
+        # `os.open` -- which passes mode=None and carries write intent in the
+        # integer FLAGS -- was invisible, and with it tempfile.mkstemp and
+        # Path.touch, which both funnel through it. Both places are read now.
+        import os as _os
+        _W = (_os.O_WRONLY | _os.O_RDWR | _os.O_CREAT | _os.O_APPEND
+              | _os.O_TRUNC)
+        path, mode, flags = (tuple(args) + (None, None, None))[:3]
+        if ((isinstance(mode, str) and any(c in mode for c in "wxa+"))
+                or (isinstance(flags, int) and flags & _W)):
             _seen.append(("wrote", str(path)))
 
 sys.addaudithook(_hook)
@@ -219,6 +227,16 @@ class ImportAuditTests(unittest.TestCase):
 
         This observes the channel instead of one directory: every path opened
         for writing, wherever it points.
+
+        Round 20 then showed "the channel" was one PRIMITIVE: only a string
+        `mode` was read, so `os.open` -- and `tempfile.mkstemp` and
+        `Path.touch`, which funnel through it -- passed unseen. Both the mode
+        and the integer flags are read now.
+
+        STATED BOUND, because an in-process audit hook cannot see it: a write
+        performed by another process (`subprocess`), or by a C library that
+        does not route through Python's io (`sqlite3`, `ctypes` on libc
+        `fopen`), raises no `open` event here at all.
         """
         offenders = {}
         for cmd in sorted(INVOCATIONS):

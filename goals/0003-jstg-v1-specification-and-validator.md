@@ -234,6 +234,28 @@ declared coverage exists to expose.
 
 Evidence: `oracle/0003/evidence/2026-09-07-ac10-round-19/`.
 
+### Amendment 1b (2026-09-07) — round 20 found both 1a repairs one layer short
+
+Round 20 attacked the **repairs** and found each was scoped one level narrower
+than 1a claimed. Both are fixed; both add a declaration.
+
+* **The write channel** was one *primitive*, not the channel: only a string
+  `mode` was read, so `os.open` — and `tempfile.mkstemp` and `Path.touch`,
+  which funnel through it — passed unseen. The integer flags are read now.
+  **Newly declared uncovered:** a write performed by another process
+  (`subprocess`) or by a C library that bypasses Python's io (`sqlite3`,
+  `ctypes`) raises no in-process `open` event and is not seen.
+* **The argv ban** was a ban on one *spelling*: `sys.orig_argv` and
+  `getattr(sys, "ar"+"gv")` both evaded it. Any attribute containing `argv`,
+  and any `getattr()` on the `sys` module, are barred now.
+
+Rounds 18/19/20 found 5/2/2 HIGHs. Every repair has a scope and each round has
+found its edge; that is stated rather than argued away. What has changed since
+rounds 11–18 is that the uncovered set is now **written down in advance**, so a
+round that finds only declared dimensions is reportable as finding nothing.
+
+Evidence: `oracle/0003/evidence/2026-09-07-ac10-round-20/`.
+
 ### Effect on prior findings
 
 Rounds 15–18's R1.6 HIGHs are re-graded **BOUND** where they fall in a stated

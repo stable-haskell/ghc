@@ -171,14 +171,31 @@ class CliArgumentSurfaceTests(unittest.TestCase):
         # cli.py has no legitimate use of sys.argv at all -- argparse reads it
         # internally when argv is None -- so the invariant is module-wide, and
         # a helper has nowhere left to stand.
+        # AC10 round 20, HIGH 2. Banning the attribute name "argv" caught
+        # sys.argv and nothing else: `sys.orig_argv` is a different attribute,
+        # and `getattr(sys, "ar" + "gv")` is no Attribute node at all. Both
+        # were demonstrated dispatching a hidden subcommand before argparse.
+        # The ban now covers every attribute whose name contains "argv", and
+        # any getattr() on the sys module regardless of how its name is built.
         argv_reads = [n.lineno for n in ast.walk(tree)
-                      if isinstance(n, ast.Attribute) and n.attr == "argv"]
+                      if isinstance(n, ast.Attribute) and "argv" in n.attr]
         self.assertEqual(
             argv_reads, [],
-            f"cli.py reads sys.argv at line(s) {argv_reads}. argparse reads it "
-            "on its own; any other read is a dispatch path that does not go "
-            "through the parser, so pinning the parser's surface would say "
-            "nothing about it.")
+            f"cli.py reads an argv-like attribute at line(s) {argv_reads}. "
+            "argparse reads the command line on its own; any other read is a "
+            "dispatch path that does not go through the parser, so pinning "
+            "the parser's surface would say nothing about it.")
+
+        getattrs = [n.lineno for n in ast.walk(tree)
+                    if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name) and n.func.id == "getattr"
+                    and n.args and isinstance(n.args[0], ast.Name)
+                    and n.args[0].id == "sys"]
+        self.assertEqual(
+            getattrs, [],
+            f"cli.py calls getattr() on the sys module at line(s) {getattrs}. "
+            "A computed attribute name defeats a static ban on the name "
+            "itself, so reaching the command line that way is barred outright.")
 
     def test_an_UNKNOWN_token_is_refused_BY_ARGPARSE(self) -> None:
         """The runtime half of F2: a token off the surface must not work."""
