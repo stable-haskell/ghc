@@ -82,6 +82,56 @@ without overflow"* — is not satisfied by emitting, catching an overflow, and
 retrying: a retry loop is nondeterministic under any input that sits near a
 budget, and the freeze forbids it in item 6 of the implementation sequence.
 
+## 4a. Invalidating revision 1 (2026-09-07) — the IR gains strict sequencing
+
+**This revision exists because the freeze was wrong, and a review proved it
+against the corpus.**
+
+### What was wrong
+
+§1 said the input alphabet is closed and is JSTG v1's, and listed R4.1's seven
+applied forms. It did not say how forms **compose**. The IR built to it made
+`Case.scrutinee` a **slot name**, so `case <app> of` cannot be expressed at all.
+
+The corpus writes exactly that. `patches/ghc/corpus/observed/C1Prim-stg.txt:23`:
+
+```
+case +# [i n] of addPrim_sat { __DEFAULT ->
+case int2Double# [addPrim_sat] of addPrim_sat { __DEFAULT ->
+case +## [d x] of addPrim_sat { __DEFAULT -> … }}}
+```
+
+That is STG's **strict sequencing**: a `case` with a `__DEFAULT`-only
+alternative is how a primop result is bound, not a branch. Of the golden
+bundle's fifteen exports, **two** were expressible.
+
+### What is revised
+
+The IR gains a form for `case <expr> of <binder> { __DEFAULT -> <expr> }` —
+strict evaluation binding one slot. `Case`'s scrutinee may be an expression,
+not only a slot name.
+
+This is **not** a widening of the alphabet: no new applied form is admitted,
+R4.1's seven are unchanged, and `unpackClosure#` stays denied. It is the
+composition rule that §1 omitted.
+
+### Why it is an invalidating revision and not a patch
+
+The block ABI is frozen and this changes it. Under the 0004 freeze §1 the
+defect is a **HIGH by clause 4** — an uncovered dimension nobody declared — and
+freeze §2 requires coverage be declared when the instrument lands, not
+discovered. It was discovered, so the record says so.
+
+### The measurement this forces
+
+A kernel that cannot lower its own corpus has not been tested against it. Every
+adversarial fixture in step 7 is a **hand-built `Block`**, which is why
+`test_adversarial_corpus` passes while `C1Prim.addPrim` cannot be lowered.
+
+**The corpus is the fixture.** Lowering all fifteen golden exports is now a
+requirement of AC4 and AC1, not an extra: a fixture the pipeline cannot reach
+proves nothing about the pipeline.
+
 ## 5. What this freeze does NOT decide
 
 Stated in advance, per `GOAL-0004-FREEZE.md` §2, so none of these is later

@@ -396,8 +396,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0004-JVM-IR-AND-BLOCK-ABI.md",
-      "bytes": 4758,
-      "sha256": "71361fe15a829f0c96ccb83f2a77aac64a2601d95a054621184297547079952a"
+      "bytes": 6819,
+      "sha256": "5d8b64280013e7c4ff3938579e7cbd22c9a73fa0667dec4064b591208ec99090"
     },
     {
       "path": "docs/architecture/GOAL-0004-LAYOUT-DECISIONS.md",
@@ -36162,7 +36162,7 @@
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
       "bytes": 14354,
-      "sha256": "19e36fc794ac30500779ec6a28cd7c7ddd03962dec6c7c0654d52f583d5f2b5e"
+      "sha256": "2a0ff5917f478886cfd178491907fb1edb047bf0e16294acc49741ee301ad1aa"
     },
     {
       "path": "tests/foundation/test_oracle.py",
