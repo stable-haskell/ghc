@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7415,
+  "file_count": 7416,
   "files": [
     {
       "path": ".envrc",
@@ -33805,6 +33805,11 @@
       "sha256": "f6e346b9432672448db31fcebed5755473e19e586cc9b15270411f317081dbb8"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H16-M3-guard-held-by-arithmetic.md",
+      "bytes": 2657,
+      "sha256": "ad1a13e3a09cc0a24636231174b363bf3c6532e998ea034cc34dac74883771bf"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
       "bytes": 3009,
       "sha256": "08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61"
@@ -34741,8 +34746,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_spec_coverage.py",
-      "bytes": 43606,
-      "sha256": "3cdba3e830e6455183c46c2eeed569012f52659ced374d53d4f855f020a7bb6b"
+      "bytes": 44500,
+      "sha256": "4d5876e409a522a35cbabb2b4d832fad337b70d3037034c83c32580954fa9d05"
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",

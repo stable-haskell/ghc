@@ -458,6 +458,20 @@ class SpecCoverageTests(unittest.TestCase):
         self.assertIn("## 6. and more", collapsed,
                       "a mid-paragraph heading was excluded from the span, "
                       "which is how the old cut was bypassed")
+        # Review 983, validator finding 2. The assertion above holds by
+        # ARITHMETIC even when the bounds are computed on the clean text: the
+        # marker sits mid-rule, far from `b`, so the slice contains it while
+        # the span ends short. Measured: reverting `text = self.text if text is
+        # None else text` to `text = self.text` -- review 928's M3 bug exactly
+        # -- SURVIVES the whole suite with only the assertion above.
+        #
+        # The END is the load-bearing edge, so assert where it lands.
+        self.assertTrue(
+            poisoned[b:].lstrip().startswith("**R2.5**"),
+            "R2.4's span does not end at the next rule. It ends at "
+            f"{poisoned[b:b + 60]!r}, which means the span was cut short and "
+            "the remainder is unfrozen -- the defect this test is named for, "
+            "invisible to a containment check.")
 
     def test_R5_2_span_does_not_swallow_section_6(self) -> None:
         """Periodic review 928, M5. `_rule_span` ended at the next rule, so

@@ -6758,6 +6758,7 @@ b7e90fef3d3e2edc5a4c801a997472ec09bfd4701dc7264cd61391d1f645f089  oracle/0003/ev
 6e85e63578682f0a3836d4e8d66f0b55e7de593974e8a14fa1d2df5f827d7866  oracle/0003/evidence/2026-09-07-periodic-review-983/H13-magic-scan-covers-one-of-six-arms.md
 cda13f95c5dbbf6f2ba0fcb3ea4abdb883eb57ed267a4f9ac1e5277f01fc54a6  oracle/0003/evidence/2026-09-07-periodic-review-983/H14-reason-check-was-not-pinned-exact.md
 f6e346b9432672448db31fcebed5755473e19e586cc9b15270411f317081dbb8  oracle/0003/evidence/2026-09-07-periodic-review-983/H15-duplicate-module-check-has-no-rule.md
+ad1a13e3a09cc0a24636231174b363bf3c6532e998ea034cc34dac74883771bf  oracle/0003/evidence/2026-09-07-periodic-review-983/H16-M3-guard-held-by-arithmetic.md
 08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61  oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md
 b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f  oracle/0003/evidence/2026-09-07-periodic-review-983/H3-r41-reason-widening-dropped-the-admitted-half.md
 6b910ff9aff598a7500be0e5dd7b965a82ccfe826ff4ce8f61c1cb35bb4b9326  oracle/0003/evidence/2026-09-07-periodic-review-983/H4-supervisor-ROOT-pointed-outside-the-repo.md
@@ -6945,7 +6946,7 @@ c0c68f565a72f0fd6d8eb30cd7c35ea2f7e15385bc8e7106ef937921d2949798  patches/ghc/js
 403a92e1de72b62c7ad827bda6f2fb97d9163208b4d1eea2eacdd25e4f7c8731  patches/ghc/jstg/test_properties.py
 1421ed79d9228b1e0ec20c5a758d5abab8e5922c07381e5245fa7f95227b49ff  patches/ghc/jstg/test_schema.py
 0f994d16a8c228c4ce90fc518280cd213e6285ecd4577c937765d58bf1104c72  patches/ghc/jstg/test_single_model.py
-3cdba3e830e6455183c46c2eeed569012f52659ced374d53d4f855f020a7bb6b  patches/ghc/jstg/test_spec_coverage.py
+4d5876e409a522a35cbabb2b4d832fad337b70d3037034c83c32580954fa9d05  patches/ghc/jstg/test_spec_coverage.py
 0aab67dd3ea140bd234c62dce45441cba04f2509bf94463a439c3c4d4b96495e  patches/ghc/jstg/test_validate.py
 6230832c5f1333ef04616fce3d9d2d1d036867d0e3e3d33c96531b1873f59fa6  patches/ghc/jstg/test_view.py
 406ddd83e6cbcf08f6397783c9cc6395e085b5d05231bc187470bb89be7b545c  patches/ghc/jstg/validate.py
