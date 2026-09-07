@@ -215,7 +215,6 @@ def _sandbox_profile(
     if "coreservices" not in omit:
         lines.append(_ALLOW_READ_CORESERVICES)
     lines.append(_DENY_USERS)
-    lines.append('(deny file-read* (subpath "/System/Volumes/Data/Users"))')
     for p in deny_subpaths:
         lines.append(f'(deny file-read* (subpath "{p.resolve()}"))')
     if "work" not in omit:
@@ -532,6 +531,31 @@ class SandboxTests(unittest.TestCase):
         """MEDIUM-C: prefix growth (NIX_, AWS_) is a second allowlist."""
         self.assertEqual(_CHILD_PREFIXES, ("LC_",))
 
+    def test_admitted_env_name_rejects_inline_nix_and_docker_config(self) -> None:
+        """MEDIUM-C: behaviour, not the tuple.
+
+        ``or k.startswith("NIX_")`` or ``or k == "DOCKER_CONFIG"`` in
+        ``_admitted_env_name`` used to leave the suite green.
+        """
+        self.assertFalse(_admitted_env_name("NIX_FOO"))
+        self.assertFalse(_admitted_env_name("NIX_SECRET"))
+        self.assertFalse(_admitted_env_name("DOCKER_CONFIG"))
+        self.assertFalse(_admitted_env_name("LC_TOKEN"))
+        self.assertTrue(_admitted_env_name("PATH"))
+        self.assertTrue(_admitted_env_name("NIX_PATH"))
+        self.assertTrue(_admitted_env_name("LC_ALL"))
+        for name in (
+            "MYSQL_PWD",
+            "FOO_PASSPHRASE",
+            "GH_PAT",
+            "CI_JOB_JWT",
+            "DATABASE_URL",
+            "SENTRY_DSN",
+            "KUBECONFIG",
+            "AWS_SECRET_ACCESS_KEY",
+        ):
+            self.assertFalse(_admitted_env_name(name), name)
+
     def test_prefix_admission_drops_credential_shapes(self) -> None:
         with patch.dict(os.environ, {"LC_TOKEN": CANARY}):
             env = _child_env()
@@ -552,11 +576,17 @@ class SandboxTests(unittest.TestCase):
     def test_profile_denies_passwd_home_credentials(self) -> None:
         """HIGH-H: deny /Users, not an enumeration of secret paths.
 
-        Resolves home via passwd, the way the child does, not Path.home().
+        Plants the nine relatives under a fake home and points
+        ``user.home`` there, so a clean CI account is not vacuous.
         Reports read/fail and byte counts only. Never prints contents.
         """
         self.assertIn(_DENY_USERS, _sandbox_profile(self.work))
         self.assertNotIn(_ALLOW_SLASH, _sandbox_profile(self.work))
+        fake_home = Path(tempfile.mkdtemp(prefix="jvm-ac9-plant-")).resolve()
+        for rel in _HOME_CRED_RELS:
+            planted = fake_home.joinpath(*rel.split("/"))
+            planted.parent.mkdir(parents=True, exist_ok=True)
+            planted.write_bytes(b"X")
         rels = ":".join(_HOME_CRED_RELS)
         inside = self.work / "inside.txt"
         inside.write_bytes(b"INSIDE")
@@ -564,6 +594,7 @@ class SandboxTests(unittest.TestCase):
         dest.write_bytes(self.userhome)
         cmd = [
             JAVA, "-Xverify:all",
+            "-Duser.home=" + str(fake_home),
             "-Dghcjvm.probe.rels=" + rels,
             "-Dghcjvm.probe.workfile=" + str(inside),
             "-cp", str(self.cp),

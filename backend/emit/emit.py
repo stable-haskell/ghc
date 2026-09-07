@@ -214,11 +214,13 @@ def emit_class(
             raise Refusal(
                 f"continue target {c!r} is not a member of this class"
             )
-    if any(c is not None for c in continues):
-        try:
-            _check_plans_by_identity(blocks, continues)
-        except PlanRefusal as exc:
-            raise Refusal(str(exc)) from exc
+    # Unsplit blocks have continues all-None. Skipping check_plan
+    # here was the M2 hole: emit_block bypassed join-body and
+    # final-shard rules. Do not copy those rules into this module.
+    try:
+        _check_plans_by_identity(blocks, continues)
+    except PlanRefusal as exc:
+        raise Refusal(str(exc)) from exc
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
@@ -281,7 +283,11 @@ def _check_plans_by_identity(
         for b, c in items:
             parsed = parse_qualified(b.name)
             shards.append(Shard(parsed.shard, b, c))
-        check_plan(Plan(tuple(shards)))
+        # Budgets belong to the planner. Unsplit diagnostic emits
+        # (oversized negative controls) still need join/final-shard
+        # rules; SPLIT_BLOCK_MAX must not block those emits.
+        chain = any(c is not None for _b, c in items)
+        check_plan(Plan(tuple(shards)), budgets=chain)
 
 
 def _refuse_dest_overwrite(

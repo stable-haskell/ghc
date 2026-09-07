@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 11940,
-      "sha256": "0b617f47b694cb2c5bcef45cf5fb13cceb8c8c2557803c58a0fab8f7642a7769"
+      "bytes": 12337,
+      "sha256": "ab560dd1c629f8fdfb22f12b2865a50feb4c7ce9ce82837c7abb0a42c5e6083f"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 17892,
-      "sha256": "4823033dfa6ea53a9c5be5512dd42d1a31e884e0aa97e41996fbd9189bc6cf23"
+      "bytes": 18946,
+      "sha256": "bb2bac6230ece3ffe2e1ff7b0644eb6946574fc497f0e8ddfa64fc03e8abb1e9"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -311,8 +311,8 @@
     },
     {
       "path": "backend/tests/test_join_termination.py",
-      "bytes": 3169,
-      "sha256": "f9e3446f8e328dfaed5c7d035ed504123e3d4d8afe88238cea02d1f4de3f437b"
+      "bytes": 4176,
+      "sha256": "a70c1caafcbcf8f3e4de5f323b471f7d5cb68dd6a7eba2f17913a46cee63e5ce"
     },
     {
       "path": "backend/tests/test_ldc_agree.py",
@@ -326,8 +326,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 24071,
-      "sha256": "2636419e562a2fcb634c6e4dd0b7b4512a79254abeb5684fb55851657d966efd"
+      "bytes": 24498,
+      "sha256": "5738f8658876a998b0d3ef864089dd96fd62529a1bfe94cd547336142f4aa79d"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -346,8 +346,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 28985,
-      "sha256": "6b5fae88c18d8db9134a63e8bcca2973aaf8c2bd5e92b305ad8d5ecb09a5590d"
+      "bytes": 30266,
+      "sha256": "6c12e0dc1dc8c89b473fb0b99dac1edc1e2bcf07e99a107738f14dae913ce131"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -361,8 +361,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 38555,
-      "sha256": "3e20efc44bc11c81b93d7d2adc00e81aa4590d37c925e4853319759f1d9086d6"
+      "bytes": 41973,
+      "sha256": "c3b260ec0cf41797e91d57c22cfbc22681227a1a74ce1331bfa7c9e971d3e95b"
     },
     {
       "path": "backend/tests/test_split_determinism.py",

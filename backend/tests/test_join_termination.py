@@ -27,6 +27,7 @@ join termination.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -34,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent
 sys.path.insert(0, str(BACKEND))
 
+from emit.emit import Refusal as EmitRefusal, emit_block  # noqa: E402
 from lowering.ir import (  # noqa: E402
     Block,
     Join,
@@ -88,3 +90,25 @@ class JoinTerminationTests(unittest.TestCase):
     def test_a_join_body_ending_in_a_jump_still_plans(self) -> None:
         jumping = (_add(), OpJump("k2", (0,)))
         check_plan(plan_block(_block(jumping)))
+
+    def test_a_join_body_that_falls_through_is_refused_by_emit_block(self) -> None:
+        """HIGH-M2: emit_block must not bypass check_plan."""
+        fallthrough = (_add(), OpCase(0, (("__DEFAULT", (_add(),)),)))
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(
+                _block(fallthrough),
+                Path(tempfile.mkdtemp(prefix="jvm-join-")) / "ft",
+            )
+        msg = str(ctx.exception)
+        self.assertIn("k", msg)
+        self.assertIn("join", msg.lower())
+
+    def test_a_returning_join_still_emits_through_emit_block(self) -> None:
+        """A legitimate unsplit block still emits."""
+        returning = (_add(), OpReturn((1,)))
+        data, _binary, member = emit_block(
+            _block(returning),
+            Path(tempfile.mkdtemp(prefix="jvm-join-ok-")) / "ok",
+        )
+        self.assertGreater(len(data), 0)
+        self.assertTrue(member)

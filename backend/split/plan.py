@@ -142,18 +142,18 @@ def estimate_block(block: Block) -> int:
 
 
 def jump_targets(ops: tuple[Op, ...]) -> tuple[str, ...]:
+    """Iterative. RecursionError is not a refusal."""
     out: list[str] = []
-
-    def walk(xs: tuple[Op, ...]) -> None:
+    stack: list[tuple[Op, ...]] = [ops]
+    while stack:
+        xs = stack.pop()
         for op in xs:
             if isinstance(op, OpJump):
                 if op.label not in out:
                     out.append(op.label)
             elif isinstance(op, OpCase):
                 for _tag, body in op.alts:
-                    walk(body)
-
-    walk(ops)
+                    stack.append(body)
     return tuple(out)
 
 
@@ -321,9 +321,9 @@ def _plan_block_body(block: Block) -> Plan:
         more = False
         if _group_cost(last_ops, merged, continuing=more) <= SPLIT_BLOCK_MAX:
             groups[-1] = (last_ops, merged)
-        else:
-            for j in unused:
-                groups.append(([], (j,)))
+        # Else drop them. An unused join that does not fit used to
+        # become a final shard with an empty body; control fell into
+        # the join (direct invocation values=0). They are unreachable.
 
     shards: list[Shard] = []
     n = len(groups)
@@ -413,25 +413,31 @@ def estimate_pool(plan: Plan) -> int:
     )
 
 
-def check_plan(plan: Plan) -> None:
-    """Refuse a plan that would overflow a budget or move a join across shards."""
+def check_plan(plan: Plan, *, budgets: bool = True) -> None:
+    """Refuse a plan that would overflow a budget or move a join across shards.
+
+    ``budgets=False`` is the emit path: unsplit diagnostic emits (the
+    splitter's negative controls) must still run join-body and
+    final-shard rules without the SPLIT_BLOCK_MAX knife.
+    """
     if not plan.shards:
         raise Refusal("empty plan")
     for i, s in enumerate(plan.shards):
         if s.index != i:
             raise Refusal(f"shard indices are not dense: {s.index} at {i}")
-        cont_cost = COST_CONTINUE if s.continue_to else 0
-        est = estimate_block(s.block) + cont_cost
-        if est > SPLIT_BLOCK_MAX:
-            raise Refusal(
-                f"shard {s.index} estimate {est} exceeds "
-                f"SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX}"
-            )
-        if est > METHOD_CODE_MAX:
-            raise Refusal(
-                f"shard {s.index} estimate {est} exceeds "
-                f"METHOD_CODE_MAX={METHOD_CODE_MAX}"
-            )
+        if budgets:
+            cont_cost = COST_CONTINUE if s.continue_to else 0
+            est = estimate_block(s.block) + cont_cost
+            if est > SPLIT_BLOCK_MAX:
+                raise Refusal(
+                    f"shard {s.index} estimate {est} exceeds "
+                    f"SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX}"
+                )
+            if est > METHOD_CODE_MAX:
+                raise Refusal(
+                    f"shard {s.index} estimate {est} exceeds "
+                    f"METHOD_CODE_MAX={METHOD_CODE_MAX}"
+                )
         have = {j.label for j in s.block.joins}
         for lab in jump_targets(s.block.body):
             if lab not in have:
@@ -461,10 +467,21 @@ def check_plan(plan: Plan) -> None:
             raise Refusal(
                 f"shard {s.index} ends on a fall-through CASE"
             )
+        # Final shard: without joins the library verifier catches a
+        # fall-through body. With joins it is silent and control runs
+        # into the first join. Reverting this rule reddens
+        # test_final_shard_body_must_terminate_when_joins_are_present.
+        if i + 1 == len(plan.shards) and s.block.joins:
+            if not _terminates(s.block.body):
+                raise Refusal(
+                    f"shard {s.index} is final but its body falls through "
+                    "into a join"
+                )
     _check_continue_chain(plan)
-    pool = estimate_pool(plan)
-    if pool > POOL_MAX:
-        raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")
+    if budgets:
+        pool = estimate_pool(plan)
+        if pool > POOL_MAX:
+            raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")
     # A join body that falls through drops the rest of the method. The
     # emitter binds no label after it, so control runs into whatever join
     # was emitted next and the answer is silently empty. Same defect as a

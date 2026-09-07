@@ -644,18 +644,28 @@ class NestingDepthTests(unittest.TestCase):
         self.assertIn("nesting", str(ctx.exception))
 
     def test_lower_restores_the_recursion_limit(self) -> None:
+        """Independent of suite order. A prior lower() used to raise the
+        process limit so before==after even with the restore deleted.
+        """
         import sys
+        from lowering.lower import MAX_EXPR_DEPTH
 
-        before = sys.getrecursionlimit()
-        lower(
-            Binding(
-                identity="C1Prim.addPrim",
-                slots=("a", "b"),
-                body=App("+#", (SlotRef("a"), SlotRef("b"))),
-            ),
-            FROZEN,
-        )
-        self.assertEqual(sys.getrecursionlimit(), before)
+        marker = 12345
+        self.assertLess(marker, MAX_EXPR_DEPTH * 10 + 500)
+        old = sys.getrecursionlimit()
+        sys.setrecursionlimit(marker)
+        try:
+            lower(
+                Binding(
+                    identity="C1Prim.addPrim",
+                    slots=("a", "b"),
+                    body=App("+#", (SlotRef("a"), SlotRef("b"))),
+                ),
+                FROZEN,
+            )
+            self.assertEqual(sys.getrecursionlimit(), marker)
+        finally:
+            sys.setrecursionlimit(old)
 
 
 if __name__ == "__main__":

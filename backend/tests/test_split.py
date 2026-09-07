@@ -615,6 +615,89 @@ class ContinueChainTests(unittest.TestCase):
             pass
 
 
+class FinalShardTerminationTests(unittest.TestCase):
+    """HIGH-M1: a final shard with joins must not fall through into them."""
+
+    def test_final_shard_body_must_terminate_when_joins_are_present(self) -> None:
+        """Reverting the final-shard rule reddens this test."""
+        block = _named_block(
+            (OpApply("+#", (0, 1), (1,)),),
+            joins=(Join("k", (0,), (OpReturn((0,)),)),),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, block, None),)))
+        msg = str(ctx.exception).lower()
+        self.assertIn("final", msg)
+        self.assertIn("join", msg)
+
+    def test_final_shard_fallthrough_case_with_join_is_refused(self) -> None:
+        block = _named_block(
+            (
+                OpApply("+#", (0, 1), (1,)),
+                OpCase(1, (("__DEFAULT", (OpApply("+#", (0, 1), (1,)),)),)),
+            ),
+            joins=(Join("k", (0,), (OpReturn((0,)),)),),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(Plan((Shard(0, block, None),)))
+        self.assertIn("final", str(ctx.exception).lower())
+
+    def test_final_shard_without_joins_is_left_to_the_verifier(self) -> None:
+        """No-join APPLY fall-through is library-verify, not this rule."""
+        block = _named_block((OpApply("+#", (0, 1), (1,)),))
+        check_plan(Plan((Shard(0, block, None),)))
+
+    def test_emit_block_refuses_final_shard_fallthrough_into_a_join(self) -> None:
+        block = _named_block(
+            (OpApply("+#", (0, 1), (1,)),),
+            joins=(Join("k", (0,), (OpReturn((0,)),)),),
+        )
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(block, Path(tempfile.mkdtemp(prefix="jvm-m1-")) / "x")
+        self.assertIn("final", str(ctx.exception).lower())
+
+
+class UnusedJoinTests(unittest.TestCase):
+    def test_unused_join_that_does_not_fit_is_dropped(self) -> None:
+        """Empty-bodied final shard used to fall into the unused join."""
+        n = N_OVER
+        ops = [OpApply("+#", (0, 1), (1,)) for _ in range(n)]
+        ops.append(OpReturn((1,)))
+        fat = tuple(
+            [OpApply("+#", (0, 1), (1,)) for _ in range(n)] + [OpReturn((1,))]
+        )
+        block = _named_block(tuple(ops), joins=(Join("unused", (0,), fat),))
+        plan = plan_block(block)
+        self.assertGreater(len(plan.shards), 1)
+        for s in plan.shards:
+            self.assertTrue(s.block.body, f"empty shard {s.index}")
+            self.assertNotIn("unused", {j.label for j in s.block.joins})
+        work = Path(tempfile.mkdtemp(prefix="jvm-dropj-"))
+        cp = compile_skeleton(work / "cp")
+        data, binary, members = emit_class(
+            plan.blocks,
+            work / "drop",
+            cp,
+            continues=tuple(s.continue_to for s in plan.shards),
+        )
+        dest = work / "drop.class"
+        dest.write_bytes(data)
+        r = subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", binary,
+                "--method", members[0],
+                "--set-long", "0=1",
+                "--set-long", "1=0",
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), str(n))
+
+
 class EstimateBoundTests(unittest.TestCase):
     def test_estimate_is_an_upper_bound_on_emitted_code(self) -> None:
         work = Path(tempfile.mkdtemp(prefix="jvm-est-"))
