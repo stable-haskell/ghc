@@ -6721,6 +6721,7 @@ f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/ev
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 2c9180657fc520bef12820f393f866ff94721f2805100b080a767c27660c2f44  oracle/0003/evidence/2026-09-07-ac10-round-19/FINDING.md
 0b69fc10d1492ed13c21e66df620dc3843365f381f2ec53d10c6b36a466afb05  oracle/0003/evidence/2026-09-07-ac10-round-20/FINDING.md
+c7d1950fc6e95ce8cac7423ae5f4db0f26c022aaf8519918c5864b206e522fa2  oracle/0003/evidence/2026-09-07-ac10-stopping-rule/STOPPING-RULE.md
 20f6d7cb67608b71f08984f00865b2275a8902640f3d5f1a16a1e39c17fa031f  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md
 c3274b51f86a475702df4563bdb63c9a6cd879c5216b245c009b14a8a8a3f159  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/arity-invariant-measurement.txt
 43d17fc512c9f61b51e19840e79786353eb7c2fb958341df5c4bc196144aaf88  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/per-module-token-counts.txt

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7412,
+  "file_count": 7413,
   "files": [
     {
       "path": ".envrc",
@@ -33618,6 +33618,11 @@
       "path": "oracle/0003/evidence/2026-09-07-ac10-round-20/FINDING.md",
       "bytes": 3608,
       "sha256": "0b69fc10d1492ed13c21e66df620dc3843365f381f2ec53d10c6b36a466afb05"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-ac10-stopping-rule/STOPPING-RULE.md",
+      "bytes": 2365,
+      "sha256": "c7d1950fc6e95ce8cac7423ae5f4db0f26c022aaf8519918c5864b206e522fa2"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md",
