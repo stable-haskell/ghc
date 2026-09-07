@@ -6796,6 +6796,7 @@ c643e584e1281e8c3f198b0c41e47b50d1b0ba1588fd9e76fff7e619dc070e2a  oracle/0003/ev
 b4c5752b084bea3b29b7ec1af71729b33c46e83d4eb49d5c2fbc64709e3ca96c  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T08-26-20.txt
 59ba2deb30822969c0cdf0bd2f95a1357e731b132e7be92eec0f31836469763b  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/prefix-draw-14-different-assertion.log
 18d439f647873a13f1cb214a73b85c63ad9f9de1943593e955f654f8de9910e4  oracle/0003/evidence/2026-09-07-goal0004-ac-coverage-census/FINDING.md
+5b5f723f2e87d6da85279f6c205df76e37f08bcf045b4e17cd9bae9b2417085d  oracle/0003/evidence/2026-09-07-goal0004-step8-review/REPORT.md
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
 971a94db375c85f4b230bef1b88a4ee9ba3e0ac677e08d62e4154128a8e606c9  oracle/0003/evidence/2026-09-07-import-audit-instrument/FINDING.md
 68cfa7d99338b09b0a1c20e0a8720aeb69adbc799fcb7b690054cb7234c18a1b  oracle/0003/evidence/2026-09-07-import-audit-instrument/evasion-codec.py.txt
