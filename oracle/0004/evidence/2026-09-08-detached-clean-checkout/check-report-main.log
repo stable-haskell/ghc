@@ -1,0 +1,20 @@
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                PASS
+  backend-tests                                PASS
+  foundation-tests                             PASS
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  PASS
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            PASS
+
+check-report: 18/18 passed, 0 failed

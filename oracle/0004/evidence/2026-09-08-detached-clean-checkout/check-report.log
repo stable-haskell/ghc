@@ -1,0 +1,22 @@
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                FAIL (rc=2)
+  backend-tests                                PASS
+  foundation-tests                             PASS
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  FAIL (rc=2)
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            FAIL (rc=2)
+
+check-report: 15/18 passed, 3 failed
+logs: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp.YD7dqAHst6
+make: *** [Makefile:117: check-report] Error 1

@@ -6853,6 +6853,10 @@ ea70859490ccd08ef770fa4c61938b9e12aa802c86c3d97e6c27346279f806bc  oracle/0004/ev
 04e17e130d192a421babcce1fce903c31856ef4826a8e2e0dd43b2d91bd690c1  oracle/0004/evidence/2026-09-07-medium-disposition/REPORT.md
 0f7c1502912514392585fed3414cb7770af8b1837836f26e33ac9fdcc9d5bc57  oracle/0004/evidence/2026-09-07-security-axis-review/REPORT.md
 24a985f2c5556db4f65e9b6e7f24fc3d85bfd456a7554b1b1c71f49daec4f77a  oracle/0004/evidence/2026-09-08-completion-review/REPORT.md
+d8f6c31098c46dacaf364152df39ed1c584c81a74eda4d082c6c5043f6217316  oracle/0004/evidence/2026-09-08-detached-clean-checkout/REPORT.md
+34d16dba72dbf5d0b0c3144da482d38277600e9bd8d3198413a662819d9cd8c6  oracle/0004/evidence/2026-09-08-detached-clean-checkout/backend-tests.log
+63f5a4be2b9880ec7404a34b442ba209dd99c1b6c24cd43ae358e7682b4208c6  oracle/0004/evidence/2026-09-08-detached-clean-checkout/check-report-main.log
+d4ab876d39c2b5396d55b678d494140faaefb9c4bba12cb74e78e78eae62f8e5  oracle/0004/evidence/2026-09-08-detached-clean-checkout/check-report.log
 cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a  oracle/0004/evidence/2026-09-08-fix-review/REPORT.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
