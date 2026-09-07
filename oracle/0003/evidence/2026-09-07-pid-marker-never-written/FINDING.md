@@ -69,3 +69,38 @@ This accounts for **two** of the five catalogued modes. It does not explain
 mode 1 (`retain_incomplete` returning False at line 4555), which fired on the
 very next run. Those remain separate until something links them, per the
 caution §12a set and every round since has justified.
+
+---
+
+# Isolated rate measured: 2 in 8, and §12a's framing was wrong
+
+Eight consecutive isolated `make d9c-attribution-probe-check` runs at
+`25c4a5b5`:
+
+```
+1 clean   2 clean   3 clean   4 clean
+5 FAIL  test_identity_verification_failure_enriches_exact_proc   (mode 1)
+6 clean   7 clean
+8 FAIL  test_darwin_leader_exit_with_live_descendant_via_stable_path  (mode 3)
+```
+
+**2 of 8 = 25% in isolation**, and both modes appear.
+
+## The correction
+
+`§12a` records mode 1 at **0/32 isolated** and describes the population as
+tests that *"never reproduce in isolation at any load"*. That framing is now
+wrong: mode 1 reproduced in isolation on draw 5.
+
+The two measurements are not in conflict — 0/32 bounds the rate at ~3/32 ≈ 9%,
+and a later 1/8 is consistent with that. This is the rule of three doing its
+job in the direction it is usually quoted for: the earlier zero **bounded** the
+rate and never established it, and the prose that turned "0/32" into "never
+reproduces in isolation" is what needed correcting, not the number.
+
+## Consequence
+
+The gate's ~25% failure rate is **not** a property of running the full
+`check-report`. It is the same rate in isolation. Every hypothesis that
+depended on cross-check interaction — including my own, twice — was explaining
+a phenomenon that does not require the gate at all.
