@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `9971a2bd`, not from commit
+Everything below is derived from the tree at `2a302950`, not from commit
 prose. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
 ~3/N and never establish zero.
 
-Two rows are open at the time of writing and are marked so. A row is not
+One row is open at the time of writing and is marked so. A row is not
 satisfied by source presence or by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
@@ -19,8 +19,8 @@ satisfied by source presence or by an agent's report.
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
-| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | Fable 5.1's completion review: HIGH-A, `Emit.terminates` keeps the defect `plan.py` was repaired for. Repair 10 in flight |
+| 9 | generated-code execution sandboxable; inherits no credentials | **NOT MET** | HIGH-H: the file-credential denial is an enumeration whose controls are both vacuous — deleting all four deny lines, or restoring `HOME`, each leaves the suite 9/9. The profile is aimed by the harness's `Path.home()` while the child resolves `user.home` from passwd, so overriding `HOME` denies the wrong directory. Environment inheritance is bounded and has a failing control; **file** credentials are not. Repair 12 in flight |
+| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | two Fable reviews. HIGH-A closed; HIGH-H open, plus MEDIUM-J (a regression the consolidation introduced) and a MEDIUM-C residual. Repair 12 in flight |
 
 ## AC2 — the bound, stated exactly
 
@@ -144,3 +144,28 @@ Disposition, so each is now a decision rather than an omission:
 
 Two of these — the dispatcher and info/shape registration — are entry
 conditions for Goal 0005 alongside the loader gap, not silent carry-over.
+
+## Repair-introduced defects, counted
+
+Four of this goal's defects were introduced by repairs for other defects, and
+a fifth by a review-driven consolidation:
+
+| introduced by | defect |
+|---|---|
+| repair 7 (`Case.bound`) | a fresh binder colliding with an alt's unbox binder began refusing (LOW-E, deliberate, kept) |
+| repair 7 (`_terminates`) | left the Java twin unrepaired — became Fable's HIGH-A |
+| repair 8 (credential control) | replaced a vacuous control with a suffix enumeration that missed `VAULT_SECRET_ID` |
+| repair 10 (sandbox paths) | HIGH-H: an enumeration of four paths with two vacuous controls, aimed by the wrong home |
+| the twin consolidation | MEDIUM-J: a per-binding invariant applied to a whole class, refusing a legitimate module layout |
+
+This is the number worth carrying into Goal 0005. The defect rate in *fixes*
+is not lower than in the original code, and in this goal it was not obviously
+lower at all. Two mechanisms caught these, and neither was the test suite
+passing: an adversarial review that read only the repairs, and a mutation
+control run against the specific claim a fix made.
+
+The governor's own share is recorded rather than attributed elsewhere: the
+`Emit.java` DENY lists that let HIGH-A survive two rounds were mine, the
+consolidation that caused MEDIUM-J was mine, and the "the rule generalises"
+and "the planner and its checker no longer both have to be right" claims were
+mine and both wrong.
