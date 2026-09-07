@@ -11,8 +11,8 @@ with no artifact behind it says "pending", never a plausible sentence.
   invalidating revision, at a 16/17 gate stated honestly rather than re-rolled
 - **Initial active-goal commit:** `d6b6c01d` "Activate Goal 0004 in a
   dedicated commit"
-- **Commits:** 23 on `master` from `d6b6c01d` to `ab35d4a3` at the time of
-  drafting
+- **Commits:** 26 on `master` from `d6b6c01d` through `e8d1ac45` at the
+  time of drafting
 - **Final commit:** pending
 - **Interfaces and protected paths reconciled:**
   `docs/architecture/GOAL-0004-INTERFACE-MAP.md`,
@@ -44,7 +44,13 @@ with no artifact behind it says "pending", never a plausible sentence.
   decision and a later goal's work
 - **Target-defined/unsupported behavior introduced:** pending
 - **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
+- **Detached clean-checkout result:** `make backend-tests` rc=0, 160 tests,
+  **0 skipped**, from a bare clone detached at `e8d1ac45` with no `.cache/`
+  and no build products. `make check` rc=2 there, at
+  `test_real_evidence_passes`: `patches/ghc/sentinel/build/` is a gitignored
+  build product a clean clone cannot have, and the test fails closed rather
+  than reading an absent artifact as a compile. An environment prerequisite,
+  not a 0004 regression. See `evidence/2026-09-07-detached-clean-checkout/`
 - **Next permitted goal or remediation:** Goal 0005 (strict end-to-end
   subset), blocked until AC4 and AC10 close
 

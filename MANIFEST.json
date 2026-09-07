@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7486,
+  "file_count": 7489,
   "files": [
     {
       "path": ".envrc",
@@ -34221,8 +34221,23 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-completion-draft/DRAFT-COMPLETION-RECORD.md",
-      "bytes": 3264,
-      "sha256": "edd26e6b713c8fcf8d30867e80e62e5f26bb425b7cc00f081929ced3c72548e9"
+      "bytes": 3734,
+      "sha256": "bc8d56fcbc1841c8a809eb673c62577d77a9bd5216d6bae4f51c8c4d22e7d4d4"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-detached-clean-checkout/REPORT.md",
+      "bytes": 2325,
+      "sha256": "69b4223bac689828f230e8a08939778ff6a775364eb74768709298c17dbf36fe"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-detached-clean-checkout/backend-tests.log",
+      "bytes": 25134,
+      "sha256": "cf8985162880848ba7ce1c0949784b7a6380defb5a482a3e5b731633e19a84fa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-detached-clean-checkout/make-check.log",
+      "bytes": 7567,
+      "sha256": "4022a43d427525836855ea5ff61e95c122812f895ad846daeec3e69860fff855"
     },
     {
       "path": "oracle/README.md",

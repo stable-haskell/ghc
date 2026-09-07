@@ -1,0 +1,113 @@
+validating /private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached
+handoff validation passed
+goals: 21
+files: 7502
+source verification passed
+profile stable-ghc-9.14
+ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
+== patches/ghc/adapter
+............................................................................
+----------------------------------------------------------------------
+Ran 76 tests in 0.222s
+
+OK
+== patches/ghc/identity
+..FAIL-CLOSED: MISSING_DENY_ROOT emit (empty scan is not a pass)
+FORBIDDEN_CMM path=emit/C1Prim.txt line=2 needle=Cmm.Reg
+FAIL-CLOSED: 1 forbidden hit(s)
+.FAIL-CLOSED: EMPTY_SCAN backend/ no scannable files
+.FORBIDDEN_GHC_INTERNAL path=backend/src/P.java line=1 needle=GHC.Stg
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+.FAIL-CLOSED: MISSING_DENY_ROOT backend/ (empty scan is not a pass)
+..FORBIDDEN_CMM path=emit/C7Reject.refuse line=1 needle=INFO_TBL
+FAIL-CLOSED: 1 forbidden hit(s)
+..FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Exts.Heap
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Plugins
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Runtime.Heap.Layout
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Linker.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.ByteCode.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Utils.Outputable
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+......................
+----------------------------------------------------------------------
+Ran 31 tests in 0.045s
+
+OK
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=3 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+== patches/ghc/sentinel
+FAIL-CLOSED: recorded compiler exit '1\n' from /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp_pxr0knr/disabled.exit is not 0; the disabled compile did not succeed
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(postdates recorded exit)']; existence alone is not evidence a compile produced them
+.FAIL-CLOSED: disabled-path dump still contains ['GHC-JVM-ADAPTER-STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+.FAIL-CLOSED: disabled-path dump still contains ['Initial STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: disabled compile produced no ['/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/build/NoSuch.o']; an empty dump with no build product is not a compile
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+.FAIL-CLOSED: disabled compile produced no ['/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/build/Sentinel.o', '/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/build/Sentinel.hi']; an empty dump with no build product is not a compile
+FFAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(predates source)']; existence alone is not evidence a compile produced them
+.......FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.
+======================================================================
+FAIL: test_real_evidence_passes (test_observe.DisabledEvidenceTests.test_real_evidence_passes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/test_observe.py", line 354, in test_real_evidence_passes
+    self.assertEqual(
+AssertionError: 2 != 0
+
+----------------------------------------------------------------------
+Ran 18 tests in 1.793s
+
+FAILED (failures=1)
+disabled=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpa81di489/out/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/fixtures/adapter-stg-real.txt bytes=1225 dump_headers=['GHC-JVM-ADAPTER-STG:']
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmptm9qv9_4/j.txt bytes=36 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp5k5uwcjf/d.txt bytes=55 dump_headers=['Initial STG:']
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+pre=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpcku5u2mn/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=True
+binders pre=7 post=7
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST
+pre=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpakooig6d/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+pre=/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/detached/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpzl106epv/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+make: *** [Makefile:88: adapter-tests] Error 1

@@ -6841,7 +6841,10 @@ a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/ev
 0c3140bf93c3c24b1fd44edd6b44fb87992ba33cd5fb67cd19a071ede5646873  oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-D-both-sites.log
 8411ded0a7f716e904fc89d402ecfb392bfb411a22d96bcd9e44220842060c32  oracle/0004/evidence/2026-09-07-ac4-estimator-bound/REPORT.md
 d506a7da65c9213c784659a8778e546de457b5824972776d3178871aaf60cd60  oracle/0004/evidence/2026-09-07-ac4-estimator-bound/control-prefix-estimator.log
-edd26e6b713c8fcf8d30867e80e62e5f26bb425b7cc00f081929ced3c72548e9  oracle/0004/evidence/2026-09-07-completion-draft/DRAFT-COMPLETION-RECORD.md
+bc8d56fcbc1841c8a809eb673c62577d77a9bd5216d6bae4f51c8c4d22e7d4d4  oracle/0004/evidence/2026-09-07-completion-draft/DRAFT-COMPLETION-RECORD.md
+69b4223bac689828f230e8a08939778ff6a775364eb74768709298c17dbf36fe  oracle/0004/evidence/2026-09-07-detached-clean-checkout/REPORT.md
+cf8985162880848ba7ce1c0949784b7a6380defb5a482a3e5b731633e19a84fa  oracle/0004/evidence/2026-09-07-detached-clean-checkout/backend-tests.log
+4022a43d427525836855ea5ff61e95c122812f895ad846daeec3e69860fff855  oracle/0004/evidence/2026-09-07-detached-clean-checkout/make-check.log
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
 c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f  oracle/expected/smoke.json
