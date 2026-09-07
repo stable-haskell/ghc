@@ -110,6 +110,25 @@ truth; this file does not restate it, because restating is how the two came to
 disagree.
 See `evidence/2026-09-06-h8-clean-checkout/`.
 
+**AC9 and R1.6 are about different objects, and the difference is not stated.**
+AC9 above reads DEMONSTRATED. `PENDING-OPERATOR-DECISIONS.md` §11 says spec rule
+**R1.6** — *the same property in words* — cannot be closed by any repair, and
+that round 18 defeated its guard six ways. On their face those contradict.
+
+They do not, because they ask different questions. **AC9 asks about the
+artifact**: does the shipped tool contain a binary encoding or a second
+semantic model? It does not, and `schema.py` generating the schema from
+`features.py` and `canonical.py` under `test_schema` is what keeps it that way.
+**R1.6 under AC10 asks about the review**: can it rule out one being
+*introduced*? It cannot — that is a semantic property and every in-repo guard
+is a syntactic approximation.
+
+This is recorded because §11's decision may move a second row. If the intended
+reading of AC9 is the enforcement one rather than the artifact one, AC9 belongs
+at PARTIAL beside AC10, and choosing §11 would then be deciding AC9 too. This
+file does not choose; it names the dependency.
+See `evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md`.
+
 **An unstated asymmetry under AC9.** An unrecognised header is refused (R2.4,
 with a stated rationale) and an unrecognised record is accepted (R1.5, which
 requires preservation). Measured and judged correct; the spec simply does not

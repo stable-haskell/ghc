@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7373,
+  "file_count": 7374,
   "files": [
     {
       "path": ".envrc",
@@ -33256,8 +33256,8 @@
     },
     {
       "path": "oracle/0003/AC-STATUS.md",
-      "bytes": 7254,
-      "sha256": "489fde720550c1ef854a315a6fb7341d73ec090e923c67d793f4ac9a33bb78cf"
+      "bytes": 8424,
+      "sha256": "ec1c95c4f2da384b1cb700aa214355c90cbcae7414233073ff199b58c03e66a5"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33683,6 +33683,11 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",
       "bytes": 2244,
       "sha256": "f7b298ff1d0d18be80b0873119a4d82d2685b304020d33d8166574d0d7a371d8"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
+      "bytes": 2670,
+      "sha256": "e249c0f0cac89e0972a0091691117c37154cd2ad4d2a93b2330978baf258ec0b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
