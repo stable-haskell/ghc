@@ -19,12 +19,14 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from emit.emit import (  # noqa: E402
+    Refusal,
     compile_skeleton,
     emit_block,
     inspect_clinit,
 )
-from lowering.ir import App, Binding, SlotRef  # noqa: E402
+from lowering.ir import App, Binding, Block, OpApply, SlotRef  # noqa: E402
 from lowering.lower import lower  # noqa: E402
+from naming.names import name_entity  # noqa: E402
 
 FROZEN = "ab" * 32
 JAVA = os.environ.get("JAVA", "java")
@@ -113,15 +115,24 @@ class EmitTests(unittest.TestCase):
 
 
 class VerifyControlTests(unittest.TestCase):
-    """Control: planted ireturn-on-empty-stack fails -Xverify:all; restored emit passes."""
+    """Each verification arm has a plant only that arm can satisfy.
+
+    PlantBadVerify: well-formed non-empty <clinit> → refused=clinit.
+    PlantBadStack: underflow in an ordinary method → refused=verify-error.
+    A fall-through Block: Emit.main library-verify, not Loader.check.
+    """
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.work = Path(tempfile.mkdtemp(prefix="jvm-emit-v-"))
         cls.cp = compile_skeleton(cls.work / "cp")
-        plant = HERE / "plant" / "PlantBadVerify.java"
+        plants = [
+            HERE / "plant" / "PlantBadVerify.java",
+            HERE / "plant" / "PlantBadStack.java",
+        ]
         r = subprocess.run(
-            [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp), str(plant)],
+            [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp),
+             *[str(p) for p in plants]],
             capture_output=True, text=True,
         )
         if r.returncode != 0:
@@ -133,11 +144,19 @@ class VerifyControlTests(unittest.TestCase):
         )
         if r.returncode != 0:
             raise RuntimeError(r.stderr)
-        cls.bad = dest.read_bytes()
+        cls.bad_clinit = dest.read_bytes()
+        dest_stack = cls.work / "badstack.class"
+        r = subprocess.run(
+            [JAVA, "-cp", str(cls.cp), "ghcjvm.plant.PlantBadStack", str(dest_stack)],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr)
+        cls.bad_stack = dest_stack.read_bytes()
 
     def test_planted_bad_verify_is_observed_failing(self) -> None:
         dest = self.work / "run-bad.class"
-        dest.write_bytes(self.bad)
+        dest.write_bytes(self.bad_clinit)
         r = subprocess.run(
             [
                 JAVA, "-Xverify:all", "-cp", str(self.cp),
@@ -150,11 +169,42 @@ class VerifyControlTests(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertNotEqual(r.returncode, 0, "planted bad class verified")
-        self.assertTrue(
-            "VerifyError" in r.stderr or "VerifyError" in r.stdout
-            or r.returncode != 0,
-            r.stderr + r.stdout,
+        self.assertIn("refused=clinit", r.stdout, r.stderr + r.stdout)
+        self.assertNotIn("refused=verify-error", r.stdout)
+
+    def test_planted_bad_stack_is_verify_error(self) -> None:
+        """Loader.check cf.verify: underflow not in <clinit>."""
+        dest = self.work / "run-stack.class"
+        dest.write_bytes(self.bad_stack)
+        r = subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", "ghcjvm.plant.BadStack",
+                "--method", "run$s0",
+                "--load-only",
+            ],
+            capture_output=True, text=True,
         )
+        self.assertEqual(r.returncode, 2, r.stderr + r.stdout)
+        self.assertIn("refused=verify-error", r.stdout)
+        self.assertNotIn("refused=clinit", r.stdout)
+        self.assertNotIn("loaded=", r.stdout)
+        self.assertNotIn("invoked=", r.stdout)
+
+    def test_emit_main_library_verify_refuses_fall_through(self) -> None:
+        """Emit.main ClassFile.verify: APPLY then no return. Loader is not in this path."""
+        named = name_entity("C1Prim.addPrim", FROZEN)
+        block = Block(
+            identity="C1Prim.addPrim",
+            name=named.qualified,
+            params=(0, 1),
+            body=(OpApply("+#", (0, 1), (2,)),),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            emit_block(block, self.work / "fallthrough", self.cp)
+        self.assertIn("library-verify", str(ctx.exception))
 
     def test_restored_emit_passes_Xverify_all(self) -> None:
         block = lower(_swap(), FROZEN)
@@ -223,8 +273,8 @@ class LoaderControlTests(unittest.TestCase):
         )
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue(
-            "ClassNotFoundException" in r.stderr or "ClassNotFound" in r.stderr
-            or r.returncode != 0,
+            "ClassNotFoundException" in r.stderr or "ClassNotFound" in r.stderr,
+            r.stderr + r.stdout,
         )
 
     def test_restored_emit_loads(self) -> None:

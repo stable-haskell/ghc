@@ -490,9 +490,108 @@ class BranchBoundTests(unittest.TestCase):
             self.assertEqual(rets[-1].slots, (0,))
 
 
+class CaseBinderCollisionTests(unittest.TestCase):
+    """E: a case binder colliding with an alt Unbox binder is a named collision.
+
+    GHC STG uses unique names, so this is not real input. The refusal is
+    deliberate: keep it, but name both binders as a collision rather than
+    a bare 'already bound' or a silent shadow.
+    """
+
+    def test_fresh_bound_colliding_with_unbox_is_a_named_collision(self) -> None:
+        b = Binding(
+            identity="C1Prim.addPrim",
+            slots=("s", "a"),
+            body=Case(
+                "s",
+                (
+                    ("0#", Unbox("I#", "a", "fresh", SlotRef("fresh"))),
+                    ("__DEFAULT", SlotRef("s")),
+                ),
+                bound="fresh",
+            ),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(b, FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("collision", msg.lower())
+        self.assertIn("fresh", msg)
+        self.assertIn("unbox", msg.lower())
+        self.assertNotIn("already bound", msg)
+
+    def test_fresh_bound_with_a_distinct_unbox_still_lowers(self) -> None:
+        from lowering.ir import OpCase, OpUnbox
+
+        b = Binding(
+            identity="C1Prim.addPrim",
+            slots=("s", "a"),
+            body=Case(
+                "s",
+                (
+                    ("0#", Unbox("I#", "a", "n", SlotRef("n"))),
+                    ("__DEFAULT", SlotRef("s")),
+                ),
+                bound="fresh",
+            ),
+        )
+        block = lower(b, FROZEN)
+        cases = [op for op in block.body if isinstance(op, OpCase)]
+        self.assertTrue(cases)
+        unboxes = [
+            op
+            for _tag, alt in cases[0].alts
+            for op in alt
+            if isinstance(op, OpUnbox)
+        ]
+        self.assertTrue(unboxes)
+
+
+class BranchingCaseAsValueTests(unittest.TestCase):
+    """F: a branching case used as a value is a typed Refusal, not IndexError."""
+
+    def test_branching_case_as_a_value_is_a_typed_refusal(self) -> None:
+        inner = Case(
+            "s",
+            (("0#", SlotRef("s")), ("__DEFAULT", SlotRef("a"))),
+            bound="b",
+        )
+        outer = Binding(
+            identity="C1Prim.addPrim",
+            slots=("s", "a"),
+            body=Case(
+                inner,
+                (("__DEFAULT", SlotRef("s")),),
+                bound="x",
+            ),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(outer, FROZEN)
+        msg = str(ctx.exception).lower()
+        self.assertIn("branching", msg)
+        self.assertIn("value", msg)
+
+    def test_default_only_inner_case_as_a_value_still_lowers(self) -> None:
+        inner = Case(
+            App("+#", (SlotRef("s"), SlotRef("a"))),
+            (("__DEFAULT", SlotRef("s")),),
+            bound="t",
+        )
+        outer = Binding(
+            identity="C1Prim.addPrim",
+            slots=("s", "a"),
+            body=Case(
+                inner,
+                (("__DEFAULT", SlotRef("s")),),
+                bound="x",
+            ),
+        )
+        block = lower(outer, FROZEN)
+        self.assertTrue(block.body)
+
+
 class SiblingAltTests(unittest.TestCase):
     def test_sibling_alts_may_bind_the_same_name(self) -> None:
-        """M1: without snapshot, the second alt hits 'slot n is already bound'."""
+        """M1: without snapshot, the second alt hits a slot-name collision."""
         b = Binding(
             identity="C1Prim.addPrim",
             slots=("s", "a", "b"),

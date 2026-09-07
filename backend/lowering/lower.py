@@ -98,8 +98,14 @@ class _Slots:
         return self._env[name]
 
     def bind(self, name: str) -> int:
+        # GHC STG names are unique. A case binder colliding with an
+        # alt's Unbox binder is not real input; refuse it as a named
+        # collision, not a silent shadow and not a bare "already bound".
         if name in self._env:
-            raise Refusal(f"slot {name} is already bound")
+            raise Refusal(
+                f"slot name collision: in-scope binder {name!r} "
+                f"and unbox binder {name!r}"
+            )
         i = self._next
         self._next += 1
         self._env[name] = i
@@ -203,6 +209,20 @@ def _is_strict_seq(expr: Case) -> bool:
     return len(expr.alts) == 1 and expr.alts[0][0] == "__DEFAULT"
 
 
+def _value_slot(dests: tuple[int, ...]) -> int:
+    """Result slot of an expression used as a value.
+
+    A branching case yields dests=() and cannot be a value. That is a
+    typed refusal, not IndexError on dests[0].
+    """
+    if not dests:
+        raise Refusal(
+            "a branching case cannot be used as a value; "
+            "it produces no result slot"
+        )
+    return dests[0]
+
+
 def _lower_expr(
     expr: Expr, bank: _Slots, depth: int = 0
 ) -> tuple[tuple[Op, ...], tuple[int, ...]]:
@@ -273,7 +293,7 @@ def _lower_case(
         saved = bank.snapshot()
         scrut_ops, dests = _lower_expr(scrut, bank, depth + 1)
         if expr.bound is not None:
-            bank.alias(expr.bound, dests[0])
+            bank.alias(expr.bound, _value_slot(dests))
         body_ops, body_dests = _lower_expr(expr.alts[0][1], bank, depth + 1)
         bank.restore(saved)
         return scrut_ops + body_ops, body_dests
@@ -285,7 +305,7 @@ def _lower_case(
     else:
         prefix_ops, dests = _lower_expr(scrut, bank, depth + 1)
         prefix = prefix_ops
-        src = dests[0]
+        src = _value_slot(dests)
 
     seen: list[str] = []
     alts: list[tuple[str, tuple[Op, ...]]] = []

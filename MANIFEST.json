@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7495,
+  "file_count": 7496,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 13529,
-      "sha256": "09aa7c685faab933656de415d774d99c088b435d2a0e5968103a2cb2d3bb9658"
+      "bytes": 14252,
+      "sha256": "d897555c01af725d2f8f5c6c506b361870999f344406bf5b5fc81b245a7594ff"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -215,9 +215,14 @@
       "sha256": "bc74db192c8f913a0bf3322c80c19a672ef6e2b765a2a19e63421bbe2cf99fc6"
     },
     {
+      "path": "backend/tests/plant/PlantBadStack.java",
+      "bytes": 1321,
+      "sha256": "966083b4fd6fa26c334f9a5d8e9d99858f31134f4920d9a9b8858a9badda2ec6"
+    },
+    {
       "path": "backend/tests/plant/PlantBadVerify.java",
-      "bytes": 1224,
-      "sha256": "feffea1f23bab901e751b3bfa170b42ee0d0482216eee0641a5aafb8604d5426"
+      "bytes": 1359,
+      "sha256": "09492001ee061ececf4b91d8af848bba27c8cb13b3634d5e6954daaece11b109"
     },
     {
       "path": "backend/tests/plant/PlantClinitCaf.java",
@@ -261,8 +266,8 @@
     },
     {
       "path": "backend/tests/test_emit.py",
-      "bytes": 8812,
-      "sha256": "1c658e7a9f39a5e73931aed468580993c4014dbc3322f0667efc1c0b2d372b75"
+      "bytes": 10937,
+      "sha256": "3296210d64a0ec2654738b5c9fb5c5209be16a2d2a440e45bb7c709088db6ccd"
     },
     {
       "path": "backend/tests/test_execute.py",
@@ -281,8 +286,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 20507,
-      "sha256": "b84b6d033e54fa8acf704a36c55ee4be745349ea9df3caeacb21cb09eb8a4689"
+      "bytes": 23668,
+      "sha256": "a6a2343713b4dafc63544a24550b8c7e2e253a57e40f73b2e1c1c6cc05aee2d7"
     },
     {
       "path": "backend/tests/test_manifest.py",

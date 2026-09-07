@@ -8,24 +8,31 @@ import java.lang.reflect.AccessFlag;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Control: a class the verifier must refuse (ireturn with an empty stack). */
+/**
+ * Control: a well-formed but non-empty {@code <clinit>}. Loader.check
+ * must report {@code refused=clinit}, not {@code verify-error}. The
+ * verify-error arm is PlantBadStack (underflow in an ordinary method).
+ */
 public final class PlantBadVerify {
   private PlantBadVerify() {}
 
   public static byte[] bytes() {
-    // DROP_STACK_MAPS: the builder would otherwise refuse this at
-    // generate-time. The control is the JVM verifier, not the library.
-    return ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS)
+    return ClassFile.of()
         .build(
             ClassDesc.of("ghcjvm.plant.BadVerify"),
             clb -> {
               clb.withFlags(AccessFlag.PUBLIC, AccessFlag.SUPER);
-              // Verified on class initialization, which --load-only now forces.
+              // Non-empty and verifiable: iconst_0/pop is "code", not
+              // absent/empty. The clinit gate must be the one that fires.
               clb.withMethodBody(
                   "<clinit>",
                   MethodTypeDesc.ofDescriptor("()V"),
                   ClassFile.ACC_STATIC,
-                  cob -> cob.ireturn());
+                  cob -> {
+                    cob.iconst_0();
+                    cob.pop();
+                    cob.return_();
+                  });
             });
   }
 
