@@ -39,9 +39,15 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 * Launch itself does not sandbox. JDK 25 has no SecurityManager.
 * Other syscall families are a bound.
 * The env allowlist is PATH plus what this JVM needs to start.
-* ``file-read-metadata`` and ``file-map-executable`` remain
-  unfiltered (stat / mapping, not file contents).
-* ``file-write*`` still covers the host TMPDIR tree.
+* ``file-read-metadata`` is unfiltered. Dropping it SIGSEGVs the
+  child (``rc=-11``, empty stderr) before Java prints. Narrowing it
+  to the read prefixes does the same. ``sandbox-exec`` on this macOS
+  cannot report deny paths; that SIGSEGV is the drop-one result.
+* ``file-map-executable`` is not allowed. Drop-one of the previous
+  global allow left the emit+Launch workload at ``values=3``.
+* File *writes* are the work directory only. The emit+Launch
+  workload needs no writes (drop-all-writes still ``values=3``);
+  the work write exists so a planted work-dir write can succeed.
 """
 from __future__ import annotations
 
@@ -181,20 +187,26 @@ def _allow_read_jdk() -> str:
     return f'(allow file-read* (subpath "{_jdk_home()}"))'
 
 
+def _allow_write_work(work: Path) -> str:
+    return f'(allow file-write* (subpath "{work.resolve()}"))'
+
+
 def _sandbox_profile(
     work: Path,
     deny_subpaths: tuple[Path, ...] = (),
     deny_literals: tuple[Path, ...] = (),
     omit_read: frozenset[str] | set[str] = frozenset(),
+    omit_write: frozenset[str] | set[str] = frozenset(),
 ) -> str:
-    """Deny-default allow-list for file contents. HOME is not consulted.
+    """Deny-default allow-list for file contents and writes. HOME is not consulted.
 
-    omit_read is the control-1 knife: {'root'}, {'jdk'}, {'coreservices'},
-    {'work'}. Each entry was measured necessary against emit+Launch.
+    omit_read is the read drop-one knife: {'root'}, {'jdk'},
+    {'coreservices'}, {'work'}. omit_write {'work'} is the write
+    drop-one knife. sandbox-exec here cannot report deny paths.
     """
     work = work.resolve()
-    tmp = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
     omit = frozenset(omit_read)
+    omit_w = frozenset(omit_write)
     lines = [
         "(version 1)",
         "(deny default)",
@@ -204,7 +216,6 @@ def _sandbox_profile(
         "(allow mach*)",
         "(allow ipc*)",
         "(allow file-ioctl)",
-        "(allow file-map-executable)",
         "(allow file-read-xattr)",
         "(allow file-read-metadata)",
     ]
@@ -221,14 +232,8 @@ def _sandbox_profile(
         lines.append(f'(allow file-read* (subpath "{work}"))')
     for p in deny_literals:
         lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
-    lines.append(
-        "(allow file-write* "
-        f'(subpath "{tmp}") '
-        '(subpath "/private/tmp") '
-        '(subpath "/private/var/folders") '
-        '(subpath "/tmp") '
-        f'(subpath "{work}"))'
-    )
+    if "work" not in omit_w:
+        lines.append(_allow_write_work(work))
     lines.append("(deny network*)")
     return "\n".join(lines) + "\n"
 
@@ -261,6 +266,7 @@ class SandboxTests(unittest.TestCase):
             HERE / "plant" / "PlantEnvCensus.java",
             HERE / "plant" / "PlantHomeCred.java",
             HERE / "plant" / "PlantUserHomeCred.java",
+            HERE / "plant" / "PlantSandboxWrite.java",
         ]
         r = subprocess.run(
             [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp),
@@ -277,6 +283,9 @@ class SandboxTests(unittest.TestCase):
         ).read_bytes()
         cls.userhome = (
             cls.cp / "ghcjvm" / "plant" / "PlantUserHomeCred.class"
+        ).read_bytes()
+        cls.writeplant = (
+            cls.cp / "ghcjvm" / "plant" / "PlantSandboxWrite.class"
         ).read_bytes()
         cls.marker = cls.work / "outside" / "secret.txt"
         cls.marker.parent.mkdir(parents=True)
@@ -653,6 +662,10 @@ class SandboxTests(unittest.TestCase):
         self.assertIn(_ALLOW_READ_ROOT, profile)
         self.assertIn(_allow_read_jdk(), profile)
         self.assertIn(_ALLOW_READ_CORESERVICES, profile)
+        self.assertIn(_allow_write_work(self.work), profile)
+        self.assertNotIn('(subpath "/private/var/folders")', profile)
+        self.assertNotIn('(subpath "/private/tmp")', profile)
+        self.assertNotIn("(allow file-map-executable)", profile)
 
     def test_each_measured_allow_is_necessary(self) -> None:
         """Control 1: drop any one measured read allow → the workload fails."""
@@ -773,6 +786,115 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(r_work.returncode, 0, r_work.stderr)
         self.assertEqual(_field(r_work.stdout, "workfile"), "read bytes=6")
         self.assertEqual(_field(r_work.stdout, ".aws/credentials"), "fail")
+
+    def _write_cmd(self, *, outside: Path, outside2: Path, workwrite: Path) -> list[str]:
+        dest = self.work / "writeplant.class"
+        dest.write_bytes(self.writeplant)
+        return [
+            JAVA, "-Xverify:all",
+            "-Dghcjvm.probe.write=" + str(outside),
+            "-Dghcjvm.probe.write2=" + str(outside2),
+            "-Dghcjvm.probe.workwrite=" + str(workwrite),
+            "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", "ghcjvm.plant.PlantSandboxWrite",
+            "--method", "run$s0",
+        ]
+
+    def test_writes_outside_work_are_denied_and_work_write_succeeds(self) -> None:
+        """Sibling TMPDIR and /private/tmp writes fail; work write succeeds.
+
+        Unsandboxed all three succeed (so this is not vacuous). Reports
+        ok/fail and byte counts only. Never prints contents.
+        """
+        sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-ww-")).resolve()
+        outside = sibling / "out.bin"
+        outside2 = Path("/private/tmp") / f"jvm-ac9-ww-{os.getpid()}"
+        workwrite = self.work / "work-out.bin"
+        self.assertFalse(str(sibling).startswith(str(self.work)))
+        cmd = self._write_cmd(
+            outside=outside, outside2=outside2, workwrite=workwrite,
+        )
+        r_open = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(r_open.returncode, 0, r_open.stderr + r_open.stdout)
+        self.assertEqual(_field(r_open.stdout, "write"), "ok bytes=1")
+        self.assertEqual(_field(r_open.stdout, "write2"), "ok bytes=1")
+        self.assertEqual(_field(r_open.stdout, "workwrite"), "ok bytes=1")
+        self.assertEqual(outside.stat().st_size, 1)
+        self.assertEqual(outside2.stat().st_size, 1)
+        self.assertEqual(workwrite.stat().st_size, 1)
+        outside.unlink()
+        outside2.unlink()
+        workwrite.unlink()
+
+        profile = _sandbox_profile(self.work)
+        self.assertIn(_allow_write_work(self.work), profile)
+        self.assertNotIn('(subpath "/private/var/folders")', profile)
+        self.assertNotIn('(subpath "/private/tmp")', profile)
+        prof = self.work / "ac9-write.sb"
+        prof.write_text(profile, encoding="utf-8")
+        r = subprocess.run(
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ],
+            capture_output=True, text=True, env=_child_env(),
+            cwd=str(self.work),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "write"), "fail")
+        self.assertEqual(_field(r.stdout, "write2"), "fail")
+        self.assertEqual(_field(r.stdout, "workwrite"), "ok bytes=1")
+        self.assertFalse(outside.exists())
+        self.assertFalse(outside2.exists())
+        self.assertEqual(workwrite.stat().st_size, 1)
+
+    def test_omit_work_write_denies_the_work_write_plant(self) -> None:
+        """Drop-one: the work write allow is the only write entry.
+
+        emit+Launch needs no writes (measured). The plant is the
+        workload that makes this entry load-bearing.
+        """
+        workwrite = self.work / "omit-write.bin"
+        dest = self.work / "omit-write.class"
+        dest.write_bytes(self.writeplant)
+        java_args = [
+            "-Djava.io.tmpdir=" + str(self.work),
+            "-Xverify:all",
+            "-Dghcjvm.probe.workwrite=" + str(workwrite),
+            "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", "ghcjvm.plant.PlantSandboxWrite",
+            "--method", "run$s0",
+        ]
+        full = self.work / "omit-w-full.sb"
+        full.write_text(_sandbox_profile(self.work), encoding="utf-8")
+        r_ok = subprocess.run(
+            [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
+            capture_output=True, text=True, env=_child_env(),
+            cwd=str(self.work),
+        )
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr + r_ok.stdout)
+        self.assertEqual(_field(r_ok.stdout, "workwrite"), "ok bytes=1")
+        workwrite.unlink()
+
+        omitted = self.work / "omit-w.sb"
+        omitted.write_text(
+            _sandbox_profile(self.work, omit_write={"work"}),
+            encoding="utf-8",
+        )
+        self.assertNotIn(_allow_write_work(self.work), omitted.read_text())
+        r = subprocess.run(
+            [SANDBOX_EXEC, "-f", str(omitted), JAVA, *java_args],
+            capture_output=True, text=True, env=_child_env(),
+            cwd=str(self.work),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "workwrite"), "fail")
+        self.assertFalse(workwrite.exists())
 
 
 if __name__ == "__main__":
