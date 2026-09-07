@@ -596,8 +596,8 @@
     },
     {
       "path": "docs/testing/GOAL-0004-FREEZE.md",
-      "bytes": 3907,
-      "sha256": "2fe4d8fd2fda394219f5b40b296f8397229f01fb7a937edc257bf2f0f10584c4"
+      "bytes": 6324,
+      "sha256": "7cd4f148c0e9e7b0818ba5c2bfc1a064a3cddaec6a831e5e96e764ad22621085"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",

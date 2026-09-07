@@ -72,3 +72,55 @@ FFI, Cabal integration; class-per-closure as a default.
 JSTG v1 semantics and version; Goal 0001's stack and direct-call decisions;
 the classfile/JDK profile and dependency pins; and the rule that no generated
 class initializer may evaluate Haskell code.
+
+## §5 Stopping rule — fixed 2026-09-08, after five rounds without one
+
+The freeze required a stopping rule before rounds began. Goal 0004 ran five
+adversarial review rounds without one, and that omission is why each result
+was re-litigated rather than accepted. Goal 0003 wrote its rule before round
+21; this one is late, and is recorded as late.
+
+It binds from the **sixth** round onward. It cannot be applied retroactively
+to make an earlier round's verdict mean something it did not mean.
+
+### The rule
+
+Goal 0004's review rounds stop when **both** hold:
+
+1. **Two consecutive rounds return no HIGH finding in the code**, each round
+   reviewing every commit landed since the previous one — including the
+   repairs made in response to it. A round that reviews only unchanged code
+   does not count toward the two.
+2. **Every MEDIUM is either closed or declared** in the module docstring or
+   `AC-STATUS.md`, with the measurement behind it, so a later reader can
+   re-derive the decision without this session's context.
+
+When both hold, AC10 is PASS-WITH-BOUND and the bound is the union of the
+two rounds' stated coverage — not a claim of absence.
+
+### What does not stop the rounds
+
+* The suite going green. It has gone green over fifteen HIGH findings.
+* A round returning only LOW findings and record defects — those are closed
+  or declared, and the round still counts as clean for clause 1.
+* Disagreement about grading. The consistency principle already applies:
+  hand-built-IR reachability is graded the same across H3, HIGH-A, HIGH-M and
+  the join rule. Regrade all together or none.
+
+### What forces another round regardless
+
+Any commit landing **after** the round that cleared it. This has bitten
+twice: repairs 14 and 15 landed after a clean verdict and were not covered by
+it. A clean verdict names a commit; work after that commit is unreviewed by
+definition.
+
+### Why a rule was needed
+
+Six of this goal's defects were introduced by repairs, and two rounds found
+defects inside fixes for that round's own earlier findings. That is a real
+pattern and it justifies reviewing repairs. It is also unbounded without a
+stopping rule: every repair invites a review, every review finds something,
+and "every round found something" becomes evidence for one more round rather
+than a reason to state a bound and stop.
+
+The rule is what makes a clean result **acceptable** rather than suspicious.
