@@ -149,3 +149,33 @@ under decision **19** as **19d**.
 
 **F4, F6** — option *values* and environment triggers, both recorded, both
 outside what these three instruments claim after the retraction above.
+
+## F6 — attempted, NOT closed, and the attempt is worth recording
+
+I added `test_output_does_not_depend_on_the_ENVIRONMENT`: run each subcommand
+twice, once with the inherited environment and once with a minimal one, and
+require identical bytes. The intent was to detect env-sensitivity generally
+rather than enumerate variable names.
+
+Measured against the attack — an `if os.environ.get("JSTG_WIRE") == "1"` branch
+in `cmd_hash`:
+
+```
+trigger UNSET (how the guards normally run)   ->  Ran 6 tests  OK      NOT caught
+trigger SET                                   ->  FAILED (failures=2)  caught
+```
+
+**It does not close F6.** With the variable unset, both runs lack it and agree,
+so the codec is invisible. The assertion is still worth keeping — a trigger
+present in the ambient environment is now caught *deterministically*, where
+before it depended on which golden happened to run — but the claim is narrower
+than "F6 fixed", and F6 stays open.
+
+The reason is structural and worth naming, because it is the same shape as F5:
+detecting an environment-triggered path requires either **enumerating variable
+names** — the game A′ exists to leave — or **reading the code**, which is the
+AST scan. A behavioural instrument cannot see a branch nothing takes.
+
+So of the attack round's seven findings: **F1, F2, F3 fixed and verified
+against their attacks; F4, F5, F6, F7 open**, with F5 and F6 open for the same
+structural reason and F7 filed as decision 19d.

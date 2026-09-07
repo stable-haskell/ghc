@@ -139,6 +139,38 @@ class CliGoldenTests(unittest.TestCase):
                     "not read stderr at all, so this assertion is the only one "
                     "that sees a payload placed there.")
 
+    def test_output_does_not_depend_on_the_ENVIRONMENT(self) -> None:
+        """Adversarial round A′-1, F6: an environment variable as a trigger.
+
+        The guards use `subprocess.run` without `env=`, so they inherit
+        whatever is set. A codec behind `JSTG_WIRE=1` is caught only if that
+        variable happens to be set, and nothing in the tree ever sets it.
+
+        Scrubbing the environment would only make this test deterministic; it
+        would not detect anything. Running each subcommand under TWO different
+        environments and requiring identical bytes detects env-sensitivity
+        itself, whatever the variable is named.
+        """
+        import os
+        minimal = {"PATH": os.environ.get("PATH", ""),
+                   "HOME": os.environ.get("HOME", "")}
+        for cmd in sorted(INVOCATIONS):
+            with self.subTest(cmd=cmd):
+                argv = [sys.executable, str(CLI), cmd.split()[0],
+                        *INVOCATIONS[cmd]]
+                a = subprocess.run(argv, capture_output=True,
+                                   cwd=str(HERE), timeout=120)
+                b = subprocess.run(argv, capture_output=True, cwd=str(HERE),
+                                   env=minimal, timeout=120)
+                self.assertEqual(
+                    (a.returncode, hashlib.sha256(a.stdout).hexdigest(),
+                     hashlib.sha256(a.stderr).hexdigest()),
+                    (b.returncode, hashlib.sha256(b.stdout).hexdigest(),
+                     hashlib.sha256(b.stderr).hexdigest()),
+                    f"{cmd} produces different output under a different "
+                    "environment, so something in the environment reaches its "
+                    "behaviour — which is a channel the goldens do not pin.")
+
     def test_the_shipped_set_equals_the_pinned_set(self) -> None:
         import test_cli_surface
         self.assertEqual(

@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "bd93c547c27d26b645b23e55af7efd837f19a4659b1a09afad399aaab281f266"
+      "sha256": "c56071b6cfc01f5f75ea58fef95f244f1edc3ca995be57c167c6147544cbd818"
     },
     {
       "path": "README.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 8834,
-      "sha256": "4cb6a74978d48eaa8ca9c46945509d3552cdea445099e256bb6f152656cdf745"
+      "sha256": "d97913d1ec451410999342c41ea93ce8a82d90756158eadf13779f86d5f14cca"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "acc3827d51f5fc27fc29da83b6f50037545cf06966d6784ff138c5af3654abd1"
+      "sha256": "2029164dc889909cd5977933cd1a3985d090a4ce08ad298fa56ce7f71e9f6e58"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33626,8 +33626,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-aprime-attack-round/FINDING.md",
-      "bytes": 6913,
-      "sha256": "fea1887d7ebad0084abe2d15473a4c255a783be4552c340d9489e94b3b2138a5"
+      "bytes": 8384,
+      "sha256": "854a7af679e43c83e2518196d7b305906690493484b816d29013d160230b0688"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md",
@@ -34666,8 +34666,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli_golden.py",
-      "bytes": 7827,
-      "sha256": "f7947d86d7054f6bc95c9f71dc7f9d683a5b78ba255bfd44fe00be4a854c4a93"
+      "bytes": 9608,
+      "sha256": "eeab8105ec47a9fc4e9c9834ce83e0a2a4c8fce8eecc286283d8531b47795c60"
     },
     {
       "path": "patches/ghc/jstg/test_cli_surface.py",
