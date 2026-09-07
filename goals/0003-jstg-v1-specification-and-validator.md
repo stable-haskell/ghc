@@ -302,6 +302,87 @@ tree; AC10 asks whether review can **certify** it. AC9's grade is unchanged and
 now carries this coverage statement explicitly, so a later reader cannot take
 DEMONSTRATED as unbounded.
 
+## Invalidating revision 2 — AC1's scope (2026-09-07)
+
+**Operator-authorised 2026-09-07 ("always use the recommended solutions").**
+Separately committed with rationale.
+
+### What is revised
+
+AC1 requires the spec to describe every *node, representation, ID, edge,
+safe-point, feature and error condition* **the corpus uses**. "The corpus uses"
+is now read as **what a v1 document carries**, not what the compiler dumps
+contain.
+
+### Why that is the right reading, in artifact terms
+
+A v1 `stg` record carries a **sha256 digest of the STG body**, not the forms.
+Anything inside that body is outside the encoding by construction. The boundary
+is measurable and was measured: `validate.py` contains **0** occurrences of
+`Addr`; `refuse.py` contains **7**.
+
+On that reading, a category counts as **described** when its disposition is
+stated and enforced — including a category ADR 0009 deliberately scoped out
+that `refuse.py` refuses at the adapter. A category with neither a description
+nor a refusal does not.
+
+### Effect
+
+**AC1 is SATISFIED.** ID, edge, error-condition and feature are described;
+representation and node are scoped out by ADR 0009 and refused at the adapter;
+safe-point is unused by the corpus. The scope is now written down so the next
+reviewer does not re-find it as a gap.
+
+**What is NOT claimed:** that `Addr#` is specified. It is not. It is outside
+v1's encoding, and the adapter refuses what carries it.
+
+## Invalidating revision 3 — AC5's scope (2026-09-07)
+
+**Operator-authorised 2026-09-07.** Separately committed with rationale.
+
+### What is revised
+
+AC5 requires eight error classes to be *"rejected before codegen"* and does not
+say **where**. `docs/testing/GOAL-0003-FREEZE.md` item 3 says it means the
+validator refuses. This revision adopts the freeze's reading, which was already
+the binding document, and states it in AC5's own terms so the two no longer
+disagree silently.
+
+### Effect: AC5 is PARTIAL at 1 of 8, with the reason
+
+Under the validator reading, **referential** (R2.2/R3.3/R5.2) is rejected. The
+other seven are not, and the reason is structural rather than an omission:
+
+* **RuntimeRep, case/tag, control-flow, arity/application** — visible in the
+  adapter's dumps, invisible to a reader, because the document carries a digest.
+* **safe-point/live-root, trace-descriptor** — **zero** occurrences of every
+  token either concept would leave, across all seven dumps. Impossible under
+  any reading.
+* **FFI-profile** — rejected by the **adapter** (labels only), not the
+  validator, so it does not count under this reading.
+
+**Correction to the proposed wording**: `PROPOSED-WORDINGS.md` drafted this as
+"PARTIAL at 2 of 8 — referential and FFI-profile". That was inconsistent with
+the very reading it adopted: FFI-profile is an adapter rejection, so under the
+validator reading it cannot count. The number is **1 of 8**.
+
+### Why not the other branch
+
+Reading AC5 alone would make four classes adapter work. **Measured 2026-09-07
+and found to be an uncosted estimate**: presence-based rules give **6 false
+positives** — every construct appears in modules that must be ACCEPTED, and
+C7Reject, the one that must be REFUSED, carries the fewest — and the obvious
+well-formedness rule is **unsound**, since `C5Unar.swapTup` legitimately has
+`Arity=1` with two parameters where an unboxed tuple unarises. A sound arity
+check needs unarised widths.
+
+Closing the remaining seven requires the **forms to travel with the document**,
+which is a v1 encoding change and therefore a version bump under
+`docs/policy/JSTG-VERSION-POLICY.md`.
+
+Evidence: `oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/`,
+`2026-09-06-ac1-seven-categories/`.
+
 ## Completion record
 
 - **Outcome:** pending

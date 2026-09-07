@@ -19,11 +19,11 @@ ever be wrong, so there is none.
 
 | AC | criterion (abbreviated) | state |
 |---|---|---|
-| 1 | spec describes every v1 node/rule the corpus uses | **PARTIAL — 4 of 7 categories described; operator decision, handoff §9** |
+| 1 | spec describes every v1 node/rule the corpus uses | **SATISFIED — scope stated in Invalidating revision 2** |
 | 2 | canonical parse→write byte-stable and idempotent | DEMONSTRATED |
 | 3 | Goal 0002 golden bundles validate, no identity special cases | DEMONSTRATED |
 | 4 | a minimal negative fixture per rule and unknown feature | DEMONSTRATED |
-| 5 | referential/arity/tag/FFI errors rejected before codegen | **PARTIAL — 1 of 8, and the 1 is reading-dependent; operator decision, handoff §7** |
+| 5 | referential/arity/tag/FFI errors rejected before codegen | **PARTIAL — 1 of 8; the validator reading binds, per Invalidating revision 3** |
 | 6 | diagnostics carry context, no nondeterministic paths | DEMONSTRATED |
 | 7 | parser/validator fuzzing bounded, no crash or hang | DEMONSTRATED |
 | 8 | unknown optional fields per policy; required features fail closed | DEMONSTRATED |

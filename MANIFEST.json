@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 17538,
-      "sha256": "06c278c9b20ef7809356e2d6dbbb30547f38f1fe9b546f51fbad607bba9e9a1f"
+      "bytes": 21247,
+      "sha256": "d0972b54c1f59e1f6b686afe0079dafcad53a8a6004eed19b0557012a3270a86"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
@@ -33256,8 +33256,8 @@
     },
     {
       "path": "oracle/0003/AC-STATUS.md",
-      "bytes": 9580,
-      "sha256": "cd2d126b2cf26cb8ec0a69c7a78bafb7240dcd1af76c3923fee02b432dc0fffe"
+      "bytes": 9556,
+      "sha256": "67561de56feabf11a9975f774f22e8bfdf50221df1b2cee8743eba933cece45b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -35881,8 +35881,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 14119,
-      "sha256": "04c14efa2e74c2acb25ad6e532439c3b48c69ff72fef1f4fe0e3f0e52192014d"
+      "bytes": 14117,
+      "sha256": "5096e4b5e37a9435386889b5ae55d95889fc2ab7a7428bc2cda5bfccf7120d4f"
     },
     {
       "path": "tests/foundation/test_oracle.py",
