@@ -179,7 +179,7 @@ still constrain the kernel's *shape*.
 | `docs/testing/GOAL-0002-FREEZE.md` | Goal 0002 freeze | **PROTECTED** (exact file + `_per_goal_protected`) |
 | `docs/testing/GOAL-0003-FREEZE.md` | Goal 0003 freeze | **PROTECTED** |
 | `docs/testing/GOAL-0001-FREEZE.md` | — | **ABSENT** as a file. The lease still protects the *path* because `_per_goal_protected()` derives `docs/testing/GOAL-{id}-FREEZE.md` for every id in `state/goal-state.json`. Do not create it here (step 6 is the governor's). |
-| `state/goal-state.json` | 0004 is `blocked`; 0003 is `active` | **PROTECTED** — this map does not change it |
+| `state/goal-state.json` | 0004 is `ready`; 0003 is `complete` (2026-09-07) | **PROTECTED** — this map does not change it |
 
 ### Where the kernel will be written
 
@@ -271,7 +271,7 @@ Also still true from the Goal 0003 map, and still load-bearing:
 
 ## Open inputs Goal 0004 inherits (not this map's to close)
 
-- Goal 0003 is still `active` in `state/goal-state.json`. 0004 stays `blocked`
+- Goal 0003 is `complete` in `state/goal-state.json` as of 2026-09-07, and 0004 is `ready`
   until 0003 completes. This map does not change that.
 - `int2Addr#` / `addr2Int#` remain UNRESOLVED. If lowering needs them, that is
   the goal's own stop condition: "JSTG lacks necessary lowering metadata;

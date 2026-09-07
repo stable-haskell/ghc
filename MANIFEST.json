@@ -151,8 +151,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0004-INTERFACE-MAP.md",
-      "bytes": 20521,
-      "sha256": "72f2bd41f6596fc8c4cc906a4a158a4331a4227ede440c1d605737e0e6af0c50"
+      "bytes": 20546,
+      "sha256": "c75d38795b9cbcadb12ec97d94513a1269df791f730520ab95a5e946c347cf40"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -441,13 +441,13 @@
     },
     {
       "path": "goals/0003-jstg-v1-specification-and-validator.md",
-      "bytes": 21247,
-      "sha256": "d0972b54c1f59e1f6b686afe0079dafcad53a8a6004eed19b0557012a3270a86"
+      "bytes": 24477,
+      "sha256": "b595020453d0e5c0b7d2f12ac6da86506623d8beb5617e7f9ad4b9f4998565e5"
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
-      "bytes": 9406,
-      "sha256": "2302fb5f5b6d1d9fbe00576e2a8c4974ce2e2fb238263e615b794003c134e0d0"
+      "bytes": 9404,
+      "sha256": "7a150ae6b783cace66becf6c996248656082563d4d2a6d58d4698d166afc7816"
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
@@ -532,7 +532,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3142,
-      "sha256": "3834bb8b443de0add9d1c0d7c2851ee45ba82eda78050b8a0221b7046f39ca01"
+      "sha256": "0c1fb6255d80143ee2d2c7c3624fd6f572835ec271164b67417251e216bbe6ae"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -35771,8 +35771,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10890,
-      "sha256": "90423bd413440296947a3e2384825337bc4d105aeb938eb8840483df96410a32"
+      "bytes": 10948,
+      "sha256": "c00515235ce1e9731b35d03694e0a8a28422cb384f0df73295731a3d0370519a"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -35887,7 +35887,7 @@
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
       "bytes": 14117,
-      "sha256": "5096e4b5e37a9435386889b5ae55d95889fc2ab7a7428bc2cda5bfccf7120d4f"
+      "sha256": "e1d79cc4d65375c5971cbed4cb66c4a38cda066f15c5006fd0ebe8ff00918389"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0003",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -48,22 +48,22 @@
       "id": "0003",
       "slug": "jstg-v1-specification-and-validator",
       "title": "Specify, Validate, and Tool JSTG v1",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0001",
         "0002"
       ],
       "goal_file": "goals/0003-jstg-v1-specification-and-validator.md",
       "prompt_file": "goal-prompts/0003-jstg-v1-specification-and-validator.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-09-06"
+      "completion_commit": "e3b741e21386c55ff05bab9e81acd00ede70c8b7",
+      "artifact_manifest": "oracle/0003/AC-STATUS.md",
+      "updated_at": "2026-09-07"
     },
     {
       "id": "0004",
       "slug": "jvm-bytecode-backend-kernel",
       "title": "Build the Verifier-Safe JVM Backend Kernel",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0001",
         "0003"
@@ -72,7 +72,7 @@
       "prompt_file": "goal-prompts/0004-jvm-bytecode-backend-kernel.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-07"
     },
     {
       "id": "0005",

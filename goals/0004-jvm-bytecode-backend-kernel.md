@@ -1,6 +1,6 @@
 # Goal 0004 — Build the Verifier-Safe JVM Backend Kernel
 
-- **Status:** blocked
+- **Status:** ready
 - **Mode:** backend implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

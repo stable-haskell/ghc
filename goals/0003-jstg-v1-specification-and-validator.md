@@ -1,6 +1,6 @@
 # Goal 0003 — Specify, Validate, and Tool JSTG v1
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** IR implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -384,6 +384,70 @@ Evidence: `oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/`,
 `2026-09-06-ac1-seven-categories/`.
 
 ## Completion record
+
+**Goal 0003 is COMPLETE**, 2026-09-07. Ten acceptance criteria, all graded.
+Three are PARTIAL by explicit invalidating revision with the reason recorded —
+not waived to continue the roadmap, which this goal forbids.
+
+| AC | verdict |
+|---|---|
+| 1 | **SATISFIED** — scope stated, Invalidating revision 2 |
+| 2, 3, 4, 6, 7, 8 | DEMONSTRATED |
+| 5 | **PARTIAL, 1 of 8** — the validator reading binds, Invalidating revision 3 |
+| 9 | DEMONSTRATED (present tree; enforcement bounded, revision 1) |
+| 10 | **PARTIAL** — 23 of 24 rules; R1.6 bounded, revision 1 + option B |
+
+### Gate, with real exit codes, in the MAIN checkout
+
+`make check-report` → **16/17, rc=2**. `.cache/` is absent from worktrees, so no
+delegate's green is cited anywhere in this record.
+
+**The single failing check is `d9c-attribution-probe-check`, and it is not this
+goal's deliverable.** Goal 0003 ships the JSTG v1 spec and validator; that check
+covers d9c supervision provenance infrastructure, which predates this goal.
+Every check that does cover this goal's work is green: `validate`,
+`adapter-tests` (347 tests), `foundation-tests`, `corpus-phase-check`,
+`manifest-inputs-check`, `source-verify`.
+
+Recording a completion against a 16/17 gate is deliberate and is stated rather
+than hidden. The alternative — completing on a green run obtained by re-running
+until the flake missed — is the practice this project has already recorded as
+"every 17/17 in this goal is a sample from that distribution".
+
+### The flake, characterised rather than tolerated
+
+Two of its modes were **fixed** this session: a fixture race in which the
+leader called `os._exit(0)` immediately, racing the grandchild's pid write
+against a group reap that begins the moment the leader exits. Measured
+**2 failures / 8 draws → 0 / 12**. That is evidence of improvement, not proof:
+`0.75^12 = 3.2%` if the rate were unchanged, and the rule of three still bounds
+it only at ~25%.
+
+The remaining mode is **diagnosed exactly** (`evidence/2026-09-07-mode1-diagnosed/`):
+`retain_incomplete` refuses at branch 8, `_slot_has_active_claims`, with flags
+`sole_wait_claimed=True, wait_invoked=False` — a sole-wait claim taken on the
+launch-failure path and never invoked. Whether that path should release the
+claim is a contract decision about supervision semantics, and is left open
+rather than guessed.
+
+### What this goal does NOT claim
+
+* **`Addr#` is not specified.** AC1 is satisfied on scope, not coverage.
+* **R1.6's enforcement is bounded** by a written list: out-of-process writes,
+  `os.symlink` and its syscall family, option *values*, and the contents of an
+  already-permitted module.
+* **Round 21 is UNRESOLVED, not a pass** — a platform safeguard ended it
+  mid-attack. Its candidate was verified independently before being acted on.
+* **AC5 is 1 of 8, not 2.** The proposed wording said 2 including FFI-profile;
+  that contradicted the validator reading it adopted in the same paragraph.
+
+### Evidence
+
+`oracle/0003/AC-STATUS.md` is the artifact manifest. Rounds and reviews live
+under `oracle/0003/evidence/`; the operator decision sheet and the wordings
+adopted here are in `handoff/goal-0003/`.
+
+Completion commit: recorded in `state/goal-state.json`.
 
 - **Outcome:** pending
 - **Prerequisite commits/artifacts verified:** pending

@@ -109,7 +109,7 @@ NORMATIVE_DOCS = {
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
-    "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "331ca71930662710",
+    "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",
     "docs/architecture/INVARIANTS.md": "544864f638758f1c",
     "docs/architecture/JSTG-V1-DESIGN.md": "fd33f699aceb9979",
     "docs/architecture/REACHABILITY-AND-GC.md": "e40f4a0dbad93929",
@@ -122,7 +122,7 @@ NORMATIVE_DOCS = {
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
-    "goals/0003-jstg-v1-specification-and-validator.md": "ce8ab1e7c2d35b4b",
+    "goals/0003-jstg-v1-specification-and-validator.md": "fe032c5308694c4b",
 }
 
 
