@@ -162,3 +162,72 @@ adopted stale:
 Fable's own separate note, which stands regardless of the option chosen:
 `V1_SUBCOMMANDS` includes `fuzz`, and the spec never mentions fuzz, so the pin
 is *"the subcommands the tool ships"*, not *"the subcommands v1 defines"*.
+
+
+---
+
+# The last two: §9 (AC1) and §7 (AC5), drafted as approve-or-reject
+
+These are the only things left blocking Goal 0003's completion record. AC10 is
+settled (PARTIAL on R1.6, by your option B). Both of these are **structurally
+the same problem as §11**: a criterion phrased against artifacts the v1
+encoding does not carry, so the answer changes with which document you read as
+binding. The §11 remedy applies — state the scope, in artifact terms, as an
+invalidating revision.
+
+**Drafted by me.** Unlike §11's threat model, I have no authorship conflict
+here: these are scoping statements about the spec and the corpus, not about
+guards I wrote. Still proposals; edit or reject freely.
+
+## §9 / AC1 — proposed revision text
+
+> **AC1 scope.** "Describes every node, representation, ID, edge, safe-point,
+> feature and error condition the corpus uses" is read as **what a v1 document
+> carries**, not what the compiler dumps contain. A v1 `stg` record carries a
+> sha256 digest of the STG body, so forms inside it are outside the encoding by
+> construction — `validate.py` has **0** occurrences of `Addr` and `refuse.py`
+> has 7, which is where that boundary falls.
+>
+> A category that ADR 0009 deliberately scoped out, and that `refuse.py`
+> refuses at the adapter, counts as **described**: the disposition is stated
+> and enforced, which is what a reader needs. A category with neither a
+> description nor a refusal does not.
+>
+> On that reading AC1 is **satisfied**: ID, edge, error-condition and feature
+> are described; representation and node are scoped out by ADR 0009 and
+> refused at the adapter; safe-point is unused by the corpus.
+
+**Cost if you approve:** AC1 → DEMONSTRATED with the scope written down, so the
+next reviewer does not re-find it. **If you reject:** AC1 stays PARTIAL and
+needs either an `Addr#` rule in the frozen spec or an AC1 rewording.
+
+## §7 / AC5 — the fork, and what each branch costs
+
+AC5: *"Referential, arity/application, RuntimeRep, case/tag, control-flow,
+safe-point/live-root, trace-descriptor, and FFI-profile errors are rejected
+before codegen."* Measured: **1 of 8** rejected.
+
+The fork is **where** "rejected before codegen" happens. `GOAL-0003-FREEZE.md`
+item 3 says the validator refuses; AC5's own words do not say. They disagree
+for exactly four classes.
+
+| branch | AC5 becomes | cost |
+|---|---|---|
+| **the freeze binds** (validator refuses) | **2 of 8**, and 6 are impossible without a v1 encoding change | one sentence; honest today |
+| **AC5 alone binds** (anything before codegen) | **2 of 8 now**; 4 more are adapter work | measured 2026-09-07: NOT the cheap branch. Presence-based rules give **6 false positives**; the obvious arity rule is **unsound** — `C5Unar` has `Arity=1` with two parameters because an unboxed tuple unarises. A sound check needs unarised widths. |
+
+**Recommended: the freeze binds**, and AC5 is recorded **PARTIAL at 2 of 8**
+with the reason — the encoding carries a digest, so six classes are not
+decidable by a reader at all. That is the same shape as AC10's outcome:
+bounded, stated, not waived.
+
+> **AC5 scope.** "Rejected before codegen" means **the validator refuses**, per
+> `GOAL-0003-FREEZE.md` item 3. A v1 `stg` record carries a digest, not forms,
+> so RuntimeRep, case/tag, control-flow, arity, safe-point/live-root and
+> trace-descriptor errors are not decidable by a v1 reader. AC5 is **PARTIAL at
+> 2 of 8** — referential (R2.2/R3.3/R5.2) and FFI-profile (adapter labels) —
+> and closing the rest requires the forms to travel with the document, which is
+> a v1 encoding change and therefore a version bump.
+
+**If you approve both**, Goal 0003's criteria are fully graded and I can write
+the completion record.
