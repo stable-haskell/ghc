@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7483,
+  "file_count": 7486,
   "files": [
     {
       "path": ".envrc",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 10381,
-      "sha256": "ee5dd1038fec29f7f240224800889f8649841506d59c35cc66e4809651c05c3d"
+      "bytes": 12546,
+      "sha256": "b2b249611df544ca3c9514f767721d6f0115906648982947f8bca8a510fe9d3e"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -316,8 +316,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 10059,
-      "sha256": "f734318d6a7fbd93a8081e983f5772a50451ad3aa918dd71e7ae5eac759b7431"
+      "bytes": 24104,
+      "sha256": "ffb7fe8f4cd835a3d3e1425fe3d44516f030fea122de9cfaeaecb44b29ba9f3f"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
@@ -34181,8 +34181,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 3992,
-      "sha256": "983ffbba3a44d6ad89b6c9c92c81aeea2a47a1fb8db91a1132f16be4c3c8fdd7"
+      "bytes": 4658,
+      "sha256": "a72df705b38ef4b80e5dc3d457d21b6152ce3c0349ce3ef3ec15290e97bd82a6"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md",
@@ -34208,6 +34208,21 @@
       "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-D-both-sites.log",
       "bytes": 2298,
       "sha256": "0c3140bf93c3c24b1fd44edd6b44fb87992ba33cd5fb67cd19a071ede5646873"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac4-estimator-bound/REPORT.md",
+      "bytes": 3456,
+      "sha256": "8411ded0a7f716e904fc89d402ecfb392bfb411a22d96bcd9e44220842060c32"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-ac4-estimator-bound/control-prefix-estimator.log",
+      "bytes": 6608,
+      "sha256": "d506a7da65c9213c784659a8778e546de457b5824972776d3178871aaf60cd60"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-07-completion-draft/DRAFT-COMPLETION-RECORD.md",
+      "bytes": 3264,
+      "sha256": "edd26e6b713c8fcf8d30867e80e62e5f26bb425b7cc00f081929ced3c72548e9"
     },
     {
       "path": "oracle/README.md",

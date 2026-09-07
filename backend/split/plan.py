@@ -76,7 +76,12 @@ COST_CONTINUE = 16
 COST_OVERHEAD = 8
 POOL_BASE = 64
 POOL_PER_SHARD = 8
+# CONSTANT_Long / CONSTANT_Double occupy two pool entries (JVMS §4.4.5).
+# OpLit and non-DEFAULT CASE tags both become ldc2_w of one of those.
 POOL_PER_LIT = 2
+# loadInt: iconst / bipush / sipush use no pool; past a signed short it
+# emits ldc CONSTANT_Integer (JVMS §4.4.4), one entry per unique value.
+POOL_PER_LDC_INT = 1
 
 
 class Refusal(ValueError):
@@ -263,22 +268,78 @@ def plan_block(block: Block) -> Plan:
     return plan
 
 
+def _needs_ldc_int(v: int) -> bool:
+    """True when a slot index cannot use iconst/bipush/sipush.
+
+    sipush holds a signed short. Slot 32768 is the first non-negative
+    index that becomes ``ldc CONSTANT_Integer``.
+    """
+    return v < -32768 or v > 32767
+
+
 def estimate_pool(plan: Plan) -> int:
-    lits: list[str] = []
+    """Upper bound on the emitted constant-pool count.
+
+    Counts every ldc / ldc2_w the emitter can emit from this plan:
+
+    * unique OpLit texts and unique non-``__DEFAULT`` CASE tags
+      (CONSTANT_Long or CONSTANT_Double, two slots each);
+    * unique slot indices outside the sipush range (CONSTANT_Integer,
+      one slot each). Join params are loadInt sources too (emitJump).
+
+    Class/method/field refs for Bank, I, D, and shard continues sit in
+    POOL_BASE / POOL_PER_SHARD. Over-counting a Long that is both a
+    lit and a tag is conservative.
+    """
+    consts: list[str] = []
+    ldc_ints: list[int] = []
+
+    def add_const(text: str) -> None:
+        if text not in consts:
+            consts.append(text)
+
+    def add_slot(v: int) -> None:
+        if _needs_ldc_int(v) and v not in ldc_ints:
+            ldc_ints.append(v)
 
     def walk(ops: tuple[Op, ...]) -> None:
         for op in ops:
-            if isinstance(op, OpLit) and op.text not in lits:
-                lits.append(op.text)
+            if isinstance(op, OpLit):
+                add_const(op.text)
+                add_slot(op.dest)
+            elif isinstance(op, OpApply):
+                for n in op.args:
+                    add_slot(n)
+                for n in op.dests:
+                    add_slot(n)
+            elif isinstance(op, OpUnbox):
+                add_slot(op.scrutinee)
+                add_slot(op.dest)
+            elif isinstance(op, OpJump):
+                for n in op.args:
+                    add_slot(n)
+            elif isinstance(op, OpReturn):
+                for n in op.slots:
+                    add_slot(n)
             elif isinstance(op, OpCase):
-                for _tag, body in op.alts:
+                add_slot(op.scrutinee)
+                for tag, body in op.alts:
+                    if tag != "__DEFAULT":
+                        add_const(tag)
                     walk(body)
 
     for s in plan.shards:
         walk(s.block.body)
         for j in s.block.joins:
+            for n in j.params:
+                add_slot(n)
             walk(j.body)
-    return POOL_BASE + POOL_PER_SHARD * len(plan.shards) + POOL_PER_LIT * len(lits)
+    return (
+        POOL_BASE
+        + POOL_PER_SHARD * len(plan.shards)
+        + POOL_PER_LIT * len(consts)
+        + POOL_PER_LDC_INT * len(ldc_ints)
+    )
 
 
 def check_plan(plan: Plan) -> None:

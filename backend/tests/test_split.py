@@ -24,21 +24,30 @@ from emit.emit import (  # noqa: E402
     inspect_sizes,
 )
 from lowering.ir import (  # noqa: E402
+    ADMITTED_FORMS,
+    FORM_ARITY,
+    FORM_WIDTH,
     App,
     Binding,
     Block,
     Join,
     JoinBinder,
     Jump,
+    Op,
     OpApply,
+    OpCase,
     OpJump,
+    OpLit,
     OpReturn,
+    OpUnbox,
     Ret,
     SlotRef,
 )
 from lowering.lower import lower  # noqa: E402
 from naming.names import name_entity  # noqa: E402
 from split.plan import (  # noqa: E402
+    COST_APPLY,
+    COST_CONTINUE,
     METHOD_CODE_MAX,
     POOL_MAX,
     SPLIT_BLOCK_MAX,
@@ -47,6 +56,7 @@ from split.plan import (  # noqa: E402
     Shard,
     check_plan,
     estimate_block,
+    estimate_pool,
     jump_targets,
     plan_block,
 )
@@ -293,6 +303,393 @@ class EstimateBoundTests(unittest.TestCase):
             actual,
             f"estimate {est} < emitted {actual} (SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX})",
         )
+
+    def test_case_tags_are_pool_constants(self) -> None:
+        """Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72.
+
+        22 tags: actual pool 71 (margin +1). 23 tags: actual 73 (margin -1)
+        because emitCase does ldc2_w of each tag as CONSTANT_Long (two
+        pool slots, JVMS §4.4.5) and estimate_pool only counted OpLit.
+        """
+        n = 23
+        alts = tuple((f"{i}#", (OpReturn((1,)),)) for i in range(n)) + (
+            ("__DEFAULT", (OpReturn((2,)),)),
+        )
+        named = name_entity("C1Prim.addPrim", FROZEN)
+        block = Block(
+            identity="C1Prim.addPrim",
+            name=named.qualified,
+            params=(0, 1, 2),
+            body=(OpCase(0, alts),),
+        )
+        work = Path(tempfile.mkdtemp(prefix="jvm-est-case-pool-"))
+        cp = compile_skeleton(work / "cp")
+        data, _b, member = emit_block(block, work / "case", cp)
+        sizes = inspect_sizes(data, work / "sz", cp)
+        plan = Plan((Shard(0, block, None),))
+        self.assertGreaterEqual(
+            estimate_block(block),
+            sizes[member],
+            f"code estimate {estimate_block(block)} < {sizes[member]}",
+        )
+        self.assertGreaterEqual(
+            estimate_pool(plan),
+            sizes["pool"],
+            f"pool estimate {estimate_pool(plan)} < actual {sizes['pool']} "
+            f"(n_tags={n})",
+        )
+
+    def test_ldc_slot_indices_are_pool_constants(self) -> None:
+        """Control: loadInt uses ldc past sipush; those Integers were uncounted.
+
+        Slot 32768 does not fit in a signed short, so Emit.loadInt emits
+        ldc CONSTANT_Integer (JVMS §4.4.4, one pool slot). A 50-arg JUMP
+        at 32768.. plus 50 join params is 100 unique Integers. Observed
+        pool 139 against estimate 72 (margin -67) before the fix.
+        """
+        n = 50
+        args = tuple(range(32768, 32768 + n))
+        params = tuple(range(32768 + n, 32768 + 2 * n))
+        named = name_entity("C1Prim.addPrim", FROZEN)
+        block = Block(
+            identity="C1Prim.addPrim",
+            name=named.qualified,
+            params=(0,),
+            body=(OpJump("k", args),),
+            joins=(Join("k", params, (OpReturn((params[0],)),)),),
+        )
+        work = Path(tempfile.mkdtemp(prefix="jvm-est-ldc-pool-"))
+        cp = compile_skeleton(work / "cp")
+        data, _b, member = emit_block(block, work / "jmp", cp)
+        sizes = inspect_sizes(data, work / "sz", cp)
+        plan = Plan((Shard(0, block, None),))
+        self.assertGreaterEqual(
+            estimate_block(block),
+            sizes[member],
+            f"code estimate {estimate_block(block)} < {sizes[member]}",
+        )
+        self.assertGreaterEqual(
+            estimate_pool(plan),
+            sizes["pool"],
+            f"pool estimate {estimate_pool(plan)} < actual {sizes['pool']} "
+            f"(n_args={n} ldc-range slots)",
+        )
+
+
+class ExhaustiveEstimateBoundTests(unittest.TestCase):
+    """AC4: estimate_block / estimate_pool upper-bound emit for every IR op.
+
+    Forms come from ``lowering.ir.Op`` and ``ADMITTED_FORMS``, not from
+    a list copied out of this file. A new Op constructor without a
+    fixture fails ``test_ir_op_union_is_exactly_the_fixture_set``. A
+    new admitted APPLY form without an explicit COST_APPLY entry fails
+    ``test_every_admitted_apply_form_has_an_explicit_cost``.
+
+    Does NOT cover:
+
+    * emitting ``MAX_EXPR_DEPTH=4096`` nested case (a lowering refusal
+      bound; that tree exceeds METHOD_CODE_MAX);
+    * class-level pool sharding / renaming (naming/ is frozen);
+    * Java-stack depth of chained shard ``invokestatic``;
+    * forms outside R4.1 (Float#, Word#, algebraic data);
+    * StackMapTable (not part of ``code_length``);
+    * a hostile ``OpApply`` form not in ADMITTED_FORMS (the emitter
+      refuses; the COST_APPLY default of 64 is not a measured bound).
+
+    N passing cases bound a defect rate at ~3/N; they never prove the
+    estimator correct. Dimensions not varied: UTF-8 length of the
+    generated class name, multi-binding class pool sharing, ``goto_w``
+    vs ``goto`` (offsets in these fixtures fit a signed short).
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.work = Path(tempfile.mkdtemp(prefix="jvm-est-exh-"))
+        cls.cp = compile_skeleton(cls.work / "cp")
+
+    def _block(
+        self,
+        ops: tuple,
+        joins: tuple = (),
+        params: tuple = (0, 1),
+        identity: str = "C1Prim.addPrim",
+    ) -> Block:
+        named = name_entity(identity, FROZEN)
+        return Block(
+            identity=identity,
+            name=named.qualified,
+            params=params,
+            body=ops,
+            joins=joins,
+        )
+
+    def _check(self, label: str, block: Block, continue_to: str | None = None) -> None:
+        est = estimate_block(block)
+        if continue_to:
+            est += COST_CONTINUE
+            nxt = name_entity(block.identity, FROZEN, 1)
+            rest = Block(
+                identity=block.identity,
+                name=nxt.qualified,
+                params=block.params,
+                body=(OpReturn((0,)),),
+            )
+            data, _b, members = emit_class(
+                (block, rest),
+                self.work / label,
+                self.cp,
+                continues=(continue_to, None),
+            )
+            member = members[0]
+            plan = Plan((
+                Shard(0, block, continue_to),
+                Shard(1, rest, None),
+            ))
+        else:
+            data, _b, member = emit_block(block, self.work / label, self.cp)
+            plan = Plan((Shard(0, block, None),))
+        sizes = inspect_sizes(data, self.work / (label + "-sz"), self.cp)
+        pool_est = estimate_pool(plan)
+        self.assertGreaterEqual(
+            est,
+            sizes[member],
+            f"{label}: code estimate {est} < actual {sizes[member]} "
+            f"(margin {est - sizes[member]}) {sizes}",
+        )
+        self.assertGreaterEqual(
+            pool_est,
+            sizes["pool"],
+            f"{label}: pool estimate {pool_est} < actual {sizes['pool']} "
+            f"(margin {pool_est - sizes['pool']}) {sizes}",
+        )
+
+    def test_every_admitted_apply_form_has_an_explicit_cost(self) -> None:
+        self.assertEqual(set(COST_APPLY), set(ADMITTED_FORMS))
+
+    def test_ir_op_union_is_exactly_the_fixture_set(self) -> None:
+        self.assertEqual(
+            frozenset(Op.__args__),
+            frozenset({OpApply, OpUnbox, OpLit, OpJump, OpReturn, OpCase}),
+        )
+
+    def test_estimate_bounds_every_enumerated_form(self) -> None:
+        cases: list[tuple[str, Block]] = []
+        sipush = 200
+        for form in sorted(ADMITTED_FORMS):
+            nargs = FORM_ARITY[form]
+            nwidth = FORM_WIDTH[form]
+            args = tuple(range(nargs))
+            dests = tuple(range(nargs, nargs + nwidth))
+            cases.append((
+                f"APPLY {form} small",
+                self._block(
+                    (OpApply(form, args, dests), OpReturn(dests)),
+                    params=tuple(range(max(nargs, 1))),
+                ),
+            ))
+            wargs = tuple(range(sipush, sipush + nargs))
+            wdests = tuple(range(sipush + nargs, sipush + nargs + nwidth))
+            cases.append((
+                f"APPLY {form} sipush",
+                self._block(
+                    (OpApply(form, wargs, wdests), OpReturn(wdests)),
+                    params=(0,),
+                ),
+            ))
+        for form in ("I#", "D#"):
+            cases.append((
+                f"UNBOX {form} small",
+                self._block((OpUnbox(form, 0, 1), OpReturn((1,))), params=(0,)),
+            ))
+            cases.append((
+                f"UNBOX {form} sipush",
+                self._block(
+                    (OpUnbox(form, sipush, sipush + 1), OpReturn((sipush + 1,))),
+                    params=(0,),
+                ),
+            ))
+        cases.append((
+            "LIT int small",
+            self._block((OpLit("0#", 0), OpReturn((0,))), params=()),
+        ))
+        cases.append((
+            "LIT int sipush dest",
+            self._block((OpLit("0#", sipush), OpReturn((sipush,))), params=()),
+        ))
+        cases.append((
+            "LIT long min",
+            self._block(
+                (OpLit("-9223372036854775808#", sipush), OpReturn((sipush,))),
+                params=(),
+            ),
+        ))
+        cases.append((
+            "LIT double corpus",
+            self._block((OpLit("2.0#", sipush), OpReturn((sipush,))), params=()),
+        ))
+        nlit = 80
+        cases.append((
+            "LIT unique-80",
+            self._block(
+                tuple(OpLit(f"{i}#", i) for i in range(nlit)) + (OpReturn((0,)),),
+                params=(),
+            ),
+        ))
+        cases.append((
+            "JUMP 1-arg small",
+            self._block(
+                (OpJump("k", (0,)),),
+                joins=(Join("k", (1,), (OpReturn((1,)),)),),
+                params=(0,),
+            ),
+        ))
+        n86 = 86  # 3*n > 255 → wide astore
+        args86 = tuple(range(128, 128 + n86))
+        par86 = tuple(range(128 + n86, 128 + 2 * n86))
+        cases.append((
+            "JUMP 86-arg wide-local",
+            self._block(
+                (OpJump("k", args86),),
+                joins=(Join("k", par86, (OpReturn((par86[0],)),)),),
+                params=(0,),
+            ),
+        ))
+        n300 = 300
+        args300 = tuple(range(128, 128 + n300))
+        par300 = tuple(range(128 + n300, 128 + 2 * n300))
+        cases.append((
+            "JUMP 300-arg sipush",
+            self._block(
+                (OpJump("k", args300),),
+                joins=(Join("k", par300, (OpReturn((par300[0],)),)),),
+                params=tuple(range(128 + 2 * n300)),
+            ),
+        ))
+        n50 = 50
+        args50 = tuple(range(32768, 32768 + n50))
+        par50 = tuple(range(32768 + n50, 32768 + 2 * n50))
+        cases.append((
+            "JUMP 50-arg ldc-slot",
+            self._block(
+                (OpJump("k", args50),),
+                joins=(Join("k", par50, (OpReturn((par50[0],)),)),),
+                params=(0,),
+            ),
+        ))
+        cases.append((
+            "JUMP permute-2",
+            self._block(
+                (OpJump("k", (1, 0)),),
+                joins=(Join("k", (0, 1), (OpReturn((0,)),)),),
+                params=(0, 1),
+            ),
+        ))
+        cases.append((
+            "RETURN 0",
+            self._block((OpReturn(()),), params=()),
+        ))
+        cases.append((
+            "RETURN 1",
+            self._block((OpReturn((0,)),), params=(0,)),
+        ))
+        cases.append((
+            "RETURN 50-sipush",
+            self._block((OpReturn(tuple(range(200, 250))),), params=(0,)),
+        ))
+        cases.append((
+            "CASE 2-sum small",
+            self._block(
+                (OpCase(0, (
+                    ("0#", (OpReturn((1,)),)),
+                    ("__DEFAULT", (OpReturn((2,)),)),
+                )),),
+                params=(0, 1, 2),
+            ),
+        ))
+        cases.append((
+            "CASE no-default",
+            self._block(
+                (OpCase(0, (
+                    ("0#", (OpReturn((1,)),)),
+                    ("1#", (OpReturn((2,)),)),
+                )),),
+                params=(0, 1, 2),
+            ),
+        ))
+        cases.append((
+            "CASE default-only",
+            self._block(
+                (OpCase(0, (("__DEFAULT", (OpReturn((0,)),)),)),),
+                params=(0,),
+            ),
+        ))
+        cases.append((
+            "CASE fallthrough-alts",
+            self._block(
+                (OpCase(0, (
+                    ("0#", (OpApply("+#", (0, 1), (1,)),)),
+                    ("__DEFAULT", (OpApply("+#", (0, 1), (1,)),)),
+                )),),
+                params=(0, 1),
+            ),
+        ))
+        n_tags = 40
+        alts40 = tuple((f"{i}#", (OpReturn((1,)),)) for i in range(n_tags)) + (
+            ("__DEFAULT", (OpReturn((2,)),)),
+        )
+        cases.append((
+            "CASE 40-tags sipush",
+            self._block((OpCase(sipush, alts40),), params=(0, 1, 2)),
+        ))
+        inner = OpCase(1, (
+            ("0#", (OpReturn((2,)),)),
+            ("__DEFAULT", (OpReturn((3,)),)),
+        ))
+        cases.append((
+            "CASE nested-2",
+            self._block(
+                (OpCase(0, (
+                    ("0#", (inner,)),
+                    ("__DEFAULT", (OpReturn((4,)),)),
+                )),),
+                params=(0, 1, 2, 3, 4),
+            ),
+        ))
+        nested: tuple = (OpReturn((0,)),)
+        for _ in range(16):
+            nested = (
+                OpCase(0, (("0#", nested), ("__DEFAULT", (OpReturn((0,)),)))),
+            )
+        cases.append((
+            "CASE nested-16",
+            self._block(nested, params=(0,)),
+        ))
+        cases.append((
+            "MIXED kitchen-sink",
+            self._block(
+                (
+                    OpLit("7#", 3),
+                    OpApply("+#", (0, 3), (4,)),
+                    OpApply("I#", (4,), (5,)),
+                    OpUnbox("I#", 5, 6),
+                    OpCase(6, (
+                        ("0#", (OpJump("k", (6,)),)),
+                        ("__DEFAULT", (OpReturn((6,)),)),
+                    )),
+                ),
+                joins=(Join("k", (7,), (OpReturn((7,)),)),),
+                params=(0, 1, 2),
+            ),
+        ))
+        for label, block in cases:
+            with self.subTest(label=label):
+                self._check(label, block)
+        with self.subTest(label="CONTINUE + RETURN"):
+            self._check(
+                "CONTINUE + RETURN",
+                self._block((OpReturn((0,)),), params=(0,)),
+                continue_to="addPrim$s1",
+            )
 
 
 if __name__ == "__main__":

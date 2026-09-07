@@ -14,7 +14,7 @@ satisfied by source presence or by an agent's report.
 | 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`, `test_identity_binding.py` |
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
-| 4 | adversarial oversized input split/sharded without overflow | **OPEN** | `split/plan.py`, `test_split.py`, `test_split_determinism.py`; estimator upper bound under audit |
+| 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | `split/plan.py`, `test_split.py`, `test_split_determinism.py`; estimator audited over ~40 enumerated forms (~3/40), two real pool under-estimates found and fixed |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS | `test_manifest.py` (missing/duplicate/profile, 9 negatives), `test_names.py` |
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
@@ -54,9 +54,20 @@ of a test count should infer bundle-wide coverage. `test_corpus_lower.py`
 walks all fifteen and asserts the split: 3 lower, 12 refuse by a named rule,
 0 crash.
 
+## AC4 — what the audit found and what it leaves open
+
+`estimate_pool` under-counted two encodings the emitter genuinely produces:
+`ldc2_w` CASE tags (two pool entries each) and `ldc CONSTANT_Integer` slot
+indices past the `sipush` range. At 23 tags the estimate was 72 against an
+actual 73; a 300-arg jump over high slots was short by 567. Either lets the
+planner pack a shard that overflows at emit time, which is exactly what AC4
+forbids. Both are fixed from the encodings and both controls were observed
+failing. See `evidence/2026-09-07-ac4-estimator-bound/`.
+
+The verdict is PASS-WITH-BOUND, not PASS: ~40 enumerated forms bound the
+defect rate at ~3/40. The minimum code margin is 11 bytes, at `RETURN 0` —
+thin enough that a later change could erase it without any test noticing.
+
 ## Not yet answerable
 
-AC4 rests on `estimate_block` being an upper bound on emitted size. Two
-fixtures assert it. `COST_COPY_SLOT` has under-shot once already, so the
-property is under audit against every op form the IR can express. Until that
-returns, AC4 is OPEN, not PASS.
+AC10. The independent adversarial review is in flight.

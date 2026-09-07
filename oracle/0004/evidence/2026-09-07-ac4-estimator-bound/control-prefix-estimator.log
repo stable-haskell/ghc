@@ -1,0 +1,69 @@
+test_budgets_are_goal_0001s (backend.tests.test_split.BudgetPinTests.test_budgets_are_goal_0001s) ... ok
+test_plan_module_does_not_emit (backend.tests.test_split.BudgetPinTests.test_plan_module_does_not_emit) ... ok
+test_case_tags_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_case_tags_are_pool_constants)
+Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72. ... FAIL
+test_estimate_is_an_upper_bound_on_emitted_code (backend.tests.test_split.EstimateBoundTests.test_estimate_is_an_upper_bound_on_emitted_code) ... ok
+test_ldc_slot_indices_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_ldc_slot_indices_are_pool_constants)
+Control: loadInt uses ldc past sipush; those Integers were uncounted. ... FAIL
+test_wide_jump_estimate_covers_sipush_copySlot (backend.tests.test_split.EstimateBoundTests.test_wide_jump_estimate_covers_sipush_copySlot)
+F6: 300-arg jump over slots 128..727. COST_COPY_SLOT=24 under-shot. ... ok
+test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) ... 
+  test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) (label='JUMP 50-arg ldc-slot') ... FAIL
+  test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) (label='CASE 40-tags sipush') ... FAIL
+test_every_admitted_apply_form_has_an_explicit_cost (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_every_admitted_apply_form_has_an_explicit_cost) ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_a_join_does_not_cross_a_shard (backend.tests.test_split.JoinLocalTests.test_a_join_does_not_cross_a_shard) ... ok
+test_lowered_parity_joins_stay_in_one_shard (backend.tests.test_split.JoinLocalTests.test_lowered_parity_joins_stay_in_one_shard) ... ok
+test_planted_join_crossing_is_observed_failing (backend.tests.test_split.JoinLocalTests.test_planted_join_crossing_is_observed_failing)
+Control: JUMP in shard 0, join body in shard 1. ... ok
+test_one_shard_plan_of_oversized_is_refused (backend.tests.test_split.OversizedTests.test_one_shard_plan_of_oversized_is_refused)
+Control: a planner that does not split fails check_plan. ... ok
+test_plan_splits_and_each_shard_fits (backend.tests.test_split.OversizedTests.test_plan_splits_and_each_shard_fits) ... ok
+test_shards_emit_verify_and_run (backend.tests.test_split.OversizedTests.test_shards_emit_verify_and_run) ... ok
+test_the_fixture_is_over_the_split_threshold (backend.tests.test_split.OversizedTests.test_the_fixture_is_over_the_split_threshold) ... ok
+test_unsplit_oversized_code_exceeds_8000 (backend.tests.test_split.OversizedTests.test_unsplit_oversized_code_exceeds_8000)
+Control: without the plan, one method is over the split budget. ... ok
+test_a_small_block_is_one_shard (backend.tests.test_split.SmallBlockTests.test_a_small_block_is_one_shard) ... ok
+
+======================================================================
+FAIL: test_case_tags_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_case_tags_are_pool_constants)
+Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 335, in test_case_tags_are_pool_constants
+    self.assertGreaterEqual(
+AssertionError: 72 not greater than or equal to 73 : pool estimate 72 < actual 73 (n_tags=23)
+
+======================================================================
+FAIL: test_ldc_slot_indices_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_ldc_slot_indices_are_pool_constants)
+Control: loadInt uses ldc past sipush; those Integers were uncounted.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 371, in test_ldc_slot_indices_are_pool_constants
+    self.assertGreaterEqual(
+AssertionError: 72 not greater than or equal to 139 : pool estimate 72 < actual 139 (n_args=50 ldc-range slots)
+
+======================================================================
+FAIL: test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) (label='JUMP 50-arg ldc-slot')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 686, in test_estimate_bounds_every_enumerated_form
+    self._check(label, block)
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 459, in _check
+    self.assertGreaterEqual(
+AssertionError: 72 not greater than or equal to 139 : JUMP 50-arg ldc-slot: pool estimate 72 < actual 139 (margin -67) {'pool': 139, 'addPrim$s0': 1610}
+
+======================================================================
+FAIL: test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) (label='CASE 40-tags sipush')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 686, in test_estimate_bounds_every_enumerated_form
+    self._check(label, block)
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/estmirror/backend/tests/test_split.py", line 459, in _check
+    self.assertGreaterEqual(
+AssertionError: 72 not greater than or equal to 107 : CASE 40-tags sipush: pool estimate 72 < actual 107 (margin -35) {'pool': 107, 'addPrim$s0': 741}
+
+----------------------------------------------------------------------
+Ran 18 tests in 12.066s
+
+FAILED (failures=4)
