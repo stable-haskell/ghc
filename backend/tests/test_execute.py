@@ -177,6 +177,46 @@ class ExecuteTests(unittest.TestCase):
         )
         self.assertEqual(_field(r.stdout, "values"), "7")
 
+    def test_addPrim_strict_seq_from_corpus_runs(self) -> None:
+        """C1Prim.addPrim after F4: 1# + I#3, 2.0## + D#4.0 + int2Double 4 = 10.0."""
+        inner = Case(
+            App("+##", (SlotRef("dx"), SlotRef("f"))),
+            (("__DEFAULT", App("D#", (SlotRef("r"),))),),
+            bound="r",
+        )
+        b = Binding(
+            identity="C1Prim.addPrim",
+            source_arity=4,
+            slots=("i", "d", "ds", "ds1"),
+            body=Unbox(
+                "I#", "ds", "n",
+                Unbox(
+                    "D#", "ds1", "x",
+                    Case(
+                        App("+#", (SlotRef("i"), SlotRef("n"))),
+                        (("__DEFAULT",
+                          Case(
+                              App("int2Double#", (SlotRef("sat_i"),)),
+                              (("__DEFAULT",
+                                Case(
+                                    App("+##", (SlotRef("d"), SlotRef("x"))),
+                                    (("__DEFAULT", inner),),
+                                    bound="dx",
+                                )),),
+                              bound="f",
+                          )),),
+                        bound="sat_i",
+                    ),
+                ),
+            ),
+        )
+        r = self._run(
+            b,
+            ["--set-long", "0=1", "--set-double", "1=2.0",
+             "--set-I", "2=3", "--set-D", "3=4.0"],
+        )
+        self.assertEqual(_field(r.stdout, "ovalues"), "D:10.0")
+
     def test_unbox_I_hash(self) -> None:
         r = self._run(
             Binding(

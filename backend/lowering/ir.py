@@ -7,13 +7,12 @@ refusal, not a lowering gap: there is no default that guesses.
 
 Uncovered (GOAL-0004-FREEZE.md §2), stated when the instrument lands:
 
-* Bytecode emission and the Class-File API (AC7: this IR is the
-  test surface; an emitter is a later step).
-* Splitting / sharding. This step produces one block per binding.
-  Budgets exist; the planning pass is step 5 of the sequence.
+* Splitting / sharding (a later planning pass).
 * Boxed-heap layout of I# / D# results. The IR names a dest slot;
   it does not pick an object shape.
 * Dispatcher shape, beyond that join binders do not reach it.
+* Algebraic data constructors, thunks, PAPs, and ``Num.+`` — those
+  are not R4.1 forms; they are refusals, not lowering gaps.
 """
 from __future__ import annotations
 
@@ -99,10 +98,16 @@ class Unbox:
 
 @dataclass(frozen=True)
 class Case:
-    """Unboxed 2-sum dispatch (R4.2). Alts are (tag, body)."""
+    """Unboxed 2-sum dispatch (R4.2), or strict sequencing (§4a).
 
-    scrutinee: str
+    ``scrutinee`` may be an expression, not only a slot name. ``bound``
+    is the ``of`` binder for a ``__DEFAULT``-only case that sequences
+    a primop result into a slot. No new applied form is admitted.
+    """
+
+    scrutinee: "Expr | str"
     alts: tuple[tuple[str, "Expr"], ...]
+    bound: str | None = None
 
 
 @dataclass(frozen=True)

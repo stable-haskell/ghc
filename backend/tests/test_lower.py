@@ -325,5 +325,124 @@ class LocalControlTests(unittest.TestCase):
         )
 
 
+class StrictSeqTests(unittest.TestCase):
+    def test_case_app_of_default_lowers_as_apply_then_body(self) -> None:
+        """F4: case +# [i n] of sat { DEFAULT -> sat } is sequencing."""
+        b = Binding(
+            identity="C1Prim.addPrim",
+            slots=("i", "n"),
+            body=Case(
+                App("+#", (SlotRef("i"), SlotRef("n"))),
+                (("__DEFAULT", SlotRef("sat")),),
+                bound="sat",
+            ),
+        )
+        block = lower(b, FROZEN)
+        applies = [op for op in block.body if isinstance(op, OpApply)]
+        self.assertEqual(len(applies), 1)
+        self.assertEqual(applies[0].form, "+#")
+        self.assertFalse(
+            any(isinstance(op, type(block.body[0])) and op is not applies[0]
+                for op in block.body)
+        )
+        from lowering.ir import OpCase
+        self.assertFalse(any(isinstance(op, OpCase) for op in block.body))
+
+    def test_addPrim_strict_seq_from_the_dump_lowers(self) -> None:
+        """C1Prim-stg.txt:23 nested case +# / int2Double# / +## / D#."""
+        inner = Case(
+            App("+##", (SlotRef("dx"), SlotRef("f"))),
+            (("__DEFAULT", App("D#", (SlotRef("r"),))),),
+            bound="r",
+        )
+        b = Binding(
+            identity="C1Prim.addPrim",
+            source_arity=4,
+            slots=("i", "d", "ds", "ds1"),
+            body=Unbox(
+                "I#", "ds", "n",
+                Unbox(
+                    "D#", "ds1", "x",
+                    Case(
+                        App("+#", (SlotRef("i"), SlotRef("n"))),
+                        (("__DEFAULT",
+                          Case(
+                              App("int2Double#", (SlotRef("sat_i"),)),
+                              (("__DEFAULT",
+                                Case(
+                                    App("+##", (SlotRef("d"), SlotRef("x"))),
+                                    (("__DEFAULT", inner),),
+                                    bound="dx",
+                                )),),
+                              bound="f",
+                          )),),
+                        bound="sat_i",
+                    ),
+                ),
+            ),
+        )
+        block = lower(b, FROZEN)
+        from lowering.ir import OpApply, OpUnbox
+        forms = [op.form for op in block.body if isinstance(op, (OpApply, OpUnbox))]
+        self.assertEqual(
+            forms, ["I#", "D#", "+#", "int2Double#", "+##", "+##", "D#"]
+        )
+
+
+class SiblingAltTests(unittest.TestCase):
+    def test_sibling_alts_may_bind_the_same_name(self) -> None:
+        """M1: without snapshot, the second alt hits 'slot n is already bound'."""
+        b = Binding(
+            identity="C1Prim.addPrim",
+            slots=("s", "a", "b"),
+            body=Case(
+                "s",
+                (
+                    ("0#", Unbox("I#", "a", "n", SlotRef("n"))),
+                    ("1#", Unbox("I#", "b", "n", SlotRef("n"))),
+                ),
+            ),
+        )
+        block = lower(b, FROZEN)
+        from lowering.ir import OpCase
+        self.assertTrue(any(isinstance(op, OpCase) for op in block.body))
+
+
+class NestingDepthTests(unittest.TestCase):
+    def test_1500_nested_strict_cases_lower(self) -> None:
+        from lowering.lower import MAX_EXPR_DEPTH
+        e: object = Lit("0#")
+        for _ in range(1500):
+            e = Case(
+                App("+#", (Lit("0#"), Lit("0#"))),
+                (("__DEFAULT", e),),  # type: ignore[arg-type]
+                bound="x",
+            )
+        self.assertGreater(MAX_EXPR_DEPTH, 1500)
+        block = lower(
+            Binding(identity="C1Prim.addPrim", slots=(), body=e),  # type: ignore[arg-type]
+            FROZEN,
+        )
+        self.assertTrue(block.body)
+
+    def test_nesting_past_the_stated_depth_is_a_refusal(self) -> None:
+        """Control: the bound can fail. RecursionError is not a refusal."""
+        from lowering.lower import MAX_EXPR_DEPTH
+        e: object = Lit("0#")
+        for _ in range(MAX_EXPR_DEPTH + 1):
+            e = Case(
+                App("+#", (Lit("0#"), Lit("0#"))),
+                (("__DEFAULT", e),),  # type: ignore[arg-type]
+                bound="x",
+            )
+        with self.assertRaises(Refusal) as ctx:
+            lower(
+                Binding(identity="C1Prim.addPrim", slots=(), body=e),  # type: ignore[arg-type]
+                FROZEN,
+            )
+        self.assertIn(str(MAX_EXPR_DEPTH), str(ctx.exception))
+        self.assertIn("nesting", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

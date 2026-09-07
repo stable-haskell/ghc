@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7475,
+  "file_count": 7476,
   "files": [
     {
       "path": ".envrc",
@@ -141,13 +141,13 @@
     },
     {
       "path": "backend/lowering/ir.py",
-      "bytes": 4430,
-      "sha256": "9e9d0c34b1c00b0fec442420fb2f1c584cea2f77bcd5538bd6d03cc93389ce56"
+      "bytes": 4629,
+      "sha256": "21c51632d6be957ed46845cc8ce55772f819f7182e5cb56aa1cb8aeeae13c915"
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 9537,
-      "sha256": "b82625456dab0791948ee66a8afc3f5b67143125d1c2e3cc02fca470435e0ea8"
+      "bytes": 11337,
+      "sha256": "41fc6e1902e61e65d9c2869c07b458c37c2ab063aad36f5e90c245056e993480"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -245,6 +245,11 @@
       "sha256": "334aa4ccd6c45cf5fd348ef3e716aa58da8c2cc6514da6b576a0d5ffa69d774b"
     },
     {
+      "path": "backend/tests/test_corpus_lower.py",
+      "bytes": 8651,
+      "sha256": "84c04e97ec818830b29541573f0b122900ecdcb0f4fbe1dae718a2912aa56bd6"
+    },
+    {
       "path": "backend/tests/test_determinism.py",
       "bytes": 5129,
       "sha256": "bd721011e2de6b1f0087bac7bbc5aabd565d7303f7e000c12cc2c0b8a5fd9cd6"
@@ -256,8 +261,8 @@
     },
     {
       "path": "backend/tests/test_execute.py",
-      "bytes": 13351,
-      "sha256": "978cf03fb731fae5c6719edcd61543c75459a16c40a17d0f410d1b4cc5da2105"
+      "bytes": 14862,
+      "sha256": "5969e8c22da97d6581799b41a9fd19b3e96806a5e1c0d1db3446148cefd7c1db"
     },
     {
       "path": "backend/tests/test_identity_binding.py",
@@ -271,8 +276,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 11997,
-      "sha256": "0963cec3f7fb9667d24c0d796d2ba6ca40463e3da42fdc1f1f1629fa111e2b8f"
+      "bytes": 16531,
+      "sha256": "fab7b9a5cfc151ace22d8c444c4c1d422e6abf4ead61c118fc5304bd3dc1fc1d"
     },
     {
       "path": "backend/tests/test_manifest.py",

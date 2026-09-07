@@ -45,6 +45,10 @@ from .ir import (
 
 LIT = re.compile(r"^-?\d+(?:\.\d+)?#$")
 
+#: F9. Nested strict ``case`` is the shape of a large STG function.
+#: A typed refusal at this depth; a RecursionError is not.
+MAX_EXPR_DEPTH = 4096
+
 _FOREIGN_PREFIXES: tuple[str, ...] = ("__ffi", "__primcall", "ccall")
 
 
@@ -113,6 +117,11 @@ class _Slots:
         self._next += 1
         return i
 
+    def alias(self, name: str, idx: int) -> int:
+        """Bind a name to an existing slot (strict-seq ``of`` binder)."""
+        self._env[name] = idx
+        return idx
+
 
 def _atom(atom: SlotRef | Lit, bank: _Slots, ops: list[Op]) -> int:
     if isinstance(atom, SlotRef):
@@ -126,7 +135,24 @@ def _atom(atom: SlotRef | Lit, bank: _Slots, ops: list[Op]) -> int:
     raise Refusal(f"not an atom: {type(atom).__name__}")
 
 
-def _lower_expr(expr: Expr, bank: _Slots) -> tuple[tuple[Op, ...], tuple[int, ...]]:
+def _scrutinee_expr(scrut: Expr | str) -> Expr:
+    if isinstance(scrut, str):
+        return SlotRef(scrut)
+    return scrut
+
+
+def _is_strict_seq(expr: Case) -> bool:
+    return len(expr.alts) == 1 and expr.alts[0][0] == "__DEFAULT"
+
+
+def _lower_expr(
+    expr: Expr, bank: _Slots, depth: int = 0
+) -> tuple[tuple[Op, ...], tuple[int, ...]]:
+    if depth > MAX_EXPR_DEPTH:
+        raise Refusal(
+            f"expression nesting exceeds {MAX_EXPR_DEPTH} "
+            "(F9 nested strict case)"
+        )
     if isinstance(expr, (SlotRef, Lit)):
         ops: list[Op] = []
         slot = _atom(expr, bank, ops)
@@ -153,26 +179,11 @@ def _lower_expr(expr: Expr, bank: _Slots) -> tuple[tuple[Op, ...], tuple[int, ..
         src = bank.lookup(expr.scrutinee)
         dest = bank.bind(expr.bound)
         ops.append(OpUnbox(expr.form, src, dest))
-        body_ops, dests = _lower_expr(expr.body, bank)
+        body_ops, dests = _lower_expr(expr.body, bank, depth + 1)
         return tuple(ops) + body_ops, dests
 
     if isinstance(expr, Case):
-        ops = []
-        src = bank.lookup(expr.scrutinee)
-        if not expr.alts:
-            raise Refusal("case has no alternatives")
-        seen: list[str] = []
-        alts: list[tuple[str, tuple[Op, ...]]] = []
-        for tag, body in expr.alts:
-            if tag in seen:
-                raise Refusal(f"duplicate case tag {tag}")
-            seen.append(tag)
-            body_ops, dests = _lower_expr(body, bank)
-            if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
-                body_ops = body_ops + (OpReturn(dests),)
-            alts.append((tag, body_ops))
-        ops.append(OpCase(src, tuple(alts)))
-        return tuple(ops), ()
+        return _lower_case(expr, bank, depth)
 
     if isinstance(expr, Jump):
         ops = []
@@ -192,13 +203,55 @@ def _lower_expr(expr: Expr, bank: _Slots) -> tuple[tuple[Op, ...], tuple[int, ..
     )
 
 
+def _lower_case(
+    expr: Case, bank: _Slots, depth: int
+) -> tuple[tuple[Op, ...], tuple[int, ...]]:
+    if not expr.alts:
+        raise Refusal("case has no alternatives")
+    scrut = _scrutinee_expr(expr.scrutinee)
+
+    if _is_strict_seq(expr):
+        # §4a: case <expr> of binder { __DEFAULT -> e } is sequencing.
+        saved = bank.snapshot()
+        scrut_ops, dests = _lower_expr(scrut, bank, depth + 1)
+        if expr.bound is not None:
+            bank.alias(expr.bound, dests[0])
+        body_ops, body_dests = _lower_expr(expr.alts[0][1], bank, depth + 1)
+        bank.restore(saved)
+        return scrut_ops + body_ops, body_dests
+
+    # Branching case. Evaluate a non-slot scrutinee into a slot first.
+    prefix: tuple[Op, ...] = ()
+    if isinstance(scrut, SlotRef):
+        src = bank.lookup(scrut.name)
+    else:
+        prefix_ops, dests = _lower_expr(scrut, bank, depth + 1)
+        prefix = prefix_ops
+        src = dests[0]
+
+    seen: list[str] = []
+    alts: list[tuple[str, tuple[Op, ...]]] = []
+    for tag, body in expr.alts:
+        if tag in seen:
+            raise Refusal(f"duplicate case tag {tag}")
+        seen.append(tag)
+        # M1: sibling alts may bind the same name. Snapshot like joins.
+        saved = bank.snapshot()
+        body_ops, dests = _lower_expr(body, bank, depth + 1)
+        bank.restore(saved)
+        if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
+            body_ops = body_ops + (OpReturn(dests),)
+        alts.append((tag, body_ops))
+    return prefix + (OpCase(src, tuple(alts)),), ()
+
+
 def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
     # Join params occupy fresh slots in the same bank; they do not
     # become a second block. Names may repeat across joins (`k` on
     # both odd and even); shadow + restore keeps the outer env.
     saved = outer.snapshot()
     params = tuple(outer.shadow(s) for s in join.slots)
-    body_ops, dests = _lower_expr(join.body, outer)
+    body_ops, dests = _lower_expr(join.body, outer, 0)
     if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
         body_ops = body_ops + (OpReturn(dests),)
     outer.restore(saved)
@@ -207,6 +260,9 @@ def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
 
 def lower(binding: Binding, profile: str, shard: int = 0) -> Block:
     """Pure. ``source_arity`` is ignored; ``slots`` is the ABI."""
+    import sys
+
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), MAX_EXPR_DEPTH * 10 + 500))
     try:
         named = name_entity(binding.identity, profile, shard)
     except NameRefusal as exc:
@@ -218,7 +274,7 @@ def lower(binding: Binding, profile: str, shard: int = 0) -> Block:
     bank = _Slots(binding.slots)
     params = tuple(range(len(binding.slots)))
 
-    body_ops, dests = _lower_expr(binding.body, bank)
+    body_ops, dests = _lower_expr(binding.body, bank, 0)
     if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump, OpCase)):
         body_ops = body_ops + (OpReturn(dests),)
 
