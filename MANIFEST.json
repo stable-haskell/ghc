@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7453,
+  "file_count": 7457,
   "files": [
     {
       "path": ".envrc",
@@ -88,6 +88,16 @@
       "path": "backend/__init__.py",
       "bytes": 38,
       "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "backend/admit/__init__.py",
+      "bytes": 312,
+      "sha256": "c752ed888eda63df7647839e4b7328dd22bf48d2a91a68dc28da661478b8e1f9"
+    },
+    {
+      "path": "backend/admit/admit.py",
+      "bytes": 3495,
+      "sha256": "24da226c2c85aca805202252d9f11b690ae4146285dacb4020df2d7d9617bc81"
     },
     {
       "path": "backend/emit/Emit.java",
@@ -183,6 +193,16 @@
       "path": "backend/tests/plant/PlantNoStackMap.java",
       "bytes": 2375,
       "sha256": "87c15c0557321f8c492545dfe75bd80de177da1aa7002b26cfef9f182a1b0692"
+    },
+    {
+      "path": "backend/tests/test_admission_is_the_only_path.py",
+      "bytes": 3344,
+      "sha256": "a5cec0732a35260ed16785ad659b01d2773bdd22fc7a1c0ff4d7bcd0d3b22f5e"
+    },
+    {
+      "path": "backend/tests/test_admit.py",
+      "bytes": 5197,
+      "sha256": "856acf5a570f07a920d7d5c2f7a7184b9873c912a4257e27966ce9c81450b071"
     },
     {
       "path": "backend/tests/test_emit.py",
