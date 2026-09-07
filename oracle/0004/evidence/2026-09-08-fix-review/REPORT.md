@@ -4,6 +4,13 @@
 Third review round, dispatched against `236b1fc3`, re-verified against the
 current tree. It reviewed **the fixes**, not the code they repaired.
 
+**Reviewer:** Opus 5, read-only against the main checkout. This round
+produced *contradictory evidence* — it refuted a governor grading — which the
+supervising goal routes to Fable 5.1. It was dispatched to Opus 5 before that
+routing was re-read, and the substitution is recorded here rather than left
+implicit. The **goal-completion review will go to Fable 5.1**, with a fallback
+to Opus 5 only on a rate limit, stated in the record.
+
 **Result: 2 HIGH, 2 MEDIUM, 2 LOW, 2 BOUND.** Three of the five fixes were
 verified sound. Two were incomplete, and one of those introduced the very
 defect class it was closing.

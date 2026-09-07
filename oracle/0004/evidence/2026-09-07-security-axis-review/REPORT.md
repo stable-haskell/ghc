@@ -7,6 +7,12 @@ the current tree rather than reporting against a stale one. 21 mutations,
 each applied to a scratch copy with the edit asserted present before the run
 and the file restored and byte-compared after.
 
+**Reviewer:** Opus 5, read-only against the main checkout, mutating only a
+scratch copy. The supervising goal routes goal-completion and
+"expensive to be wrong" reviews to Fable 5.1; this was dispatched to Opus 5
+as a slice review of AC10's security axis. Recorded per the rule that a
+non-Fable reviewer must be named in the evidence, not silently substituted.
+
 **AC10 VERDICT: NOT MET. 3 HIGH, 7 MEDIUM, 2 LOW, 3 BOUND.**
 
 ## The reviewer's own error, disclosed and corrected

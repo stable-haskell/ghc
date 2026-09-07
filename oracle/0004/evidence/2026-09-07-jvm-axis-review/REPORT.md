@@ -6,6 +6,10 @@ to the reviewer: classfile, verifier, classloader, metaspace, deterministic
 naming. A separate security review of trust boundaries ran concurrently and
 is recorded separately.
 
+**Reviewer:** grok 4.6 (xhigh), read-only, in its own scratch directory.
+Routed here rather than to Fable because this is a slice review on a
+mechanical axis, not a goal-completion or gate-relaxing decision.
+
 **Result: 2 HIGH, 2 MEDIUM, 0 LOW, 5 BOUND.**
 
 ## HIGH-1 — a case-fold collision silently swaps compiled code
