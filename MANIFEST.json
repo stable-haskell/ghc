@@ -33256,8 +33256,8 @@
     },
     {
       "path": "oracle/0003/AC-STATUS.md",
-      "bytes": 8424,
-      "sha256": "ec1c95c4f2da384b1cb700aa214355c90cbcae7414233073ff199b58c03e66a5"
+      "bytes": 8834,
+      "sha256": "4f492046343684574187a36482b6f54364082b31bc6b6afae22ea914e7173bb1"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33686,8 +33686,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
-      "bytes": 2670,
-      "sha256": "e249c0f0cac89e0972a0091691117c37154cd2ad4d2a93b2330978baf258ec0b"
+      "bytes": 3009,
+      "sha256": "08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",

@@ -115,13 +115,20 @@ AC9 above reads DEMONSTRATED. `PENDING-OPERATOR-DECISIONS.md` §11 says spec rul
 **R1.6** — *the same property in words* — cannot be closed by any repair, and
 that round 18 defeated its guard six ways. On their face those contradict.
 
-They do not, because they ask different questions. **AC9 asks about the
-artifact**: does the shipped tool contain a binary encoding or a second
-semantic model? It does not, and `schema.py` generating the schema from
-`features.py` and `canonical.py` under `test_schema` is what keeps it that way.
-**R1.6 under AC10 asks about the review**: can it rule out one being
-*introduced*? It cannot — that is a semantic property and every in-repo guard
-is a syntactic approximation.
+They do not — but the reason is narrower than "different rules". The spec
+binds them explicitly: R1.6's own annotation reads *"(AC9;
+`test_single_model.py`.)"*, so R1.6 **is** AC9's rule and they are one chain.
+The split is between two different questions asked about that one rule:
+
+- **AC9 asks whether it holds.** Does the shipped tool contain a binary
+  encoding or a second semantic model? It does not, and `schema.py` generating
+  the schema from `features.py` and `canonical.py` under `test_schema` is what
+  keeps it that way. That is a checkable fact about the present tree.
+- **AC10 asks whether review can certify it.** AC10's criterion is *"no
+  unresolved critical/high"*, and the R1.6 findings are unresolved HIGHs. They
+  report that the guard can be walked around, not that a second model exists.
+
+So the artifact satisfies the rule while the review cannot close it.
 
 This is recorded because §11's decision may move a second row. If the intended
 reading of AC9 is the enforcement one rather than the artifact one, AC9 belongs

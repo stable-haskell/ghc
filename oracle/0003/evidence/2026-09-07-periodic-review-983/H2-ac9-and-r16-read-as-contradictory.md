@@ -20,15 +20,19 @@ other calls its enforcement unclosable. AC-STATUS mentions AC9 twice
 
 ## The distinction that resolves it
 
-They are about different objects.
+They are two questions about one rule, not two rules. The spec binds R1.6 to
+AC9 in its own text — R1.6's annotation reads *"(AC9; `test_single_model.py`.)"*
+— so "different rules" would be wrong. The split is:
 
-- **AC9 asks about the artifact.** Does the shipped tool contain a binary
+- **AC9 asks whether the rule holds.** Does the shipped tool contain a binary
   encoding or a second semantic model? It does not. `schema.py` generates the
   schema from `features.py` and `canonical.py` rather than carrying a
   handwritten copy, and `test_schema` pins it. That is a checkable fact about
   what exists, and it holds.
-- **AC10/R1.6 asks about the review.** Can independent review rule out one
-  being *introduced*? It cannot, because "computes a second representation" is
+- **AC10 asks whether review can certify it.** AC10's criterion is *"no
+  unresolved critical/high"*, and the R1.6 findings are exactly that. They
+  report the guard can be walked around, not that a second model exists.
+  Independent review cannot rule one out, because "computes a second representation" is
   a semantic property and every in-repo guard is a syntactic approximation the
   next reviewer reads and writes around.
 
