@@ -1190,6 +1190,7 @@ the gate is green.
 | **18b** | normative freeze | bind the directory roots, or declare which directories are normative | policy first |
 | **19** | `check-report` | parse the recipe; assert its loop iterates `$(CHECKS)` | ~3 |
 | **19b** | `SUITES` | derive it from the directory listing instead of hardcoding four names | ~3 |
+| **19c** | `test_no_test_hides_after_main` | take the FIRST `__main__` block, not the last | ~1 |
 
 **19b, added 2026-09-07 and demonstrated:** adding a fifth suite directory with
 7 tests, then wiring it into the Makefile as the coverage guard demands, leaves
@@ -1197,7 +1198,13 @@ the gate is green.
 by 7. Both sides of its comparison come from the stale tuple. Evidence:
 `evidence/2026-09-07-periodic-review-983/H10-SUITES-is-unbound.md`.
 
-**None weakens anything.** All five add assertions. The standing rule reserves
+**19c, added 2026-09-07 and demonstrated:** the guard keeps the *last*
+`if __name__` block, so a module with two of them hides everything between. A
+failing TestCase placed there gives `Ran 1 test OK` on a direct run, `Ran 2
+tests FAILED` under discovery, and a green guard. Evidence:
+`evidence/2026-09-07-periodic-review-983/H11-two-main-blocks-hide-a-class.md`.
+
+**None weakens anything.** All six add assertions. The standing rule reserves
 test changes regardless of direction, which is why they are asked rather than
 done — and 18b genuinely is policy, not mechanics.
 

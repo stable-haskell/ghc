@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7404,
+  "file_count": 7405,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 72927,
-      "sha256": "59e48a3e9e866e1875fdd9fd6fa88ef372a2d79bdf584a32909c6bbfd8f9af4c"
+      "bytes": 73390,
+      "sha256": "46d2935b917c2e6ce6e6fc0dbf5352e7cf061a4b5826e3d3813921afe30bb4d0"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33753,6 +33753,11 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H10-SUITES-is-unbound.md",
       "bytes": 2134,
       "sha256": "4b2665763d08811ffd4a8c34fdbccd7a30c036485c4d5e92629399e482e7446b"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H11-two-main-blocks-hide-a-class.md",
+      "bytes": 2128,
+      "sha256": "71315a655dc24b98b12db89c6ccdd777d58966b88d9e9a322ffbf571f2121ac2"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
