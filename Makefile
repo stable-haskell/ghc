@@ -12,6 +12,9 @@ validate: ## Validate handoff structure, goals, links, schemas, and manifest
 source-verify: ## Verify GHC/JDK/profile pins; fail closed on origin or hash mismatch
 	@$(PYTHON) scripts/verify_sources.py --require-hashes
 
+backend-tests: ## Goal 0004 backend suites under backend/tests/
+	@$(PYTHON) -m unittest discover -s backend/tests -t . -p "test_*.py" -v
+
 foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 	@$(PYTHON) -m unittest discover -s tests/foundation -v
 
@@ -92,14 +95,14 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (347 tests)
 # parses that line to prove adapter-tests is gated, and a guard must not be
 # bent to fit a refactor. test_check_report_covers_every_check binds the two
 # lists instead, so they cannot drift.
-CHECKS := validate source-verify adapter-tests foundation-tests corpus-phase-check \
+CHECKS := validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check \
   progress-report-check supervisor-launch-check nix-realization-evaluate-check \
   d9c-attribution-probe-check phase0-ac6-check-unsoundness-check \
   host-link-serial-jobs-check no-live-authorized-check \
   goal-status-consistency-check manifest-inputs-check \
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe
 
-check: validate source-verify adapter-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)

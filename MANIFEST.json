@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7423,
+  "file_count": 7431,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 15868,
-      "sha256": "b5ccc61abbdca779f0bbf53677c977283b94a8d9c332996ab2b21722e2ca43b5"
+      "bytes": 16034,
+      "sha256": "80e1999e36ac9aff618e72a532481764869a18dfe3e7512ca509a7fcbdcf6319"
     },
     {
       "path": "README.md",
@@ -85,9 +85,49 @@
       "sha256": "b95273218981103e178178a647ae88fbf1e795d5a1745189777197416697e14d"
     },
     {
+      "path": "backend/__init__.py",
+      "bytes": 38,
+      "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "backend/naming/__init__.py",
+      "bytes": 678,
+      "sha256": "3b1fa5bde61354b54615bfb392ceafcb6f2a3e079876c5d6d1eba5771747946e"
+    },
+    {
+      "path": "backend/naming/manifest.py",
+      "bytes": 7932,
+      "sha256": "7f229b67f4045077313d1a5fb479ca28a91fa8a5e27037ba5f5bb441e959d2fd"
+    },
+    {
+      "path": "backend/naming/names.py",
+      "bytes": 6292,
+      "sha256": "a0dbfe76039a978b220d12e205f1d370c58c77792c9b3c3e5bfff7b94f3e5cb0"
+    },
+    {
       "path": "backend/src/Placeholder.java",
       "bytes": 316,
       "sha256": "8cda790bbd4f0ebe74becea432598b0499e612e45c04a5e4bc402403f2083f5c"
+    },
+    {
+      "path": "backend/tests/__init__.py",
+      "bytes": 38,
+      "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "backend/tests/test_identity_binding.py",
+      "bytes": 2754,
+      "sha256": "65a321b9d94ef4afb3dac954d9492a989e8bde301e96ce513820ed7645a75f6b"
+    },
+    {
+      "path": "backend/tests/test_manifest.py",
+      "bytes": 8370,
+      "sha256": "821a625d362c6f4d5d3de113ead2dd0f2c147820d3fe5d6efc43996ce9bafeef"
+    },
+    {
+      "path": "backend/tests/test_names.py",
+      "bytes": 4438,
+      "sha256": "78147eb078ddf6bc7da5cb0cb20e62f342cba69621b0a0781b876a89f18c0322"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
