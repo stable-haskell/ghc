@@ -6834,7 +6834,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-2d7436c31d161f11994f1920e94700ef7b8d172926f68a4894e4a95e9d48f7cd  oracle/0004/AC-STATUS.md
+57c2a430bc01bc77918b8b24f1305cbabb98ab9ac667f07b859caa6ab77db312  oracle/0004/AC-STATUS.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6851,6 +6851,7 @@ ea70859490ccd08ef770fa4c61938b9e12aa802c86c3d97e6c27346279f806bc  oracle/0004/ev
 111849f667fc0cbd3bf7274bda3e662c71d5575aa5142b7471a13ded713b68fa  oracle/0004/evidence/2026-09-07-jvm-axis-review/reviewer-transcript.txt
 04e17e130d192a421babcce1fce903c31856ef4826a8e2e0dd43b2d91bd690c1  oracle/0004/evidence/2026-09-07-medium-disposition/REPORT.md
 0f7c1502912514392585fed3414cb7770af8b1837836f26e33ac9fdcc9d5bc57  oracle/0004/evidence/2026-09-07-security-axis-review/REPORT.md
+24a985f2c5556db4f65e9b6e7f24fc3d85bfd456a7554b1b1c71f49daec4f77a  oracle/0004/evidence/2026-09-08-completion-review/REPORT.md
 cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a  oracle/0004/evidence/2026-09-08-fix-review/REPORT.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json

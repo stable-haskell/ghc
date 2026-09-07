@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `7e7e54e0`, not from commit
+Everything below is derived from the tree at `9971a2bd`, not from commit
 prose. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
 ~3/N and never establish zero.
@@ -11,16 +11,16 @@ satisfied by source presence or by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
 |---|---|---|---|
-| 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`, `test_identity_binding.py` |
+| 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS-WITH-BOUND | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`. **Bound**: no STG body is read from the bundle — it carries digests, and every body in the suite is hand-transcribed (declared at `admit.py:28-30`) |
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
 | 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator audited over ~40 forms (~3/40), two pool under-estimates fixed; the peel is now a loop and `check_plan` refuses a non-final shard ending on a non-terminating case. No stranding at ncase 1/2/3/5 |
-| 5 | cross-module symbols deterministic; precise diagnostics | PASS | `test_manifest.py` (missing/duplicate/profile, 9 negatives), `test_names.py` |
+| 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
-| 10 | no unresolved critical/high finding | **PENDING** | three reviews, seven HIGH, all closed. The goal-completion review is in flight with Fable 5.1, per the routing rule |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
+| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | Fable 5.1's completion review: HIGH-A, `Emit.terminates` keeps the defect `plan.py` was repaired for. Repair 10 in flight |
 
 ## AC2 — the bound, stated exactly
 
@@ -117,3 +117,30 @@ calls `alloc()`, leaving the slot bank's allocation order unperturbed.
 The lesson for the completion record: a repair round needs its own review.
 Seven HIGHs have now been found in this goal, and two of them existed only
 because of fixes for the other five.
+
+## The deliverables beside the criteria
+
+Goal 0004's **Deliverables** list names seven items. Five have no code in the
+tree and were dispositioned nowhere until Fable's review pointed at them: the
+**dispatcher**, the **info/shape table**, the **fiber result-bank skeleton**,
+the **minimized failure bundle**, and the **disassembler**.
+
+This ledger tracked the ten acceptance criteria and stopped looking at the
+list beside them. The criteria are what the goal says decide completion, but
+a deliverable that is absent and unmentioned is not thereby out of scope —
+it is untracked, which is worse, because nothing forces a decision about it.
+
+Disposition, so each is now a decision rather than an omission:
+
+| deliverable | state | disposition |
+|---|---|---|
+| JVM IR, lowering, class layout, emitter | present | AC1–AC7 |
+| symbol/link manifest and diagnostics | present | AC5 |
+| deterministic splitting/sharding | present | AC4 |
+| verification pipeline | present | AC3 |
+| **dispatcher and block-method ABI statuses** | absent | the ABI freeze specifies it; `ir.py` declares the shape uncovered. No AC tests it. **Goal 0005**, which is the first goal whose semantics need dispatch |
+| **info/shape table, fiber result banks** | partial — `Bank` exists, no info/shape registration | AC6 covers the `<clinit>` constraint on it; registration itself is **Goal 0005/0006** work |
+| **lowered-IR/class dump and minimized failure bundle** | absent | a diagnostic aid, not a correctness surface. `inspect_sizes` and `javap` covered every investigation in this goal. **Deferred with no dependant**, and recorded so a later goal can claim it rather than rediscover the gap |
+
+Two of these — the dispatcher and info/shape registration — are entry
+conditions for Goal 0005 alongside the loader gap, not silent carry-over.
