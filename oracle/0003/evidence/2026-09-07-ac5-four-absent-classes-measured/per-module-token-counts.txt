@@ -1,0 +1,15 @@
+  module              arity   RuntimeRep     case/tag control-flow   verdict
+  ------------------------------------------------------------------------
+  C1Prim                  1            0            6            0   must ACCEPT
+  C2Data                  3            5            2            2   must ACCEPT
+  C3Clos                  4            0            0            3   must ACCEPT
+  C4Rec                   4            0            4           14   must ACCEPT
+  C5Unar                  2            0            2            0   must ACCEPT
+  C6Xmod                  1            0            1            2   must ACCEPT
+  C7Reject                1            0            0            0   must REFUSE
+
+  Every one of C1-C6 must be ACCEPTED. A rejection rule keyed on the mere
+  PRESENCE of these tokens fires on all six -> 6 false positives.
+  So the four ABSENT classes cannot be closed by token presence; a rule
+  would have to decide well-formedness of the construct, which is the
+  thing the digest does not carry.

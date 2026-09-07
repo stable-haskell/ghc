@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7400,
+  "file_count": 7403,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 70852,
-      "sha256": "4aa1e3d91d565b43e76a57f2c62b0402603ed0df99094f629446f90bf85a52dd"
+      "bytes": 72446,
+      "sha256": "6c33059de43b6c6f8599c3a1375407c4ca8f806704c54ab6e3a29db82007f54c"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33608,6 +33608,21 @@
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
       "bytes": 2687,
       "sha256": "f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md",
+      "bytes": 3932,
+      "sha256": "20f6d7cb67608b71f08984f00865b2275a8902640f3d5f1a16a1e39c17fa031f"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/arity-invariant-measurement.txt",
+      "bytes": 244,
+      "sha256": "c3274b51f86a475702df4563bdb63c9a6cd879c5216b245c009b14a8a8a3f159"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/per-module-token-counts.txt",
+      "bytes": 1037,
+      "sha256": "43d17fc512c9f61b51e19840e79786353eb7c2fb958341df5c4bc196144aaf88"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md",

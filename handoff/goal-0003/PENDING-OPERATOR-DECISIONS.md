@@ -217,6 +217,38 @@ Evidenced, not argued: `Arity=` appears 16 times in the corpus dumps, `case`
 dump. Safe points and trace descriptors score **zero** on every token either
 concept would leave, in all seven dumps.
 
+> ### MEASURED, 2026-09-07: "6 of 8 after work in refuse.py" is an UNCOSTED estimate
+>
+> Evidence: `evidence/2026-09-07-ac5-four-absent-classes-measured/`
+>
+> The four ABSENT classes are **visible** in the dumps. That is not the same as
+> **rejectable**, and the price depends on the difference.
+>
+> 1. **Presence-based rules give 6 false positives.** Every construct appears in
+>    modules that must be ACCEPTED, and C7Reject — the one that must be REFUSED
+>    — has the fewest. So a rule must decide the construct is *ill-formed*, not
+>    that it is present.
+> 2. **The obvious well-formedness rule is unsound, and the corpus proves it.**
+>    "Declared `Arity=N` equals the lambda's parameter count" holds for 14 of 16
+>    binders; both exceptions are in **C5Unar**, which must be accepted:
+>
+>    ```
+>    C5Unar.swapTup :: (# Int#, Int# #) -> (# Int#, Int# #)
+>    [GblId, Arity=1, …] = {} \r [us us] (#,#) [us us];
+>    ```
+>
+>    `Arity=1`, two parameters: an unboxed tuple is **unarised** into one
+>    parameter per component while source arity stays 1. A sound check must know
+>    each type's unarised width — materially more than "work in `refuse.py`".
+>
+> **Confirmed independently:** safe-point and trace-descriptor score zero on
+> every token either concept would leave, in all seven dumps. Two of eight are
+> impossible under any reading, exactly as recorded.
+>
+> This does not decide §7. It prices the adapter branch — the one a reader would
+> otherwise assume is cheap — and it leaves the "6 of 8" figure standing as an
+> estimate rather than a measurement.
+
 **And the analysis found a tension nobody had noticed.** AC5 says "rejected
 before codegen" and does not say WHERE. `GOAL-0003-FREEZE.md` item 3 says it
 means *the validator* refuses. Those disagree for exactly the four ABSENT

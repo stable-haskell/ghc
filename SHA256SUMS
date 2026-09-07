@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-4aa1e3d91d565b43e76a57f2c62b0402603ed0df99094f629446f90bf85a52dd  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+6c33059de43b6c6f8599c3a1375407c4ca8f806704c54ab6e3a29db82007f54c  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 2d212d4c5bdfd3ba06993e023cea3784bab2c9195d6910d6af328135d3b7cb66  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6719,6 +6719,9 @@ bd9bdd3f22750e0270a93e11ae1fff2eb4fa3011e00972556ad74a54c4f4c456  oracle/0003/ev
 f6c10f722c0fcffa654dbbd6766ea17648b42cd0b2968613d7548e4977016bb9  oracle/0003/evidence/2026-09-06-ungated-provenance-suites/check_live_sha.py
 f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/evidence/2026-09-06-verify-corrections/FINDING.md
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
+20f6d7cb67608b71f08984f00865b2275a8902640f3d5f1a16a1e39c17fa031f  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md
+c3274b51f86a475702df4563bdb63c9a6cd879c5216b245c009b14a8a8a3f159  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/arity-invariant-measurement.txt
+43d17fc512c9f61b51e19840e79786353eb7c2fb958341df5c4bc196144aaf88  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/per-module-token-counts.txt
 d3b008c210dff2e0b52c3393050875fe646f3b34ddb5f8f026f80a43d8dfe254  oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md
 180e45a0b7e8701f6515e4aeddd08836669ec535ce63d6407c93a4500e0043b3  oracle/0003/evidence/2026-09-07-cli-golden-instrument/FINDING.md
 ad9ce3283cb9dc8ef099c68590d66b6d37f0422072277c2fc7ba65f0ee384946  oracle/0003/evidence/2026-09-07-cpu-saturation-confound/FINDING.md

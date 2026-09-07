@@ -1,0 +1,6 @@
+  MISMATCH C5Unar-stg: Arity=1 vs 2 params ['us', 'us']
+  MISMATCH C5Unar-stg: Arity=1 vs 2 params ['us', 'us']
+  binders paired with a parameter list : 16
+  declared arity == parameter count    : 14
+  mismatches                           : 2
+
