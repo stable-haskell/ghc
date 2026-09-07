@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Tracked CASE-tag reviewer probe. Do not read agent-scratch.
+#
+# Provenance: independent reviewer snapshot scratchpad/rev1080,
+# reviewing commit 29fc60ee. The casetag worktree did not exist when
+# the probe ran. Emit.java Long.parseLong after stripping one '#':
+#   float-tag 2.5#     NumberFormatException "2.5"
+#   word-tag  5##      NumberFormatException "5#"
+#   junk-tag  nonsense NumberFormatException "nonsense"
+#   int-tag   0#       lowered and emitted
+#
+# ORIGINAL SCRIPT IDENTITY (scratchpad/rev1080/probe_tag.py, 1180 bytes):
+# 92fea76ddd9b9d9c36d24f88d5606d6d861832a35997f34728f66804bdcbb4a4
+#
+# Four shapes, saved order, one per line:
+0#
+2.5#
+5##
+nonsense

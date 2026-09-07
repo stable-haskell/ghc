@@ -1,0 +1,1 @@
+3eb6a2d7b4239e82c6110f32bd05eb436b0291a4d19b9e5d1ab87aab0bb30505  gate.log  # gz round-trip VERIFIED

@@ -69,7 +69,16 @@ ROOT = Path(__file__).resolve().parents[2]
 #: A new normative document is now frozen the day it lands, or the gate goes
 #: red -- fail-closed, in the direction that costs a conscious line.
 NORMATIVE_ROOTS = ("docs/spec/", "docs/policy/", "docs/adr/", "docs/architecture/")
-NORMATIVE_FILES = ("docs/testing/GOAL-0003-FREEZE.md",)
+NORMATIVE_FILES = (
+    "docs/testing/GOAL-0003-FREEZE.md",
+    # A tree-wide review found 0004's freeze and criteria outside this set:
+    # weakening AC10 ("critical/high" -> "critical") and §5 ("Two consecutive
+    # rounds" -> "One round") left this test rc=0, 4 tests OK. MANIFEST
+    # catches out-of-band edits, but it is regenerated wholesale by
+    # `make hashes`, so it is not the conscious line this table exists to be.
+    "docs/testing/GOAL-0004-FREEZE.md",
+    "goals/0004-jvm-bytecode-backend-kernel.md",
+)
 NORMATIVE_GLOB = "goals/0003-"
 
 
@@ -97,6 +106,8 @@ def _derived_normative_paths() -> frozenset:
 
 
 NORMATIVE_DOCS = {
+    "docs/testing/GOAL-0004-FREEZE.md": "37d9578e210f600f",
+    "goals/0004-jvm-bytecode-backend-kernel.md": "b0c079910c56d55e",
     "docs/adr/0001-post-unarise-jstg-seam.md": "3288311b01297ba1",
     "docs/adr/0002-explicit-semantic-stack.md": "5322f5e501496601",
     "docs/adr/0003-host-objects-with-semantic-reachability.md": "b10713a96512b946",

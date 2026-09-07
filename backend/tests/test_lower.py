@@ -6,6 +6,7 @@ Freeze §4: every check has a control observed FAILING, then a restored pass.
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -33,10 +34,51 @@ from lowering.ir import (  # noqa: E402
     SlotRef,
     Unbox,
 )
-from lowering.lower import check_slots_not_arity, lower  # noqa: E402
+from lowering.lower import (  # noqa: E402
+    _check_case_tag,
+    check_slots_not_arity,
+    lower,
+)
 from naming.names import name_entity  # noqa: E402
 
 FROZEN = "ab" * 32
+
+# Tracked probe next to this test. Never scan outside the checkout.
+_PROBE_FILE = HERE / "casetag_reviewer_probe.txt"
+# ORIGINAL SCRIPT IDENTITY: scratchpad/rev1080/probe_tag.py (1180 bytes).
+# Not a hash of dispatch prose.
+_ORIGINAL_SCRIPT_SHA256 = (
+    "92fea76ddd9b9d9c36d24f88d5606d6d861832a35997f34728f66804bdcbb4a4"
+)
+
+# java.lang.Long bounds. emitCase parseLongs a non-__DEFAULT tag after
+# stripping one trailing #. Neighbours are not representable.
+_JAVA_LONG_MIN_TAG = "-9223372036854775808#"
+_JAVA_LONG_MAX_TAG = "9223372036854775807#"
+_JAVA_LONG_PAST_MIN_TAG = "-9223372036854775809#"
+_JAVA_LONG_PAST_MAX_TAG = "9223372036854775808#"
+_JAVA_LONG_ZERO_TAG = "0#"
+
+
+def _reviewer_probe_shapes() -> tuple[str, str, str, str]:
+    """Four tag shapes from the tracked fixture under backend/tests/."""
+    lines: list[str] = []
+    for raw in _PROBE_FILE.read_text(encoding="utf-8").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        lines.append(s)
+    if len(lines) != 4:
+        raise AssertionError(f"expected 4 probe shapes in {_PROBE_FILE}, got {lines!r}")
+    return lines[0], lines[1], lines[2], lines[3]
+
+
+def _case_on_n(tag: str) -> Binding:
+    return Binding(
+        identity="C1Prim.addPrim",
+        slots=("n",),
+        body=Case("n", ((tag, Lit("1#")), ("__DEFAULT", Lit("0#")))),
+    )
 
 
 def _swap_tup() -> Binding:
@@ -165,6 +207,201 @@ class AlphabetTests(unittest.TestCase):
         self.assertIn("5##", msg)
         self.assertIn("Word#", msg)
         self.assertIn("R4.1", msg)
+
+    def test_reviewer_probe_shapes_come_from_the_tracked_fixture(self) -> None:
+        """Provenance: tracked backend/tests fixture, not untracked scratch."""
+        self.assertEqual(_PROBE_FILE.parent, HERE)
+        text = _PROBE_FILE.read_text(encoding="utf-8")
+        self.assertIn(_ORIGINAL_SCRIPT_SHA256, text)
+        int_tag, float_tag, word_tag, junk_tag = _reviewer_probe_shapes()
+        self.assertEqual((int_tag, float_tag, word_tag, junk_tag),
+                         ("0#", "2.5#", "5##", "nonsense"))
+
+    def test_reviewer_case_tags_refuse_or_lower(self) -> None:
+        """Saved probe: 0# lowers; 2.5#, 5##, nonsense refuse by name."""
+        from lowering.ir import OpCase
+
+        int_tag, float_tag, word_tag, junk_tag = _reviewer_probe_shapes()
+        block = lower(_case_on_n(int_tag), FROZEN)
+        cases = [op for op in block.body if isinstance(op, OpCase)]
+        self.assertTrue(cases, block.body)
+        self.assertEqual([t for t, _ in cases[0].alts], [int_tag, "__DEFAULT"])
+
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n(float_tag), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn(float_tag, msg)
+        self.assertIn("Float#", msg)
+        self.assertIn("R4.1", msg)
+
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n(word_tag), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn(word_tag, msg)
+        self.assertIn("Word#", msg)
+        self.assertIn("R4.1", msg)
+
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n(junk_tag), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn(junk_tag, msg)
+        self.assertIn("not an unboxed literal", msg)
+
+    def test_float_hash_case_tag_is_refused_naming_the_rule(self) -> None:
+        """2.5# is Float#. Diagnostic only: tags do not gain Float# support."""
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n("2.5#"), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("2.5#", msg)
+        self.assertIn("Float#", msg)
+        self.assertIn("R4.1", msg)
+
+    def test_word_hash_case_tag_is_refused_naming_the_rule(self) -> None:
+        """5## is Word#. Diagnostic only: tags do not gain Word# support."""
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n("5##"), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("5##", msg)
+        self.assertIn("Word#", msg)
+        self.assertIn("R4.1", msg)
+
+    def test_junk_case_tag_is_refused_naming_the_rule(self) -> None:
+        """A tag that is not an unboxed literal must not reach parseLong."""
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n("nonsense"), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("nonsense", msg)
+        self.assertIn("not an unboxed literal", msg)
+
+    def test_double_hash_atom_literals_are_refused_as_case_tags(self) -> None:
+        """Atom position admits Double#; emitCase parseLongs every non-default tag.
+
+        2.0## and 1e5## lower and emit as atoms. As CASE tags they must be a
+        named Refusal from lower(), not a NumberFormatException inside Emit.
+        The tag predicate is Int#-only; sharing the atom acceptance set is
+        the defect this control exists to catch.
+        """
+        from lowering.ir import OpLit
+
+        for text in ("2.0##", "1e5##"):
+            with self.subTest(text=text):
+                atom = lower(
+                    Binding(
+                        identity="C1Prim.addPrim",
+                        slots=(),
+                        body=Lit(text),
+                    ),
+                    FROZEN,
+                )
+                lits = [op for op in atom.body if isinstance(op, OpLit)]
+                self.assertTrue(lits, atom.body)
+                with self.assertRaises(Refusal) as ctx:
+                    lower(_case_on_n(text), FROZEN)
+                msg = str(ctx.exception)
+                self.assertIn(text, msg)
+                self.assertIn("Double#", msg)
+
+    def test_int_hash_and_default_case_tags_still_lower(self) -> None:
+        """Over-refusal control: admitted Int# and __DEFAULT still lower."""
+        from lowering.ir import OpCase
+
+        block = lower(_case_on_n("7#"), FROZEN)
+        cases = [op for op in block.body if isinstance(op, OpCase)]
+        self.assertTrue(cases, block.body)
+        tags = [t for t, _ in cases[0].alts]
+        self.assertEqual(tags, ["7#", "__DEFAULT"])
+
+    def test_java_long_boundary_case_tags_are_determinate(self) -> None:
+        """Int# tags at Long.MIN/MAX/0 lower; neighbours refuse by name.
+
+        emitCase calls Long.parseLong. Out-of-range Int# syntax must not
+        become an opaque NumberFormatException. This does not widen the
+        admitted set: values outside signed 64-bit are refused, not stored.
+        """
+        from lowering.ir import OpCase
+
+        self.assertEqual(
+            int(_JAVA_LONG_PAST_MIN_TAG[:-1]),
+            int(_JAVA_LONG_MIN_TAG[:-1]) - 1,
+        )
+        self.assertEqual(
+            int(_JAVA_LONG_PAST_MAX_TAG[:-1]),
+            int(_JAVA_LONG_MAX_TAG[:-1]) + 1,
+        )
+        for tag in (
+            _JAVA_LONG_MIN_TAG,
+            _JAVA_LONG_MAX_TAG,
+            _JAVA_LONG_ZERO_TAG,
+        ):
+            with self.subTest(tag=tag, expect="admit"):
+                block = lower(_case_on_n(tag), FROZEN)
+                cases = [op for op in block.body if isinstance(op, OpCase)]
+                self.assertTrue(cases, block.body)
+                self.assertEqual(
+                    [t for t, _ in cases[0].alts], [tag, "__DEFAULT"]
+                )
+        for tag in (_JAVA_LONG_PAST_MIN_TAG, _JAVA_LONG_PAST_MAX_TAG):
+            with self.subTest(tag=tag, expect="refuse"):
+                with self.assertRaises(Refusal) as ctx:
+                    lower(_case_on_n(tag), FROZEN)
+                msg = str(ctx.exception)
+                self.assertIn(tag, msg)
+                self.assertNotIn("NumberFormatException", msg)
+
+    def test_oversized_decimal_case_tag_is_a_named_refusal(self) -> None:
+        """5000 nines: int() would ValueError. Named Refusal names length and limit.
+
+        Direct predicate and lower() both refuse. Valid Int64 bounds still
+        lower. Do not call sys.set_int_max_str_digits.
+        """
+        from lowering.ir import OpCase
+
+        before = sys.get_int_max_str_digits()
+        tag = "9" * 5000 + "#"
+        with self.assertRaises(Refusal) as ctx:
+            _check_case_tag(tag)
+        msg = str(ctx.exception)
+        self.assertIn("5000", msg)
+        self.assertIn("limit", msg)
+        self.assertIn("19", msg)
+        with self.assertRaises(Refusal) as ctx:
+            lower(_case_on_n(tag), FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("5000", msg)
+        self.assertIn("limit", msg)
+        self.assertEqual(sys.get_int_max_str_digits(), before)
+        src = (HERE.parent / "lowering" / "lower.py").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"set_int_max_str_digits\s*\(", src),
+            "must not call sys.set_int_max_str_digits",
+        )
+        for bound in (
+            "0#",
+            _JAVA_LONG_MIN_TAG,
+            _JAVA_LONG_MAX_TAG,
+        ):
+            with self.subTest(bound=bound):
+                block = lower(_case_on_n(bound), FROZEN)
+                cases = [op for op in block.body if isinstance(op, OpCase)]
+                self.assertTrue(cases, block.body)
+                self.assertEqual(
+                    [t for t, _ in cases[0].alts], [bound, "__DEFAULT"]
+                )
+
+    def test_leading_zero_int_hash_case_tags_still_lower(self) -> None:
+        """Leading zeros are a spelling of a representable Java long."""
+        from lowering.ir import OpCase
+
+        padded_max = "0" + _JAVA_LONG_MAX_TAG
+        twenty_ending_0001 = "0" * 16 + "0001#"
+        for tag in ("0" * 20 + "#", twenty_ending_0001, padded_max):
+            with self.subTest(tag=tag):
+                block = lower(_case_on_n(tag), FROZEN)
+                cases = [op for op in block.body if isinstance(op, OpCase)]
+                self.assertTrue(cases, block.body)
+                self.assertEqual(
+                    [t for t, _ in cases[0].alts], [tag, "__DEFAULT"]
+                )
 
     def test_there_is_no_default_that_guesses(self) -> None:
         src = Path(__file__).resolve().parents[1] / "lowering" / "lower.py"

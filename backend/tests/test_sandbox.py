@@ -196,6 +196,35 @@ def _allow_write_work(work: Path) -> str:
     return f'(allow file-write* (subpath "{work.resolve()}"))'
 
 
+def _offending_user_allows(
+    profile_lines: list[str], work: Path
+) -> list[str]:
+    """Read allows after the /Users deny that name a /Users path.
+
+    THE order guard. Both the production assertion and its control call
+    this, so mutating it breaks both -- an earlier version duplicated the
+    comprehension in the control, and reverting the guard to its broken
+    case-sensitive form left that control green.
+
+    The work directory is exempt: sandbox-exec is last-match, so a work
+    allow under /Users MUST follow the deny or the workload cannot read
+    its own directory. Case-folded because APFS is case-insensitive here
+    and (subpath "/users/angerman") behaviourally lists the home.
+    """
+    if _DENY_USERS not in profile_lines:
+        return []
+    tail = profile_lines[profile_lines.index(_DENY_USERS) + 1 :]
+    work_str = str(work.resolve())
+    work_rule = _allow_write_work(work.resolve())
+    return [
+        ln for ln in tail
+        if "allow file-read" in ln
+        and "/users" in ln.lower()
+        and work_str not in ln
+        and ln != work_rule
+    ]
+
+
 def _sandbox_profile(
     work: Path,
     deny_subpaths: tuple[Path, ...] = (),
@@ -367,11 +396,14 @@ class SandboxTests(unittest.TestCase):
         after it. This asserts order, and says so rather than implying it
         checks behaviour.
 
-        The work-directory allow legitimately follows the deny -- it lives
-        under $TMPDIR, which is /private/var/folders here. That is the
-        latent condition this pins: **if $TMPDIR were under /Users, the
-        work allow would re-open the home**, because it comes last. The
-        guard is that no rule after the deny names a /Users path.
+        The work-directory allow legitimately follows the deny. A trailing
+        allow re-opens ONLY its own subtree -- measured: a /Users
+        subdirectory allow lists that subdirectory (count=9) while the home
+        itself still fails. An earlier version of this docstring claimed
+        such an allow would re-open the home; that was wrong and is
+        retracted. The guard is that no rule after the deny names a /Users
+        path OTHER than the work directory, because such an allow opens a
+        subtree nothing else guards.
 
         Guards the change AC9's bound already names: a non-nix JDK under
         $HOME needing a read allow. Does NOT cover a caller appending
@@ -382,44 +414,98 @@ class SandboxTests(unittest.TestCase):
         lines = [ln for ln in _sandbox_profile(work).splitlines() if ln.strip()]
         self.assertIn(_DENY_USERS, lines)
         tail = lines[lines.index(_DENY_USERS) + 1 :]
-        offenders = [
-            ln for ln in tail
-            if "allow file-read" in ln and "/Users" in ln
-        ]
+        offenders = _offending_user_allows(lines, work)
         self.assertEqual(offenders, [], f"read allow under /Users after the deny: {offenders}")
 
     def test_a_trailing_users_allow_reopens_only_its_own_subtree(self) -> None:
-        """MEDIUM-S: the premise the deleted test asserted was false.
+        """MEDIUM-X: behavioural. The previous version launched nothing.
 
-        That test claimed a work directory under /Users would "re-open the
-        home, because it comes last". Measured (review 5): a trailing
-        ``subpath`` allow on a /Users subdirectory opens that subtree only
-        (the subdir lists, count=9; its file reads, 3907 bytes) while
-        /Users/angerman, the repo root and AGENTS.md all still fail. The
-        count=252 figure behind the old claim was an allow of the **home
-        itself**, not of a work directory.
+        It built a profile and asserted no read allow after the deny named
+        /Users -- which, since the only such allow is the work directory,
+        reduced to ``not str(work).startswith("/Users")``: the test I had
+        deleted, in different clothes. Its docstring said allow-after-deny
+        is the correct order for a /Users work dir while its body forbade
+        exactly that.
 
-        So allow-after-deny is the CORRECT order for a work directory under
-        /Users: allow-before would be overridden and the workload would
-        fail. The old test would have gone red on such a host for a
-        non-defect, with a message that misdirects.
+        This launches. A trailing allow on a /Users subdirectory opens that
+        subtree and nothing more -- the subtree lists, the home above it
+        still fails. That is what was measured, and it is what the order
+        guard exists to catch: an allow naming a /Users path that is not
+        the work directory.
 
-        What still holds, and what the order guard is for: an allow naming
-        a /Users path that is NOT the work directory does re-open that
-        subtree, and nothing else catches it.
+        Does NOT cover: a host where the work directory is itself under
+        /Users, which this machine cannot exercise.
         """
-        work = self.work / "subtree"
+        # A synthetic disposable directory under the passwd home. The
+        # first draft used Path.home()/"Projects", which fixed an ambient
+        # ENVIRONMENT requirement by adding an ambient HOST-LAYOUT one --
+        # it would fail on a valid machine without that personal folder.
+        # The PASSWD home, not Path.home(): Path.home() follows $HOME, so
+        # under the HOME-redirection control this fixture would be created
+        # outside /Users and would stop testing the /Users deny without
+        # anything failing. The real-home tests already use this lookup.
+        home = self.passwd_home
+        sub = Path(tempfile.mkdtemp(prefix=".jvmghc-probe-", dir=str(home)))
+        self.addCleanup(shutil.rmtree, sub, ignore_errors=True)
+        (sub / "probe.txt").write_bytes(b"X" * 8)
+
+        production = _sandbox_profile(self.work)
+        r_home = self._run_listdir(home, production, sandboxed=True)
+        self.assertTrue(
+            (_field(r_home.stdout, "listdir") or "").startswith("fail"),
+            r_home.stdout,
+        )
+
+        lines = production.splitlines()
+        i = lines.index(_DENY_USERS)
+        trailing = list(lines)
+        trailing.insert(i + 1, f'(allow file-read* (subpath "{sub}"))')
+        widened = "\n".join(trailing)
+
+        r_sub = self._run_listdir(sub, widened, sandboxed=True)
+        self.assertTrue(
+            (_field(r_sub.stdout, "listdir") or "").startswith("ok"),
+            r_sub.stdout,
+        )
+        r_home2 = self._run_listdir(home, widened, sandboxed=True)
+        self.assertTrue(
+            (_field(r_home2.stdout, "listdir") or "").startswith("fail"),
+            f"a subtree allow re-opened the home: {r_home2.stdout}",
+        )
+
+    def test_the_order_guard_flags_every_allow_form(self) -> None:
+        """MEDIUM-Y: the control the LOW-T commit claimed and did not add.
+
+        The widened filter was verified in a scratch mirror, not in the
+        suite, so nothing here observed it working. Freeze §4 wants the
+        control in the suite.
+
+        Each form below, appended after the deny, must be flagged. The
+        lowercase form is BOUND-Z: APFS is case-insensitive, so
+        ``/users/angerman`` behaviourally lists the home (count=252) while
+        a case-sensitive filter misses it.
+
+        Does NOT cover: forms sandbox-exec accepts that name /Users without
+        the string appearing, such as a firmlink alias.
+        """
+        work = self.work / "forms"
         work.mkdir(exist_ok=True)
-        lines = [ln for ln in _sandbox_profile(work).splitlines() if ln.strip()]
-        tail = lines[lines.index(_DENY_USERS) + 1 :]
-        allows = [ln for ln in tail if "allow file-read" in ln]
-        for ln in allows:
-            self.assertNotIn(
-                "/Users", ln,
-                "a /Users read allow after the deny opens that subtree; only "
-                "the work directory may follow the deny, and it is not under "
-                "/Users on this host",
-            )
+        base = _sandbox_profile(work).splitlines()
+        i = base.index(_DENY_USERS)
+        forms = [
+            '(allow file-read* (subpath "/Users/angerman/jdk"))',
+            '(allow file-read* (literal "/Users/angerman/.netrc"))',
+            '(allow file-read* (regex #"^/Users/"))',
+            '(allow file-read* (subpath "/users/angerman"))',
+            '(allow file-read-data (subpath "/Users/angerman"))',
+        ]
+        for form in forms:
+            widened = list(base)
+            widened.insert(i + 1, form)
+            offenders = _offending_user_allows(widened, work)
+            self.assertIn(form, offenders, f"the order guard missed {form}")
+        # The guard must not flag the profile it actually produces.
+        self.assertEqual(_offending_user_allows(base, work), [])
 
     def test_unsandboxed_probe_is_observed_succeeding(self) -> None:
         """Control. If this is silent, the sandbox test is vacuous."""
@@ -496,15 +582,52 @@ class SandboxTests(unittest.TestCase):
         )
 
     def test_open_copy_leaks_a_planted_aws_secret(self) -> None:
-        """Control. os.environ.copy() is how 172 names used to reach the child."""
-        env = os.environ.copy()
-        env["AWS_SECRET_ACCESS_KEY"] = AWS_CANARY
-        r = self._launch_census(env)
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(_field(r.stdout, "aws-canary"), "leaked")
-        n = int(_field(r.stdout, "env-count") or "0")
-        self.assertGreaterEqual(n, 50, r.stdout)
-        self.open_env_count = n
+        """Positive control, hermetic: an unfiltered env delivers the canary.
+
+        R18. This asserted ``env-count >= 50`` -- a property of the
+        developer's shell. It passed at ~170 names and FAILED for an
+        external reviewer under a sanitized environment at 45. A gate whose
+        result depends on the ambient shell is not a gate.
+
+        The threshold is replaced by explicitly constructed environments and
+        a measured relation. Measured parent -> child, three sizes::
+
+            ambient  parent=172  child=172  delta= 0   canary=leaked
+            minimal  parent=  5  child=  6  delta=-1   canary=leaked
+            tiny     parent=  3  child=  4  delta=-1   canary=leaked
+
+        The child never sees fewer names than the parent passed; a minimal
+        environment gains exactly one that the JVM supplies itself. The
+        relation asserted is therefore child >= parent, with no tolerance
+        invented. An earlier draft of this fix subtracted two, which was a
+        guess and not a measurement.
+
+        Does NOT cover: which name the JVM adds, or a parent environment
+        large enough to reach an OS argv/env limit.
+        """
+        tiny = {
+            "PATH": os.environ["PATH"],
+            "JAVA_HOME": os.environ.get("JAVA_HOME", ""),
+        }
+        for label, base in (("tiny", tiny), ("ambient", dict(os.environ))):
+            env = dict(base)
+            env["AWS_SECRET_ACCESS_KEY"] = AWS_CANARY
+            r = self._launch_census(env)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertEqual(
+                _field(r.stdout, "aws-canary"), "leaked", f"{label}: {r.stdout}"
+            )
+            n = int(_field(r.stdout, "env-count") or "0")
+            self.assertGreaterEqual(n, len(env), f"{label}: {r.stdout}")
+            if label == "ambient":
+                self.open_env_count = n
+
+        with patch.dict(os.environ, {"AWS_SECRET_ACCESS_KEY": AWS_CANARY}):
+            filtered = _child_env()
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", filtered)
+        r2 = self._launch_census(filtered)
+        self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
+        self.assertEqual(_field(r2.stdout, "aws-canary"), "absent", r2.stdout)
 
     def test_allowlist_drops_aws_and_the_count(self) -> None:
         """F7: planted AWS_SECRET_ACCESS_KEY must not reach the child.

@@ -374,6 +374,43 @@ class ExecuteTests(unittest.TestCase):
         )
         self.assertEqual(_field(r.stdout, "values"), "0")
 
+    def test_int_hash_and_default_case_tags_still_run(self) -> None:
+        """Over-refusal control: admitted Int# and __DEFAULT still emit and run."""
+        b = Binding(
+            identity="C1Prim.pickSeven",
+            slots=("n",),
+            body=Case(
+                "n",
+                (("7#", Lit("1#")), ("__DEFAULT", Lit("0#"))),
+            ),
+        )
+        r7 = self._run(b, ["--set-long", "0=7"])
+        self.assertEqual(_field(r7.stdout, "values"), "1")
+        r0 = self._run(b, ["--set-long", "0=0"])
+        self.assertEqual(_field(r0.stdout, "values"), "0")
+
+    def test_java_long_boundary_case_tags_still_run(self) -> None:
+        """Over-refusal: Long.MIN_VALUE, Long.MAX_VALUE, and 0# still emit and run."""
+        cases = (
+            ("C1Prim.boundMin", "-9223372036854775808#", "-9223372036854775808"),
+            ("C1Prim.boundMax", "9223372036854775807#", "9223372036854775807"),
+            ("C1Prim.boundZero", "0#", "0"),
+        )
+        for identity, tag, value in cases:
+            with self.subTest(tag=tag):
+                b = Binding(
+                    identity=identity,
+                    slots=("n",),
+                    body=Case(
+                        "n",
+                        ((tag, Lit("1#")), ("__DEFAULT", Lit("0#"))),
+                    ),
+                )
+                hit = self._run(b, ["--set-long", f"0={value}"])
+                self.assertEqual(_field(hit.stdout, "values"), "1")
+                miss = self._run(b, ["--set-long", "0=1"])
+                self.assertEqual(_field(miss.stdout, "values"), "0")
+
     def _swap_k(self) -> Binding:
         # k(x,y) = if x==0 then y else k(y,x)
         return Binding(

@@ -103,6 +103,37 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(_field(r.stdout, "alive-loaders"), str(N), r.stdout)
         self.assertEqual(_field(r.stdout, "held"), str(N), r.stdout)
 
+    def test_the_clean_arm_actually_executes_the_emitted_code(self) -> None:
+        """Witness that the clean arm RUNS the class, not just defines it.
+
+        The clean arm used to define N classes and never invoke one, so it
+        measured reclamation after definition -- weaker than the property
+        AC8 claims. Moving the invoke was not sufficient on its own: with
+        an all-zero Bank the result is 0, and a skipped call is
+        indistinguishable from a call returning 0.
+
+        So the soak now runs the emitted ``+#`` over non-zero inputs
+        (7 and 5) and accumulates the results. N generations must report
+        ``invoked=N`` and ``witness=N*12``. Deleting the invocation makes
+        both wrong, which is the mutation this test rejects.
+
+        Does NOT cover: whether the JIT compiled the method, or execution
+        of any form other than the corpus ``+#``.
+        """
+        r = self._soak(
+            self.clean_bytes, self.clean_binary, self.clean_member, [],
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "n"), str(N), r.stdout)
+        self.assertEqual(
+            _field(r.stdout, "invoked"), str(N),
+            f"clean arm did not execute all {N} generations: {r.stdout}",
+        )
+        self.assertEqual(
+            _field(r.stdout, "witness"), str(N * 12),
+            f"clean arm executed but produced the wrong value: {r.stdout}",
+        )
+
     def test_n_emitted_loaders_are_reclaimed(self) -> None:
         """0 remaining in N=20, bounding the leak rate at ~3/20."""
         r = self._soak(

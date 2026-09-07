@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7517,
+  "file_count": 7532,
   "files": [
     {
       "path": ".envrc",
@@ -116,8 +116,8 @@
     },
     {
       "path": "backend/adversarial/Soak.java",
-      "bytes": 2189,
-      "sha256": "3f44ae87154dda3ddb126c49dc31da13a5ce83d99bb86c3df05e32b67af4a7b9"
+      "bytes": 3337,
+      "sha256": "8927340fd3def5489a97cdd1a38fefb546f18f704c8c39122225302e47fde9cc"
     },
     {
       "path": "backend/emit/Emit.java",
@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 14465,
-      "sha256": "e2822ff3cf9f2e1cd74f4acb527e68b87e2abf1a6ea8ad02d4be4e06ab73fa62"
+      "bytes": 19222,
+      "sha256": "c0e3a031c7c99d8bc391c494ab315da14d4db3677d35db13f33ac49cd1c5ff89"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -208,6 +208,11 @@
       "path": "backend/tests/__init__.py",
       "bytes": 38,
       "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "backend/tests/casetag_reviewer_probe.txt",
+      "bytes": 710,
+      "sha256": "71484fa2f36ff5067311daf024721a42fcd0805fb51b874c737e688da00e66fe"
     },
     {
       "path": "backend/tests/plant/PlantBadClinit.java",
@@ -306,8 +311,8 @@
     },
     {
       "path": "backend/tests/test_execute.py",
-      "bytes": 16793,
-      "sha256": "c1acb02364f1290f388656bc7d6018f3a93fbc89c5978f5ba333e5d2c791b5c1"
+      "bytes": 18390,
+      "sha256": "363eabe6c17b4a913616a3b09edde4e4def099418c9d7a9616ad0c03402b10af"
     },
     {
       "path": "backend/tests/test_identity_agree.py",
@@ -336,8 +341,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 24498,
-      "sha256": "5738f8658876a998b0d3ef864089dd96fd62529a1bfe94cd547336142f4aa79d"
+      "bytes": 34237,
+      "sha256": "c6ed7dd86f1ac8ce7d7ce0abe8f53071446c15b1237e4f24b346b0e04564addf"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -356,8 +361,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 45325,
-      "sha256": "d4419323139a2e357e50433cc853e6965fabdad7014d252e6a3a5acb171159f0"
+      "bytes": 50992,
+      "sha256": "fd762e57c45d1e3716839cdc5b2a1a4fd6457e37156b79e4132d3075a27e1bde"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -366,8 +371,8 @@
     },
     {
       "path": "backend/tests/test_soak.py",
-      "bytes": 4218,
-      "sha256": "d2c2fdfc8ac5688400544beb8c57d255e5f73581e7d7b30d5a6287bacf2b97f5"
+      "bytes": 5685,
+      "sha256": "9ef2e869bb092df6323fb425648c56b7b7336db2f3b9aac57b11f6cc375d8b03"
     },
     {
       "path": "backend/tests/test_split.py",
@@ -34241,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 12550,
-      "sha256": "47a02d322b8097990364f7d9b102dc50c0ec9458ad7107dfab92c21594cdd954"
+      "bytes": 17221,
+      "sha256": "5cc01628f72328af9b5ffb048900d4d84ad1a663d3f0296f5d9f676c744bb8a1"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34340,6 +34345,16 @@
       "sha256": "a69d791bd554d923894a753dcaeff4813a837dee1dd1e7764dcc49846d6380d8"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-5/REPORT.md",
+      "bytes": 2661,
+      "sha256": "0651425ccc55d9777463fde4d6865553ddf3d1f0aef7dd05c7dd74f0957a5d2a"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-6/REPORT.md",
+      "bytes": 3073,
+      "sha256": "b2f937d1e6a7ccc88e78b7b52feaac442eecded0183c11b9a117dee7b88050fe"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-completion-review/REPORT.md",
       "bytes": 7053,
       "sha256": "24a985f2c5556db4f65e9b6e7f24fc3d85bfd456a7554b1b1c71f49daec4f77a"
@@ -34365,9 +34380,69 @@
       "sha256": "d4ab876d39c2b5396d55b678d494140faaefb9c4bba12cb74e78e78eae62f8e5"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-external-review-disposition/REPORT.md",
+      "bytes": 7757,
+      "sha256": "a927703fb202c51280815333a1edd9de6ab886c9f15d8616f07139348f146f2b"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-fix-review/REPORT.md",
       "bytes": 6421,
       "sha256": "cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/RAW-LOG-SHA256.txt",
+      "bytes": 101,
+      "sha256": "172f437f103ec513fdd2ca8ff8b8224636c222c3b215c81c31965f4df20445a4"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md",
+      "bytes": 4359,
+      "sha256": "5d66ccebf6353a156da41e5046b7b70b3c59ca2473b349c1cd7c426041dfc6a7"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log.gz",
+      "bytes": 52954,
+      "sha256": "3033e15ae2561fcec7ae413e653931462cc60fae5ab00a199457986f2554efbe"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/RAW-LOG-SHA256.txt",
+      "bytes": 243,
+      "sha256": "0064797516d96b6f101f1b581379dbcdafea2a7f4bb61cc1217e85ddd03efef2"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/REPORT.md",
+      "bytes": 4626,
+      "sha256": "626c726144c18744a49ab1d5f903c7915833fe4e8e4e40b78b7b41d2e65cab87"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/ready26-full-terminal.log.gz",
+      "bytes": 39200,
+      "sha256": "7c7f0520683bce6f960b656ff2427570acf26f5775a4b3cb970e722885cc3efa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/soak-skipped-invoke-mutation.log.gz",
+      "bytes": 483,
+      "sha256": "580de4c90bc51388b78317e8c02cb0b4183b850d0ca405df644edb3bf17a2e18"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-run-3-slice1/RAW-LOG-SHA256.txt",
+      "bytes": 107,
+      "sha256": "f339cfc8e4007a1173aee2f7001a7a60542df78e99717578dee1e82527f6c0b6"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-run-3-slice1/REPORT.md",
+      "bytes": 4386,
+      "sha256": "3443ae679ed2447f1d31c708223ee2480e63bcc007e88415697d042bea3cc359"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-run-3-slice1/gate-run-3.log.gz",
+      "bytes": 49434,
+      "sha256": "5db1e786b1ad28b84bfc1b8181427202df2f81f587f28f8f0fd8f711bad7bf9c"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",
+      "bytes": 3471,
+      "sha256": "b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md",
@@ -36371,8 +36446,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 14354,
-      "sha256": "2a0ff5917f478886cfd178491907fb1edb047bf0e16294acc49741ee301ad1aa"
+      "bytes": 14951,
+      "sha256": "cd44038778299783530ae20e0fd01ca141c1c871b35c8da4dee3b1cfe3ca795b"
     },
     {
       "path": "tests/foundation/test_oracle.py",

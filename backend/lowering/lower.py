@@ -7,6 +7,42 @@ outside R4.1 is a refusal. The IR cannot express ``<clinit>``.
 
 Names come from ``backend/naming``; this module does not reimplement
 them.
+
+Uncovered (GOAL-0004-FREEZE.md §2)
+----------------------------------
+
+Every sibling production module carries this section; this one did not,
+and it is the module that took invalidating revision 1 (strict
+sequencing, ``Case.bound``), repairs 7 and 8, and the M7 literal fix.
+
+Declaring a gap **records scope**. It does not reduce a defect's
+severity, satisfy an acceptance criterion, or make an unfixed problem
+acceptable -- a declared HIGH is still a HIGH. What it does is let a
+later reader tell a known limit from an unnoticed one, and make the
+limit re-derivable without this session's context.
+
+* **CASE alt tags are classified separately from literal atoms, and the
+  two admissible sets genuinely differ.** An atom may be ``Int#``,
+  ``Double#`` (``2.0##``, ``1e5##``) or the other admitted forms; an alt
+  tag may only be ``__DEFAULT`` or an ``Int#`` value representable as a
+  Java long, because ``Emit.emitCase`` resolves every non-default tag
+  through ``Long.parseLong``. Reusing the atom set here would admit
+  ``Double#`` tags and reach ``parseLong`` anyway. The asymmetry is
+  deliberate and is not the twin-classifier defect.
+* **Body-vs-bundle fidelity is not checked.** No STG body is read from
+  the bundle -- it carries digests -- so every ``Binding`` body reaching
+  this module is transcribed by hand. Declared also at ``admit.py``.
+* **Hand-built IR is the input type.** ``lower()`` cannot produce a
+  fall-through join body, a non-terminating alt, or a shard-bearing
+  block; ``check_plan`` refuses those shapes because ``Block`` is the
+  declared input to the components downstream, not because this module
+  emits them.
+* **Recursion depth** is bounded by ``MAX_EXPR_DEPTH`` and refused as a
+  typed ``Refusal``; the interpreter limit this module raises is
+  restored in a ``finally``.
+* **Semantic correctness beyond the admitted forms** is not claimed.
+  R4.1's seven forms are what the corpus exercises; twelve of the
+  bundle's fifteen exports are refused by name rather than compiled.
 """
 from __future__ import annotations
 
@@ -181,18 +217,95 @@ def _emit_lit_text(text: str, kind: str) -> str:
     return text
 
 
+def _admitted_lit_kind(text: str) -> str:
+    """Atom admission: ``Int#`` or ``Double#``. CASE tags do not use this.
+
+    R4.1 admits both widths as atoms. emitCase always ``parseLong``s a
+    non-``__DEFAULT`` tag, so the tag predicate is Int#-only and lives
+    in ``_check_case_tag``.
+    """
+    kind = _lit_kind(text)
+    if kind in ("Float#", "Word#"):
+        raise Refusal(
+            f"literal {text!r} is a {kind} atom; R4.1 does not "
+            f"admit {kind} (admitted unboxed literals are Int# and Double#)"
+        )
+    if kind not in ("Int#", "Double#"):
+        raise Refusal(f"not an unboxed literal: {text!r}")
+    return kind
+
+
+# java.lang.Long; emitCase parseLongs the tag after stripping one '#'.
+_JAVA_LONG_MIN = -9223372036854775808
+_JAVA_LONG_MAX = 9223372036854775807
+# Digit count of 2**63-1 / 2**63. Longer decimals cannot be a Java long.
+# Checked BEFORE int(): Python raises ValueError past 4300 digits.
+_JAVA_LONG_MAX_DIGITS = 19
+
+
+def _int_hash_as_java_long(tag: str) -> int:
+    """Parse an Int# tag as a Java long, or refuse by name.
+
+    Leading zeros are a legal spelling of a representable value: strip
+    them, then count significant digits. Twenty zeros is 0; a padded
+    Long.MAX_VALUE still fits. 5000 nines still exceed the 19-digit
+    limit and never reach ``int()``. Do not call
+    ``sys.set_int_max_str_digits``.
+    """
+    inner = tag[:-1]
+    negative = inner.startswith("-")
+    digits = inner[1:] if negative else inner
+    significant = digits.lstrip("0")
+    if not significant:
+        return 0
+    n_digits = len(significant)
+    if n_digits > _JAVA_LONG_MAX_DIGITS:
+        raise Refusal(
+            f"case tag length {n_digits} exceeds limit {_JAVA_LONG_MAX_DIGITS}"
+        )
+    n = int(significant)
+    if negative:
+        n = -n
+    if n < _JAVA_LONG_MIN or n > _JAVA_LONG_MAX:
+        raise Refusal(
+            f"case tag {tag!r} is an Int# literal outside the signed "
+            f"64-bit range Long.parseLong can represent"
+        )
+    return n
+
+
+def _check_case_tag(tag: str) -> None:
+    """Admit ``__DEFAULT`` or an Int# literal representable as a Java long.
+
+    Distinct from ``_admitted_lit_kind``. Atoms admit Double# (2.0##,
+    1e5## lower and emit). emitCase calls Long.parseLong on every
+    non-default tag, so a Double# tag that reused the atom set would
+    still die. Float# and Word# stay refused by name; this is not tag
+    support for those widths.
+    """
+    if tag == "__DEFAULT":
+        return
+    kind = _lit_kind(tag)
+    if kind in ("Float#", "Word#"):
+        raise Refusal(
+            f"literal {tag!r} is a {kind} atom; R4.1 does not "
+            f"admit {kind} (admitted unboxed literals are Int# and Double#)"
+        )
+    if kind == "Double#":
+        raise Refusal(
+            f"case tag {tag!r} is a Double# literal; CASE alt tags "
+            f"are Int# or __DEFAULT (Double# is admitted only as an atom)"
+        )
+    if kind != "Int#":
+        raise Refusal(f"not an unboxed literal: {tag!r}")
+    _int_hash_as_java_long(tag)
+
+
 def _atom(atom: SlotRef | Lit, bank: _Slots, ops: list[Op]) -> int:
     if isinstance(atom, SlotRef):
         return bank.lookup(atom.name)
     if isinstance(atom, Lit):
-        kind = _lit_kind(atom.text)
-        if kind in ("Float#", "Word#"):
-            raise Refusal(
-                f"literal {atom.text!r} is a {kind} atom; R4.1 does not "
-                f"admit {kind} (admitted unboxed literals are Int# and Double#)"
-            )
-        if kind not in ("Int#", "Double#"):
-            raise Refusal(f"not an unboxed literal: {atom.text!r}")
+        kind = _admitted_lit_kind(atom.text)
         dest = bank.alloc()
         ops.append(OpLit(_emit_lit_text(atom.text, kind), dest))
         return dest
@@ -313,6 +426,7 @@ def _lower_case(
         if tag in seen:
             raise Refusal(f"duplicate case tag {tag}")
         seen.append(tag)
+        _check_case_tag(tag)
         # M1: sibling alts may bind the same name. Snapshot like joins.
         saved = bank.snapshot()
         if expr.bound is not None:

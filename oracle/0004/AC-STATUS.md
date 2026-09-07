@@ -1,30 +1,39 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `e000a8b7`, not from commit
-prose. Each row names the artifact that settles it. Where a row says
+Everything below is derived from the tree at `29fc60ee` plus the uncommitted
+changes staged alongside this file, not from commit prose. **Every row was
+re-derived by opening the file it names**, after two rounds in which patched
+citations were themselves wrong. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
-~3/N and never establish zero.
+~3/N and never establish zero -- **but only when the observations are
+independent draws from a fixed distribution.** They are not, anywhere in this
+goal: enumerated op forms are chosen by construction, repeated emissions
+replay one fixture, and successive loader generations share a heap and a GC
+schedule in one JVM. So the rows below state **counts and configurations**,
+not probability bounds. This correction came from an external reviewer (R11)
+and is applied to the rows themselves, because documenting it elsewhere would
+leave the acceptance claims wrong.
 
-No row is open at the time of writing. A row is not
-satisfied by source presence or by an agent's report.
+**AC10 is open** (UNRESOLVED). A row is not satisfied by source presence or
+by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
 |---|---|---|---|
 | 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS-WITH-BOUND | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`. **Bound**: no STG body is read from the bundle — it carries digests, and every body in the suite is hand-transcribed (declared at `admit.py:28-30`) |
-| 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
-| 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
-| 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator audited over ~40 forms (~3/40), two pool under-estimates fixed; the peel is now a loop and `check_plan` refuses a non-final shard ending on a non-terminating case. No stranding at ncase 1/2/3/5 |
+| 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`: **20 repeated emissions produced 0 variations**, varying cwd, `TMPDIR` and `PYTHONHASHSEED`. Stated as an observation, not a rate — 20 emissions of one fixture in one process are not independent trials, so no probability bound is claimed. Not varied: date, hostname, user, filesystem order, JDK build, locale beyond `LC_*`. Two-site mutation control gives 10 variations in 20 |
+| 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py:82` `test_planted_unverified_class_is_refused_not_executed` |
+| 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator checked against **~40 enumerated op forms**, all bounded; two real pool under-estimates found and fixed. A count of forms chosen by construction is **coverage, not a sampling bound** — no rate is claimed. Minimum code margin 11 bytes at `RETURN 0`. In-suite stranding coverage is ncase=2 plus `check_plan`'s refusal; the 1/3/5 figures are from a reviewer sweep, recorded in `evidence/2026-09-08-fix-review/` |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17 tests), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
-| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; behavioural control in `test_emit.py` (`PlantClinitCaf` -> `refused=clinit`); `test_lower.py` holds only the type-level check |
-| 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
-| 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **24** tests. Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch (declared, not closed); hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
-| 10 | no unresolved critical/high finding | PASS-WITH-BOUND | **four Fable reviews; the fourth found no HIGH in the code.** HIGH-A, HIGH-H, MEDIUM-J, HIGH-M all closed with failing mutation controls. Bound: ~3/437 over the fourth review's sweep, plus each round's own N. Repair 14 (write-bounding) and repair 15 (MEDIUM-N/O) are **not** covered by that verdict and need their own review |
+| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify` — the verifier arm, a different plant and a different `<clinit>` shape. `test_lower.py:293` is a lowering-refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
+| 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:179` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
+| 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`: **20 loader generations in one JVM left 0 alive**, with a planted-leak control holding all 20. Successive generations in a single JVM share a heap and a GC schedule and are **not independent trials**; this is an observation at N=20, not a rate. The clean arm now executes with a witness (`invoked=20`, `witness=240`) rather than only defining |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch (declared, not closed); hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
+| 10 | no unresolved critical/high finding | **UNRESOLVED** | **six** Fable rounds, not four. Rounds 4, 5 and 6 found no HIGH in the code; round 6 graded AC10 UNRESOLVED on clause 2 (MEDIUM-R declared-not-closed, MEDIUM-S/X, MEDIUM-Y's control absent from the suite). A tree-wide review of `review-1030..29fc60ee` returned PASS-WITH-BOUND with one code defect (CASE alt tags unclassified, repair in flight) and five record defects. The frozen-tree gate is **rc=2** with an open failure in `tests/provenance/` — see `evidence/2026-09-08-frozen-gate-run/` |
 
 ## AC2 — the bound, stated exactly
 
-0 variations in N=20 clean builds bounds the variation rate at ~3/20. The
+20 clean builds produced 0 variations. That is a count of observations, not a rate: repeated emissions of one fixture are not independent Bernoulli trials, so the rule of three does not apply and no probability bound is claimed here. The
 dimensions varied are cwd, `TMPDIR`, and `PYTHONHASHSEED`. **Not varied and
 therefore not bounded:** wall-clock date, hostname, user name, filesystem
 ordering, JDK build, locale beyond `LC_*`.
@@ -65,7 +74,10 @@ forbids. Both are fixed from the encodings and both controls were observed
 failing. See `evidence/2026-09-07-ac4-estimator-bound/`.
 
 The verdict is PASS-WITH-BOUND, not PASS: ~40 enumerated forms bound the
-defect rate at ~3/40. The minimum code margin is 11 bytes, at `RETURN 0` —
+**coverage of ~40 enumerated forms, not a defect rate** — the forms were
+chosen by construction, so the rule of three does not apply and no
+probability bound is claimed. The minimum code margin is 11 bytes, at
+`RETURN 0` —
 thin enough that a later change could erase it without any test noticing.
 
 ## AC10 — where it stands
@@ -136,10 +148,47 @@ Disposition, so each is now a decision rather than an omission:
 Two of these — the dispatcher and info/shape registration — are entry
 conditions for Goal 0005 alongside the loader gap, not silent carry-over.
 
+## Blockers beyond this goal's repair list
+
+Finishing Goal 0004's own repairs does **not** make the repository complete.
+These are separate, open, and named here so no completion record can be read
+as covering them.
+
+**Seven repository-wide HIGHs remain OPEN**, catalogued by an external review
+at `docs/research/CODEBASE-REVIEW-2026-09-08.md` and dispositioned in
+`evidence/2026-09-08-external-review-disposition/`. Two of them (R05
+`DeadlockPass` clearing weak records before following wait-resource edges,
+R15 STACK-004 losing closure provenance) sit against **Goal 0001, which is
+marked complete** — so its verdicts rest on instruments those findings call
+into question. Reopening a completed goal's acceptance is an operator
+decision, not a governor one. The other five (R01, R02, R03, R04, R08) are
+infrastructure: supervision that can report success it did not verify, a
+denylist-shaped `sanitize_env`, a runner that overwrites a failed report, an
+unbounded legacy build, and a `network_compliant=true` assertion with no
+check behind it.
+
+**The full gate does not pass.** The frozen-tree run is rc=2 with an open
+failure in `tests/provenance/test_d9c_p0_slice2_stable_supervisor` — see
+`evidence/2026-09-08-frozen-gate-run/`. Its cause is not diagnosed and it is
+not called a flake.
+
+**The §5 stopping rule has an unresolved terminal case (R20).** After a clean
+round with nothing to change, clause 1 cannot be satisfied without a
+gratuitous change, because a round reviewing only unchanged code does not
+count. Independent review of unchanged code can produce new evidence, so the
+rule as written is wrong here. It must be resolved through the goal's
+revision process, and **not** by manufacturing a code or doc change to make a
+round countable.
+
+Declaring any of these records their scope. It does not lower their severity
+or make them satisfied.
+
 ## Repair-introduced defects, counted
 
-Four of this goal's defects were introduced by repairs for other defects, and
-a fifth by a review-driven consolidation:
+**Six** of this goal's defects were introduced by repairs rather than by the
+original code. The table below has six rows; earlier prose here said "four
+and a fifth" and a commit claimed to have corrected it while touching no line
+in this section. Verified by counting the rows:
 
 | introduced by | defect |
 |---|---|
