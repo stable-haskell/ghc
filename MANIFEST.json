@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7504,
+  "file_count": 7505,
   "files": [
     {
       "path": ".envrc",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 16195,
-      "sha256": "e88d73cbc8e5733eefdd83fd00740050bcc3ab6a0e7da986995f5d200acdeaa4"
+      "bytes": 16990,
+      "sha256": "2bc1da106c22d5554a8684ad8e4e3b59db8cf3e4160da01e217d882c8b178173"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -288,6 +288,11 @@
       "path": "backend/tests/test_identity_binding.py",
       "bytes": 2754,
       "sha256": "65a321b9d94ef4afb3dac954d9492a989e8bde301e96ce513820ed7645a75f6b"
+    },
+    {
+      "path": "backend/tests/test_join_termination.py",
+      "bytes": 3169,
+      "sha256": "f9e3446f8e328dfaed5c7d035ed504123e3d4d8afe88238cea02d1f4de3f437b"
     },
     {
       "path": "backend/tests/test_loader_door.py",

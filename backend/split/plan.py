@@ -427,6 +427,21 @@ def check_plan(plan: Plan) -> None:
     pool = estimate_pool(plan)
     if pool > POOL_MAX:
         raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")
+    # A join body that falls through drops the rest of the method. The
+    # emitter binds no label after it, so control runs into whatever join
+    # was emitted next and the answer is silently empty. Same defect as a
+    # shard ending on a fall-through CASE; that rule asks about method
+    # bodies, and nothing asked about join bodies. lower() cannot produce
+    # one, so this is hand-built IR only -- graded and refused like its
+    # twins rather than left to the emitter.
+    for shard in plan.shards:
+        for join in shard.block.joins:
+            if not _terminates(join.body):
+                raise Refusal(
+                    f"join {join.label!r} in shard {shard.index} has a body "
+                    "that falls through; a join body must return or jump"
+                )
+
 
 
 def _check_continue_chain(plan: Plan) -> None:
