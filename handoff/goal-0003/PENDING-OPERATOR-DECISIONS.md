@@ -529,6 +529,52 @@ the guards are strong**, and they now include a runtime one.
 * **Removed the allowlist's `test_` exemption** (proposal 3), so the same
   codec now dies to both instruments independently.
 
+### FABLE REVIEW: BLOCK on A. Read this before deciding.
+
+Evidence: `oracle/0003/evidence/2026-09-07-fable-review-decision-11/VERDICT.md`
+
+The goal file routes gate-relaxing decisions to Fable 5.1 before they reach the
+operator. I had not done that. The review returned **BLOCK on option A as
+worded, APPROVE B as the interim record, and a fourth option A′.**
+
+**First, a withdrawal.** The measurement I cited here as A's strongest support —
+"2 of 3 predicted evasions KILLED by the surface guard" — **has no artifact**.
+`git show --stat 57415a87` touched `MANIFEST.json`, `SHA256SUMS` and this file,
+and nothing else: no script, no log, no evidence directory. The goal file rules
+that out in terms — *"agent assertion is not evidence"*. **The claim is
+withdrawn.** Rounds 13, 14 and 15 also have zero tracked files.
+
+**Why A is a goalpost move, though a threat model is not.** Stating one threat
+model for *all of AC10*, in artifact terms, is legitimate: AC10 never defines
+"gap" or severity, 22 rules are certified against drift, and R1.6 alone is
+graded against an adversary. But A is rule-specific, drafted by the guards'
+author, after four HIGHs, with the stated aim of converting those HIGHs to
+bounds — which is what `GOAL-0003-FREEZE.md:5` exists to prevent. And A's test
+is about *reviewer process*: since AC10 requires reading the scans, every future
+evasion trivially "required reading the gate", making it a blanket exemption.
+
+**A also fails on its own terms.** Its proviso is "provided the runtime check
+still catches it", and per H5 that check reads stdout only with default options.
+The first armoured or stderr finding is a HIGH and the row stays unclosable.
+
+**A′ — the constructive path, and it answers what I had called unanswerable.**
+Three instruments are absent from the tree entirely (verified: no
+`addaudithook`, `settrace`, `setprofile` anywhere):
+
+1. exact-bytes goldens of stdout **and stderr** for all seven subcommands on the
+   frozen bundle (the fuzz seed is pinnable) — kills ASCII armour and stderr
+   payloads at **zero enumeration cost**;
+2. a dynamic import/exec audit asserting loaded non-stdlib modules ⊆
+   `ADAPTER_MODULES` — kills the zip, the `.so`, `SourceFileLoader`, the
+   symlinked directory and the `test_`-named module **as a class**, because each
+   must be *loaded* to run, and reading the instrument does not extend its bound;
+3. a per-subcommand option-string pin.
+
+Then a separately committed invalidating revision stating one threat model for
+all of AC10, then one round tasked with exploiting the *stated* bound.
+
+**My recommendation is revised: A′, else B. Not A as worded.**
+
 ### The decision
 
 **Option A — state the threat model.** Add to AC10, or to the freeze, that

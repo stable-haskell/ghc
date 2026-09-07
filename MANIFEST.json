@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7384,
+  "file_count": 7385,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 66659,
-      "sha256": "6deac45128981920e7d1d6b6cf98c3ec6523151a1b58d672c621bc0602a107ab"
+      "bytes": 69316,
+      "sha256": "88590a2ef6a7803d574b07d9c35b688c7ecdec26bdfd992a65e7847fd1b6dd3e"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33618,6 +33618,11 @@
       "path": "oracle/0003/evidence/2026-09-07-cpu-saturation-confound/REMEASUREMENT.md",
       "bytes": 2927,
       "sha256": "c68d9da8d87bcd5b7c04c5102190cf33e00f7a7f8ad18af356e58acc993fe2e4"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-fable-review-decision-11/VERDICT.md",
+      "bytes": 6006,
+      "sha256": "b7025d7bb1d61752b296c04d61500c4aeb81ec1bf1f6fdc92c14728cc54d2351"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md",
