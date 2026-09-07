@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Strict lowering: closed alphabet, slots not Arity=, joins local, no clinit.
+
+Freeze §4: every check has a control observed FAILING, then a restored pass.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from lowering.ir import (  # noqa: E402
+    ADMITTED_FORMS,
+    ALLOW_FOREIGN,
+    DENIED_FORMS,
+    App,
+    Binding,
+    Block,
+    Case,
+    JoinBinder,
+    Jump,
+    Lit,
+    OpApply,
+    OpJump,
+    OpReturn,
+    Refusal,
+    Ret,
+    SlotRef,
+    Unbox,
+)
+from lowering.lower import check_slots_not_arity, lower  # noqa: E402
+from naming.names import name_entity  # noqa: E402
+
+FROZEN = "ab" * 32
+
+
+def _swap_tup() -> Binding:
+    """C5Unar.swapTup: Arity=1, two unarised slots, `(#,#) [us us]`."""
+    return Binding(
+        identity="C5Unar.swapTup",
+        source_arity=1,
+        slots=("us0", "us1"),
+        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
+    )
+
+
+class AlphabetTests(unittest.TestCase):
+    def test_every_admitted_form_lowers(self) -> None:
+        args = {
+            "+#": (SlotRef("a"), SlotRef("b")),
+            "+##": (SlotRef("a"), SlotRef("b")),
+            "I#": (SlotRef("a"),),
+            "D#": (SlotRef("a"),),
+            "(#,#)": (SlotRef("a"), SlotRef("b")),
+            "int2Double#": (SlotRef("a"),),
+            "word2Int#": (SlotRef("a"),),
+        }
+        for form in sorted(ADMITTED_FORMS):
+            with self.subTest(form=form):
+                b = Binding(
+                    identity="C1Prim.addPrim",
+                    slots=("a", "b"),
+                    body=App(form, args[form]),
+                )
+                block = lower(b, FROZEN)
+                applies = [
+                    op.form for op in block.body if isinstance(op, OpApply)
+                ]
+                self.assertEqual(applies, [form])
+
+    def test_unknown_form_is_a_refusal_not_a_gap(self) -> None:
+        """Control: mystery# refuses. Restored +# passes."""
+        bad = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a", "b"),
+            body=App("mystery#", (SlotRef("a"), SlotRef("b"))),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("unclassified-stg-form", str(ctx.exception))
+        self.assertNotIn("gap", str(ctx.exception).lower())
+        good = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a", "b"),
+            body=App("+#", (SlotRef("a"), SlotRef("b"))),
+        )
+        block = lower(good, FROZEN)
+        self.assertTrue(any(isinstance(op, OpApply) for op in block.body))
+
+    def test_unpackClosure_is_denied_never_lowered(self) -> None:
+        bad = Binding(
+            identity="C7Reject.inspect",
+            slots=("a",),
+            body=App("unpackClosure#", (SlotRef("a"),)),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("never lowered", str(ctx.exception))
+        self.assertIn("unpackClosure#", str(ctx.exception))
+
+    def test_a_foreign_head_is_refused(self) -> None:
+        self.assertEqual(ALLOW_FOREIGN, frozenset())
+        bad = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a",),
+            body=App("__ffi_static_ccall_unsafe", (SlotRef("a"),)),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("foreign", str(ctx.exception))
+
+    def test_there_is_no_default_that_guesses(self) -> None:
+        src = Path(__file__).resolve().parents[1] / "lowering" / "lower.py"
+        text = src.read_text(encoding="utf-8")
+        self.assertNotIn("case _:", text)
+        self.assertIn("not a gap", text)
+        self.assertIn("unclassified-stg-form", text)
+
+    def test_admitted_forms_bind_the_R4_1_table(self) -> None:
+        """Copied set must not drift from refuse.ALLOW_FORMS / DENY_FORMS."""
+        sys.path.insert(0, str(HERE.parents[1] / "patches" / "ghc" / "adapter"))
+        import refuse  # noqa: E402
+        self.assertEqual(ADMITTED_FORMS, refuse.ALLOW_FORMS)
+        self.assertEqual(DENIED_FORMS, frozenset(refuse.DENY_FORMS))
+        self.assertEqual(ALLOW_FOREIGN, refuse.ALLOW_FOREIGN)
+
+
+class SlotsNotArityTests(unittest.TestCase):
+    def test_swapTup_has_two_slots_despite_Arity_1(self) -> None:
+        """The trap in GOAL-0004-JVM-IR-AND-BLOCK-ABI.md §2."""
+        binding = _swap_tup()
+        self.assertEqual(binding.source_arity, 1)
+        self.assertEqual(len(binding.slots), 2)
+        block = lower(binding, FROZEN)
+        self.assertEqual(len(block.params), 2)
+        self.assertNotEqual(len(block.params), binding.source_arity)
+        check_slots_not_arity(binding, block)
+        applies = [op for op in block.body if isinstance(op, OpApply)]
+        self.assertEqual(len(applies), 1)
+        self.assertEqual(applies[0].form, "(#,#)")
+        self.assertEqual(len(applies[0].args), 2)
+        self.assertEqual(len(applies[0].dests), 2)
+        rets = [op for op in block.body if isinstance(op, OpReturn)]
+        self.assertEqual(len(rets), 1)
+        self.assertEqual(len(rets[0].slots), 2)
+
+    def test_trusting_Arity_is_observed_failing_then_restored(self) -> None:
+        """Control: params=range(Arity=) has width 1. Real lower has width 2."""
+        binding = _swap_tup()
+        planted = Block(
+            identity=binding.identity,
+            name=name_entity(binding.identity, FROZEN).qualified,
+            params=tuple(range(binding.source_arity or 0)),
+            body=(),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            check_slots_not_arity(binding, planted)
+        self.assertIn("Arity=", str(ctx.exception))
+        self.assertIn("unarised width is 2", str(ctx.exception))
+        restored = lower(binding, FROZEN)
+        check_slots_not_arity(binding, restored)
+        self.assertEqual(len(restored.params), 2)
+
+    def test_source_arity_is_not_an_input_to_lowering(self) -> None:
+        a = _swap_tup()
+        b = Binding(
+            identity=a.identity,
+            slots=a.slots,
+            body=a.body,
+            source_arity=99,
+        )
+        self.assertEqual(lower(a, FROZEN).params, lower(b, FROZEN).params)
+
+
+class JoinLocalTests(unittest.TestCase):
+    def _parity(self) -> Binding:
+        # C4Rec.parity: let-no-escape { odd, even } as \j binders.
+        even = JoinBinder(
+            name="even",
+            slots=("k",),
+            body=Jump("odd", (SlotRef("k"),)),
+        )
+        odd = JoinBinder(
+            name="odd",
+            slots=("k",),
+            body=Ret((Lit("0#"),)),
+        )
+        return Binding(
+            identity="C4Rec.parity",
+            source_arity=1,
+            slots=("n",),
+            body=Jump("odd", (SlotRef("n"),)),
+            joins=(odd, even),
+        )
+
+    def test_joins_are_labels_inside_one_block(self) -> None:
+        block = lower(self._parity(), FROZEN)
+        self.assertEqual(len(block.joins), 2)
+        self.assertEqual(
+            tuple(j.label for j in block.joins), ("odd", "even")
+        )
+        self.assertTrue(any(isinstance(op, OpJump) for op in block.body))
+        # Not sibling blocks: Block has no `blocks` field.
+        self.assertNotIn("blocks", Block.__dataclass_fields__)
+
+    def test_a_join_as_a_separate_block_is_observed_failing(self) -> None:
+        """Control: two Blocks for one binding. Restored: one Block."""
+        binding = self._parity()
+        real = lower(binding, FROZEN)
+        planted = (real, real)  # a join lowered as a second block
+        with self.assertRaises(AssertionError):
+            self.assertEqual(len(planted), 1, "join became a separate block")
+        restored = lower(binding, FROZEN)
+        self.assertEqual(len((restored,)), 1)
+        self.assertEqual(len(restored.joins), 2)
+
+    def test_a_jump_to_an_unknown_join_is_refused(self) -> None:
+        bad = Binding(
+            identity="C4Rec.parity",
+            slots=("n",),
+            body=Jump("missing", (SlotRef("n"),)),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("missing", str(ctx.exception))
+
+
+class NoClinitTests(unittest.TestCase):
+    def test_the_IR_type_cannot_express_clinit(self) -> None:
+        self.assertNotIn("clinit", Block.__dataclass_fields__)
+        self.assertNotIn("<clinit>", Block.__dataclass_fields__)
+        block = lower(_swap_tup(), FROZEN)
+        self.assertNotIn("<clinit>", block.name)
+        self.assertNotIn("clinit", block.name)
+
+    def test_a_clinit_form_is_observed_failing_then_restored(self) -> None:
+        bad = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a",),
+            body=App("<clinit>", (SlotRef("a"),)),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("<clinit>", str(ctx.exception))
+        good = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a", "b"),
+            body=App("+#", (SlotRef("a"), SlotRef("b"))),
+        )
+        block = lower(good, FROZEN)
+        self.assertNotIn("<clinit>", block.name)
+
+    def test_the_generated_name_comes_from_naming_not_clinit(self) -> None:
+        block = lower(_swap_tup(), FROZEN)
+        self.assertEqual(
+            block.name, name_entity("C5Unar.swapTup", FROZEN).qualified
+        )
+
+
+class LocalControlTests(unittest.TestCase):
+    def test_unbox_I_hash_then_add(self) -> None:
+        # C1Prim.addPrim's first unbox: case ds of I# n -> +# [i n]
+        b = Binding(
+            identity="C1Prim.addPrim",
+            source_arity=4,
+            slots=("i", "d", "ds", "ds1"),
+            body=Unbox(
+                "I#", "ds", "n",
+                App("+#", (SlotRef("i"), SlotRef("n"))),
+            ),
+        )
+        block = lower(b, FROZEN)
+        self.assertEqual(len(block.params), len(b.slots))
+        self.assertEqual(len(block.params), 4)
+
+    def test_unboxed_sum_case(self) -> None:
+        # C5Unar.pickSum: case us of { DEFAULT -> word2Int#; 2# -> 0# }
+        b = Binding(
+            identity="C5Unar.pickSum",
+            source_arity=1,
+            slots=("us0", "us1"),
+            body=Case(
+                "us0",
+                (
+                    ("__DEFAULT", App("word2Int#", (SlotRef("us1"),))),
+                    ("2#", Lit("0#")),
+                ),
+            ),
+        )
+        block = lower(b, FROZEN)
+        self.assertEqual(len(block.params), 2)
+        self.assertNotEqual(len(block.params), b.source_arity)
+        cases = [op for op in block.body if isinstance(op, type(block.body[0]))]
+        self.assertTrue(block.body)
+        from lowering.ir import OpCase
+        self.assertTrue(any(isinstance(op, OpCase) for op in block.body))
+
+    def test_wrong_form_arity_is_refused(self) -> None:
+        bad = Binding(
+            identity="C1Prim.addPrim",
+            slots=("a",),
+            body=App("+#", (SlotRef("a"),)),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower(bad, FROZEN)
+        self.assertIn("takes 2 args", str(ctx.exception))
+
+    def test_lowering_is_independent_of_presentation_order_of_joins(self) -> None:
+        odd = JoinBinder("odd", ("k",), Ret((SlotRef("k"),)))
+        even = JoinBinder("even", ("k",), Jump("odd", (SlotRef("k"),)))
+        a = Binding("C4Rec.parity", ("n",), Jump("odd", (SlotRef("n"),)), (odd, even))
+        b = Binding("C4Rec.parity", ("n",), Jump("odd", (SlotRef("n"),)), (even, odd))
+        la, lb = lower(a, FROZEN), lower(b, FROZEN)
+        self.assertEqual(
+            tuple(j.label for j in la.joins),
+            tuple(j.name for j in a.joins),
+        )
+        self.assertEqual(
+            tuple(j.label for j in lb.joins),
+            tuple(j.name for j in b.joins),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

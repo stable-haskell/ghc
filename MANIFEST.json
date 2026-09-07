@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7431,
+  "file_count": 7436,
   "files": [
     {
       "path": ".envrc",
@@ -90,6 +90,21 @@
       "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
     },
     {
+      "path": "backend/lowering/__init__.py",
+      "bytes": 864,
+      "sha256": "83996935c4b2950c9d076c25fc7eeeb6768a538765742e79c590230aa35f535c"
+    },
+    {
+      "path": "backend/lowering/ir.py",
+      "bytes": 4430,
+      "sha256": "9e9d0c34b1c00b0fec442420fb2f1c584cea2f77bcd5538bd6d03cc93389ce56"
+    },
+    {
+      "path": "backend/lowering/lower.py",
+      "bytes": 9537,
+      "sha256": "b82625456dab0791948ee66a8afc3f5b67143125d1c2e3cc02fca470435e0ea8"
+    },
+    {
       "path": "backend/naming/__init__.py",
       "bytes": 678,
       "sha256": "3b1fa5bde61354b54615bfb392ceafcb6f2a3e079876c5d6d1eba5771747946e"
@@ -120,6 +135,11 @@
       "sha256": "65a321b9d94ef4afb3dac954d9492a989e8bde301e96ce513820ed7645a75f6b"
     },
     {
+      "path": "backend/tests/test_lower.py",
+      "bytes": 11997,
+      "sha256": "0963cec3f7fb9667d24c0d796d2ba6ca40463e3da42fdc1f1f1629fa111e2b8f"
+    },
+    {
       "path": "backend/tests/test_manifest.py",
       "bytes": 8370,
       "sha256": "821a625d362c6f4d5d3de113ead2dd0f2c147820d3fe5d6efc43996ce9bafeef"
@@ -128,6 +148,11 @@
       "path": "backend/tests/test_names.py",
       "bytes": 4438,
       "sha256": "78147eb078ddf6bc7da5cb0cb20e62f342cba69621b0a0781b876a89f18c0322"
+    },
+    {
+      "path": "backend/tests/test_slot_identity.py",
+      "bytes": 2584,
+      "sha256": "ce71eab3fd83c276c96ef80322b2ddcc43d1a9cec900f59f7df4855ba2bc7bfb"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",

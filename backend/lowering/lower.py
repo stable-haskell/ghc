@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Lower a validated JSTG binding to one JVM IR block.
+
+Slots, never ``Arity=``. Join binders stay inside the block. A form
+outside R4.1 is a refusal. The IR cannot express ``<clinit>``.
+
+Names come from ``backend/naming``; this module does not reimplement
+them.
+"""
+from __future__ import annotations
+
+import re
+
+from naming.names import Refusal as NameRefusal
+from naming.names import name_entity
+
+from .ir import (
+    ADMITTED_FORMS,
+    ALLOW_FOREIGN,
+    DENIED_FORMS,
+    FORM_ARITY,
+    FORM_WIDTH,
+    App,
+    Binding,
+    Block,
+    Case,
+    Expr,
+    Join,
+    JoinBinder,
+    Jump,
+    Lit,
+    Op,
+    OpApply,
+    OpCase,
+    OpJump,
+    OpLit,
+    OpReturn,
+    OpUnbox,
+    Refusal,
+    Ret,
+    SlotRef,
+    Unbox,
+)
+
+LIT = re.compile(r"^-?\d+(?:\.\d+)?#$")
+
+_FOREIGN_PREFIXES: tuple[str, ...] = ("__ffi", "__primcall", "ccall")
+
+
+def _is_foreign(form: str) -> bool:
+    if form in ALLOW_FOREIGN:
+        return False
+    lowered = form.lower()
+    if "foreign" in lowered:
+        return True
+    return any(form.startswith(p) for p in _FOREIGN_PREFIXES)
+
+
+def _refuse_form(form: str) -> None:
+    if form == "<clinit>" or form.lower() == "clinit":
+        raise Refusal("IR cannot express <clinit>")
+    if form in DENIED_FORMS:
+        raise Refusal(
+            f"denied form {form} is never lowered "
+            "(R5.1 info-table-pointer-and-raw-closure-payload)"
+        )
+    if _is_foreign(form):
+        raise Refusal(
+            f"foreign form {form} is refused; ALLOW_FOREIGN is empty"
+        )
+    if form not in ADMITTED_FORMS:
+        raise Refusal(f"unclassified-stg-form: {form}")
+
+
+class _Slots:
+    """Dense bank. Indices are allocated in a fixed order, never by set walk."""
+
+    def __init__(self, params: tuple[str, ...]) -> None:
+        if len(params) != len(tuple(dict.fromkeys(params))):
+            raise Refusal("slot names are not unique")
+        self._env: dict[str, int] = {name: i for i, name in enumerate(params)}
+        self._next: int = len(params)
+
+    def lookup(self, name: str) -> int:
+        if name not in self._env:
+            raise Refusal(f"unknown slot {name}")
+        return self._env[name]
+
+    def bind(self, name: str) -> int:
+        if name in self._env:
+            raise Refusal(f"slot {name} is already bound")
+        i = self._next
+        self._next += 1
+        self._env[name] = i
+        return i
+
+    def shadow(self, name: str) -> int:
+        """Join-param binder: same source name, a fresh bank index."""
+        i = self._next
+        self._next += 1
+        self._env[name] = i
+        return i
+
+    def snapshot(self) -> dict[str, int]:
+        return dict(self._env)
+
+    def restore(self, env: dict[str, int]) -> None:
+        self._env = env
+
+    def alloc(self) -> int:
+        i = self._next
+        self._next += 1
+        return i
+
+
+def _atom(atom: SlotRef | Lit, bank: _Slots, ops: list[Op]) -> int:
+    if isinstance(atom, SlotRef):
+        return bank.lookup(atom.name)
+    if isinstance(atom, Lit):
+        if not LIT.match(atom.text):
+            raise Refusal(f"not an unboxed literal: {atom.text!r}")
+        dest = bank.alloc()
+        ops.append(OpLit(atom.text, dest))
+        return dest
+    raise Refusal(f"not an atom: {type(atom).__name__}")
+
+
+def _lower_expr(expr: Expr, bank: _Slots) -> tuple[tuple[Op, ...], tuple[int, ...]]:
+    if isinstance(expr, (SlotRef, Lit)):
+        ops: list[Op] = []
+        slot = _atom(expr, bank, ops)
+        return tuple(ops), (slot,)
+
+    if isinstance(expr, App):
+        _refuse_form(expr.form)
+        want = FORM_ARITY[expr.form]
+        if len(expr.args) != want:
+            raise Refusal(
+                f"{expr.form} takes {want} args, got {len(expr.args)}"
+            )
+        ops = []
+        args = tuple(_atom(a, bank, ops) for a in expr.args)
+        width = FORM_WIDTH[expr.form]
+        dests = tuple(bank.alloc() for _ in range(width))
+        ops.append(OpApply(expr.form, args, dests))
+        return tuple(ops), dests
+
+    if isinstance(expr, Unbox):
+        if expr.form not in ("I#", "D#"):
+            raise Refusal(f"unbox form {expr.form} is not I# or D#")
+        ops = []
+        src = bank.lookup(expr.scrutinee)
+        dest = bank.bind(expr.bound)
+        ops.append(OpUnbox(expr.form, src, dest))
+        body_ops, dests = _lower_expr(expr.body, bank)
+        return tuple(ops) + body_ops, dests
+
+    if isinstance(expr, Case):
+        ops = []
+        src = bank.lookup(expr.scrutinee)
+        if not expr.alts:
+            raise Refusal("case has no alternatives")
+        seen: list[str] = []
+        alts: list[tuple[str, tuple[Op, ...]]] = []
+        for tag, body in expr.alts:
+            if tag in seen:
+                raise Refusal(f"duplicate case tag {tag}")
+            seen.append(tag)
+            body_ops, dests = _lower_expr(body, bank)
+            if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
+                body_ops = body_ops + (OpReturn(dests),)
+            alts.append((tag, body_ops))
+        ops.append(OpCase(src, tuple(alts)))
+        return tuple(ops), ()
+
+    if isinstance(expr, Jump):
+        ops = []
+        args = tuple(_atom(a, bank, ops) for a in expr.args)
+        ops.append(OpJump(expr.label, args))
+        return tuple(ops), ()
+
+    if isinstance(expr, Ret):
+        ops = []
+        slots = tuple(_atom(a, bank, ops) for a in expr.slots)
+        ops.append(OpReturn(slots))
+        return tuple(ops), slots
+
+    raise Refusal(
+        f"no lowering for {type(expr).__name__}; a form outside the "
+        "table is a refusal, not a gap"
+    )
+
+
+def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
+    # Join params occupy fresh slots in the same bank; they do not
+    # become a second block. Names may repeat across joins (`k` on
+    # both odd and even); shadow + restore keeps the outer env.
+    saved = outer.snapshot()
+    params = tuple(outer.shadow(s) for s in join.slots)
+    body_ops, dests = _lower_expr(join.body, outer)
+    if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
+        body_ops = body_ops + (OpReturn(dests),)
+    outer.restore(saved)
+    return Join(label=join.name, params=params, body=body_ops)
+
+
+def lower(binding: Binding, profile: str, shard: int = 0) -> Block:
+    """Pure. ``source_arity`` is ignored; ``slots`` is the ABI."""
+    try:
+        named = name_entity(binding.identity, profile, shard)
+    except NameRefusal as exc:
+        raise Refusal(str(exc)) from exc
+    if "<clinit>" in named.qualified or named.member_name == "<clinit>":
+        raise Refusal("IR cannot express <clinit>")
+
+    # THE TRAP. Never ``range(binding.source_arity)``.
+    bank = _Slots(binding.slots)
+    params = tuple(range(len(binding.slots)))
+
+    body_ops, dests = _lower_expr(binding.body, bank)
+    if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump, OpCase)):
+        body_ops = body_ops + (OpReturn(dests),)
+
+    labels: list[str] = []
+    joins: list[Join] = []
+    for j in binding.joins:
+        if j.name in labels:
+            raise Refusal(f"duplicate join binder {j.name}")
+        labels.append(j.name)
+        joins.append(_lower_join(j, bank))
+
+    block = Block(
+        identity=binding.identity,
+        name=named.qualified,
+        params=params,
+        body=body_ops,
+        joins=tuple(joins),
+    )
+    _check_no_clinit(block)
+    _check_joins_local(block, labels)
+    return block
+
+
+def _walk_ops(ops: tuple[Op, ...]) -> tuple[Op, ...]:
+    out: list[Op] = []
+    for op in ops:
+        out.append(op)
+        if isinstance(op, OpCase):
+            for _tag, body in op.alts:
+                out.extend(_walk_ops(body))
+    return tuple(out)
+
+
+def _check_no_clinit(block: Block) -> None:
+    if "<clinit>" in block.name:
+        raise Refusal("IR cannot express <clinit>")
+    if "clinit" in Block.__dataclass_fields__:
+        raise Refusal("IR grew a clinit field")
+    for op in _walk_ops(block.body):
+        if isinstance(op, OpApply) and (
+            op.form == "<clinit>" or op.form.lower() == "clinit"
+        ):
+            raise Refusal("IR cannot express <clinit>")
+    for join in block.joins:
+        for op in _walk_ops(join.body):
+            if isinstance(op, OpApply) and (
+                op.form == "<clinit>" or op.form.lower() == "clinit"
+            ):
+                raise Refusal("IR cannot express <clinit>")
+
+
+def _check_joins_local(block: Block, labels: list[str]) -> None:
+    known = tuple(labels)
+    for op in _walk_ops(block.body):
+        if isinstance(op, OpJump) and op.label not in known:
+            raise Refusal(
+                f"join {op.label} is not a binder of this block"
+            )
+    for join in block.joins:
+        for op in _walk_ops(join.body):
+            if isinstance(op, OpJump) and op.label not in known:
+                raise Refusal(
+                    f"join {op.label} is not a binder of this block"
+                )
+
+
+def check_slots_not_arity(binding: Binding, block: Block) -> None:
+    """Fail if the block trusted ``Arity=`` instead of unarised slots."""
+    nslots = len(binding.slots)
+    if len(block.params) != nslots:
+        extra = ""
+        if (
+            binding.source_arity is not None
+            and len(block.params) == binding.source_arity
+        ):
+            extra = f" (tracked Arity={binding.source_arity})"
+        raise Refusal(
+            f"block has {len(block.params)} params; unarised width is "
+            f"{nslots}{extra}"
+        )
