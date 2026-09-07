@@ -29,6 +29,12 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 * Java-stack depth of chained shard invokes. A later dispatcher is
   the trampoline; this pass chains ``invokestatic`` (the spike's
   nested-call shape, not its run()-trampoline).
+* Two consecutive fall-through CASEs, each under SPLIT_BLOCK_MAX.
+  The planner peels a trailing fall-through CASE off a non-final
+  shard but will not empty a shard, so a CASE that is itself a
+  shard still ends the non-final group. check_plan refuses
+  ``shard N ends on a fall-through CASE``. Placing that shape is
+  a governor decision.
 """
 from __future__ import annotations
 
@@ -417,9 +423,58 @@ def check_plan(plan: Plan) -> None:
             raise Refusal(
                 f"shard {s.index} ends on a fall-through CASE"
             )
+    _check_continue_chain(plan)
     pool = estimate_pool(plan)
     if pool > POOL_MAX:
         raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")
+
+
+def _check_continue_chain(plan: Plan) -> None:
+    """The continue graph is a simple path. Presence is not the target.
+
+    Every continue names a shard that exists. No self-continue, no
+    cycle. Following continues from shard 0 reaches the final shard
+    unless the walk stops on a terminating shard (dead suffix).
+    """
+    members = {
+        parse_qualified(s.block.name).member_name: s.index for s in plan.shards
+    }
+    succ: dict[int, int] = {}
+    for s in plan.shards:
+        if s.continue_to is None:
+            continue
+        if s.continue_to not in members:
+            raise Refusal(
+                f"shard {s.index} continues to {s.continue_to} "
+                "which is not a shard"
+            )
+        dest = members[s.continue_to]
+        if dest == s.index:
+            raise Refusal(f"shard {s.index} continues to itself")
+        succ[s.index] = dest
+    for start in succ:
+        seen: list[int] = []
+        cur = start
+        while cur in succ:
+            if cur in seen:
+                path = seen + [cur]
+                raise Refusal(
+                    "continue cycle " + "->".join(str(i) for i in path)
+                )
+            seen.append(cur)
+            cur = succ[cur]
+    if 0 in succ:
+        seen = []
+        cur = 0
+        while cur in succ:
+            seen.append(cur)
+            cur = succ[cur]
+        last = len(plan.shards) - 1
+        if cur != last and not _terminates(plan.shards[cur].block.body):
+            raise Refusal(
+                f"continue chain from shard 0 ends at shard {cur}, "
+                f"not the final shard {last}"
+            )
 
 
 def plan_text(plan: Plan) -> str:

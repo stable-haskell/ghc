@@ -430,6 +430,59 @@ class FallthroughCaseSplitTests(unittest.TestCase):
         self.assertIsNone(plan.shards[0].continue_to)
 
 
+def _member(shard: int) -> str:
+    return name_entity("C1Prim.addPrim", FROZEN, shard).member_name
+
+
+class ContinueChainTests(unittest.TestCase):
+    """LOW-E: check_plan must verify continue *targets*, not only presence."""
+
+    def test_self_continue_is_refused(self) -> None:
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        planted = Plan((Shard(0, s0, _member(0)), Shard(1, s1, None)))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception)
+        self.assertIn("0", msg)
+        self.assertRegex(msg.lower(), r"itself|self")
+
+    def test_continue_cycle_is_refused(self) -> None:
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=1)
+        planted = Plan((
+            Shard(0, s0, _member(1)),
+            Shard(1, s1, _member(0)),
+        ))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception)
+        self.assertIn("0", msg)
+        self.assertIn("1", msg)
+        self.assertIn("cycle", msg.lower())
+
+    def test_continue_to_a_missing_shard_is_refused(self) -> None:
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        planted = Plan((Shard(0, s0, _member(9)), Shard(1, s1, None)))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception)
+        self.assertIn("0", msg)
+        self.assertIn("9", msg)
+
+    def test_a_three_shard_chain_is_accepted(self) -> None:
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=1)
+        s2 = _named_block((OpReturn((1,)),), shard=2)
+        planted = Plan((
+            Shard(0, s0, _member(1)),
+            Shard(1, s1, _member(2)),
+            Shard(2, s2, None),
+        ))
+        check_plan(planted)
+
+
 class EstimateBoundTests(unittest.TestCase):
     def test_estimate_is_an_upper_bound_on_emitted_code(self) -> None:
         work = Path(tempfile.mkdtemp(prefix="jvm-est-"))

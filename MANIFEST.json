@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 14191,
-      "sha256": "67df8b487643b8d825bd63521c6310b43c77e7cdb1b29d096b0df8d48debee26"
+      "bytes": 16195,
+      "sha256": "e88d73cbc8e5733eefdd83fd00740050bcc3ab6a0e7da986995f5d200acdeaa4"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -326,8 +326,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 31297,
-      "sha256": "1c8792bbd210a9f59774ed0a317571cf6b0df9aeb269202d4c8b6f570485335a"
+      "bytes": 33350,
+      "sha256": "24372677252fdcd2178c5c7864927153dc00c172dbb89c2ab444003d4b9af36f"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
