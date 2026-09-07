@@ -35866,8 +35866,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 6533,
-      "sha256": "5b22839a17bd7e716b016f9b4ef2cb770fc6957c71de3b43dbe2f13e2f5f2397"
+      "bytes": 8774,
+      "sha256": "3ca40d764f84f2215acfc69ddae28fea1e540a91cd082d3131bb30e266e161b7"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",

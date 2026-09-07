@@ -45,6 +45,7 @@ to the runner.
 """
 from __future__ import annotations
 
+import pathlib
 import re
 import unittest
 from pathlib import Path
@@ -69,6 +70,27 @@ def _gated_dirs() -> set[str]:
     if listed is None:
         raise AssertionError("adapter-tests does not iterate a directory list")
     return set(listed.group(1).split())
+
+
+def _backend_test_files() -> set[str]:
+    """Every test_*.py under backend/, at any depth.
+
+    Goal 0004's interface map: "A 0004 suite added under `patches/ghc/` or
+    `backend/` is invisible to `make check` until a target names it. Add the
+    target in the same commit as the first test, or the class H2 named
+    repeats." H2 was 192 tests running in no gate while completion records
+    cited `make ready` green.
+
+    `_adapter_dirs` globs `patches/ghc/*/test_*.py` only, so it cannot see
+    backend/ at all. This closes that before the first backend test lands,
+    rather than after.
+    """
+    return {p.relative_to(ROOT).as_posix()
+            for p in (ROOT / "backend").rglob("test_*.py")}
+
+
+def _makefile_text() -> str:
+    return MAKEFILE.read_text(encoding="utf-8")
 
 
 class GateCoversAllSuites(unittest.TestCase):
@@ -128,6 +150,34 @@ class CheckReportCoversTheGate(unittest.TestCase):
         if m is None:
             raise AssertionError("Makefile defines no CHECKS list")
         return set(m.group(1).replace("\\\n", " ").split())
+
+    def test_every_backend_test_file_is_named_by_a_gate_target(self) -> None:
+        """A backend suite the Makefile does not name runs in no gate.
+
+        Passes vacuously while backend/ holds no tests, which is correct: it
+        exists so that the FIRST one to land fails this until a target names
+        it. That is the interface map's instruction -- add the target in the
+        same commit as the first test.
+        """
+        files = _backend_test_files()
+        if not files:
+            self.skipTest("backend/ holds no test files yet")
+        mk = _makefile_text()
+        # The first version matched on `Path(f).parent.name`, which is
+        # "tests" -- a substring the Makefile contains everywhere
+        # ("adapter-tests", "foundation-tests"), so the guard passed with an
+        # unwired backend test present. Match the DIRECTORY PATH, which is
+        # specific, and verify with the control below.
+        unnamed = sorted(
+            f for f in files
+            if f not in mk
+            and pathlib.Path(f).parent.as_posix() not in mk)
+        self.assertEqual(
+            unnamed, [],
+            "these backend test files are named by no Makefile target, so they "
+            "run in no gate: " + ", ".join(unnamed) + ". Add the target in the "
+            "same commit as the test; Goal 0002's H2 was 192 tests running in "
+            "no gate while completion records cited `make ready` green.")
 
     def test_check_report_covers_every_check(self) -> None:
         gate, report = self._check_prereqs(), self._check_report_list()
