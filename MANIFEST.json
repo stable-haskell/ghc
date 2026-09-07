@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7506,
+  "file_count": 7510,
   "files": [
     {
       "path": ".envrc",
@@ -235,9 +235,19 @@
       "sha256": "e5cfb432fea1e52faee0fe8f62f063940b5422e0984f292423a3f0022c43edcd"
     },
     {
+      "path": "backend/tests/plant/PlantHasLdc.java",
+      "bytes": 1426,
+      "sha256": "0e972d5758387f796d95c5cbca1287c70bc41060995e6a84dee6a603ba5875c2"
+    },
+    {
       "path": "backend/tests/plant/PlantHomeCred.java",
       "bytes": 1153,
       "sha256": "77f108405f9a226f7cf44c2a0bdbd3d9878e6578aea6a928f6ca23e51fc29c2c"
+    },
+    {
+      "path": "backend/tests/plant/PlantIdentity.java",
+      "bytes": 611,
+      "sha256": "a00500d1be9bbc095e554c1b16bb7c49e81eaff297208463683ff86909d1f33d"
     },
     {
       "path": "backend/tests/plant/PlantNoStackMap.java",
@@ -290,6 +300,11 @@
       "sha256": "c1acb02364f1290f388656bc7d6018f3a93fbc89c5978f5ba333e5d2c791b5c1"
     },
     {
+      "path": "backend/tests/test_identity_agree.py",
+      "bytes": 4330,
+      "sha256": "b53e882433b96c99516e569c9b4c2c0d40dc1c5d2b3b2dc1192a4c91741545d9"
+    },
+    {
       "path": "backend/tests/test_identity_binding.py",
       "bytes": 2754,
       "sha256": "65a321b9d94ef4afb3dac954d9492a989e8bde301e96ce513820ed7645a75f6b"
@@ -298,6 +313,11 @@
       "path": "backend/tests/test_join_termination.py",
       "bytes": 3169,
       "sha256": "f9e3446f8e328dfaed5c7d035ed504123e3d4d8afe88238cea02d1f4de3f437b"
+    },
+    {
+      "path": "backend/tests/test_ldc_agree.py",
+      "bytes": 3593,
+      "sha256": "c47312bda672e02bc060f80e3061b55477d1bf625030ba6c62aef7dd1890071b"
     },
     {
       "path": "backend/tests/test_loader_door.py",
