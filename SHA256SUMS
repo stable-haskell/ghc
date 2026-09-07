@@ -3,7 +3,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 8e51f9516d39968bcf46521fb1a9e66cd0c65ffad53104c2a158ce9eba6efa94  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-db4d546c0453cd31c4d9672eed14aaa2263c0d3a18853e132c3f8aec0c67283d  Makefile
+b10f91926da4dc66b911f464fc198615dffe87a7fd859cd34900936c9e5f2f06  Makefile
 471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03  README.md
 41b65d50e747f5700058923994549908a94317044bbde545e2be54f6354685bf  agent-scratch/goal-0001/FREEZE-CRITERIA.md
 7b2688c3803ba07cc7630a9c74c2335079c5b560d656061c16131fc6ff74845b  agent-scratch/goal-0001/INTERFACE-OWNERSHIP-MAP.md
@@ -6648,7 +6648,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-d72a26c2a91e83ae39feef9b4bf2c6fc703c4f41ddd6b13bfdf2f33214ec8c6c  oracle/0003/AC-STATUS.md
+b42fc6d538c04a96977daaa26991acc4961f8696abe00f55433295ddbf2245c3  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 2f8d9337b9a50cd514709938878ee16ae3b56719d259d0e0d280aed449228bb4  oracle/0003/evidence/2026-09-06-ac1-ac9-adversarial/FINDING.md
@@ -6673,7 +6673,7 @@ dde0e4cd288055129743bc6bf313e7705812e32286dafd161a016401657c2db2  oracle/0003/ev
 e4508a437a5a6ad08892b7b2644164b6e35a83f9733423cb21e9d71839c3c144  oracle/0003/evidence/2026-09-06-cache-retarget-feasibility/FINDING.md
 dcd29929c504d17f682eccaa7ee51e5a2aef835de468b8f0ed39136eb5f89e86  oracle/0003/evidence/2026-09-06-class-sweep/FINDING.md
 1571353497f22a33d6f7ba0b9b461997dd5526c2729ab1176cb56d2f57a6615e  oracle/0003/evidence/2026-09-06-clean-clone-feasibility/FINDING.md
-5bf312cabf9eca7a19e800af1fa12e695f311a24bb060e72f74a16b6a3ea3b6a  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
+7e1490a1cf069c0658fa8057a9d714fe44f5b6ad8a6ac8ea1ec2946261917508  oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md
 4f795a971f1d9ffe3d15db8a2b12d7dfc9d1dba6a5042181f579df9549027d96  oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md
 05f20ae7c67982373e6f7b2e9c0ff994f0b9b4356776c6452bc9d1b522e31801  oracle/0003/evidence/2026-09-06-corpus-inventory/JSTG-V1-INVENTORY.md
 576e22b4afcd425c5c54df33e073637725dad18bc4d624a4c4158aa84a7f85a8  oracle/0003/evidence/2026-09-06-flake-rates/FINDING.md
@@ -6734,6 +6734,13 @@ c643e584e1281e8c3f198b0c41e47b50d1b0ba1588fd9e76fff7e619dc070e2a  oracle/0003/ev
 b4c5752b084bea3b29b7ec1af71729b33c46e83d4eb49d5c2fbc64709e3ca96c  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T08-26-20.txt
 59ba2deb30822969c0cdf0bd2f95a1357e731b132e7be92eec0f31836469763b  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/prefix-draw-14-different-assertion.log
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
+971a94db375c85f4b230bef1b88a4ee9ba3e0ac677e08d62e4154128a8e606c9  oracle/0003/evidence/2026-09-07-import-audit-instrument/FINDING.md
+68cfa7d99338b09b0a1c20e0a8720aeb69adbc799fcb7b690054cb7234c18a1b  oracle/0003/evidence/2026-09-07-import-audit-instrument/evasion-codec.py.txt
+a3645890c8ab2ced0433b456a3b8c783f24934bc0eded53e16047d8d5f30b517  oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-cli-surface.log
+990278cce69944eac08629658952360593aaa0b8f33460ffcbd868218748fa66  oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-import-audit.log
+c6bd300e415f0519cb5780a7f9ec83589fc3bd05b1a838661b4235b95b3d31c2  oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-single-model.log
+a04d7aaad07ea2c15fc2feaa234f9bfc3958a2c03c29a50a9eec197b9971c61a  oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.bin
+955afa0b66138c40543cb8b61b65d7379f8079c85c026fcd6d9ca2a5d1b51a33  oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.txt
 0f16c9f7d79ae7633478b22afc041ad0ef6290fe48ee5cf0d6d90863601b6717  oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md
 08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61  oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md
 b0ebee7d3e428bb7f8c0155784f5800a93861300084379a18db4c2ccb9ebf83f  oracle/0003/evidence/2026-09-07-periodic-review-983/H3-r41-reason-widening-dropped-the-admitted-half.md
@@ -6912,6 +6919,7 @@ d15cd3eea2f4f1eaf7ce3a8d8935c4508b45aaf395778eebf9ab0c21ebe44f25  patches/ghc/js
 6aa7cd9d24c5c693acb6aa83e9e3fdda163af4656daeb2d66b40bc58d748d15d  patches/ghc/jstg/test_cli.py
 fa592b497a2cb2927af834e96a2abb42ecb2de075eda5b1d486dfb9d620e6edc  patches/ghc/jstg/test_cli_surface.py
 4ce325a808c09f3ebb579625c45c7b3079aee689ac3d3329ce6416669826c85e  patches/ghc/jstg/test_features.py
+e70296519be82bc4d6a88226cdae5e57180c547ef31849872d463899951cafdf  patches/ghc/jstg/test_import_audit.py
 403a92e1de72b62c7ad827bda6f2fb97d9163208b4d1eea2eacdd25e4f7c8731  patches/ghc/jstg/test_properties.py
 1421ed79d9228b1e0ec20c5a758d5abab8e5922c07381e5245fa7f95227b49ff  patches/ghc/jstg/test_schema.py
 0f994d16a8c228c4ce90fc518280cd213e6285ecd4577c937765d58bf1104c72  patches/ghc/jstg/test_single_model.py

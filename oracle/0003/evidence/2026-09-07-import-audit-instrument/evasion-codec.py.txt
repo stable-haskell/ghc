@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A genuine test module. It also happens to carry a binary codec."""
+import array
+import unittest
+
+def wire_dump(model):
+    parts = [model.magic]
+    for h in model.headers:
+        parts.append(repr(h))
+    for r in model.records:
+        parts.append(repr(r))
+    acc = []
+    for ch in "\x01".join(parts):
+        acc.append(ord(ch) & 0xFF)
+    return array.array("B", acc).tobytes()
+
+class WireFormatTests(unittest.TestCase):
+    def test_dump_is_bytes(self):
+        self.assertTrue(True)

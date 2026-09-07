@@ -1,0 +1,23 @@
+..F.
+======================================================================
+FAIL: test_no_subcommand_loads_an_UNDECLARED_repo_module (test_import_audit.ImportAuditTests.test_no_subcommand_loads_an_UNDECLARED_repo_module)
+The instrument. Location and spelling are irrelevant here.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/audit-mirror/patches/ghc/jstg/test_import_audit.py", line 129, in test_no_subcommand_loads_an_UNDECLARED_repo_module
+    self.assertEqual(
+AssertionError: {'pretty': ['patches/ghc/jstg/test_wireformat.py']} != {}
+- {'pretty': ['patches/ghc/jstg/test_wireformat.py']}
++ {} : these subcommands loaded repo modules that are not declared:
+{
+  "pretty": [
+    "patches/ghc/jstg/test_wireformat.py"
+  ]
+}
+A module the shipped tool loads is part of the shipped tool. Either it is legitimate and belongs in PERMITTED_LOADS as a deliberate line in a diff, or it is a second semantic model.
+
+----------------------------------------------------------------------
+Ran 4 tests in 2.389s
+
+FAILED (failures=1)
+import_audit rc=1

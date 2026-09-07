@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7385,
+  "file_count": 7393,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "db4d546c0453cd31c4d9672eed14aaa2263c0d3a18853e132c3f8aec0c67283d"
+      "sha256": "b10f91926da4dc66b911f464fc198615dffe87a7fd859cd34900936c9e5f2f06"
     },
     {
       "path": "README.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 8834,
-      "sha256": "d72a26c2a91e83ae39feef9b4bf2c6fc703c4f41ddd6b13bfdf2f33214ec8c6c"
+      "sha256": "b42fc6d538c04a96977daaa26991acc4961f8696abe00f55433295ddbf2245c3"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "5bf312cabf9eca7a19e800af1fa12e695f311a24bb060e72f74a16b6a3ea3b6a"
+      "sha256": "7e1490a1cf069c0658fa8057a9d714fe44f5b6ad8a6ac8ea1ec2946261917508"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33683,6 +33683,41 @@
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
       "bytes": 4678,
       "sha256": "83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/FINDING.md",
+      "bytes": 3372,
+      "sha256": "971a94db375c85f4b230bef1b88a4ee9ba3e0ac677e08d62e4154128a8e606c9"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/evasion-codec.py.txt",
+      "bytes": 534,
+      "sha256": "68cfa7d99338b09b0a1c20e0a8720aeb69adbc799fcb7b690054cb7234c18a1b"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-cli-surface.log",
+      "bytes": 117,
+      "sha256": "a3645890c8ab2ced0433b456a3b8c783f24934bc0eded53e16047d8d5f30b517"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-import-audit.log",
+      "bytes": 1219,
+      "sha256": "990278cce69944eac08629658952360593aaa0b8f33460ffcbd868218748fa66"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/guard-single-model.log",
+      "bytes": 138,
+      "sha256": "c6bd300e415f0519cb5780a7f9ec83589fc3bd05b1a838661b4235b95b3d31c2"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.bin",
+      "bytes": 1688,
+      "sha256": "a04d7aaad07ea2c15fc2feaa234f9bfc3958a2c03c29a50a9eec197b9971c61a"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-import-audit-instrument/payload.txt",
+      "bytes": 102,
+      "sha256": "955afa0b66138c40543cb8b61b65d7379f8079c85c026fcd6d9ca2a5d1b51a33"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",
@@ -34573,6 +34608,11 @@
       "path": "patches/ghc/jstg/test_features.py",
       "bytes": 3771,
       "sha256": "4ce325a808c09f3ebb579625c45c7b3079aee689ac3d3329ce6416669826c85e"
+    },
+    {
+      "path": "patches/ghc/jstg/test_import_audit.py",
+      "bytes": 6476,
+      "sha256": "e70296519be82bc4d6a88226cdae5e57180c547ef31849872d463899951cafdf"
     },
     {
       "path": "patches/ghc/jstg/test_properties.py",
