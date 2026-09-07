@@ -451,8 +451,8 @@
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
-      "bytes": 9404,
-      "sha256": "7a150ae6b783cace66becf6c996248656082563d4d2a6d58d4698d166afc7816"
+      "bytes": 9405,
+      "sha256": "0b7fbd86cc9ae03e501afba018842195f83afcca78fe84b44baa8cc303e9e69b"
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
@@ -536,8 +536,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3142,
-      "sha256": "0c1fb6255d80143ee2d2c7c3624fd6f572835ec271164b67417251e216bbe6ae"
+      "bytes": 3143,
+      "sha256": "456bdbcf28f69f878d40a7bba1bb348cb2ce41e5a5e28d1fc69b42181c541566"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -35776,8 +35776,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10948,
-      "sha256": "c00515235ce1e9731b35d03694e0a8a28422cb384f0df73295731a3d0370519a"
+      "bytes": 10951,
+      "sha256": "77d2fa824b580c7e5214e1d5b25e9a1c9b4acea7ed5ffa63c2113c2711ca0559"
     },
     {
       "path": "tests/docs/__init__.py",

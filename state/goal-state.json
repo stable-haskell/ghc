@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0004",
   "goals": [
     {
       "id": "0000",
@@ -63,7 +63,7 @@
       "id": "0004",
       "slug": "jvm-bytecode-backend-kernel",
       "title": "Build the Verifier-Safe JVM Backend Kernel",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0001",
         "0003"
