@@ -257,6 +257,65 @@ class ExecuteTests(unittest.TestCase):
         )
         self.assertEqual(_field(r.stdout, "values"), "99")
 
+    def test_pickSum_scrutinee_above_2_32_is_not_tag_2(self) -> None:
+        """F1: l2i turns 2^32+2 into 2, so tag 2# fires. Expected DEFAULT."""
+        r = self._run(
+            self._pick_sum(),
+            ["--set-long", "0=4294967298", "--set-long", "1=99"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "99")
+
+    def test_isZero_of_2_32_is_not_zero(self) -> None:
+        """F1: case n of 0#; 2^32 truncated is 0. Expected 0 (false)."""
+        r = self._run(
+            Binding(
+                identity="C1Prim.isZero",
+                slots=("n",),
+                body=Case(
+                    "n",
+                    (
+                        ("0#", Lit("1#")),
+                        ("__DEFAULT", Lit("0#")),
+                    ),
+                ),
+            ),
+            ["--set-long", "0=4294967296"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "0")
+
+    def _swap_k(self) -> Binding:
+        # k(x,y) = if x==0 then y else k(y,x)
+        return Binding(
+            identity="C4Rec.swapK",
+            slots=("a", "b"),
+            body=Jump("k", (SlotRef("a"), SlotRef("b"))),
+            joins=(
+                JoinBinder(
+                    "k",
+                    ("x", "y"),
+                    Case(
+                        "x",
+                        (
+                            ("0#", Ret((SlotRef("y"),))),
+                            (
+                                "__DEFAULT",
+                                Jump("k", (SlotRef("y"), SlotRef("x"))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    def test_self_jump_k_0_5_returns_5(self) -> None:
+        r = self._run(self._swap_k(), ["--set-long", "0=0", "--set-long", "1=5"])
+        self.assertEqual(_field(r.stdout, "values"), "5")
+
+    def test_self_jump_permute_k_1_0_returns_1(self) -> None:
+        """F2: sequential copy clobbers k(y,x). k(1,0) must become k(0,1)=1."""
+        r = self._run(self._swap_k(), ["--set-long", "0=1", "--set-long", "1=0"])
+        self.assertEqual(_field(r.stdout, "values"), "1")
+
     def test_jump_passes_a_boxed_value(self) -> None:
         """HIGH-3: copyLong drops Bank.getObj; a boxed join arg must survive."""
         r = self._run(

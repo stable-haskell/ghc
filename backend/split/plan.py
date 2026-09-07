@@ -64,7 +64,10 @@ COST_APPLY: dict[str, int] = {
 COST_UNBOX = 48
 COST_LIT = 24
 COST_JUMP_BASE = 8
-COST_COPY_SLOT = 24
+# copySlot: 4×loadInt (sipush=3) + 4×aload_0 + 4×invoke = 28. 32 is the bound.
+COST_COPY_SLOT = 32
+# emitJump parallel-move per arg (save long+obj, write long+obj, wide stores).
+COST_JUMP_ARG = 48
 COST_RETURN_BASE = 8
 COST_ADD_RESULT = 16
 COST_CASE_BASE = 48
@@ -104,7 +107,7 @@ def estimate_op(op: Op) -> int:
     if isinstance(op, OpLit):
         return COST_LIT
     if isinstance(op, OpJump):
-        return COST_JUMP_BASE + COST_COPY_SLOT * len(op.args)
+        return COST_JUMP_BASE + COST_JUMP_ARG * len(op.args)
     if isinstance(op, OpReturn):
         return COST_RETURN_BASE + COST_ADD_RESULT * len(op.slots)
     if isinstance(op, OpCase):

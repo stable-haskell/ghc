@@ -269,6 +269,31 @@ class EstimateBoundTests(unittest.TestCase):
         sizes = inspect_sizes(data, work / "sz", cp)
         self.assertGreaterEqual(estimate_block(block), sizes[member], sizes)
 
+    def test_wide_jump_estimate_covers_sipush_copySlot(self) -> None:
+        """F6: 300-arg jump over slots 128..727. COST_COPY_SLOT=24 under-shot."""
+        n = 300
+        args = tuple(range(128, 128 + n))
+        params = tuple(range(428, 428 + n))
+        named = name_entity("C1Prim.addPrim", FROZEN)
+        block = Block(
+            identity="C1Prim.addPrim",
+            name=named.qualified,
+            params=tuple(range(728)),
+            body=(OpJump("k", args),),
+            joins=(Join("k", params, (OpReturn((params[0],)),)),),
+        )
+        work = Path(tempfile.mkdtemp(prefix="jvm-f6-"))
+        cp = compile_skeleton(work / "cp")
+        est = estimate_block(block)
+        data, _b, member = emit_block(block, work / "jmp", cp)
+        sizes = inspect_sizes(data, work / "sz", cp)
+        actual = sizes[member]
+        self.assertGreaterEqual(
+            est,
+            actual,
+            f"estimate {est} < emitted {actual} (SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX})",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

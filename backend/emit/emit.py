@@ -184,7 +184,8 @@ def emit_class(
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
-    enc = "".join(encode_block(b, c) for b, c in zip(blocks, continues))
+    order = sorted(range(len(blocks)), key=lambda i: named[i].member_name)
+    enc = "".join(encode_block(blocks[i], continues[i]) for i in order)
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"

@@ -11,7 +11,6 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.attribute.ConstantValueAttribute;
 import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.classfile.instruction.SwitchCase;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
@@ -19,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -379,6 +379,8 @@ public final class Emit {
     }
     ClassDesc thisClass = ClassDesc.of(className);
     final int nslots = slots;
+    List<Model> ordered = new ArrayList<>(models);
+    ordered.sort(Comparator.comparing(m -> m.member));
     ClassFile cf = ClassFile.of();
     return cf.build(
         thisClass,
@@ -391,8 +393,8 @@ public final class Emit {
                 fb.withFlags(AccessFlag.PUBLIC, AccessFlag.STATIC, AccessFlag.FINAL);
                 fb.with(ConstantValueAttribute.of(nslots));
               });
-          for (int i = 0; i < models.size(); i++) {
-            final Model one = models.get(i);
+          for (int i = 0; i < ordered.size(); i++) {
+            final Model one = ordered.get(i);
             clb.withMethodBody(
                 one.member,
                 mt("(Lghcjvm/runtime/Bank;)V"),
@@ -576,8 +578,33 @@ public final class Emit {
       throw new IllegalArgumentException("unknown join " + op.label);
     }
     Join j = joins.get(ji);
-    for (int k = 0; k < op.args.length; k++) {
-      copySlot(cob, op.args[k], j.params[k]);
+    int n = op.args.length;
+    if (n != j.params.length) {
+      throw new IllegalArgumentException("jump arity");
+    }
+    // Parallel move. Sequential copySlot clobbers a self-jump that
+    // permutes its own params (F2): k(y,x) became k(y,y).
+    int longBase = 1;
+    int objBase = 1 + 2 * n;
+    for (int k = 0; k < n; k++) {
+      cob.aload(0);
+      loadInt(cob, op.args[k]);
+      cob.invokevirtual(bank(), "getLong", mt("(I)J"));
+      cob.lstore(longBase + 2 * k);
+      cob.aload(0);
+      loadInt(cob, op.args[k]);
+      cob.invokevirtual(bank(), "getObj", mt("(I)Ljava/lang/Object;"));
+      cob.astore(objBase + k);
+    }
+    for (int k = 0; k < n; k++) {
+      cob.aload(0);
+      loadInt(cob, j.params[k]);
+      cob.lload(longBase + 2 * k);
+      cob.invokevirtual(bank(), "setLong", mt("(IJ)V"));
+      cob.aload(0);
+      loadInt(cob, j.params[k]);
+      cob.aload(objBase + k);
+      cob.invokevirtual(bank(), "setObj", mt("(ILjava/lang/Object;)V"));
     }
     cob.goto_(joinLabels.get(ji));
   }
@@ -617,10 +644,10 @@ public final class Emit {
     cob.aload(0);
     loadInt(cob, op.scrut);
     cob.invokevirtual(bank(), "getLong", mt("(I)J"));
-    cob.l2i();
+    // Full 64-bit compare. l2i made 2^32 look like 0# (F1).
+    cob.lstore(1);
     Label def = cob.newLabel();
     Label after = cob.newLabel();
-    List<SwitchCase> cases = new ArrayList<>();
     List<Label> bodies = new ArrayList<>();
     int defAlt = -1;
     boolean needAfter = false;
@@ -637,9 +664,12 @@ public final class Emit {
       }
       Label body = cob.newLabel();
       bodies.add(body);
-      cases.add(SwitchCase.of(Integer.parseInt(tag), body));
+      cob.lload(1);
+      cob.ldc(Long.parseLong(tag));
+      cob.lcmp();
+      cob.ifeq(body);
     }
-    cob.lookupswitch(def, cases);
+    cob.goto_(def);
     for (int a = 0; a < op.alts.size(); a++) {
       if ("__DEFAULT".equals(op.alts.get(a).tag)) {
         continue;

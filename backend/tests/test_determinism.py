@@ -13,6 +13,7 @@ Controls observed failing, then restored:
 
 * a SourceFile attribute built from user.dir + nanoTime()
 * join emission ordered by hash() of the join label
+* method order following block presentation order (F3)
 """
 from __future__ import annotations
 
@@ -60,6 +61,12 @@ def _emit_once(out: Path, cp: Path) -> None:
     from emit.emit import emit_class
 
     c4, c1 = _fixture_blocks()
+    # F3: presentation order is not an input. PYTHONHASHSEED already
+    # varies per run; use it to permute C4Rec's two methods so a
+    # list-order emitter cannot hide behind a fixed fixture.
+    seed = int(os.environ.get("PYTHONHASHSEED", "0") or "0")
+    if seed % 2 == 1:
+        c4 = list(reversed(c4))
     work = Path(os.environ.get("TMPDIR", str(out.parent))) / "emit-work"
     a, _, _ = emit_class(c4, work / "c4", cp)
     b, _, _ = emit_class(c1, work / "c1", cp)
@@ -111,6 +118,32 @@ class DeterminismTests(unittest.TestCase):
             f"sizes={[len(b) for b in blobs]}",
         )
         self.assertEqual(len(blobs), N)
+
+    def test_emit_class_bytes_do_not_depend_on_presentation_order(self) -> None:
+        """F3: emit_class((add, mki)) and emit_class((mki, add)) must match."""
+        from emit.emit import emit_class
+        from lowering.ir import App, Binding, SlotRef
+        from lowering.lower import lower
+
+        add = lower(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        mki = lower(
+            Binding(
+                identity="C1Prim.mkI",
+                slots=("n",),
+                body=App("I#", (SlotRef("n"),)),
+            ),
+            FROZEN,
+        )
+        a, _, _ = emit_class((add, mki), self.work / "ab", self.cp)
+        b, _, _ = emit_class((mki, add), self.work / "ba", self.cp)
+        self.assertEqual(a, b, f"byte-identical=False sizes={len(a)},{len(b)}")
 
 
 if __name__ == "__main__":
