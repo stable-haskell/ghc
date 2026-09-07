@@ -1,0 +1,30 @@
+test_cancellation_reaps_owned_client_process_group (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancellation_reaps_owned_client_process_group) ... ok
+test_complete_tree_invalid_count_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_count_fail_closed) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_observer_return_fail_closed) ... ok
+test_completed_child_skips_observer_and_terminate (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_completed_child_skips_observer_and_terminate) ... ok
+test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_default_callers_use_client_pgid_only) ... FAIL
+test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_injected_complete_tree_observation_drives_process_cap) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_unknown_process_cap_metric_rejected_before_spawn) ... ok
+test_no_NEW_module_lands_ungated (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_no_NEW_module_lands_ungated)
+The ratchet. Triage may shrink the set; nothing may grow it. ... ok
+test_the_pin_does_not_go_stale_when_triage_wires_a_module (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_does_not_go_stale_when_triage_wires_a_module)
+The other direction: a wired module must leave the pin. ... ok
+test_the_pin_is_not_vacuous (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_is_not_vacuous)
+Control. An empty pin would make every assertion below trivially true. ... ok
+test_the_scan_actually_finds_gated_modules (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_scan_actually_finds_gated_modules)
+Control. If the Makefile regex broke, everything would look ungated. ... ok
+test_no_makefile_recipe_sets_the_override (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_no_makefile_recipe_sets_the_override) ... ok
+test_the_comment_that_makes_the_claim_still_exists (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_the_comment_that_makes_the_claim_still_exists)
+--
+test_the_walk_prunes_instead_of_filtering_afterwards (test_validate_handoff_walk.WalkPrunesTests.test_the_walk_prunes_instead_of_filtering_afterwards)
+rglob cannot prune; os.walk can, by assigning to dirnames. ... ok
+
+======================================================================
+FAIL: test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_default_callers_use_client_pgid_only)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor_complete_tree_cap.py", line 56, in test_default_callers_use_client_pgid_only
+    desc.assert_called()
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 918, in assert_called
+    raise AssertionError(msg)
+AssertionError: Expected '_descendant_count' to have been called.
