@@ -346,8 +346,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 20931,
-      "sha256": "d665afbecae53fe48955ce65ce7927a97f3aa503154dd5d4396c53151cd86212"
+      "bytes": 28985,
+      "sha256": "6b5fae88c18d8db9134a63e8bcca2973aaf8c2bd5e92b305ad8d5ecb09a5590d"
     },
     {
       "path": "backend/tests/test_slot_identity.py",

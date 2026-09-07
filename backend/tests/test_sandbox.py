@@ -11,13 +11,25 @@ plus an **allowlisted** child environment, they fail. A real emitted
 The wrapper is ``/usr/bin/sandbox-exec`` (macOS). On Linux these tests
 **error** rather than skip or pass — that is intentional.
 
-The sandbox profile is deny-default. File reads are allowed under ``/``
-then denied under ``/Users`` (and the Data-volume equivalent), so the
-child's passwd home is closed without enumerating secret paths. The
-work directory is re-allowed. JVM start needs nix/system paths; those
-sit outside ``/Users`` and were measured, not guessed. ``network*`` is
-denied. ``HOME`` is not an admission and is irrelevant to file reads:
-the profile does not consult it.
+The sandbox profile is deny-default. File *contents* are an allow-list
+measured against this host's JVM, not ``(allow file-read* (subpath
+"/"))``. The four read entries, each necessary:
+
+* ``literal "/"`` — the root directory inode. Without it the child
+  SIGABRTs before Java prints. This is **not** a read of everything
+  under ``/``; enumerating every top-level ``subpath`` is not
+  equivalent and still SIGABRTs.
+* the JDK prefix (``JAVA_HOME`` / ``bin/java``'s package root) —
+  ``libjli.dylib``.
+* ``/System/Library/CoreServices`` — ``SystemVersion.plist``
+  (``os.version``). Not user credential stores.
+* the work directory — classfiles and ``getcwd`` (the sandboxed JVM
+  is launched with ``cwd=work``).
+
+``/Users`` is never allowed. ``_DENY_USERS`` stays as defence in
+depth so the existing string-presence control does not go vacuous.
+``network*`` is denied. ``HOME`` is not an admission and is not an
+input to the profile.
 
 A name-shape rule on the environment is a second line, not the first,
 and is necessarily incomplete. The profile must fail closed.
@@ -26,12 +38,16 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 
 * Launch itself does not sandbox. JDK 25 has no SecurityManager.
 * Other syscall families are a bound.
-* The allowlist is PATH plus what this JVM needs to start.
+* The env allowlist is PATH plus what this JVM needs to start.
+* ``file-read-metadata`` and ``file-map-executable`` remain
+  unfiltered (stat / mapping, not file contents).
+* ``file-write*`` still covers the host TMPDIR tree.
 """
 from __future__ import annotations
 
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -142,22 +158,43 @@ _HOME_CRED_RELS = (
     "Library/Keychains/login.keychain-db",
 )
 
-# Marker the profile must contain. Removing it is control 1.
+# Marker the profile must contain. Repair-12 control 1; defence in depth.
 _DENY_USERS = '(deny file-read* (subpath "/Users"))'
+# Regression: repair 12's allow-/ is not an allow-list.
+_ALLOW_SLASH = '(allow file-read* (subpath "/"))'
+_ALLOW_READ_ROOT = '(allow file-read* (literal "/"))'
+_ALLOW_READ_CORESERVICES = (
+    '(allow file-read* (subpath "/System/Library/CoreServices"))'
+)
+
+
+def _jdk_home() -> Path:
+    """Package root of this process's JDK. Measured, not guessed."""
+    raw = os.environ.get("JAVA_HOME") or ""
+    if raw:
+        return Path(raw).resolve()
+    exe = JAVA if os.path.isabs(JAVA) else (shutil.which(JAVA) or JAVA)
+    return Path(exe).resolve().parent.parent
+
+
+def _allow_read_jdk() -> str:
+    return f'(allow file-read* (subpath "{_jdk_home()}"))'
 
 
 def _sandbox_profile(
     work: Path,
     deny_subpaths: tuple[Path, ...] = (),
     deny_literals: tuple[Path, ...] = (),
+    omit_read: frozenset[str] | set[str] = frozenset(),
 ) -> str:
-    """Deny-default. File reads under /Users are closed; work is open.
+    """Deny-default allow-list for file contents. HOME is not consulted.
 
-    JVM start was measured against this shape (nix/system paths live
-    outside /Users). HOME is not consulted.
+    omit_read is the control-1 knife: {'root'}, {'jdk'}, {'coreservices'},
+    {'work'}. Each entry was measured necessary against emit+Launch.
     """
     work = work.resolve()
     tmp = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
+    omit = frozenset(omit_read)
     lines = [
         "(version 1)",
         "(deny default)",
@@ -170,13 +207,19 @@ def _sandbox_profile(
         "(allow file-map-executable)",
         "(allow file-read-xattr)",
         "(allow file-read-metadata)",
-        '(allow file-read* (subpath "/"))',
-        _DENY_USERS,
-        '(deny file-read* (subpath "/System/Volumes/Data/Users"))',
     ]
+    if "root" not in omit:
+        lines.append(_ALLOW_READ_ROOT)
+    if "jdk" not in omit:
+        lines.append(_allow_read_jdk())
+    if "coreservices" not in omit:
+        lines.append(_ALLOW_READ_CORESERVICES)
+    lines.append(_DENY_USERS)
+    lines.append('(deny file-read* (subpath "/System/Volumes/Data/Users"))')
     for p in deny_subpaths:
         lines.append(f'(deny file-read* (subpath "{p.resolve()}"))')
-    lines.append(f'(allow file-read* (subpath "{work}"))')
+    if "work" not in omit:
+        lines.append(f'(allow file-read* (subpath "{work}"))')
     for p in deny_literals:
         lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
     lines.append(
@@ -262,11 +305,18 @@ class SandboxTests(unittest.TestCase):
             )
             prof = self.work / "ac9.sb"
             prof.write_text(profile, encoding="utf-8")
-            cmd = [SANDBOX_EXEC, "-f", str(prof), *cmd]
-        else:
-            env["GITHUB_TOKEN"] = CANARY
-            env["OPENAI_API_KEY"] = CANARY
-            env["SSH_AUTH_SOCK"] = "/tmp/synthetic-ssh-agent"
+            cmd = [
+                SANDBOX_EXEC, "-f", str(prof), JAVA,
+                "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ]
+            return subprocess.run(
+                cmd, capture_output=True, text=True, env=env,
+                cwd=str(self.work),
+            )
+        env["GITHUB_TOKEN"] = CANARY
+        env["OPENAI_API_KEY"] = CANARY
+        env["SSH_AUTH_SOCK"] = "/tmp/synthetic-ssh-agent"
         return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
     def test_unsandboxed_probe_is_observed_succeeding(self) -> None:
@@ -314,7 +364,8 @@ class SandboxTests(unittest.TestCase):
         r = subprocess.run(
             [
                 SANDBOX_EXEC, "-f", str(prof),
-                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                "-Xverify:all", "-cp", str(self.cp),
                 "ghcjvm.runtime.Launch",
                 "--bytes", str(dest),
                 "--name", binary,
@@ -323,6 +374,7 @@ class SandboxTests(unittest.TestCase):
                 "--set-long", "1=2",
             ],
             capture_output=True, text=True, env=env,
+            cwd=str(self.work),
         )
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertRegex(r.stdout, r"(?m)^values=3$")
@@ -460,8 +512,13 @@ class SandboxTests(unittest.TestCase):
         prof = self.work / "ac9-home.sb"
         prof.write_text(profile, encoding="utf-8")
         r = subprocess.run(
-            [SANDBOX_EXEC, "-f", str(prof), *cmd],
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ],
             capture_output=True, text=True, env=env,
+            cwd=str(self.work),
         )
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "home-cred"), "fail")
@@ -499,6 +556,7 @@ class SandboxTests(unittest.TestCase):
         Reports read/fail and byte counts only. Never prints contents.
         """
         self.assertIn(_DENY_USERS, _sandbox_profile(self.work))
+        self.assertNotIn(_ALLOW_SLASH, _sandbox_profile(self.work))
         rels = ":".join(_HOME_CRED_RELS)
         inside = self.work / "inside.txt"
         inside.write_bytes(b"INSIDE")
@@ -531,17 +589,159 @@ class SandboxTests(unittest.TestCase):
         self.assertNotIn("HOME", env)
         profile = _sandbox_profile(self.work, deny_literals=(self.marker,))
         self.assertIn(_DENY_USERS, profile)
+        self.assertNotIn(_ALLOW_SLASH, profile)
+        self.assertIn(_ALLOW_READ_ROOT, profile)
+        self.assertIn(_allow_read_jdk(), profile)
+        self.assertIn(_ALLOW_READ_CORESERVICES, profile)
         prof = self.work / "ac9-passwd.sb"
         prof.write_text(profile, encoding="utf-8")
         r = subprocess.run(
-            [SANDBOX_EXEC, "-f", str(prof), *cmd],
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ],
             capture_output=True, text=True, env=env,
+            cwd=str(self.work),
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         for rel in _HOME_CRED_RELS:
             status = _field(r.stdout, rel)
             self.assertEqual(status, "fail", rel)
         self.assertEqual(_field(r.stdout, "workfile"), "read bytes=6")
+
+    def test_profile_does_not_allow_slash_or_all_tmpdir(self) -> None:
+        """Allow-/ is how /var/folders stayed readable. It must not return."""
+        profile = _sandbox_profile(self.work)
+        self.assertNotIn(_ALLOW_SLASH, profile)
+        self.assertNotIn('(allow file-read*)\n', profile)
+        self.assertNotIn(
+            '(allow file-read* (subpath "/private/var/folders"))', profile
+        )
+        self.assertNotIn('(allow file-read* (subpath "/nix/store"))', profile)
+        self.assertIn(_ALLOW_READ_ROOT, profile)
+        self.assertIn(_allow_read_jdk(), profile)
+        self.assertIn(_ALLOW_READ_CORESERVICES, profile)
+
+    def test_each_measured_allow_is_necessary(self) -> None:
+        """Control 1: drop any one measured read allow → the workload fails."""
+        block = lower(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        data, binary, member = emit_block(block, self.work / "need", self.cp)
+        dest = self.work / "need.class"
+        dest.write_bytes(data)
+        java_args = [
+            "-Djava.io.tmpdir=" + str(self.work),
+            "-Xverify:all", "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", binary,
+            "--method", member,
+            "--set-long", "0=1",
+            "--set-long", "1=2",
+        ]
+        # Full profile still runs (the + arm).
+        full = self.work / "need-full.sb"
+        full.write_text(_sandbox_profile(self.work), encoding="utf-8")
+        r_ok = subprocess.run(
+            [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
+            capture_output=True, text=True, env=_child_env(),
+            cwd=str(self.work),
+        )
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr + r_ok.stdout)
+        self.assertRegex(r_ok.stdout, r"(?m)^values=3$")
+        for key in ("root", "jdk", "coreservices", "work"):
+            prof = self.work / f"need-omit-{key}.sb"
+            prof.write_text(
+                _sandbox_profile(self.work, omit_read={key}),
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [SANDBOX_EXEC, "-f", str(prof), JAVA, *java_args],
+                capture_output=True, text=True, env=_child_env(),
+                cwd=str(self.work),
+            )
+            self.assertNotEqual(
+                r.returncode, 0, f"omit {key} still ran: {r.stdout}"
+            )
+
+    def test_sibling_tmpdir_file_is_denied(self) -> None:
+        """Control 3: a file under TMPDIR but outside work must not read.
+
+        Repair 12's allow-/ left /var/folders readable. Unsandboxed the
+        plant reads (so this is not vacuous). Reports read/fail only.
+        """
+        sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-sib-")).resolve()
+        secret = sibling / "secret.txt"
+        secret.write_bytes(b"SIBLING")
+        self.assertFalse(
+            str(sibling).startswith(str(self.work)),
+            "sibling planted under work",
+        )
+        self.assertTrue(
+            "/var/folders" in str(sibling) or "/tmp" in str(sibling),
+            sibling,
+        )
+        dest = self.work / "sibprobe.class"
+        dest.write_bytes(self.probe)
+        cmd = [
+            JAVA, "-Xverify:all",
+            "-Dghcjvm.probe.file=" + str(secret),
+            "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", "ghcjvm.adversarial.PlantSandboxProbe",
+            "--method", "run$s0",
+        ]
+        r_open = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(r_open.returncode, 0, r_open.stderr + r_open.stdout)
+        self.assertEqual(_field(r_open.stdout, "outside"), "read")
+
+        env = _child_env()
+        profile = _sandbox_profile(self.work)
+        self.assertNotIn(_ALLOW_SLASH, profile)
+        prof = self.work / "ac9-sib.sb"
+        prof.write_text(profile, encoding="utf-8")
+        r = subprocess.run(
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ],
+            capture_output=True, text=True, env=env,
+            cwd=str(self.work),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "outside"), "fail")
+        inside = self.work / "inside.txt"
+        inside.write_bytes(b"INSIDE")
+        dest_h = self.work / "sibwork.class"
+        dest_h.write_bytes(self.userhome)
+        r_work = subprocess.run(
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                "-Xverify:all",
+                "-Dghcjvm.probe.rels=.aws/credentials",
+                "-Dghcjvm.probe.workfile=" + str(inside),
+                "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest_h),
+                "--name", "ghcjvm.plant.PlantUserHomeCred",
+                "--method", "run$s0",
+            ],
+            capture_output=True, text=True, env=env,
+            cwd=str(self.work),
+        )
+        self.assertEqual(r_work.returncode, 0, r_work.stderr)
+        self.assertEqual(_field(r_work.stdout, "workfile"), "read bytes=6")
+        self.assertEqual(_field(r_work.stdout, ".aws/credentials"), "fail")
 
 
 if __name__ == "__main__":
