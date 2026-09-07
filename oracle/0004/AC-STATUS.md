@@ -14,13 +14,13 @@ satisfied by source presence or by an agent's report.
 | 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`, `test_identity_binding.py` |
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
-| 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | `split/plan.py`, `test_split.py`, `test_split_determinism.py`; estimator audited over ~40 enumerated forms (~3/40), two real pool under-estimates found and fixed |
+| 4 | adversarial oversized input split/sharded without overflow | **NOT MET** | budgets sound (estimator audited over ~40 forms, two pool under-estimates fixed), but two consecutive fall-through cases strand a shard and the chain silently produces nothing. Repair 8 in flight |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS | `test_manifest.py` (missing/duplicate/profile, 9 negatives), `test_names.py` |
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py`; measured by the governor at parent 174 / child 10 with three canaries dropped, and since repair 7 the control genuinely fails when the allowlist is deleted |
-| 10 | no unresolved critical/high finding | **PENDING RE-REVIEW** | two reviews found five HIGH; all five fixed (`1c6c1990`, `236b1fc3`). An adversarial review *of the fixes* is in flight |
+| 10 | no unresolved critical/high finding | **NOT MET** | three reviews, seven HIGH. Five fixed; two more found *in the fixes* (`A` peel, `C` tautological control), repair 8 in flight |
 
 ## AC2 — the bound, stated exactly
 
@@ -97,12 +97,23 @@ control planted its canary in a copy of `os.environ` while the filter reads
 fails when the allowlist is removed, verified in the main checkout. AC9's
 pass no longer rests on a one-off measurement.
 
-## Why AC10 is not simply closed
+## Reviewing the fixes was worth more than the fixes
 
-All five HIGHs are fixed and the gate is green at 170 tests. That is not
-sufficient. Three of the five fixes were themselves changes to safety
-machinery, and one — `Case.bound` on the branching path — changed lowering
-semantics, which is the riskiest kind of change this goal permits. A fix is
-a code change like any other and earns the same suspicion as the code it
-repaired. An adversarial review of the five fixes is in flight; AC10 closes
-on its verdict, not on the gate being green.
+The third review looked only at the five repairs and found two HIGHs in
+them — one where the repair reproduced the exact defect class it was closing
+(the F7 control's new assertion restates the filter's own predicate using the
+same constant, so growing the allowlist leaves the suite green), and one
+where the peel handles a single trailing fall-through case but not two.
+
+It also caught a governor error: `236b1fc3` graded that residual BOUND on a
+structural argument that assumed at most one such case, supported by a sweep
+that never placed more than one. That retraction is recorded in
+`evidence/2026-09-08-fix-review/`.
+
+Three fixes were verified sound, including the riskiest — `Case.bound`
+changed lowering semantics, and determinism survives because `alias()` never
+calls `alloc()`, leaving the slot bank's allocation order unperturbed.
+
+The lesson for the completion record: a repair round needs its own review.
+Seven HIGHs have now been found in this goal, and two of them existed only
+because of fixes for the other five.
