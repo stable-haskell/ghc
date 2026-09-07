@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `19743294`, not from commit
+Everything below is derived from the tree at `e000a8b7`, not from commit
 prose. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
 ~3/N and never establish zero.
 
-One row is open at the time of writing and is marked so. A row is not
+No row is open at the time of writing. A row is not
 satisfied by source presence or by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
@@ -15,11 +15,11 @@ satisfied by source presence or by an agent's report.
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`, N=20, ~3/20; control evidence below |
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py` incl. planted-unverified refusal |
 | 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator audited over ~40 forms (~3/40), two pool under-estimates fixed; the peel is now a loop and `check_plan` refuses a non-final shard ending on a non-terminating case. No stranding at ncase 1/2/3/5 |
-| 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
-| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; control in `test_lower.py` |
+| 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17 tests), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
+| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; behavioural control in `test_emit.py` (`PlantClinitCaf` -> `refused=clinit`); `test_lower.py` holds only the type-level check |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, 17 tests. Env: an allowlist of **17** names plus `LC_*`; a planted credential reaches nothing, and the control fails when the allowlist grows. Files: a measured read set (JDK home, CoreServices, work dir), so `$TMPDIR` outside the work dir is now denied. **Bounds**: macOS-only; `file-read-metadata` and `file-map-executable` unfiltered; `file-write*` still covers the host TMPDIR tree; `Launch` itself is not sandboxed; the JDK path assumes a nix Temurin layout |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **24** tests. Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch (declared, not closed); hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
 | 10 | no unresolved critical/high finding | PASS-WITH-BOUND | **four Fable reviews; the fourth found no HIGH in the code.** HIGH-A, HIGH-H, MEDIUM-J, HIGH-M all closed with failing mutation controls. Bound: ~3/437 over the fourth review's sweep, plus each round's own N. Repair 14 (write-bounding) and repair 15 (MEDIUM-N/O) are **not** covered by that verdict and need their own review |
 
 ## AC2 — the bound, stated exactly
@@ -68,7 +68,7 @@ The verdict is PASS-WITH-BOUND, not PASS: ~40 enumerated forms bound the
 defect rate at ~3/40. The minimum code margin is 11 bytes, at `RETURN 0` —
 thin enough that a later change could erase it without any test noticing.
 
-## AC10 — not met at this commit
+## AC10 — where it stands
 
 Two independent reviews on different axes returned five HIGHs between them.
 Running one reviewer would have found at most three; neither axis subsumes

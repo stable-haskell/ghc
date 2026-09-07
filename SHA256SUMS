@@ -6845,7 +6845,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-d2f135594c6e3b5368b32527379028093dfa336a823e3df5fe805d49c623c846  oracle/0004/AC-STATUS.md
+47a02d322b8097990364f7d9b102dc50c0ec9458ad7107dfab92c21594cdd954  oracle/0004/AC-STATUS.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6871,6 +6871,7 @@ d8f6c31098c46dacaf364152df39ed1c584c81a74eda4d082c6c5043f6217316  oracle/0004/ev
 63f5a4be2b9880ec7404a34b442ba209dd99c1b6c24cd43ae358e7682b4208c6  oracle/0004/evidence/2026-09-08-detached-clean-checkout/check-report-main.log
 d4ab876d39c2b5396d55b678d494140faaefb9c4bba12cb74e78e78eae62f8e5  oracle/0004/evidence/2026-09-08-detached-clean-checkout/check-report.log
 cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a  oracle/0004/evidence/2026-09-08-fix-review/REPORT.md
+4676fa8de3584b235a25be4a37b6ac2ce80b02b175190c2bf188e85d2004d7f4  oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md
 35f5bde6b63d1317f13d6080a9269d0998d00042137fd0c9186ec14b08a87f14  oracle/0004/evidence/2026-09-08-test-count-correction/REPORT.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
