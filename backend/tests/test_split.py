@@ -229,6 +229,64 @@ class JoinLocalTests(unittest.TestCase):
                 for lab in jump_targets(j.body):
                     self.assertIn(lab, have)
 
+    def test_jump_nested_in_a_case_alt_stays_in_the_same_shard(self) -> None:
+        """MEDIUM-N: jump_targets must descend into CASE alts.
+
+        Removing the OpCase branch from jump_targets used to leave the
+        suite green. A JUMP inside a CASE in shard 0 must keep join k
+        on shard 0; the jump path and the fall-through path both run.
+        """
+        n = N_OVER
+        ops: list = [
+            OpCase(
+                0,
+                (
+                    ("0#", (OpJump("k", (1,)),)),
+                    ("__DEFAULT", ()),
+                ),
+            ),
+        ]
+        ops.extend(OpApply("+#", (0, 1), (1,)) for _ in range(n))
+        ops.append(OpReturn((1,)))
+        block = _named_block(
+            tuple(ops),
+            joins=(Join("k", (2,), (OpReturn((2,)),)),),
+        )
+        plan = plan_block(block)
+        self.assertGreater(len(plan.shards), 1)
+        s0 = plan.shards[0]
+        self.assertIn("k", {j.label for j in s0.block.joins})
+        self.assertIn("k", jump_targets(s0.block.body))
+        work = Path(tempfile.mkdtemp(prefix="jvm-ncasej-"))
+        cp = compile_skeleton(work / "cp")
+        data, binary, members = emit_class(
+            plan.blocks,
+            work / "nj",
+            cp,
+            continues=tuple(s.continue_to for s in plan.shards),
+        )
+        dest = work / "nj.class"
+        dest.write_bytes(data)
+
+        def run(slot0: str, slot1: str) -> str:
+            r = subprocess.run(
+                [
+                    JAVA, "-Xverify:all", "-cp", str(cp),
+                    "ghcjvm.runtime.Launch",
+                    "--bytes", str(dest),
+                    "--name", binary,
+                    "--method", members[0],
+                    "--set-long", "0=" + slot0,
+                    "--set-long", "1=" + slot1,
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            return _field(r.stdout, "values")
+
+        self.assertEqual(run("0", "1"), "1")
+        self.assertEqual(run("1", "0"), str(n))
+
     def test_planted_join_crossing_is_observed_failing(self) -> None:
         """Control: JUMP in shard 0, join body in shard 1."""
         jump_only = _named_block((OpJump("k", (1,)),), (), shard=0)
@@ -659,14 +717,27 @@ class FinalShardTerminationTests(unittest.TestCase):
 
 class UnusedJoinTests(unittest.TestCase):
     def test_unused_join_that_does_not_fit_is_dropped(self) -> None:
-        """Empty-bodied final shard used to fall into the unused join."""
+        """Empty-bodied final shard used to fall into the unused join.
+
+        The unused join must fit as a shard of its own (so reverting the
+        drop is not a SPLIT_BLOCK_MAX refusal of a 35840-byte join) but
+        not fit merged into the last group.
+        """
+        from split.plan import _group_cost
+
         n = N_OVER
         ops = [OpApply("+#", (0, 1), (1,)) for _ in range(n)]
         ops.append(OpReturn((1,)))
+        n_join = SPLIT_BLOCK_MAX // 48
         fat = tuple(
-            [OpApply("+#", (0, 1), (1,)) for _ in range(n)] + [OpReturn((1,))]
+            [OpApply("+#", (0, 1), (1,)) for _ in range(n_join)]
+            + [OpReturn((1,))]
         )
-        block = _named_block(tuple(ops), joins=(Join("unused", (0,), fat),))
+        unused = Join("unused", (0,), fat)
+        self.assertLessEqual(
+            _group_cost([], (unused,), False), SPLIT_BLOCK_MAX, "join must fit alone"
+        )
+        block = _named_block(tuple(ops), joins=(unused,))
         plan = plan_block(block)
         self.assertGreater(len(plan.shards), 1)
         for s in plan.shards:
@@ -696,6 +767,26 @@ class UnusedJoinTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "values"), str(n))
+
+
+class UnsplitShardIndexTests(unittest.TestCase):
+    def test_unsplit_nonzero_shard_message_expects_s0(self) -> None:
+        """LOW-P: emit_block of lower(..., shard=3) must name the mismatch."""
+        block = lower(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+            shard=3,
+        )
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(block, Path(tempfile.mkdtemp(prefix="jvm-s3-")) / "x")
+        msg = str(ctx.exception)
+        self.assertIn("not dense", msg)
+        self.assertIn("3", msg)
+        self.assertIn("expects shard 0", msg)
 
 
 class EstimateBoundTests(unittest.TestCase):

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7515,
+  "file_count": 7516,
   "files": [
     {
       "path": ".envrc",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 18946,
-      "sha256": "bb2bac6230ece3ffe2e1ff7b0644eb6946574fc497f0e8ddfa64fc03e8abb1e9"
+      "bytes": 19185,
+      "sha256": "4b12d5a72c44d2a2f7bd95223160d2a0e4e2535c95e23c5d24b939dadd6a68c2"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -248,6 +248,11 @@
       "path": "backend/tests/plant/PlantIdentity.java",
       "bytes": 611,
       "sha256": "a00500d1be9bbc095e554c1b16bb7c49e81eaff297208463683ff86909d1f33d"
+    },
+    {
+      "path": "backend/tests/plant/PlantListDir.java",
+      "bytes": 858,
+      "sha256": "6f54cd604d74d61fa68773a2fef14934334c3be2dec1346afdda931cef3ec9f8"
     },
     {
       "path": "backend/tests/plant/PlantNoStackMap.java",
@@ -351,8 +356,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 35938,
-      "sha256": "c670f54fe03086ab2e041b62206a51a06c62d14b09b2302ae53dd90bd0b42056"
+      "bytes": 41431,
+      "sha256": "818d35551b84714a9026dad5dd26feff9f7e484e63f07d380aca7477a0a8eb99"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -366,8 +371,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 41973,
-      "sha256": "c3b260ec0cf41797e91d57c22cfbc22681227a1a74ce1331bfa7c9e971d3e95b"
+      "bytes": 45259,
+      "sha256": "4373831b48c8b4f7c10b08c233b8d2f97b2a5769bbcbbb643553244990440cc6"
     },
     {
       "path": "backend/tests/test_split_determinism.py",

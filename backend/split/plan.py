@@ -424,7 +424,14 @@ def check_plan(plan: Plan, *, budgets: bool = True) -> None:
         raise Refusal("empty plan")
     for i, s in enumerate(plan.shards):
         if s.index != i:
-            raise Refusal(f"shard indices are not dense: {s.index} at {i}")
+            extra = ""
+            if len(plan.shards) == 1 and i == 0 and s.index != 0:
+                extra = (
+                    f"; unsplit emit of $s{s.index} expects shard 0"
+                )
+            raise Refusal(
+                f"shard indices are not dense: {s.index} at {i}{extra}"
+            )
         if budgets:
             cont_cost = COST_CONTINUE if s.continue_to else 0
             est = estimate_block(s.block) + cont_cost

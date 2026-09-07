@@ -26,8 +26,10 @@ measured against this host's JVM, not ``(allow file-read* (subpath
 * the work directory — classfiles and ``getcwd`` (the sandboxed JVM
   is launched with ``cwd=work``).
 
-``/Users`` is never allowed. ``_DENY_USERS`` stays as defence in
-depth so the existing string-presence control does not go vacuous.
+``/Users`` is never allowed. ``_DENY_USERS`` defends against a
+future allow of a ``/Users`` subpath; deny-by-default already
+covers a bare read. The suite lists the real passwd home (no
+dotfile dependence) and checks allow-before-deny.
 ``network*`` is denied. ``HOME`` is not an admission and is not an
 input to the profile.
 
@@ -267,6 +269,7 @@ class SandboxTests(unittest.TestCase):
             HERE / "plant" / "PlantHomeCred.java",
             HERE / "plant" / "PlantUserHomeCred.java",
             HERE / "plant" / "PlantSandboxWrite.java",
+            HERE / "plant" / "PlantListDir.java",
         ]
         r = subprocess.run(
             [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp),
@@ -286,6 +289,9 @@ class SandboxTests(unittest.TestCase):
         ).read_bytes()
         cls.writeplant = (
             cls.cp / "ghcjvm" / "plant" / "PlantSandboxWrite.class"
+        ).read_bytes()
+        cls.listdir = (
+            cls.cp / "ghcjvm" / "plant" / "PlantListDir.class"
         ).read_bytes()
         cls.marker = cls.work / "outside" / "secret.txt"
         cls.marker.parent.mkdir(parents=True)
@@ -326,6 +332,44 @@ class SandboxTests(unittest.TestCase):
         env["OPENAI_API_KEY"] = CANARY
         env["SSH_AUTH_SOCK"] = "/tmp/synthetic-ssh-agent"
         return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+    def test_no_read_allow_under_users_follows_the_deny(self) -> None:
+        """sandbox-exec is last-match: an allow after the deny wins.
+
+        Measured: with an allow appended after ``_DENY_USERS`` a home
+        directory still lists (count=252). No profile structure prevents
+        that, so the protection is that nothing under /Users is appended
+        after it. This asserts order, and says so rather than implying it
+        checks behaviour.
+
+        The work-directory allow legitimately follows the deny -- it lives
+        under $TMPDIR, which is /private/var/folders here. That is the
+        latent condition this pins: **if $TMPDIR were under /Users, the
+        work allow would re-open the home**, because it comes last. The
+        guard is that no rule after the deny names a /Users path.
+
+        Guards the change AC9's bound already names: a non-nix JDK under
+        $HOME needing a read allow. Does NOT cover a caller appending
+        lines outside the profile builder.
+        """
+        work = self.work / "order"
+        work.mkdir(exist_ok=True)
+        lines = [ln for ln in _sandbox_profile(work).splitlines() if ln.strip()]
+        self.assertIn(_DENY_USERS, lines)
+        tail = lines[lines.index(_DENY_USERS) + 1 :]
+        offenders = [
+            ln for ln in tail
+            if "allow file-read" in ln and '"/Users' in ln
+        ]
+        self.assertEqual(offenders, [], f"read allow under /Users after the deny: {offenders}")
+
+    def test_the_work_directory_is_not_under_users(self) -> None:
+        """The premise the rule above rests on, asserted rather than assumed."""
+        self.assertFalse(
+            str(self.work.resolve()).startswith("/Users/"),
+            f"work dir {self.work} is under /Users; the trailing work allow "
+            "would defeat the /Users deny",
+        )
 
     def test_unsandboxed_probe_is_observed_succeeding(self) -> None:
         """Control. If this is silent, the sandbox test is vacuous."""
@@ -649,6 +693,83 @@ class SandboxTests(unittest.TestCase):
             status = _field(r.stdout, rel)
             self.assertEqual(status, "fail", rel)
         self.assertEqual(_field(r.stdout, "workfile"), "read bytes=6")
+
+    def _listdir_cmd(self, directory: Path) -> list[str]:
+        dest = self.work / "listdir.class"
+        dest.write_bytes(self.listdir)
+        return [
+            JAVA, "-Xverify:all",
+            "-Dghcjvm.probe.listdir=" + str(directory),
+            "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", "ghcjvm.plant.PlantListDir",
+            "--method", "run$s0",
+        ]
+
+    def _run_listdir(
+        self, directory: Path, profile: str, *, sandboxed: bool
+    ) -> subprocess.CompletedProcess:
+        cmd = self._listdir_cmd(directory)
+        if not sandboxed:
+            return subprocess.run(cmd, capture_output=True, text=True)
+        prof = self.work / "ac9-listdir.sb"
+        prof.write_text(profile, encoding="utf-8")
+        return subprocess.run(
+            [
+                SANDBOX_EXEC, "-f", str(prof),
+                JAVA, "-Djava.io.tmpdir=" + str(self.work),
+                *cmd[1:],
+            ],
+            capture_output=True, text=True, env=_child_env(),
+            cwd=str(self.work),
+        )
+
+    def test_passwd_home_list_fails_sandboxed_succeeds_open(self) -> None:
+        """Real /Users path, no dotfile dependence. listdir count/fail only."""
+        home = self.passwd_home
+        self.assertTrue(str(home).startswith("/Users"), home)
+        r_open = self._run_listdir(home, "", sandboxed=False)
+        self.assertEqual(r_open.returncode, 0, r_open.stderr + r_open.stdout)
+        status = _field(r_open.stdout, "listdir")
+        self.assertIsNotNone(status)
+        self.assertTrue(status.startswith("ok count="), status)
+        self.assertGreater(int(status[len("ok count="):]), 0)
+        r = self._run_listdir(home, _sandbox_profile(self.work), sandboxed=True)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "listdir"), "fail")
+
+    def test_users_deny_beats_an_allow_placed_before_it(self) -> None:
+        """_DENY_USERS is load-bearing against a /Users allow before it.
+
+        Deny-by-default already blocks a bare read. Inserting an allow
+        *before* the deny must still fail; the same allow with the deny
+        removed must list. That is behavioural, not string presence.
+        """
+        home = self.passwd_home
+        allow = f'(allow file-read* (subpath "{home}"))'
+        production = _sandbox_profile(self.work)
+        if _DENY_USERS in production:
+            before = production.replace(
+                _DENY_USERS, allow + "\n" + _DENY_USERS
+            )
+            no_deny = production.replace(_DENY_USERS + "\n", allow + "\n")
+        else:
+            before = production.replace(
+                _ALLOW_READ_CORESERVICES,
+                _ALLOW_READ_CORESERVICES + "\n" + allow,
+            )
+            no_deny = before
+        r_before = self._run_listdir(home, before, sandboxed=True)
+        self.assertEqual(r_before.returncode, 0, r_before.stderr)
+        self.assertEqual(_field(r_before.stdout, "listdir"), "fail")
+
+        self.assertNotIn(_DENY_USERS, no_deny)
+        r_read = self._run_listdir(home, no_deny, sandboxed=True)
+        self.assertEqual(r_read.returncode, 0, r_read.stderr + r_read.stdout)
+        status = _field(r_read.stdout, "listdir")
+        self.assertIsNotNone(status)
+        self.assertTrue(status.startswith("ok count="), status)
 
     def test_profile_does_not_allow_slash_or_all_tmpdir(self) -> None:
         """Allow-/ is how /var/folders stayed readable. It must not return."""
