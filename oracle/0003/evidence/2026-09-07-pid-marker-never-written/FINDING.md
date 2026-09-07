@@ -104,3 +104,50 @@ The gate's ~25% failure rate is **not** a property of running the full
 `check-report`. It is the same rate in isolation. Every hypothesis that
 depended on cross-check interaction — including my own, twice — was explaining
 a phenomenon that does not require the gate at all.
+
+---
+
+# Fixed, and measured — with the honest bound
+
+The leader now waits for the marker it is the precondition for, in **both**
+modules that build this script (`test_d9c_p0_slice2_parent_red_characterization`
+and `test_d9c_p0_slice2_stable_supervisor`):
+
+```python
+# was: os._exit(0) immediately after the fork
+_d = time.time() + 10.0
+while time.time() < _d:
+    try:
+        if open(pid_path).read().strip():
+            break
+    except OSError:
+        pass
+    time.sleep(0.01)
+os._exit(0)
+```
+
+## Result
+
+```
+before the fix   2 failures / 8 draws   (25%, both modes)
+after the fix    0 failures / 12 draws
+```
+
+## What that does and does not establish
+
+**Does not:** establish zero. The rule of three bounds the rate at ~3/12 = 25%,
+which on its own says nothing at all.
+
+**Does:** support improvement, by the sharper test. If the rate were still 25%,
+the chance of twelve consecutive clean draws is `0.75^12 = 3.2%`. That is
+evidence, not proof.
+
+I am stating both because this investigation has twice recorded a clean run of
+draws as an exclusion and been wrong — 0/8 read as "excluded" when it carried a
+10% probability, and 0/32 read as "never reproduces in isolation" when a later
+draw reproduced it. The bound and the likelihood answer different questions and
+both belong here.
+
+**The real test is the gate over time.** Mode 1 (`retain_incomplete` at line
+4555) is untouched by this fix and remains open; it fired on draw 5 of the
+before-set and is not explained by the fixture race.

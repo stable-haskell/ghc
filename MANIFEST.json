@@ -33871,8 +33871,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-pid-marker-never-written/FINDING.md",
-      "bytes": 4352,
-      "sha256": "0ce4ca2ee88e8bccbf411415ccd6f04b924df8f3c784266ab387c2366874e806"
+      "bytes": 5852,
+      "sha256": "cd580c20a077d042da6173328c013fdadf9f5995353d5546e9de284b33dd93dc"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt",
@@ -36161,13 +36161,13 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py",
-      "bytes": 7195,
-      "sha256": "5013d7784a3a34934bb244ad8e44d52e130456239af202adf7b203d352380190"
+      "bytes": 8001,
+      "sha256": "7263aae4c6e2ca3afb5dbe8d3ea2b25bacd1f5a35d37630a0625c4651bca9ee1"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 237746,
-      "sha256": "2086e4a8fd44f4bf9dae1314268fdd0125ebb3ed1dc68384cf42b956307adfaa"
+      "bytes": 238552,
+      "sha256": "e1c533ea0de1d15aa7ad33f2258fd58977f35eecc7e7dc5a69a390b0fa6dcd88"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",

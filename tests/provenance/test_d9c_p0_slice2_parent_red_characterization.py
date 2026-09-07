@@ -33,6 +33,21 @@ def _leader_exit_with_descendant_script(pid_path: str) -> str:
         f"    open({pid_path!r}, 'w').write(str(os.getpid()))\n"
         "    time.sleep(60)\n"
         "    sys.exit(0)\n"
+        # The leader used to os._exit(0) immediately, which raced the
+        # grandchild's write against the supervisor's group reap: the reap
+        # begins the moment the leader exits, the grandchild ignores SIGTERM so
+        # reaping it means SIGKILL, and under load the kill landed before the
+        # write. Measured at 25% in isolation, surfacing as int('') in one test
+        # and "pid marker never written" in another after a 2 s poll.
+        # The leader now waits for the marker it is the precondition for.
+        f"_d = time.time() + 10.0\n"
+        f"while time.time() < _d:\n"
+        f"    try:\n"
+        f"        if open({pid_path!r}).read().strip():\n"
+        f"            break\n"
+        f"    except OSError:\n"
+        f"        pass\n"
+        f"    time.sleep(0.01)\n"
         "os._exit(0)\n"
     )
 
