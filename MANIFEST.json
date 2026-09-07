@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7420,
+  "file_count": 7421,
   "files": [
     {
       "path": ".envrc",
@@ -268,6 +268,11 @@
       "path": "docs/testing/GOAL-0003-FREEZE.md",
       "bytes": 4734,
       "sha256": "c459b95e3d55daaf98602963ceba259154bd6503eec76a76daf8153b55f26c04"
+    },
+    {
+      "path": "docs/testing/GOAL-0004-FREEZE.md",
+      "bytes": 3907,
+      "sha256": "2fe4d8fd2fda394219f5b40b296f8397229f01fb7a937edc257bf2f0f10584c4"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
