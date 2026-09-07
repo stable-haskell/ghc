@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7410,
+  "file_count": 7411,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "d0cc46a1184a104cbfd47495fd1d26e9a7ed1700b887596d4ef96c8d49b7f0ee"
+      "sha256": "392913ee5a9fc6b95cff26998a83f9111d4e69cbb0b8ee565e02c8a8916b279a"
     },
     {
       "path": "README.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 9514,
-      "sha256": "34147916f036c55a78ce2fa4710d77923ebbae6b62335e74e6ed47287928a208"
+      "sha256": "c85cc97f3125b160919ebb052948f7609a1a0d7c5a21c16e296ece8018cce7b1"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "1bb47424d450ebecb3ec17cc264d4006664573e3d59f7301adab2dae8fe7bed9"
+      "sha256": "87b9c2a76378960794e1051d13b5239cd4682fc2906860e3f6ae3586bdaa3e0b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33778,6 +33778,11 @@
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H13-magic-scan-covers-one-of-six-arms.md",
       "bytes": 2189,
       "sha256": "6e85e63578682f0a3836d4e8d66f0b55e7de593974e8a14fa1d2df5f827d7866"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H14-reason-check-was-not-pinned-exact.md",
+      "bytes": 2128,
+      "sha256": "cda13f95c5dbbf6f2ba0fcb3ea4abdb883eb57ed267a4f9ac1e5277f01fc54a6"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
@@ -34721,8 +34726,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_validate.py",
-      "bytes": 48627,
-      "sha256": "9708d27cabc7c3210cebe8511380db7a0bb67253a77741eb51faddd33ee1755c"
+      "bytes": 49961,
+      "sha256": "0aab67dd3ea140bd234c62dce45441cba04f2509bf94463a439c3c4d4b96495e"
     },
     {
       "path": "patches/ghc/jstg/test_view.py",

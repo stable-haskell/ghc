@@ -794,6 +794,30 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
         self.assertEqual([e.rule for e in errs], [],
                          "the reader refuses the refusal R4.1 MANDATES")
 
+    def test_the_reason_check_is_EXACT_not_a_prefix(self) -> None:
+        """Review 983, validator finding 7 — the control cannot see a widening.
+
+        `test_an_UNNAMED_reason_is_still_refused` calls itself "The control"
+        and uses `reason=because`, which shares no prefix with either named
+        reason. Measured: widening arm 3 from exact membership to
+        `startswith(("info-table", "unclassified"))` SURVIVES the whole adapter
+        suite, and these four invented reasons then validate clean.
+
+        R5.1 and R4.1 each name ONE reason. A reason that merely begins like
+        one of them is not one of them.
+        """
+        for reason in ("unclassified-foreign-call", "unclassified-anything",
+                       "unclassified-", "info-table-nonsense",
+                       "info-table-pointer-and-raw-closure-payload-x"):
+            with self.subTest(reason=reason):
+                errs = self._errors(self._bundle_with(
+                    f"status\tC7Reject\tREFUSE\tform=quotRemWord2#\t"
+                    f"reason={reason}\tsource=C7Reject.hs:1"))
+                self.assertIn(
+                    "R5.1", [e.rule for e in errs],
+                    f"reason={reason!r} validates clean; the reason check is "
+                    "matching a prefix where the spec names an exact string")
+
     def test_an_UNNAMED_reason_is_still_refused(self) -> None:
         """The control. Without it, scoping the check could have been a hole."""
         errs = self._errors(self._bundle_with(
