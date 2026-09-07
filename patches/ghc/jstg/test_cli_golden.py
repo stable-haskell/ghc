@@ -36,6 +36,9 @@ CLI = HERE / "cli.py"
 BUNDLE = HERE.parents[0] / "corpus/observed/bundle.txt"
 GOLDEN = HERE / "CLI-GOLDEN.json"
 
+#: Keyed by label, not subcommand: `fuzz` appears four times so that every
+#: option instrument 3 pins is byte-covered here rather than merely enumerated
+#: there. Between the two, the argument surface is closed for this input.
 INVOCATIONS = {
     "validate": [str(BUNDLE)],
     "pretty": [str(BUNDLE)],
@@ -44,6 +47,9 @@ INVOCATIONS = {
     "feature-inventory": [str(BUNDLE)],
     "fuzz": [str(BUNDLE)],
     "diff": [str(BUNDLE), str(BUNDLE)],
+    "fuzz --seed": [str(BUNDLE), "--seed", "20260906"],
+    "fuzz --cases": [str(BUNDLE), "--cases", "5"],
+    "fuzz --seed --cases": [str(BUNDLE), "--seed", "7", "--cases", "3"],
 }
 
 
@@ -53,7 +59,7 @@ class CliGoldenTests(unittest.TestCase):
 
     def _run(self, cmd: str):
         return subprocess.run(
-            [sys.executable, str(CLI), cmd, *INVOCATIONS[cmd]],
+            [sys.executable, str(CLI), cmd.split()[0], *INVOCATIONS[cmd]],
             capture_output=True, cwd=str(HERE), timeout=120)
 
     def test_the_golden_is_not_vacuous(self) -> None:
@@ -91,8 +97,30 @@ class CliGoldenTests(unittest.TestCase):
     def test_the_shipped_set_equals_the_pinned_set(self) -> None:
         import test_cli_surface
         self.assertEqual(
-            set(INVOCATIONS), set(test_cli_surface.V1_SUBCOMMANDS),
+            {k.split()[0] for k in INVOCATIONS},
+            set(test_cli_surface.V1_SUBCOMMANDS),
             "a subcommand ships without a golden, so its bytes are unpinned")
+
+    def test_every_PINNED_option_is_byte_covered(self) -> None:
+        """Instrument 3 pins the option surface; this covers it with bytes.
+
+        Without this, a codec behind `fuzz --seed` sits in the gap between the
+        two: allowed by the surface pin, unexercised by the golden.
+        """
+        import test_cli_argument_surface as surf
+        covered = set()
+        for label, argv in INVOCATIONS.items():
+            cmd = label.split()[0]
+            for tok in argv:
+                if tok.startswith("-"):
+                    covered.add((cmd, tok))
+        pinned = {(c, o) for c, spec in surf.PINNED_SURFACE.items()
+                  for o in spec["options"] if o not in ("-h", "--help")}
+        self.assertEqual(
+            sorted(pinned - covered), [],
+            "these pinned options are never exercised by a golden, so a second "
+            "encoding reached through one of them is unobserved: "
+            + str(sorted(pinned - covered)))
 
 
 if __name__ == "__main__":

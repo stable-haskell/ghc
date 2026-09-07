@@ -1,7 +1,10 @@
 {
-  "note": "Exact-bytes golden for every shipped subcommand on the frozen corpus bundle, default options. A-prime instrument 1. Covers stdout AND stderr: a second encoding emitted on either stream changes a digest here, whether or not it is ASCII-armoured. Bound: these inputs and these options only. Determinism measured at 1 distinct digest over 8 draws per subcommand, which bounds variation at ~3/8 and does not establish zero.",
+  "note": "Exact-bytes golden for every shipped subcommand on the frozen corpus bundle, default options. A-prime instrument 1. Covers stdout AND stderr: a second encoding emitted on either stream changes a digest here, whether or not it is ASCII-armoured. Bound: these inputs and these options only. Determinism measured at 1 distinct digest over 8 draws per subcommand, which bounds variation at ~3/8 and does not establish zero. Extended to exercise every option instrument 3 pins, so the argument surface is byte-covered rather than merely enumerated.",
   "commands": {
     "canonicalize": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "9917dd52302baa8f5ed277397ce494d7b45d7d8c22c48c5e995e098615f631e1",
       "stdout_bytes": 1291,
@@ -9,6 +12,10 @@
       "stderr_bytes": 0
     },
     "diff": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "ae9a73f62f382e2a4150ec88f04ecf82b5c5e6bae12506f402f8655c87b67929",
       "stdout_bytes": 10,
@@ -16,6 +23,9 @@
       "stderr_bytes": 0
     },
     "feature-inventory": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "2368e3c176aea00acfa873072f7ede023bf7aeaeca17bf9e1a4b8596363fb62f",
       "stdout_bytes": 219,
@@ -23,13 +33,57 @@
       "stderr_bytes": 0
     },
     "fuzz": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "0633bcc2b872ce23a6a950429d22d3fefa639fe63830cee08d6e00d9adb1946f",
       "stdout_bytes": 124,
       "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "stderr_bytes": 0
     },
+    "fuzz --cases": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt",
+        "--cases",
+        "5"
+      ],
+      "returncode": 0,
+      "stdout_sha256": "905632b1fec23ece4a5e4cc2cd0a6e37745bed03788b1fd37df9c87f1524c6f7",
+      "stdout_bytes": 120,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0
+    },
+    "fuzz --seed": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt",
+        "--seed",
+        "20260906"
+      ],
+      "returncode": 0,
+      "stdout_sha256": "0633bcc2b872ce23a6a950429d22d3fefa639fe63830cee08d6e00d9adb1946f",
+      "stdout_bytes": 124,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0
+    },
+    "fuzz --seed --cases": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt",
+        "--seed",
+        "7",
+        "--cases",
+        "3"
+      ],
+      "returncode": 0,
+      "stdout_sha256": "ee0eb4dbca2846ff9aac43778f42cb438a8d7ed96c7e8dbbc85ff9a5022131d8",
+      "stdout_bytes": 120,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_bytes": 0
+    },
     "hash": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "c1f4d09803550b6731f38110cb14ec12c6a3c582003be97b4886c04c1dd9ee36",
       "stdout_bytes": 65,
@@ -37,6 +91,9 @@
       "stderr_bytes": 0
     },
     "pretty": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "68bb9a5d3f77815c4a56c93d004e661e53c66e7bd4981237c310b0e9fb124a6e",
       "stdout_bytes": 738,
@@ -44,6 +101,9 @@
       "stderr_bytes": 0
     },
     "validate": {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/corpus/observed/bundle.txt"
+      ],
       "returncode": 0,
       "stdout_sha256": "3d6fd849d5d53539f1fb1fe2cbd1ff6bf834fd8297cbca1a39a8e75563bd65d0",
       "stdout_bytes": 41,

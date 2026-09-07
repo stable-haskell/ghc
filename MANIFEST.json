@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7398,
+  "file_count": 7400,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "6ecb4edb2b57be35a6345ca4d030bac61877dd08f13e658f756730118759b3ae"
+      "sha256": "cb5cd1b9994d75f958b693ba0ac57f2c2a8600a32760a3d8ab78fc24df706a1d"
     },
     {
       "path": "README.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 69316,
-      "sha256": "88590a2ef6a7803d574b07d9c35b688c7ecdec26bdfd992a65e7847fd1b6dd3e"
+      "bytes": 70852,
+      "sha256": "4aa1e3d91d565b43e76a57f2c62b0402603ed0df99094f629446f90bf85a52dd"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 8834,
-      "sha256": "f1a431ad968b71a8623a77c394bd2f66a88379d146c9e688d1f55242de49ef1e"
+      "sha256": "d447a761e783c6e9e924d95dbeaed6d387a2583bfe55401d36a06516bc508704"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "ded260e9d6e00cad623f6e9a5200ee5f82c8e8c8fb07e92c621487d4495d2f3f"
+      "sha256": "0530c2b617aeafa88dd256489033d034450ad442e004a174586161597f64d332"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33608,6 +33608,11 @@
       "path": "oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md",
       "bytes": 2687,
       "sha256": "f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md",
+      "bytes": 2858,
+      "sha256": "d3b008c210dff2e0b52c3393050875fe646f3b34ddb5f8f026f80a43d8dfe254"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-cli-golden-instrument/FINDING.md",
@@ -34586,8 +34591,8 @@
     },
     {
       "path": "patches/ghc/jstg/CLI-GOLDEN.json",
-      "bytes": 2420,
-      "sha256": "1f360cbefe2a353d992a055cea3f4ed927ac25493ff28888e79aae2411ecc25d"
+      "bytes": 4757,
+      "sha256": "2aa3c4bab5588937b81c6d43a754aae3564cdfafe5995a8af300767c145419f6"
     },
     {
       "path": "patches/ghc/jstg/canonical.py",
@@ -34620,9 +34625,14 @@
       "sha256": "6aa7cd9d24c5c693acb6aa83e9e3fdda163af4656daeb2d66b40bc58d748d15d"
     },
     {
+      "path": "patches/ghc/jstg/test_cli_argument_surface.py",
+      "bytes": 5519,
+      "sha256": "e13fea525d3d41c090491cd585180424384ed240e35156e191c4b6f047ae59a2"
+    },
+    {
       "path": "patches/ghc/jstg/test_cli_golden.py",
-      "bytes": 4248,
-      "sha256": "faf61d3d3a716244692c27f4bb60dbb4faeb1fb21f0f9db89c80561ac3247a7d"
+      "bytes": 5670,
+      "sha256": "2628dae88cb007d62a807b2afd82c51d8ecfd72a8ed3104ed1a34138cb61c38f"
     },
     {
       "path": "patches/ghc/jstg/test_cli_surface.py",

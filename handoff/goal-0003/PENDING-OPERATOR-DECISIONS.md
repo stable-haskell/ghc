@@ -575,6 +575,31 @@ all of AC10, then one round tasked with exploiting the *stated* bound.
 
 **My recommendation is revised: A′, else B. Not A as worded.**
 
+> ### A′ step one is DONE. All three instruments are landed.
+>
+> Evidence: `evidence/2026-09-07-import-audit-instrument/`,
+> `-cli-golden-instrument/`, `-argument-surface-instrument/`. Each carries its
+> codec, its payload, its logs and a negative control — the artifacts
+> `57415a87` lacked.
+>
+> | | instrument | pins | demonstrated against |
+> |---|---|---|---|
+> | 1 | `test_cli_golden` | exact bytes, stdout **and stderr**, every pinned option | armoured pickle on stdout; pickle on stderr — surface guard blind to both |
+> | 2 | `test_import_audit` | every repo module loaded | a **working** codec in a `test_`-named module — both other guards blind |
+> | 3 | `test_cli_argument_surface` | subcommands and arguments, **from the parser** | `hash --wire`; a `metavar=`-hidden subcommand — surface guard blind to both |
+>
+> Together: no undeclared module loads, no unpinned argument exists, and every
+> pinned argument's bytes are fixed on the frozen bundle. **The remaining bound
+> is inputs other than the frozen corpus bundle** — stated, finite, and not
+> extensible by reading the tests, which is the property no syntactic guard in
+> rounds 11–18 ever had.
+>
+> **What is now left for you is smaller than it was.** Not "grade an
+> unclosable row", but: state one threat model for **all of AC10**, in artifact
+> terms, as a separately committed invalidating revision — then one round
+> tasked with exploiting the *stated* bound. The instruments that make that
+> round a falsification rather than a rerun now exist.
+
 ### The decision
 
 **Option A — state the threat model.** Add to AC10, or to the freeze, that
