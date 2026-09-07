@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7371,
+  "file_count": 7372,
   "files": [
     {
       "path": ".envrc",
@@ -33636,8 +33636,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md",
-      "bytes": 8856,
-      "sha256": "dae7ab2c4cf0f9ccd84ea23fbf1e26a45da5b4376f8c39bdce0946d95c6508c1"
+      "bytes": 11708,
+      "sha256": "e24502bea67e6533076552491aa7aea5122ec259a593dcaebecde37aa7051719"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T02-18-46.txt",
@@ -33668,6 +33668,11 @@
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T08-26-20.txt",
       "bytes": 1864,
       "sha256": "b4c5752b084bea3b29b7ec1af71729b33c46e83d4eb49d5c2fbc64709e3ca96c"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/prefix-draw-14-different-assertion.log",
+      "bytes": 106544,
+      "sha256": "59ba2deb30822969c0cdf0bd2f95a1357e731b132e7be92eec0f31836469763b"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",

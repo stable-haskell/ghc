@@ -186,8 +186,65 @@ the gate's only intermittent check, having never enumerated the others. That is
 round 17's lesson again — **the instrument that keeps failing is the enumerated
 set** — and this time the set had one member because I never counted.
 
-## Prefix hypothesis, now actually excluded
+## Prefix hypothesis: RETRACTED, it reproduces
 
-12 clean prefix draws: `0.75^12 = 3.2%`, below the 5% the previous section set
-as the threshold. The eight-check prefix does not reproduce the failure. That
-exclusion is now earned rather than asserted.
+I published "excluded on evidence" at draw 12 of a planned 16 **while draws
+13-16 were still running**. Draw 14 failed. The exclusion is withdrawn.
+
+I picked 12 because it crossed the significance threshold I had set one
+section earlier, and I stopped reading the experiment at the point where it
+said what I wanted. The threshold was honest; stopping at it while the run
+continued was not. **Do not publish from a running experiment's prefix.**
+
+Prefix draws now: **1 failure in 15**. `P(<=1 in 14 | p=0.25) = 10%` — low, so
+the prefix may well be quieter than the full gate, but quieter is not silent.
+The eight-check prefix *does* reproduce a slice2 failure.
+
+## The two failures are one defect
+
+Draw 14 failed at a **different** assertion, which by this document's own
+discriminator should mean "not the same flake". It doesn't. Both tracebacks
+name the same global:
+
+```
+ERROR: test_no_signal_after_first_popen_wait
+  owned_process_group_lease.py:1108 in finalize -> raise hold
+  OwnedClientCleanupIncomplete: owned-client cleanup incomplete:
+      reaped=False group_gone=False anchor_closed=False retained=True
+
+ERROR: tearDownModule
+  AssertionError: owned-client reaper slots still active after slice2 tests;
+      tests must drain their own slots locally
+```
+
+The module already polices this. `tearDownModule` asserts
+`owned_client_reaper_active_count() == 0`, and it fired.
+
+That closes the loop on line 4555. `retain_incomplete` returns `False` from
+four reachable branches, and two of them — `_slot_has_active_claims(slot)` and
+`_slot_registered_here(slot)` — read exactly the state a **leaked slot**
+corrupts. A test that fails to drain its slot leaves `_REAPER` dirty; the next
+test asking to retain its own process is refused.
+
+So the defect is **a reaper slot that intermittently fails to drain**, and
+line 4555 is merely where it surfaced six times. Which assertion fires depends
+on which test leaks first:
+
+- leak caught by the leaker's own `finalize` -> `OwnedClientCleanupIncomplete`
+- leak caught at module exit -> `tearDownModule`
+- leak survived into a later test -> **line 4555**, `False is not true`
+
+This is the tree's signature failure inside my own investigation: **I was
+repairing the class at one instance.** I had named "the flaky test" and spent
+three hypotheses on scheduling, concurrency and sub-`make` — environment
+theories for a defect that was leaked state in the module the whole time. The
+discriminator in the previous section is still right about `foundation-tests`
+and `native-ghc-recipe`; applied here it misled me, because one defect can
+present at several assertions.
+
+**Status: no longer UNRESOLVED as to locus** — the failure is a leaked
+`_REAPER` slot in `test_d9c_p0_slice2_stable_supervisor`, evidenced by the
+module's own teardown guard. One step short of proof: I have not captured
+*which* of the four `False` branches line 4555 takes, nor which test leaks.
+Both are directly instrumentable, and instrumenting a test needs operator
+approval, so it is filed as a decision rather than done.

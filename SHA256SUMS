@@ -6724,13 +6724,14 @@ c68d9da8d87bcd5b7c04c5102190cf33e00f7a7f8ad18af356e58acc993fe2e4  oracle/0003/ev
 a26ec0434de9e2c7f24ceffcd1adc36b5191c668360fad37f220c113023f32e4  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md
 4192da8c4f909c278133b1823e123a4de8cb053814fb0372f0d30c3d664b9848  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/HOOK-INVESTIGATIONS.md
 da13f6b04a634b1f820704891572438d53446195976c5ddf6961b9af3adf47a1  oracle/0003/evidence/2026-09-07-gate-checks-can-fail/FINDING.md
-dae7ab2c4cf0f9ccd84ea23fbf1e26a45da5b4376f8c39bdce0946d95c6508c1  oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md
+e24502bea67e6533076552491aa7aea5122ec259a593dcaebecde37aa7051719  oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md
 745d0b31bb943f781c70093ba6ab23c2bc95be59552b412f679b7cf6b2f376a9  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T02-18-46.txt
 0eaaaafee5bdf4cc16214df0bdb2dd566dfedd37d55ca2e774cca6dfd41d7bca  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T03-24-45.txt
 498dc65e6224b3be1ff013f89e701ce5d272aff3fc7ea65ab5c0a8ec231acecf  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T06-48-52.txt
 86f97627b2aa466198b855779900a9e56aa73b4bcf90c7da770690b28e1313cc  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T07-57-00.txt
 4e3e47e0b2f8487017fa52171c8798b8355c0edbb3a90241803a792db6a05c20  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T08-11-29.txt
 b4c5752b084bea3b29b7ec1af71729b33c46e83d4eb49d5c2fbc64709e3ca96c  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T08-26-20.txt
+59ba2deb30822969c0cdf0bd2f95a1357e731b132e7be92eec0f31836469763b  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/prefix-draw-14-different-assertion.log
 83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1  oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
