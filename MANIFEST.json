@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7482,
+  "file_count": 7483,
   "files": [
     {
       "path": ".envrc",
@@ -34178,6 +34178,11 @@
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
       "bytes": 7990,
       "sha256": "61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62"
+    },
+    {
+      "path": "oracle/0004/AC-STATUS.md",
+      "bytes": 3992,
+      "sha256": "983ffbba3a44d6ad89b6c9c92c81aeea2a47a1fb8db91a1132f16be4c3c8fdd7"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md",

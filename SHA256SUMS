@@ -6833,6 +6833,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
+983ffbba3a44d6ad89b6c9c92c81aeea2a47a1fb8db91a1132f16be4c3c8fdd7  oracle/0004/AC-STATUS.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
 67d72eaacc7c1e0578a047251d488208327563cf95b072836600dd31616e1fd3  oracle/0004/evidence/2026-09-07-ac2-determinism-control/control-A-python-hash.log
