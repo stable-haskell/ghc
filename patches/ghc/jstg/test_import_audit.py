@@ -79,9 +79,18 @@ _seen = []
 
 def _hook(event, args):
     if event == "import":
-        _seen.append(args[0])
-    elif event in ("exec", "compile"):
-        _seen.append("<" + event + ">")
+        _seen.append(("name", args[0]))
+    elif event == "exec":
+        # Round 18's H2: a codec in a NON-.py file loaded by
+        # SourceFileLoader(...).load_module() raises NO "import" event, so a
+        # name-only hook misses it entirely. It does raise "exec", carrying a
+        # code object whose co_filename is the real source. Recording that
+        # filename catches any load that ends in executing code from a file,
+        # whatever machinery got it there.
+        code = args[0] if args else None
+        fn = getattr(code, "co_filename", None)
+        if fn:
+            _seen.append(("file", fn))
 
 sys.addaudithook(_hook)
 
@@ -98,8 +107,17 @@ except Exception as exc:
 # the spec rather than from a __file__ the module can rewrite.
 loaded = []
 import importlib.util as _iu
-for name in dict.fromkeys(_seen):
-    if name.startswith("<"):
+for kind, name in dict.fromkeys(_seen):
+    if kind == "file":
+        try:
+            fp = pathlib.Path(name)
+            if not fp.is_absolute():
+                fp = (pathlib.Path.cwd() / fp)
+            fp = fp.resolve()
+        except (OSError, ValueError):
+            continue
+        if fp.is_relative_to(repo) and fp.is_file():
+            loaded.append(fp.relative_to(repo).as_posix())
         continue
     mod = sys.modules.get(name)
     origin = None
