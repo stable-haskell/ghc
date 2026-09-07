@@ -14,7 +14,10 @@ Three checks, each both directions (GOAL-0004-NAMING-AND-LINK-MANIFEST.md
   findings of this shape.
 * duplicate — every generated name appears exactly once, and the
   recorded name is the mapping of the recorded identity (name →
-  identity and identity → name).
+  identity and identity → name). Class names that differ only by
+  case are a duplicate in the filesystem namespace (APFS/NTFS):
+  ``Xml.render`` and ``XML.render`` mint distinct JVM names that
+  share one inode.
 * profile — every entry's digest equals the frozen profile, AND the
   recorded name is the name minted under that frozen profile. Forging
   the field while keeping a name from another profile is the other
@@ -102,7 +105,53 @@ def build_manifest(
             shard=named.shard,
             profile=profile,
         ))
+    _raise_casefold_class_collision(tuple(entries))
     return Manifest(profile=profile, entries=_sorted_entries(tuple(entries)))
+
+
+def _class_name(entry: LinkEntry) -> str:
+    return parse_qualified(entry.name).class_name
+
+
+def _casefold_class_groups(
+    entries: tuple[LinkEntry, ...],
+) -> tuple[tuple[LinkEntry, ...], ...]:
+    """Groups of entries whose class names collide under str.casefold."""
+    buckets: dict[str, list[LinkEntry]] = {}
+    for e in entries:
+        try:
+            cls = _class_name(e)
+        except Refusal:
+            continue
+        buckets.setdefault(cls.casefold(), []).append(e)
+    out: list[tuple[LinkEntry, ...]] = []
+    for folded in sorted(buckets):
+        group = buckets[folded]
+        distinct: list[LinkEntry] = []
+        seen: set[str] = set()
+        for e in sorted(group, key=lambda x: (x.identity, x.name)):
+            cls = _class_name(e)
+            if cls not in seen:
+                seen.add(cls)
+                distinct.append(e)
+        if len(distinct) > 1:
+            out.append(tuple(distinct))
+    return tuple(out)
+
+
+def _casefold_message(group: tuple[LinkEntry, ...]) -> str:
+    idents = ", ".join(e.identity for e in group)
+    classes = ", ".join(_class_name(e) for e in group)
+    return (
+        f"class names for identities {idents} differ only by case "
+        f"({classes}); they share one filesystem inode"
+    )
+
+
+def _raise_casefold_class_collision(entries: tuple[LinkEntry, ...]) -> None:
+    groups = _casefold_class_groups(entries)
+    if groups:
+        raise Refusal(_casefold_message(groups[0]))
 
 
 def write_manifest(manifest: Manifest) -> str:
@@ -202,6 +251,9 @@ def check(
                 f"generated name {name} appears {n} times "
                 f"(identities {', '.join(owners)})",
             )
+
+    for group in _casefold_class_groups(tuple(manifest.entries)):
+        r.fail("duplicate", _casefold_message(group))
 
     for e in manifest.entries:
         if e.profile != frozen_profile:

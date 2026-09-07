@@ -42,9 +42,21 @@ EMIT_SRC = HERE
 _JAVA = os.environ.get("JAVA", "java")
 _JAVAC = os.environ.get("JAVAC", "javac")
 
+# JVMS §4.1 methods_count is a u2. Not a Goal 0001 budget.
+METHODS_COUNT_MAX = 65535
+
 
 class Refusal(ValueError):
     """Emission declined. Not a crash."""
+
+
+def check_method_count(n: int) -> None:
+    """Refuse a class whose method table would not fit in a u2."""
+    if n > METHODS_COUNT_MAX:
+        raise Refusal(
+            f"methods_count {n} exceeds METHODS_COUNT_MAX={METHODS_COUNT_MAX} "
+            "(JVMS §4.1 u2)"
+        )
 
 
 def _csv(xs: tuple[int, ...]) -> str:
@@ -177,6 +189,7 @@ def emit_class(
     members = tuple(n.member_name for n in named)
     if len(set(members)) != len(members):
         raise Refusal("duplicate member in module class")
+    check_method_count(len(members))
     if continues is None:
         continues = tuple(None for _ in blocks)
     if len(continues) != len(blocks):
@@ -189,14 +202,42 @@ def emit_class(
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"
+    tmp = work / "emitted.class.tmp"
     cmd = [
         _JAVA, "-cp", str(cp), "ghcjvm.emit.Emit",
-        "--in", str(block_txt), "--out", str(dest),
+        "--in", str(block_txt), "--out", str(tmp),
     ]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise Refusal(f"Emit rc={r.returncode}: {r.stderr or r.stdout}")
-    return dest.read_bytes(), class_name, members
+    data = tmp.read_bytes()
+    try:
+        # Staging dest is always emitted.class and is reused by tests for
+        # the same identity. The inode collision is the package path.
+        _refuse_overwrite(classfile_dir(work, class_name), data)
+    except Refusal:
+        tmp.unlink(missing_ok=True)
+        raise
+    dest.write_bytes(data)
+    tmp.unlink(missing_ok=True)
+    return data, class_name, members
+
+
+def _refuse_overwrite(path: Path, data: bytes) -> None:
+    """Refuse a write that would replace different bytes at the same path.
+
+    On a case-insensitive volume, ``Xml`` and ``XML`` are one inode.
+    The manifest catches that pair; this guard catches the same class
+    of bug on a path the manifest cannot see.
+    """
+    if not path.exists():
+        return
+    existing = path.read_bytes()
+    if existing != data:
+        raise Refusal(
+            f"overwrite of {path} would replace {len(existing)} bytes "
+            f"with {len(data)} different bytes"
+        )
 
 
 def emit_block(block: Block, work: Path, cp: Path | None = None) -> tuple[bytes, str, str]:

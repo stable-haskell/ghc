@@ -20,8 +20,16 @@ HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent
 sys.path.insert(0, str(BACKEND))
 
-from emit.emit import Refusal, compile_skeleton, emit_block, emit_class  # noqa: E402
-from lowering.ir import App, Binding, SlotRef  # noqa: E402
+from emit.emit import (  # noqa: E402
+    METHODS_COUNT_MAX,
+    Refusal,
+    check_method_count,
+    classfile_dir,
+    compile_skeleton,
+    emit_block,
+    emit_class,
+)
+from lowering.ir import App, Binding, Block, OpReturn, SlotRef  # noqa: E402
 from lowering.lower import lower  # noqa: E402
 from naming.names import name_entity  # noqa: E402
 
@@ -169,6 +177,62 @@ public final class DefineTwice {
         with self.assertRaises(Refusal) as ctx:
             emit_class((add_b, swap), self.work / "mix", self.cp)
         self.assertIn("distinct modules", str(ctx.exception))
+
+    def test_xml_then_XML_does_not_overwrite_a_classfile(self) -> None:
+        """HIGH-1: emit_class refuses a target path that already holds other bytes."""
+        xml = lower(
+            Binding(
+                identity="Xml.render",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        XML = lower(
+            Binding(
+                identity="XML.render",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        work = self.work / "casefold"
+        data_xml, _binary_xml, _ = emit_class((xml,), work, self.cp)
+        # Plant Xml's bytes at XML's package path. On APFS those paths
+        # are one inode; on a case-sensitive volume they are still the
+        # target emit_class would write.
+        planted = classfile_dir(work, name_entity("XML.render", FROZEN).class_name)
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_bytes(data_xml)
+        with self.assertRaises(Refusal) as ctx:
+            emit_class((XML,), work, self.cp)
+        self.assertIn("overwrite", str(ctx.exception).lower())
+        self.assertEqual(planted.read_bytes(), data_xml)
+
+    def test_methods_count_u2_is_an_exact_bound(self) -> None:
+        """HIGH-2: 65536 members refuse; 65535 admit. Full emit is not exercised."""
+        self.assertEqual(METHODS_COUNT_MAX, 65535)
+        check_method_count(METHODS_COUNT_MAX)
+        with self.assertRaises(Refusal) as ctx:
+            check_method_count(METHODS_COUNT_MAX + 1)
+        msg = str(ctx.exception)
+        self.assertIn("65536", msg)
+        self.assertIn("65535", msg)
+        blocks = []
+        for i in range(METHODS_COUNT_MAX + 1):
+            ident = f"C1Prim.f{i}"
+            named = name_entity(ident, FROZEN)
+            blocks.append(
+                Block(
+                    identity=ident,
+                    name=named.qualified,
+                    params=(),
+                    body=(OpReturn(()),),
+                )
+            )
+        with self.assertRaises(Refusal) as ctx:
+            emit_class(tuple(blocks), self.work / "u2", self.cp)
+        self.assertIn("65536", str(ctx.exception))
 
 
 if __name__ == "__main__":

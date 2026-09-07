@@ -131,6 +131,37 @@ class DuplicateSymbolTests(unittest.TestCase):
         )
         self.assertEqual(check(BUNDLE, m, FROZEN).errors, [])
 
+    def test_xml_xml_class_names_are_a_duplicate(self) -> None:
+        """HIGH-1: Xml.render and XML.render share an inode on APFS/NTFS."""
+        pair = ("Xml.render", "XML.render")
+        with self.assertRaises(Refusal) as ctx:
+            build_manifest(pair, FROZEN)
+        msg = str(ctx.exception)
+        self.assertIn("Xml.render", msg)
+        self.assertIn("XML.render", msg)
+        planted = Manifest(
+            FROZEN,
+            build_manifest(("Xml.render",), FROZEN).entries
+            + build_manifest(("XML.render",), FROZEN).entries,
+        )
+        r = check(pair, planted, FROZEN)
+        self.assertIn("duplicate", _rules(r))
+        self.assertTrue(
+            any("Xml.render" in e.message and "XML.render" in e.message
+                for e in r.errors),
+            [e.message for e in r.errors],
+        )
+
+    def test_same_case_modules_are_not_refused_as_casefold_duplicates(self) -> None:
+        """The check must not refuse every pair; Xml.render and Xml.size share a class."""
+        pair = ("Xml.render", "Xml.size")
+        m = build_manifest(pair, FROZEN)
+        self.assertEqual(check(pair, m, FROZEN).errors, [])
+        self.assertEqual(
+            {name_entity(i, FROZEN).class_name for i in pair},
+            {name_entity("Xml.render", FROZEN).class_name},
+        )
+
     def test_a_swapped_pairing_is_not_a_bijection(self) -> None:
         """Identity → name is a function; crossing two names is a defect."""
         m = build_manifest(("C1Prim.addPrim", "C2Data.size"), FROZEN)
