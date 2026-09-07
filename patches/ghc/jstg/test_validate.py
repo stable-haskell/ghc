@@ -16,6 +16,21 @@ import sys
 import unittest
 from pathlib import Path
 
+
+def setUpModule() -> None:
+    """Make patches/ghc/adapter importable when this module runs ALONE.
+
+    Two tests added in review 983 import `refuse` to read R4.1's admitted
+    table. They passed under `make adapter-tests`, which runs the suites in one
+    process so another module had already put that directory on sys.path -- and
+    errored on a standalone `python3 -m unittest test_validate`. A test that
+    only works when something else ran first is a test with a hidden
+    prerequisite.
+    """
+    adapter = Path(__file__).resolve().parents[1] / "adapter"
+    if str(adapter) not in sys.path:
+        sys.path.insert(0, str(adapter))
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 ROOT = HERE.parents[2]
@@ -751,7 +766,7 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
         in any one spelling -- a single fixture here would be the enumerated
         set that keeps failing in this tree.
         """
-        import refuse
+        import refuse  # noqa: F401  (path fixed in setUpModule)
         self.assertTrue(refuse.ALLOW_FORMS, "no admitted forms to test")
         for form in sorted(refuse.ALLOW_FORMS):
             with self.subTest(form=form):
@@ -769,7 +784,7 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
         Without it, the fix could have been a re-narrowing that reinstated the
         over-enforcement the widening existed to remove.
         """
-        import refuse
+        import refuse  # noqa: F401  (path fixed in setUpModule)
         unadmitted = "quotRemWord2#"
         self.assertNotIn(unadmitted, refuse.ALLOW_FORMS,
                          "control form is admitted; it no longer controls")
@@ -793,6 +808,49 @@ class R41RefusalIsAcceptedTests(unittest.TestCase):
 
 class WholeDocumentAndHeaderDefectsTests(unittest.TestCase):
     """Periodic review 928, L3 and M7 -- two surfaces the reader mis-handled."""
+
+    def test_R3_5s_magic_scan_exercises_EVERY_leak_arm(self) -> None:
+        """Review 983, validator finding 3 — one arm's fixture for six arms.
+
+        The sibling test below uses a slash path, one of `LEAKY`'s six
+        alternation arms. Measured: narrowing the magic scan to
+        `if "/" in b.magic` reinstates AC10 round 5's M4 defect on the newest
+        surface and SURVIVES the entire adapter suite, while six magic values
+        the full pattern catches leak through unreported.
+
+        `test_bundle.test_leak_detects_every_arm_it_claims_to` exists for the
+        adapter-side surface for exactly this reason. The fifth surface arrived
+        with one arm and no arm-count guard.
+        """
+        import features
+        M = features.MAGIC
+        arms = {
+            "posix path":   "/private/tmp/build/" + M,
+            "windows path": "C:\\build\\" + M,
+            "pid=":         M + " pid=4321",
+            "pid N":        M + " worker pid 4321",
+            "hostname=":    M + " hostname=buildbox",
+            "timestamp":    M + " 2026-09-06T10:22:",
+        }
+        self.assertGreaterEqual(
+            validate.LEAKY.pattern.count("|") + 1, len(arms),
+            "LEAKY has fewer arms than this test enumerates; the table is "
+            "stale and would silently stop covering the pattern")
+        for name, magic in arms.items():
+            with self.subTest(arm=name):
+                self.assertTrue(
+                    validate.LEAKY.search(magic),
+                    f"the fixture for arm {name!r} does not match LEAKY at "
+                    "all, so it cannot be exercising that arm")
+                b = canonical.Bundle(
+                    magic=magic,
+                    headers=(("kind", "x"),),
+                    records=(("stg", ("M", "a" * 64)),))
+                rules = [e.rule for e in validate.validate(b).errors]
+                self.assertIn(
+                    "R3.5", rules,
+                    f"a magic line leaking via the {name!r} arm validates "
+                    "clean; the magic scan covers fewer arms than LEAKY has")
 
     def test_R3_5_scans_the_MAGIC_line_too(self) -> None:
         """L3. R3.5 says "the whole document, not records alone".

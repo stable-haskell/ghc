@@ -75,7 +75,7 @@ corpus-phase-check: ## AC1 two-phase dump comparison + self-compare control (com
 	@# fail) is in that subset.
 	@$(PYTHON) patches/ghc/rerun_criteria.py --gate-committed
 
-adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (344 tests)
+adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (345 tests)
 	@# 2026-09-06 periodic review H2. These suites -- essentially all the
 	@# executable evidence behind Goal 0002's completion and Goal 0003's
 	@# acceptance -- were run by NO gate. `make check` never mentioned
