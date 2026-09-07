@@ -86,3 +86,66 @@ The A′ instruments are better than what they replaced and are **not** a closed
 set. This is evidence for the operator's decision, not against it: it is the
 first R1.6 round in this project whose result was not predicted in advance, and
 it produced a repair rather than another enumeration.
+
+---
+
+# F2 and F3 repaired
+
+## F3 — observe imports as they happen
+
+The audit read `sys.modules` **after** `runpy` returned, in the process the
+audited code controls, so `sys.modules.pop(name)` blinded it in one line while
+its own control still passed (`canonical.py` was still loaded).
+
+It now installs `sys.addaudithook` and records each `import` event **as it
+occurs**; nothing the tool does afterwards can un-record it. Module names are
+resolved to files through the loader's `spec.origin` rather than a `__file__`
+the module can rewrite.
+
+```
+attack: codec in a second module, popped from sys.modules after use
+  ->  FAILED, "canonicalize": ["patches/ghc/jstg/test_jw1_wire.py"]
+clean tree
+  ->  Ran 4 tests  OK
+```
+
+Instrument note: the first version resolved `origin="built-in"` relative to the
+cwd, which put every stdlib built-in "inside the repo" and failed all seven
+subcommands. Non-absolute and non-path origins are now skipped.
+
+## F2 — assert argparse is the sole dispatcher
+
+Reading the parser's surface only means something if the parser is what
+decides. A reviewer had `main()` read `sys.argv` and dispatch **before**
+`ArgumentParser` was constructed, so the parser answered honestly and the test
+passed while `jstg hash --wire` worked.
+
+Two assertions now, static and runtime:
+
+* `main()`'s AST must contain no `return` and no `sys.argv` read before the
+  `parse_args` call;
+* `jstg <token> …` for tokens off the surface (`wire`, `unwire`, `dump`,
+  `encode`) must fail with **argparse's own** `invalid choice` at rc 2.
+
+```
+attack: dispatch on sys.argv before argparse
+  parser still reports the honest seven, and `jstg wire …` returns rc=0
+  ->  FAILED (failures=2): both the static and the runtime assertion
+clean tree
+  ->  Ran 5 tests  OK
+```
+
+## Still unfixed
+
+**F5** — `PERMITTED_LOADS` names files, so a codec **inside** an already-permitted
+module gives zero audit signal by construction. This is not a bug in the
+instrument; it is its granularity. Only an AST scan looks inside, and that is
+the enumeration game A′ exists to leave. Recorded as the honest limit.
+
+**F7** — a `test_`-named file under `patches/ghc/` is excluded from
+`_scanned_sources()`, so product code placed there gets no AST scrutiny.
+Repairing it edits `test_single_model.py`, an established test, so it is filed
+under decision **19** as **19d**.
+
+**F4, F6** — option *values* and environment triggers, both recorded, both
+outside what these three instruments claim after the retraction above.

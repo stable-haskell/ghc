@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "78c5dea74e8dac5684117278aad51420ddadf581ed7153ed8db73dc75d25bce2"
+      "sha256": "bd93c547c27d26b645b23e55af7efd837f19a4659b1a09afad399aaab281f266"
     },
     {
       "path": "README.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 77013,
-      "sha256": "7885b78821c31a9a02753284b3d31178f120f249ba1bb4562ee93a2328840d24"
+      "bytes": 77594,
+      "sha256": "590fb6e5565db65683cf16f29f275fb1f54b1d6b9fe567d02f76d98fe211beb7"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 8834,
-      "sha256": "bb3474298e7a452dccad2871b242cac1373d63cbdddcefa41fff8fab2db4d677"
+      "sha256": "4cb6a74978d48eaa8ca9c46945509d3552cdea445099e256bb6f152656cdf745"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "5a18967282421e600c17cd91b6d180ed5683593b16a57d38b054453efb8dd5eb"
+      "sha256": "acc3827d51f5fc27fc29da83b6f50037545cf06966d6784ff138c5af3654abd1"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33626,8 +33626,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-aprime-attack-round/FINDING.md",
-      "bytes": 4404,
-      "sha256": "027a5a537ec9207e3448803b2e5fc8022094420828cbb44a2774b67cf23bf742"
+      "bytes": 6913,
+      "sha256": "fea1887d7ebad0084abe2d15473a4c255a783be4552c340d9489e94b3b2138a5"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-argument-surface-instrument/FINDING.md",
@@ -34661,8 +34661,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_cli_argument_surface.py",
-      "bytes": 5519,
-      "sha256": "e13fea525d3d41c090491cd585180424384ed240e35156e191c4b6f047ae59a2"
+      "bytes": 8730,
+      "sha256": "b5e83e74e1115ab0334d70200d03b2b23581e8454b398ea97fa91cb6103630d1"
     },
     {
       "path": "patches/ghc/jstg/test_cli_golden.py",
@@ -34681,8 +34681,8 @@
     },
     {
       "path": "patches/ghc/jstg/test_import_audit.py",
-      "bytes": 6476,
-      "sha256": "e70296519be82bc4d6a88226cdae5e57180c547ef31849872d463899951cafdf"
+      "bytes": 7876,
+      "sha256": "16de03c2c014f29965faabe53aa522fc4d9aab610a2a0e19824b59a4a6fe7161"
     },
     {
       "path": "patches/ghc/jstg/test_properties.py",

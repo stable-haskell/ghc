@@ -25,8 +25,10 @@ implied, and is the honest remaining gap in the A-prime set.
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import pathlib
+import subprocess
 import sys
 import unittest
 
@@ -127,6 +129,68 @@ class CliArgumentSurfaceTests(unittest.TestCase):
             "new way to reach code that the default-invocation instruments "
             "never exercise. If it is legitimate, pin it here in the same "
             "commit that adds it.")
+
+
+    def test_ARGPARSE_is_the_sole_dispatcher(self) -> None:
+        """Adversarial round A′-1, F2. The parser is not automatically the decider.
+
+        A reviewer had `main()` read `sys.argv` and dispatch BEFORE
+        `argparse.ArgumentParser` was constructed, producing a working
+        `jstg hash --wire` while the parser honestly held seven subcommands and
+        no `--wire`. This test asked the parser and the parser answered
+        truthfully, so it passed. Reading the surface is only meaningful if the
+        surface is what decides.
+        """
+        tree = ast.parse(CLI.read_text(encoding="utf-8"))
+        main = next((n for n in tree.body
+                     if isinstance(n, ast.FunctionDef) and n.name == "main"), None)
+        self.assertIsNotNone(main, "cli.py defines no main()")
+        assert main is not None
+
+        parse_line = None
+        for node in ast.walk(main):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "parse_args"):
+                parse_line = node.lineno if parse_line is None else min(parse_line, node.lineno)
+        self.assertIsNotNone(
+            parse_line, "main() never calls parse_args; nothing pins dispatch")
+        assert parse_line is not None
+
+        early_returns = [n.lineno for n in ast.walk(main)
+                         if isinstance(n, ast.Return) and n.lineno < parse_line]
+        self.assertEqual(
+            early_returns, [],
+            f"main() returns at line(s) {early_returns} BEFORE parse_args at "
+            f"line {parse_line}. A command dispatched there never reaches the "
+            "parser, so pinning the parser's surface says nothing about it.")
+
+        argv_reads = [n.lineno for n in ast.walk(main)
+                      if isinstance(n, ast.Attribute) and n.attr == "argv"
+                      and n.lineno < parse_line]
+        self.assertEqual(
+            argv_reads, [],
+            f"main() reads sys.argv at line(s) {argv_reads} before parse_args "
+            f"at line {parse_line}; argparse is not the sole dispatcher.")
+
+    def test_an_UNKNOWN_token_is_refused_BY_ARGPARSE(self) -> None:
+        """The runtime half of F2: a token off the surface must not work."""
+        for token in ("wire", "unwire", "dump", "encode"):
+            with self.subTest(token=token):
+                p = subprocess.run(
+                    [sys.executable, str(CLI), token, str(HERE.parents[0] /
+                     "corpus/observed/bundle.txt")],
+                    capture_output=True, text=True, timeout=120)
+                self.assertEqual(
+                    p.returncode, 2,
+                    f"`jstg {token} …` did not fail with argparse's usage "
+                    f"error; it returned {p.returncode}. A token that is not on "
+                    "the pinned surface must not be dispatchable.")
+                self.assertIn(
+                    "invalid choice", p.stderr,
+                    f"`jstg {token} …` failed, but not with argparse's "
+                    "invalid-choice error, so something other than the parser "
+                    "handled it")
 
 
 if __name__ == "__main__":

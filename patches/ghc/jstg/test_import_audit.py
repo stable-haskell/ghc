@@ -66,8 +66,25 @@ INVOCATIONS = {
 
 _RUNNER = '''
 import json, runpy, sys, pathlib
+
 repo = pathlib.Path(sys.argv[1]).resolve()
 cli = pathlib.Path(sys.argv[2]).resolve()
+
+# Adversarial round A-prime-1, F3. This used to read sys.modules AFTER
+# runpy returned, in the same process the audited code controls, so one line
+# -- sys.modules.pop(name) -- blinded it while its own control still passed
+# because canonical.py was still loaded. An audit hook records each import AS
+# IT HAPPENS; nothing the tool does afterwards can un-record it.
+_seen = []
+
+def _hook(event, args):
+    if event == "import":
+        _seen.append(args[0])
+    elif event in ("exec", "compile"):
+        _seen.append("<" + event + ">")
+
+sys.addaudithook(_hook)
+
 sys.argv = [str(cli)] + sys.argv[3:]
 sys.path.insert(0, str(cli.parent))
 try:
@@ -76,17 +93,35 @@ except SystemExit:
     pass
 except Exception as exc:
     print(json.dumps({"crash": f"{type(exc).__name__}: {exc}"}), file=sys.stderr)
+
+# Resolve each imported NAME to a file via the loader's origin, recorded from
+# the spec rather than from a __file__ the module can rewrite.
 loaded = []
-for _n, _m in list(sys.modules.items()):
-    _f = getattr(_m, "__file__", None)
-    if not _f:
+import importlib.util as _iu
+for name in dict.fromkeys(_seen):
+    if name.startswith("<"):
+        continue
+    mod = sys.modules.get(name)
+    origin = None
+    if mod is not None:
+        spec = getattr(mod, "__spec__", None)
+        origin = getattr(spec, "origin", None) or getattr(mod, "__file__", None)
+    if origin is None:
+        try:
+            spec = _iu.find_spec(name)
+            origin = getattr(spec, "origin", None) if spec else None
+        except (ImportError, ValueError, AttributeError):
+            origin = None
+    # "built-in" and "frozen" are not paths; resolving them relative to the
+    # cwd puts them inside the repo and makes every subcommand look dirty.
+    if not origin or origin in ("built-in", "frozen") or not pathlib.Path(origin).is_absolute():
         continue
     try:
-        _p = pathlib.Path(_f).resolve()
+        p = pathlib.Path(origin).resolve()
     except (OSError, ValueError):
         continue
-    if _p.is_relative_to(repo):
-        loaded.append(_p.relative_to(repo).as_posix())
+    if p.is_relative_to(repo):
+        loaded.append(p.relative_to(repo).as_posix())
 print("AUDIT " + json.dumps(sorted(set(loaded))), file=sys.stderr)
 '''
 

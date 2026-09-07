@@ -642,11 +642,18 @@ all of AC10, then one round tasked with exploiting the *stated* bound.
 > that is the same flaw one level up, and it was caught only because the repair
 > failed to fail the attack it was written for.
 >
-> **F2–F7 stand, unfixed:** dispatch before `argparse` (so the parser is not the
-> decider); `sys.modules.pop` blinds the audit while its own control still
-> passes; option **values** are not covered; a codec inside a permitted module
-> is invisible by construction; an env-var trigger; and a `test_`-named file is
-> still unscanned.
+> **F2 and F3 now fixed.** The audit installs `sys.addaudithook` and records
+> imports **as they happen**, resolving files through `spec.origin` — the
+> `sys.modules.pop` evasion is caught and names the file. And two new
+> assertions require argparse to be the **sole dispatcher**: `main()`'s AST may
+> not `return` or read `sys.argv` before `parse_args`, and a token off the
+> surface must fail with argparse's own `invalid choice` at rc 2. Both verified
+> against their attacks.
+>
+> **F4, F5, F6, F7 stand.** Option *values* are not covered; a codec **inside**
+> a permitted module is invisible by construction (granularity, not a bug); an
+> env-var trigger; and a `test_`-named file still gets no AST scrutiny — that
+> last one is filed as **19d**.
 >
 > **This is evidence for your decision, not against it.** It is the first R1.6
 > round here whose result was not predicted in advance, and it produced a
@@ -1223,6 +1230,7 @@ the gate is green.
 | **19** | `check-report` | parse the recipe; assert its loop iterates `$(CHECKS)` | ~3 |
 | **19b** | `SUITES` | derive it from the directory listing instead of hardcoding four names | ~3 |
 | **19c** | `test_no_test_hides_after_main` | take the FIRST `__main__` block, not the last | ~1 |
+| **19d** | `test_single_model` | scan `test_*.py` under `patches/ghc/` too — it is the one place product code gets no AST scrutiny (attack round F7) | ~5 |
 
 **19b, added 2026-09-07 and demonstrated:** adding a fifth suite directory with
 7 tests, then wiring it into the Makefile as the coverage guard demands, leaves
@@ -1236,7 +1244,7 @@ failing TestCase placed there gives `Ran 1 test OK` on a direct run, `Ran 2
 tests FAILED` under discovery, and a green guard. Evidence:
 `evidence/2026-09-07-periodic-review-983/H11-two-main-blocks-hide-a-class.md`.
 
-**None weakens anything.** All six add assertions. The standing rule reserves
+**None weakens anything.** All seven add assertions. The standing rule reserves
 test changes regardless of direction, which is why they are asked rather than
 done — and 18b genuinely is policy, not mechanics.
 
