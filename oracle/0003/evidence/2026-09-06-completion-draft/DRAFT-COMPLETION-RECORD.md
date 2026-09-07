@@ -45,7 +45,7 @@ reflects a machine that has those products. To reproduce: seed them with
 read the other three suites.
 
 Reproduce: `make adapter-tests` — EXIT 0, **325 tests** across adapter /
-identity / sentinel / jstg (75+31+18+222 = 346). This figure moves whenever a
+identity / sentinel / jstg (76+31+18+222 = 347). This figure moves whenever a
 test is added and MUST be re-measured at the moment of completion, not carried
 forward from this draft. `make ready` runs the full gate but is
 intermittently red on unrelated nix subprocess timeouts; see below.

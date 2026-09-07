@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7416,
+  "file_count": 7417,
   "files": [
     {
       "path": ".envrc",
@@ -32,7 +32,7 @@
     {
       "path": "Makefile",
       "bytes": 15868,
-      "sha256": "392913ee5a9fc6b95cff26998a83f9111d4e69cbb0b8ee565e02c8a8916b279a"
+      "sha256": "b5ccc61abbdca779f0bbf53677c977283b94a8d9c332996ab2b21722e2ca43b5"
     },
     {
       "path": "README.md",
@@ -33257,7 +33257,7 @@
     {
       "path": "oracle/0003/AC-STATUS.md",
       "bytes": 9580,
-      "sha256": "da8281d4188d52ffabbbfdf5cb5ee321d9afc39a5ecec3f285fd0990ea4449bf"
+      "sha256": "cd2d126b2cf26cb8ec0a69c7a78bafb7240dcd1af76c3923fee02b432dc0fffe"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md",
@@ -33382,7 +33382,7 @@
     {
       "path": "oracle/0003/evidence/2026-09-06-completion-draft/DRAFT-COMPLETION-RECORD.md",
       "bytes": 10968,
-      "sha256": "87b9c2a76378960794e1051d13b5239cd4682fc2906860e3f6ae3586bdaa3e0b"
+      "sha256": "9552d9dcc5d584a54355b5eac3c261648154aa5b279dbf5c84e81316a72eb61c"
     },
     {
       "path": "oracle/0003/evidence/2026-09-06-corpus-inventory/AC1-SCOPING.md",
@@ -33810,6 +33810,11 @@
       "sha256": "ad1a13e3a09cc0a24636231174b363bf3c6532e998ea034cc34dac74883771bf"
     },
     {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H17-edge-test-fixture-is-inert.md",
+      "bytes": 2513,
+      "sha256": "cde4c27ee56116fba54eeeaa9bbc5b89729ea427c49abc9d37822b46653c22d6"
+    },
+    {
       "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H2-ac9-and-r16-read-as-contradictory.md",
       "bytes": 3009,
       "sha256": "08c79714227cc2fdbef6da1c3e4f34957436ea86a3b875d3b6ff58489e037a61"
@@ -34106,8 +34111,8 @@
     },
     {
       "path": "patches/ghc/adapter/test_refuse.py",
-      "bytes": 42346,
-      "sha256": "00cf97e07cb3b48556e646e912da72b74e20588b98924be2dad3a7391f671097"
+      "bytes": 44653,
+      "sha256": "194ffad669a94bf856ccd0c03254a27003204b3385ae8858ba413815b68bb772"
     },
     {
       "path": "patches/ghc/corpus/.gitignore",

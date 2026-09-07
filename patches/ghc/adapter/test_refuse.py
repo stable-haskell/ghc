@@ -579,6 +579,55 @@ class CorpusModOutsideC17Tests(unittest.TestCase):
         self.assertIn("reaches-refused-module", by["C1Prim"][1])
         self.assertIn(self.OUTSIDE, by["C1Prim"][1])
 
+    def test_a_NON_CORPUS_call_reaches_the_assertion_at_all(self) -> None:
+        """Review 983, validator finding 6 — the sibling below is vacuous.
+
+        It appends `GHC.Internal.unpack` to C1Prim's dump and then asserts over
+        `edges.items()`. Measured: C1Prim is not a KEY of that mapping, with or
+        without the poison, so the assertion only ever inspects C6Xmod's
+        destinations and never touches the line the test exists for.
+
+            with the poison line   {'C6Xmod': {'C1Prim', 'C2Data'}}
+            without it             {'C6Xmod': {'C1Prim', 'C2Data'}}   identical
+
+        It passes identically if the poison is deleted, or if `module_edges`
+        stopped reading C1Prim's dump entirely.
+
+        This asserts over the UNION of every destination, so a stray edge from
+        any source is seen, and pairs it with a positive control proving the
+        mechanism is live — without that control, a union over an empty mapping
+        would also pass.
+        """
+        poison = "C1Prim.viaLib = {} \\r [x] GHC.Internal.unpack [x];\n"
+        live = "C1Prim.viaLib = {} \\r [x] C2Data.size [x];\n"
+
+        def _edges(extra: str):
+            with tempfile.TemporaryDirectory() as td:
+                d = Path(td)
+                for src in DUMPS.glob("*-stg.txt"):
+                    text = src.read_text()
+                    if src.name == "C1Prim-stg.txt":
+                        text += extra
+                    (d / src.name).write_text(text)
+                return refuse.module_edges(d)
+
+        # positive control: an appended CORPUS-qualified call must create the
+        # edge, or this fixture shape cannot demonstrate anything.
+        control = _edges(live)
+        self.assertIn(
+            "C1Prim", control,
+            "an appended corpus-qualified call did not create a C1Prim edge; "
+            "the fixture cannot exercise module_edges at all, so the negative "
+            "below would pass vacuously")
+        self.assertIn("C2Data", control["C1Prim"])
+
+        edges = _edges(poison)
+        self.assertTrue(edges, "module_edges returned nothing")
+        all_dests = set().union(*edges.values())
+        self.assertNotIn(
+            "GHC", all_dests,
+            f"a non-corpus qualified name became an edge destination: {edges}")
+
     def test_non_corpus_qualified_name_is_not_an_edge(self) -> None:
         """GHC.Internal… must not become a corpus edge (MODULES is authority)."""
         with tempfile.TemporaryDirectory() as td:
