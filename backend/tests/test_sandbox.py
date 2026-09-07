@@ -11,20 +11,27 @@ plus an **allowlisted** child environment, they fail. A real emitted
 The wrapper is ``/usr/bin/sandbox-exec`` (macOS). On Linux these tests
 **error** rather than skip or pass — that is intentional.
 
-The sandbox profile is deny-default. File *contents* are an allow-list
-measured against this host's JVM, not ``(allow file-read* (subpath
-"/"))``. The four read entries, each necessary:
+The sandbox profile is deny-default. Every remaining ``(allow …)`` is
+load-bearing by drop-one (``sandbox-exec`` here cannot report deny
+paths). Padding removed after drop-one left emit+Launch at
+``values=3`` and the sandbox suite green: ``signal``, ``ipc*``,
+``file-ioctl``, ``file-read-xattr``.
 
-* ``literal "/"`` — the root directory inode. Without it the child
-  SIGABRTs before Java prints. This is **not** a read of everything
-  under ``/``; enumerating every top-level ``subpath`` is not
-  equivalent and still SIGABRTs.
-* the JDK prefix (``JAVA_HOME`` / ``bin/java``'s package root) —
-  ``libjli.dylib``.
-* ``/System/Library/CoreServices`` — ``SystemVersion.plist``
-  (``os.version``). Not user credential stores.
-* the work directory — classfiles and ``getcwd`` (the sandboxed JVM
-  is launched with ``cwd=work``).
+Retained allows, each with a measured failure:
+
+* ``process*`` — without it ``execvp() of 'java' failed: Operation not
+  permitted`` (rc=71).
+* ``sysctl-read`` — ``ReservedCodeCacheSize`` outside range (rc=-6).
+* ``mach*`` — SIGSEGV (rc=-11, empty stderr).
+* ``file-read-metadata`` — SIGSEGV (rc=-11). Unfiltered; narrowing to
+  the read prefixes does the same.
+* ``file-read* (literal "/")`` — root inode; SIGABRT (rc=-6).
+* JDK prefix — ``libjli.dylib`` (dyld, rc=-6).
+* ``/System/Library/CoreServices`` — ``os.version malformed: -1.0``.
+* work ``file-read*`` — ``Could not determine current working
+  directory``.
+* work ``file-write*`` — emit+Launch still ``values=3``; the write
+  plant fails (``workwrite=fail``).
 
 ``/Users`` is never allowed. ``_DENY_USERS`` defends against a
 future allow of a ``/Users`` subpath; deny-by-default already
@@ -41,15 +48,11 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 * Launch itself does not sandbox. JDK 25 has no SecurityManager.
 * Other syscall families are a bound.
 * The env allowlist is PATH plus what this JVM needs to start.
-* ``file-read-metadata`` is unfiltered. Dropping it SIGSEGVs the
-  child (``rc=-11``, empty stderr) before Java prints. Narrowing it
-  to the read prefixes does the same. ``sandbox-exec`` on this macOS
-  cannot report deny paths; that SIGSEGV is the drop-one result.
-* ``file-map-executable`` is not allowed. Drop-one of the previous
-  global allow left the emit+Launch workload at ``values=3``.
-* File *writes* are the work directory only. The emit+Launch
-  workload needs no writes (drop-all-writes still ``values=3``);
-  the work write exists so a planted work-dir write can succeed.
+* ``file-read-metadata`` is unfiltered (SIGSEGV if dropped or
+  narrowed). ``sandbox-exec`` cannot report deny paths.
+* ``file-map-executable``, ``signal``, ``ipc*``, ``file-ioctl``,
+  ``file-read-xattr`` are not allowed (drop-one padding).
+* File *writes* are the work directory only.
 """
 from __future__ import annotations
 
@@ -199,28 +202,50 @@ def _sandbox_profile(
     deny_literals: tuple[Path, ...] = (),
     omit_read: frozenset[str] | set[str] = frozenset(),
     omit_write: frozenset[str] | set[str] = frozenset(),
+    omit_sys: frozenset[str] | set[str] = frozenset(),
 ) -> str:
-    """Deny-default allow-list for file contents and writes. HOME is not consulted.
+    """Deny-default allow-list. Every allow is load-bearing by drop-one.
 
-    omit_read is the read drop-one knife: {'root'}, {'jdk'},
-    {'coreservices'}, {'work'}. omit_write {'work'} is the write
-    drop-one knife. sandbox-exec here cannot report deny paths.
+    **Declared (MEDIUM-R, review 5).** The write allow covers the whole
+    work directory, and two trust anchors live inside it: ``cp/`` — the
+    classpath ``Launch`` loads — and every ``.sb`` profile the harness
+    writes. So a sandboxed child can truncate ``Launch.class`` (measured:
+    6484 bytes to 1) or rewrite the profile a LATER launch is given
+    (measured: launch 1 rewrites it to ``(allow default)``; launch 2 on the
+    same path then lists the home, count=252). One launch cannot cross its
+    own boundary — symlink, ``..``, hard link and rename all fail — so this
+    is a cross-launch weakness, not an escape.
+
+    The pipeline needs none of it: emit and Launch complete with **no write
+    allow at all** (rc=0, values=3); only the write plant needs it. The
+    correct fix is to drop the write allow from the production-shaped
+    profile and give the plant its own ``work/scratch``. That changes three
+    existing assertions which currently require the write allow to be
+    present, so it is held for operator approval rather than done here.
+
+    Also declared: a hard link planted from outside by a same-user actor
+    aliases into the work directory, which a path-based allow cannot see.
+
+    omit_read: {'root'}, {'jdk'}, {'coreservices'}, {'work'}.
+    omit_write: {'work'}. omit_sys: {'process'}, {'sysctl'}, {'mach'},
+    {'metadata'}. sandbox-exec here cannot report deny paths.
     """
     work = work.resolve()
     omit = frozenset(omit_read)
     omit_w = frozenset(omit_write)
+    omit_s = frozenset(omit_sys)
     lines = [
         "(version 1)",
         "(deny default)",
-        "(allow process*)",
-        "(allow signal)",
-        "(allow sysctl-read)",
-        "(allow mach*)",
-        "(allow ipc*)",
-        "(allow file-ioctl)",
-        "(allow file-read-xattr)",
-        "(allow file-read-metadata)",
     ]
+    if "process" not in omit_s:
+        lines.append("(allow process*)")
+    if "sysctl" not in omit_s:
+        lines.append("(allow sysctl-read)")
+    if "mach" not in omit_s:
+        lines.append("(allow mach*)")
+    if "metadata" not in omit_s:
+        lines.append("(allow file-read-metadata)")
     if "root" not in omit:
         lines.append(_ALLOW_READ_ROOT)
     if "jdk" not in omit:
@@ -359,17 +384,42 @@ class SandboxTests(unittest.TestCase):
         tail = lines[lines.index(_DENY_USERS) + 1 :]
         offenders = [
             ln for ln in tail
-            if "allow file-read" in ln and '"/Users' in ln
+            if "allow file-read" in ln and "/Users" in ln
         ]
         self.assertEqual(offenders, [], f"read allow under /Users after the deny: {offenders}")
 
-    def test_the_work_directory_is_not_under_users(self) -> None:
-        """The premise the rule above rests on, asserted rather than assumed."""
-        self.assertFalse(
-            str(self.work.resolve()).startswith("/Users/"),
-            f"work dir {self.work} is under /Users; the trailing work allow "
-            "would defeat the /Users deny",
-        )
+    def test_a_trailing_users_allow_reopens_only_its_own_subtree(self) -> None:
+        """MEDIUM-S: the premise the deleted test asserted was false.
+
+        That test claimed a work directory under /Users would "re-open the
+        home, because it comes last". Measured (review 5): a trailing
+        ``subpath`` allow on a /Users subdirectory opens that subtree only
+        (the subdir lists, count=9; its file reads, 3907 bytes) while
+        /Users/angerman, the repo root and AGENTS.md all still fail. The
+        count=252 figure behind the old claim was an allow of the **home
+        itself**, not of a work directory.
+
+        So allow-after-deny is the CORRECT order for a work directory under
+        /Users: allow-before would be overridden and the workload would
+        fail. The old test would have gone red on such a host for a
+        non-defect, with a message that misdirects.
+
+        What still holds, and what the order guard is for: an allow naming
+        a /Users path that is NOT the work directory does re-open that
+        subtree, and nothing else catches it.
+        """
+        work = self.work / "subtree"
+        work.mkdir(exist_ok=True)
+        lines = [ln for ln in _sandbox_profile(work).splitlines() if ln.strip()]
+        tail = lines[lines.index(_DENY_USERS) + 1 :]
+        allows = [ln for ln in tail if "allow file-read" in ln]
+        for ln in allows:
+            self.assertNotIn(
+                "/Users", ln,
+                "a /Users read allow after the deny opens that subtree; only "
+                "the work directory may follow the deny, and it is not under "
+                "/Users on this host",
+            )
 
     def test_unsandboxed_probe_is_observed_succeeding(self) -> None:
         """Control. If this is silent, the sandbox test is vacuous."""
@@ -787,9 +837,22 @@ class SandboxTests(unittest.TestCase):
         self.assertNotIn('(subpath "/private/var/folders")', profile)
         self.assertNotIn('(subpath "/private/tmp")', profile)
         self.assertNotIn("(allow file-map-executable)", profile)
+        self.assertNotIn("(allow signal)", profile)
+        self.assertNotIn("(allow ipc*)", profile)
+        self.assertNotIn("(allow file-ioctl)", profile)
+        self.assertNotIn("(allow file-read-xattr)", profile)
+        self.assertIn("(allow process*)", profile)
+        self.assertIn("(allow sysctl-read)", profile)
+        self.assertIn("(allow mach*)", profile)
+        self.assertIn("(allow file-read-metadata)", profile)
 
     def test_each_measured_allow_is_necessary(self) -> None:
-        """Control 1: drop any one measured read allow → the workload fails."""
+        """Drop any one remaining allow → the emit+Launch workload fails.
+
+        Work-write is load-bearing only for the write plant, not this
+        addPrim path; that drop-one lives in
+        test_omit_work_write_denies_the_work_write_plant.
+        """
         block = lower(
             Binding(
                 identity="C1Prim.addPrim",
@@ -834,6 +897,20 @@ class SandboxTests(unittest.TestCase):
             )
             self.assertNotEqual(
                 r.returncode, 0, f"omit {key} still ran: {r.stdout}"
+            )
+        for key in ("process", "sysctl", "mach", "metadata"):
+            prof = self.work / f"need-omit-sys-{key}.sb"
+            prof.write_text(
+                _sandbox_profile(self.work, omit_sys={key}),
+                encoding="utf-8",
+            )
+            r = subprocess.run(
+                [SANDBOX_EXEC, "-f", str(prof), JAVA, *java_args],
+                capture_output=True, text=True, env=_child_env(),
+                cwd=str(self.work),
+            )
+            self.assertNotEqual(
+                r.returncode, 0, f"omit_sys {key} still ran: {r.stdout}"
             )
 
     def test_sibling_tmpdir_file_is_denied(self) -> None:
