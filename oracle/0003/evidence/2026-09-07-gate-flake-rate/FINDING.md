@@ -119,3 +119,75 @@ elapsed time or resource growth across a ~40-minute run.
 at 2/8 in the gate and 0/22 in every reduced condition tried. Reporting a
 cause now would be the third guess in a row, and the first two were wrong —
 one impossible by construction, one refuted at 0/8.
+
+---
+
+## The failures I discarded, recovered
+
+I measured a flake rate and threw away the only informative draws. The two
+failures were the whole signal; I kept the counts and deleted the evidence.
+
+They survived by accident. `check-report` does `rm -rf "$d"` **only on
+success**, so every failing run's log directory is still in `$TMPDIR`. That
+accident is now a deliberate property: do not move that `rm -rf` out of the
+success branch.
+
+Recovered: **17 preserved run directories**, of which **six** carry this
+failure. Six, not the two I recorded — my hand attribution undercounted.
+
+### What the traceback says
+
+All six are byte-identical in shape:
+
+```
+FAIL: test_identity_verification_failure_enriches_exact_proc
+  File tests/provenance/test_d9c_p0_slice2_stable_supervisor.py, line 4555
+    self.assertTrue(
+AssertionError: False is not true
+```
+
+Line 4555 is the **second** `retain_incomplete` assertion — the one passed
+`proc`, the slot's own process, which must be retained. It returned `False`.
+The first call, on `unrelated`, behaves correctly every time.
+
+`retain_incomplete` has seven `return False` branches. `slot.proc` is
+non-`None` here (the test asserts it), so the `slot.proc is None` arm and its
+three branches are unreachable. Four remain:
+
+- `not self._slot_registered_here(slot)`
+- `slot.launch_in_progress`
+- `not self._require_exact_slot_proc(...)`
+- `slot.lease_cleanup_active` / `self._slot_has_active_claims(slot)`
+
+`_REAPER` is a **module-level global**. Every one of the four reads state that
+another test in the same interpreter can have moved. That is where to look,
+and it is the first hypothesis in this investigation grounded in a traceback
+rather than in my reasoning about the recipe.
+
+## A discriminator: flakes repeat, breakage varies
+
+Three checks failed intermittently across the seventeen runs, and I had
+investigated only one. Counting **distinct** failing assertions separates them:
+
+| check | failures | distinct tests | reading |
+|---|---|---|---|
+| `d9c-attribution-probe-check` | 6 | **1** | flake |
+| `foundation-tests` | 8 | 7 | caught edits in flight |
+| `native-ghc-recipe` | 6 | 4 | caught edits in flight |
+
+A flake repeats one assertion. A gate catching work in progress reports a
+different one each time — `test_documented_suite_counts` while a doc lagged a
+test, `test_spdx_headers` on a new file, `test_bootstrap_rsp_contains_j1_not_j8`
+mid-edit. Those two checks were working, not flaking, and the same-looking
+"intermittent failure" summary would have hidden the difference.
+
+This also corrects an unstated assumption of mine: I wrote as though d9c were
+the gate's only intermittent check, having never enumerated the others. That is
+round 17's lesson again — **the instrument that keeps failing is the enumerated
+set** — and this time the set had one member because I never counted.
+
+## Prefix hypothesis, now actually excluded
+
+12 clean prefix draws: `0.75^12 = 3.2%`, below the 5% the previous section set
+as the threshold. The eight-check prefix does not reproduce the failure. That
+exclusion is now earned rather than asserted.

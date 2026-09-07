@@ -1,0 +1,19 @@
+test_d9c_check_wires_stable_owned_client_supervisor (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests.test_d9c_check_wires_stable_owned_client_supervisor) ... ok
+test_owned_process_group_lease_has_no_pid_fallback_or_raw_ps (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests.test_owned_process_group_lease_has_no_pid_fallback_or_raw_ps) ... ok
+test_run_supervised_d9c_stable_ast_has_no_proc_poll_wait_communicate (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests.test_run_supervised_d9c_stable_ast_has_no_proc_poll_wait_communicate) ... ok
+test_stable_supervisor_module_present (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests.test_stable_supervisor_module_present) ... ok
+test_parent_integration_commit_recorded (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentRedCharacterizationCommitTests.test_parent_integration_commit_recorded) ... ok
+
+======================================================================
+FAIL: test_identity_verification_failure_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests.test_identity_verification_failure_enriches_exact_proc)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 4555, in test_identity_verification_failure_enriches_exact_proc
+    self.assertTrue(
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 141 tests in 34.128s
+
+FAILED (failures=1, skipped=1)
+make[1]: *** [Makefile:36: d9c-attribution-probe-check] Error 1
