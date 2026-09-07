@@ -17,12 +17,31 @@ and was measured so: a planted `oracle/0003/AUTHORIZED` PASSES, while the
 same file under `oracle/0001/evidence/` fails with rc=2. `EVIDENCE` below
 is the scope, and line 1 of this docstring already said so.
 
-The scope is CORRECT, not merely narrower: the consumer is bounded the
-same way -- `d9c_live_attribution_probe.py` defines
-`ORACLE_0001_EVIDENCE_ROOT` and resolves the marker as
-`evidence_dir / marker_name` beneath it. So there is no gap, only a
-sentence that promised one guard and described another. If the consumer's
-scope ever widens, this walk must widen with it.
+**Corrected again, periodic review 983 H12.** The paragraph that stood here
+said "there is no gap". That is FALSE, and the correction is the finding.
+
+It is true of the consumer it named: `d9c_live_attribution_probe.py`
+defines `ORACLE_0001_EVIDENCE_ROOT` and resolves the marker beneath it.
+**There are two consumers.** `scripts/supervise_nix_realization.py` is gate
+machinery -- `supervise-realization-check` is in `CHECKS` -- and applies NO
+confinement to `--evidence-dir` or `--gate`. Measured with `--dry-run`,
+launching nothing; `main()` checks the gate before the drv, so these two
+outcomes separate cleanly:
+
+    --evidence-dir agent-scratch/2026-09-02-second-realization
+       -> refused: drv missing ...            THE GATE PASSED
+    --evidence-dir <scratch dir, no marker>   (control)
+       -> refused: no AUTHORIZED marker at ...
+
+And such a marker exists in the tree today, untracked, at
+`agent-scratch/2026-09-02-second-realization/AUTHORIZED`. It will not reach
+another clone, but it is live on this machine and no gate reports it.
+
+So this walk does NOT provide its stated property for one of the two
+consumers. The assertions below are unchanged and still correct for what
+they scan; only the claim about coverage was wrong. Repairing it is
+operator decision 20 -- confining the consumer changes its default, and
+widening this walk would go red immediately on the marker above.
 
 Convention: rename to `AUTHORIZED.consumed` once the attempt is spent. That
 preserves the record (content unchanged) while removing the live gate.

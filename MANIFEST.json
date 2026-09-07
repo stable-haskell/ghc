@@ -36311,8 +36311,8 @@
     },
     {
       "path": "tests/provenance/test_no_live_authorized_markers.py",
-      "bytes": 2700,
-      "sha256": "3577078e88e256b55af3282a75c2da205af58cd52b18fc4eee71c50ccac6e4dc"
+      "bytes": 3729,
+      "sha256": "7f575348abd212ff1b5f73b0ef92eb9716709a13f0139a7aafd80698b919dd08"
     },
     {
       "path": "tests/provenance/test_no_tracked_build_artifacts.py",
