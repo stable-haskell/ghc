@@ -43,7 +43,13 @@ from .ir import (
     Unbox,
 )
 
-LIT = re.compile(r"^-?\d+(?:\.\d+)?#$")
+# GHC atoms: 7# Int#, 2.0## Double#, 1.5# Float#, 5## Word#.
+# R4.1 admits Int# and Double# widths. Float# and Word# are refused
+# by name, not silently stored as the other width (F8).
+_LIT_INT = re.compile(r"^-?\d+#$")
+_LIT_WORD = re.compile(r"^-?\d+##$")
+_LIT_FRAC = re.compile(r"^-?\d+\.\d+(?:[eE][+-]?\d+)?$")
+_LIT_EXP = re.compile(r"^-?\d+[eE][+-]?\d+$")
 
 #: F9. Nested strict ``case`` is the shape of a large STG function.
 #: A typed refusal at this depth; a RecursionError is not.
@@ -123,14 +129,51 @@ class _Slots:
         return idx
 
 
+def _lit_kind(text: str) -> str:
+    """Classify a GHC unboxed literal. Empty string: not a literal."""
+    if text.endswith("##"):
+        inner = text[:-2]
+        if _LIT_WORD.fullmatch(text):
+            return "Word#"
+        if _LIT_FRAC.fullmatch(inner) or _LIT_EXP.fullmatch(inner):
+            return "Double#"
+        return ""
+    if text.endswith("#"):
+        if _LIT_INT.fullmatch(text):
+            return "Int#"
+        inner = text[:-1]
+        if _LIT_FRAC.fullmatch(inner) or _LIT_EXP.fullmatch(inner):
+            return "Float#"
+        return ""
+    return ""
+
+
+def _emit_lit_text(text: str, kind: str) -> str:
+    """Emit.java strips one trailing # and treats a '.' as double.
+
+    Double# source spelling is ``2.0##``. Store ``2.0#`` so the
+    (DENY) emitter does not parseDouble(\"2.0#\") after one strip.
+    """
+    if kind == "Double#":
+        inner = text[:-2] if text.endswith("##") else text[:-1]
+        return inner + "#"
+    return text
+
+
 def _atom(atom: SlotRef | Lit, bank: _Slots, ops: list[Op]) -> int:
     if isinstance(atom, SlotRef):
         return bank.lookup(atom.name)
     if isinstance(atom, Lit):
-        if not LIT.match(atom.text):
+        kind = _lit_kind(atom.text)
+        if kind in ("Float#", "Word#"):
+            raise Refusal(
+                f"literal {atom.text!r} is a {kind} atom; R4.1 does not "
+                f"admit {kind} (admitted unboxed literals are Int# and Double#)"
+            )
+        if kind not in ("Int#", "Double#"):
             raise Refusal(f"not an unboxed literal: {atom.text!r}")
         dest = bank.alloc()
-        ops.append(OpLit(atom.text, dest))
+        ops.append(OpLit(_emit_lit_text(atom.text, kind), dest))
         return dest
     raise Refusal(f"not an atom: {type(atom).__name__}")
 

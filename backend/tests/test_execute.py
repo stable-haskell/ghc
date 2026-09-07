@@ -247,11 +247,19 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(_field(r.stdout, "values"), "7")
 
     def test_double_literal(self) -> None:
+        # GHC Double# spelling is 1.5## (1.5# is Float#, refused).
         r = self._run(
-            Binding(identity="C1Prim.litD", slots=(), body=Lit("1.5#")),
+            Binding(identity="C1Prim.litD", slots=(), body=Lit("1.5##")),
             [],
         )
         self.assertEqual(_field(r.stdout, "dvalues"), "1.5")
+
+    def test_corpus_double_hash_literal_runs(self) -> None:
+        r = self._run(
+            Binding(identity="C1Prim.litD", slots=(), body=Lit("2.0##")),
+            [],
+        )
+        self.assertEqual(_field(r.stdout, "dvalues"), "2.0")
 
     def test_add_of_literals(self) -> None:
         r = self._run(

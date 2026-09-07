@@ -136,6 +136,21 @@ class KernelEntryTests(unittest.TestCase):
         self.assertFalse(isinstance(ctx.exception, KeyError))
         self.assertTrue(ctx.exception.reason)
 
+    def test_ghost_identity_is_refused_even_when_the_bundle_is_golden(self) -> None:
+        """F5: admit the text, then lower Ghost.f — not an export."""
+        ghost = Binding(
+            identity="Ghost.f",
+            slots=("a", "b"),
+            body=App("+#", (SlotRef("a"), SlotRef("b"))),
+        )
+        with self.assertRaises(Refusal) as ctx:
+            lower_bundle(GOLDEN, ghost, FROZEN)
+        self.assertEqual(ctx.exception.rule, "AC1")
+        self.assertIn("Ghost.f", str(ctx.exception))
+        self.assertIn("export", str(ctx.exception).lower())
+        block = lower_bundle(GOLDEN, _swap(), FROZEN)
+        self.assertEqual(block.identity, "C5Unar.swapTup")
+
 
 if __name__ == "__main__":
     unittest.main()

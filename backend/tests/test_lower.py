@@ -26,6 +26,7 @@ from lowering.ir import (  # noqa: E402
     Lit,
     OpApply,
     OpJump,
+    OpLit,
     OpReturn,
     Refusal,
     Ret,
@@ -112,6 +113,43 @@ class AlphabetTests(unittest.TestCase):
         with self.assertRaises(Refusal) as ctx:
             lower(bad, FROZEN)
         self.assertIn("foreign", str(ctx.exception))
+
+    def test_corpus_double_hash_literal_lowers(self) -> None:
+        """F8: C6Xmod-stg.txt writes 2.0## and 0.0##."""
+        for text in ("2.0##", "0.0##"):
+            with self.subTest(text=text):
+                b = Binding(
+                    identity="C1Prim.addPrim",
+                    slots=(),
+                    body=Lit(text),
+                )
+                block = lower(b, FROZEN)
+                lits = [op for op in block.body if isinstance(op, OpLit)]
+                self.assertTrue(lits, block.body)
+
+    def test_float_hash_is_not_silently_a_double(self) -> None:
+        """F8: GHC 1.5# is Float#, which R4.1 does not admit."""
+        with self.assertRaises(Refusal) as ctx:
+            lower(
+                Binding(identity="C1Prim.addPrim", slots=(), body=Lit("1.5#")),
+                FROZEN,
+            )
+        msg = str(ctx.exception)
+        self.assertIn("1.5#", msg)
+        self.assertIn("Float#", msg)
+        self.assertIn("R4.1", msg)
+
+    def test_word_hash_literal_is_refused_naming_the_rule(self) -> None:
+        """F8: 5## is Word#. word2Int# exists; a Word# atom is not R4.1."""
+        with self.assertRaises(Refusal) as ctx:
+            lower(
+                Binding(identity="C1Prim.addPrim", slots=(), body=Lit("5##")),
+                FROZEN,
+            )
+        msg = str(ctx.exception)
+        self.assertIn("5##", msg)
+        self.assertIn("Word#", msg)
+        self.assertIn("R4.1", msg)
 
     def test_there_is_no_default_that_guesses(self) -> None:
         src = Path(__file__).resolve().parents[1] / "lowering" / "lower.py"

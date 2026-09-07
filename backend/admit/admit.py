@@ -25,6 +25,9 @@ Uncovered (GOAL-0004-FREEZE.md §2):
 * Parsing STG dumps. A v1 document carries digests, not forms.
 * Reimplementing admission or validation — we call the authorities.
 * Emission, loading, verification of classfiles.
+* A hand-built Binding whose identity *is* an export, but whose body
+  is not the bundle's STG — AC1 checks identity membership, not body
+  equality.
 """
 from __future__ import annotations
 
@@ -87,6 +90,14 @@ def admit(text: str) -> Admitted:
     return Admitted(bundle=bundle)
 
 
+def _export_identities(admitted: Admitted) -> frozenset[str]:
+    return frozenset(
+        fields[0]
+        for kind, fields in admitted.bundle.records
+        if kind == "export" and fields
+    )
+
+
 def lower_admitted(
     admitted: Admitted,
     binding: Binding,
@@ -97,6 +108,12 @@ def lower_admitted(
     if type(admitted) is not Admitted:
         raise Refusal(
             "lowering requires an admitted bundle; a docstring is not a check",
+            rule="AC1",
+        )
+    exports = _export_identities(admitted)
+    if binding.identity not in exports:
+        raise Refusal(
+            f"identity {binding.identity} is not an export of the admitted bundle",
             rule="AC1",
         )
     return lower(binding, profile, shard)

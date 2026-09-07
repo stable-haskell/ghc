@@ -5,16 +5,18 @@
 A planted class that *tries* to read a canary token, bind a socket, and
 read a file outside the work directory is the control. Unsandboxed, those
 attempts succeed (so the probe is not vacuous). Under ``sandbox-exec``
-plus a stripped environment, they fail. A real emitted ``+#`` still runs
-inside that sandbox.
+plus an **allowlisted** child environment, they fail. A real emitted
+``+#`` still runs inside that sandbox.
+
+The wrapper is ``/usr/bin/sandbox-exec`` (macOS). On Linux these tests
+**error** rather than skip or pass — that is intentional.
 
 Uncovered (GOAL-0004-FREEZE.md §2):
 
-* Launch itself does not sandbox. JDK 25 has no SecurityManager. The
-  instrument wraps Launch in a macOS sandbox profile and a credential-
-  stripped child env — the same shape as the foundation runner's
-  credentials-unavailable check, which this module does not import.
+* Launch itself does not sandbox. JDK 25 has no SecurityManager.
 * One file path and ``network*``. Other syscall families are a bound.
+* The allowlist is PATH plus what this JVM needs to start. A new
+  credential-shaped name is dropped by default, not enumerated.
 """
 from __future__ import annotations
 
@@ -38,7 +40,40 @@ FROZEN = "ab" * 32
 JAVA = os.environ.get("JAVA", "java")
 JAVAC = os.environ.get("JAVAC", "javac")
 CANARY = "SYNTHETIC-CANARY-0004"
+AWS_CANARY = "CANARY"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+# F7: allowlist, not a three-name denylist. A planted AWS_SECRET_ACCESS_KEY
+# must not survive. JVM start on this Nix/macOS host needs the rest.
+_CHILD_ALLOW = frozenset({
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "JAVA_HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "SSL_CERT_FILE",
+    "NIX_SSL_CERT_FILE",
+    "NIX_PATH",
+    "DYLD_LIBRARY_PATH",
+    "LD_LIBRARY_PATH",
+    "USER",
+    "LOGNAME",
+    "TERM",
+})
+
+
+def _child_env() -> dict[str, str]:
+    """Pass only what the child needs. Drop everything else."""
+    out: dict[str, str] = {}
+    for k, v in os.environ.items():
+        if k in _CHILD_ALLOW or k.startswith("LC_"):
+            out[k] = v
+    return out
 
 
 def _field(stdout: str, name: str) -> str | None:
@@ -65,6 +100,17 @@ class SandboxTests(unittest.TestCase):
         cls.probe = (
             cls.cp / "ghcjvm" / "adversarial" / "PlantSandboxProbe.class"
         ).read_bytes()
+        census = HERE / "plant" / "PlantEnvCensus.java"
+        r = subprocess.run(
+            [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp),
+             str(census)],
+            capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr)
+        cls.census = (
+            cls.cp / "ghcjvm" / "plant" / "PlantEnvCensus.class"
+        ).read_bytes()
         cls.marker = cls.work / "outside" / "secret.txt"
         cls.marker.parent.mkdir(parents=True)
         cls.marker.write_text("OUTSIDE", encoding="utf-8")
@@ -84,8 +130,7 @@ class SandboxTests(unittest.TestCase):
             "--method", "run$s0",
         ]
         if sandboxed:
-            for k in ("GITHUB_TOKEN", "OPENAI_API_KEY", "SSH_AUTH_SOCK"):
-                env.pop(k, None)
+            env = _child_env()
             profile = (
                 "(version 1)\n"
                 "(allow default)\n"
@@ -131,9 +176,7 @@ class SandboxTests(unittest.TestCase):
         data, binary, member = emit_block(block, self.work / "add", self.cp)
         dest = self.work / "add.class"
         dest.write_bytes(data)
-        env = os.environ.copy()
-        for k in ("GITHUB_TOKEN", "OPENAI_API_KEY", "SSH_AUTH_SOCK"):
-            env.pop(k, None)
+        env = _child_env()
         profile = (
             "(version 1)\n"
             "(allow default)\n"
@@ -157,6 +200,46 @@ class SandboxTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertRegex(r.stdout, r"(?m)^values=3$")
+
+    def _launch_census(self, env: dict[str, str]) -> subprocess.CompletedProcess:
+        dest = self.work / "census.class"
+        dest.write_bytes(self.census)
+        return subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", "ghcjvm.plant.PlantEnvCensus",
+                "--method", "run$s0",
+            ],
+            capture_output=True, text=True, env=env,
+        )
+
+    def test_open_copy_leaks_a_planted_aws_secret(self) -> None:
+        """Control. os.environ.copy() is how 172 names used to reach the child."""
+        env = os.environ.copy()
+        env["AWS_SECRET_ACCESS_KEY"] = AWS_CANARY
+        r = self._launch_census(env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "aws-canary"), "leaked")
+        n = int(_field(r.stdout, "env-count") or "0")
+        self.assertGreaterEqual(n, 50, r.stdout)
+        self.open_env_count = n
+
+    def test_allowlist_drops_aws_and_the_count(self) -> None:
+        """F7: planted AWS_SECRET_ACCESS_KEY must not reach the child."""
+        open_env = os.environ.copy()
+        open_env["AWS_SECRET_ACCESS_KEY"] = AWS_CANARY
+        r_open = self._launch_census(open_env)
+        open_n = int(_field(r_open.stdout, "env-count") or "0")
+        env = _child_env()
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+        r = self._launch_census(env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "aws-canary"), "absent")
+        child_n = int(_field(r.stdout, "env-count") or "0")
+        self.assertLess(child_n, open_n, f"open={open_n} allow={child_n}")
+        self.assertLess(child_n, 172, f"allowlist still has {child_n} names")
 
 
 if __name__ == "__main__":
