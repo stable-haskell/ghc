@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `29fc60ee` plus the uncommitted
-changes staged alongside this file, not from commit prose. **Every row was
+Everything below is derived from the committed tree at `f16c16b4`, not from
+commit prose and not from an unreconstructible set of staged changes — an
+earlier header said "plus the uncommitted changes staged alongside this
+file", which a later reader cannot reproduce. **Every row was
 re-derived by opening the file it names**, after two rounds in which patched
 citations were themselves wrong. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
@@ -25,11 +27,11 @@ by an agent's report.
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py:82` `test_planted_unverified_class_is_refused_not_executed` |
 | 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator checked against **~40 enumerated op forms**, all bounded; two real pool under-estimates found and fixed. A count of forms chosen by construction is **coverage, not a sampling bound** — no rate is claimed. Minimum code margin 11 bytes at `RETURN 0`. In-suite stranding coverage is ncase=2 plus `check_plan`'s refusal; the 1/3/5 figures are from a reviewer sweep, recorded in `evidence/2026-09-08-fix-review/` |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17 tests), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
-| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify` — the verifier arm, a different plant and a different `<clinit>` shape. `test_lower.py:293` is a lowering-refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
-| 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:179` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
+| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify` — the verifier arm, a different plant and a different `<clinit>` shape. `test_lower.py:530` is the `<clinit>` refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
+| 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:416` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`: **20 loader generations in one JVM left 0 alive**, with a planted-leak control holding all 20. Successive generations in a single JVM share a heap and a GC schedule and are **not independent trials**; this is an observation at N=20, not a rate. The clean arm now executes with a witness (`invoked=20`, `witness=240`) rather than only defining |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch (declared, not closed); hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
-| 10 | no unresolved critical/high finding | **UNRESOLVED** | **six** Fable rounds, not four. Rounds 4, 5 and 6 found no HIGH in the code; round 6 graded AC10 UNRESOLVED on clause 2 (MEDIUM-R declared-not-closed, MEDIUM-S/X, MEDIUM-Y's control absent from the suite). A tree-wide review of `review-1030..29fc60ee` returned PASS-WITH-BOUND with one code defect (CASE alt tags unclassified, repair in flight) and five record defects. The frozen-tree gate is **rc=2** with an open failure in `tests/provenance/` — see `evidence/2026-09-08-frozen-gate-run/` |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch. Declared, not closed; the withheld fix and the approval it needs are now in `evidence/2026-09-08-medium-r-withheld-fix/`, naming all four affected assertions, which is round 6's stated condition for declaring rather than closing; hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
+| 10 | no unresolved critical/high finding | **UNRESOLVED** | **six** Fable rounds, not four. Rounds 4, 5 and 6 found no HIGH in the code; round 6 graded AC10 UNRESOLVED on clause 2 (MEDIUM-R declared-not-closed, MEDIUM-S/X, MEDIUM-Y's control absent from the suite). A tree-wide review of `review-1030..29fc60ee` returned PASS-WITH-BOUND with one code defect (CASE alt tags unclassified — repaired in `fc6fa428`, the same commit, and reviewed clean by round 7) and five record defects. The frozen-tree gate is **rc=2** with an open failure in `tests/provenance/` — see `evidence/2026-09-08-frozen-gate-run/` |
 
 ## AC2 — the bound, stated exactly
 
@@ -148,6 +150,52 @@ Disposition, so each is now a decision rather than an omission:
 Two of these — the dispatcher and info/shape registration — are entry
 conditions for Goal 0005 alongside the loader gap, not silent carry-over.
 
+## R06 — declared: the corpus carries two contradictory transcriptions
+
+Round 7 confirmed an external catalogue finding the governor had left as
+"not re-checked, open". It is declared here with its measurement, because
+`admit.py:28-30`'s hand-transcription bound does **not** cover it: that bound
+covers bodies the tree cannot check, and this body the tree contradicts.
+
+`patches/ghc/sentinel/Sentinel.hs:22-25` is the protected source:
+
+    swapTup t = case t of (# a, b #) -> (# b, a #)
+
+It **swaps**. The printed dump at `C5Unar-stg.txt:15` is
+`{} \r [us us] (#,#) [us us];` — both binders print as `us` because GHC drops
+Uniques, so the dump alone cannot distinguish swap from identity. The source
+can, and four fixtures resolved it the wrong way:
+
+| file | form |
+|---|---|
+| `test_corpus_lower.py:89` | `(SlotRef("us0"), SlotRef("us1"))` — identity |
+| `test_lower.py:85` | identity |
+| `test_admit.py:31` | identity |
+| `test_emit.py:38` | identity |
+| **`test_execute.py:152`** | **`(SlotRef("us1"), SlotRef("us0"))` — swap** |
+
+**The suite carries two contradictory transcriptions of one binding.**
+
+### Severity, and why it is MEDIUM rather than HIGH
+
+The only test asserting component **order** end to end is
+`test_execute.py:145 test_unboxed_pair_keeps_distinct_components` (10, 20 ->
+`"20,10"`), and it uses the **correct** swap. So a real ordering bug in
+lowering or emission would be caught. The four identity fixtures assert
+widths, counts, names and "it lowers" — never order.
+
+The cost is narrower than it first appears and worth stating exactly:
+`MUST_LOWER` validates that an *identity* function lowers, which demonstrates
+nothing about `swapTup`. One of the three exports that lower is transcribed
+against its source.
+
+### Not fixed here
+
+Correcting the four fixtures changes existing tests, which needs operator
+approval, and round 7 is pinned at a commit that contains them. Changing them
+now would also leave the next round unable to say which tree it reviewed.
+Declared, not closed.
+
 ## Blockers beyond this goal's repair list
 
 Finishing Goal 0004's own repairs does **not** make the repository complete.
@@ -230,8 +278,7 @@ closed in repair 15; until it lands they are declared here.
 
 ## What is not covered by any completion verdict
 
-Review 4's clean-code finding is pinned at `107e8eda`. **Repair 14** (write
-bounding, `19743294`) and **repair 15** land after it and are not covered.
+Review 4's clean-code finding is pinned at `107e8eda`. **Repair 14** (`19743294`) and **repair 15** (`f053b323`) were covered by rounds 5 and 6.
 This goal's own record says a repair round needs its own review, and that
 applies to the repairs that follow a clean verdict as much as to the ones
 before it.

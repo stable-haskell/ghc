@@ -1,0 +1,1599 @@
+== spikes/classfile/ (check) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/classfile
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile'
+mkdir -p out
+javac --release 25 -d out src/ghcjvm/classfile/LoadCheck.java src/ghcjvm/classfile/JvmMain.java src/ghcjvm/classfile/JvmCases.java src/ghcjvm/classfile/Verifiers.java src/ghcjvm/classfile/Limits.java src/ghcjvm/classfile/Splitter.java src/ghcjvm/classfile/Options.java src/ghcjvm/classfile/Structural.java src/ghcjvm/classfile/Ir.java src/ghcjvm/classfile/Emitter.java src/ghcjvm/classfile/Generator.java
+java -Xverify:all -cp out ghcjvm.classfile.JvmMain --path-a /Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-a --path-b /Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-b
+frozen seed=20260821 methodCodeMax=65535 poolMax=65535 splitBlockMax=8000 N=30
+path_a=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-a
+path_b=/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile/out/path-b
+paths_differ=true
+JVM-001 status=PASS spec=determined obs=pairs=4018 methods=3 maxCode=7999 splitBlockMax=8000 overBlock=false libErr=0 parseErr=0 xverify=true detail=noSplit=false seed=20260821 xdetail=ghcjvm.split.J001=ok
+JVM-002 status=PASS spec=determined obs=cases=2004 methods=3 maxCode=8000 overBlock=false libErr=0 parseErr=0 xverify=true detail=noSplit=false maxCasesPerBlock=1995
+JVM-003 status=PASS spec=determined obs=symbols=16370 classes=2 maxPool=16378 poolMax=65535 overPool=false parseErr=0 xverify=true detail=noShard=false maxFieldsPerClass=16367
+JVM-004 status=PASS spec=determined obs=depth=34 methods=35 libErr=0 xverify=true emitError=false detail=badStack=false xdetail=ghcjvm.split.J004=ok emitMsg=
+JVM-005 status=PASS spec=determined obs=N=30 mismatches=0 rule-of-three-bound~=0.1 pathsDiffer=true structuralHits=0 fp0=ef40f1f38f5647f54cd92ed14278ae400ae2f3ca34f2cbd2aec446cd9c1ce14d detail=path_a=spikes/classfile/out/path-a path_b=spikes/classfile/out/path-b embedPath=false structural=[] seed=20260821 usedPath0=spikes/classfile/out/path-a/j005-0 usedPath1=spikes/classfile/out/path-b/j005-1
+JVM-006 status=PASS spec=determined obs=rejected=true emitted=false libErr=-1 jvmLoaded=false jvmNotFound=false jvmRefused=false refusalStage=n/a reason=malformed: unclassified-op detail=skipReject=false xdetail= note=nothing was emitted, so no JVM refusal was exercised
+fail=0 not_falsified=0 of 6
+joint=PASS
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/classfile/jvm-outcomes.txt sha256=7252ae8c99ddcadfdb4d971d745615e1b60b8d7d63928adbe4a2cec4f904c3ea
+java -Xverify:all -cp out ghcjvm.classfile.JvmMain --negative
+R7 JVM-001-split JVM-001 status=FAIL spec=determined falsifier=over-split-block obs=pairs=4018 methods=1 maxCode=8037 splitBlockMax=8000 overBlock=true libErr=0 parseErr=0 xverify=true detail=noSplit=true seed=20260821 xdetail=ghcjvm.split.J001=ok
+R7 observed FAIL of JVM-001-split falsifier=over-split-block
+R7 JVM-002-switch JVM-002 status=FAIL spec=determined falsifier=over-split-block obs=cases=2004 methods=1 maxCode=8036 overBlock=true libErr=0 parseErr=0 xverify=true detail=noSplit=true maxCasesPerBlock=1995
+R7 observed FAIL of JVM-002-switch falsifier=over-split-block
+R7 JVM-003-shard JVM-003 status=FAIL spec=determined falsifier=not-sharded obs=symbols=16370 classes=1 maxPool=16381 poolMax=65535 overPool=false parseErr=0 xverify=true detail=noShard=true maxFieldsPerClass=16367
+R7 observed FAIL of JVM-003-shard falsifier=not-sharded
+R7 JVM-004-stack JVM-004 status=FAIL spec=determined falsifier=emit-error obs=depth=34 methods=35 libErr=-1 xverify=false emitError=true detail=badStack=true xdetail= emitMsg=Operand stack underflow at bytecode offset 0 of method n33()
+  - max stack: 65535
+    max locals: 65535
+    attributes: []
+    //stack map frame @0: {locals: [], stack: []}
+    0: {opcode: IRETURN}
+
+R7 observed FAIL of JVM-004-stack falsifier=emit-error
+R7 JVM-005-path JVM-005 status=FAIL spec=determined falsifier=fingerprint-mismatch obs=N=30 mismatches=29 rule-of-three-bound~=0.1 pathsDiffer=true structuralHits=0 fp0=eead3cb56a0299f450a36a0d61ea9d775e9ae6e1e0a00a0eb243747f7e6da636 detail=path_a=spikes/classfile/out/r7/a path_b=spikes/classfile/out/r7/b embedPath=true structural=[] seed=20260821 usedPath0=spikes/classfile/out/r7/a/j005-0 usedPath1=spikes/classfile/out/r7/b/j005-1
+R7 observed FAIL of JVM-005-path falsifier=fingerprint-mismatch
+R7 JVM-006-reject JVM-006 status=FAIL spec=determined falsifier=emitted-invalid-jvm-refused obs=rejected=false emitted=true libErr=1 jvmLoaded=false jvmNotFound=false jvmRefused=true refusalStage=class-parser reason=emitted-invalid detail=skipReject=true xdetail=ghcjvm.split.Invalid=rc4:format-error java.lang.ClassFormatError: Truncated class file note=the truncated bytes are refused by the JVM class parser (ClassFormatError); this row does not exercise the bytecode verifier
+R7 observed FAIL of JVM-006-reject falsifier=emitted-invalid-jvm-refused
+r7_unseen=0
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/classfile'
+classfile: gate passed; artifacts match under documented normalisation
+== spikes/deadlock/ (check) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/deadlock
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/deadlock'
+mkdir -p out
+javac --release 25 -d out ../reachability/src/ghcjvm/reachability/Defect.java ../reachability/src/ghcjvm/reachability/EdgeKind.java ../reachability/src/ghcjvm/reachability/Heap.java ../reachability/src/ghcjvm/reachability/HeapObject.java ../reachability/src/ghcjvm/reachability/PassResult.java ../reachability/src/ghcjvm/reachability/SemanticPass.java ../reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java ../reachability/src/ghcjvm/reachability/WeakRecord.java src/ghcjvm/deadlock/WaitRecord.java src/ghcjvm/deadlock/World.java src/ghcjvm/deadlock/DeadlockPass.java src/ghcjvm/deadlock/WaitState.java src/ghcjvm/deadlock/DeadMain.java src/ghcjvm/deadlock/NativeFrame.java src/ghcjvm/deadlock/Delivery.java src/ghcjvm/deadlock/DeadCases.java
+java -Xverify:all -cp out ghcjvm.deadlock.DeadMain
+DEAD-001 status=PASS spec=determined obs=mvarIndependent=false blockedDelivered=true continuationSurvived=true continuationSurvived=true continuationReceived=true detail=defectContinuationJavaRoot=false fiberMarked=false contMarked=false deliveries=1
+DEAD-002 status=PASS spec=determined obs=classifiedCount=2 classified=[w1,w2] S-2=every-participant agree=true continuationSurvived=true continuationReceived=true detail=waitOrder=w1,w2 why=every waiter in the closed cycle was classified, per corrected S-2 rounds=2 N=20 bound~=0.15 (S-2 measurement, not this spike)
+DEAD-003 status=PASS spec=determined obs=falseBlocked=false waiterLive=true continuationReceivedAsync=true continuationSurvived=true continuationReceived=true detail=defectIgnoreWaitEdge=false mvarMarked=true deliveries=1
+DEAD-004 status=PASS spec=determined obs=tidLive=true fiberMarked=true mvarMarked=false blockedDelivered=false continuationSurvived=true continuationReceived=false detail=defectResourceOnlyDeadlock=false why=live ThreadId marked the fiber; resource unmarked is not sufficient N=20 bound~=0.15 (DEAD-004 thread-handle measurement, not this spike)
+DEAD-005 status=PASS spec=determined obs=classified=true tvarMarked=false S-4=STM-retry-classified agree=true continuationSurvived=true continuationReceived=true detail=keepTvarRoot=false N=20 bound~=0.15 (S-4 measurement, not this spike)
+DEAD-006 status=PASS spec=determined obs=N=32 bad=0 lost=0 notReceived=0 rule-of-three-bound~=0.09375 mechanism=WaitRecord.WaitState.CAS(BLOCKED→*) via DeadlockPass.takeDeadlock vs tryWake continuationSurvived=true continuationReceived=true detail=naive=false seed=20260820 (reachability random-graphs pin; no deadlock-specific seed exists)
+DEAD-007 status=PASS spec=determined obs=N=32 notOne=0 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=true detail=unbounded=false winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
+DEAD-008 status=PASS spec=determined obs=enumerable=true resourceLive=true prematureDead=false continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=false natives=1 receivedAsync=true
+determined_fail=0 unresolved=0 of 8
+joint=PASS
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/deadlock/dead-outcomes.txt sha256=2a55c9bd84a40912384ee4b9434bd9d77021864bb1b42e715413020d36799b97
+java -Xverify:all -cp out ghcjvm.deadlock.DeadMain --negative
+R7 DEAD-001-continuationJavaRoot DEAD-001 status=FAIL spec=determined obs=mvarIndependent=true blockedDelivered=false continuationSurvived=true continuationSurvived=true continuationReceived=false detail=defectContinuationJavaRoot=true fiberMarked=true contMarked=true deliveries=0
+R7 observed FAIL of DEAD-001-continuationJavaRoot falsifier=mvarIndependent=true
+R7 DEAD-003-ignoreWaitEdge DEAD-003 status=FAIL spec=determined obs=falseBlocked=true waiterLive=false continuationReceivedAsync=false continuationSurvived=true continuationReceived=false detail=defectIgnoreWaitEdge=true mvarMarked=true deliveries=1
+R7 observed FAIL of DEAD-003-ignoreWaitEdge falsifier=falseBlocked=true
+R7 DEAD-006-naiveWaitState DEAD-006 status=FAIL spec=determined obs=N=32 bad=32 lost=0 notReceived=0 rule-of-three-bound~=0.09375 mechanism=WaitRecord.WaitState.CAS(BLOCKED→*) via DeadlockPass.takeDeadlock vs tryWake continuationSurvived=true continuationReceived=true detail=naive=true seed=20260820 (reachability random-graphs pin; no deadlock-specific seed exists)
+R7 observed FAIL of DEAD-006-naiveWaitState falsifier=bad>0 (wake and deadlock-take both succeeded on one WaitState)
+R7 DEAD-007-unboundedDelivery DEAD-007 status=FAIL spec=determined obs=N=32 notOne=32 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=false detail=unbounded=true winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
+R7 observed FAIL of DEAD-007-unboundedDelivery falsifier=notOne>0 (more than one delivery reached the continuation)
+R7 DEAD-008-skipNativeRegistry DEAD-008 status=FAIL spec=determined obs=enumerable=true resourceLive=false prematureDead=true continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=true natives=1 receivedAsync=false
+R7 observed FAIL of DEAD-008-skipNativeRegistry falsifier=prematureDead=true
+R7 DEAD-005-stm-keepTvarRoot DEAD-005 status=FAIL spec=determined obs=classified=false tvarMarked=true S-4=STM-retry-classified agree=false continuationSurvived=true continuationReceived=false detail=keepTvarRoot=true N=20 bound~=0.15 (S-4 measurement, not this spike)
+R7 observed FAIL of DEAD-005-stm-keepTvarRoot falsifier=tvarMarked=true
+R7 DEAD-004-resourceOnlyDeadlock DEAD-004 status=FAIL spec=determined obs=tidLive=true fiberMarked=true mvarMarked=false blockedDelivered=true continuationSurvived=true continuationReceived=true detail=defectResourceOnlyDeadlock=true why=resource-only delivery ignored a live ThreadId/TSO root N=20 bound~=0.15 (DEAD-004 thread-handle measurement, not this spike)
+R7 observed FAIL of DEAD-004-resourceOnlyDeadlock falsifier=blockedDelivered=true
+r7_unseen=0
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/deadlock'
+deadlock: gate passed; artifacts match under documented normalisation
+== spikes/ffi/ (check) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/ffi
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/ffi'
+bytecode references no Unsafe / JNI / private JVM API / Thread.stop|suspend|resume /
+StackWalker / getStackTrace / Class.forName / setAccessible / java.lang.reflect
+member access / System.load* / Runtime.load*. Six log lines that NAME
+native / MemorySegment.reinterpret are allowlisted by WHOLE-LINE match
+on the ldc that loads them, not by being string constants and not by substring.
+UNRESOLVED needles (FFM surface, not scanned): java/lang/invoke, MethodHandles, VarHandle.
+MemorySegment.reinterpret / ofAddress appear only in the out-of-process Uaf probe:
+  references in Uaf: 2
+Thread.interrupt/interrupted appear only in Cases2's FFI-007 platform-result probe:
+  6615:        21: invokevirtual #876                // Method java/lang/Thread.interrupt:()V
+  6653:        50: invokestatic  #897                // Method java/lang/Thread.interrupted:()Z
+./build/oracle > /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/ffi/c-oracle.txt
+java --enable-native-access=ALL-UNNAMED -Djdk.virtualThreadScheduler.parallelism=1 -Djdk.virtualThreadScheduler.maxPoolSize=1 -cp build jvmghc.spike.ffi.Main \
+  build/libspike.dylib /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/ffi/c-oracle.txt /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/ffi /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/ffi/toolchain.txt
+# Goal 0001 FFM falsification spike (FFI-001 .. FFI-010)
+# Graded, deterministic observations only. Timing- and
+# environment-dependent numbers are in ffi-measurements.txt.
+
+## toolchain actually used
+cc_resolved_path      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+cc_version            = clang version 21.1.8
+cc_target             = arm64-apple-darwin
+cc_installed_dir      = /nix/store/6kn9qvn44svacm5n7w8drhn2ajs539b2-clang-21.1.8/bin
+cc_pinned_in_flake    = NO (recorded finding: clang is not a flake input)
+cflags                = -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla
+compile_library       = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -dynamiclib -fPIC -o build/libspike.dylib native/spike.c
+compile_c_oracle      = /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=c11 -O0 -pedantic -Wall -Wextra -Werror=vla -o build/oracle native/oracle.c build/libspike.dylib
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+java_version          = openjdk version "25.0.3" 2026-04-21 LTS
+javac_version         = javac 25.0.3
+java_flags            = --enable-native-access=ALL-UNNAMED -Djdk.virtualThreadScheduler.parallelism=1 -Djdk.virtualThreadScheduler.maxPoolSize=1
+uname                 = Darwin 25.5.0 arm64
+
+## observations
+FFI-001 oracle_keys=34
+FFI-001 disagreeing_keys=ok
+FFI-001 layout_source=C offsetof/sizeof read back through spike_layout
+FFI-001 struct_has_c_padding=ok
+FFI-001 hfa_returned_by_value=ok
+FFI-001 indirect_return_struct=ok
+FFI-001 control[wrongStructLayout]=fired observed=sum_s(c=c02b000000000000,java=40effe5000000000)
+FFI-001 control[wrongAbiClass(out-of-process)]=fired observed=DID-NOT-REJECT:child-died-exit-134
+FFI-001 FINDING=FFM links a downcall against the layout the caller supplies and has no access to the C declaration, so it cannot detect a wrong layout. The same-size wrong-offset control returns a wrong value; the wrong-size control changes the AAPCS64 argument class and was observed to kill the JVM with SIGSEGV inside spike_sum_s. Layout correctness is therefore a toolchain obligation on the compiler, not a property the platform enforces. This is the same guarantee C itself gives, and it is not a supported path, but it must be an explicit obligation of the goal that generates layouts.
+FFI-002 stub_scope_alive_during_call=true
+FFI-002 upcall_result=ok
+FFI-002 upcall_reached_registered_root=ok
+FFI-002 upcall_ran_on_caller_fiber=ok
+FFI-002 upcall_ran_on_caller_thread=ok
+FFI-002 capability_held_across_upcall=ok
+FFI-002 no_upcall_exception=ok
+FFI-002 stub_alive_during_call=ok
+FFI-002 root_survives_owner_arena_close=ok
+FFI-002 root_gone_after_unregister=ok
+FFI-002 control[dropRootBeforeDowncall]=fired observed=result=-999,rootDeRefd=false,noCtlFailures=true
+FFI-003 upcall_result=ok
+FFI-003 attached_before_entering_haskell=ok
+FFI-003 attached_fiber_is_bound_and_foreign=ok
+FFI-003 attached_fiber_distinct_from_caller=ok
+FFI-003 no_upcall_exception=ok
+FFI-003 ran_off_the_caller_thread=ok
+FFI-003 confined_stub_from_foreign_thread=returned:5
+FFI-003 FINDING=an upcall stub created in a CONFINED arena was entered successfully from a thread the JVM had never seen. Arena confinement constrains memory access, not upcall entry, so a confined arena gives no protection at the callback boundary. Combined with FFI-009's out-of-process result, the obligation is that callback entry points must never be owner-scoped stubs.
+FFI-003 control[skipAttach]=fired observed=r=-999,attached=false,err=IllegalStateException
+FFI-004 runs=200
+FFI-004 depth=8
+FFI-004 failed_runs=ok
+FFI-004 rate_bound_95pct=no failure in N=200 bounds the per-run failure rate at about 3/200 = 0.015; it does not establish zero
+FFI-004 structural_argument=capability ownership is tested by fiber identity, so re-entry by the current owner returns immediately and no wait can occur; the nonReentrantCapability control shows the wait is real without it
+FFI-004 control[nonReentrantCapability]=fired observed=deadlock: non-reentrant capability acquire timed out at depth 8
+FFI-004 control[upcallClobbersRoots]=fired observed=root loss: depth 0 sees 1 roots, expected 9
+FFI-005 observed=r=1,progress=1,bRanWhileAInForeign=true,capHeldByB=true
+FFI-005 native_call_returned_because_other_fiber_ran=ok
+FFI-005 other_fiber_progressed=ok
+FFI-005 other_fiber_ran_while_caller_in_foreign_frame=ok
+FFI-005 capability_handed_to_other_fiber=ok
+FFI-005 determinism_basis=A counts down a latch after pushForeign; B awaits it before acquiring. B writing the flag is a causal precondition of r=1, not of bRanWhileAInForeign. Without the rendezvous B can win the start race, take the capability, write the flag and leave before A enters.
+FFI-005 control[safeCallKeepsCapability]=fired observed=r=-1,progress=1,bRanWhileAInForeign=false,capHeldByB=true
+FFI-006 observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=true
+FFI-006 call_ran_its_full_budget_no_other_fiber_could_unblock_it=ok
+FFI-006 no_other_fiber_progressed_during_call=ok
+FFI-006 capability_never_left_the_calling_fiber=ok
+FFI-006 observation_not_vacuous_samples_taken=ok
+FFI-006 release_variant_observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
+FFI-006 release_variant_observation_not_vacuous=ok
+FFI-006 retention_is_a_runtime_choice_both_ways=ok
+FFI-006 control[unsafeCallReleasesCapability]=fired observed=r=1,progressAtReturn=1,samples=nonzero,holderAlwaysA=false
+FFI-006 b_first_start_order=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=unobserved
+FFI-006 control[bCompletesBeforeAEntersCall]=fired observed=r=1,progressAtReturn=1,samples=zero,holderAlwaysA=unobserved
+FFI-006 sample_after_teardown=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 control[sampleHolderAfterTeardown]=fired observed=r=-1,progressAtReturn=0,samples=nonzero,holderAlwaysA=false
+FFI-006 no_holder_verdict_over_zero_samples=ok
+FFI-006 S-5=SELECTED-SEMANTICS.md S-5 for pure+ffm-darwin-aarch64: unsafe RETAINS the capability; safe RELEASES it; interruptible DEFERS cancellation to call return.
+FFI-006 agrees_with_S-5_unsafe_retains=ok
+FFI-006 critical_call_blocks_a_jvm_safepoint=ok
+FFI-006 ordinary_downcall_does_not_block_a_jvm_safepoint=ok
+FFI-006 control[criticalOptionOnALongCall]=fired observed=gc-blocked-at-least-100ms
+FFI-006 FINDING=an unsafe-style call modelled with Linker.Option.critical stalls every other thread in the JVM for the duration of the call, because no safepoint can be reached. An ordinary downcall does not. So the safe/unsafe choice on the JVM is not only about the Haskell capability: an unsafe long call stalls host GC process-wide. Threshold 100 ms is a wide margin over the measured baseline, not a calibrated number.
+FFI-007 cooperative=r=1,throwTo=cancel-requested,delivered=ThreadKilled,shortened=true
+FFI-007 cooperative_cancel_requested=ok
+FFI-007 cooperative_native_reported_cancellation=ok
+FFI-007 cooperative_call_shortened=ok
+FFI-007 cooperative_exception_delivered_at_safe_point=ok
+FFI-007 non_cooperative=r=1,throwTo=deferred-no-cancellation-channel,delivered=ThreadKilled,stillPendingWhenCallReturned=true
+FFI-007 non_cooperative_result_is_explicit=ok
+FFI-007 non_cooperative_call_completed_normally=ok
+FFI-007 delivery_deferred_past_the_call=ok
+FFI-007 deferred_exception_delivered_after_the_call=ok
+FFI-007 java_interrupt=r=1,interruptObserved=true,callRanToCompletion=true
+FFI-007 java_interrupt_actually_arrived=ok
+FFI-007 java_interrupt_did_not_abort_the_native_call=ok
+FFI-007 control[interruptibleIgnoresCancel]=fired observed=r=0,throwTo=defect-cancel-not-signalled,delivered=ThreadKilled,shortened=false
+FFI-007 control[skipJavaInterrupt]=fired observed=r=1,interruptObserved=false,callRanToCompletion=true
+FFI-007 control[bThrowToBeforeAPushes]=fired observed=r=0,throwTo=not-in-foreign-call,delivered=ThreadKilled,shortened=false
+FFI-007 BOUND=an interruptible foreign call is cancellable only when the callee cooperates through a channel the caller owns. For arbitrary native code the only available result is deferral to call return, and a native call that never returns wedges its fiber. No mechanism short of force-killing native code changes that, and force-killing is exactly the falsifier.
+FFI-007 S-5=SELECTED-SEMANTICS.md S-5: interruptible cancellation is DEFERRED TO CALL RETURN; an in-flight call into arbitrary native code is not cancelled.
+FFI-007 agrees_with_S-5_defer_to_call_return=ok
+FFI-008 use_after_close_read=ok
+FFI-008 closed_segment_downcall=ok
+FFI-008 native_side_never_entered=ok
+FFI-008 confined_cross_thread_access=ok
+FFI-008 double_close=ok
+FFI-008 out_of_bounds=ok
+FFI-008 shared_close_rounds=32
+FFI-008 shared_close_readers_per_round=4
+FFI-008 shared_close_no_unexpected_or_missing_rejection=ok
+FFI-008 shared_close_no_torn_read=ok
+FFI-008 shared_close_every_reader_rejected=ok
+FFI-008 rate_bound_95pct=no unsafe outcome in 128 reader runs bounds the rate at about 3/128 = 0.02344; zero is not established. The structural reason is that shared-arena close performs a JVM thread handshake before unmapping, so a racing access is rejected, not served.
+FFI-008 unsupported_path_reinterpret=DID-NOT-REJECT:returned-a-value
+FFI-008 FINDING=the arena-scoped path is safe in every case above, but MemorySegment.ofAddress(..).reinterpret(..) rebuilds a segment over freed memory with no liveness check at all: out of process it READ and then WROTE freed memory and exited 0, silently. Those two restricted calls must therefore never appear on a path that handles guest-visible memory; `make forbidden` enforces that by scanning the bytecode of every class except the out-of-process probe.
+FFI-008 control[dontCloseArena]=fired observed=readValue=7
+FFI-008 control[useLiveSegmentInRejectedCall]=fired observed=rejected=none,touchDelta=1
+FFI-009 observed=live=42,late=-2147483648,rejectedDelta=64,acceptedDelta=1,tokenLive=false,gateAlive=true
+FFI-009 callback_worked_before_close=ok
+FFI-009 late_callback_rejected_with_sentinel=ok
+FFI-009 every_late_call_rejected=ok
+FFI-009 no_late_call_entered_haskell=ok
+FFI-009 token_revoked=ok
+FFI-009 entry_point_still_mapped_no_freed_code_entered=ok
+FFI-009 late_calls=64
+FFI-009 rate_bound_95pct=all 64 late calls were rejected; that bounds a stale-entry rate at about 3/64 = 0.0469 and does not establish zero. The structural reason it cannot happen is that the address handed to native code is a stub in Arena.global(), which is never unmapped, and authority is a token in a live map; there is no moment at which the entry point refers to freed memory.
+FFI-009 unsupported_path_stale_stub=DID-NOT-REJECT:child-died-exit-134
+FFI-009 context_free_signature=live=42,late=-2147483648,rejectedDelta=64,acceptedDelta=1,stubStillMapped=true
+FFI-009 context_free_callback_worked_before_close=ok
+FFI-009 context_free_late_callback_rejected=ok
+FFI-009 context_free_every_late_call_rejected=ok
+FFI-009 context_free_no_late_call_entered_haskell=ok
+FFI-009 context_free_stub_never_unmapped=ok
+FFI-009 BOUND=a C callback signature with no user-data word cannot carry a token, so the only revocable shape is one stub per callback in Arena.global(), which is never unmapped. Revocation then costs one permanently retained upcall stub per distinct callback ever registered. A program that registers callbacks dynamically and without bound accumulates stubs without bound. FFM offers no way to unmap a stub that native code may still call, so this is a platform limitation, not an implementation choice.
+FFI-009 control[skipRevokeOnClose(context-free)]=fired observed=live=42,late=42,rejectedDelta=0,acceptedDelta=2,stubStillMapped=true
+FFI-009 control[skipRevokeOnClose]=fired observed=live=42,late=42,rejectedDelta=0,acceptedDelta=2,tokenLive=true,gateAlive=true
+FFI-009 control[publishRawStub(out-of-process)]=fired observed=DID-NOT-REJECT:child-died-exit-134
+FFI-010 downcalls_in_bound_scope=256
+FFI-010 native_thread_id_identical_across_all_downcalls=ok
+FFI-010 native_thread_local_state_preserved=ok
+FFI-010 scope_definition=the scope graded here is the maximal one a runtime could promise: the whole life of a bound fiber pinned to one dedicated platform thread. A smaller scope would make the observation easier, so the choice cannot flatter the result.
+FFI-010 rate_bound_95pct=identity held across 256 downcalls, bounding a per-call drift rate at about 3/256 = 0.0117; zero is not established by counting. The structural reason is that a platform thread is one OS thread for its whole life.
+FFI-010 platform_thread_rendezvous=tidStable=true,tlsPreserved=true,err=none
+FFI-010 platform_identity_stable_across_deschedule=ok
+FFI-010 virtual_thread_rendezvous=tidStable=true,tlsPreserved=false,err=none
+FFI-010 virtual_threads_cannot_back_a_bound_fiber=ok
+FFI-010 control[boundFiberOnVirtualThread]=fired observed=tidStable=true,tlsPreserved=false,err=none
+
+## per-case outcome
+FFI-001 = PASS
+FFI-001 basis: required observation is stated in full by the matrix and contract: agreement with a C oracle. No policy document is consulted.
+FFI-002 = PASS
+FFI-002 basis: operationalised from RTS-SEMANTICS.md sections 4 and 7 plus the goal's 'stable pointers and root/lifetime registration'. No silent document.
+FFI-003 = PASS
+FFI-003 basis: RTS-SEMANTICS.md section 4 states the rule verbatim: 'Bound callback threads attach before entering Haskell.' Determined, not chosen.
+FFI-004 = PASS
+FFI-004 basis: required observation names no external policy: absence of deadlock and absence of root loss are both directly observable.
+FFI-005 = PASS
+FFI-005 basis: required observation is self contained: other fibers progress. The capability model is RTS-SEMANTICS.md section 1's, not invented here.
+FFI-006 = PASS
+FFI-006 basis: S-5 declares unsafe RETAINS (other fibers on the capability do not progress). Observed r=-1, progressAtReturn=0, holderAlwaysA=true after a pinned rendezvous (A in the foreign frame before B may run). The start-order race (B completing before A enters) is the established cause of the 1-in-18 flip; it is R7-controlled, not assumed to be a cold JVM. The observer is ordered to take its first look while the window is provably open, so samples=zero is not reachable here by scheduling; holderAlwaysA reports 'unobserved' rather than its initial value when nothing was sampled.
+FFI-007 = PASS-WITH-BOUND
+FFI-007 basis: S-5 declares deferral-to-call-return for arbitrary native code; observed (pending async until popForeign/safePoint; Java interrupt does not abort the downcall). Bound: a never-returning native call wedges its fiber; cooperative cancel exists only through a caller-owned channel. Goal 0015 inherits the related process-wide GC stall of Linker.Option.critical.
+FFI-008 = PASS
+FFI-008 basis: required observation fully stated by the matrix and contract; no policy document is consulted.
+FFI-009 = PASS-WITH-BOUND
+FFI-009 basis: required observation fully stated by the matrix and contract, and met: no late callback entered, in either callback shape. Bounded by the permanently retained stub that a context-free C signature forces, which the FFI goal that builds real callback registration inherits.
+FFI-010 = PASS
+FFI-010 basis: falsifier is 'JVM/runtime cannot preserve identity'; identity is preserved over the maximal scope. The finding that a virtual thread cannot carry a bound fiber is recorded as a design constraint, not a failure.
+
+## negative controls
+controls = 20
+controls_observed_failing = 20
+controls_vacuous = 0
+controls_wrong_falsifier = 0
+
+## tally
+{PASS=8, PASS-WITH-BOUND=2}
+failed_assertions_by_case = {}
+joint_ffi = PASS-WITH-BOUND
+# UNSUPPORTED paths. Not graded. Each runs in its own JVM because
+# the outcome may be a fatal VM error.
+--- mode=stale-stub
+UAF stale-stub before-close=42
+UAF stale-stub arena-closed=true stub-scope-alive=false
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x000000011b1b82b0, pid=85374, tid=4611
+#
+# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
+# Problematic frame:
+# v  ~StubRoutines::upcall_stub_load_target 0x000000011b1b82b0
+#
+# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
+#
+# An error report file with more information is saved as:
+# build/hs_err_child_85374.log
+[0.216s][warning][os] Loading hsdis library failed
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/adoptium/adoptium-support/issues
+#
+exit=134
+--- mode=reinterpret
+UAF reinterpret arena-closed=true
+UAF reinterpret read-after-free=0x93d43d5d
+UAF reinterpret write-after-free=ok
+exit=0
+--- mode=wrong-layout
+UAF wrong-layout linked=true size=16 correct-size=24
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  SIGSEGV (0xb) at pc=0x00000001042f36a8, pid=85473, tid=4867
+#
+# JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
+# Problematic frame:
+# C  [libspike.dylib+0x36a8]  spike_sum_s+0x14
+#
+# No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
+#
+# An error report file with more information is saved as:
+# build/hs_err_child_85473.log
+[0.216s][warning][os] Loading hsdis library failed
+#
+# If you would like to submit a bug report, please visit:
+#   https://github.com/adoptium/adoptium-support/issues
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+exit=134
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/ffi'
+ffi: gate passed; artifacts match under documented normalisation
+== spikes/reachability/ (verify) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/reachability
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/reachability'
+mkdir -p out
+javac --release 25 -d out src/ghcjvm/reachability/HeapObject.java src/ghcjvm/reachability/HrpCases.java src/ghcjvm/reachability/UnclassifiedFieldException.java src/ghcjvm/reachability/EdgeKind.java src/ghcjvm/reachability/PassResult.java src/ghcjvm/reachability/Heap.java src/ghcjvm/reachability/Defect.java src/ghcjvm/reachability/SemanticPass.java src/ghcjvm/reachability/HrpMain.java src/ghcjvm/reachability/WeakRecord.java
+java -Xverify:all -cp out ghcjvm.reachability.HrpMain
+frozen_oracle_path=/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/expected/0001/programs.json
+HRP-001 pass=true obs=("HRP-001",1,True,True) oracle_shape=("HRP-001",1,True,True) detail=keyMarked=true valueMarked=true retrievable=true
+HRP-001 oracle_agree=true spike=("HRP-001",1,True,True) frozen_file=("HRP-001",1,True,True)
+HRP-002 pass=true obs=("HRP-002",True) oracle_shape=("HRP-002",True) detail=keyMarked=false valueMarked=false retrievable=false rounds=1
+HRP-002 oracle_agree=true spike=("HRP-002",True) frozen_file=("HRP-002",True)
+HRP-003 pass=true obs=("HRP-003",True,True) oracle_shape=("HRP-003",True,True) detail=v1=true v2=true rounds=3 onePassMissesV2=true onePassV1=true onePassV2=false
+HRP-003 oracle_agree=true spike=("HRP-003",True,True) frozen_file=("HRP-003",True,True)
+HRP-004 pass=true obs=allInactive=true adminEdgeNotFollowed=true detail=defects=none anyMarked=false anyRetrievable=false rounds=1 adminEdges=2 resourceMarked=false
+HRP-005 pass=true obs=clearCount=1 finalizerScheduleCount=1 detail=liveVal=true deadVal=false
+HRP-006 pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=true clearedStaysOut=true retrievable=false detail=finSched=1 clearCount=1 defects=none S-1=clearing-is-terminal
+HRP-007 pass=VACUOUS obs=recordsAvailable=true stillInactive=true detail=registry=5/5 adminRetained=9/9 mechanism=admin registry holds ordinary Java fields; host GC cannot drop them VACUITY=assertion true by construction on the shipped path; see javadoc
+HRP-008 pass=VACUOUS obs=N=32 stable=true rule-of-three-bound=N/A-VACUOUS detail=mechanism=admin-retained ordinary Java fields; host GC cannot change the classified graph VACUITY=System.gc() cannot perturb a strongly held graph; the N=32 loop is a determinism check on a pure function and its 3/N bounds nothing about host GC
+HRP-009 pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=true detail=maxRounds=1024 maxObjects=10000 roundCap="HRP max fixed-point rounds exceeded: 3" objectCap="HRP max objects exceeded: 10001"
+HRP-010 pass=true obs=failedClosed=true detail=HRP-010 unclassified field on a -> b
+HRP-A09 pass=true obs=confluent=true finalizerActivated=true wcSurvives=true detail=forward{FA=true V2=true wc=ACTIVE} reverse{FA=true V2=true wc=ACTIVE} forwardMarked=[FA, K, K2, R, V, V2] reverseMarked=[FA, K, K2, R, V, V2] guard=key-conditioned note=not-a-frozen-matrix-row; tests the 2026-09-05 A-09 amendment
+failed=0 graded=9 vacuous=2 of 11
+oracle_disagree=0
+joint=PASS-WITH-BOUND
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/reachability/hrp-outcomes.txt sha256=593fcf13dbab0b3f05edac4832240fd0ee02053e1eea07c33c184c9e2712d27a
+java -Xverify:all -cp out ghcjvm.reachability.HrpMain --reintroduce-admin-roots
+R7 HRP-001 drop-value-activation defect_on_pass=false defect_off_pass=true obs=("HRP-001",1,True,False)
+R7 observed FAIL of HRP-001 under drop-value-activation
+R7 HRP-002 weak-fields-are-semantic-roots defect_on_pass=false defect_off_pass=true obs=("HRP-002",False)
+R7 observed FAIL of HRP-002 under weak-fields-are-semantic-roots
+R7 HRP-002 never-clear defect_on_pass=false defect_off_pass=true obs=("HRP-002",False)
+R7 observed FAIL of HRP-002 under never-clear
+R7 HRP-003 single-weak-scan defect_on_pass=false defect_off_pass=true obs=("HRP-003",True,False)
+R7 observed FAIL of HRP-003 under single-weak-scan
+R7 HRP-003 reverse-weak-order defect_on_pass=false defect_off_pass=true obs=("HRP-003",True,True)
+R7 observed FAIL of HRP-003 under reverse-weak-order
+R7 HRP-004 admin-roots-semantic defect_on_pass=false defect_off_pass=true obs=allInactive=false adminEdgeNotFollowed=false
+R7 observed FAIL of HRP-004 under admin-roots-semantic
+R7 HRP-004 admin-roots-in-mark-set defect_on_pass=false defect_off_pass=true obs=allInactive=false adminEdgeNotFollowed=true
+R7 observed FAIL of HRP-004 under admin-roots-in-mark-set
+R7 HRP-004 follow-admin-edges-as-strong defect_on_pass=false defect_off_pass=true obs=allInactive=true adminEdgeNotFollowed=false
+R7 observed FAIL of HRP-004 under follow-admin-edges-as-strong
+R7 HRP-005 repeat-finalization defect_on_pass=false defect_off_pass=true obs=clearCount=2 finalizerScheduleCount=2
+R7 observed FAIL of HRP-005 under repeat-finalization
+R7 HRP-006 process-cleared-records defect_on_pass=false defect_off_pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=true clearedStaysOut=false retrievable=false
+R7 observed FAIL of HRP-006 under process-cleared-records
+R7 HRP-006 reactivate-cleared-if-key-marked defect_on_pass=false defect_off_pass=true obs=phase1Dead=true ordinaryLive=true stillCleared=false clearedStaysOut=false retrievable=true
+R7 observed FAIL of HRP-006 under reactivate-cleared-if-key-marked
+R7 HRP-007 drop-admin-retention defect_on_pass=false defect_off_pass=true obs=recordsAvailable=false stillInactive=true
+R7 observed FAIL of HRP-007 under drop-admin-retention
+R7 HRP-008 drop-admin-retention-mid-loop defect_on_pass=false defect_off_pass=true obs=N=32 stable=false rule-of-three-bound=N/A-VACUOUS
+R7 observed FAIL of HRP-008 under drop-admin-retention-mid-loop
+R7 HRP-009 no-round-cap defect_on_pass=false defect_off_pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=false objectCapFailsClosed=true
+R7 observed FAIL of HRP-009 under no-round-cap
+R7 HRP-009 no-object-cap defect_on_pass=false defect_off_pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=false
+R7 observed FAIL of HRP-009 under no-object-cap
+R7 HRP-010 ignore-unclassified defect_on_pass=false defect_off_pass=true obs=failedClosed=false
+R7 observed FAIL of HRP-010 under ignore-unclassified
+R7 HRP-A09 literal-value-only-guard defect_on_pass=false defect_off_pass=true obs=confluent=false finalizerActivated=false wcSurvives=false
+R7 observed FAIL of HRP-A09 under literal-value-only-guard
+R7 HRP-A09 drop-finalizer-activation defect_on_pass=false defect_off_pass=true obs=confluent=true finalizerActivated=false wcSurvives=false
+R7 observed FAIL of HRP-A09 under drop-finalizer-activation
+r7_controls=18 r7_rows_covered=11 [HRP-001, HRP-002, HRP-003, HRP-004, HRP-005, HRP-006, HRP-007, HRP-008, HRP-009, HRP-010, HRP-A09] r7_defects=17
+r7_unrestored=0
+r7_unseen=0
+policy=with_value mode=chaotic_forward graphs=32 agree=32 disagree=0 missing=0
+per-key agreement (of 32):
+    activated agree=32 disagree=0
+    rounds agree=32 disagree=0
+    weak_live agree=32 disagree=0
+    weak_cleared_now agree=32 disagree=0
+    finalizers_scheduled_now agree=32 disagree=0
+    finalizers_scheduled_total agree=32 disagree=0
+    weak_cleared_total agree=32 disagree=0
+    productive_rounds DERIVED-from-rounds identity holds=32 broken=0
+model mode-invariance of activated: modes=[synchronous, chaotic_forward, chaotic_reverse] agree=64 disagree=0
+trivial_empty_vs_empty=8 informative=24
+rule_of_three_bound naive~=0.094 informative~=0.125 (agreement bounds a disagreement rate; it does NOT establish zero)
+NOT covered: one pass per graph, so HRP-005 exactly-once across SUCCESSIVE passes and HRP-006 terminality of clearing still have no model-agreement evidence -- a single pass cannot re-clear a record. No power over the admin-edge axis: the corpus generator emits admin_roots but the tracer's answer is compared only where both sides already agree admin edges are unfollowed.
+order-sensitivity control: reversing the weak list changed rounds on 7 of 32 graphs; activated disagreements under reversal=0 (activation is order-invariant; the round count is NOT, which is why the harness must pin the order before comparing it)
+crosscheck-control fired: NEVER_CLEAR fails the widened check while
+  activated agree=32 disagree=0 -- invisible to the activation-only comparison
+python3 r7-mutants.py
+BASELINE   suite=0 gate=0 green
+R01    suite=1 gate=2 KILLED   by=suite,gate   delete the finalizer traceStrong (finalizer never activated)
+R02    suite=1 gate=2 KILLED   by=suite,gate   revert dc46016: shipped guard becomes the literal value-only reading
+R03    suite=1 gate=2 KILLED   by=suite,gate   traceStrong follows ADMIN_ONLY edges as strong
+R04    suite=1 gate=2 KILLED   by=suite,gate   remove the round-cap throw
+R05    suite=0 gate=0 SURVIVED by=-            remove the clearing-loop ACTIVE guard  [EQUIVALENT MUTANT: clearOnce() returns immediately when state==CLEARED, so calling it on a cleared record has no effect; dropping the caller's ACTIVE test changes no behaviour. Killable only together with R12 (see R15).]
+R06    suite=1 gate=2 KILLED   by=suite,gate   remove the MAX_OBJECTS throw
+R07    suite=1 gate=2 KILLED   by=suite,gate   remove the UNCLASSIFIED fail-closed throw
+R08    suite=1 gate=2 KILLED   by=suite,gate   never clear inactive weak records
+R09    suite=1 gate=2 KILLED   by=suite,gate   drop the weak value activation
+R10    suite=1 gate=2 KILLED   by=suite,gate   always reverse the weak-list enumeration order
+R11    suite=1 gate=2 KILLED   by=suite,gate   weak loop no longer skips CLEARED records
+R12    suite=0 gate=0 SURVIVED by=-            clearOnce loses its idempotence guard  [EQUIVALENT MUTANT: clearOnce() has exactly one caller and that caller already tests state==ACTIVE, so the early return is never taken; removing it changes no behaviour. Killable only together with R05 (see R15).]
+R13    suite=1 gate=2 KILLED   by=suite,gate   admin roots always seeded as semantic (positive control)
+R14    suite=0 gate=2 KILLED   by=gate         adminRetained() returns nothing
+R15    suite=1 gate=2 KILLED   by=suite,gate   BOTH exactly-once guards removed (R05+R12 together)
+R16    suite=0 gate=2 KILLED   by=gate         HRP-004 loses its administrative object and ADMIN_ONLY edges
+R17    suite=1 gate=2 KILLED   by=suite,gate   HRP-004(b) continuation edge reclassified ADMIN_ONLY -> STRONG
+
+mutants=17 killed=15 survived=2 ['R05', 'R12']
+unexpected=0 []
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/reachability/r7-mutation-report.txt
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/reachability'
+reachability: gate passed; artifacts match under documented normalisation
+== spikes/stack/ (check) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/stack
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/stack'
+bytecode references no Unsafe / JNI / private JVM API / Thread.stop|suspend|resume /
+StackWalker / getStackTrace / Class.forName / setAccessible / java.lang.reflect
+member access / java.lang.invoke / System.load* / Runtime.load*. The two log lines
+that NAME these mechanisms are allowlisted by WHOLE-LINE match on the ldc that
+loads them, not by being string constants and not by substring.
+BOUND: javap -c does not disassemble invokedynamic bootstrap arguments, so a
+constant reachable only through a condy/indy bootstrap is out of this scan.
+Thread.interrupt(ed) appears only in the STACK-012 carrier setup and the
+explicitly labelled javaInterruptDelivers DEFECT path:
+  497:       220: invokestatic  #215                // Method java/lang/Thread.interrupted:()Z
+  10056:        41: invokevirtual #693                // Method java/lang/Thread.interrupt:()V
+  10114:        77: invokevirtual #693                // Method java/lang/Thread.interrupt:()V
+java -Xss1m -cp build jvmghc.spike.stack.Main build
+Goal 0001 / explicit stack spike (STACK-001..012)
+frozen thresholds: direct_call_fuel=64 java_accelerator_max_frames=256 haskell_logical_stack_limit=10000 (read from oracle/0001/contract.json)
+jdk: 25.0.3+9-LTS
+forbidden mechanisms not used: sun.misc.Unsafe, JNI, private JVM APIs, Thread.stop/suspend/resume, Java interruption as Haskell async delivery, host stack introspection
+
+STACK-001  PASS
+    PASS  no host StackOverflowError for deep self recursion
+    PASS  spike output equals native GHC stdout ("STACK-001",200) (got ("STACK-001",200))
+    PASS  Java accelerator depth does not grow with source depth
+    PASS  accelerator depth within frozen cap 256
+    PASS  explicit stack does carry the recursion (depth grows with source depth)
+    NEG  OBSERVED-FAILING  unboundedAccel: accelerator depth independence :: with the fuel bounce removed the accelerator depth becomes {200=201, 400=401, 800=801} (grows with source depth); with fuel=64 it is {200=65, 400=65, 800=65}
+    accelerator max Java frames by source depth: {200=65, 400=65, 800=65}
+    explicit (logical) stack max depth by source depth: {200=200, 400=400, 800=800}
+
+STACK-002  PASS
+    PASS  no host StackOverflowError for a mutually recursive SCC
+    PASS  mutual recursion result correct at every n
+    PASS  direct calls in the SCC are bounded, not unbounded
+    PASS  accelerator depth within frozen cap
+    NEG  OBSERVED-FAILING  unboundedAccel: bounded SCC direct-call depth :: with the bounce removed the accelerator gives depth 501 at n=500 and a host java.lang.StackOverflowError at n=2000; bounded gives {500=65, 1000=65, 2000=65}
+    accelerator max Java frames by SCC depth: {500=65, 1000=65, 2000=65}
+
+STACK-003  PASS
+    PASS  unknown higher-order chain result correct (400)
+    PASS  result unchanged when the accelerator bounces after every step (host stack is not semantic)
+    PASS  direct-call unknown chain result correct (400)
+    PASS  direct-call unknown chain unchanged when the accelerator bounces after every step
+    PASS  direct-call unknown chain accelerator depth 2 within frozen cap 256
+    PASS  oversaturated unknown application via APPLY frame == 7
+    NEG  OBSERVED-FAILING  deferFrames: host stack is not semantic :: keeping the return continuation of an unknown call in a Java local gives result=null state=DONE instead of 400
+    tail-transfer chain uses accelerator depth 1
+
+STACK-004  PASS-WITH-BOUND
+    PASS  verifier ACCEPTS compliant GoodBlock
+    PASS  verifier ACCEPTS compliant DeadLocalBlock
+    PASS  verifier REJECTS HiddenLocalBlock (hidden Java-local liveness at a semantic safe point)
+    PASS  verifier REJECTS HiddenStackBlock (hidden Java-local liveness at a semantic safe point)
+    PASS  verifier REJECTS MergeBlock (hidden Java-local liveness at a semantic safe point)
+    PASS  unmodelled code (a method with a Java exception handler) is reported UNRESOLVED and not accepted
+    PASS  runtime audit rejects an undeclared live handle at a safe point
+    NEG  OBSERVED-FAILING  verifier local-liveness rule :: with enforceLocalLiveness=false HiddenLocalBlock is ACCEPTED (findings=0)
+    NEG  OBSERVED-FAILING  verifier operand-stack rule :: with enforceOperandStack=false HiddenStackBlock is ACCEPTED (findings=0)
+    NEG  OBSERVED-FAILING  runtime hidden-local audit :: with hiddenLocalAudit=false the undeclared live handle is not reported
+          HiddenLocalBlock: closure reference live in Java local slot 1 across safe point jvmghc/spike/stack/probe/SafePointApi.bounce
+          HiddenLocalBlock: closure reference live in Java local slot 2 across safe point jvmghc/spike/stack/probe/SafePointApi.bounce
+          HiddenStackBlock: closure reference live on the Java operand stack (depth 0) across safe point bounce
+          MergeBlock: closure reference live in Java local slot 2 across safe point jvmghc/spike/stack/probe/SafePointApi.bounce
+    verifier findings per probe class: {GoodBlock=0, DeadLocalBlock=0, HiddenLocalBlock=2, HiddenStackBlock=1, MergeBlock=1}
+    fail-closed report: [jvmghc/spike/stack/probe/HandlerBlock.run(Ljvmghc/spike/stack/probe/SafePointApi$Slot;)V: exception handlers not modelled]
+    probe classes are ordinary javac output analysed with the pinned JDK 25 Class-File API; no Unsafe, JNI or host stack introspection
+    runtime audit message: hidden Java-local liveness at safe point 'bounce': 1 issued handle(s) not recorded in an explicit frame: [hiddenLive#1:CON]
+    BOUND  the runtime audit only sees handles generated code DECLARES; a raw reference kept in an undeclared Java local is invisible to it. The load-bearing detector for STACK-004 is the static Class-File verifier, which is demonstrated above on real javac output.
+    BOUND  the verifier models straight-line and branching code with no exception handlers; a method with handlers is reported UNRESOLVED (fail closed) rather than accepted. Probe coverage: [GoodBlock, DeadLocalBlock, HiddenLocalBlock, HiddenStackBlock, MergeBlock]
+
+STACK-005  PASS
+    PASS  async exception injected at EVERY one of 17 state transitions of the swept program leaves the thunk recoverable (value=42, effect performed exactly once)
+    PASS  every one of those 17 indices actually delivered the injected exception; no index passed vacuously
+    NEG  OBSERVED-FAILING  thunk state recovery on unwind :: with resetThunkOnUnwind=false the trial reports: BLACKHOLE-LEFT
+    injection is exhaustive over the fiber's dispatcher steps for this program, not a sample: an undisturbed run of the SWEPT program takes 17 dispatcher steps and every step index 0..16 was used. The step count is measured by running the program the sweep injects into (stack005Program), not a smaller stand-in, so the bound and the sweep cannot drift apart. Index 17 is past the last transition, is never delivered, and is deliberately NOT swept.
+    poll granularity: with the frozen direct-call fuel 64 and no extra yielding, this 17-step program has too few bounces to receive an arrival at most step indices: only 1 of 17 injection points are delivered at all. The sweep above therefore bounces after EVERY step, which is a strict refinement of the fuel bound (bounce at or before 64) and gives the strictest possible preemption. Delivery latency under fuel=64 is measured in STACK-010.
+
+STACK-006  PASS
+    PASS  spike output equals native GHC stdout ("STACK-006",1,True,True) (got ("STACK-006",1,True,True))
+    PASS  the effect ran exactly once across the failing force and the retry
+    mechanism: the synchronous unwind updates the thunk through its UPDATE frame with a raise closure, so re-forcing re-raises rather than re-running the body. This mirrors GHC raiseExceptionHelper/updateThunk.
+    N and bound: this is a deterministic single-fiber program with no scheduling freedom; it is one run and it establishes the sequential case only. The concurrent duplication question is STACK-006/concurrent below.
+
+STACK-006/concurrent  PASS-WITH-BOUND
+    PASS  no duplicate effect under noDuplicate in any explored schedule (max effect count 1)
+    NEG  OBSERVED-FAILING  noDuplicate / atomic claim :: with lazy black-holing and noDuplicate removed the effect count reaches 2 (schedule preempting at [1], over 476 distinct traces); with the claim protocol it stays 1 (worst schedule [])
+    N = 1351 preemption schedules, exhaustive over ALL schedules with <= 3 preemptions among the 20 candidate indices 0..19. N IS NOT THE COVERAGE: preempting at an index where the target fiber is not RUNNABLE is a no-op, so those 1351 encodings collapse to 105 DISTINCT fiber-execution traces. 105 is the size of the space actually searched; 1351 is only how it was enumerated. This is a complete search of that space, not a sample, so no 3/N confidence bound applies to it; equally it says nothing about schedules with 4 or more preemptions, about more than two fibers, or about the real JVM memory model.
+    index range: the candidate indices are derived from the LONGEST run anywhere in the space (20 scheduling points), not from the 14-point unpreempted base run. Preemption lengthens a run, so a range taken from the base run leaves the tail of the longest schedules untargetable. The range is a fixpoint: re-enumerating over 0..19 produces no run longer than 20 points. The longest run under the claim protocol itself is 15 points; the 20-point runs occur in the defect (lazy black-holing, noDuplicate removed) configuration used by the negative control below, and the two searches share one index range so the control is never searched less widely than the claim.
+    structural argument: the claim transition THUNK -> BLACKHOLE is a single indivisible step of this model, so at most one fiber can observe kind == THUNK. Whether a real JVM can make that transition indivisible at an acceptable cost is Goal 0006's memory-order obligation, NOT established here.
+    BOUND  duplication freedom is established only for the modelled atomic claim; the real-JVM ordering obligation is deferred and unproven here
+    BOUND  coverage is 105 distinct two-fiber interleavings of this one program, reached by <= 3 preemptions; it is not all interleavings
+
+STACK-007  PASS
+    PASS  no permanent black hole: the contender is never wedged, at any of the 19 points where the owner can be interrupted
+    PASS  the contender resumes the suspended computation and gets 42 with the effect performed exactly once, at every interruption point
+    NEG  OBSERVED-FAILING  wake black-hole waiters on owner unwind :: with wakeWaitersOnUnwind=false the contender reports: CONTENDER-WEDGED
+    exhaustive over interruption points 0..18 of the owner's evaluation, not a sample
+
+STACK-008  PASS
+    PASS  a capture was produced
+    PASS  capture happened outside the accelerator (accelDepth at capture = 0)
+    PASS  capture contains all 40 semantic call frames (found 40)
+    PASS  every captured call frame carries its continuation
+    PASS  the CAPTURE boundary frame is present
+    PASS  the computation still completes correctly after the capture (40)
+    NEG  OBSERVED-FAILING  capture must bounce/materialize first :: with captureRequiresBounce=false the capture is taken at accelDepth=41 instead of 0
+    NEG  OBSERVED-FAILING  captured frames carry their continuations :: with deferFrames=true (continuation in a Java local) the capture yields: captured 41 frames, 40 call frames with NO continuation
+
+STACK-009  PASS
+    PASS  logical overflow does NOT surface as a host java.lang.StackOverflowError
+    PASS  logical overflow surfaces as a catchable Haskell condition (handler saw: [StackOverflow])
+    PASS  the fiber survived the overflow and finished normally (state=DONE)
+    PASS  the explicit stack stopped at the frozen limit 10000 (max depth was 10000)
+    PASS  the runtime is usable after a caught logical overflow (a later deep 500 still evaluates correctly)
+    NEG  OBSERVED-FAILING  logical stack limit raises a Haskell condition :: with the limit check removed, deep 20000 completes with no condition; explicit depth reached 20001
+    NEG  OBSERVED-FAILING  no host StackOverflowError :: with the fuel bounce removed and no logical limit, deep 500000 gives: java.lang.StackOverflowError -- the falsifier condition is reachable, so the assertion above is a real test
+    accelerator max Java frames during the overflow: 65
+
+STACK-010  PASS
+    PASS  a pending async in a NON-ALLOCATING loop is delivered
+    PASS  delivery latency 59 steps is within the frozen direct-call fuel 64
+    PASS  no allocation occurred between arrival and delivery (allocations 0 -> 0)
+    NEG  OBSERVED-FAILING  delivery does not depend on allocation :: with pollOnlyOnAlloc=true the non-allocating loop never receives the request (deliveries=0, budget exhausted=true)
+    declared poll profile: an async request is delivered only at a dispatcher bounce with accelDepth==0. A bounce is forced at or before 64 accelerator steps (direct-call fuel) and additionally at every allocation. Delivery latency is therefore bounded by the fuel, independently of allocation.
+
+STACK-011  PASS-WITH-BOUND
+    PASS  every created async request is accounted for -- delivered exactly once or still pending -- in all 7626 arrival-time pairs
+    PASS  no double delivery in any of the 7626 arrival-time pairs
+    PASS  when a handler is installed, delivery order equals arrival order (7260 pairs) and no pair delivered out of order
+    NEG  OBSERVED-FAILING  no lost delivery :: with asyncQueueOverwrite=true the target receives [AsyncA] instead of [AsyncA, AsyncB]
+    NEG  OBSERVED-FAILING  no double delivery :: with asyncPeekNotPop=true the trial reports: INVARIANT double delivery of async request #1 AsyncA from cap-A received=[]
+    outcome split: 7260 pairs caught both in arrival order, 366 pairs delivered the first request before any handler existed and killed the fiber (correct: an async exception to a fiber with no CATCH frame kills it), 0 lost, 0 doubled
+    N = 7626 trials, exhaustive over ALL ordered arrival pairs (i,j) with 0 <= i <= j <= 122 safe points, including simultaneous arrival. This is a complete enumeration of the modelled arrival space, not a sample, so no 3/N confidence bound applies to it. It says NOTHING about arrivals from several real carrier threads under the JVM memory model, which this spike does not model and which stays open.
+    BOUND  single-carrier-thread model: cross-capability arrival ordering on real hardware is not established here
+
+STACK-012  PASS
+    PASS  no delivery while uninterruptibly masked (mask at delivery was 0)
+    PASS  the masked region ran to completion before delivery
+    PASS  the request was delivered after the mask was restored (delivery at step 205, masked region was 200 steps)
+    PASS  a masked-INTERRUPTIBLE fiber blocked on a black hole was reachable
+    PASS  a masked-INTERRUPTIBLE fiber blocked in an interruptible operation receives the exception
+    PASS  the cancelled waiter was removed from the resource waiter set and cannot be woken as if still waiting
+    PASS  a Java thread interrupt on the carrier delivers NO Haskell async exception (deliveries=0)
+    PASS  the fiber completed normally on an interrupted carrier thread (end)
+    PASS  the runtime neither consumed nor translated the Java interrupt status (still set afterwards: true)
+    NEG  OBSERVED-FAILING  Java interruption does not leak through :: with javaInterruptDelivers=true the interrupted carrier produces 1 delivery/deliveries and result null (uncaught=ThreadKilled-from-java-interrupt)
+
+per-case verdicts: {PASS=10, PASS-WITH-BOUND=3}
+HOST-ENV measured thread=stack-spike-grading requested-stack=1m/1048576 bytes deepest-uncaught-accel-source-depth=800 sustained=yes nested-java-frames=801
+HOST-ENV declared-flags xss=1m/1048576 bytes (-Xss1m) jit=on vm=OpenJDK 64-Bit Server VM 25.0.3+9-LTS info=mixed mode, sharing compiler=HotSpot 64-Bit Tiered Compilers -- READ from the launcher, corroboration only: -XX:VMOptionsFile contents reach this list but are applied after the main thread exists, so it is not a stack measurement
+HOST-ENV declared xss=1m/1048576 bytes (-Xss1m) jit=on (not -Xint)
+HOST-ENV support=inside
+JOINT stack: PASS-WITH-BOUND
+HOST-ENV measurement (ungraded) usable-frames-smallest-shape=8276 on thread stack-spike-grading
+negative control fired: FAIL-ARCHITECTURE joint exits non-zero
+negative control fired: a grading stack that cannot sustain the suite's
+deepest uncaught recursion is MEASURED as outside support and does not grade
+  -Xss256k -XX:VMOptionsFile=(-Xss1m) exit=0
+  -Xss1m -XX:VMOptionsFile=(-Xss512k) exit=0
+-XX:VMOptionsFile no longer moves the verdict in either direction;
+the declared-flags readout still shows what the launcher was told:
+  HOST-ENV declared-flags xss=1m/1048576 bytes (-Xss1m) jit=on
+  HOST-ENV declared-flags xss=512k/524288 bytes (-Xss512k) jit=on
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/stack'
+stack: gate passed; artifacts match under documented normalisation
+== spikes/storage/ (check) artifacts->/Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage
+make[1]: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/storage'
+bytecode references no Unsafe / JNI / private JVM API / StackWalker /
+Thread.stop|suspend|resume|interrupt / System.load*. The slab is a plain int[].
+# STOR-001 host and toolchain configuration
+# A number without its conditions is not a measurement. These are the
+# conditions for every file in this directory.
+
+## frozen inputs (extracted from the contract, not chosen here)
+contract_path         = oracle/0001/contract.json
+contract_sha256       = 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+storage_iterations    = 100000
+storage_microbench_seed = 20260822
+storage_wall_seconds_max = 120
+
+## host
+uname                 = Darwin 25.5.0 arm64
+cpu_brand             = Apple M5
+hw_ncpu               = 10
+hw_physicalcpu        = 10
+hw_logicalcpu         = 10
+hw_memsize_bytes      = 34359738368
+hw_pagesize           = 16384
+hw_l1dcachesize       = 65536
+hw_l2cachesize        = 6291456
+machine_state         = shared developer laptop, not an isolated bench host
+
+## jdk (pinned: flake.nix packages.jdk = pkgs.temurin-bin-25)
+java_resolved_path    = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin/java
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+java_version_line     = openjdk version "25.0.3" 2026-04-21 LTS
+java_version_line     = OpenJDK Runtime Environment Temurin-25.0.3+9 (build 25.0.3+9-LTS)
+java_version_line     = OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (build 25.0.3+9-LTS, mixed mode, sharing)
+javac_version         = javac 25.0.3
+java_flags_used       = -Xms1g -Xmx1g
+
+## resolved VM flags that change what these numbers mean
+       bool AlwaysPreTouch                           = false                                     {product} {default}
+     size_t G1HeapRegionSize                         = 1048576                                   {product} {ergonomic}
+     size_t InitialHeapSize                          = 1073741824                                {product} {command line}
+     size_t MaxHeapSize                              = 1073741824                                {product} {command line}
+        int ObjectAlignmentInBytes                   = 8                              {product lp64_product} {default}
+       bool TieredCompilation                        = true                                   {pd product} {default}
+       bool UseCompressedClassPointers               = true                           {product lp64_product} {default}
+       bool UseCompressedOops                        = true                           {product lp64_product} {ergonomic}
+       bool UseG1GC                                  = true                                      {product} {ergonomic}
+       bool UseParallelGC                            = false                                     {product} {default}
+       bool UseSerialGC                              = false                                     {product} {default}
+       bool UseStringDeduplication                   = false                                     {product} {default}
+       bool UseTLAB                                  = true                                      {product} {default}
+       bool UseZGC                                   = false                                     {product} {default}
+
+## harness self-report
+# STOR-001 storage microbenchmark - RAW MEASUREMENTS ONLY
+# joint=PASS-WITH-BOUND. BOUND: NO SEMANTIC PROPERTY WAS TESTED. These numbers
+# select nothing, and waive nothing. See README.md.
+#
+mode                  = env
+frozen_params         = iterations=100000 seed=20260822 wall_seconds_max=120 contract=oracle/0001/contract.json contract_sha256=9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+java_vm_name          = OpenJDK 64-Bit Server VM
+java_vm_version       = 25.0.3+9-LTS
+java_vm_vendor        = Eclipse Adoptium
+java_version          = 25.0.3
+java_runtime_version  = 25.0.3+9-LTS
+java_home             = /nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
+jvm_input_arguments   = [-Xms1g, -Xmx1g]
+gc_beans              = G1 Young Generation, G1 Concurrent GC, G1 Old Generation
+max_memory_bytes      = 1073741824
+total_memory_bytes    = 1073741824
+available_processors  = 10
+os_name               = Mac OS X
+os_version            = 26.5.2
+os_arch               = aarch64
+
+SINK                  = 0
+jvm_invocation_wall_s = 0.036
+wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
+WALL-BUDGET-EXCEEDED  = no
+joint=PASS-WITH-BOUND
+joint_bound=NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records raw measurements under the frozen seed, iteration and wall pins and asserts only that no semantic waiver was taken from speed. The numbers rank, select and authorize nothing.
+SELFTEST	checksum-guard	PASS	threw: host/alloc-chain: checksum 535265652 != expected 535265653 (fixture sum=535265653)
+SELFTEST	walk-host-alloc	PASS	threw: structural verification failed: host/alloc-chain: walked sum 535265653 != 535265652
+SELFTEST	walk-slab-alloc	PASS	threw: structural verification failed: slab/alloc-chain: chain length 1 != 1000
+SELFTEST	walk-host-access	PASS	threw: structural verification failed: host/access-shuf: traversal visits 1 != 1000
+SELFTEST	walk-slab-access	PASS	threw: structural verification failed: slab/access-shuf: traversal visits 1 != 1000
+SELFTEST	walk-host-write	PASS	threw: structural verification failed: host/write-ref: link 0 not stored
+SELFTEST	walk-slab-write	PASS	threw: structural verification failed: slab/write-handle: link 0 not stored
+SELFTEST	chase-scan-rejected	PASS	threw: host/access-shuf: checksum 535265652 != expected -1815415696456291590 (fixture sum=535265652)
+SELFTEST	wall-budget	PASS	exceeded-exit=3
+SELFTEST	positive-control	PASS	a correct run is accepted
+SELFTEST	positive-chase	PASS	a shuffled chase is accepted
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/guard-selftest.txt
+  warmed JVM invocation 1/5
+  warmed JVM invocation 2/5
+  warmed JVM invocation 3/5
+  warmed JVM invocation 4/5
+  warmed JVM invocation 5/5
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/raw-warmed.tsv (4500 rows)
+COLD	host/alloc-chain	0	3236458	32.365
+COLD	host/alloc-chain	1	1094459	10.945
+COLD	host/alloc-chain	2	994417	9.944
+COLD	host/alloc-chain	3	1016167	10.162
+COLD	host/alloc-chain	4	983083	9.831
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/cold.txt
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/interpreter-crosscheck.txt
+SCALE	host/alloc-chain        	1x=  9.610 ns/op	2x=  8.256 ns/op	4x=  5.658 ns/op	total_2x/1x= 1.72	total_4x/1x= 2.36
+SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/18 ms	4x=0 coll/0 ms
+SCALE	slab/alloc-chain        	1x=  0.786 ns/op	2x=  1.064 ns/op	4x=  0.794 ns/op	total_2x/1x= 2.71	total_4x/1x= 4.04
+SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab-fresh/alloc-chain  	1x=  3.238 ns/op	2x=  2.154 ns/op	4x=  1.934 ns/op	total_2x/1x= 1.33	total_4x/1x= 2.39
+SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-seq         	1x=  3.619 ns/op	2x=  3.071 ns/op	4x=  3.137 ns/op	total_2x/1x= 1.70	total_4x/1x= 3.47
+SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-seq         	1x=  3.021 ns/op	2x=  3.340 ns/op	4x=  2.850 ns/op	total_2x/1x= 2.21	total_4x/1x= 3.77
+SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-shuf        	1x= 23.725 ns/op	2x= 75.909 ns/op	4x=115.314 ns/op	total_2x/1x= 6.40	total_4x/1x=19.44
+SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-shuf        	1x= 12.525 ns/op	2x= 27.521 ns/op	4x= 32.359 ns/op	total_2x/1x= 4.39	total_4x/1x=10.33
+SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/write-ref          	1x=  7.724 ns/op	2x= 10.412 ns/op	4x= 19.142 ns/op	total_2x/1x= 2.70	total_4x/1x= 9.91
+SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/write-handle       	1x=  1.608 ns/op	2x=  1.683 ns/op	4x=  1.956 ns/op	total_2x/1x= 2.09	total_4x/1x= 4.87
+SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/scaling-probe.txt
+  eliminated in 6 of 10 invocations
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/dce-control.txt
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/secondary-probes.txt
+FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B/node	marginal=24.04 B/node
+FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
+  wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/footprint.txt
+# STOR-001 storage microbenchmark - RECORDED MEASUREMENTS
+#
+# joint=PASS-WITH-BOUND
+# BOUND: NO SEMANTIC PROPERTY OF STORAGE WAS TESTED. This joint records
+# raw measurements under the frozen seed, iteration and wall pins and
+# asserts only that no semantic waiver was taken from speed. The numbers
+# rank, select and authorize nothing.
+#
+# The header here previously read THIS JOINT HAS NO PASS CRITERION,
+# citing FREEZE-CRITERIA.md (E8). Superseded 2026-09-05 by the governor
+# ruling: FREEZE-CRITERIA.md:259-283 WITHDREW its own PASS/FAIL
+# vocabulary in favour of the contract before any result existed, and
+# goals/0001-...:103 states a checkable criterion -- measurements and
+# host configuration recorded without turning speed into a semantic
+# waiver. That criterion was met; its falsifier did not occur.
+# Explicitly prohibited by the frozen criteria and not done here:
+#   - selecting an architecture on this benchmark alone
+#   - using speed to waive any of E1-E7
+#   - running before the correctness artifacts are frozen
+#
+## frozen inputs (read from the contract, not calibrated here)
+contract_path            = oracle/0001/contract.json
+contract_sha256          = 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268
+storage_iterations       = 100000
+storage_microbench_seed  = 20260822
+storage_wall_seconds_max = 120
+
+## units
+# All timing values are nanoseconds per op (ns/op).
+# op = one node allocated (alloc), one node visited (access), or one link
+# field stored and read back (write). Iterations per rep = storage_iterations.
+# Reps are whole passes over all storage_iterations nodes.
+
+## warmed, pooled over all JVM invocations
+# 5 JVM invocations x measured reps each, 30 warmup reps discarded per
+# configuration per JVM. Pooled sample below; per-JVM medians follow, because
+# process-to-process variation is not visible in a pooled sample.
+
+host/alloc-chain          N=500   min=    3.080  p25=    8.376  med=    9.377  p75=   10.853  p95=   17.059  max=  302.831  mean=   11.478  sd=  18.460
+slab/alloc-chain          N=500   min=    0.780  p25=    0.793  med=    0.988  p75=    1.076  p95=    2.022  max=  112.131  mean=    1.471  sd=   5.270
+slab-fresh/alloc-chain    N=500   min=    1.415  p25=    1.566  med=    1.780  p75=    2.087  p95=    3.226  max=   28.782  mean=    2.188  sd=   2.120
+host/access-seq           N=500   min=    2.163  p25=    2.705  med=    3.147  p75=    3.649  p95=    3.906  max=   62.896  mean=    3.283  sd=   2.891
+slab/access-seq           N=500   min=    1.580  p25=    2.901  med=    3.230  p75=    3.927  p95=    5.071  max=   17.216  mean=    3.427  sd=   1.416
+host/access-shuf          N=500   min=   10.656  p25=   17.688  med=   20.435  p75=   27.865  p95=   44.193  max= 1235.975  mean=   26.405  sd=  55.077
+slab/access-shuf          N=500   min=    8.553  p25=    8.721  med=    8.937  p75=    9.770  p95=   12.091  max=   18.675  mean=    9.500  sd=   1.459
+host/write-ref            N=500   min=    6.025  p25=    7.076  med=    7.993  p75=    8.777  p95=   10.795  max=   21.363  mean=    8.157  sd=   1.557
+slab/write-handle         N=500   min=    1.148  p25=    1.157  med=    1.308  p75=    1.397  p95=    1.813  max=    4.103  mean=    1.365  sd=   0.315
+
+## warmed, distribution of the 5 per-JVM medians (cross-process variance)
+
+host/alloc-chain          N=5     min=    9.159  p25=    9.196  med=    9.427  p75=   10.708  p95=   10.959  max=   10.959  mean=    9.890  sd=   0.872
+slab/alloc-chain          N=5     min=    0.790  p25=    0.798  med=    0.971  p75=    1.061  p95=    1.085  max=    1.085  mean=    0.941  sd=   0.141
+slab-fresh/alloc-chain    N=5     min=    1.522  p25=    1.548  med=    1.781  p75=    1.982  p95=    2.222  max=    2.222  mean=    1.811  sd=   0.297
+host/access-seq           N=5     min=    2.362  p25=    3.082  med=    3.156  p75=    3.222  p95=    3.711  max=    3.711  mean=    3.107  sd=   0.484
+slab/access-seq           N=5     min=    2.897  p25=    3.183  med=    3.292  p75=    3.453  p95=    3.756  max=    3.756  mean=    3.316  sd=   0.318
+host/access-shuf          N=5     min=   17.652  p25=   18.319  med=   22.604  p75=   23.445  p95=   23.983  max=   23.983  mean=   21.200  sd=   2.985
+slab/access-shuf          N=5     min=    8.816  p25=    8.841  med=    8.848  p75=    8.950  p95=    9.800  max=    9.800  mean=    9.051  sd=   0.422
+host/write-ref            N=5     min=    7.060  p25=    7.499  med=    7.800  p75=    8.126  p95=    9.368  max=    9.368  mean=    7.971  sd=   0.874
+slab/write-handle         N=5     min=    1.157  p25=    1.158  med=    1.161  p75=    1.389  p95=    1.616  max=    1.616  mean=    1.296  sd=   0.205
+
+## garbage collection observed during each measured phase, per JVM invocation
+# The two representations are NOT symmetric here and the asymmetry is the
+# point of recording it: the slab performs no reclamation at all (reset() is
+# a cursor store), so its allocation figure excludes every cost a collector
+# would have to pay. Read the host allocation numbers together with this table.
+
+configuration             jvm1:coll/ms  jvm2:coll/ms  jvm3:coll/ms  jvm4:coll/ms  jvm5:coll/ms
+host/alloc-chain               0/0           0/0           0/0           0/0           0/0    
+slab/alloc-chain               0/0           0/0           0/0           0/0           0/0    
+slab-fresh/alloc-chain         0/0           0/0           0/0           0/0           0/0    
+host/access-seq                0/0           0/0           0/0           0/0           0/0    
+slab/access-seq                0/0           0/0           0/0           0/0           0/0    
+host/access-shuf               0/0           0/0           0/0           0/0           0/0    
+slab/access-shuf               0/0           0/0           0/0           0/0           0/0    
+host/write-ref                 0/0           0/0           0/0           0/0           0/0    
+slab/write-handle              0/0           0/0           0/0           0/0           0/0    
+
+## cold, one fresh JVM per configuration, ZERO warmup reps
+# rep 0 is the first execution of that loop in that process. These are
+# reported separately from the warmed numbers and are never mixed with them.
+
+host/alloc-chain          reps(ns/op) =    32.365     10.945      9.944     10.162      9.831
+slab/alloc-chain          reps(ns/op) =    29.631      6.057      5.207      5.200      5.201
+slab-fresh/alloc-chain    reps(ns/op) =    31.943      7.090      6.854      6.547      6.560
+host/access-seq           reps(ns/op) =    14.221      2.959      2.624      2.581      2.847
+slab/access-seq           reps(ns/op) =    13.784      4.245      2.857      2.457      2.076
+host/access-shuf          reps(ns/op) =    16.641     21.565     15.912     15.090     15.025
+slab/access-shuf          reps(ns/op) =    17.994     11.842      9.336      9.216     11.983
+host/write-ref            reps(ns/op) =    30.485     12.088      9.925      9.618      8.245
+slab/write-handle         reps(ns/op) =    23.847      3.441      3.856      3.633      3.835
+
+## dead-code-elimination control: identical loop, consumed vs discarded, 10 JVMs
+
+DCE	consumed_med_ns=86708	discarded_med_ns=86542	ratio=1.00
+DCE	consumed_med_ns=85584	discarded_med_ns=41	ratio=2087.41
+DCE	consumed_med_ns=85625	discarded_med_ns=41	ratio=2088.41
+DCE	consumed_med_ns=85625	discarded_med_ns=41	ratio=2088.41
+DCE	consumed_med_ns=85625	discarded_med_ns=41	ratio=2088.41
+DCE	consumed_med_ns=85833	discarded_med_ns=85834	ratio=1.00
+DCE	consumed_med_ns=63208	discarded_med_ns=41	ratio=1541.66
+DCE	consumed_med_ns=63042	discarded_med_ns=63042	ratio=1.00
+DCE	consumed_med_ns=63041	discarded_med_ns=42	ratio=1500.98
+DCE	consumed_med_ns=85625	discarded_med_ns=85625	ratio=1.00
+
+# the discarded loop was eliminated in 6 of 10 JVM
+# invocations, and survived in the rest. Whether an unconsumed loop is
+# deleted is therefore NOT stable across processes at this configuration,
+# which is why the harness never relies on the JIT having kept a loop and
+# instead asserts every rep's checksum against an independently known
+# value. These draws bound the elimination rate only loosely and
+# establish neither 'always' nor 'never'.
+# The ratio>10 cutoff used to count 'eliminated' invocations is undeclared:
+# it is not a frozen contract threshold.
+
+## scaling probe: ns/op at 1x, 2x and 4x the frozen iteration count
+
+SCALE	host/alloc-chain        	1x=  9.610 ns/op	2x=  8.256 ns/op	4x=  5.658 ns/op	total_2x/1x= 1.72	total_4x/1x= 2.36
+SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/18 ms	4x=0 coll/0 ms
+SCALE	slab/alloc-chain        	1x=  0.786 ns/op	2x=  1.064 ns/op	4x=  0.794 ns/op	total_2x/1x= 2.71	total_4x/1x= 4.04
+SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab-fresh/alloc-chain  	1x=  3.238 ns/op	2x=  2.154 ns/op	4x=  1.934 ns/op	total_2x/1x= 1.33	total_4x/1x= 2.39
+SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-seq         	1x=  3.619 ns/op	2x=  3.071 ns/op	4x=  3.137 ns/op	total_2x/1x= 1.70	total_4x/1x= 3.47
+SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-seq         	1x=  3.021 ns/op	2x=  3.340 ns/op	4x=  2.850 ns/op	total_2x/1x= 2.21	total_4x/1x= 3.77
+SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/access-shuf        	1x= 23.725 ns/op	2x= 75.909 ns/op	4x=115.314 ns/op	total_2x/1x= 6.40	total_4x/1x=19.44
+SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/access-shuf        	1x= 12.525 ns/op	2x= 27.521 ns/op	4x= 32.359 ns/op	total_2x/1x= 4.39	total_4x/1x=10.33
+SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	host/write-ref          	1x=  7.724 ns/op	2x= 10.412 ns/op	4x= 19.142 ns/op	total_2x/1x= 2.70	total_4x/1x= 9.91
+SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+SCALE	slab/write-handle       	1x=  1.608 ns/op	2x=  1.683 ns/op	4x=  1.956 ns/op	total_2x/1x= 2.09	total_4x/1x= 4.87
+SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
+
+# Reading this: an eliminated loop keeps its TOTAL time flat, so its
+# total_4x/1x would sit near 1.00 and its ns/op would fall by about 4x.
+# The smallest total_4x/1x observed is 2.36 (host/alloc-chain), so no
+# configuration is anywhere near the signature of complete elimination.
+#
+# This probe detects COMPLETE elimination only (total_4x/1x near 1.00).
+# It does not detect partial elimination or vectorization.
+# slab/access-seq at 2.10 vs an expected ~4.00 leaves half the work
+# unaccounted for, which is exactly where partial elimination or
+# vectorization would sit. Do not read a ratio above 1 as proof the
+# loop body survived intact.
+# The 3.5 cutoff below is undeclared: it is not a frozen contract
+# threshold. The derived sub-3.5 list is not reproducible across runs.
+#
+# Configurations that still scale sub-linearly (total_4x/1x < 3.5):
+#   host/access-seq = 3.47
+#   host/alloc-chain = 2.36
+#   slab-fresh/alloc-chain = 2.39
+# For the allocation configurations the objects are proven present by
+# the untimed structural walk; for the access and write configurations
+# every rep's checksum is asserted against a value the loop never
+# computes. Two candidate causes were tested for the host allocation
+# case and neither accounts for it:
+#   - reclamation: the SCALEGC rows show the collections that actually
+#     occurred during each phase, which are typically none;
+#   - first-touch page faults: -XX:+AlwaysPreTouch (secondary probe 1)
+#     reduced slab and slab-fresh allocation medians and did not reduce
+#     host allocation (see results/secondary-probes.txt).
+# The cause was not isolated. It is recorded as an open observation and
+# no root cause is asserted for it.
+
+## retained-heap estimate per node
+
+FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B/node	marginal=24.04 B/node
+FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B/node	marginal=10.49 B/node
+
+## secondary probes
+# results/secondary-probes.txt records two costs the headline heap
+# configuration hides: first-touch page faults on freshly committed heap,
+# and the behaviour at a heap small enough that reclamation actually runs.
+# results/interpreter-crosscheck.txt records the same checksum assertions
+# passing with the JIT switched off (-Xint).
+
+## what these numbers do not establish
+# - No ranking, no selection, no recommendation is made from them.
+# - The slab comparand has no reclamation, no object header, no write barrier,
+#   and cannot hold a host reference without a side table it does not have.
+#   It is strictly less capable than the host-object representation, so its
+#   figures are lower bounds for a reduced object, not costs for an equivalent one.
+# - One host, one JDK build, one heap size, one collector configuration, one
+#   object shape, one graph shape. Nothing here generalises beyond that.
+# - No 'never slower than' or 'always within' claim is made. N reps bound a
+#   rate at roughly 3/N and never establish zero, so such a claim is not
+#   available from this sample and is not made.
+SUMMARIZE-SELFTEST	missing-file	PASS	MISSING-MEASUREMENT: warmed raw rows not found: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpwhksqi4g/empty/raw-warmed.tsv
+SUMMARIZE-SELFTEST	empty-tsv	PASS	MISSING-MEASUREMENT: warmed raw rows is empty: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpwhksqi4g/empty/raw-warmed.tsv
+SUMMARIZE-SELFTEST	wrong-shape	PASS	MISSING-MEASUREMENT: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpwhksqi4g/empty/raw-warmed.tsv has 1 rows, want 4500 (9 configurations x 500)
+SUMMARIZE-SELFTEST	good-shape	PASS	assembled
+fault control fired, exit=2 (measurement omitted); summarize --selftest exit=0
+samples distinct: 5 warmed JVMs pairwise, interpreter != cold, -Xint named
+
+joint=PASS-WITH-BOUND; BOUND: no semantic property tested, nothing here selects an architecture
+or waives a semantic result. Process exit 0 means the harness completed,
+not that STOR-001 passed. Harness gates: forbidden, selftest, fault.
+make[1]: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/storage'
+storage: gate passed; artifacts match under documented normalisation
+spikes: all gates passed (6 ran: classfile, deadlock, ffi, reachability, stack, storage)
+validating /Users/angerman/Projects/zw3rk/jvm-ghc
+handoff validation passed
+goals: 21
+files: 16693
+source verification passed
+profile stable-ghc-9.14
+ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
+== patches/ghc/adapter
+............................................................................
+----------------------------------------------------------------------
+Ran 76 tests in 0.247s
+
+OK
+== patches/ghc/identity
+..FAIL-CLOSED: MISSING_DENY_ROOT emit (empty scan is not a pass)
+FORBIDDEN_CMM path=emit/C1Prim.txt line=2 needle=Cmm.Reg
+FAIL-CLOSED: 1 forbidden hit(s)
+.FAIL-CLOSED: EMPTY_SCAN backend/ no scannable files
+.FORBIDDEN_GHC_INTERNAL path=backend/src/P.java line=1 needle=GHC.Stg
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+.FAIL-CLOSED: MISSING_DENY_ROOT backend/ (empty scan is not a pass)
+..FORBIDDEN_CMM path=emit/C7Reject.refuse line=1 needle=INFO_TBL
+FAIL-CLOSED: 1 forbidden hit(s)
+..FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Exts.Heap
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Plugins
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Runtime.Heap.Layout
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Linker.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.ByteCode.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Utils.Outputable
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+......................
+----------------------------------------------------------------------
+Ran 31 tests in 0.056s
+
+OK
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=3 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+== patches/ghc/sentinel
+FAIL-CLOSED: recorded compiler exit '1\n' from /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp8074ubcm/disabled.exit is not 0; the disabled compile did not succeed
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(postdates recorded exit)']; existence alone is not evidence a compile produced them
+.FAIL-CLOSED: disabled-path dump still contains ['GHC-JVM-ADAPTER-STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+.FAIL-CLOSED: disabled-path dump still contains ['Initial STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: disabled compile produced no ['/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/build/NoSuch.o']; an empty dump with no build product is not a compile
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(predates source)']; existence alone is not evidence a compile produced them
+.......FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.
+----------------------------------------------------------------------
+Ran 18 tests in 1.973s
+
+OK
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmppj63iotp/out/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/fixtures/adapter-stg-real.txt bytes=1225 dump_headers=['GHC-JVM-ADAPTER-STG:']
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp2cf915li/j.txt bytes=36 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpqg4qt4pv/d.txt bytes=55 dump_headers=['Initial STG:']
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpk7kpo2fv/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=True
+binders pre=7 post=7
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp7qyj9jry/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpv6r0ygiv/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+== patches/ghc/jstg
+..............................................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 222 tests in 25.265s
+
+OK
+test_no_module_outside_lowering_or_admit_calls_lower (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_no_module_outside_lowering_or_admit_calls_lower) ... ok
+test_the_scan_finds_the_known_callers (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_the_scan_finds_the_known_callers)
+Control. A scan finding nothing would make the assertion vacuous. ... ok
+test_empty_requires_is_also_refused (backend.tests.test_admit.FeatureMismatchTests.test_empty_requires_is_also_refused) ... ok
+test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty (backend.tests.test_admit.FeatureMismatchTests.test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty) ... ok
+test_a_non_Admitted_token_cannot_lower (backend.tests.test_admit.KernelEntryTests.test_a_non_Admitted_token_cannot_lower) ... ok
+test_admit_returns_only_Admitted (backend.tests.test_admit.KernelEntryTests.test_admit_returns_only_Admitted) ... ok
+test_forged_Admitted_is_refused (backend.tests.test_admit.KernelEntryTests.test_forged_Admitted_is_refused)
+M2: a public dataclass is not a check. Only admit() seals the token. ... ok
+test_ghost_identity_is_refused_even_when_the_bundle_is_golden (backend.tests.test_admit.KernelEntryTests.test_ghost_identity_is_refused_even_when_the_bundle_is_golden)
+F5: admit the text, then lower Ghost.f — not an export. ... ok
+test_refusal_is_typed_not_a_crash (backend.tests.test_admit.KernelEntryTests.test_refusal_is_typed_not_a_crash) ... ok
+test_refuse_status_is_not_admitted_for_lowering (backend.tests.test_admit.KernelEntryTests.test_refuse_status_is_not_admitted_for_lowering)
+M3: C7Reject.inspect is exported but the module status is REFUSE. ... ok
+test_unadmitted_bundle_never_reaches_lower (backend.tests.test_admit.KernelEntryTests.test_unadmitted_bundle_never_reaches_lower)
+THE control: lowering an unadmitted bundle is impossible here. ... ok
+test_empty_bundle_is_refused (backend.tests.test_admit.MagicTests.test_empty_bundle_is_refused) ... ok
+test_wrong_magic_is_refused_then_restored (backend.tests.test_admit.MagicTests.test_wrong_magic_is_refused_then_restored) ... ok
+test_a_validation_error_is_refused_naming_the_rule (backend.tests.test_admit.ValidationTests.test_a_validation_error_is_refused_naming_the_rule) ... ok
+test_an_identity_outside_r23_is_a_typed_refusal (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_an_identity_outside_r23_is_a_typed_refusal)
+Control: not an admitted identity, not a crash. ... ok
+test_r23_alphabet_identities_emit_and_run (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_r23_alphabet_identities_emit_and_run) ... ok
+test_duplicate_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_duplicate_is_a_typed_refusal_not_silence) ... ok
+test_missing_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_missing_is_a_typed_refusal_not_silence) ... ok
+test_profile_mismatch_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_profile_mismatch_is_a_typed_refusal_not_silence) ... ok
+test_oversized_function_splits_emits_and_runs (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_oversized_function_splits_emits_and_runs) ... ok
+test_unsplit_oversized_is_over_budget (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_unsplit_oversized_is_over_budget)
+Control: the fixture really is over 8000 without the plan. ... ok
+test_many_bindings_of_one_module_emit_and_load (backend.tests.test_adversarial_corpus.OversizedModuleTests.test_many_bindings_of_one_module_emit_and_load) ... ok
+test_many_unique_lits_emit_under_pool_max (backend.tests.test_adversarial_corpus.PoolPressureTests.test_many_unique_lits_emit_under_pool_max) ... ok
+test_pool_estimate_over_max_is_a_typed_refusal (backend.tests.test_adversarial_corpus.PoolPressureTests.test_pool_estimate_over_max_is_a_typed_refusal)
+Control: enough unique lits that the plan refuses POOL_MAX. ... ok
+test_every_golden_export_lowers_or_refuses_by_rule (backend.tests.test_corpus_lower.CorpusLowerTests.test_every_golden_export_lowers_or_refuses_by_rule)
+Any export that cannot be lowered is named here, not skipped. ... ok
+test_the_bundle_has_fifteen_exports (backend.tests.test_corpus_lower.CorpusLowerTests.test_the_bundle_has_fifteen_exports) ... ok
+test_emit_class_bytes_do_not_depend_on_presentation_order (backend.tests.test_determinism.DeterminismTests.test_emit_class_bytes_do_not_depend_on_presentation_order)
+F3: emit_class((add, mki)) and emit_class((mki, add)) must match. ... ok
+test_n_clean_emits_are_byte_identical (backend.tests.test_determinism.DeterminismTests.test_n_clean_emits_are_byte_identical)
+0 variations in N=20, bounding the variation rate at ~3/20. ... ok
+test_planted_clinit_is_observed_failing (backend.tests.test_emit.ClinitControlTests.test_planted_clinit_is_observed_failing) ... ok
+test_restored_emit_has_absent_clinit (backend.tests.test_emit.ClinitControlTests.test_restored_emit_has_absent_clinit) ... ok
+test_clinit_is_absent (backend.tests.test_emit.EmitTests.test_clinit_is_absent) ... ok
+test_emitted_add_runs_and_adds (backend.tests.test_emit.EmitTests.test_emitted_add_runs_and_adds) ... ok
+test_emitted_swapTup_passes_Xverify_all (backend.tests.test_emit.EmitTests.test_emitted_swapTup_passes_Xverify_all) ... ok
+test_ir_has_no_bytecode_library_import (backend.tests.test_emit.EmitTests.test_ir_has_no_bytecode_library_import) ... ok
+test_names_come_from_naming (backend.tests.test_emit.EmitTests.test_names_come_from_naming) ... ok
+test_missing_class_is_observed_failing (backend.tests.test_emit.LoaderControlTests.test_missing_class_is_observed_failing) ... ok
+test_restored_emit_loads (backend.tests.test_emit.LoaderControlTests.test_restored_emit_loads) ... ok
+test_emit_main_library_verify_refuses_fall_through (backend.tests.test_emit.VerifyControlTests.test_emit_main_library_verify_refuses_fall_through)
+Emit.main ClassFile.verify: APPLY then no return. Loader is not in this path. ... ok
+test_planted_bad_stack_is_verify_error (backend.tests.test_emit.VerifyControlTests.test_planted_bad_stack_is_verify_error)
+Loader.check cf.verify: underflow not in <clinit>. ... ok
+test_planted_bad_verify_is_observed_failing (backend.tests.test_emit.VerifyControlTests.test_planted_bad_verify_is_observed_failing) ... ok
+test_restored_emit_passes_Xverify_all (backend.tests.test_emit.VerifyControlTests.test_restored_emit_passes_Xverify_all) ... ok
+test_aliased_pair_dests_collapse_components (backend.tests.test_execute.DestAliasControlTests.test_aliased_pair_dests_collapse_components) ... ok
+test_addPrim_strict_seq_from_corpus_runs (backend.tests.test_execute.ExecuteTests.test_addPrim_strict_seq_from_corpus_runs)
+C1Prim.addPrim after F4: 1# + I#3, 2.0## + D#4.0 + int2Double 4 = 10.0. ... ok
+test_add_double (backend.tests.test_execute.ExecuteTests.test_add_double) ... ok
+test_add_int_negative_operand (backend.tests.test_execute.ExecuteTests.test_add_int_negative_operand) ... ok
+test_add_int_observes_the_sum_not_the_dest_index (backend.tests.test_execute.ExecuteTests.test_add_int_observes_the_sum_not_the_dest_index) ... ok
+test_add_of_literals (backend.tests.test_execute.ExecuteTests.test_add_of_literals) ... ok
+test_box_D_hash (backend.tests.test_execute.ExecuteTests.test_box_D_hash) ... ok
+test_box_I_hash (backend.tests.test_execute.ExecuteTests.test_box_I_hash) ... ok
+test_branching_bound_shadows_and_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_shadows_and_runs)
+H2: STG `of i` on a two-alt case. i=1,n=-1 is 0, not old i. ... ok
+test_branching_bound_without_shadow_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_without_shadow_runs) ... ok
+test_corpus_double_hash_literal_runs (backend.tests.test_execute.ExecuteTests.test_corpus_double_hash_literal_runs) ... ok
+test_dotless_exponent_double_runs (backend.tests.test_execute.ExecuteTests.test_dotless_exponent_double_runs)
+M7: 1e5## must not die as NumberFormatException inside Emit. ... ok
+test_double_literal (backend.tests.test_execute.ExecuteTests.test_double_literal) ... ok
+test_int2Double (backend.tests.test_execute.ExecuteTests.test_int2Double) ... ok
+test_int_literal (backend.tests.test_execute.ExecuteTests.test_int_literal) ... ok
+test_isZero_of_2_32_is_not_zero (backend.tests.test_execute.ExecuteTests.test_isZero_of_2_32_is_not_zero)
+F1: case n of 0#; 2^32 truncated is 0. Expected 0 (false). ... ok
+test_jump_passes_a_boxed_value (backend.tests.test_execute.ExecuteTests.test_jump_passes_a_boxed_value)
+HIGH-3: copyLong drops Bank.getObj; a boxed join arg must survive. ... ok
+test_jump_then_unbox_I (backend.tests.test_execute.ExecuteTests.test_jump_then_unbox_I) ... ok
+test_pair_of_boxed_values (backend.tests.test_execute.ExecuteTests.test_pair_of_boxed_values) ... ok
+test_pickSum_default_returns_payload (backend.tests.test_execute.ExecuteTests.test_pickSum_default_returns_payload) ... ok
+test_pickSum_emits (backend.tests.test_execute.ExecuteTests.test_pickSum_emits) ... ok
+test_pickSum_scrutinee_above_2_32_is_not_tag_2 (backend.tests.test_execute.ExecuteTests.test_pickSum_scrutinee_above_2_32_is_not_tag_2)
+F1: l2i turns 2^32+2 into 2, so tag 2# fires. Expected DEFAULT. ... ok
+test_pickSum_tag_2_returns_zero (backend.tests.test_execute.ExecuteTests.test_pickSum_tag_2_returns_zero) ... ok
+test_self_jump_k_0_5_returns_5 (backend.tests.test_execute.ExecuteTests.test_self_jump_k_0_5_returns_5) ... ok
+test_self_jump_permute_k_1_0_returns_1 (backend.tests.test_execute.ExecuteTests.test_self_jump_permute_k_1_0_returns_1)
+F2: sequential copy clobbers k(y,x). k(1,0) must become k(0,1)=1. ... ok
+test_unbox_D_hash (backend.tests.test_execute.ExecuteTests.test_unbox_D_hash) ... ok
+test_unbox_I_hash (backend.tests.test_execute.ExecuteTests.test_unbox_I_hash) ... ok
+test_unboxed_pair_keeps_distinct_components (backend.tests.test_execute.ExecuteTests.test_unboxed_pair_keeps_distinct_components)
+(#,#) of (10, 20) swapped is 20,10. Dest aliasing yields 10,10. ... ok
+test_word2Int (backend.tests.test_execute.ExecuteTests.test_word2Int) ... ok
+test_generated_names_agree (backend.tests.test_identity_agree.IdentityAgreeTests.test_generated_names_agree) ... ok
+test_leading_zero_shard_is_a_known_split (backend.tests.test_identity_agree.IdentityAgreeTests.test_leading_zero_shard_is_a_known_split)
+Demonstrated LIVE twin: Java ignores non-canonical shard text. ... ok
+test_an_identity_the_AUTHORITY_rejects_is_not_silently_named (backend.tests.test_identity_binding.IdentityBindingTests.test_an_identity_the_AUTHORITY_rejects_is_not_silently_named)
+The other direction, bounded: no dotted module may slip through. ... ok
+test_every_corpus_identity_is_admitted_by_the_backend (backend.tests.test_identity_binding.IdentityBindingTests.test_every_corpus_identity_is_admitted_by_the_backend)
+The binding. A narrower backend acceptor would refuse real input. ... ok
+test_the_authority_still_defines_the_scheme_this_binds_to (backend.tests.test_identity_binding.IdentityBindingTests.test_the_authority_still_defines_the_scheme_this_binds_to)
+Control. If the authority's scheme moved, this test is stale. ... ok
+test_a_join_body_ending_in_a_jump_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_jump_still_plans) ... ok
+test_a_join_body_ending_in_a_terminating_case_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_terminating_case_still_plans)
+A CASE whose every alt terminates is fine -- the alts decide. ... ok
+test_a_join_body_that_falls_through_is_refused (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused)
+Before the fix this planned and ran to an empty result. ... ok
+test_a_join_body_that_falls_through_is_refused_by_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused_by_emit_block)
+HIGH-M2: emit_block must not bypass check_plan. ... ok
+test_a_returning_join_body_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_body_still_plans)
+The control: the rule must not refuse every join. ... ok
+test_a_returning_join_still_emits_through_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_still_emits_through_emit_block)
+A legitimate unsplit block still emits. ... ok
+test_plan_and_emit_ldc_agree (backend.tests.test_ldc_agree.LdcAgreeTests.test_plan_and_emit_ldc_agree) ... ok
+test_emitted_class_on_classpath_still_loads_through_loader (backend.tests.test_loader_door.ClinitDoorTests.test_emitted_class_on_classpath_still_loads_through_loader) ... ok
+test_planted_caf_clinit_is_refused_from_classpath (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_from_classpath)
+The Class.forName hole: no --bytes, class lives on -cp. ... ok
+test_planted_caf_clinit_is_refused_via_bytes (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_via_bytes) ... ok
+test_a_foreign_head_is_refused (backend.tests.test_lower.AlphabetTests.test_a_foreign_head_is_refused) ... ok
+test_admitted_forms_bind_the_R4_1_table (backend.tests.test_lower.AlphabetTests.test_admitted_forms_bind_the_R4_1_table)
+Copied set must not drift from refuse.ALLOW_FORMS / DENY_FORMS. ... ok
+test_corpus_double_hash_literal_lowers (backend.tests.test_lower.AlphabetTests.test_corpus_double_hash_literal_lowers)
+F8: C6Xmod-stg.txt writes 2.0## and 0.0##. ... ok
+test_dotless_exponent_double_is_not_an_opaque_java_crash (backend.tests.test_lower.AlphabetTests.test_dotless_exponent_double_is_not_an_opaque_java_crash)
+M7: 1e5## and -3e2## are Double#; Emit.java keys on '.'. ... ok
+test_every_admitted_form_lowers (backend.tests.test_lower.AlphabetTests.test_every_admitted_form_lowers) ... ok
+test_float_hash_is_not_silently_a_double (backend.tests.test_lower.AlphabetTests.test_float_hash_is_not_silently_a_double)
+F8: GHC 1.5# is Float#, which R4.1 does not admit. ... ok
+test_there_is_no_default_that_guesses (backend.tests.test_lower.AlphabetTests.test_there_is_no_default_that_guesses) ... ok
+test_unknown_form_is_a_refusal_not_a_gap (backend.tests.test_lower.AlphabetTests.test_unknown_form_is_a_refusal_not_a_gap)
+Control: mystery# refuses. Restored +# passes. ... ok
+test_unpackClosure_is_denied_never_lowered (backend.tests.test_lower.AlphabetTests.test_unpackClosure_is_denied_never_lowered) ... ok
+test_word_hash_literal_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_word_hash_literal_is_refused_naming_the_rule)
+F8: 5## is Word#. word2Int# exists; a Word# atom is not R4.1. ... ok
+test_branching_bound_shadows_the_outer_slot (backend.tests.test_lower.BranchBoundTests.test_branching_bound_shadows_the_outer_slot)
+H2: bound=i on a two-alt case; alts must see the scrutinee, not old i. ... ok
+test_branching_bound_without_shadow_is_the_scrutinee (backend.tests.test_lower.BranchBoundTests.test_branching_bound_without_shadow_is_the_scrutinee) ... ok
+test_branching_case_as_a_value_is_a_typed_refusal (backend.tests.test_lower.BranchingCaseAsValueTests.test_branching_case_as_a_value_is_a_typed_refusal) ... ok
+test_default_only_inner_case_as_a_value_still_lowers (backend.tests.test_lower.BranchingCaseAsValueTests.test_default_only_inner_case_as_a_value_still_lowers) ... ok
+test_fresh_bound_colliding_with_unbox_is_a_named_collision (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_colliding_with_unbox_is_a_named_collision) ... ok
+test_fresh_bound_with_a_distinct_unbox_still_lowers (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_with_a_distinct_unbox_still_lowers) ... ok
+test_a_join_as_a_separate_block_is_observed_failing (backend.tests.test_lower.JoinLocalTests.test_a_join_as_a_separate_block_is_observed_failing)
+Control: two Blocks for one binding. Restored: one Block. ... ok
+test_a_jump_to_an_unknown_join_is_refused (backend.tests.test_lower.JoinLocalTests.test_a_jump_to_an_unknown_join_is_refused) ... ok
+test_joins_are_labels_inside_one_block (backend.tests.test_lower.JoinLocalTests.test_joins_are_labels_inside_one_block) ... ok
+test_lowering_is_independent_of_presentation_order_of_joins (backend.tests.test_lower.LocalControlTests.test_lowering_is_independent_of_presentation_order_of_joins) ... ok
+test_unbox_I_hash_then_add (backend.tests.test_lower.LocalControlTests.test_unbox_I_hash_then_add) ... ok
+test_unboxed_sum_case (backend.tests.test_lower.LocalControlTests.test_unboxed_sum_case) ... ok
+test_wrong_form_arity_is_refused (backend.tests.test_lower.LocalControlTests.test_wrong_form_arity_is_refused) ... ok
+test_1500_nested_strict_cases_lower (backend.tests.test_lower.NestingDepthTests.test_1500_nested_strict_cases_lower) ... ok
+test_lower_restores_the_recursion_limit (backend.tests.test_lower.NestingDepthTests.test_lower_restores_the_recursion_limit)
+Independent of suite order. A prior lower() used to raise the ... ok
+test_nesting_past_the_stated_depth_is_a_refusal (backend.tests.test_lower.NestingDepthTests.test_nesting_past_the_stated_depth_is_a_refusal)
+Control: the bound can fail. RecursionError is not a refusal. ... ok
+test_a_clinit_form_is_observed_failing_then_restored (backend.tests.test_lower.NoClinitTests.test_a_clinit_form_is_observed_failing_then_restored) ... ok
+test_the_IR_type_cannot_express_clinit (backend.tests.test_lower.NoClinitTests.test_the_IR_type_cannot_express_clinit) ... ok
+test_the_generated_name_comes_from_naming_not_clinit (backend.tests.test_lower.NoClinitTests.test_the_generated_name_comes_from_naming_not_clinit) ... ok
+test_sibling_alts_may_bind_the_same_name (backend.tests.test_lower.SiblingAltTests.test_sibling_alts_may_bind_the_same_name)
+M1: without snapshot, the second alt hits a slot-name collision. ... ok
+test_source_arity_is_not_an_input_to_lowering (backend.tests.test_lower.SlotsNotArityTests.test_source_arity_is_not_an_input_to_lowering) ... ok
+test_swapTup_has_two_slots_despite_Arity_1 (backend.tests.test_lower.SlotsNotArityTests.test_swapTup_has_two_slots_despite_Arity_1)
+The trap in GOAL-0004-JVM-IR-AND-BLOCK-ABI.md §2. ... ok
+test_trusting_Arity_is_observed_failing_then_restored (backend.tests.test_lower.SlotsNotArityTests.test_trusting_Arity_is_observed_failing_then_restored)
+Control: params=range(Arity=) has width 1. Real lower has width 2. ... ok
+test_addPrim_strict_seq_from_the_dump_lowers (backend.tests.test_lower.StrictSeqTests.test_addPrim_strict_seq_from_the_dump_lowers)
+C1Prim-stg.txt:23 nested case +# / int2Double# / +## / D#. ... ok
+test_case_app_of_default_lowers_as_apply_then_body (backend.tests.test_lower.StrictSeqTests.test_case_app_of_default_lowers_as_apply_then_body)
+F4: case +# [i n] of sat { DEFAULT -> sat } is sequencing. ... ok
+test_a_swapped_pairing_is_not_a_bijection (backend.tests.test_manifest.DuplicateSymbolTests.test_a_swapped_pairing_is_not_a_bijection)
+Identity → name is a function; crossing two names is a defect. ... ok
+test_same_case_modules_are_not_refused_as_casefold_duplicates (backend.tests.test_manifest.DuplicateSymbolTests.test_same_case_modules_are_not_refused_as_casefold_duplicates)
+The check must not refuse every pair; Xml.render and Xml.size share a class. ... ok
+test_two_entries_sharing_a_name_are_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_two_entries_sharing_a_name_are_duplicate)
+Control: copy C1Prim.addPrim's name onto C2Data.size. ... ok
+test_xml_xml_class_names_are_a_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_xml_xml_class_names_are_a_duplicate)
+HIGH-1: Xml.render and XML.render share an inode on APFS/NTFS. ... ok
+test_a_duplicate_bundle_identity_is_refused_at_build (backend.tests.test_manifest.ManifestBuildTests.test_a_duplicate_bundle_identity_is_refused_at_build) ... ok
+test_build_is_independent_of_presentation_order (backend.tests.test_manifest.ManifestBuildTests.test_build_is_independent_of_presentation_order) ... ok
+test_entries_name_the_haskell_identity (backend.tests.test_manifest.ManifestBuildTests.test_entries_name_the_haskell_identity) ... ok
+test_write_parse_is_byte_identical (backend.tests.test_manifest.ManifestBuildTests.test_write_parse_is_byte_identical) ... ok
+test_diagnostics_name_the_haskell_identity (backend.tests.test_manifest.ManifestSurfaceTests.test_diagnostics_name_the_haskell_identity) ... ok
+test_leaky_token_in_a_manifest_line_is_refused (backend.tests.test_manifest.ManifestSurfaceTests.test_leaky_token_in_a_manifest_line_is_refused) ... ok
+test_a_good_manifest_has_no_missing_symbol (backend.tests.test_manifest.MissingSymbolTests.test_a_good_manifest_has_no_missing_symbol) ... ok
+test_bundle_identity_absent_from_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_bundle_identity_absent_from_manifest_is_missing)
+Control: drop C2Data.size. Observed failing, then restored. ... ok
+test_identity_appearing_twice_in_the_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_identity_appearing_twice_in_the_manifest_is_missing) ... ok
+test_manifest_identity_absent_from_bundle_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_manifest_identity_absent_from_bundle_is_missing)
+The other direction: manifest ⊈ bundle. ... ok
+test_entry_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_entry_digest_not_equal_to_frozen_is_profile)
+Control: rewrite one entry's profile field, keep the name. ... ok
+test_header_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_header_digest_not_equal_to_frozen_is_profile) ... ok
+test_name_minted_under_another_profile_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_name_minted_under_another_profile_is_profile)
+The other direction: the field matches, the name does not. ... ok
+test_distinct_modules_are_refused_as_one_class (backend.tests.test_module_class.ModuleClassTests.test_distinct_modules_are_refused_as_one_class) ... ok
+test_methods_count_u2_is_an_exact_bound (backend.tests.test_module_class.ModuleClassTests.test_methods_count_u2_is_an_exact_bound)
+HIGH-2: 65536 members refuse; 65535 admit. Full emit is not exercised. ... ok
+test_two_bindings_of_one_module_load_and_both_run (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_of_one_module_load_and_both_run) ... ok
+test_two_bindings_share_a_class_name (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_share_a_class_name)
+The naming claim that made class-per-block a LinkageError. ... ok
+test_two_separately_emitted_classes_of_one_module_cannot_both_define (backend.tests.test_module_class.ModuleClassTests.test_two_separately_emitted_classes_of_one_module_cannot_both_define)
+Control: class-per-block is LinkageError in one loader. ... ok
+test_unknown_continue_target_is_refused (backend.tests.test_module_class.ModuleClassTests.test_unknown_continue_target_is_refused)
+M5: continue must name a member of this class, not a lazy NoSuchMethodError. ... ok
+test_xml_then_XML_does_not_overwrite_a_classfile (backend.tests.test_module_class.ModuleClassTests.test_xml_then_XML_does_not_overwrite_a_classfile)
+HIGH-1: emit_class refuses a target path that already holds other bytes. ... ok
+test_a_negative_shard_is_refused (backend.tests.test_names.NameMappingTests.test_a_negative_shard_is_refused) ... ok
+test_a_non_digest_profile_is_refused (backend.tests.test_names.NameMappingTests.test_a_non_digest_profile_is_refused) ... ok
+test_a_non_identity_is_refused_not_hashed (backend.tests.test_names.NameMappingTests.test_a_non_identity_is_refused_not_hashed)
+Total on the admitted set; no 'unnameable' fallback. ... ok
+test_distinct_identities_never_share_a_name (backend.tests.test_names.NameMappingTests.test_distinct_identities_never_share_a_name) ... ok
+test_every_admitted_identity_maps (backend.tests.test_names.NameMappingTests.test_every_admitted_identity_maps) ... ok
+test_leading_zero_shard_in_a_name_is_refused (backend.tests.test_names.NameMappingTests.test_leading_zero_shard_in_a_name_is_refused) ... ok
+test_names_carry_none_of_LEAKYs_six_arms (backend.tests.test_names.NameMappingTests.test_names_carry_none_of_LEAKYs_six_arms) ... ok
+test_presentation_order_is_not_an_input (backend.tests.test_names.NameMappingTests.test_presentation_order_is_not_an_input)
+AC2: the same identities name the same, whatever the call order. ... ok
+test_roundtrip_recovers_identity_profile_and_shard (backend.tests.test_names.NameMappingTests.test_roundtrip_recovers_identity_profile_and_shard) ... ok
+test_the_profile_is_part_of_the_name (backend.tests.test_names.NameMappingTests.test_the_profile_is_part_of_the_name) ... ok
+test_there_is_no_hash_on_collision_path (backend.tests.test_names.NameMappingTests.test_there_is_no_hash_on_collision_path)
+A collision is a bug. hashlib is not part of this mapping. ... ok
+test_HOME_is_not_an_admission (backend.tests.test_sandbox.SandboxTests.test_HOME_is_not_an_admission)
+Control 2: putting HOME back on the allowlist must fail. ... ok
+test_a_trailing_users_allow_reopens_only_its_own_subtree (backend.tests.test_sandbox.SandboxTests.test_a_trailing_users_allow_reopens_only_its_own_subtree)
+MEDIUM-S: the premise the deleted test asserted was false. ... ok
+test_admission_prefixes_are_exactly_LC (backend.tests.test_sandbox.SandboxTests.test_admission_prefixes_are_exactly_LC)
+MEDIUM-C: prefix growth (NIX_, AWS_) is a second allowlist. ... ok
+test_admitted_env_name_rejects_inline_nix_and_docker_config (backend.tests.test_sandbox.SandboxTests.test_admitted_env_name_rejects_inline_nix_and_docker_config)
+MEDIUM-C: behaviour, not the tuple. ... ok
+test_allowlist_drops_aws_and_the_count (backend.tests.test_sandbox.SandboxTests.test_allowlist_drops_aws_and_the_count)
+F7: planted AWS_SECRET_ACCESS_KEY must not reach the child. ... ok
+test_allowlist_has_no_credential_shaped_names (backend.tests.test_sandbox.SandboxTests.test_allowlist_has_no_credential_shaped_names)
+MEDIUM-C: allowlist growth is caught even if the name is never planted. ... ok
+test_credential_shape_covers_measured_slips (backend.tests.test_sandbox.SandboxTests.test_credential_shape_covers_measured_slips) ... ok
+test_credential_shape_matches_a_word_anywhere_not_a_suffix (backend.tests.test_sandbox.SandboxTests.test_credential_shape_matches_a_word_anywhere_not_a_suffix)
+A suffix list admitted VAULT_SECRET_ID; a word rule does not. ... ok
+test_credential_shape_names_tokens_and_not_PATH (backend.tests.test_sandbox.SandboxTests.test_credential_shape_names_tokens_and_not_PATH)
+Positive control: the predicate is a shape, not an enumeration of plants. ... ok
+test_each_measured_allow_is_necessary (backend.tests.test_sandbox.SandboxTests.test_each_measured_allow_is_necessary)
+Drop any one remaining allow → the emit+Launch workload fails. ... ok
+test_emitted_add_still_runs_inside_the_sandbox (backend.tests.test_sandbox.SandboxTests.test_emitted_add_still_runs_inside_the_sandbox) ... ok
+test_no_read_allow_under_users_follows_the_deny (backend.tests.test_sandbox.SandboxTests.test_no_read_allow_under_users_follows_the_deny)
+sandbox-exec is last-match: an allow after the deny wins. ... ok
+test_omit_work_write_denies_the_work_write_plant (backend.tests.test_sandbox.SandboxTests.test_omit_work_write_denies_the_work_write_plant)
+Drop-one: the work write allow is the only write entry. ... ok
+test_open_copy_leaks_a_planted_aws_secret (backend.tests.test_sandbox.SandboxTests.test_open_copy_leaks_a_planted_aws_secret)
+Positive control, hermetic: an unfiltered env delivers the canary. ... ok
+test_passwd_home_list_fails_sandboxed_succeeds_open (backend.tests.test_sandbox.SandboxTests.test_passwd_home_list_fails_sandboxed_succeeds_open)
+Real /Users path, no dotfile dependence. listdir count/fail only. ... ok
+test_prefix_admission_drops_credential_shapes (backend.tests.test_sandbox.SandboxTests.test_prefix_admission_drops_credential_shapes) ... ok
+test_profile_denies_passwd_home_credentials (backend.tests.test_sandbox.SandboxTests.test_profile_denies_passwd_home_credentials)
+HIGH-H: deny /Users, not an enumeration of secret paths. ... ok
+test_profile_does_not_allow_slash_or_all_tmpdir (backend.tests.test_sandbox.SandboxTests.test_profile_does_not_allow_slash_or_all_tmpdir)
+Allow-/ is how /var/folders stayed readable. It must not return. ... ok
+test_sandboxed_probe_attempts_fail (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_attempts_fail) ... ok
+test_sandboxed_probe_cannot_read_home_credentials (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_cannot_read_home_credentials)
+MEDIUM-D: a planted file under a fake HOME is denied; work-dir reads succeed. ... ok
+test_sibling_tmpdir_file_is_denied (backend.tests.test_sandbox.SandboxTests.test_sibling_tmpdir_file_is_denied)
+Control 3: a file under TMPDIR but outside work must not read. ... ok
+test_unsandboxed_probe_is_observed_succeeding (backend.tests.test_sandbox.SandboxTests.test_unsandboxed_probe_is_observed_succeeding)
+Control. If this is silent, the sandbox test is vacuous. ... ok
+test_users_deny_beats_an_allow_placed_before_it (backend.tests.test_sandbox.SandboxTests.test_users_deny_beats_an_allow_placed_before_it)
+_DENY_USERS is load-bearing against a /Users allow before it. ... ok
+test_writes_outside_work_are_denied_and_work_write_succeeds (backend.tests.test_sandbox.SandboxTests.test_writes_outside_work_are_denied_and_work_write_succeeds)
+Sibling TMPDIR and /private/tmp writes fail; work write succeeds. ... ok
+test_an_apply_reads_DISTINCT_argument_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_an_apply_reads_DISTINCT_argument_slots) ... ok
+test_distinct_params_get_DISTINCT_slot_indices (backend.tests.test_slot_identity.SlotIdentityTests.test_distinct_params_get_DISTINCT_slot_indices) ... ok
+test_the_fixture_really_has_two_distinct_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_the_fixture_really_has_two_distinct_slots)
+Control. If the fixture collapsed, everything below is vacuous. ... ok
+test_n_emitted_loaders_are_reclaimed (backend.tests.test_soak.SoakTests.test_n_emitted_loaders_are_reclaimed)
+0 remaining in N=20, bounding the leak rate at ~3/20. ... ok
+test_planted_static_registry_keeps_loaders_alive (backend.tests.test_soak.SoakTests.test_planted_static_registry_keeps_loaders_alive)
+Control. A soak that cannot see a leak is not an instrument. ... ok
+test_the_clean_arm_actually_executes_the_emitted_code (backend.tests.test_soak.SoakTests.test_the_clean_arm_actually_executes_the_emitted_code)
+Witness that the clean arm RUNS the class, not just defines it. ... ok
+test_budgets_are_goal_0001s (backend.tests.test_split.BudgetPinTests.test_budgets_are_goal_0001s) ... ok
+test_plan_module_does_not_emit (backend.tests.test_split.BudgetPinTests.test_plan_module_does_not_emit) ... ok
+test_a_three_shard_chain_is_accepted (backend.tests.test_split.ContinueChainTests.test_a_three_shard_chain_is_accepted) ... ok
+test_continue_cycle_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_cycle_is_refused) ... ok
+test_continue_permutation_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_permutation_is_refused) ... ok
+test_continue_skip_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_skip_is_refused)
+LOW-E': 0→2 skips a live shard. ... ok
+test_continue_to_a_missing_shard_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_to_a_missing_shard_is_refused) ... ok
+test_deep_nesting_is_a_typed_refusal (backend.tests.test_split.ContinueChainTests.test_deep_nesting_is_a_typed_refusal) ... ok
+test_emit_class_refuses_a_continue_cycle (backend.tests.test_split.ContinueChainTests.test_emit_class_refuses_a_continue_cycle)
+Consolidation: a cycle rule on check_plan reaches emit_class for free. ... ok
+test_four_hundred_nested_cases_is_not_recursion_error (backend.tests.test_split.ContinueChainTests.test_four_hundred_nested_cases_is_not_recursion_error) ... ok
+test_plain_plus_sharded_of_one_module_emits_and_runs (backend.tests.test_split.ContinueChainTests.test_plain_plus_sharded_of_one_module_emits_and_runs)
+MEDIUM-J: one class, one plain binding and one sharded binding. ... ok
+test_self_continue_is_refused (backend.tests.test_split.ContinueChainTests.test_self_continue_is_refused) ... ok
+test_case_tags_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_case_tags_are_pool_constants)
+Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72. ... ok
+test_estimate_is_an_upper_bound_on_emitted_code (backend.tests.test_split.EstimateBoundTests.test_estimate_is_an_upper_bound_on_emitted_code) ... ok
+test_ldc_slot_indices_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_ldc_slot_indices_are_pool_constants)
+Control: loadInt uses ldc past sipush; those Integers were uncounted. ... ok
+test_wide_jump_estimate_covers_sipush_copySlot (backend.tests.test_split.EstimateBoundTests.test_wide_jump_estimate_covers_sipush_copySlot)
+F6: 300-arg jump over slots 128..727. COST_COPY_SLOT=24 under-shot. ... ok
+test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) ... ok
+test_every_admitted_apply_form_has_an_explicit_cost (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_every_admitted_apply_form_has_an_explicit_cost) ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_check_plan_refuses_a_broken_continue_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_a_broken_continue_chain)
+Non-final shard with continue_to=None is a typed refusal. ... ok
+test_check_plan_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_nonfinal_fallthrough_case)
+A: continue_to set is not enough if the shard ends on fall-through CASE. ... ok
+test_emit_class_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_emit_class_refuses_nonfinal_fallthrough_case)
+MEDIUM-B: emit_class must not accept a shape check_plan would refuse. ... ok
+test_fallthrough_case_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_fallthrough_case_split_runs_the_whole_chain)
+Unsplit and split both print values=204. continue_to must be set. ... ok
+test_mid_body_return_still_plans (backend.tests.test_split.FallthroughCaseSplitTests.test_mid_body_return_still_plans)
+B: a terminating non-final shard needs no continue (dead code after). ... ok
+test_nested_fallthrough_case_runs_the_ops_after (backend.tests.test_split.FallthroughCaseSplitTests.test_nested_fallthrough_case_runs_the_ops_after)
+HIGH-A: Emit.terminates must recurse into CASE alts, like plan._terminates. ... ok
+test_two_fallthrough_cases_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_two_fallthrough_cases_split_runs_the_whole_chain)
+A: peel must be while. ncase=2 used to leave shard 0 ending on CASE. ... ok
+test_emit_block_refuses_final_shard_fallthrough_into_a_join (backend.tests.test_split.FinalShardTerminationTests.test_emit_block_refuses_final_shard_fallthrough_into_a_join) ... ok
+test_final_shard_body_must_terminate_when_joins_are_present (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_body_must_terminate_when_joins_are_present)
+Reverting the final-shard rule reddens this test. ... ok
+test_final_shard_fallthrough_case_with_join_is_refused (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_fallthrough_case_with_join_is_refused) ... ok
+test_final_shard_without_joins_is_left_to_the_verifier (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_without_joins_is_left_to_the_verifier)
+No-join APPLY fall-through is library-verify, not this rule. ... ok
+test_a_join_does_not_cross_a_shard (backend.tests.test_split.JoinLocalTests.test_a_join_does_not_cross_a_shard) ... ok
+test_jump_nested_in_a_case_alt_stays_in_the_same_shard (backend.tests.test_split.JoinLocalTests.test_jump_nested_in_a_case_alt_stays_in_the_same_shard)
+MEDIUM-N: jump_targets must descend into CASE alts. ... ok
+test_lowered_parity_joins_stay_in_one_shard (backend.tests.test_split.JoinLocalTests.test_lowered_parity_joins_stay_in_one_shard) ... ok
+test_planted_join_crossing_is_observed_failing (backend.tests.test_split.JoinLocalTests.test_planted_join_crossing_is_observed_failing)
+Control: JUMP in shard 0, join body in shard 1. ... ok
+test_one_shard_plan_of_oversized_is_refused (backend.tests.test_split.OversizedTests.test_one_shard_plan_of_oversized_is_refused)
+Control: a planner that does not split fails check_plan. ... ok
+test_plan_splits_and_each_shard_fits (backend.tests.test_split.OversizedTests.test_plan_splits_and_each_shard_fits) ... ok
+test_shards_emit_verify_and_run (backend.tests.test_split.OversizedTests.test_shards_emit_verify_and_run) ... ok
+test_the_fixture_is_over_the_split_threshold (backend.tests.test_split.OversizedTests.test_the_fixture_is_over_the_split_threshold) ... ok
+test_unsplit_oversized_code_exceeds_8000 (backend.tests.test_split.OversizedTests.test_unsplit_oversized_code_exceeds_8000)
+Control: without the plan, one method is over the split budget. ... ok
+test_a_small_block_is_one_shard (backend.tests.test_split.SmallBlockTests.test_a_small_block_is_one_shard) ... ok
+test_unsplit_nonzero_shard_message_expects_s0 (backend.tests.test_split.UnsplitShardIndexTests.test_unsplit_nonzero_shard_message_expects_s0)
+LOW-P: emit_block of lower(..., shard=3) must name the mismatch. ... ok
+test_unused_join_that_does_not_fit_is_dropped (backend.tests.test_split.UnusedJoinTests.test_unused_join_that_does_not_fit_is_dropped)
+Empty-bodied final shard used to fall into the unused join. ... ok
+test_n_clean_split_emits_are_byte_identical (backend.tests.test_split_determinism.SplitDeterminismTests.test_n_clean_split_emits_are_byte_identical)
+0 variations in N=20, bounding the variation rate at ~3/20. ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_plan_and_emit_terminates_agree (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_plan_and_emit_terminates_agree) ... ok
+test_a_non_generated_name_is_not_invented (backend.tests.test_verify.IdentityDiagnosticTests.test_a_non_generated_name_is_not_invented) ... ok
+test_identity_of_uses_parse_qualified (backend.tests.test_verify.IdentityDiagnosticTests.test_identity_of_uses_parse_qualified) ... ok
+test_loader_java_identity_matches_parse_qualified (backend.tests.test_verify.LoaderPreconditionTests.test_loader_java_identity_matches_parse_qualified)
+The Java inverse used in the refusal line is bound to naming. ... ok
+test_planted_unverified_class_is_refused_not_executed (backend.tests.test_verify.LoaderPreconditionTests.test_planted_unverified_class_is_refused_not_executed)
+THE control: loader consults verification; the method does not run. ... ok
+test_restored_verified_emit_executes (backend.tests.test_verify.LoaderPreconditionTests.test_restored_verified_emit_executes) ... ok
+
+----------------------------------------------------------------------
+Ran 235 tests in 222.616s
+
+OK
+test_adversarial_review_report_digest (test_0001_contract.Goal0001ContractTests.test_adversarial_review_report_digest) ... ok
+test_contaminated_pre_freeze_capture_is_not_expected (test_0001_contract.Goal0001ContractTests.test_contaminated_pre_freeze_capture_is_not_expected) ... ok
+test_f13_binary_bind_and_expected_0001_lifecycle (test_0001_contract.Goal0001ContractTests.test_f13_binary_bind_and_expected_0001_lifecycle) ... ok
+test_goal_0000_artifact_manifest_is_existing_source_manifest (test_0001_contract.Goal0001ContractTests.test_goal_0000_artifact_manifest_is_existing_source_manifest) ... ok
+test_hrp002_source_observes_derefweak_not_finalizer (test_0001_contract.Goal0001ContractTests.test_hrp002_source_observes_derefweak_not_finalizer) ... ok
+test_matrix_ids_match_contract (test_0001_contract.Goal0001ContractTests.test_matrix_ids_match_contract) ... ok
+test_named_oracle_sources_exist (test_0001_contract.Goal0001ContractTests.test_named_oracle_sources_exist) ... ok
+test_no_silent_program_exclusions (test_0001_contract.Goal0001ContractTests.test_no_silent_program_exclusions) ... ok
+test_pins_match_profile (test_0001_contract.Goal0001ContractTests.test_pins_match_profile) ... ok
+test_runner_has_write_expected_preflight (test_0001_contract.Goal0001ContractTests.test_runner_has_write_expected_preflight) ... ok
+test_schema_forbids_silent_oracle_keys (test_0001_contract.Goal0001ContractTests.test_schema_forbids_silent_oracle_keys) ... ok
+test_seeds_are_integers (test_0001_contract.Goal0001ContractTests.test_seeds_are_integers) ... ok
+test_src_and_evidence_are_protected (test_0001_contract.Goal0001ContractTests.test_src_and_evidence_are_protected) ... ok
+test_stack006_observation_matches_matrix (test_0001_contract.Goal0001ContractTests.test_stack006_observation_matches_matrix) ... ok
+test_stack006_source_throws_after_effect_and_retries (test_0001_contract.Goal0001ContractTests.test_stack006_source_throws_after_effect_and_retries) ... ok
+test_deadlock_identical_passes (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_deadlock_identical_passes) ... ok
+test_deadlock_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_deadlock_joint_change_fails) ... ok
+test_ffi_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_joint_change_fails) ... ok
+test_ffi_measurement_key_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_measurement_key_change_fails) ... ok
+test_ffi_measurement_values_are_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_measurement_values_are_variable) ... ok
+test_ffi_nix_store_hash_is_variable_under_lock (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_nix_store_hash_is_variable_under_lock) ... ok
+test_ffi_samples_field_is_graded (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_ffi_samples_field_is_graded)
+samples= is no longer erased. ... ok
+test_stack_assertion_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_assertion_change_fails) ... ok
+test_stack_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_joint_change_fails) ... ok
+test_stack_nested_frames_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_nested_frames_is_variable) ... ok
+test_stack_stable_keeps_host_env_keys (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_stable_keeps_host_env_keys) ... ok
+test_stack_support_is_not_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_stack_support_is_not_variable) ... ok
+test_storage_joint_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_storage_joint_change_fails) ... ok
+test_storage_timing_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_storage_timing_is_variable) ... ok
+test_unsupported_pid_is_variable (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_unsupported_pid_is_variable) ... ok
+test_unsupported_uaf_change_fails (test_compare_spike_artifacts.CompareSpikeArtifactsTests.test_unsupported_uaf_change_fails) ... ok
+test_both_dump_phases_are_in_the_derived_set (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_both_dump_phases_are_in_the_derived_set)
+The round-16 hole was the PRE phase. A derivation that only ... ok
+test_every_observed_corpus_file_is_frozen (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_every_observed_corpus_file_is_frozen) ... ok
+test_rerun_criteria_gate_exercises_the_self_compare_control (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_rerun_criteria_gate_exercises_the_self_compare_control)
+The pre-unarise consumer's control arm now runs in the gate. ... ok
+test_the_frozen_set_IS_the_derived_set (test_corpus_observed_frozen.CorpusObservedFrozenTests.test_the_frozen_set_IS_the_derived_set)
+Without this, CORPUS_FILES is an allowlist again. ... ok
+test_every_stated_sum_in_a_tracked_document_is_correct (test_document_arithmetic.DocumentArithmeticTests.test_every_stated_sum_in_a_tracked_document_is_correct) ... ok
+test_every_documented_suite_breakdown_matches_the_tree (test_documented_suite_counts.DocumentedSuiteCountTests.test_every_documented_suite_breakdown_matches_the_tree) ... ok
+test_the_MAKEFILE_help_count_matches_the_tree (test_documented_suite_counts.DocumentedSuiteCountTests.test_the_MAKEFILE_help_count_matches_the_tree)
+Periodic review 928, M1/L1 -- the count a developer actually reads. ... ok
+test_extra_deny_patterns (test_env.EnvSanitizeTests.test_extra_deny_patterns) ... ok
+test_strips_tokens_and_keeps_path (test_env.EnvSanitizeTests.test_strips_tokens_and_keeps_path) ... ok
+test_linker_wrapper_variables_survive_sanitising (test_env_nix_toolchain.NixToolchainEnvTests.test_linker_wrapper_variables_survive_sanitising)
+Asserted as BEHAVIOUR, deliberately, not as membership of KEEP. ... ok
+test_per_target_wrapper_markers_survive (test_env_nix_toolchain.NixToolchainEnvTests.test_per_target_wrapper_markers_survive)
+The wrapper markers are suffixed per target, so exact-match KEEP misses them. ... ok
+test_sanitize_env_passes_them_through (test_env_nix_toolchain.NixToolchainEnvTests.test_sanitize_env_passes_them_through) ... ok
+test_secrets_are_still_denied (test_env_nix_toolchain.NixToolchainEnvTests.test_secrets_are_still_denied)
+The widening must not weaken the sanitizer's actual job. ... ok
+test_107000Z_measurements_record_supervision_failure (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_107000Z_measurements_record_supervision_failure) ... ok
+test_107000Z_supervise_script_has_documented_readline_defect (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_107000Z_supervise_script_has_documented_readline_defect) ... ok
+test_agent_supervisor_polls_without_blocking_readline (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_agent_supervisor_polls_without_blocking_readline) ... ok
+test_fixed_h2010_supervise_delegates_to_agent_supervisor (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests.test_fixed_h2010_supervise_delegates_to_agent_supervisor) ... ok
+test_check_report_covers_every_check (test_gate_covers_all_suites.CheckReportCoversTheGate.test_check_report_covers_every_check) ... ok
+test_every_backend_test_file_is_named_by_a_gate_target (test_gate_covers_all_suites.CheckReportCoversTheGate.test_every_backend_test_file_is_named_by_a_gate_target)
+A backend suite the Makefile does not name runs in no gate. ... ok
+test_adapter_tests_is_a_prerequisite_of_check (test_gate_covers_all_suites.GateCoversAllSuites.test_adapter_tests_is_a_prerequisite_of_check) ... ok
+test_every_patches_suite_directory_is_gated (test_gate_covers_all_suites.GateCoversAllSuites.test_every_patches_suite_directory_is_gated) ... ok
+test_the_gate_list_names_no_directory_that_lost_its_tests (test_gate_covers_all_suites.GateCoversAllSuites.test_the_gate_list_names_no_directory_that_lost_its_tests)
+The other direction: a listed directory with no tests would make the ... ok
+test_0001_acceptance_criteria_not_weakened (test_goal_graph.GoalGraphTests.test_0001_acceptance_criteria_not_weakened) ... ok
+test_0020_is_inserted_without_renumbering_0000_0019 (test_goal_graph.GoalGraphTests.test_0020_is_inserted_without_renumbering_0000_0019) ... ok
+test_0020_review_146_recorded (test_goal_graph.GoalGraphTests.test_0020_review_146_recorded) ... ok
+test_0020_review_196_reserved_at_45 (test_goal_graph.GoalGraphTests.test_0020_review_196_reserved_at_45) ... ok
+test_goal_file_headers_match_state (test_goal_status_consistency.GoalStatusConsistencyTests.test_goal_file_headers_match_state) ... ok
+test_handoff_claims_match_state_or_are_marked_stale (test_goal_status_consistency.GoalStatusConsistencyTests.test_handoff_claims_match_state_or_are_marked_stale)
+A handoff doc may not silently contradict goal-state.json. ... ok
+test_index_rows_match_state (test_goal_status_consistency.GoalStatusConsistencyTests.test_index_rows_match_state) ... ok
+test_is_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_is_without_still_is_a_claim) ... ok
+test_original_is_still_phrasing_still_fires (test_goal_status_consistency.GoalStatusConsistencyTests.test_original_is_still_phrasing_still_fires)
+The phrasing the first pattern covered must keep firing. ... ok
+test_paragraph_stale_mark_exempts_only_that_paragraph (test_goal_status_consistency.GoalStatusConsistencyTests.test_paragraph_stale_mark_exempts_only_that_paragraph)
+SUPERSEDED in one paragraph must not exempt an unrelated claim. ... ok
+test_remains_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_still_is_a_claim) ... ok
+test_remains_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_without_still_is_a_claim)
+The M3 instance: 'remains blocked' used to pass clean. ... ok
+test_stays_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_still_is_a_claim) ... ok
+test_stays_without_still_is_a_claim (test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_without_still_is_a_claim) ... ok
+test_allowing_oracle_src_is_rejected (test_leases.LeaseTests.test_allowing_oracle_src_is_rejected) ... ok
+test_every_goal_has_its_evidence_and_freeze_protected (test_leases.LeaseTests.test_every_goal_has_its_evidence_and_freeze_protected)
+2026-09-06 periodic review H3, as a CLASS. ... ok
+test_implementation_sources_stay_writable (test_leases.LeaseTests.test_implementation_sources_stay_writable)
+The control: protection that swallowed the implementation would ... ok
+test_normalize_and_overlap (test_leases.LeaseTests.test_normalize_and_overlap) ... ok
+test_oracle_0001_src_and_evidence_are_protected (test_leases.LeaseTests.test_oracle_0001_src_and_evidence_are_protected) ... ok
+test_overlapping_active_lease_rejected (test_leases.LeaseTests.test_overlapping_active_lease_rejected) ... ok
+test_path_in_prefixes (test_leases.LeaseTests.test_path_in_prefixes) ... ok
+test_the_normative_spec_is_not_agent_writable (test_leases.LeaseTests.test_the_normative_spec_is_not_agent_writable)
+A validator measured against a spec must not be able to edit it. ... ok
+test_the_observed_corpus_is_not_agent_writable (test_leases.LeaseTests.test_the_observed_corpus_is_not_agent_writable)
+AC10 round 16, M1. Fixtures called read-only must not be leasable. ... ok
+test_cabal_index_state_is_classified_not_used (test_manifest.ManifestContractTests.test_cabal_index_state_is_classified_not_used) ... ok
+test_canonical_history_since_review_146_has_no_forbidden_attribution (test_manifest.ManifestContractTests.test_canonical_history_since_review_146_has_no_forbidden_attribution) ... ok
+test_committed_manifest_passes_without_hash_requirement (test_manifest.ManifestContractTests.test_committed_manifest_passes_without_hash_requirement) ... ok
+test_empty_01_index_stamp_is_hashed_empty_tar (test_manifest.ManifestContractTests.test_empty_01_index_stamp_is_hashed_empty_tar) ... ok
+test_flake_lock_gitlab_owner_fails (test_manifest.ManifestContractTests.test_flake_lock_gitlab_owner_fails) ... ok
+test_flake_nix_hash_matches_handoff_manifest (test_manifest.ManifestContractTests.test_flake_nix_hash_matches_handoff_manifest) ... ok
+test_forbidden_gitlab_origin_in_source_entry_fails (test_manifest.ManifestContractTests.test_forbidden_gitlab_origin_in_source_entry_fails) ... ok
+test_ghc_origin_is_stable_haskell (test_manifest.ManifestContractTests.test_ghc_origin_is_stable_haskell) ... ok
+test_gitlab_ghc_origin_is_forbidden (test_manifest.ManifestContractTests.test_gitlab_ghc_origin_is_forbidden) ... ok
+test_handoff_validate_passes (test_manifest.ManifestContractTests.test_handoff_validate_passes) ... FAIL
+test_hash_mismatch_fails_closed (test_manifest.ManifestContractTests.test_hash_mismatch_fails_closed) ... ok
+test_skip_dir_names_use_relative_parts (test_manifest.ManifestContractTests.test_skip_dir_names_use_relative_parts) ... ok
+test_used_cabal_index_state_without_hash_fails_closed (test_manifest.ManifestContractTests.test_used_cabal_index_state_without_hash_fails_closed) ... ok
+test_both_sides_agree_exactly (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_both_sides_agree_exactly) ... ok
+test_generator_excludes_lease_file (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_generator_excludes_lease_file) ... ok
+test_leases_absent_from_manifest_json (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_leases_absent_from_manifest_json) ... ok
+test_leases_absent_from_sha256sums (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_leases_absent_from_sha256sums) ... ok
+test_validator_excludes_lease_file_in_the_function_that_matters (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_validator_excludes_lease_file_in_the_function_that_matters)
+The manifest comparison uses iter_handoff_paths, NOT iter_repo_files. ... ok
+test_no_TestCase_is_defined_below_the_main_block (test_no_test_hides_after_main.NoTestHidesAfterMain.test_no_TestCase_is_defined_below_the_main_block) ... ok
+test_every_normative_document_is_frozen (test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen) ... ok
+test_every_rule_is_still_in_its_own_section (test_normative_documents_frozen.NormativeDocumentTests.test_every_rule_is_still_in_its_own_section)
+The attack round 14 used: move a heading, not a rule. ... ok
+test_the_frozen_set_IS_the_derived_set (test_normative_documents_frozen.NormativeDocumentTests.test_the_frozen_set_IS_the_derived_set)
+AC10 round 16, HIGH 3 -- what makes the derivation load-bearing. ... ok
+test_the_spec_SECTION_ARRANGEMENT_is_frozen (test_normative_documents_frozen.NormativeDocumentTests.test_the_spec_SECTION_ARRANGEMENT_is_frozen)
+Content freezes do not pin where a rule SITS. ... ok
+test_ghc_oracle_env_unbound_is_rejected (test_oracle.OracleSmokeGuardTests.test_ghc_oracle_env_unbound_is_rejected) ... ok
+test_host_cache_override_is_rejected (test_oracle.OracleSmokeGuardTests.test_host_cache_override_is_rejected)
+AC10 round 9, H1. This began by asserting HOST_CACHE_GHC.is_file() ... ok
+test_missing_native_ghc_fails_closed (test_oracle.OracleSmokeGuardTests.test_missing_native_ghc_fails_closed) ... ok
+test_oracle_0001_missing_compiler_fails_closed (test_oracle.OracleSmokeGuardTests.test_oracle_0001_missing_compiler_fails_closed) ... ok
+test_oracle_sources_exist (test_oracle.OracleSmokeGuardTests.test_oracle_sources_exist) ... ok
+test_resolve_oracle_ghc_rejects_host_cache_and_unbound (test_oracle.OracleSmokeGuardTests.test_resolve_oracle_ghc_rejects_host_cache_and_unbound) ... ok
+test_resolve_oracle_ghc_uses_committed_manifest (test_oracle.OracleSmokeGuardTests.test_resolve_oracle_ghc_uses_committed_manifest) ... ok
+test_runners_do_not_default_to_host_cache (test_oracle.OracleSmokeGuardTests.test_runners_do_not_default_to_host_cache) ... ok
+test_write_expected_preflight_refuses_dirty_existing_and_failures (test_oracle.OracleSmokeGuardTests.test_write_expected_preflight_refuses_dirty_existing_and_failures) ... ok
+test_every_tracked_spike_has_a_named_gate_target (test_run_spike_gates.RunSpikeGatesTests.test_every_tracked_spike_has_a_named_gate_target)
+A spike whose gate is not NAMED would have its target guessed. ... ok
+test_gate_target_refuses_an_unnamed_spike (test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_an_unnamed_spike) ... ok
+test_gate_target_refuses_when_the_named_target_is_absent (test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_when_the_named_target_is_absent)
+Naming a target the Makefile does not declare must fail loudly. ... ok
+test_missing_makefile_is_a_failure_not_a_silent_zero (test_run_spike_gates.RunSpikeGatesTests.test_missing_makefile_is_a_failure_not_a_silent_zero) ... ok
+test_reachability_gate_is_verify_not_check (test_run_spike_gates.RunSpikeGatesTests.test_reachability_gate_is_verify_not_check)
+`verify` carries negative, crosscheck, crosscheck-control and mutants. ... ok
+test_runner_asserts_the_tracked_spikes_actually_ran (test_run_spike_gates.RunSpikeGatesTests.test_runner_asserts_the_tracked_spikes_actually_ran) ... ok
+test_runner_clears_its_scratch_tree (test_run_spike_gates.RunSpikeGatesTests.test_runner_clears_its_scratch_tree)
+A spike that stops emitting an artifact must not pass on a stale copy. ... ok
+test_credentials_unavailable_in_child (test_runner.RunnerTests.test_credentials_unavailable_in_child) ... ok
+test_denylist_edit_is_invalid_scope (test_runner.RunnerTests.test_denylist_edit_is_invalid_scope) ... ok
+test_malformed_report_fails (test_runner.RunnerTests.test_malformed_report_fails) ... ok
+test_overlapping_lease_rejected (test_runner.RunnerTests.test_overlapping_lease_rejected) ... ok
+test_success_fake_agent (test_runner.RunnerTests.test_success_fake_agent) ... ok
+test_allowlist_entries_are_tracked_missing_spdx_and_reasoned (test_spdx_headers.SpdxHeaderTests.test_allowlist_entries_are_tracked_missing_spdx_and_reasoned)
+A stale allowlist entry (file gone, or now carrying a header) ... ok
+test_every_tracked_source_has_spdx_or_is_allowlisted (test_spdx_headers.SpdxHeaderTests.test_every_tracked_source_has_spdx_or_is_allowlisted) ... ok
+test_header_matcher_accepts_known_forms_and_rejects_absence (test_spdx_headers.SpdxHeaderTests.test_header_matcher_accepts_known_forms_and_rejects_absence)
+Firing control for the matcher itself. ... ok
+test_scanned_list_is_nonempty_and_above_floor (test_spdx_headers.SpdxHeaderTests.test_scanned_list_is_nonempty_and_above_floor)
+Control: an empty or tiny glob must not pass having measured nothing. ... ok
+test_log_cap (test_supervisor.SupervisorTests.test_log_cap) ... ok
+test_no_output (test_supervisor.SupervisorTests.test_no_output) ... ok
+test_process_cap (test_supervisor.SupervisorTests.test_process_cap) ... ok
+test_sigterm_handler_pattern_reaps_child (test_supervisor.SupervisorTests.test_sigterm_handler_pattern_reaps_child) ... ok
+test_success (test_supervisor.SupervisorTests.test_success) ... ok
+test_timeout (test_supervisor.SupervisorTests.test_timeout) ... ok
+test_wait_process_group_gone_after_kill (test_supervisor.SupervisorTests.test_wait_process_group_gone_after_kill) ... ok
+test_attribution_error_fail_closed_on_observer_exception (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_error_fail_closed_on_observer_exception) ... ok
+test_attribution_refused_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_refused_fail_closed) ... ok
+test_attribution_unavailable_fail_closed_without_observer (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_unavailable_fail_closed_without_observer) ... ok
+test_cancel_plan_never_targets_external_pids (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancel_plan_never_targets_external_pids) ... ok
+test_cancellation_reaps_owned_client_process_group (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancellation_reaps_owned_client_process_group) ... ok
+test_complete_tree_invalid_count_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_count_fail_closed) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_observer_return_fail_closed) ... ok
+test_completed_child_skips_observer_and_terminate (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_completed_child_skips_observer_and_terminate) ... ok
+test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_default_callers_use_client_pgid_only) ... ok
+test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_injected_complete_tree_observation_drives_process_cap) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_unknown_process_cap_metric_rejected_before_spawn) ... ok
+test_no_NEW_module_lands_ungated (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_no_NEW_module_lands_ungated)
+The ratchet. Triage may shrink the set; nothing may grow it. ... ok
+test_the_pin_does_not_go_stale_when_triage_wires_a_module (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_does_not_go_stale_when_triage_wires_a_module)
+The other direction: a wired module must leave the pin. ... ok
+test_the_pin_is_not_vacuous (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_is_not_vacuous)
+Control. An empty pin would make every assertion below trivially true. ... ok
+test_the_scan_actually_finds_gated_modules (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_scan_actually_finds_gated_modules)
+Control. If the Makefile regex broke, everything would look ungated. ... ok
+test_no_makefile_recipe_sets_the_override (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_no_makefile_recipe_sets_the_override) ... ok
+test_the_comment_that_makes_the_claim_still_exists (test_validate_handoff_root_is_unset_in_gates.ValidateHandoffRootTests.test_the_comment_that_makes_the_claim_still_exists)
+If the claim is reworded away, this test's subject is gone with it. ... ok
+test_the_fallback_does_not_report_tracked_files_as_absent (test_validate_handoff_walk.HandoffPathSetTests.test_the_fallback_does_not_report_tracked_files_as_absent)
+`GIT_DIR` pointing nowhere forces the filesystem branch. ... ok
+test_nothing_under_a_skipped_directory_is_yielded (test_validate_handoff_walk.WalkPrunesTests.test_nothing_under_a_skipped_directory_is_yielded)
+Membership, on a SYNTHETIC tree, so the result is the same anywhere. ... ok
+test_the_walk_prunes_instead_of_filtering_afterwards (test_validate_handoff_walk.WalkPrunesTests.test_the_walk_prunes_instead_of_filtering_afterwards)
+rglob cannot prune; os.walk can, by assigning to dirnames. ... ok
+
+======================================================================
+FAIL: test_handoff_validate_passes (test_manifest.ManifestContractTests.test_handoff_validate_passes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_manifest.py", line 26, in test_handoff_validate_passes
+    self.assertEqual(proc.returncode, 0, proc.stderr)
+AssertionError: 1 != 0 : validating /Users/angerman/Projects/zw3rk/jvm-ghc
+handoff validation FAILED
+- manifest size mismatch backend/tests/test_sandbox.py
+- manifest hash mismatch backend/tests/test_sandbox.py
+
+
+----------------------------------------------------------------------
+Ran 151 tests in 135.055s
+
+FAILED (failures=1)
+make: *** [Makefile:19: foundation-tests] Error 1

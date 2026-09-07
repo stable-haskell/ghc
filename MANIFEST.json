@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7533,
+  "file_count": 7538,
   "files": [
     {
       "path": ".envrc",
@@ -34246,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 17221,
-      "sha256": "5cc01628f72328af9b5ffb048900d4d84ad1a663d3f0296f5d9f676c744bb8a1"
+      "bytes": 19636,
+      "sha256": "4fd843325f4fe17ec86cab0006b28185666d6bc0ca1bbd7f9ae9618582892aef"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34400,6 +34400,11 @@
       "sha256": "5d66ccebf6353a156da41e5046b7b70b3c59ca2473b349c1cd7c426041dfc6a7"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log",
+      "bytes": 263415,
+      "sha256": "3eb6a2d7b4239e82c6110f32bd05eb436b0291a4d19b9e5d1ab87aab0bb30505"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log.gz",
       "bytes": 52954,
       "sha256": "3033e15ae2561fcec7ae413e653931462cc60fae5ab00a199457986f2554efbe"
@@ -34415,9 +34420,19 @@
       "sha256": "626c726144c18744a49ab1d5f903c7915833fe4e8e4e40b78b7b41d2e65cab87"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/ready26-full-terminal.log",
+      "bytes": 152724,
+      "sha256": "e010b42524dcc5d2beb9e3a89a53ea31fa1a23d3002e4f42dcf931d45bef8cb2"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-gate-evidence/ready26-full-terminal.log.gz",
       "bytes": 39200,
       "sha256": "7c7f0520683bce6f960b656ff2427570acf26f5775a4b3cb970e722885cc3efa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-gate-evidence/soak-skipped-invoke-mutation.log",
+      "bytes": 918,
+      "sha256": "0f47beacce11676d909cef7362490e7ab3916b4c8fdff56f2320ac140bda3c9c"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-gate-evidence/soak-skipped-invoke-mutation.log.gz",
@@ -34438,6 +34453,16 @@
       "path": "oracle/0004/evidence/2026-09-08-gate-run-3-slice1/gate-run-3.log.gz",
       "bytes": 49434,
       "sha256": "5db1e786b1ad28b84bfc1b8181427202df2f81f587f28f8f0fd8f711bad7bf9c"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
+      "bytes": 3467,
+      "sha256": "672ccd8c49b953428bf65822f4345911bc767026c2503ec6dc4b39594556195d"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/proposed.patch",
+      "bytes": 926,
+      "sha256": "9471a72037098d40c84ab7b07f2a5e8f969f689e457b653aa856075c0a35a92d"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",

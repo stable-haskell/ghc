@@ -1,0 +1,25 @@
+..F
+======================================================================
+FAIL: test_the_clean_arm_actually_executes_the_emitted_code (backend.tests.test_soak.SoakTests.test_the_clean_arm_actually_executes_the_emitted_code)
+Witness that the clean arm RUNS the class, not just defines it.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/soakmut2/backend/tests/test_soak.py", line 128, in test_the_clean_arm_actually_executes_the_emitted_code
+    self.assertEqual(
+AssertionError: '0' != '20'
+- 0
++ 20
+? +
+ : clean arm did not execute all 20 generations: n=20
+alive-loaders=0
+alive-classes=0
+leak=0
+held=0
+invoked=0
+witness=0
+
+
+----------------------------------------------------------------------
+Ran 3 tests in 2.561s
+
+FAILED (failures=1)

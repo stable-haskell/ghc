@@ -1,0 +1,20 @@
+Proposed diff (illustrative, not applied). Reconstructed from the
+implementation made and reverted on 2026-09-08.
+
+--- a/backend/tests/test_sandbox.py
++++ b/backend/tests/test_sandbox.py
+@@ def _sandbox_profile(
+     omit_sys: frozenset[str] | set[str] = frozenset(),
++    write_scratch: Path | None = None,
+ ) -> str:
+@@
+-    if "work" not in omit_w:
+-        lines.append(_allow_write_work(work))
++    # MEDIUM-R: the pipeline needs no write permission at all -- emit and
++    # Launch complete with none (rc=0, values=3). The old work-wide allow
++    # covered cp/ (the classpath Launch loads) and every .sb profile, so a
++    # sandboxed child could truncate Launch.class or rewrite the profile the
++    # NEXT launch is given. Writes are off unless a caller names a scratch
++    # subdirectory.
++    if write_scratch is not None and "work" not in omit_w:
++        lines.append(_allow_write_work(write_scratch.resolve()))
