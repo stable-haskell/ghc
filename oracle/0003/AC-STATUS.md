@@ -27,7 +27,7 @@ ever be wrong, so there is none.
 | 6 | diagnostics carry context, no nondeterministic paths | DEMONSTRATED |
 | 7 | parser/validator fuzzing bounded, no crash or hang | DEMONSTRATED |
 | 8 | unknown optional fields per policy; required features fail closed | DEMONSTRATED |
-| 9 | no binary encoding, no hidden second semantic model | DEMONSTRATED |
+| 9 | no binary encoding, no hidden second semantic model | **DEMONSTRATED (present tree; enforcement bounded — see Invalidating revision 1)** |
 | 10 | independent review maps code to every rule, no unresolved critical/high | **NOT SATISFIED** |
 
 AC10 is not satisfied. **Eighteen rounds have run**, and round 18's report is recorded at
@@ -109,6 +109,15 @@ a live compile. The decision and its full price live in
 truth; this file does not restate it, because restating is how the two came to
 disagree.
 See `evidence/2026-09-06-h8-clean-checkout/`.
+
+**Invalidating revision 1 (2026-09-07) supersedes the note below in part.**
+The operator authorised A′ and the goal file now defines AC10's threat model in
+artifact terms, for all of AC10, with the coverage of every R1.6 instrument
+stated together with what it does **not** cover. AC9's grade is unchanged —
+the rule holds in the present tree — and its row now says so is *bounded*, so a
+Goal 0004+ reader cannot take DEMONSTRATED as a guarantee about enforcement.
+The distinction the note draws is what the revision formalises; it is kept
+because it explains why one row moved and the other did not.
 
 **AC9 and R1.6 are about different objects, and the difference is not stated.**
 AC9 above reads DEMONSTRATED. `PENDING-OPERATOR-DECISIONS.md` §11 says spec rule
