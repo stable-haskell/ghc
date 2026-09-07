@@ -92,8 +92,11 @@ class EmitTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("invoked=" + member, r.stdout)
-        # dest of +# is slot 2; results lists that dest.
-        self.assertIn("results=2", r.stdout)
+        # dest of +# is slot 2; results lists that dest. That index is
+        # not the sum: lsub would still print results=2. The value must
+        # be observed.
+        self.assertRegex(r.stdout, r"(?m)^results=2$")
+        self.assertRegex(r.stdout, r"(?m)^values=3$")
 
     def test_clinit_is_absent(self) -> None:
         data, _binary, _member = self._emit(_swap())

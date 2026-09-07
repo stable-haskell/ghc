@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Execution tests: Launch must observe VALUES, not only result indices.
+
+HIGH-5: ``test_emitted_add_runs_and_adds`` used to assert ``results=2``
+(the dest slot). ``ladd`` as ``lsub`` still printed ``results=2``.
+These tests assert the bank contents.
+
+Covers every R4.1 admitted form, Unbox I#/D#, unboxed literals, and the
+unboxed-sum Case that lowering tested without emitting (HIGH-1).
+
+Freeze §4: every check has a control observed FAILING, then a restored
+pass. The dest-alias plant is here because ``_Slots.alloc`` lives in
+``backend/lowering/`` (DENY for this repair).
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BACKEND = HERE.parent
+sys.path.insert(0, str(BACKEND))
+
+from emit.emit import compile_skeleton, emit_block  # noqa: E402
+from lowering.ir import (  # noqa: E402
+    App,
+    Binding,
+    Block,
+    Case,
+    Lit,
+    OpApply,
+    OpReturn,
+    SlotRef,
+    Unbox,
+)
+from lowering.lower import lower  # noqa: E402
+from naming.names import name_entity  # noqa: E402
+
+FROZEN = "ab" * 32
+JAVA = os.environ.get("JAVA", "java")
+
+
+def _field(stdout: str, name: str) -> str:
+    prefix = name + "="
+    for line in stdout.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    raise AssertionError(f"no {name}= line in {stdout!r}")
+
+
+class ExecuteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.work = Path(tempfile.mkdtemp(prefix="jvm-exec-"))
+        cls.cp = compile_skeleton(cls.work / "cp")
+
+    def _emit(self, binding: Binding):
+        block = lower(binding, FROZEN)
+        return emit_block(block, self.work / binding.identity)
+
+    def _launch(self, class_bytes: bytes, binary: str, member: str, extra: list[str]):
+        dest = self.work / (binary.replace(".", "_") + ".class")
+        dest.write_bytes(class_bytes)
+        cmd = [
+            JAVA, "-Xverify:all", "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", binary,
+            "--method", member,
+            *extra,
+        ]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def _run(self, binding: Binding, extra: list[str]):
+        data, binary, member = self._emit(binding)
+        r = self._launch(data, binary, member, extra)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("invoked=" + member, r.stdout)
+        return r
+
+    def test_add_int_observes_the_sum_not_the_dest_index(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            ["--set-long", "0=1", "--set-long", "1=2"],
+        )
+        self.assertEqual(_field(r.stdout, "results"), "2")
+        self.assertEqual(_field(r.stdout, "values"), "3")
+
+    def test_add_int_negative_operand(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            ["--set-long", "0=1", "--set-long", "1=-4"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "-3")
+
+    def test_add_double(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.addDouble",
+                slots=("a", "b"),
+                body=App("+##", (SlotRef("a"), SlotRef("b"))),
+            ),
+            ["--set-double", "0=1.5", "--set-double", "1=2.5"],
+        )
+        self.assertEqual(_field(r.stdout, "dvalues"), "4.0")
+
+    def test_box_I_hash(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.mkI",
+                slots=("n",),
+                body=App("I#", (SlotRef("n"),)),
+            ),
+            ["--set-long", "0=42"],
+        )
+        self.assertEqual(_field(r.stdout, "ovalues"), "I:42")
+
+    def test_box_D_hash(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.mkD",
+                slots=("n",),
+                body=App("D#", (SlotRef("n"),)),
+            ),
+            ["--set-double", "0=1.5"],
+        )
+        self.assertEqual(_field(r.stdout, "ovalues"), "D:1.5")
+
+    def test_unboxed_pair_keeps_distinct_components(self) -> None:
+        """(#,#) of (10, 20) swapped is 20,10. Dest aliasing yields 10,10."""
+        r = self._run(
+            Binding(
+                identity="C5Unar.swapTup",
+                source_arity=1,
+                slots=("us0", "us1"),
+                body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
+            ),
+            ["--set-long", "0=10", "--set-long", "1=20"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "20,10")
+
+    def test_int2Double(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.int2Double",
+                slots=("n",),
+                body=App("int2Double#", (SlotRef("n"),)),
+            ),
+            ["--set-long", "0=5"],
+        )
+        self.assertEqual(_field(r.stdout, "dvalues"), "5.0")
+
+    def test_word2Int(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.word2Int",
+                slots=("n",),
+                body=App("word2Int#", (SlotRef("n"),)),
+            ),
+            ["--set-long", "0=7"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "7")
+
+    def test_unbox_I_hash(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.unboxI",
+                slots=("ds",),
+                body=Unbox("I#", "ds", "n", SlotRef("n")),
+            ),
+            ["--set-I", "0=42"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "42")
+
+    def test_unbox_D_hash(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.unboxD",
+                slots=("ds",),
+                body=Unbox("D#", "ds", "n", SlotRef("n")),
+            ),
+            ["--set-D", "0=1.5"],
+        )
+        self.assertEqual(_field(r.stdout, "dvalues"), "1.5")
+
+    def test_int_literal(self) -> None:
+        r = self._run(
+            Binding(identity="C1Prim.litI", slots=(), body=Lit("7#")),
+            [],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "7")
+
+    def test_double_literal(self) -> None:
+        r = self._run(
+            Binding(identity="C1Prim.litD", slots=(), body=Lit("1.5#")),
+            [],
+        )
+        self.assertEqual(_field(r.stdout, "dvalues"), "1.5")
+
+    def test_add_of_literals(self) -> None:
+        r = self._run(
+            Binding(
+                identity="C1Prim.addLits",
+                slots=(),
+                body=App("+#", (Lit("1#"), Lit("2#"))),
+            ),
+            [],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "3")
+
+    def _pick_sum(self) -> Binding:
+        # C5Unar.pickSum: case us of { DEFAULT -> word2Int#; 2# -> 0# }
+        return Binding(
+            identity="C5Unar.pickSum",
+            source_arity=1,
+            slots=("us0", "us1"),
+            body=Case(
+                "us0",
+                (
+                    ("__DEFAULT", App("word2Int#", (SlotRef("us1"),))),
+                    ("2#", Lit("0#")),
+                ),
+            ),
+        )
+
+    def test_pickSum_emits(self) -> None:
+        data, _binary, _member = self._emit(self._pick_sum())
+        self.assertTrue(data.startswith(b"\xca\xfe\xba\xbe"))
+
+    def test_pickSum_tag_2_returns_zero(self) -> None:
+        r = self._run(
+            self._pick_sum(),
+            ["--set-long", "0=2", "--set-long", "1=99"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "0")
+
+    def test_pickSum_default_returns_payload(self) -> None:
+        r = self._run(
+            self._pick_sum(),
+            ["--set-long", "0=0", "--set-long", "1=99"],
+        )
+        self.assertEqual(_field(r.stdout, "values"), "99")
+
+
+class DestAliasControlTests(unittest.TestCase):
+    """Control: colliding ``(#,#)`` dests collapse 10,20 to 20,20.
+
+    ``_Slots.alloc()`` never incrementing produces this IR. Mutating
+    that method is DENY (``backend/lowering/``). The plant is a Block
+    with dests (2,2), which is ALLOW (tests + emit).
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.work = Path(tempfile.mkdtemp(prefix="jvm-exec-alias-"))
+        cls.cp = compile_skeleton(cls.work / "cp")
+
+    def test_aliased_pair_dests_collapse_components(self) -> None:
+        named = name_entity("C5Unar.swapTup", FROZEN)
+        planted = Block(
+            identity="C5Unar.swapTup",
+            name=named.qualified,
+            params=(0, 1),
+            body=(
+                OpApply("(#,#)", (0, 1), (2, 2)),
+                OpReturn((2, 2)),
+            ),
+        )
+        data, binary, member = emit_block(planted, self.work / "alias")
+        dest = self.work / "alias.class"
+        dest.write_bytes(data)
+        r = subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", binary,
+                "--method", member,
+                "--set-long", "0=10",
+                "--set-long", "1=20",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), "20,20")
+        self.assertNotEqual(_field(r.stdout, "values"), "10,20")
+
+
+if __name__ == "__main__":
+    unittest.main()

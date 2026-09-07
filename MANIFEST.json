@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7458,
+  "file_count": 7459,
   "files": [
     {
       "path": ".envrc",
@@ -101,8 +101,8 @@
     },
     {
       "path": "backend/emit/Emit.java",
-      "bytes": 18097,
-      "sha256": "4bef4c2247a9434a59a5362a630e489d3ea9e860b842e61ce8bd79d54b251ca6"
+      "bytes": 19004,
+      "sha256": "6c73e1ff8801f2be67fca3674c84246665a4483e29df0e494871725560746b29"
     },
     {
       "path": "backend/emit/__init__.py",
@@ -161,8 +161,8 @@
     },
     {
       "path": "backend/runtime/Launch.java",
-      "bytes": 2739,
-      "sha256": "5f8d265fcb5554e9a445189a373cf1d012b9180d7ff044bc3466d01ac1381fad"
+      "bytes": 5504,
+      "sha256": "bb0d2432f858cfb4706b1ee8e8c58740ae735c7e4b963269147e5868207e5c50"
     },
     {
       "path": "backend/runtime/Loader.java",
@@ -206,8 +206,13 @@
     },
     {
       "path": "backend/tests/test_emit.py",
-      "bytes": 8639,
-      "sha256": "115797af9cab282a58b8c1c2ca1ad5eb78a50f270bb6ff1d57fbe4e154106f05"
+      "bytes": 8812,
+      "sha256": "1c658e7a9f39a5e73931aed468580993c4014dbc3322f0667efc1c0b2d372b75"
+    },
+    {
+      "path": "backend/tests/test_execute.py",
+      "bytes": 9835,
+      "sha256": "5f556815f7ba0ab372c03faa8918653f680dc8ae5e0f6b025e0a843d96fdf116"
     },
     {
       "path": "backend/tests/test_identity_binding.py",

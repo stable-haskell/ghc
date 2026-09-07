@@ -364,7 +364,7 @@ public final class Emit {
         case "LIT" -> emitLit(cob, op);
         case "JUMP" -> emitJump(cob, op, joinNames, joinLabels, joins);
         case "RETURN" -> emitReturn(cob, op);
-        case "CASE" -> emitCase(cob, op, joinNames, joinLabels, joins);
+        case "CASE" -> emitCase(cob, op, joinNames, joinLabels, joins, i + 1 < ops.size());
         default -> throw new IllegalArgumentException("op " + op.kind);
       }
     }
@@ -512,8 +512,26 @@ public final class Emit {
     cob.return_();
   }
 
+  /**
+   * True when the last op already leaves the method or jumps to a join.
+   * A following {@code goto after} is then dead, and binding {@code after}
+   * at end-of-code is an out-of-range branch target (HIGH-1).
+   */
+  private static boolean terminates(List<Op> body) {
+    if (body == null || body.isEmpty()) {
+      return false;
+    }
+    String k = body.get(body.size() - 1).kind;
+    return "RETURN".equals(k) || "JUMP".equals(k) || "CASE".equals(k);
+  }
+
   private static void emitCase(
-      CodeBuilder cob, Op op, List<String> joinNames, List<Label> joinLabels, List<Join> joins) {
+      CodeBuilder cob,
+      Op op,
+      List<String> joinNames,
+      List<Label> joinLabels,
+      List<Join> joins,
+      boolean moreFollows) {
     cob.aload(0);
     loadInt(cob, op.scrut);
     cob.invokevirtual(bank(), "getLong", mt("(I)J"));
@@ -523,6 +541,7 @@ public final class Emit {
     List<SwitchCase> cases = new ArrayList<>();
     List<Label> bodies = new ArrayList<>();
     int defAlt = -1;
+    boolean needAfter = false;
     for (int a = 0; a < op.alts.size(); a++) {
       Alt alt = op.alts.get(a);
       if ("__DEFAULT".equals(alt.tag)) {
@@ -545,17 +564,30 @@ public final class Emit {
       }
       cob.labelBinding(bodies.get(a));
       emitOps(cob, op.alts.get(a).body, joinNames, joinLabels, joins);
-      cob.goto_(after);
+      if (!terminates(op.alts.get(a).body)) {
+        cob.goto_(after);
+        needAfter = true;
+      }
     }
     cob.labelBinding(def);
     if (defAlt >= 0) {
       emitOps(cob, op.alts.get(defAlt).body, joinNames, joinLabels, joins);
+      if (!terminates(op.alts.get(defAlt).body)) {
+        needAfter = true;
+      }
     } else {
       cob.aload(0);
       cob.invokevirtual(bank(), "clearResults", mt("()V"));
       cob.return_();
     }
-    cob.labelBinding(after);
+    if (needAfter) {
+      cob.labelBinding(after);
+      if (!moreFollows) {
+        cob.aload(0);
+        cob.invokevirtual(bank(), "clearResults", mt("()V"));
+        cob.return_();
+      }
+    }
   }
 
   private static void loadInt(CodeBuilder cob, int v) {
