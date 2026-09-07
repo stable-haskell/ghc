@@ -1,0 +1,61 @@
+   master ~/Projects/zw3rk/jvm-ghc                                                                    [Goal: Done]  785.5k tokens  37m │ 217K / 500K │ 5/5 ✓
+     ❯ Read /Users/angerman/Projects/zw3rk/jvm-ghc/agent-scratch/2026-09-07-0004-jvmreview.task.md and execute it exactly. This is a READ-ONLY     10:37 PM
+       review of the main checkout at /Users/angerman/Projects/zw3rk/jvm-ghc — do not modify, do not commit, do not create a worktree. Use your
+       own scratch directory for any experiment.
+     Not seen: MXBean metaspace, SoftRefs, parent-loader classes (test_soak.py:17). N=20 bounds a leak rate at ~3/20. System.gc is declared a
+     hint.
+     4. Deterministic naming
+     Encoding ghcjvm.p{64hex}.{module}.{escape(occ)}$s{shard} is injective on the R2.3 alphabet as JVM strings. escape: $→$d then '→$p. Encoded
+     occ never contains $s (brute-force all occ of length ≤2, 3498 strings, 0 collisions; construction: after $→$d every $ is $d or $p). C1Prim.
+     $s round-trips. No truncation. No Unicode in the alphabet (no NFC/NFD). Uppercase profile digest refused.
+     SAMPLE (11 names) is an enumerated injectivity test; the encoding itself holds. The real collision is HIGH-1 (filesystem case fold), which
+     that test cannot see.
+     5. Classfile limits
+     ┌────────────────────────┬───────────────────────────────────────────────────────────────────┐
+     │ limit                  │ checked?                                                          │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ method code 65535      │ yes, estimator                                                    │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ pool 65535             │ yes, per-binding plan (CASE tags + ldc ints counted at this HEAD) │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ split 8000             │ yes                                                               │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ methods_count 65535    │ no (HIGH-2)                                                       │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ fields_count           │ one field SLOTS; no cap                                           │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ interfaces             │ 0; none emitted                                                   │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ UTF-8 65535 bytes      │ not truncated; declared in names.py:26-27 → BOUND                 │
+     ├────────────────────────┼───────────────────────────────────────────────────────────────────┤
+     │ shard-chain Java stack │ aload_0+invokestatic per continue; declared plan.py:29-31 → BOUND │
+     └────────────────────────┴───────────────────────────────────────────────────────────────────┘
+     6. <clinit>
+     clinitKind allows absent / empty (Loader.java:92-95,103-126). Emit produces absent (inspect_clinit + javap: no <clinit>). empty would run as
+     RETURN/NOP only; not Haskell.
+     Launch.java:111 Class.forName(binary, true, loader) after check. Static SLOTS is ConstantValue, not <clinit>. Superclass java/lang/Object.
+     Interfaces 0. No nest, no bootstrap, no indy/condy (javap attributes: Code, StackMapTable, ConstantValue).
+     I, D, Bank, Launch: no <clinit>. PlantClinitCaf refused on --bytes and classpath Launch (refused=clinit, no clinit-ran=1).
+     No generated-class path around check. Parent-loader / indy declared uncovered.
+     Examined and clean
+     • CASE merged frames (pickSum javap).
+     • Live join stack maps; parallel-move jump locals.
+     • escape/$s delimiter; shard 10 vs occ foo0.
+     • Loader.define is the only defineClass.
+     • Library verify and HotSpot agree on both plants (when check is skipped).
+     • Soak reclamation with invoke (disposable copy).
+     • No <clinit> on emitted or runtime skeleton classes.
+     Not covered
+     • HotSpot vs ClassFile.verify disagreement on shapes other than the two plants (N=2, bound ~3/2 is meaningless; do not claim equivalence).
+     • A 65536-method emit (too large to run; argument is the missing check).
+     • Windows case-fold; only this APFS volume.
+     • goto_w / handler-rich methods the emitter does not produce.
+     • Security/sandbox (out of remit).
+     • Metaspace MXBean.
+     JVM AXIS: 2 HIGH, 2 MEDIUM, 0 LOW, 5 BOUND
+     Worked for 13m24s
+                                                                                                                                                              █
+  ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                                                       │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.6 (xhigh) · always-approve ─╯
+  Shift+Tab:mode  │  Ctrl+x:shortcuts
