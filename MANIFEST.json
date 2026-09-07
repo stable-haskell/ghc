@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7448,
+  "file_count": 7452,
   "files": [
     {
       "path": ".envrc",
@@ -151,13 +151,13 @@
     },
     {
       "path": "backend/runtime/Launch.java",
-      "bytes": 2505,
-      "sha256": "c283510c9cc724b7fc04e198e9151326a15409f2720ba46a83b575e1fea08c77"
+      "bytes": 2739,
+      "sha256": "5f8d265fcb5554e9a445189a373cf1d012b9180d7ff044bc3466d01ac1381fad"
     },
     {
       "path": "backend/runtime/Loader.java",
-      "bytes": 371,
-      "sha256": "ec3ca92b17d138b64c92ad96cedda8c23d39e9a66669ab4475cbd47d2e443baa"
+      "bytes": 5268,
+      "sha256": "34b672d8676ef560756ab4e9b4d4214effe7d9462bb40bb83ef1124de9d5d0e5"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -178,6 +178,11 @@
       "path": "backend/tests/plant/PlantBadVerify.java",
       "bytes": 1224,
       "sha256": "feffea1f23bab901e751b3bfa170b42ee0d0482216eee0641a5aafb8604d5426"
+    },
+    {
+      "path": "backend/tests/plant/PlantNoStackMap.java",
+      "bytes": 2375,
+      "sha256": "87c15c0557321f8c492545dfe75bd80de177da1aa7002b26cfef9f182a1b0692"
     },
     {
       "path": "backend/tests/test_emit.py",
@@ -208,6 +213,21 @@
       "path": "backend/tests/test_slot_identity.py",
       "bytes": 2584,
       "sha256": "ce71eab3fd83c276c96ef80322b2ddcc43d1a9cec900f59f7df4855ba2bc7bfb"
+    },
+    {
+      "path": "backend/tests/test_verify.py",
+      "bytes": 5061,
+      "sha256": "8a862ff4db48442effafd50a1f52d820090df71312e6a02be8845ce461fe8e3b"
+    },
+    {
+      "path": "backend/verify/__init__.py",
+      "bytes": 195,
+      "sha256": "a9ac9ce7c2f6ced575759ece63f75cc9edd4819bfec9d29d20dd025fa610df72"
+    },
+    {
+      "path": "backend/verify/verify.py",
+      "bytes": 1365,
+      "sha256": "31ea333fff9636369947b40ee1785423fd2fd6627a1ac088cc3765379594ad2b"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",

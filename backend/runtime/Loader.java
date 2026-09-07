@@ -1,13 +1,167 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.runtime;
 
-/** Minimal loader: define one class from bytes. Nothing more. */
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.attribute.StackMapTableAttribute;
+import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.LookupSwitchInstruction;
+import java.lang.classfile.instruction.TableSwitchInstruction;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Generated classes enter the JVM only through here. Verification is a
+ * precondition of {@code defineClass}: an unverified class is refused, not
+ * defined, so it cannot be executed.
+ *
+ * Stack-map presence is named when a major-50+ method with control flow
+ * lacks a StackMapTable, instead of collapsing into a generic VerifyError.
+ */
 public final class Loader extends ClassLoader {
+  /** Java 6. StackMapTable is required for branched code at this version. */
+  public static final int STACK_MAP_MAJOR = 50;
+
   public Loader() {
     super(Loader.class.getClassLoader());
   }
 
-  public Class<?> define(String binaryName, byte[] bytes) {
+  /**
+   * Typed refusal. Not a crash: Launch catches this and does not invoke.
+   */
+  public static final class Unverified extends Exception {
+    public final String reason;
+    public final String identity;
+    public final String jvmName;
+
+    public Unverified(String reason, String identity, String jvmName, String detail) {
+      super(reason + (identity.isEmpty() ? "" : " identity=" + identity)
+          + (detail == null || detail.isEmpty() ? "" : " " + detail));
+      this.reason = reason;
+      this.identity = identity == null ? "" : identity;
+      this.jvmName = jvmName == null ? "" : jvmName;
+    }
+  }
+
+  public Class<?> define(String binaryName, byte[] bytes) throws Unverified {
+    return define(binaryName, bytes, null);
+  }
+
+  public Class<?> define(String binaryName, byte[] bytes, String member)
+      throws Unverified {
+    String jvmName = member == null || member.isEmpty()
+        ? binaryName
+        : binaryName + "." + member;
+    String identity = identityOf(binaryName, member);
+    check(bytes, identity, jvmName);
     return defineClass(binaryName, bytes, 0, bytes.length);
+  }
+
+  static void check(byte[] bytes, String identity, String jvmName)
+      throws Unverified {
+    ClassFile cf = ClassFile.of();
+    ClassModel model;
+    try {
+      model = cf.parse(bytes);
+    } catch (RuntimeException ex) {
+      throw new Unverified("class-format", identity, jvmName, ex.getMessage());
+    }
+    int major = model.majorVersion();
+    if (major >= STACK_MAP_MAJOR) {
+      for (MethodModel meth : model.methods()) {
+        Optional<CodeAttribute> code = meth.findAttribute(Attributes.code());
+        if (code.isEmpty()) {
+          continue;
+        }
+        if (needsStackMap(code.get()) && !hasStackMapTable(code.get())) {
+          throw new Unverified("stack-map-missing", identity, jvmName, "");
+        }
+      }
+    }
+    List<VerifyError> errs = cf.verify(bytes);
+    if (!errs.isEmpty()) {
+      throw new Unverified("verify-error", identity, jvmName, errs.get(0).getMessage());
+    }
+  }
+
+  static boolean hasStackMapTable(CodeAttribute code) {
+    return code.findAttribute(Attributes.stackMapTable()).isPresent();
+  }
+
+  static boolean needsStackMap(CodeAttribute code) {
+    for (var el : code) {
+      if (el instanceof BranchInstruction
+          || el instanceof TableSwitchInstruction
+          || el instanceof LookupSwitchInstruction) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Inverse of {@code naming.names.parse_qualified}. Kept here so the
+   * diagnostic can name the JSTG identity on the loader path; a test
+   * binds the two.
+   */
+  static String identityOf(String binary, String member) {
+    if (member == null || member.isEmpty() || binary == null) {
+      return "";
+    }
+    String q = binary + "." + member;
+    String[] parts = q.split("\\.");
+    if (parts.length != 4 || !"ghcjvm".equals(parts[0])) {
+      return "";
+    }
+    String pkg = parts[1];
+    String module = parts[2];
+    String mem = parts[3];
+    if (!pkg.startsWith("p") || pkg.length() != 65) {
+      return "";
+    }
+    String digest = pkg.substring(1);
+    for (int i = 0; i < digest.length(); i++) {
+      char c = digest.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+        return "";
+      }
+    }
+    int at = mem.lastIndexOf("$s");
+    if (at < 0) {
+      return "";
+    }
+    String encoded = mem.substring(0, at);
+    String occ = unescapeOcc(encoded);
+    if (occ == null) {
+      return "";
+    }
+    return module + "." + occ;
+  }
+
+  static String unescapeOcc(String encoded) {
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < encoded.length(); i++) {
+      char ch = encoded.charAt(i);
+      if (ch != '$') {
+        out.append(ch);
+        continue;
+      }
+      if (i + 1 >= encoded.length()) {
+        return null;
+      }
+      char code = encoded.charAt(i + 1);
+      if (code == 'd') {
+        out.append('$');
+      } else if (code == 'p') {
+        out.append('\'');
+      } else {
+        return null;
+      }
+      i++;
+    }
+    return out.toString();
   }
 }

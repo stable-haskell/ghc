@@ -47,8 +47,17 @@ public final class Launch {
     if (bytesPath != null) {
       byte[] bytes = Files.readAllBytes(Path.of(bytesPath));
       Loader loader = new Loader();
-      cls = loader.define(binary, bytes);
-      // Force initialization so -Xverify:all sees <clinit> / method bodies.
+      try {
+        cls = loader.define(binary, bytes, method);
+      } catch (Loader.Unverified u) {
+        System.out.println("refused=" + u.reason);
+        if (!u.identity.isEmpty()) {
+          System.out.println("identity=" + u.identity);
+        }
+        System.out.println("name=" + u.jvmName);
+        System.exit(2);
+        return;
+      }
       Class.forName(binary, true, loader);
     } else {
       cls = Class.forName(binary);
