@@ -643,6 +643,20 @@ class NestingDepthTests(unittest.TestCase):
         self.assertIn(str(MAX_EXPR_DEPTH), str(ctx.exception))
         self.assertIn("nesting", str(ctx.exception))
 
+    def test_lower_restores_the_recursion_limit(self) -> None:
+        import sys
+
+        before = sys.getrecursionlimit()
+        lower(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        self.assertEqual(sys.getrecursionlimit(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

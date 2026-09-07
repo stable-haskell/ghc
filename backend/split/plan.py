@@ -52,6 +52,7 @@ from lowering.ir import (
     OpUnbox,
 )
 from naming.names import name_entity, parse_qualified
+from lowering.lower import MAX_EXPR_DEPTH
 
 METHOD_CODE_MAX = 65535
 POOL_MAX = 65535
@@ -231,8 +232,45 @@ def _make_block(
     )
 
 
+def max_case_depth(ops: tuple[Op, ...] | list[Op]) -> int:
+    """Iterative CASE-nesting depth. RecursionError is not a refusal."""
+    best = 0
+    stack: list[tuple[tuple[Op, ...], int]] = [(tuple(ops), 0)]
+    while stack:
+        body, d = stack.pop()
+        if d > best:
+            best = d
+        for op in body:
+            if isinstance(op, OpCase):
+                for _tag, inner in op.alts:
+                    stack.append((inner, d + 1))
+    return best
+
+
+def _refuse_deep(ops: tuple[Op, ...] | list[Op], who: str) -> None:
+    if max_case_depth(ops) > MAX_EXPR_DEPTH:
+        raise Refusal(
+            f"{who} nesting exceeds {MAX_EXPR_DEPTH} "
+            "(F9 nested strict case)"
+        )
+
+
 def plan_block(block: Block) -> Plan:
     """Pure. The same Block yields the same Plan. No emission."""
+    import sys
+
+    _refuse_deep(block.body, "plan")
+    for j in block.joins:
+        _refuse_deep(j.body, "plan")
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old, MAX_EXPR_DEPTH * 10 + 500))
+    try:
+        return _plan_block_body(block)
+    finally:
+        sys.setrecursionlimit(old)
+
+
+def _plan_block_body(block: Block) -> Plan:
     total = estimate_block(block)
     if total <= SPLIT_BLOCK_MAX:
         plan = Plan((Shard(0, block, None),))
@@ -448,8 +486,8 @@ def _check_continue_chain(plan: Plan) -> None:
     """The continue graph is a simple path. Presence is not the target.
 
     Every continue names a shard that exists. No self-continue, no
-    cycle. Following continues from shard 0 reaches the final shard
-    unless the walk stops on a terminating shard (dead suffix).
+    cycle. A live continue is always i → i+1 (plan_block only ever
+    produces that). Skipping a live shard is refused.
     """
     members = {
         parse_qualified(s.block.name).member_name: s.index for s in plan.shards
@@ -478,17 +516,11 @@ def _check_continue_chain(plan: Plan) -> None:
                 )
             seen.append(cur)
             cur = succ[cur]
-    if 0 in succ:
-        seen = []
-        cur = 0
-        while cur in succ:
-            seen.append(cur)
-            cur = succ[cur]
-        last = len(plan.shards) - 1
-        if cur != last and not _terminates(plan.shards[cur].block.body):
+    for src, dest in succ.items():
+        if dest != src + 1:
             raise Refusal(
-                f"continue chain from shard 0 ends at shard {cur}, "
-                f"not the final shard {last}"
+                f"shard {src} continues to shard {dest}, "
+                f"not shard {src + 1}"
             )
 
 

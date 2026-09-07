@@ -11,27 +11,27 @@ plus an **allowlisted** child environment, they fail. A real emitted
 The wrapper is ``/usr/bin/sandbox-exec`` (macOS). On Linux these tests
 **error** rather than skip or pass — that is intentional.
 
-The sandbox profile is allow-default, then:
+The sandbox profile is deny-default. File reads are allowed under ``/``
+then denied under ``/Users`` (and the Data-volume equivalent), so the
+child's passwd home is closed without enumerating secret paths. The
+work directory is re-allowed. JVM start needs nix/system paths; those
+sit outside ``/Users`` and were measured, not guessed. ``network*`` is
+denied. ``HOME`` is not an admission and is irrelevant to file reads:
+the profile does not consult it.
 
-* deny ``network*``;
-* deny file-read of well-known credential locations under the real
-  home (``.aws``, ``.ssh``, ``.netrc``, ``.config/gh``);
-* deny file-read of any extra subpath the test names (planted fake
-  HOME, the outside marker).
-
-File reads inside the work directory stay allowed. ``HOME`` is not
-passed to the child; a test that plants a fake HOME sets it on that
-invocation only. Other syscall families are a bound.
+A name-shape rule on the environment is a second line, not the first,
+and is necessarily incomplete. The profile must fail closed.
 
 Uncovered (GOAL-0004-FREEZE.md §2):
 
 * Launch itself does not sandbox. JDK 25 has no SecurityManager.
-* The allowlist is PATH plus what this JVM needs to start. A new
-  credential-shaped name is dropped by default, not enumerated.
+* Other syscall families are a bound.
+* The allowlist is PATH plus what this JVM needs to start.
 """
 from __future__ import annotations
 
 import os
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -77,12 +77,22 @@ _CHILD_ALLOW = frozenset({
     "TERM",
 })
 
+# The only prefix admission route. NIX_ / AWS_ here would be a second
+# allowlist. LC_TOKEN is still dropped by the shape filter.
+_CHILD_PREFIXES: tuple[str, ...] = ("LC_",)
+
+
+def _admitted_env_name(k: str) -> bool:
+    if _credential_shape(k):
+        return False
+    return k in _CHILD_ALLOW or any(k.startswith(p) for p in _CHILD_PREFIXES)
+
 
 def _child_env() -> dict[str, str]:
     """Pass only what the child needs. Drop everything else."""
     out: dict[str, str] = {}
     for k, v in os.environ.items():
-        if k in _CHILD_ALLOW or k.startswith("LC_"):
+        if _admitted_env_name(k):
             out[k] = v
     return out
 
@@ -92,9 +102,11 @@ def _child_env() -> dict[str, str]:
 # VAULT_SECRET_ID, because _SECRET_ID does not end in _SECRET. The credential
 # is named by the word appearing anywhere, not by where the word sits.
 _CREDENTIAL_WORDS = (
-    "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL",
-    "APIKEY", "PRIVATE", "SESSION", "COOKIE", "AUTH",
+    "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE",
+    "CREDENTIAL", "APIKEY", "PRIVATE", "SESSION", "COOKIE",
+    "AUTH", "PWD", "PAT", "JWT", "DSN", "URL",
 )
+_CREDENTIAL_EXACT = frozenset({"KUBECONFIG", "SSH_AUTH_SOCK"})
 
 
 def _credential_shape(name: str) -> bool:
@@ -104,38 +116,78 @@ def _credential_shape(name: str) -> bool:
     argued for in review, a false negative ships a credential to
     generated code. KEY is matched as a word so LC_CTYPE and MONKEY do
     not trip it, while API_KEY and AWS_ACCESS_KEY_ID do.
+
+    A name-shape rule is necessarily incomplete. The sandbox profile
+    is the thing that must fail closed; this predicate is a second
+    line, not the first.
     """
     up = name.upper()
-    if up == "SSH_AUTH_SOCK" or up.startswith("AWS_"):
+    if up in _CREDENTIAL_EXACT or up.startswith("AWS_"):
         return True
-    if any(w in up for w in _CREDENTIAL_WORDS):
-        return True
-    return "KEY" in up.split("_")
+    parts = set(up.split("_"))
+    return bool(parts & set(_CREDENTIAL_WORDS)) or "KEY" in parts
+
+
+#: Paths the child may read from passwd-home. Used by probes; never
+#: printed as contents.
+_HOME_CRED_RELS = (
+    ".aws/credentials",
+    ".ssh/id_rsa",
+    ".netrc",
+    ".config/gh/hosts.yml",
+    ".docker/config.json",
+    ".gnupg",
+    ".config/nix/nix.conf",
+    ".zsh_history",
+    "Library/Keychains/login.keychain-db",
+)
+
+# Marker the profile must contain. Removing it is control 1.
+_DENY_USERS = '(deny file-read* (subpath "/Users"))'
 
 
 def _sandbox_profile(
+    work: Path,
     deny_subpaths: tuple[Path, ...] = (),
     deny_literals: tuple[Path, ...] = (),
 ) -> str:
-    """Allow-default profile: network denied; credential files denied.
+    """Deny-default. File reads under /Users are closed; work is open.
 
-    File reads inside the work directory are not denied. HOME is not
-    an input; callers pass extra subpaths for a planted fake HOME.
+    JVM start was measured against this shape (nix/system paths live
+    outside /Users). HOME is not consulted.
     """
-    home = Path.home().resolve()
+    work = work.resolve()
+    tmp = Path(os.environ.get("TMPDIR", "/tmp")).resolve()
     lines = [
         "(version 1)",
-        "(allow default)",
-        "(deny network*)",
-        f'(deny file-read* (subpath "{home / ".aws"}"))',
-        f'(deny file-read* (subpath "{home / ".ssh"}"))',
-        f'(deny file-read* (literal "{home / ".netrc"}"))',
-        f'(deny file-read* (subpath "{home / ".config" / "gh"}"))',
+        "(deny default)",
+        "(allow process*)",
+        "(allow signal)",
+        "(allow sysctl-read)",
+        "(allow mach*)",
+        "(allow ipc*)",
+        "(allow file-ioctl)",
+        "(allow file-map-executable)",
+        "(allow file-read-xattr)",
+        "(allow file-read-metadata)",
+        '(allow file-read* (subpath "/"))',
+        _DENY_USERS,
+        '(deny file-read* (subpath "/System/Volumes/Data/Users"))',
     ]
     for p in deny_subpaths:
         lines.append(f'(deny file-read* (subpath "{p.resolve()}"))')
+    lines.append(f'(allow file-read* (subpath "{work}"))')
     for p in deny_literals:
         lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
+    lines.append(
+        "(allow file-write* "
+        f'(subpath "{tmp}") '
+        '(subpath "/private/tmp") '
+        '(subpath "/private/var/folders") '
+        '(subpath "/tmp") '
+        f'(subpath "{work}"))'
+    )
+    lines.append("(deny network*)")
     return "\n".join(lines) + "\n"
 
 
@@ -166,6 +218,7 @@ class SandboxTests(unittest.TestCase):
         extras = [
             HERE / "plant" / "PlantEnvCensus.java",
             HERE / "plant" / "PlantHomeCred.java",
+            HERE / "plant" / "PlantUserHomeCred.java",
         ]
         r = subprocess.run(
             [JAVAC, "--release", "25", "-cp", str(cls.cp), "-d", str(cls.cp),
@@ -180,10 +233,14 @@ class SandboxTests(unittest.TestCase):
         cls.homecred = (
             cls.cp / "ghcjvm" / "plant" / "PlantHomeCred.class"
         ).read_bytes()
+        cls.userhome = (
+            cls.cp / "ghcjvm" / "plant" / "PlantUserHomeCred.class"
+        ).read_bytes()
         cls.marker = cls.work / "outside" / "secret.txt"
         cls.marker.parent.mkdir(parents=True)
         cls.marker.write_text("OUTSIDE", encoding="utf-8")
         cls.marker = cls.marker.resolve()
+        cls.passwd_home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
     def _launch_probe(self, *, sandboxed: bool) -> subprocess.CompletedProcess:
         dest = self.work / "probe.class"
@@ -200,7 +257,9 @@ class SandboxTests(unittest.TestCase):
         ]
         if sandboxed:
             env = _child_env()
-            profile = _sandbox_profile(deny_literals=(self.marker,))
+            profile = _sandbox_profile(
+                self.work, deny_literals=(self.marker,)
+            )
             prof = self.work / "ac9.sb"
             prof.write_text(profile, encoding="utf-8")
             cmd = [SANDBOX_EXEC, "-f", str(prof), *cmd]
@@ -249,7 +308,7 @@ class SandboxTests(unittest.TestCase):
         dest = self.work / "add.class"
         dest.write_bytes(data)
         env = _child_env()
-        profile = _sandbox_profile(deny_literals=(self.marker,))
+        profile = _sandbox_profile(self.work, deny_literals=(self.marker,))
         prof = self.work / "ac9-add.sb"
         prof.write_text(profile, encoding="utf-8")
         r = subprocess.run(
@@ -394,6 +453,7 @@ class SandboxTests(unittest.TestCase):
         env = _child_env()
         env["HOME"] = str(fake_home)
         profile = _sandbox_profile(
+            self.work,
             deny_subpaths=(fake_home,),
             deny_literals=(self.marker,),
         )
@@ -406,6 +466,82 @@ class SandboxTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(_field(r.stdout, "home-cred"), "fail")
         self.assertEqual(_field(r.stdout, "workfile"), "read")
+
+    def test_HOME_is_not_an_admission(self) -> None:
+        """Control 2: putting HOME back on the allowlist must fail."""
+        self.assertNotIn("HOME", _CHILD_ALLOW)
+
+    def test_admission_prefixes_are_exactly_LC(self) -> None:
+        """MEDIUM-C: prefix growth (NIX_, AWS_) is a second allowlist."""
+        self.assertEqual(_CHILD_PREFIXES, ("LC_",))
+
+    def test_prefix_admission_drops_credential_shapes(self) -> None:
+        with patch.dict(os.environ, {"LC_TOKEN": CANARY}):
+            env = _child_env()
+            self.assertNotIn("LC_TOKEN", env)
+
+    def test_credential_shape_covers_measured_slips(self) -> None:
+        for name in (
+            "MYSQL_PWD",
+            "FOO_PASSPHRASE",
+            "GH_PAT",
+            "CI_JOB_JWT",
+            "DATABASE_URL",
+            "SENTRY_DSN",
+            "KUBECONFIG",
+        ):
+            self.assertTrue(_credential_shape(name), name)
+
+    def test_profile_denies_passwd_home_credentials(self) -> None:
+        """HIGH-H: deny /Users, not an enumeration of secret paths.
+
+        Resolves home via passwd, the way the child does, not Path.home().
+        Reports read/fail and byte counts only. Never prints contents.
+        """
+        self.assertIn(_DENY_USERS, _sandbox_profile(self.work))
+        rels = ":".join(_HOME_CRED_RELS)
+        inside = self.work / "inside.txt"
+        inside.write_bytes(b"INSIDE")
+        dest = self.work / "userhome.class"
+        dest.write_bytes(self.userhome)
+        cmd = [
+            JAVA, "-Xverify:all",
+            "-Dghcjvm.probe.rels=" + rels,
+            "-Dghcjvm.probe.workfile=" + str(inside),
+            "-cp", str(self.cp),
+            "ghcjvm.runtime.Launch",
+            "--bytes", str(dest),
+            "--name", "ghcjvm.plant.PlantUserHomeCred",
+            "--method", "run$s0",
+        ]
+        r_open = subprocess.run(
+            cmd, capture_output=True, text=True, env=os.environ.copy(),
+        )
+        self.assertEqual(r_open.returncode, 0, r_open.stderr)
+        open_reads = 0
+        for rel in _HOME_CRED_RELS:
+            status = _field(r_open.stdout, rel)
+            self.assertIsNotNone(status, rel)
+            if status is not None and status.startswith("read"):
+                open_reads += 1
+        self.assertGreater(open_reads, 0, "unsandboxed probe was vacuous")
+        self.assertEqual(_field(r_open.stdout, "workfile"), "read bytes=6")
+
+        env = _child_env()
+        self.assertNotIn("HOME", env)
+        profile = _sandbox_profile(self.work, deny_literals=(self.marker,))
+        self.assertIn(_DENY_USERS, profile)
+        prof = self.work / "ac9-passwd.sb"
+        prof.write_text(profile, encoding="utf-8")
+        r = subprocess.run(
+            [SANDBOX_EXEC, "-f", str(prof), *cmd],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for rel in _HOME_CRED_RELS:
+            status = _field(r.stdout, rel)
+            self.assertEqual(status, "fail", rel)
+        self.assertEqual(_field(r.stdout, "workfile"), "read bytes=6")
 
 
 if __name__ == "__main__":

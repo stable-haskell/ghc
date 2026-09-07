@@ -342,7 +342,15 @@ def lower(binding: Binding, profile: str, shard: int = 0) -> Block:
     """Pure. ``source_arity`` is ignored; ``slots`` is the ABI."""
     import sys
 
-    sys.setrecursionlimit(max(sys.getrecursionlimit(), MAX_EXPR_DEPTH * 10 + 500))
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, MAX_EXPR_DEPTH * 10 + 500))
+    try:
+        return _lower_body(binding, profile, shard)
+    finally:
+        sys.setrecursionlimit(old_limit)
+
+
+def _lower_body(binding: Binding, profile: str, shard: int) -> Block:
     try:
         named = name_entity(binding.identity, profile, shard)
     except NameRefusal as exc:

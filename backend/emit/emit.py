@@ -33,7 +33,8 @@ from lowering.ir import (
     OpUnbox,
 )
 from naming.names import parse_qualified
-from split.plan import Plan, Shard, check_plan
+from lowering.lower import MAX_EXPR_DEPTH
+from split.plan import Plan, Shard, check_plan, max_case_depth
 from split.plan import Refusal as PlanRefusal
 
 HERE = Path(__file__).resolve().parent
@@ -131,6 +132,17 @@ def _max_slot(block: Block) -> int:
 
 
 def encode_block(block: Block, continue_to: str | None = None) -> str:
+    if max_case_depth(block.body) > MAX_EXPR_DEPTH:
+        raise Refusal(
+            f"emit nesting exceeds {MAX_EXPR_DEPTH} "
+            "(F9 nested strict case)"
+        )
+    for join in block.joins:
+        if max_case_depth(join.body) > MAX_EXPR_DEPTH:
+            raise Refusal(
+                f"emit nesting exceeds {MAX_EXPR_DEPTH} "
+                "(F9 nested strict case)"
+            )
     named = parse_qualified(block.name)
     lines = [
         "GHC-JVM-BLOCK-v0",
@@ -203,18 +215,22 @@ def emit_class(
                 f"continue target {c!r} is not a member of this class"
             )
     if any(c is not None for c in continues):
-        shards = tuple(
-            Shard(i, b, c) for i, (b, c) in enumerate(zip(blocks, continues))
-        )
         try:
-            check_plan(Plan(shards))
+            _check_plans_by_identity(blocks, continues)
         except PlanRefusal as exc:
             raise Refusal(str(exc)) from exc
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
     order = sorted(range(len(blocks)), key=lambda i: named[i].member_name)
-    enc = "".join(encode_block(blocks[i], continues[i]) for i in order)
+    import sys
+
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, MAX_EXPR_DEPTH * 10 + 500))
+    try:
+        enc = "".join(encode_block(blocks[i], continues[i]) for i in order)
+    finally:
+        sys.setrecursionlimit(old_limit)
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"
@@ -237,6 +253,35 @@ def emit_class(
     marker.write_text(class_name, encoding="utf-8")
     tmp.unlink(missing_ok=True)
     return data, class_name, members
+
+
+def _check_plans_by_identity(
+    blocks: list[Block] | tuple[Block, ...],
+    continues: tuple[str | None, ...],
+) -> None:
+    """Run check_plan on each identity's shard chain.
+
+    One class holds every binding of a module. A plain $s0 next to a
+    sharded binding is two chains, not one dense 0..n-1 list.
+    """
+    groups: dict[str, list[tuple[Block, str | None]]] = {}
+    order: list[str] = []
+    for b, c in zip(blocks, continues):
+        ident = parse_qualified(b.name).identity
+        if ident not in groups:
+            order.append(ident)
+            groups[ident] = []
+        groups[ident].append((b, c))
+    for ident in order:
+        items = sorted(
+            groups[ident],
+            key=lambda bc: parse_qualified(bc[0].name).shard,
+        )
+        shards: list[Shard] = []
+        for b, c in items:
+            parsed = parse_qualified(b.name)
+            shards.append(Shard(parsed.shard, b, c))
+        check_plan(Plan(tuple(shards)))
 
 
 def _refuse_dest_overwrite(

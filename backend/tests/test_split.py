@@ -437,6 +437,11 @@ def _member(shard: int) -> str:
 class ContinueChainTests(unittest.TestCase):
     """LOW-E: check_plan must verify continue *targets*, not only presence."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.work = Path(tempfile.mkdtemp(prefix="jvm-chain-"))
+        cls.cp = compile_skeleton(cls.work / "cp")
+
     def test_self_continue_is_refused(self) -> None:
         s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
         s1 = _named_block((OpReturn((1,)),), shard=1)
@@ -496,6 +501,118 @@ class ContinueChainTests(unittest.TestCase):
         self.assertIn("cycle", msg)
         self.assertIn("0", str(ctx.exception))
         self.assertIn("1", str(ctx.exception))
+
+    def test_continue_skip_is_refused(self) -> None:
+        """LOW-E': 0→2 skips a live shard."""
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        s2 = _named_block((OpReturn((1,)),), shard=2)
+        planted = Plan((
+            Shard(0, s0, _member(2)),
+            Shard(1, s1, None),
+            Shard(2, s2, None),
+        ))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception)
+        self.assertIn("0", msg)
+        self.assertIn("2", msg)
+
+    def test_continue_permutation_is_refused(self) -> None:
+        s0 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=0)
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        s2 = _named_block((OpApply("+#", (0, 1), (1,)),), shard=2)
+        planted = Plan((
+            Shard(0, s0, _member(2)),
+            Shard(1, s1, None),
+            Shard(2, s2, _member(1)),
+        ))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception)
+        self.assertTrue("2" in msg or "1" in msg, ctx.exception)
+
+    def test_plain_plus_sharded_of_one_module_emits_and_runs(self) -> None:
+        """MEDIUM-J: one class, one plain binding and one sharded binding."""
+        from lowering.ir import App, Binding, SlotRef
+        from lowering.lower import lower
+
+        plain = lower(
+            Binding(
+                identity="C1Prim.addPrim",
+                slots=("a", "b"),
+                body=App("+#", (SlotRef("a"), SlotRef("b"))),
+            ),
+            FROZEN,
+        )
+        n = N_OVER
+        ops: list = [OpApply("+#", (0, 1), (1,)) for _ in range(n)]
+        ops.append(OpReturn((1,)))
+        big = _named_block(tuple(ops), identity="C1Prim.bigPrim")
+        plan = plan_block(big)
+        self.assertGreater(len(plan.shards), 1)
+        data, binary, members = emit_class(
+            (plain,) + plan.blocks,
+            self.work / "mixshard",
+            self.cp,
+            continues=(None,) + tuple(s.continue_to for s in plan.shards),
+        )
+        dest = self.work / "mixshard" / "run.class"
+        dest.write_bytes(data)
+        r_add = subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", binary,
+                "--method", name_entity("C1Prim.addPrim", FROZEN).member_name,
+                "--set-long", "0=2",
+                "--set-long", "1=3",
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r_add.returncode, 0, r_add.stderr + r_add.stdout)
+        self.assertEqual(_field(r_add.stdout, "values"), "5")
+        r_big = subprocess.run(
+            [
+                JAVA, "-Xverify:all", "-cp", str(self.cp),
+                "ghcjvm.runtime.Launch",
+                "--bytes", str(dest),
+                "--name", binary,
+                "--method", name_entity("C1Prim.bigPrim", FROZEN).member_name,
+                "--set-long", "0=1",
+                "--set-long", "1=0",
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r_big.returncode, 0, r_big.stderr + r_big.stdout)
+        self.assertEqual(_field(r_big.stdout, "values"), str(n))
+
+    def test_deep_nesting_is_a_typed_refusal(self) -> None:
+        from lowering.lower import MAX_EXPR_DEPTH
+
+        ops: tuple = (OpReturn((0,)),)
+        for _ in range(MAX_EXPR_DEPTH + 1):
+            ops = (OpCase(0, (("__DEFAULT", ops),)),)
+        block = _named_block(ops)
+        with self.assertRaises(Refusal) as ctx:
+            plan_block(block)
+        self.assertIn(str(MAX_EXPR_DEPTH), str(ctx.exception))
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_block(block, self.work / "deep", self.cp)
+        self.assertIn(str(MAX_EXPR_DEPTH), str(ctx.exception))
+
+    def test_four_hundred_nested_cases_is_not_recursion_error(self) -> None:
+        ops: tuple = (OpReturn((0,)),)
+        for _ in range(400):
+            ops = (OpCase(0, (("__DEFAULT", ops),)),)
+        block = _named_block(ops)
+        try:
+            plan_block(block)
+        except RecursionError:
+            self.fail("RecursionError")
+        except Refusal:
+            pass
 
 
 class EstimateBoundTests(unittest.TestCase):

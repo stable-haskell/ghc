@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7505,
+  "file_count": 7506,
   "files": [
     {
       "path": ".envrc",
@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 10409,
-      "sha256": "170f62f20c138bc4f2631951c92e4e2e4d712c49ed538db560bc654717279a2b"
+      "bytes": 11940,
+      "sha256": "0b617f47b694cb2c5bcef45cf5fb13cceb8c8c2557803c58a0fab8f7642a7769"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 14252,
-      "sha256": "d897555c01af725d2f8f5c6c506b361870999f344406bf5b5fc81b245a7594ff"
+      "bytes": 14465,
+      "sha256": "e2822ff3cf9f2e1cd74f4acb527e68b87e2abf1a6ea8ad02d4be4e06ab73fa62"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 16990,
-      "sha256": "2bc1da106c22d5554a8684ad8e4e3b59db8cf3e4160da01e217d882c8b178173"
+      "bytes": 17892,
+      "sha256": "4823033dfa6ea53a9c5be5512dd42d1a31e884e0aa97e41996fbd9189bc6cf23"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -248,6 +248,11 @@
       "path": "backend/tests/plant/PlantTerminates.java",
       "bytes": 1133,
       "sha256": "c0ef3a4cd75727df7309f75c5a908ffd3e0fe7e5f3736ecccd4c3f8537b9e199"
+    },
+    {
+      "path": "backend/tests/plant/PlantUserHomeCred.java",
+      "bytes": 1571,
+      "sha256": "1eb39e2897d699d2c398f5ce198a5b79f15ca79a3b7c8f7c1a7fed0810080fed"
     },
     {
       "path": "backend/tests/test_admission_is_the_only_path.py",
@@ -301,8 +306,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 23668,
-      "sha256": "a6a2343713b4dafc63544a24550b8c7e2e253a57e40f73b2e1c1c6cc05aee2d7"
+      "bytes": 24071,
+      "sha256": "2636419e562a2fcb634c6e4dd0b7b4512a79254abeb5684fb55851657d966efd"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -321,8 +326,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 15894,
-      "sha256": "9c6d031651cd9454b996fd6616612203ade0966d04272fa777cae8b20eb2f52a"
+      "bytes": 20931,
+      "sha256": "d665afbecae53fe48955ce65ce7927a97f3aa503154dd5d4396c53151cd86212"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -336,8 +341,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 34032,
-      "sha256": "5f8fb6051c1771932e487aed316407dabc22a76857dc65932ad436a0f4fa39ee"
+      "bytes": 38555,
+      "sha256": "3e20efc44bc11c81b93d7d2adc00e81aa4590d37c925e4853319759f1d9086d6"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
