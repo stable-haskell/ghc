@@ -1,0 +1,18 @@
+ERROR: test_darwin_leader_exit_with_live_descendant_via_stable_path (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorLeaderExitIntegrationTests.test_darwin_leader_exit_with_live_descendant_via_stable_path)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 858, in test_darwin_leader_exit_with_live_descendant_via_stable_path
+    grandchild_pid = int(Path(gc_pid_path).read_text(encoding="utf-8").strip())
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: ''
+
+======================================================================
+FAIL: test_d9c_check_leader_exit_reaps_group_before_return (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests.test_d9c_check_leader_exit_reaps_group_before_return)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py", line 148, in test_d9c_check_leader_exit_reaps_group_before_return
+    self.fail(f"grandchild pid marker never written at {gc_pid_path}")
+AssertionError: grandchild pid marker never written at /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp8ok19fch.pid
+
+----------------------------------------------------------------------
+Ran 141 tests in 39.678s

@@ -6771,6 +6771,8 @@ a4d2c581c5b44db925602d4396501a142ba6afecdd3eff3ab7b5693b3662ced9  oracle/0003/ev
 321377da5421be8f8e132f0b214528857745bdce14649d94d985f80a0ab2c034  oracle/0003/evidence/2026-09-07-periodic-review-983/REVIEW-TRIAGE.md
 0924a620e390bb78bec44f3a5330f3b31ca9d39ec8f07b9e3e54e323c36b1736  oracle/0003/evidence/2026-09-07-pgid-flake-first-sighting/FINDING.md
 fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/evidence/2026-09-07-pgid-flake-first-sighting/traceback.txt
+0c90657efa6cd713431ee8f46a05bc3aa51c675f8fcc2179528daa2eb2de9691  oracle/0003/evidence/2026-09-07-pid-marker-never-written/FINDING.md
+a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
