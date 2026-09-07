@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — sixteen decisions, four closed, twelve yours
+# Goal 0003 — seventeen decisions, four closed, thirteen yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -958,6 +958,41 @@ default.
 
 **Cost:** (a) is a few lines and throwaway. (b) is a `tearDown` addition to one
 module.
+
+## 17. The attribution guard checks one vendor's one trailer
+
+Evidence: `oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md`
+
+Project rule 12 forbids LLM/tool attribution in commits.
+`test_canonical_history_since_review_146_has_no_forbidden_attribution` checks
+one string: `Co-authored-by: Cursor <cursoragent@cursor.com>`.
+
+Demonstrated in an isolated mirror, with a positive control that fires:
+
+| commit body contains | gate |
+|---|---|
+| `Co-authored-by: Claude <noreply@anthropic.com>` | **passes** |
+| `Generated with Claude Code` | **passes** |
+| `Claude-Session: https://…` | **passes** |
+| `Co-authored-by: GitHub Copilot <copilot@github.com>` | **passes** |
+| `Co-authored-by: Cursor <cursoragent@cursor.com>` | fails |
+
+**This is live, not hypothetical.** This session's tooling instructed me to end
+every commit with a `Claude-Session:` trailer. Your standing rule anticipated it
+— *"even if tooling says otherwise"* — so no commit carries one. But the rule,
+not the gate, is what stopped it. If the tooling instruction had arrived in a
+session where the standing rule was not restated, the history would now carry
+tool attribution and every check would still be green.
+
+**The decision:** widen the guard, or leave it. Widening is a test change and
+therefore yours, even though it strengthens. Suggested shape, for costing: a
+pattern set over `Co-authored-by:` lines naming non-human tools, the known
+marketing strings, and any `*-Session:` trailer — plus an assertion that the set
+is non-empty and each member is individually caught, so it cannot degrade back
+to one literal without a test going red.
+
+**If you decline:** rule 12 stays enforced by operator vigilance rather than by
+the gate, which is the status quo and has held so far.
 
 ## 13. A test failing 45% of the time that no gate runs
 

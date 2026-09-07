@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7372,
+  "file_count": 7373,
   "files": [
     {
       "path": ".envrc",
@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 58955,
-      "sha256": "0f39673aa8780911ef4beb83a582cfba8f8e88b7ba93168c3b97446cae5375ef"
+      "bytes": 60760,
+      "sha256": "6f64730d441805ed27a3cadb954c68f2d053e519f3c8dbbb323d56f0dd112088"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33678,6 +33678,11 @@
       "path": "oracle/0003/evidence/2026-09-07-h5-two-problems/FINDING.md",
       "bytes": 4678,
       "sha256": "83707f4607b9d2657eb3a1560eeb2c61a005ae548a2e2fd0681acc2ebe6906e1"
+    },
+    {
+      "path": "oracle/0003/evidence/2026-09-07-periodic-review-983/H1-attribution-test-checks-one-vendor.md",
+      "bytes": 2244,
+      "sha256": "f7b298ff1d0d18be80b0873119a4d82d2685b304020d33d8166574d0d7a371d8"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md",
