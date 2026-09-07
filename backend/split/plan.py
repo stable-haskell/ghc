@@ -255,9 +255,10 @@ def plan_block(block: Block) -> Plan:
         # Fall-through CASE as the last op of a non-final shard: the
         # emitter binds ``after`` and returns when nothing follows in
         # THIS method (moreFollows=false), so the plan's continue is
-        # dead bytecode. Peel the CASE onto the next shard, where
-        # remaining ops make moreFollows true.
-        if (
+        # dead bytecode. Peel every trailing fall-through CASE onto
+        # the next shard. The loop only pops and len(cur)>1 forbids
+        # emptying, so |cur| strictly decreases and it terminates.
+        while (
             i < len(body)
             and len(cur) > 1
             and isinstance(cur[-1], OpCase)
@@ -402,8 +403,18 @@ def check_plan(plan: Plan) -> None:
         if parsed.identity != s.block.identity:
             raise Refusal("shard identity drifted")
         if i + 1 < len(plan.shards) and s.continue_to is None:
+            if not _terminates(s.block.body):
+                raise Refusal(
+                    f"shard {s.index} is not final and has no continue"
+                )
+        if (
+            i + 1 < len(plan.shards)
+            and s.block.body
+            and isinstance(s.block.body[-1], OpCase)
+            and not _terminates(s.block.body)
+        ):
             raise Refusal(
-                f"shard {s.index} is not final and has no continue"
+                f"shard {s.index} ends on a fall-through CASE"
             )
     pool = estimate_pool(plan)
     if pool > POOL_MAX:

@@ -77,6 +77,13 @@ def _child_env() -> dict[str, str]:
     return out
 
 
+def _credential_shape(name: str) -> bool:
+    """Credential-shaped names. Independent of _CHILD_ALLOW."""
+    if name == "SSH_AUTH_SOCK" or name.startswith("AWS_"):
+        return True
+    return name.endswith(("_TOKEN", "_KEY", "_SECRET", "_PASSWORD"))
+
+
 def _field(stdout: str, name: str) -> str | None:
     prefix = name + "="
     for line in stdout.splitlines():
@@ -240,16 +247,28 @@ class SandboxTests(unittest.TestCase):
 
         Canaries are planted in os.environ so _child_env actually
         filters them. A filter that returns dict(os.environ) must fail.
+        Growing _CHILD_ALLOW with OPENAI_API_KEY or NPM_TOKEN must fail:
+        the assertion is a credential-shape rule, not the allowlist.
         """
-        with patch.dict(os.environ, {"AWS_SECRET_ACCESS_KEY": AWS_CANARY}):
+        planted = {
+            "AWS_SECRET_ACCESS_KEY": AWS_CANARY,
+            "OPENAI_API_KEY": CANARY,
+            "NPM_TOKEN": CANARY,
+            "ANTHROPIC_API_KEY": CANARY,
+            "SSH_AUTH_SOCK": "/tmp/synthetic-ssh-agent",
+            "FOO_PASSWORD": CANARY,
+            "MY_SECRET": CANARY,
+        }
+        with patch.dict(os.environ, planted):
             r_open = self._launch_census(os.environ.copy())
             open_n = int(_field(r_open.stdout, "env-count") or "0")
             env = _child_env()
-            self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+            for name in planted:
+                self.assertNotIn(name, env, f"credential {name} reached the child")
             for name in env:
-                self.assertTrue(
-                    name in _CHILD_ALLOW or name.startswith("LC_"),
-                    f"allowlist leaked {name}",
+                self.assertFalse(
+                    _credential_shape(name),
+                    f"credential-shaped {name} reached the child",
                 )
             r = self._launch_census(env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)

@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 10049,
-      "sha256": "d883001503591c010f5e036387e919572f94cdd6c93ff435aae843c78ca072f0"
+      "bytes": 10028,
+      "sha256": "309bd36d8e4fb9ff39ff7704850671ac6b9519e35a6df70a363d76cacf278b42"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 13669,
-      "sha256": "ac7db1883942217d00b6ee44421017718712897c5ab3439adcece3ee4d6f18fb"
+      "bytes": 14113,
+      "sha256": "42bd436962ed4ee6cb7270dd15aba095636258eaa6a09c0e342917eb11396294"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -291,8 +291,8 @@
     },
     {
       "path": "backend/tests/test_module_class.py",
-      "bytes": 8954,
-      "sha256": "73bf3d67505ff3c0de464b6aed1e078adc461d4134c9d3cc00d949c1604fd1ca"
+      "bytes": 8661,
+      "sha256": "d156301e5a4b591244e7a2e5b12a64f5555149ae873655f435d6427624d0b717"
     },
     {
       "path": "backend/tests/test_names.py",
@@ -301,8 +301,8 @@
     },
     {
       "path": "backend/tests/test_sandbox.py",
-      "bytes": 9575,
-      "sha256": "a39e3c4065a72e06b60ed66cd0aefbb5bff075b6c7106615b8148272ce44e73d"
+      "bytes": 10315,
+      "sha256": "4c28867e1d2628247d67a1be0e44a12a900508028259b254a45ca00109c04a3c"
     },
     {
       "path": "backend/tests/test_slot_identity.py",
@@ -316,8 +316,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 26851,
-      "sha256": "b61c4cb2ce676d67c08f7a0802af607975adceb9b750c11364c4e0540fe0316b"
+      "bytes": 29610,
+      "sha256": "749705fe239745d372f5380719acaa27e12b36afb7416ce357a00ee549d9671e"
     },
     {
       "path": "backend/tests/test_split_determinism.py",

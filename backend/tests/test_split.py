@@ -59,6 +59,7 @@ from split.plan import (  # noqa: E402
     estimate_pool,
     jump_targets,
     plan_block,
+    _terminates,
 )
 
 FROZEN = "ab" * 32
@@ -327,6 +328,66 @@ class FallthroughCaseSplitTests(unittest.TestCase):
         with self.assertRaises(Refusal) as ctx:
             check_plan(planted)
         self.assertIn("continue", str(ctx.exception).lower())
+
+    def test_two_fallthrough_cases_split_runs_the_whole_chain(self) -> None:
+        """A: peel must be while. ncase=2 used to leave shard 0 ending on CASE."""
+        n0, ncase, n1 = 163, 2, 40
+        ops: list = [OpApply("+#", (0, 1), (1,)) for _ in range(n0)]
+        for _ in range(ncase):
+            ops.append(OpCase(1, (("__DEFAULT", ()),)))
+        ops.extend(OpApply("+#", (0, 1), (1,)) for _ in range(n1))
+        ops.append(OpReturn((1,)))
+        block = _named_block(tuple(ops))
+        want = str(n0 + n1)
+        unsplit, binary, member = emit_block(block, self.work / "ncase2-u", self.cp)
+        r = self._run(unsplit, binary, member, self.work / "ncase2-u.class")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), want)
+
+        plan = plan_block(block)
+        self.assertGreater(len(plan.shards), 1)
+        for s in plan.shards[:-1]:
+            last = s.block.body[-1] if s.block.body else None
+            self.assertFalse(
+                isinstance(last, OpCase) and not _terminates(s.block.body),
+                f"shard {s.index} ends on fall-through CASE",
+            )
+        data, binary, members = emit_class(
+            plan.blocks,
+            self.work / "ncase2-s",
+            self.cp,
+            continues=tuple(s.continue_to for s in plan.shards),
+        )
+        r = self._run(data, binary, members[0], self.work / "ncase2-s.class")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(_field(r.stdout, "values"), want)
+
+    def test_check_plan_refuses_nonfinal_fallthrough_case(self) -> None:
+        """A: continue_to set is not enough if the shard ends on fall-through CASE."""
+        s0 = _named_block(
+            (OpApply("+#", (0, 1), (1,)), OpCase(1, (("__DEFAULT", ()),))),
+            shard=0,
+        )
+        s1 = _named_block((OpReturn((1,)),), shard=1)
+        planted = Plan((
+            Shard(0, s0, "addPrim$s1"),
+            Shard(1, s1, None),
+        ))
+        with self.assertRaises(Refusal) as ctx:
+            check_plan(planted)
+        msg = str(ctx.exception).lower()
+        self.assertTrue("case" in msg or "fall" in msg, ctx.exception)
+
+    def test_mid_body_return_still_plans(self) -> None:
+        """B: a terminating non-final shard needs no continue (dead code after)."""
+        ops: list = [OpApply("+#", (0, 1), (1,)) for _ in range(165)]
+        ops.append(OpReturn((1,)))
+        ops.extend(OpApply("+#", (0, 1), (1,)) for _ in range(10))
+        ops.append(OpReturn((1,)))
+        block = _named_block(tuple(ops))
+        plan = plan_block(block)
+        self.assertGreater(len(plan.shards), 1)
+        self.assertIsNone(plan.shards[0].continue_to)
 
 
 class EstimateBoundTests(unittest.TestCase):

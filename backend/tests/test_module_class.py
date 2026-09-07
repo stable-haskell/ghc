@@ -24,7 +24,6 @@ from emit.emit import (  # noqa: E402
     METHODS_COUNT_MAX,
     Refusal,
     check_method_count,
-    classfile_dir,
     compile_skeleton,
     emit_block,
     emit_class,
@@ -211,16 +210,12 @@ public final class DefineTwice {
         )
         work = self.work / "casefold"
         data_xml, _binary_xml, _ = emit_class((xml,), work, self.cp)
-        # Plant Xml's bytes at XML's package path. On APFS those paths
-        # are one inode; on a case-sensitive volume they are still the
-        # target emit_class would write.
-        planted = classfile_dir(work, name_entity("XML.render", FROZEN).class_name)
-        planted.parent.mkdir(parents=True, exist_ok=True)
-        planted.write_bytes(data_xml)
+        dest = work / "emitted.class"
+        self.assertEqual(dest.read_bytes(), data_xml)
         with self.assertRaises(Refusal) as ctx:
             emit_class((XML,), work, self.cp)
         self.assertIn("overwrite", str(ctx.exception).lower())
-        self.assertEqual(planted.read_bytes(), data_xml)
+        self.assertEqual(dest.read_bytes(), data_xml)
 
     def test_methods_count_u2_is_an_exact_bound(self) -> None:
         """HIGH-2: 65536 members refuse; 65535 admit. Full emit is not exercised."""

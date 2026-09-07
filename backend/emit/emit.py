@@ -217,33 +217,35 @@ def emit_class(
     if r.returncode != 0:
         raise Refusal(f"Emit rc={r.returncode}: {r.stderr or r.stdout}")
     data = tmp.read_bytes()
+    marker = work / "emitted.class.name"
     try:
-        # Staging dest is always emitted.class and is reused by tests for
-        # the same identity. The inode collision is the package path.
-        _refuse_overwrite(classfile_dir(work, class_name), data)
+        _refuse_dest_overwrite(dest, marker, class_name, data)
     except Refusal:
         tmp.unlink(missing_ok=True)
         raise
     dest.write_bytes(data)
+    marker.write_text(class_name, encoding="utf-8")
     tmp.unlink(missing_ok=True)
     return data, class_name, members
 
 
-def _refuse_overwrite(path: Path, data: bytes) -> None:
-    """Refuse a write that would replace different bytes at the same path.
+def _refuse_dest_overwrite(
+    dest: Path, marker: Path, class_name: str, data: bytes
+) -> None:
+    """Refuse replacing dest with a *different* class's bytes.
 
-    On a case-insensitive volume, ``Xml`` and ``XML`` are one inode.
-    The manifest catches that pair; this guard catches the same class
-    of bug on a path the manifest cannot see.
+    dest is always ``emitted.class``. Re-emitting the same class is
+    allowed; Xml then XML is not. The marker records the last class.
     """
-    if not path.exists():
+    if not dest.exists() or dest.read_bytes() == data:
         return
-    existing = path.read_bytes()
-    if existing != data:
-        raise Refusal(
-            f"overwrite of {path} would replace {len(existing)} bytes "
-            f"with {len(data)} different bytes"
-        )
+    prev = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    if prev == class_name:
+        return
+    raise Refusal(
+        f"overwrite of {dest} would replace class {prev!r} "
+        f"with {class_name!r}"
+    )
 
 
 def emit_block(block: Block, work: Path, cp: Path | None = None) -> tuple[bytes, str, str]:
