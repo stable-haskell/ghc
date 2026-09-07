@@ -8,7 +8,8 @@ The Class-File API lives in Java. This module does not import it, and
 
 Uncovered (GOAL-0004-FREEZE.md §2):
 
-* Splitting / sharding (planning pass, later step).
+* Exact bytecode size of a shard; ``backend/split`` plans from a
+  conservative IR cost, and this module consumes ``continue``.
 * Semantic correctness of every primop beyond verifier-acceptance;
   ``+#`` is exercised, the rest are emitted and verified.
 * Classfile SourceFile / LineNumberTable; they are omitted so a path
@@ -115,7 +116,7 @@ def _max_slot(block: Block) -> int:
     return m + 1 if m >= 0 else 0
 
 
-def encode_block(block: Block) -> str:
+def encode_block(block: Block, continue_to: str | None = None) -> str:
     named = parse_qualified(block.name)
     lines = [
         "GHC-JVM-BLOCK-v0",
@@ -126,6 +127,8 @@ def encode_block(block: Block) -> str:
         f"params {len(block.params)}",
     ]
     _enc_ops(block.body, lines)
+    if continue_to:
+        lines.append(f"continue {continue_to}")
     for j in block.joins:
         lines.append(f"join {j.label} {_csv(j.params)}")
         _enc_ops(j.body, lines)
@@ -155,6 +158,7 @@ def emit_class(
     blocks: list[Block] | tuple[Block, ...],
     work: Path,
     cp: Path | None = None,
+    continues: tuple[str | None, ...] | None = None,
 ) -> tuple[bytes, str, tuple[str, ...]]:
     """Emit one class for one module. Return (bytes, binary_name, members).
 
@@ -173,10 +177,14 @@ def emit_class(
     members = tuple(n.member_name for n in named)
     if len(set(members)) != len(members):
         raise Refusal("duplicate member in module class")
+    if continues is None:
+        continues = tuple(None for _ in blocks)
+    if len(continues) != len(blocks):
+        raise Refusal("continues length does not match blocks")
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")
-    enc = "".join(encode_block(b) for b in blocks)
+    enc = "".join(encode_block(b, c) for b, c in zip(blocks, continues))
     block_txt = work / "block.txt"
     block_txt.write_text(enc, encoding="utf-8")
     dest = work / "emitted.class"
@@ -208,3 +216,26 @@ def inspect_clinit(class_bytes: bytes, work: Path) -> str:
     if not line.startswith("clinit="):
         raise Refusal(f"inspect produced no clinit= line: {r.stdout!r}")
     return line.split("=", 1)[1]
+
+
+def inspect_sizes(class_bytes: bytes, work: Path, cp: Path | None = None) -> dict[str, int]:
+    """Map ``pool`` and each method name to code_length. Consume-only."""
+    work.mkdir(parents=True, exist_ok=True)
+    if cp is None:
+        cp = compile_skeleton(work / "cp")
+    dest = work / "sizes.class"
+    dest.write_bytes(class_bytes)
+    cmd = [_JAVA, "-cp", str(cp), "ghcjvm.emit.Emit", "--sizes", str(dest)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Refusal(f"sizes rc={r.returncode}: {r.stderr or r.stdout}")
+    out: dict[str, int] = {}
+    for line in r.stdout.splitlines():
+        if line.startswith("pool="):
+            out["pool"] = int(line.split("=", 1)[1])
+        elif line.startswith("code "):
+            name, _, rest = line[len("code "):].partition("=")
+            out[name] = int(rest)
+    if "pool" not in out:
+        raise Refusal(f"sizes produced no pool= line: {r.stdout!r}")
+    return out

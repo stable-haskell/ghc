@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Split a Block into shards by planning over the IR, never by emit-retry.
+
+Budgets are Goal 0001's, restated not re-derived
+(GOAL-0001-EXPERIMENT-CONTRACT.md, GOAL-0004-JVM-IR-AND-BLOCK-ABI.md §4):
+
+    method code max        65535
+    constant pool max      65535
+    split block max bytes  8000
+
+Op costs are conservative upper bounds on emitted bytecode so a shard
+that fits the estimate fits the budget. If an estimate were low, the
+emitted method could exceed 8000 and the freeze forbids catching that
+and retrying.
+
+Join binders are block-local (ABI §3). A JUMP's target join lives in
+the same shard as the JUMP. Continuation across shards is a JVM call
+the emitter consumes, not a join.
+
+Uncovered (GOAL-0004-FREEZE.md §2):
+
+* A single CASE or a single join body whose estimate exceeds 8000.
+  v1 cases are two small alts; the adversarial input is a long
+  straight APPLY chain.
+* Class-level pool sharding that would need a new class name
+  (naming/ is frozen). A plan whose pool estimate exceeds 65535 is
+  refused, not renamed.
+* Java-stack depth of chained shard invokes. A later dispatcher is
+  the trampoline; this pass chains ``invokestatic`` (the spike's
+  nested-call shape, not its run()-trampoline).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from lowering.ir import (
+    Block,
+    Join,
+    Op,
+    OpApply,
+    OpCase,
+    OpJump,
+    OpLit,
+    OpReturn,
+    OpUnbox,
+)
+from naming.names import name_entity, parse_qualified
+
+METHOD_CODE_MAX = 65535
+POOL_MAX = 65535
+SPLIT_BLOCK_MAX = 8000
+
+# Upper bounds on emitted bytes, not measurements.
+COST_APPLY: dict[str, int] = {
+    "+#": 48,
+    "+##": 48,
+    "I#": 64,
+    "D#": 64,
+    "(#,#)": 80,
+    "int2Double#": 48,
+    "word2Int#": 48,
+}
+COST_UNBOX = 48
+COST_LIT = 24
+COST_JUMP_BASE = 8
+COST_COPY_SLOT = 24
+COST_RETURN_BASE = 8
+COST_ADD_RESULT = 16
+COST_CASE_BASE = 48
+COST_SWITCH_CASE = 16
+COST_CONTINUE = 16
+COST_OVERHEAD = 8
+POOL_BASE = 64
+POOL_PER_SHARD = 8
+POOL_PER_LIT = 2
+
+
+class Refusal(ValueError):
+    """Planning declined. Not a crash, and not an emit-retry."""
+
+
+@dataclass(frozen=True)
+class Shard:
+    index: int
+    block: Block
+    continue_to: str | None
+
+
+@dataclass(frozen=True)
+class Plan:
+    shards: tuple[Shard, ...]
+
+    @property
+    def blocks(self) -> tuple[Block, ...]:
+        return tuple(s.block for s in self.shards)
+
+
+def estimate_op(op: Op) -> int:
+    if isinstance(op, OpApply):
+        return COST_APPLY.get(op.form, 64)
+    if isinstance(op, OpUnbox):
+        return COST_UNBOX
+    if isinstance(op, OpLit):
+        return COST_LIT
+    if isinstance(op, OpJump):
+        return COST_JUMP_BASE + COST_COPY_SLOT * len(op.args)
+    if isinstance(op, OpReturn):
+        return COST_RETURN_BASE + COST_ADD_RESULT * len(op.slots)
+    if isinstance(op, OpCase):
+        n = COST_CASE_BASE + COST_SWITCH_CASE * len(op.alts)
+        for _tag, body in op.alts:
+            n += estimate_ops(body)
+        return n
+    raise Refusal(f"no cost for {type(op).__name__}")
+
+
+def estimate_ops(ops: tuple[Op, ...]) -> int:
+    return sum(estimate_op(op) for op in ops)
+
+
+def estimate_block(block: Block) -> int:
+    n = COST_OVERHEAD + estimate_ops(block.body)
+    for j in block.joins:
+        n += estimate_ops(j.body)
+    return n
+
+
+def jump_targets(ops: tuple[Op, ...]) -> tuple[str, ...]:
+    out: list[str] = []
+
+    def walk(xs: tuple[Op, ...]) -> None:
+        for op in xs:
+            if isinstance(op, OpJump):
+                if op.label not in out:
+                    out.append(op.label)
+            elif isinstance(op, OpCase):
+                for _tag, body in op.alts:
+                    walk(body)
+
+    walk(ops)
+    return tuple(out)
+
+
+def _cluster_labels(start: str, joins_by: dict[str, Join]) -> tuple[str, ...]:
+    out: list[str] = []
+    seen: set[str] = set()
+    queue: list[str] = [start]
+    while queue:
+        lab = queue.pop(0)
+        if lab in seen:
+            continue
+        if lab not in joins_by:
+            raise Refusal(f"jump to unknown join {lab}")
+        seen.add(lab)
+        out.append(lab)
+        for t in jump_targets(joins_by[lab].body):
+            if t not in seen:
+                queue.append(t)
+    return tuple(out)
+
+
+def _joins_needed(ops: list[Op], block: Block) -> tuple[Join, ...]:
+    joins_by = {j.label: j for j in block.joins}
+    labels: list[str] = []
+    for t in jump_targets(tuple(ops)):
+        for lab in _cluster_labels(t, joins_by):
+            if lab not in labels:
+                labels.append(lab)
+    need = set(labels)
+    return tuple(j for j in block.joins if j.label in need)
+
+
+def _group_cost(ops: list[Op], joins: tuple[Join, ...], continuing: bool) -> int:
+    n = COST_OVERHEAD + estimate_ops(tuple(ops))
+    for j in joins:
+        n += estimate_ops(j.body)
+    if continuing:
+        n += COST_CONTINUE
+    return n
+
+
+def _terminates(ops: list[Op]) -> bool:
+    if not ops:
+        return False
+    last = ops[-1]
+    return isinstance(last, (OpReturn, OpJump, OpCase))
+
+
+def _rename(block: Block, shard: int) -> str:
+    parsed = parse_qualified(block.name)
+    return name_entity(block.identity, parsed.profile, shard).qualified
+
+
+def _make_block(
+    origin: Block, shard: int, ops: list[Op], joins: tuple[Join, ...]
+) -> Block:
+    return Block(
+        identity=origin.identity,
+        name=_rename(origin, shard),
+        params=origin.params,
+        body=tuple(ops),
+        joins=joins,
+    )
+
+
+def plan_block(block: Block) -> Plan:
+    """Pure. The same Block yields the same Plan. No emission."""
+    total = estimate_block(block)
+    if total <= SPLIT_BLOCK_MAX:
+        plan = Plan((Shard(0, block, None),))
+        check_plan(plan)
+        return plan
+
+    body = list(block.body)
+    groups: list[tuple[list[Op], tuple[Join, ...]]] = []
+    i = 0
+    while i < len(body):
+        cur: list[Op] = []
+        while i < len(body):
+            trial = cur + [body[i]]
+            trial_joins = _joins_needed(trial, block)
+            more_after = i + 1 < len(body)
+            cost = _group_cost(trial, trial_joins, continuing=more_after)
+            if cur and cost > SPLIT_BLOCK_MAX:
+                break
+            if not cur and cost > SPLIT_BLOCK_MAX:
+                raise Refusal(
+                    f"op does not fit in SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX}"
+                )
+            cur = trial
+            i += 1
+        if not cur:
+            raise Refusal("empty shard")
+        groups.append((cur, _joins_needed(cur, block)))
+
+    assigned = {j.label for _ops, js in groups for j in js}
+    unused = tuple(j for j in block.joins if j.label not in assigned)
+    if unused:
+        last_ops, last_js = groups[-1]
+        merged = last_js + unused
+        more = False
+        if _group_cost(last_ops, merged, continuing=more) <= SPLIT_BLOCK_MAX:
+            groups[-1] = (last_ops, merged)
+        else:
+            for j in unused:
+                groups.append(([], (j,)))
+
+    shards: list[Shard] = []
+    n = len(groups)
+    for idx, (ops, joins) in enumerate(groups):
+        b = _make_block(block, idx, ops, joins)
+        cont = None
+        if idx + 1 < n and not _terminates(ops):
+            nxt = parse_qualified(_rename(block, idx + 1)).member_name
+            cont = nxt
+        shards.append(Shard(idx, b, cont))
+    plan = Plan(tuple(shards))
+    check_plan(plan)
+    return plan
+
+
+def estimate_pool(plan: Plan) -> int:
+    lits: list[str] = []
+
+    def walk(ops: tuple[Op, ...]) -> None:
+        for op in ops:
+            if isinstance(op, OpLit) and op.text not in lits:
+                lits.append(op.text)
+            elif isinstance(op, OpCase):
+                for _tag, body in op.alts:
+                    walk(body)
+
+    for s in plan.shards:
+        walk(s.block.body)
+        for j in s.block.joins:
+            walk(j.body)
+    return POOL_BASE + POOL_PER_SHARD * len(plan.shards) + POOL_PER_LIT * len(lits)
+
+
+def check_plan(plan: Plan) -> None:
+    """Refuse a plan that would overflow a budget or move a join across shards."""
+    if not plan.shards:
+        raise Refusal("empty plan")
+    for i, s in enumerate(plan.shards):
+        if s.index != i:
+            raise Refusal(f"shard indices are not dense: {s.index} at {i}")
+        cont_cost = COST_CONTINUE if s.continue_to else 0
+        est = estimate_block(s.block) + cont_cost
+        if est > SPLIT_BLOCK_MAX:
+            raise Refusal(
+                f"shard {s.index} estimate {est} exceeds "
+                f"SPLIT_BLOCK_MAX={SPLIT_BLOCK_MAX}"
+            )
+        if est > METHOD_CODE_MAX:
+            raise Refusal(
+                f"shard {s.index} estimate {est} exceeds "
+                f"METHOD_CODE_MAX={METHOD_CODE_MAX}"
+            )
+        have = {j.label for j in s.block.joins}
+        for lab in jump_targets(s.block.body):
+            if lab not in have:
+                raise Refusal(f"join {lab} crosses shard {s.index}")
+        for j in s.block.joins:
+            for lab in jump_targets(j.body):
+                if lab not in have:
+                    raise Refusal(f"join {lab} crosses shard {s.index}")
+        parsed = parse_qualified(s.block.name)
+        if parsed.shard != s.index:
+            raise Refusal(
+                f"shard {s.index} named $s{parsed.shard}"
+            )
+        if parsed.identity != s.block.identity:
+            raise Refusal("shard identity drifted")
+    pool = estimate_pool(plan)
+    if pool > POOL_MAX:
+        raise Refusal(f"pool estimate {pool} exceeds POOL_MAX={POOL_MAX}")
+
+
+def plan_text(plan: Plan) -> str:
+    """Deterministic encoding of a plan. Compared across N clean runs."""
+    lines = ["GHC-JVM-PLAN-v0", f"shards {len(plan.shards)}"]
+    for s in plan.shards:
+        cont = s.continue_to if s.continue_to else "none"
+        lines.append(
+            f"shard {s.index} {s.block.name} continue {cont} "
+            f"ops {len(s.block.body)} joins {len(s.block.joins)}"
+        )
+        for op in s.block.body:
+            if isinstance(op, OpJump):
+                lines.append(f"  jump {op.label}")
+        for j in s.block.joins:
+            lines.append(f"  join {j.label}")
+    return "\n".join(lines) + "\n"

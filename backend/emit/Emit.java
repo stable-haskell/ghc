@@ -112,19 +112,23 @@ public final class Emit {
     int params;
     List<Op> body = new ArrayList<>();
     List<Join> joins = new ArrayList<>();
+    String cont;
   }
 
   public static void main(String[] args) throws Exception {
     String in = null;
     String out = null;
     String inspect = null;
+    String sizes = null;
     for (int i = 0; i < args.length; i++) {
       switch (args[i]) {
         case "--in" -> in = args[++i];
         case "--out" -> out = args[++i];
         case "--inspect" -> inspect = args[++i];
+        case "--sizes" -> sizes = args[++i];
         default -> {
-          System.err.println("usage: Emit --in BLOCK --out CLASS | --inspect CLASS");
+          System.err.println(
+              "usage: Emit --in BLOCK --out CLASS | --inspect CLASS | --sizes CLASS");
           System.exit(1);
         }
       }
@@ -132,6 +136,10 @@ public final class Emit {
     if (inspect != null) {
       byte[] bytes = Files.readAllBytes(Path.of(inspect));
       System.out.println("clinit=" + inspectClinit(bytes));
+      return;
+    }
+    if (sizes != null) {
+      printSizes(Files.readAllBytes(Path.of(sizes)));
       return;
     }
     if (in == null || out == null) {
@@ -174,6 +182,19 @@ public final class Emit {
       return "empty";
     }
     return "absent";
+  }
+
+  static void printSizes(byte[] bytes) {
+    ClassModel cm = ClassFile.of().parse(bytes);
+    System.out.println("pool=" + cm.constantPool().size());
+    for (MethodModel meth : cm.methods()) {
+      Optional<CodeAttribute> code = meth.findAttribute(Attributes.code());
+      int n = 0;
+      if (code.isPresent()) {
+        n = code.get().codeLength();
+      }
+      System.out.println("code " + meth.methodName().stringValue() + "=" + n);
+    }
   }
 
   static List<Model> parseAll(String text) {
@@ -220,6 +241,10 @@ public final class Emit {
           }
           case "params" -> {
             m.params = Integer.parseInt(p[1]);
+            i++;
+          }
+          case "continue" -> {
+            m.cont = p[1];
             i++;
           }
           case "join" -> {
@@ -385,6 +410,12 @@ public final class Emit {
       joinLabels.add(cob.newLabel());
     }
     emitOps(cob, m.body, joinNames, joinLabels, m.joins);
+    if (m.cont != null && !m.cont.isEmpty()) {
+      cob.aload(0);
+      cob.invokestatic(
+          ClassDesc.of(m.className), m.cont, mt("(Lghcjvm/runtime/Bank;)V"));
+      cob.return_();
+    }
     for (int j = 0; j < m.joins.size(); j++) {
       cob.labelBinding(joinLabels.get(j));
       emitOps(cob, m.joins.get(j).body, joinNames, joinLabels, m.joins);
