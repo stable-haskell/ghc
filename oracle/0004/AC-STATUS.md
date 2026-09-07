@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — acceptance criteria status
 
-Everything below is derived from the tree at `3fb38de7`, not from commit
+Everything below is derived from the tree at `19743294`, not from commit
 prose. Each row names the artifact that settles it. Where a row says
 PASS-WITH-BOUND, the bound is stated; N non-observations bound a rate at
 ~3/N and never establish zero.
@@ -20,7 +20,7 @@ satisfied by source presence or by an agent's report.
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, 17 tests. Env: an allowlist of **17** names plus `LC_*`; a planted credential reaches nothing, and the control fails when the allowlist grows. Files: a measured read set (JDK home, CoreServices, work dir), so `$TMPDIR` outside the work dir is now denied. **Bounds**: macOS-only; `file-read-metadata` and `file-map-executable` unfiltered; `file-write*` still covers the host TMPDIR tree; `Launch` itself is not sandboxed; the JDK path assumes a nix Temurin layout |
-| 10 | no unresolved critical/high finding | **FAIL-IMPLEMENTATION** | three Fable reviews. HIGH-A, HIGH-H, MEDIUM-J closed. **HIGH-M open**: the join rule guards `check_plan` while `emit_block` bypasses it, and no rule asks whether the final shard terminates. Repair 13 dispatched |
+| 10 | no unresolved critical/high finding | PASS-WITH-BOUND | **four Fable reviews; the fourth found no HIGH in the code.** HIGH-A, HIGH-H, MEDIUM-J, HIGH-M all closed with failing mutation controls. Bound: ~3/437 over the fourth review's sweep, plus each round's own N. Repair 14 (write-bounding) and repair 15 (MEDIUM-N/O) are **not** covered by that verdict and need their own review |
 
 ## AC2 — the bound, stated exactly
 
@@ -36,7 +36,7 @@ independently; the two-site control gives 10 variations in 20 builds. See
 
 ## AC9 — what the allowlist does not do
 
-The child environment is an allowlist of 10 names, so a credential must be
+The child environment is an allowlist of 17 names, so a credential must be
 named in the allowlist to pass. This bounds **environment** inheritance. It
 is not a network control: the `sandbox-exec` profile is the only thing
 restricting sockets, and it is macOS-only. Off macOS the wrapper errors
@@ -148,6 +148,7 @@ a fifth by a review-driven consolidation:
 | repair 8 (credential control) | replaced a vacuous control with a suffix enumeration that missed `VAULT_SECRET_ID` |
 | repair 10 (sandbox paths) | HIGH-H: an enumeration of four paths with two vacuous controls, aimed by the wrong home |
 | the twin consolidation | MEDIUM-J: a per-binding invariant applied to a whole class, refusing a legitimate module layout |
+| the governor's join rule (`2a302950`) | HIGH-M: the rule guarded `check_plan` while `emit_block` walked past it, so the block the test refuses emitted and ran wrong |
 
 This is the number worth carrying into Goal 0005. The defect rate in *fixes*
 is not lower than in the original code, and in this goal it was not obviously
@@ -160,3 +161,28 @@ The governor's own share is recorded rather than attributed elsewhere: the
 consolidation that caused MEDIUM-J was mine, and the "the rule generalises"
 and "the planner and its checker no longer both have to be right" claims were
 mine and both wrong.
+
+## Declared: two instrument gaps from review 4
+
+Freeze §2 requires an undeclared gap to be declared or closed. Both are being
+closed in repair 15; until it lands they are declared here.
+
+* **`jump_targets` nesting.** Removing the `OpCase` descent from the
+  iterative `jump_targets` leaves the whole suite green. Nothing exercises a
+  JUMP nested inside a CASE alt. The failure is loud
+  (`IllegalArgumentException: unknown join k`), so the artifact is sound —
+  but repair 13 rewrote that function and left it unwatched.
+* **The `/Users` deny is inert.** Deleting it fails only a string-presence
+  assertion; a real path reads `fail` with or without it, because
+  deny-by-default already covers it. It defends only against a future allow,
+  and an allow appended *after* it is caught by nothing — which is the
+  plausible change, since AC9's bound already names a non-nix JDK under
+  `$HOME`.
+
+## What is not covered by any completion verdict
+
+Review 4's clean-code finding is pinned at `107e8eda`. **Repair 14** (write
+bounding, `19743294`) and **repair 15** land after it and are not covered.
+This goal's own record says a repair round needs its own review, and that
+applies to the repairs that follow a clean verdict as much as to the ones
+before it.

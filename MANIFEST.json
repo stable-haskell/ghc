@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7512,
+  "file_count": 7515,
   "files": [
     {
       "path": ".envrc",
@@ -34236,8 +34236,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 10830,
-      "sha256": "a29e03b650c916bb412bfe35d3477b6754bda74a7c9ac51cc2ed7ced753f7954"
+      "bytes": 12366,
+      "sha256": "d2f135594c6e3b5368b32527379028093dfa336a823e3df5fe805d49c623c846"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34318,6 +34318,21 @@
       "path": "oracle/0004/evidence/2026-09-07-security-axis-review/REPORT.md",
       "bytes": 6750,
       "sha256": "0f7c1502912514392585fed3414cb7770af8b1837836f26e33ac9fdcc9d5bc57"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-2/REPORT.md",
+      "bytes": 3089,
+      "sha256": "6961814bccc3f041e738b2fdb64ee7a8a7bc521f0fe4254bc8aaacd6501781c1"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-3/REPORT.md",
+      "bytes": 2711,
+      "sha256": "73e7530b54bfd09a3e59c6e06071136e9748dc11703a7a45446a05a231d134b0"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-4/REPORT.md",
+      "bytes": 4282,
+      "sha256": "a69d791bd554d923894a753dcaeff4813a837dee1dd1e7764dcc49846d6380d8"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-completion-review/REPORT.md",

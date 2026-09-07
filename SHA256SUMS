@@ -6844,7 +6844,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-a29e03b650c916bb412bfe35d3477b6754bda74a7c9ac51cc2ed7ced753f7954  oracle/0004/AC-STATUS.md
+d2f135594c6e3b5368b32527379028093dfa336a823e3df5fe805d49c623c846  oracle/0004/AC-STATUS.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6861,6 +6861,9 @@ ea70859490ccd08ef770fa4c61938b9e12aa802c86c3d97e6c27346279f806bc  oracle/0004/ev
 111849f667fc0cbd3bf7274bda3e662c71d5575aa5142b7471a13ded713b68fa  oracle/0004/evidence/2026-09-07-jvm-axis-review/reviewer-transcript.txt
 04e17e130d192a421babcce1fce903c31856ef4826a8e2e0dd43b2d91bd690c1  oracle/0004/evidence/2026-09-07-medium-disposition/REPORT.md
 0f7c1502912514392585fed3414cb7770af8b1837836f26e33ac9fdcc9d5bc57  oracle/0004/evidence/2026-09-07-security-axis-review/REPORT.md
+6961814bccc3f041e738b2fdb64ee7a8a7bc521f0fe4254bc8aaacd6501781c1  oracle/0004/evidence/2026-09-08-completion-review-2/REPORT.md
+73e7530b54bfd09a3e59c6e06071136e9748dc11703a7a45446a05a231d134b0  oracle/0004/evidence/2026-09-08-completion-review-3/REPORT.md
+a69d791bd554d923894a753dcaeff4813a837dee1dd1e7764dcc49846d6380d8  oracle/0004/evidence/2026-09-08-completion-review-4/REPORT.md
 24a985f2c5556db4f65e9b6e7f24fc3d85bfd456a7554b1b1c71f49daec4f77a  oracle/0004/evidence/2026-09-08-completion-review/REPORT.md
 d8f6c31098c46dacaf364152df39ed1c584c81a74eda4d082c6c5043f6217316  oracle/0004/evidence/2026-09-08-detached-clean-checkout/REPORT.md
 34d16dba72dbf5d0b0c3144da482d38277600e9bd8d3198413a662819d9cd8c6  oracle/0004/evidence/2026-09-08-detached-clean-checkout/backend-tests.log
