@@ -256,6 +256,38 @@ round that finds only declared dimensions is reportable as finding nothing.
 
 Evidence: `oracle/0003/evidence/2026-09-07-ac10-round-20/`.
 
+### Outcome (2026-09-07): option B invoked — AC10 is PARTIAL on R1.6
+
+The operator authorised "A′, else B". A′ ran four rounds under this threat
+model. Rounds 19, 20 and 21 each found a dimension the declaration did not
+cover, at successively finer scopes:
+
+```
+round 19   the file instrument observed the wrong directory
+round 20   the write audit observed one open PRIMITIVE (os.open missed)
+round 21   the write audit observes one SYSCALL FAMILY (os.symlink missed)
+```
+
+A stopping rule was fixed **before** round 21 ran
+(`evidence/2026-09-07-ac10-stopping-rule/`), and it fires: **A′ has not
+converged, option B is invoked, and no further rounds are run.**
+
+**AC10 is PARTIAL on R1.6.** Its bound is the declared uncovered list in
+revision 1, amendments 1a and 1b, plus:
+
+* **in-process Python writes through filesystem calls that are not `open`** —
+  `os.symlink` (verified: raises `os.symlink`, never `open`; a document splits
+  across symlink targets and is recovered by `os.readlink`), and by the same
+  reasoning `os.link`, `os.rename`, `os.mkdir`, extended attributes.
+
+That family is **declared, not repaired**. Repairing it would make the next
+round's finding the one after it, which is the pattern this rule exists to
+stop.
+
+**What AC10 IS satisfied for:** 23 of 24 rules, each with a runtime reject
+branch and an observed kill. R1.6 alone is PARTIAL, and its enforcement is
+bounded by the list above rather than claimed complete.
+
 ### Effect on prior findings
 
 Rounds 15–18's R1.6 HIGHs are re-graded **BOUND** where they fall in a stated

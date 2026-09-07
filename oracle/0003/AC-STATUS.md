@@ -28,7 +28,7 @@ ever be wrong, so there is none.
 | 7 | parser/validator fuzzing bounded, no crash or hang | DEMONSTRATED |
 | 8 | unknown optional fields per policy; required features fail closed | DEMONSTRATED |
 | 9 | no binary encoding, no hidden second semantic model | **DEMONSTRATED (present tree; enforcement bounded — see Invalidating revision 1)** |
-| 10 | independent review maps code to every rule, no unresolved critical/high | **NOT SATISFIED** |
+| 10 | independent review maps code to every rule, no unresolved critical/high | **PARTIAL — 23 of 24 rules; R1.6 bounded, see Invalidating revision 1 + outcome** |
 
 AC10 is not satisfied. **Eighteen rounds have run**, and round 18's report is recorded at
 `evidence/2026-09-06-ac10-review-18/`.

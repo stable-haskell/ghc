@@ -85,7 +85,7 @@ ce0c727b3f82fe7a5b1674ed7dda566f60afbdbe61ae702bf6ad8e19e4700c05  goal-prompts/r
 6046af9e17924d772419761896c5241ef8a6690f24acc9cbc90ae647caf5d14c  goals/0000-repository-foundation-and-pins.md
 56396a12d102383e360266f07fb89269da12de7da075fa29ad7c80de82b97fcd  goals/0001-architecture-falsification-spikes.md
 46cb60fdf2284c1f97ab3713a0636e387e06dfe98a36470148110d6e8c909490  goals/0002-ghc-to-jstg-adapter.md
-18321ec8c34d9cc28ada21ec48d2caa0c49ee2f267fcb76fa8fd88a83592dae2  goals/0003-jstg-v1-specification-and-validator.md
+06c278c9b20ef7809356e2d6dbbb30547f38f1fe9b546f51fbad607bba9e9a1f  goals/0003-jstg-v1-specification-and-validator.md
 2302fb5f5b6d1d9fbe00576e2a8c4974ce2e2fb238263e615b794003c134e0d0  goals/0004-jvm-bytecode-backend-kernel.md
 10f6ef7bab22b20a5a3794c998515b43949738ff7ba07113493515a0cf51e738  goals/0005-strict-end-to-end-subset.md
 5feafa10e0c26f9a3fd590ccb6779333c70c33603f15d1aeab770c43c1b9d0a2  goals/0006-lazy-closures-paps-blackholes-cafs.md
@@ -6648,7 +6648,7 @@ a71d95982a98cc51db07b9060db97d48b4b37fb134eff9b95cf7517f22af723c  oracle/0002/ev
 21e3ae86ecb79710d572edf592db0cd3dcaacd12ccb6bc23a46410078890eb7e  oracle/0002/evidence/2026-09-06-periodic-review/FINDINGS.md
 65a318c1429787a671368d7008c47f18c73319cad8c458cb9a9ce5e40cc7d03f  oracle/0002/evidence/2026-09-06-rerun/ARMS.txt
 78aaca144535cd16e51c90dddc5635e27ddcfb3438d41f396ca886eb3e5c4e2c  oracle/0002/evidence/AC-STATUS-2026-09-06-superseded.md
-c85cc97f3125b160919ebb052948f7609a1a0d7c5a21c16e296ece8018cce7b1  oracle/0003/AC-STATUS.md
+da8281d4188d52ffabbbfdf5cb5ee321d9afc39a5ecec3f285fd0990ea4449bf  oracle/0003/AC-STATUS.md
 33e73648902cd0fd15e6a4c1b7707dc80b9b1586b8004e4d1eb7e13cec2cfa2c  oracle/0003/evidence/2026-09-06-ac-evidence-v2/AC-EVIDENCE.md
 8333d756b180396aa7293727991a9b8178c4998b20e57dc0ae4da003dfb23134  oracle/0003/evidence/2026-09-06-ac-evidence-v2/RECHECK-AT-0607d690.md
 2f8d9337b9a50cd514709938878ee16ae3b56719d259d0e0d280aed449228bb4  oracle/0003/evidence/2026-09-06-ac1-ac9-adversarial/FINDING.md
@@ -6721,6 +6721,7 @@ f49c7ae4bbf228285941adb4662387e7f52ec181f98441576871b28c2c955057  oracle/0003/ev
 f9f8a1c714a387bfc65b20be7a50cba5a095b8645265fb93941ab44208f08cc6  oracle/0003/evidence/2026-09-06-view-diff-integration/REVIEW.md
 2c9180657fc520bef12820f393f866ff94721f2805100b080a767c27660c2f44  oracle/0003/evidence/2026-09-07-ac10-round-19/FINDING.md
 0b69fc10d1492ed13c21e66df620dc3843365f381f2ec53d10c6b36a466afb05  oracle/0003/evidence/2026-09-07-ac10-round-20/FINDING.md
+c2b9c405c03ed4e532e6bc9f91bdf6924c54cb71c33f03f9bc67ef3214606570  oracle/0003/evidence/2026-09-07-ac10-round-21/FINDING.md
 c7d1950fc6e95ce8cac7423ae5f4db0f26c022aaf8519918c5864b206e522fa2  oracle/0003/evidence/2026-09-07-ac10-stopping-rule/STOPPING-RULE.md
 20f6d7cb67608b71f08984f00865b2275a8902640f3d5f1a16a1e39c17fa031f  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/FINDING.md
 c3274b51f86a475702df4563bdb63c9a6cd879c5216b245c009b14a8a8a3f159  oracle/0003/evidence/2026-09-07-ac5-four-absent-classes-measured/arity-invariant-measurement.txt
@@ -7168,7 +7169,7 @@ d01f8948ee04f8f94be892cbf9981f0330270bc7dbe06ae40a751637d7857be1  tests/foundati
 551c7d10de145debf176fed80dd5d8043fc183e73513749a740818ceccf739b5  tests/foundation/test_manifest.py
 ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829  tests/foundation/test_manifest_excludes_lease_state.py
 e66831045ce71ee406cbae03aba788d7ef454ea70a0cb21e797a62daccada505  tests/foundation/test_no_test_hides_after_main.py
-aa40fe7565f04febdc05bb5f1455ad7fca3ae039c324ce0e776fe850f1158a40  tests/foundation/test_normative_documents_frozen.py
+04c14efa2e74c2acb25ad6e532439c3b48c69ff72fef1f4fe0e3f0e52192014d  tests/foundation/test_normative_documents_frozen.py
 734a96709948943bdd5d9e4517f6d5e31530e4315bb0f1c8226376123508e244  tests/foundation/test_oracle.py
 db6c993ce6483e438a182ebae9d2caf22d66e1187bc8c3f692f0c14e5be12af7  tests/foundation/test_run_spike_gates.py
 8ac1e6241c2546b150614d52dfbd6dffad2f4ca00b48068d7481bf9c29f19669  tests/foundation/test_runner.py
