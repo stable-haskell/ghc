@@ -561,8 +561,8 @@
     },
     {
       "path": "handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md",
-      "bytes": 55539,
-      "sha256": "7160335e116d4d87bef426eaa7389552e0568946a42ae610ada3abcc7143e195"
+      "bytes": 58955,
+      "sha256": "0f39673aa8780911ef4beb83a582cfba8f8e88b7ba93168c3b97446cae5375ef"
     },
     {
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
@@ -33636,8 +33636,8 @@
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md",
-      "bytes": 11708,
-      "sha256": "e24502bea67e6533076552491aa7aea5122ec259a593dcaebecde37aa7051719"
+      "bytes": 11722,
+      "sha256": "c643e584e1281e8c3f198b0c41e47b50d1b0ba1588fd9e76fff7e619dc070e2a"
     },
     {
       "path": "oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T02-18-46.txt",

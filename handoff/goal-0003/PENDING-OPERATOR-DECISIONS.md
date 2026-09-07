@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0003 — fifteen decisions, four closed, eleven yours
+# Goal 0003 — sixteen decisions, four closed, twelve yours
 
 Read time: about four minutes. Everything else that could be closed has been.
 
@@ -893,8 +893,71 @@ three now have enough draws to say something narrow and true: *not reproducible
 outside a full gate run*, which points at cross-check interaction rather than
 at either test.
 
-**Nothing for you to decide here** beyond §8 and §13. Recorded because the
-population is what makes the next sighting interpretable.
+> ### CORRECTED — "cross-check interaction" was wrong, and the locus is found
+>
+> The paragraph above is superseded. Two things refute it:
+>
+> 1. **It reproduces without the full gate.** Running only the eight checks
+>    that precede d9c produced a slice2 failure at draw 14 of 16. Cross-check
+>    interaction is not required.
+> 2. **The failing module names its own defect.** The recovered tracebacks
+>    (`evidence/2026-09-07-gate-flake-rate/recovered-logs/`) show
+>    `OwnedClientCleanupIncomplete: … retained=True` and then
+>    `tearDownModule: owned-client reaper slots still active after slice2
+>    tests`. The module already asserts
+>    `owned_client_reaper_active_count() == 0`, and it fired.
+>
+> The defect is **a reaper slot that intermittently fails to drain**, inside
+> `test_d9c_p0_slice2_stable_supervisor`. `_REAPER` is a module-level global;
+> `retain_incomplete` refuses from four reachable branches and two of them read
+> exactly the state a leaked slot corrupts. That is why line 4555 says
+> `False is not true`: an earlier test left the global dirty.
+>
+> Which assertion fires depends only on which test leaks first — the leaker's
+> own `finalize`, the module teardown, or a later test. Six sightings at one
+> assertion made it look like one flaky test; it is **one defect with several
+> faces**, which is this tree's signature failure appearing in my own
+> investigation. I spent three hypotheses on scheduling, concurrency and
+> sub-`make` — environment theories — for leaked state that was in the module
+> the whole time.
+>
+> This does **not** merge the other two population members into it.
+> `test_default_callers_use_client_pgid_only` (0/170) and the ungated
+> `mkdir_race` (§13) remain separate until something links them.
+
+**One thing to decide** — see §16. The remaining step is proof of *which*
+branch and *which* leaking test, and both need a diagnostic added to a test
+file, which is a test change and therefore yours.
+
+## 16. Instrument the leaking reaper slot, or leave the gate at 25%
+
+**What is settled without you:** the flake's locus. A reaper slot in
+`test_d9c_p0_slice2_stable_supervisor` intermittently fails to drain, leaving
+the module-level `_REAPER` dirty for whatever runs next. Evidence: six
+recovered tracebacks plus a `tearDownModule` firing on the module's own
+`owned_client_reaper_active_count() == 0` guard. See §12a and
+`evidence/2026-09-07-gate-flake-rate/`.
+
+**What needs you:** the two steps to proof both require editing a test file.
+
+| | what it would add | why it is yours |
+|---|---|---|
+| **a** | log which of the four `False` branches `retain_incomplete` takes at line 4555 | a diagnostic inside a test |
+| **b** | assert drained state after *each* slice2 test, not only at module exit, to name the leaker | strengthens tests — allowed, but it is still a test change |
+
+Note (b) **strengthens** rather than weakens: today one leak anywhere is caught
+once at module exit, which is why the leaker is unknown. Per-test draining
+would name it on the first occurrence. The standing rule reserves test changes
+to you regardless of direction, so I have not made it.
+
+**If you decline both:** the gate keeps failing about one run in four, the
+cause stays recorded but unproven, and every future `17/17` remains a sample
+from that distribution rather than a clean result. That is a legitimate choice
+— it costs a re-run, not correctness — but it should be a choice, not a
+default.
+
+**Cost:** (a) is a few lines and throwaway. (b) is a `tearDown` addition to one
+module.
 
 ## 13. A test failing 45% of the time that no gate runs
 

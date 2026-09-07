@@ -196,7 +196,7 @@ section earlier, and I stopped reading the experiment at the point where it
 said what I wanted. The threshold was honest; stopping at it while the run
 continued was not. **Do not publish from a running experiment's prefix.**
 
-Prefix draws now: **1 failure in 15**. `P(<=1 in 14 | p=0.25) = 10%` — low, so
+Prefix draws, complete: **1 failure in 16** (6.25%). `P(<=1 in 14 | p=0.25) = 10%` — low, so
 the prefix may well be quieter than the full gate, but quieter is not silent.
 The eight-check prefix *does* reproduce a slice2 failure.
 

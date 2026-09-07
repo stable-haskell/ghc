@@ -109,7 +109,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
 08b777e05e4a7cd5660d6cf786ca16cbc8b512858a26cd6b29f3ade23adf7f2c  handoff/ghc-determinism/ghc-determinism.plan
 e1d24886207d93feebf7d8d097faeacde9ceb8c3e7c42b0b9dd8f80ea41f20ce  handoff/goal-0001/PENDING-OPERATOR-DECISION.md
-7160335e116d4d87bef426eaa7389552e0568946a42ae610ada3abcc7143e195  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
+0f39673aa8780911ef4beb83a582cfba8f8e88b7ba93168c3b97446cae5375ef  handoff/goal-0003/PENDING-OPERATOR-DECISIONS.md
 2d212d4c5bdfd3ba06993e023cea3784bab2c9195d6910d6af328135d3b7cb66  handoff/goal-0003/PROPOSED-WORDINGS.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
 8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b  inputs/02-integrated-architecture-baseline.md
@@ -6724,7 +6724,7 @@ c68d9da8d87bcd5b7c04c5102190cf33e00f7a7f8ad18af356e58acc993fe2e4  oracle/0003/ev
 a26ec0434de9e2c7f24ceffcd1adc36b5191c668360fad37f220c113023f32e4  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/FINDING.md
 4192da8c4f909c278133b1823e123a4de8cb053814fb0372f0d30c3d664b9848  oracle/0003/evidence/2026-09-07-flaky-gate-recheck/HOOK-INVESTIGATIONS.md
 da13f6b04a634b1f820704891572438d53446195976c5ddf6961b9af3adf47a1  oracle/0003/evidence/2026-09-07-gate-checks-can-fail/FINDING.md
-e24502bea67e6533076552491aa7aea5122ec259a593dcaebecde37aa7051719  oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md
+c643e584e1281e8c3f198b0c41e47b50d1b0ba1588fd9e76fff7e619dc070e2a  oracle/0003/evidence/2026-09-07-gate-flake-rate/FINDING.md
 745d0b31bb943f781c70093ba6ab23c2bc95be59552b412f679b7cf6b2f376a9  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T02-18-46.txt
 0eaaaafee5bdf4cc16214df0bdb2dd566dfedd37d55ca2e774cca6dfd41d7bca  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T03-24-45.txt
 498dc65e6224b3be1ff013f89e701ce5d272aff3fc7ea65ab5c0a8ec231acecf  oracle/0003/evidence/2026-09-07-gate-flake-rate/recovered-logs/failure-2026-09-07T06-48-52.txt
