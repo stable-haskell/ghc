@@ -20,7 +20,7 @@ satisfied by source presence or by an agent's report.
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | `test_lower.py` imports only `lowering.*` and `naming.*` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`, N=20, ~3/20, with an in-suite planted-leak positive control |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS | `test_sandbox.py` allowlist; measured 2026-09-07: parent 174 vars, child 10, three planted canaries reached nothing |
-| 10 | no unresolved critical/high finding | **OPEN** | independent adversarial review in flight |
+| 10 | no unresolved critical/high finding | **NOT MET** | JVM-axis review: 2 HIGH (case-fold class collision, unbounded `methods_count`), repair in flight; security-axis review still running |
 
 ## AC2 — the bound, stated exactly
 
@@ -68,6 +68,18 @@ The verdict is PASS-WITH-BOUND, not PASS: ~40 enumerated forms bound the
 defect rate at ~3/40. The minimum code margin is 11 bytes, at `RETURN 0` —
 thin enough that a later change could erase it without any test noticing.
 
-## Not yet answerable
+## AC10 — not met at this commit
 
-AC10. The independent adversarial review is in flight.
+The JVM-axis review returned 2 HIGH. Both are confirmed, both are real, and
+neither is an evasion of a declared bound:
+
+* a case-fold class collision silently swaps compiled code between two
+  legal Haskell module names (`Xml` / `XML`), reproduced by the governor;
+* `methods_count` is a `u2` that no budget check bounds.
+
+Repair 6 is in flight; both fixes are refusals, not capability. A second
+review on the security axis is still running, so this row cannot close even
+when repair 6 lands — AC10 asks for *no unresolved* HIGH, and one reviewer's
+silence is not the other's verdict.
+
+Goal 0004 does not complete at this commit.
