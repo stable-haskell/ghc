@@ -117,3 +117,48 @@ Every one of those digest updates is mechanical and I have done each before;
 the reason they are listed is that §7 and §10 are **not** one-line changes
 once the freeze is accounted for, and a decision sheet that implied otherwise
 would be mispricing them the way I mispriced §5.
+
+
+---
+
+## §11 / AC10 — threat model. **Drafted by the Fable reviewer, not by me.**
+
+Fable blocked option A partly on authorship: *"a criteria revision and its
+supporting measurement should not both come from the guard's author."* I wrote
+the guards, so I am the wrong author for this sentence. The text below is the
+reviewer's own, quoted from its verdict, so that objection does not attach to
+it. Evidence: `oracle/0003/evidence/2026-09-07-fable-review-decision-11/`.
+
+It is not adopted. It is here to be approved, edited or rejected.
+
+> R1.6 is checked at two levels. (i) Syntactic scans over tracked `*.py` under
+> `patches/ghc`, `scripts/`, `spikes/`, `nix/` (`test_single_model.py`); their
+> bound is any construction they do not enumerate, and that bound is extensible
+> by reading them. (ii) A runtime check (`test_cli_surface.py`) that the
+> subcommand set advertised by `jstg --help` equals the pinned set and that each
+> subcommand, run with default options on the frozen bundle, writes stdout that
+> is UTF-8 with no control byte other than LF and TAB. It does not read stderr,
+> does not exercise options, does not observe files written, and does not
+> distinguish text-armoured payloads from v1 text. A finding inside a stated
+> bound is recorded as a BOUND. A finding that a surface inside (ii)'s coverage
+> emits a second encoding, or that a stated bound is reachable by a plausible
+> non-adversarial change, is a HIGH.
+
+**Two amendments this session's work forces on that text**, offered so it is not
+adopted stale:
+
+1. Clause (ii) now understates the instruments. Since Fable wrote it, three more
+   landed: exact-bytes goldens over stdout **and stderr** across every pinned
+   option, an import audit recording loads **as they happen**, and an argument
+   surface read from the parser with argparse asserted as the sole dispatcher.
+   The "does not read stderr / does not exercise options" clauses are no longer
+   accurate.
+2. It should name what the adversarial round left **open**: option *values*
+   (F4), a codec inside a permitted module (F5), an environment trigger (F6),
+   and `test_`-named files (F7). F5 and F6 are structural — a behavioural
+   instrument cannot see a branch nothing takes — and saying so is the
+   difference between a stated bound and a hopeful one.
+
+Fable's own separate note, which stands regardless of the option chosen:
+`V1_SUBCOMMANDS` includes `fuzz`, and the spec never mentions fuzz, so the pin
+is *"the subcommands the tool ships"*, not *"the subcommands v1 defines"*.
