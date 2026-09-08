@@ -99,7 +99,14 @@ check. Both are inside the existing census budget.
 > before any work starts, and no phase may begin that cannot finish inside
 > what remains.
 
-### The rules
+### The rules — **PROPOSED, NOT IMPLEMENTED**
+
+`run_verification.sh` as it stands still computes budgets in the shell and
+still performs dynamic helper reads. Rules 4, 5 and 6 below describe what the
+design asks for; they are **not** a description of the current source. Saying
+otherwise in an earlier revision was the same claim-versus-source mismatch
+this work keeps producing.
+
 
 1. **One monotonic baseline**, taken before argument parsing. Wall clock is
    forbidden: an NTP step or DST change moves it.
@@ -152,9 +159,14 @@ Stated because the previous six attempts each claimed more than they held.
   find. A signal mask does not fix this: `pthread_sigmask` covers only the
   calling thread while the reaper thread runs, CPython still schedules the
   handler on the main thread, and the child inherits the block and could
-  ignore SIGTERM. Closing it needs the ledger entry written **before** the
-  fork — reserving the token first and recording the pgid second, so the
-  token is discoverable even when the pgid never arrives.
+  ignore SIGTERM. Reserving the token before the fork is **not sufficient** — final review,
+  finding 4. Reservation makes intent discoverable, but a child can exist
+  before it executes its token-bearing image, so a controller death leaves a
+  child that no scan can see and that UNRESOLVED does not terminate. Closing
+  this needs a full launch and publication handshake, defined
+  pre-acknowledgement controller-death behaviour, pending-reservation
+  handling, an independent anchor lifetime cap, and cleanup of processes that
+  become visible after the first scan.
 * **Controller KILL.** Nothing in-process survives SIGKILL. The external
   wrapper and reaper exist for this and are themselves not sound until this
   design is implemented.
@@ -202,7 +214,15 @@ status alone.
 
 ## The cases as code
 
-`driver-selftest/test_ownership_spec.py` encodes all fifteen. It is **red by
+`driver-selftest/test_ownership_spec.py` is an **UNRUN, INCOMPLETE SKETCH**,
+not executable red evidence, and it is written against a mechanism that has
+since been rejected. Do not run it and do not repair it in place. Known
+defects in the sketch itself: `sleep 120 <token>` is not a valid `sleep`
+invocation; most cases assert on a return code rather than on the observable
+that decides them (was a child signalled, was it left alone); `p.kill()`
+targets leaders only and there is no outer `finally` reaping the sessions the
+file creates; and cases 9-15 are unconditional TODO failures rather than
+tests. It is retained only as a record of the case list. It was **red by
 design and unrun**: `owns_group` returns `False`, so every case needing a reap
 fails, and the seven deadline cases are explicit TODOs against the wrapper
 harness. The file is the specification, written before the implementation, so

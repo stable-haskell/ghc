@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 15929,
-      "sha256": "63f33852fe1ff27bdd0aaa06a39dd7c42c7362b6f409571a96e6e4d241133be7"
+      "bytes": 16566,
+      "sha256": "70ad8365fadd0cf5a2f84df6f78b556da3e09521f329e46de8c5c3df83ad9fd1"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34541,8 +34541,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md",
-      "bytes": 12657,
-      "sha256": "22c32296c4503fd638e26776d7be3a8ba55277fe8d2274b718e48a49c416f853"
+      "bytes": 13984,
+      "sha256": "d86c3279035b9e69c8400ac05f1da00fca99699e0879e1ce6c014c47d37124de"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
