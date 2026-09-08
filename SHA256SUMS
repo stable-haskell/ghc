@@ -6904,7 +6904,7 @@ d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766  oracle/0004/ev
 22f8f1478c265977ffd9a988b01a24a2ed837b0cc613feab1cb9b6aacffaad7a  oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.log
 8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a  oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch
 d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d  oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch
-4da237dbdf81a0ce7bb954a9ebec085206994c3bb135258381b24e3a59b30c33  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
+741366e976a8414078a59a0182731154ae22a0ca752f51a8f7443e1cab30555d  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
 21c843f56bf97ac41ca8d46ab402199479066aa0fa1e4ac6a7af5c39557defa4  oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md
 7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187  oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch
 53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py

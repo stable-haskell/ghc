@@ -99,8 +99,51 @@ green (regression proves nothing), and the control failed for any other
 reason (infrastructure — the run is void, keep the export). Only the first is
 success.
 
-No rewrite until the independent review reports; racing it would produce a
-third draft reviewed against a moving target.
+**Four further defects from the completed review:**
+
+* exception and `KeyboardInterrupt` paths close only the log, **leaving the
+  new-session child group alive** — the driver would exit while its work ran on;
+* the timer path never waits or reaps after `KILL`, so zombies survive;
+* a **`ps` failure is read as an empty group**, so a transient failure of the
+  liveness probe reports the job finished. That is the same shape as reading
+  an empty `tmux` capture as a delivered message;
+* **Sequence C combines both patches in one export** while the prose promises
+  separate ones — so an R06 failure and a MEDIUM-R failure would be
+  indistinguishable, which is the entire reason separate exports were
+  specified.
+
+## The mutation control was mis-specified — my error, not the driver's
+
+I wrote that the work-wide mutation reddens **only** the trust-anchor
+regression. That is wrong. Reverting the scratch grant to work-wide also
+necessarily fails:
+
+* the write-scope assertion `assertIn(_allow_write_work(scratch), profile)`
+  in `test_writes_outside_work_are_denied_and_work_write_succeeds`, and
+* the accepted-scratch case of `test_write_scratch_boundary_is_enforced`.
+
+So a whole-module `test_sandbox` run under that mutation **cannot** be
+specified as "one test red". A count of failures would tell us nothing about
+whether the trust-anchor regression is sensitive.
+
+**Corrected control:** run a **named selection**, not the module, and
+validate **per test**:
+
+    nix develop --offline -c python3 -m unittest \
+      backend.tests.test_sandbox.SandboxTests.test_the_trust_anchors_are_not_writable_but_scratch_is \
+      backend.tests.test_sandbox.SandboxTests.test_profile_does_not_allow_slash_or_all_tmpdir
+
+* the trust-anchor test **must FAIL** — the negative;
+* `test_profile_does_not_allow_slash_or_all_tmpdir` **must PASS** — the
+  positive, unaffected because it builds a profile with no `write_scratch`;
+* **zero errors.** An error is not a red; the run is void and the export is
+  kept.
+
+Sensitivity is never inferred from a nonzero exit. The verdict reads the two
+named outcomes, or it is not a verdict.
+
+No rewrite until these are all addressed together; racing the review produced
+one draft already reviewed against a moving target.
 
 **How each defect is addressed**
 
