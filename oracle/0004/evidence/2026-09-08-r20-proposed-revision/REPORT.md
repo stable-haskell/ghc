@@ -128,3 +128,34 @@ already provide separate checks. The patch tightens eligibility only —
 condition 2 now requires canonical additive regeneration with every
 pre-existing entry byte-identical — so a commit that rewrites history in
 those files is simply not an attestation and forces a round as normal.
+
+## Delta review at `b1720137` — three defects resolved, five clarifications
+
+Report: `.agent-runs/codebase-review-2026-09-08/r20-delta-review-b1720137.md`.
+The reviewer confirmed the two termination traces and the manifest gap are
+resolved, and was explicit that **it does not claim a completion bypass**.
+Five clarifications are folded into `r20-revision.patch` (v2, 2 hunks, +53):
+
+1. **The contradicting sentence is amended.** Line 112 still read *"any
+   commit landing after the round that cleared it"* forces a round. Left
+   alone, that contradicts the attestation clause outright. It now reads
+   "any commit other than a qualifying attestation".
+2. **Coordinator review is named for what it is.** An attestation is owed no
+   further *adversarial round*, but still gets ordinary coordinator review
+   before integration — the governor reads the report and satisfies itself
+   the content is sound. That is not a round and does not count as one.
+3. **What structure can and cannot do.** The four conditions preserve the
+   reviewed tree and make a change mechanically checkable. They cannot
+   establish that a report's counts or verdicts are accurate; only a reader
+   can. The clause says so, and says it is not a completion bypass.
+4. **The derived `file_count` increase is permitted**, since it is computed
+   rather than authored, while every pre-existing entry stays byte-identical.
+5. **The normative-pin procedure is included.** Both this revision and a
+   budget amendment change files pinned by
+   `test_normative_documents_frozen.py`. The procedure recomputes the digest
+   *the way that test computes it* — `sha256` after `_normalise`, first 16
+   hex — and updates `NORMATIVE_DOCS` in the same commit, naming which pin
+   moved and why. **The guards are not disabled**; the pin moves visibly.
+
+Point 5 matters beyond bookkeeping: I have mis-derived that digest once
+already by hashing the raw file instead of the normalised text.

@@ -18,7 +18,7 @@
  2. **Every MEDIUM is either closed or declared** in the module docstring or
     `AC-STATUS.md`, with the measurement behind it, so a later reader can
     re-derive the decision without this session's context.
-@@ -98,6 +105,38 @@
+@@ -98,6 +105,60 @@
  When both hold, AC10 is PASS-WITH-BOUND and the bound is the union of the
  two rounds' stated coverage — not a claim of absence.
  
@@ -30,7 +30,8 @@
 +   `MANIFEST.json` and `SHA256SUMS`;
 +2. it MODIFIES no existing file except those two manifests, and those two
 +   only by canonical additive regeneration — every pre-existing entry
-+   byte-identical, additions only;
++   byte-identical, additions only. The derived `file_count` necessarily
++   increases; that is permitted, since it is computed rather than authored;
 +3. it touches nothing under `oracle/expected/`, `oracle/protected/`,
 +   `oracle/*/contract.json`, `oracle/*/src/`, `goals/`, `docs/adr/`,
 +   `docs/spec/`, `docs/policy/`, `docs/testing/`, `sources/manifest.json`,
@@ -39,8 +40,15 @@
 +   inputs, expected results, acceptance criteria, classifications or source
 +   pins.
 +
++The clause below that says *"any commit landing after the round that cleared
++it forces another round regardless"* is amended to read **"any commit other
++than a qualifying attestation"**. Without that, the two clauses contradict.
++
 +**An attestation does not force another round, and is not itself owed a
-+later review.** It is append-only over a tree already reviewed, so it cannot
++later adversarial review.** It still receives ORDINARY COORDINATOR REVIEW
++before integration — the governor reads the report and satisfies itself that
++its content is sound. That is not a round and does not count as one; it is
++the same reading any commit gets. It is append-only over a tree already reviewed, so it cannot
 +alter what was reviewed; clause 3 excludes every path that could weaken
 +acceptance without touching code; and clause 2 makes manifest changes
 +mechanically checkable rather than a matter of judgement.
@@ -53,6 +61,20 @@
 +
 +A commit failing any of the four conditions is an ordinary commit and forces
 +a round as normal.
++
++**What this does and does not establish.** The four conditions are
++structural: they preserve the reviewed tree and make the change mechanically
++checkable. They **cannot** establish that a report's counts or verdicts are
++accurate — only a reader can, which is what coordinator review is for. This
++clause is not a completion bypass and must not be cited as one.
++
++**Frozen documents.** This revision and any budget amendment both change
++files pinned by `tests/foundation/test_normative_documents_frozen.py`. The
++procedure is to apply the change, recompute the affected digest **the way
++that test computes it** — `sha256` of the text after `_normalise`, first 16
++hex characters — and update `NORMATIVE_DOCS` in the same commit, saying in
++the message which pin moved and why. The guards are not disabled or
++bypassed; the pin moves deliberately and visibly.
 +
  ### What does not stop the rounds
  

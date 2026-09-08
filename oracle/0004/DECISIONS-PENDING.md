@@ -15,7 +15,7 @@ carries executable test edits, so §5 as written forces another round. Clause
 ## 1. MEDIUM-R — may I change two assertions?
 
 **Artifact**: `evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch`
-(9 hunks, 247 lines; `git apply --check` clean — syntax only). **Seven**
+(9 hunks, 247 lines; `git apply --check` clean — syntax only). **Six**
 superseded drafts under `superseded/`, each named for the defect that
 superseded it: INCOMPLETE, NO-CALLSITE, NO-REGRESSION, WRONG-METHOD,
 SIZE-ONLY, MISSED-959.
@@ -75,7 +75,7 @@ an incomplete export; neither says what the correction breaks.
 ## 3. R20 — invalidating revision to §5?
 
 **Artifact**: `evidence/2026-09-08-r20-proposed-revision/r20-revision.patch`
-(2 hunks, +34/-2; `git apply --check` clean).
+(2 hunks, +53; `git apply --check` clean).
 
 **Asks**: amend `docs/testing/GOAL-0004-FREEZE.md` §5 so a round over an
 unchanged tree counts when it re-runs the suite in a clean export and
@@ -96,7 +96,10 @@ declared, a HIGH still resets the count. Attestations exclude
 visible needs an explicit invalidating revision, and the freeze is in the
 normative frozen set. I will not apply it.
 
-**Yes** -> §5 becomes satisfiable either way.
+**Yes** -> §5 becomes satisfiable either way. Applying it also moves a
+normative pin: recompute the digest as `test_normative_documents_frozen.py`
+does — `sha256` after `_normalise`, first 16 hex — and update
+`NORMATIVE_DOCS` in the same commit. The guard is not disabled.
 **No** -> AC10 cannot be decided by any number of further rounds.
 
 ---

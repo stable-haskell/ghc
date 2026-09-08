@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7555,
+  "file_count": 7556,
   "files": [
     {
       "path": ".envrc",
@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 6339,
-      "sha256": "30568b76d5f4196fb2454cded11f3adfd1b5d4fafd7d30f3fa8477092fea5f73"
+      "bytes": 6565,
+      "sha256": "cc70cd610277f89a9f6e444a5fe646b051960ef8f22d9199529a9ad55e9b4b57"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34531,13 +34531,13 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
-      "bytes": 6977,
-      "sha256": "20fc98b176705134868e51ae737800cd345b4cc3605f7ad1f316c19da4437bdd"
+      "bytes": 8937,
+      "sha256": "21c843f56bf97ac41ca8d46ab402199479066aa0fa1e4ac6a7af5c39557defa4"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch",
-      "bytes": 3035,
-      "sha256": "549e9a54e417d7ff3b1b0ceec512b320ee67d84e39d57677ea8a582c14f90203"
+      "bytes": 4505,
+      "sha256": "7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch",
@@ -34548,6 +34548,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-narrowed-PROSE-NONTERMINATING.txt",
       "bytes": 2314,
       "sha256": "e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-revision-v1-NO-CLARIFICATIONS.patch",
+      "bytes": 3035,
+      "sha256": "549e9a54e417d7ff3b1b0ceec512b320ee67d84e39d57677ea8a582c14f90203"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",
