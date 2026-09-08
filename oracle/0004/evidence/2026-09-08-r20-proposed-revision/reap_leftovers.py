@@ -49,6 +49,11 @@ def load_groups(path: Path) -> tuple[dict[int, str], list[str]]:
         raw = json.loads(path.read_text())
     except (OSError, ValueError) as e:
         return {}, [f"registry unreadable: {e}"]
+    # A list, string or number at the root would raise on .get and exit 1,
+    # which the wrapper reads as LEFTOVER -- a wrong verdict, not a crash.
+    # Every malformed root shape is UNRESOLVED.
+    if not isinstance(raw, dict):
+        return {}, [f"registry root is {type(raw).__name__}, not an object"]
     live = raw.get("live_groups")
     if not isinstance(live, dict):
         return {}, ["registry has no live_groups object"]
@@ -80,12 +85,16 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     registry = args.attempt_dir / "registered-groups.json"
-    groups, problems = load_groups(registry)
     results: dict[str, str] = {}
+    groups: dict[int, str] = {}
+    problems: list[str] = []
     deadline = Deadline(args.cap)
 
     try:
+        # Inside the guard: reading the registry is I/O on a path that may
+        # itself be wedged, and it was previously outside every bound.
         with HardDeadline(deadline):
+            groups, problems = load_groups(registry)
             for pgid, name in sorted(groups.items()):
                 state, _ = census(pgid)
                 if state == EMPTY:

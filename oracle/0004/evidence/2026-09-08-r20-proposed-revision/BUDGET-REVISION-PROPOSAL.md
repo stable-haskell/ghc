@@ -13,6 +13,11 @@ asked for, to be added to `goals/0004-jvm-bytecode-backend-kernel.md` under
 > spendable only on the sequences named in
 > `oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md`.
 > It may not be spent on `make ready`, `make check`, or a discovery sweep.
+> The job is bounded at **3030 seconds of wall clock**, measured from the
+> wrapper's start to its exit: 2700s external TERM plus a 60s KILL grace for
+> the driver, then 240s plus a 30s KILL grace for the cleanup reaper. That
+> number is the whole of what is asked for; the driver's internal 2400s
+> aggregate and 180s cleanup budget sit inside it.
 > No acceptance criterion, threshold or classification changes.
 
 Until that text is committed, no run below is authorised.
@@ -337,3 +342,29 @@ where the driver did not get to run its own.
 
 Still NOT READY: draft 5 has not been reviewed, and `reap_group`,
 `HardDeadline` and the real-subprocess path remain untested by anything.
+
+
+## The cap arithmetic was wrong, and the reaper was not unconditional
+
+Two corrections to the wrapper, both found in static review:
+
+* it claimed a 2940s total. That dropped **both** KILL graces. The worst case
+  is 2700 + 60 for the driver and 240 + 30 for the reaper: **3030s**. The
+  amendment above now binds 3030s explicitly, because the request must not
+  grow quietly behind the in-process 2400s number — those are different
+  quantities and only the wall-clock one bounds the machine.
+* "the reaper runs unconditionally" was **false**. There was no trap, so
+  cancelling the wrapper left the `timeout`, the controller and the child
+  sessions alive and never invoked the reaper — stranding precisely what the
+  reaper exists for. The wrapper now traps INT, TERM and HUP, owns the
+  cancellation (TERM the controller, bounded wait, KILL), runs the reaper on
+  that path too, preserves both statuses, and reports a distinct CANCELLED
+  verdict rather than folding cancellation into a pass or a failure.
+
+And one in the reaper: `load_groups` and its JSON read happened **before**
+the deadline was established, so the one read that can hang was the one read
+outside every bound. It now runs inside the guard. A non-object JSON root
+(`[1,2]`, `"x"`, `7`, `null`) reached `raw.get` and raised `AttributeError`,
+exiting 1 — which the wrapper reads as **LEFTOVER**. A wrong verdict, not a
+crash. Every malformed root shape is now UNRESOLVED; all six shapes check
+out against the pure guard.
