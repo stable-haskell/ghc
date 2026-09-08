@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7552,
+  "file_count": 7553,
   "files": [
     {
       "path": ".envrc",
@@ -34521,18 +34521,23 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
-      "bytes": 4712,
-      "sha256": "b1f4854b7d8b633f6809baf5e4290fab883c31aeda801fd02478d9759db694f5"
+      "bytes": 6977,
+      "sha256": "20fc98b176705134868e51ae737800cd345b4cc3605f7ad1f316c19da4437bdd"
     },
     {
-      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-narrowed.patch.txt",
-      "bytes": 2314,
-      "sha256": "e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b"
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch",
+      "bytes": 3035,
+      "sha256": "549e9a54e417d7ff3b1b0ceec512b320ee67d84e39d57677ea8a582c14f90203"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch",
       "bytes": 2160,
       "sha256": "46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-narrowed-PROSE-NONTERMINATING.txt",
+      "bytes": 2314,
+      "sha256": "e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",

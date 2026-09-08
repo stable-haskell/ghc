@@ -1,0 +1,59 @@
+--- a/docs/testing/GOAL-0004-FREEZE.md
++++ b/docs/testing/GOAL-0004-FREEZE.md
+@@ -89,8 +89,15 @@
+ 
+ 1. **Two consecutive rounds return no HIGH finding in the code**, each round
+    reviewing every commit landed since the previous one — including the
+-   repairs made in response to it. A round that reviews only unchanged code
+-   does not count toward the two.
++   repairs made in response to it.
++
++   A round over a range containing no code change **does** count, provided
++   it re-runs the authoritative suite in a clean export of the pinned commit
++   and re-executes the controls behind any instrument the previous round's
++   repairs touched. Independent review of unchanged code produces new
++   evidence — round 7 found three record defects and two stale citations in
++   code round 6 had already passed — and requiring a code change to make a
++   round countable would reward churn.
+ 2. **Every MEDIUM is either closed or declared** in the module docstring or
+    `AC-STATUS.md`, with the measurement behind it, so a later reader can
+    re-derive the decision without this session's context.
+@@ -98,6 +105,38 @@
+ When both hold, AC10 is PASS-WITH-BOUND and the bound is the union of the
+ two rounds' stated coverage — not a claim of absence.
+ 
++### Review attestations (added by revision; see R20)
++
++A commit is an **attestation** when ALL hold:
++
++1. it ADDS files only under `oracle/<goal>/evidence/<date>-<name>/`, plus
++   `MANIFEST.json` and `SHA256SUMS`;
++2. it MODIFIES no existing file except those two manifests, and those two
++   only by canonical additive regeneration — every pre-existing entry
++   byte-identical, additions only;
++3. it touches nothing under `oracle/expected/`, `oracle/protected/`,
++   `oracle/*/contract.json`, `oracle/*/src/`, `goals/`, `docs/adr/`,
++   `docs/spec/`, `docs/policy/`, `docs/testing/`, `sources/manifest.json`,
++   `profiles/`, or `state/goal-state.json`;
++4. its added files are review reports and their raw artifacts — never oracle
++   inputs, expected results, acceptance criteria, classifications or source
++   pins.
++
++**An attestation does not force another round, and is not itself owed a
++later review.** It is append-only over a tree already reviewed, so it cannot
++alter what was reviewed; clause 3 excludes every path that could weaken
++acceptance without touching code; and clause 2 makes manifest changes
++mechanically checkable rather than a matter of judgement.
++
++This is the terminal clause. An earlier draft said an attestation would
++receive "semantic review in the following round", which does not terminate:
++that round's own report is a new attestation, owed review by the next, and so
++on. Verification here is **structural and checkable by the properties above**,
++which any later reader can re-derive without a further round.
++
++A commit failing any of the four conditions is an ordinary commit and forces
++a round as normal.
++
+ ### What does not stop the rounds
+ 
+ * The suite going green. It has gone green over fifteen HIGH findings.

@@ -90,3 +90,41 @@ cannot be edited with the gate green. Changing a goal's criteria after
 results are visible requires an **explicit invalidating revision**, which is
 an operator act. Applying this myself would be the governor rewriting the
 rule that judges the governor's work.
+
+## Revision patch — mechanically applicable, still unaccepted
+
+`r20-revision.patch` replaces the prose draft. `git apply --check` passes; 2
+hunks, +34/-2, repository-relative. **Not applied**: `GOAL-0004-FREEZE.md` is
+in the normative frozen set, and changing a goal's criteria after results are
+visible requires an explicit invalidating revision, which is an operator act.
+
+An independent read-only policy reviewer confirmed two termination traces the
+prose draft did not close. Its report is retained at
+`.agent-runs/codebase-review-2026-09-08/r20-policy-review-cb9883f3.md`.
+
+**Trace 1 — clause 1 was never amended.** The narrowed prose added an
+attestation clause but left lines 90-93 intact, including *"a round that
+reviews only unchanged code does not count toward the two."* So a second
+independent round over an unchanged tree remained uncountable and the
+predicate still could not be satisfied without a code change. The patch now
+edits that sentence directly: such a round **does** count, provided it
+re-runs the authoritative suite in a clean export of the pinned commit and
+re-executes the controls behind any instrument the previous round's repairs
+touched.
+
+**Trace 2 — "semantic review in the following round" does not terminate.**
+After the second clean round R2, its attestation A2 was owed review by R3,
+whose report A3 would be owed R4, and so on. Deferring the obligation is not
+discharging it. The patch makes verification **structural**: an attestation
+satisfying the four conditions is not owed a later review at all, because
+those conditions are checkable by any later reader without a round.
+
+**Manifest handling — a proposal gap, not a gate bypass.** The reviewer was
+explicit and the distinction is preserved here: unconstrained
+`MANIFEST.json` / `SHA256SUMS` edits were a weakness *in my proposal's
+eligibility conditions*, **not** an established hole in the gate.
+`scripts/validate_handoff.py:373-388` and `scripts/update_hashes.py:78-91`
+already provide separate checks. The patch tightens eligibility only —
+condition 2 now requires canonical additive regeneration with every
+pre-existing entry byte-identical — so a commit that rewrites history in
+those files is simply not an attestation and forces a round as normal.
