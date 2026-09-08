@@ -72,8 +72,15 @@ consecutive count is zero.
      declared with its measurement. The patch changes two production
      assertions and needs explicit approval.
    * **R06** (decision 2) — declared; consequence unmeasured. Measuring it is
-     sequence A, which now **fits the proposed budget** (1710s against 2220s
-     admissible) and needs no budget revision.
+     sequence A, which **fits** the proposed budget (1710s against 2220s
+     admissible).
+
+     **Correction.** Fitting the budget does **not** replenish the exhausted
+     infrastructure retry count in `RESOURCE-BUDGETS.md`. An additional
+     attempt still requires the committed budget disposition that document
+     demands, made BEFORE the run. Sequence A fitting removes one obstacle
+     (the plan is admissible); it does not remove the other (the retry
+     allowance is spent). Both are needed.
 6. **Then AC10 is PASS-WITH-BOUND** and all ten criteria are settled.
 7. **Then the per-goal completion ritual**, verbatim from the goal file:
    fresh read-only adversarial review → gates green in the MAIN tree with real
@@ -96,6 +103,19 @@ because no active goal may touch them.
 
 **The owed gate rerun** (after the metadata-only history correction) is an
 `AGENTS.md` obligation, not an AC10 clause. Still outstanding.
+
+## Scope: AC10 is not repository completion
+
+AC10 is narrow — *"no unresolved critical/high verifier, classloader,
+determinism, or ABI finding"* in this goal's artifact. Satisfying it settles
+**Goal 0004's tenth criterion**. It does not mean the repository is complete,
+the gates are green, or the open HIGH findings elsewhere are resolved.
+
+Distinct and still outstanding regardless of AC10: the seven repository-wide
+HIGHs; the gate rerun owed after the metadata correction; a full green gate in
+the MAIN tree, which the completion ritual requires separately; and the review
+tag withheld at 108 commits. **Do not read a runtime goal badge, or an AC10
+verdict, as repository completion.**
 
 ## The critical-path summary
 

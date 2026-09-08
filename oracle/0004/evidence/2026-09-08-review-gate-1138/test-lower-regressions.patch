@@ -1,0 +1,68 @@
+--- a/backend/tests/test_lower.py
++++ b/backend/tests/test_lower.py
+@@ -907,3 +907,65 @@
+ 
+ if __name__ == "__main__":
+     unittest.main()
++
++
++class TerminatorAndTagValueTests(unittest.TestCase):
++    """Regression cover for the two HIGHs found by the review at 108 commits.
++
++    Each is a NEGATIVE control in the goal file's sense: it fails when the
++    defect is reintroduced. Reproduced at the IR level before the repair --
++    current source ACCEPTS all three and produces sequel ops after a
++    terminator, or two alts on one dispatch value.
++    """
++
++    P = "0" * 64
++
++    def test_terminating_scrutinee_without_binder_is_refused(self):
++        """HIGH 1(a). `Case.bound` defaults to None, so the old guard --
++        `_value_slot`, called only when a binder exists -- was never consulted.
++        Pre-repair this lowered to OpCase, OpLit, OpReturn: two sequel ops at
++        an unreachable PC."""
++        b = Binding(identity="C1Prim.addPrim", slots=("x",),
++            body=Case(scrutinee=Case(SlotRef("x"),
++                        alts=(("0#", Ret((Lit("1#"),))),
++                              ("__DEFAULT", Ret((Lit("2#"),))))),
++                      alts=(("__DEFAULT", Ret((Lit("99#"),))),)))
++        with self.assertRaises(Refusal) as cm:
++            lower(b, self.P)
++        self.assertIn("unreachable", str(cm.exception))
++
++    def test_terminating_ret_scrutinee_is_refused(self):
++        """HIGH 1(b). A `Ret` scrutinee has NON-empty dests, so emptiness of
++        `dests` could not express the property. Pre-repair: OpReturn, OpLit,
++        OpReturn."""
++        b = Binding(identity="C1Prim.retSeq", slots=("x",),
++            body=Case(scrutinee=Ret((SlotRef("x"),)),
++                      alts=(("__DEFAULT", Ret((Lit("7#"),))),), bound="y"))
++        with self.assertRaises(Refusal) as cm:
++            lower(b, self.P)
++        self.assertIn("unreachable", str(cm.exception))
++
++    def test_case_tags_equal_by_value_are_refused(self):
++        """HIGH 2. `_int_hash_as_java_long` admits leading zeros and
++        `Emit.emitCase` dispatches through `Long.parseLong`, so 7# and 07# are
++        ONE target and the second body would be dead. Text membership could
++        not express it."""
++        for a, c in (("7#", "07#"), ("0#", "-0#"), ("0#", "00#")):
++            with self.subTest(pair=(a, c)):
++                b = Binding(identity="C1Prim.dupTag", slots=("x",),
++                    body=Case(SlotRef("x"),
++                              alts=((a, Ret((Lit("1#"),))),
++                                    (c, Ret((Lit("2#"),))),
++                                    ("__DEFAULT", Ret((Lit("3#"),))))))
++                with self.assertRaises(Refusal) as cm:
++                    lower(b, self.P)
++                self.assertIn("duplicate case tag value", str(cm.exception))
++
++    def test_distinct_tag_values_are_still_admitted(self):
++        """Positive control: the repair must not refuse legitimate alts."""
++        b = Binding(identity="C1Prim.okTags", slots=("x",),
++            body=Case(SlotRef("x"),
++                      alts=(("7#", Ret((Lit("1#"),))),
++                            ("8#", Ret((Lit("2#"),))),
++                            ("__DEFAULT", Ret((Lit("3#"),))))))
++        self.assertIsNotNone(lower(b, self.P))

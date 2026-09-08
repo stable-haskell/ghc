@@ -6848,7 +6848,7 @@ a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/ev
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 6ae9c094214e9b58825f35a6b4143efed965b2ce95ebd39663c8f1bb5b4da3b0  oracle/0004/AC-STATUS.md
 215a1aeb4545a4d5032a7c02ed7019e0272e57fe596723e0d4bb921890d6af42  oracle/0004/DECISIONS-PENDING.md
-a6a4782886dca4fea01ddbf403f79a34b890c4c7b5585fa827340a93651d36e7  oracle/0004/PATH-TO-COMPLETION.md
+36ad7dd6e01f945b027ce9046e80c9812381bffd629e2f11126ee51331891799  oracle/0004/PATH-TO-COMPLETION.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6935,7 +6935,10 @@ e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b  oracle/0004/ev
 e0ad759c4e1627f1ec709a78a2f28532b15c1a7ecd0def1729e0d2920738c1a2  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/reap_leftovers-REJECTED.sh
 53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/run_bounded-REJECTED-2.py
 b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c  oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md
+7132386bba6718ea27c61bce925b1da6cfd3a54846e82c710e9921fb7754fe25  oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md
 3934c458504c8832c21b0d805c9412e8d504d451c0f4a16d514ea375e3e90308  oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md
+4b6dcefd1ab0452f63d2a304c772a6dbc1db4c20aaa7ec6d0a44426c774b6c1c  oracle/0004/evidence/2026-09-08-review-gate-1138/lower-high1-high2.patch
+9e03833aa83750c30bd1d2344c7cfbf301740d1e024fe3a9c876808124dd745d  oracle/0004/evidence/2026-09-08-review-gate-1138/test-lower-regressions.patch
 4676fa8de3584b235a25be4a37b6ac2ce80b02b175190c2bf188e85d2004d7f4  oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md
 35f5bde6b63d1317f13d6080a9269d0998d00042137fd0c9186ec14b08a87f14  oracle/0004/evidence/2026-09-08-test-count-correction/REPORT.md
 cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e  oracle/0004/evidence/2026-09-08-tree-wide-review-49/REPORT.md
