@@ -1,0 +1,19 @@
+  PASS  short command completes clean  [rc=0 state=completed]
+  PASS  its group is gone from the registry
+  PASS  overrun is reported as timeout  [state=timeout]
+  PASS  timeout is enforced near the budget, not the command length  [6.7s for a 60s command with a 4s budget]
+  PASS  the GRANDCHILD is dead, not just the group leader  [pid 93666]
+  PASS  registry is empty after reaping
+  PASS  early-exiting leader still reports its own rc 0  [rc=0]
+  PASS  R01: the child outliving the leader is reaped, not stranded  [pid 94047 state=completed]
+  PASS  and the run is not called clean if that child survived  [state=completed]
+  PASS  a finished group censuses EMPTY
+  PASS  registry refuses its own pgid
+  PASS  the alarm interrupts a blocking main thread  [after 1.1s]
+  PASS  the alarm is disarmed on exit
+  PASS  SIGTERM raises rather than terminating
+  PASS  the previous SIGTERM handler is restored
+  PASS  rearm re-arms the timer for cleanup  [120s]
+
+ALL PASS
+REAL rc=0
