@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7577,
+  "file_count": 7578,
   "files": [
     {
       "path": ".envrc",
@@ -34571,8 +34571,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/README.md",
-      "bytes": 1411,
-      "sha256": "7c83e8449465d3d7041cc986560e22a892bace2140f70d128ddbef84d46c732e"
+      "bytes": 1967,
+      "sha256": "3774603b438f3b760366dc8ae04de4142bec966d3373c6e5a39f1f96e8c9a7c2"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/live-run.log",
@@ -34588,6 +34588,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify.py",
       "bytes": 3568,
       "sha256": "4951219315a0dd11f7fdbdf1eae763eacf0e7bb5cebdef5f2daaf67373d13910"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify_real.py",
+      "bytes": 2176,
+      "sha256": "1a583fca277efef28368a1936fa840534e8193ebaea805d5a21b3a022aae960a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_ownership_spec.py",
@@ -34621,8 +34626,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 35830,
-      "sha256": "06ea2622c4b5740bcecdd9d76fb2ee8a44bc52bd73fc53eca1b0cf83b9b7f7a7"
+      "bytes": 36737,
+      "sha256": "39bf1c7eeec6407732a49eb7cdbb9004d8ff005078a996915213584b4b6faf82"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",

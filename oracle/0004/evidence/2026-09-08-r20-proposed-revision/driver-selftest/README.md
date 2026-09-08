@@ -10,7 +10,15 @@ Run from a directory holding a copy of `run_bounded.py` named `drv.py`:
 These exercise pure decision logic only. They spawn no children, touch no
 repository test, and need no approval.
 
-* `test_classify.py` (14 cases) — the expected red must be the SHA-inequality
+* `test_classify_real.py` (6 cases) — **generates fixtures by running real
+  `unittest` in-process** instead of hand-writing them. This exists because
+  the hand-written suite below missed a HIGH: every `ok` fixture used the
+  single-line form, which unittest emits only for a test with NO docstring.
+  `GREEN_TEST` has one, so a clean pass classified as `ok-names-another-test`
+  and sequences B and C could never return 0. Hand-written fixtures encode the
+  author's belief about a format; generated ones encode the format. Prefer
+  adding cases here.
+* `test_classify.py` (17 cases) — the expected red must be the SHA-inequality
   assertion with two DIFFERING 64-hex digests and `(write=ok bytes=1)`. A
   missing `Launch.class` fails the same test at its `assertTrue` precondition
   and is rejected as `failed-wrong-assertion`. Skips are not passes;

@@ -146,9 +146,31 @@ EXPECTED_UNDER_MUTATION = {
 ANCHOR_MESSAGE = "the classpath the next launch loads was modified"
 ANCHOR_WRITE_FIELD = "(write=ok bytes=1)"
 def _verbose_ok(name: str):
-    """The -v line for one passing test: `name (mod.Cls.name) ... ok`."""
-    return re.compile(r"^" + re.escape(name) + r" \([^)]*\) \.\.\. ok\s*$",
-                      re.MULTILINE)
+    """Match THIS test passing, in either shape `unittest -v` emits.
+
+    `TextTestResult.getDescription` returns the test id alone when the method
+    has no docstring, but `id + "\n" + first docstring line` when it has one,
+    and `startTest` writes that before `" ... "`. So a passing test appears as
+    EITHER
+
+        test_x (mod.Cls.test_x) ... ok
+
+    OR, when it has a docstring,
+
+        test_x (mod.Cls.test_x)
+        First line of the docstring. ... ok
+
+    Matching only the first shape was a HIGH: GREEN_TEST has a docstring, so a
+    clean pass classified as `ok-names-another-test`, and sequences B and C
+    could never return 0. Loosening to a bare `... ok` search would be worse --
+    it matches the docstring line of ANY test, reopening the identity hole
+    this function exists to close. Both shapes are anchored on the id line.
+    """
+    ident = re.escape(name) + r" \([^)]*\)"
+    return re.compile(
+        r"^" + ident + r" \.\.\. ok\s*$"          # no docstring
+        r"|^" + ident + r"\s*\n.*\.\.\. ok\s*$",  # docstring: id, then desc
+        re.MULTILINE)
 
 _SHA_NE = re.compile(r"AssertionError: '([0-9a-f]{64})' != '([0-9a-f]{64})'")
 
