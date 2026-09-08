@@ -2,8 +2,8 @@
 +++ b/backend/lowering/lower.py
 @@ -322,6 +322,30 @@
      return len(expr.alts) == 1 and expr.alts[0][0] == "__DEFAULT"
- 
- 
+
+
 +def _ops_terminate(ops: tuple[Op, ...]) -> bool:
 +    """Does this op sequence leave no fall-through edge?
 +
@@ -30,7 +30,7 @@
 +
  def _value_slot(dests: tuple[int, ...]) -> int:
      """Result slot of an expression used as a value.
- 
+
 @@ -405,8 +429,17 @@
          # §4a: case <expr> of binder { __DEFAULT -> e } is sequencing.
          saved = bank.snapshot()
@@ -58,7 +58,7 @@
 +                "a terminating expression cannot be a case scrutinee; "
 +                "the dispatch is unreachable"
 +            )
- 
+
 -    seen: list[str] = []
 +    seen: list[object] = []
      alts: list[tuple[str, tuple[Op, ...]]] = []
