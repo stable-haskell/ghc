@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Goal 0004: what remains, traced to its endpoint
+
+Derived by working through `agent-scratch/jvm-ghc-full-implementation.goal`,
+`oracle/0004/AC-STATUS.md` and `docs/testing/GOAL-0004-FREEZE.md` §1 and §5.
+Every claim here is quoted or computed from those, not recalled.
+
+## Where the ten criteria actually stand
+
+**Nine are settled.** AC3, AC6, AC7 PASS. AC1, AC2, AC4, AC5, AC8, AC9
+PASS-WITH-BOUND, each with its bound stated in `AC-STATUS.md`.
+
+**AC10 alone is UNRESOLVED.** It is the whole remaining gap.
+
+## AC10's condition, exactly as frozen
+
+The freeze defines the terms in advance (§1), because leaving them undefined
+"cost Goal 0003 eleven review rounds, three invalidating revisions and an
+eventual PARTIAL":
+
+> **HIGH** — the shipped artifact exhibits the defect: a class the verifier
+> rejects, a build that is not byte-identical, a symbol that resolves
+> differently, a loader that leaks. **Or** a plausible non-adversarial change
+> would produce one.
+
+§5 gives two clauses, and **both** must hold:
+
+> 1. **Two consecutive rounds return no HIGH finding in the code**, each round
+>    reviewing every commit landed since the previous one — including the
+>    repairs made in response to it. A round that reviews only unchanged code
+>    does not count toward the two.
+> 2. **Every MEDIUM is either closed or declared** … with the measurement
+>    behind it.
+
+> When both hold, AC10 is PASS-WITH-BOUND and the bound is the union of the
+> two rounds' stated coverage — not a claim of absence.
+
+## Clause 1: the counter is now at zero, not at one
+
+The review I ran for the 50-commit gate **is** a round of the kind clause 1
+requires — it covered production code changed across 108 commits — and it
+**returned two HIGH findings in the code** (`evidence/2026-09-08-review-gate-1138/`).
+
+Both are HIGH under the frozen definition: the shipped artifact exhibits them.
+Finding 1 either emits an unreachable sequel that yields a wrong answer, or —
+depending on the JDK's `DeadCodeOption`, which was not confirmed — produces a
+class the verifier rejects, which is squarely one of AC10's four named
+categories. Finding 2 emits a dead alt body from input the whole pipeline
+accepts.
+
+So clause 1 needs **two more rounds after the repairs**, not one. The
+consecutive count is zero.
+
+## The remaining work, in order
+
+1. **Repair the two HIGHs** in `backend/lowering/lower.py`. Finding 2 is one
+   line — compare over `_int_hash_as_java_long(tag)`, which the next line
+   already computes. Finding 1 needs a *terminates* predicate over the
+   returned op tuple in `_lower_expr`, checked before a sequel is appended;
+   an emptiness test on `dests` cannot express it. Each needs a negative
+   control per the goal file: prove the new assertion fails when the defect is
+   reintroduced, then restore.
+2. **Consider the four MEDIUMs** from the same review — the one-path-only
+   `_check_case_tag`, `check_plan` outside the recursion window, the tautological
+   `check_slots_not_arity`, and the `Loader.identityOf` twin gap. Clause 2
+   requires each closed **or declared with its measurement**.
+3. **Round N+1**, covering the repairs. Must return no HIGH.
+4. **Round N+2**, covering N+1's repairs. Must return no HIGH. Clause 1 is
+   then satisfied and the bound is the union of the two rounds' coverage.
+5. **Clause 2's two open items** — both operator decisions, both blocked:
+   * **MEDIUM-R** (decision 1) — closed by applying the withheld patch, or
+     declared with its measurement. The patch changes two production
+     assertions and needs explicit approval.
+   * **R06** (decision 2) — declared; consequence unmeasured. Measuring it is
+     sequence A, which now **fits the proposed budget** (1710s against 2220s
+     admissible) and needs no budget revision.
+6. **Then AC10 is PASS-WITH-BOUND** and all ten criteria are settled.
+7. **Then the per-goal completion ritual**, verbatim from the goal file:
+   fresh read-only adversarial review → gates green in the MAIN tree with real
+   exit codes → evidence package citing the real commit hash → completion
+   record binding artifact hashes → mark 0004 complete and 0005 ready →
+   annotated tag if the review gate is due → 0005's pre-execution gate.
+
+## What is NOT on this path
+
+**The seven repository-wide HIGHs do not block AC10.** AC10's scope is *"no
+unresolved critical/high verifier, classloader, determinism, or ABI finding"*
+in **this goal's artifact**. R05 and R15 belong to Goal 0001, which is
+complete and which the goal file forbids re-opening; R01-R04 and R08 are
+infrastructure and scripts, outside `backend/**`. None is workable under the
+active goal, and none is in AC10's four categories. They remain open as
+declared debt — decision 5 asks where they should live.
+
+This matters: if they were AC10 blockers, Goal 0004 could never complete,
+because no active goal may touch them.
+
+**The owed gate rerun** (after the metadata-only history correction) is an
+`AGENTS.md` obligation, not an AC10 clause. Still outstanding.
+
+## The critical-path summary
+
+Two code repairs, then two clean review rounds, then two operator decisions —
+one of which (R06) needs only sequence A, which fits the existing budget.
+
+Everything else in this goal is settled.
