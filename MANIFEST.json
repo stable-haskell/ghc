@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7560,
+  "file_count": 7565,
   "files": [
     {
       "path": ".envrc",
@@ -34536,13 +34536,33 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
-      "bytes": 12051,
-      "sha256": "741366e976a8414078a59a0182731154ae22a0ca752f51a8f7443e1cab30555d"
+      "bytes": 14661,
+      "sha256": "f997189431a2f0ebb92e40024f738fe64aeaa9cdcde2601b2277c88661906e2a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
       "bytes": 8937,
       "sha256": "21c843f56bf97ac41ca8d46ab402199479066aa0fa1e4ac6a7af5c39557defa4"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/README.md",
+      "bytes": 1411,
+      "sha256": "7c83e8449465d3d7041cc986560e22a892bace2140f70d128ddbef84d46c732e"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_census.py",
+      "bytes": 1225,
+      "sha256": "55a661a95f49a8c585208b0c71938dadd08bd22fbbc84add93f82f38dd8a62a4"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify.py",
+      "bytes": 3107,
+      "sha256": "166428af270f4ef913f6137a03e8d79f2c35ac6b39ea5b863f7205a1ef452e42"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py",
+      "bytes": 1279,
+      "sha256": "6743a80195aa615981fb7c9dfedffcc46328d1e53e934d7029ff3d5edb08fab5"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch",
@@ -34551,8 +34571,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 6987,
-      "sha256": "53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6"
+      "bytes": 27473,
+      "sha256": "1676a6ac662a9d334eaf018293c6079e119ff7eb382b76f7f892dfc0deb0c543"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md",
@@ -34573,6 +34593,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-revision-v1-NO-CLARIFICATIONS.patch",
       "bytes": 3035,
       "sha256": "549e9a54e417d7ff3b1b0ceec512b320ee67d84e39d57677ea8a582c14f90203"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/run_bounded-REJECTED-2.py",
+      "bytes": 6987,
+      "sha256": "53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",

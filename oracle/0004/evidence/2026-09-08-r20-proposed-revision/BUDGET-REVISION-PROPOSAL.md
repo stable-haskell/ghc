@@ -235,3 +235,52 @@ Sequence A, then Sequence B, in that order, in **separate** exports so
 neither patch's failures are attributed to the other. **Three** invocations
 (1 + 2), one at a time, under the single 2400s aggregate deadline: the cap counts the authorisation, not the
 process count, and every run is bounded and logged.
+
+
+## Driver draft 4 — still NOT READY
+
+Draft 2 was rejected on eight findings (`driver-review-1b370da0.md`). Draft 3
+repaired those and introduced five more, all caught in static review before
+any run:
+
+* it called `make backend-tests` for both patches — a full discovery sweep
+  the budget does not authorise. Draft 4 uses the exact selections: the five
+  R06 modules (proposal 187-190) and `backend.tests.test_sandbox` (203-204),
+  plus the three pre-flight path checks (182-185);
+* `TOTAL_BUDGET_S`/grace were 900/10/5 against the proposed 2400/30;
+* **a daemon thread is not a hard deadline.** It reaps registered groups and
+  returns; it cannot end a main thread stalled in `read_text` or `rmtree`,
+  the default SIGTERM disposition kills the process without running any
+  cleanup, and a daemon dies with its parent leaving new-session children.
+  Draft 4 adds `HardDeadline`: SIGALRM via `setitimer` plus TERM and INT
+  handlers that raise on the main thread, so a stall unwinds through the
+  `finally` that reaps the groups. The thread remains only as a backstop and
+  is now stopped and joined. **This is still not an external deadline** — a
+  process in an uninterruptible wait is beyond it, and a KILL runs nothing.
+  The operator invocation must still wrap the driver in an external timeout;
+  the file says so where the class is defined;
+* `census` accepted malformed `ps` output at rc 0 as an empty group;
+* `run_named_test` interpreted a log even when supervision was unclean, and
+  the caller discarded the returned `Step`. A correct-looking log could be
+  accepted on top of leftover processes.
+
+### What is verified, and what is not
+
+`driver-selftest/` holds three offline harnesses — 26 cases, all passing —
+covering the classifier, the supervision gate and the census. They spawn no
+children and touch no repository test.
+
+The expected red is now a specific assertion, not a failure carrying the
+test's name: the SHA inequality with two differing digests and
+`(write=ok bytes=1)`. A missing `Launch.class` fails the same test at its
+`assertTrue` precondition, and the classifier rejects that as
+`failed-wrong-assertion`. The runner's raw result is written to
+`test-<name>.raw` before any interpretation, separate from the supervisor's
+verdict.
+
+`reap_group`, `HardDeadline` and the real-subprocess path of `run_bounded`
+are **not** covered by those harnesses — they need real processes and
+signals. Their correctness rests on review alone.
+
+The driver is not ready and is not proposed as ready. It refuses to start
+without an `AUTHORIZED` file, which no run in this session has.
