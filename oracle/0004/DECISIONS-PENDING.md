@@ -262,3 +262,34 @@ declares absent rather than passing.
 
 **The decision**: land Fix-2 now; measure then decide Fix-1; keep hypothesis
 (a) and shelve revision 3. All three are yours, not mine. |
+
+
+---
+
+## Decision 4 UPDATED — do not approve the budget revision in its current form
+
+First depth review of `run_bounded.py` found **six HIGH**; full memo at
+`evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md`.
+
+**Measured, not argued:** the mutation control can never be satisfied.
+`_verbose_ok` requires a one-line `... ok`, but `unittest -v` emits a
+**two-line** description whenever the test has a docstring, and `GREEN_TEST`
+has one. A cleanly passing green control classifies as
+`ok-names-another-test`, so **sequences B and C cannot return 0 at all**. My
+own 17-case classifier suite missed it because every fixture used the
+no-docstring form — it encoded my assumption about the format rather than the
+format.
+
+**And sequence A can report PASS on exit codes alone**: the suite log is
+written and never parsed, so a zero-test or fully-skipped collection passes;
+`git apply` success does not establish the tree changed, so an all-context
+patch passes. An unmodified tree running nothing reports PASS.
+
+So the only sequence that can pass is the one with **no sensitivity evidence
+behind it**. Spending the authorised run now buys either nothing (B, C) or a
+confident wrong verdict (A). Fix-1's measurement is separate and much smaller
+and does not need this driver.
+
+Also verified: the AUTHORIZED gate reads the *parent* directory and never
+compares the file's contents to anything, so one approval covers every sibling
+attempt directory for any sequence, commit and patch pair, unlimited times. |

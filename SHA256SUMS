@@ -6847,7 +6847,7 @@ a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/ev
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 6ae9c094214e9b58825f35a6b4143efed965b2ce95ebd39663c8f1bb5b4da3b0  oracle/0004/AC-STATUS.md
-ee558edd8f272ba5e6ae3fa5f91aa60138a7423cbc2a716203ef45258ff94ad3  oracle/0004/DECISIONS-PENDING.md
+551600361e0161eb3080c01355899ca47d958b1643a9f75c8ce558f4534b2d7c  oracle/0004/DECISIONS-PENDING.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6905,6 +6905,7 @@ d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766  oracle/0004/ev
 8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a  oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch
 d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d  oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch
 d65f0f1157e54267a09a6b748005f4a220626cf2941780527984e9d41933edd7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
+40869831663043167359ab4d876a0e8ee91172a20e2027421e196aa0452ed76b  oracle/0004/evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md
 68b73316cbc0c1eca590faf271cabf369f94b938de4e5e4a9870743217b965a5  oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md
 d86c3279035b9e69c8400ac05f1da00fca99699e0879e1ce6c014c47d37124de  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md
 7b43a916b5d34718f0ee37a4e9eb90532a0347370254ad879619401fae5e82c8  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-DESIGN-2.md
