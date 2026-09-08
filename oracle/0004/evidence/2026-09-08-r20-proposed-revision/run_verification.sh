@@ -70,7 +70,6 @@ R06_PATCH="$HERE/../2026-09-08-r06-unmeasured/r06-swaptup.patch"
 MR_PATCH="$HERE/../2026-09-08-medium-r-withheld-fix/medium-r.patch"
 
 TOTAL_WALL_S=3030
-CONTROLLER_RETIRE_S=210       # covers the driver's own 180s cleanup budget
 READ_CAP_S=10                 # any helper read; none may be unbounded
 
 driver_pid=""
@@ -78,7 +77,6 @@ driver_rc=""
 reaper_pid=""
 reap_rc=""
 reap_started=0
-controller_retired="unknown"
 
 # What is left of the single deadline. 0 means spent.
 remaining() {
@@ -114,52 +112,25 @@ launch_term() {
   echo $(( phase - grace ))
 }
 
-# The controller's PID, published by the driver. Killing driver_pid only kills
-# timeout(1); the controller may still be running its own bounded cleanup
-# behind it. BOUNDED -- this is a filesystem read on the cancellation path.
-controller_pid() {
-  rcap=$(launch_term "$READ_CAP_S" 2) || { echo ""; return; }
-  "$TIMEOUT" --kill-after=2 "$rcap" python3 - "$OUT/registered-groups.json" <<'PY' 2>/dev/null || true
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-    pid = d.get("controller_pid") if isinstance(d, dict) else None
-    print(int(pid) if isinstance(pid, int) and pid > 0 else "")
-except Exception:
-    print("")
-PY
-}
-
-# A published PID is not proof of current ownership: PIDs are reused, and
-# signalling a stale one hits an unrelated process. Identity is the command
-# line naming this driver AND this attempt directory, plus the process start
-# time and parent -- a substring match alone cannot tell a reused PID apart.
-controller_ident() {
-  pid="$1"
-  rcap=$(launch_term "$READ_CAP_S" 2) || { echo ""; return; }
-  "$TIMEOUT" --kill-after=2 "$rcap" ps -o lstart=,ppid=,command= -p "$pid" \
-    2>/dev/null || echo ""
-}
-
-owns_controller() {
-  ident="$1"
-  [ -n "$ident" ] || return 1
-  case "$ident" in
-    *run_bounded.py*"$OUT"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# Wait for a PID to actually disappear. Verified, not assumed.
-await_exit() {
-  pid="$1"; limit="$2"; i=0
-  while [ "$i" -lt "$limit" ]; do
-    kill -0 "$pid" 2>/dev/null || return 0
-    sleep 1
-    i=$((i + 1))
-  done
-  return 1
-}
+# NOTE: controller_pid(), controller_ident(), owns_controller() and
+# await_exit() were DELETED here.
+#
+# They existed to let the wrapper kill the controller. The wrapper never
+# parented the controller: `driver_pid` is timeout(1) and the controller is
+# its child, so the wrapper held no identity for it and had to authenticate a
+# number by resemblance -- a substring match over `ps` output, with up to
+# CONTROLLER_RETIRE_S between the check and the KILL it authorised. That is
+# the defect six repair rounds died on, and it cannot be repaired, only
+# removed: no amount of revalidation supplies a capability the process never
+# had.
+#
+# await_exit went with them. It polled `kill -0`, which SUCCEEDS on a zombie
+# (measured), so it could spin its whole limit against a process that had
+# already exited.
+#
+# Containment does not come from here. It comes from the driver's own
+# `timeout --kill-after=60` and the reaper's, both of which are in source
+# below. Deleting these costs cancellation LATENCY, not containment.
 
 reap_verdict_file() {
   rcap=$(launch_term "$READ_CAP_S" 2) || { echo UNKNOWN; return; }
@@ -178,17 +149,15 @@ run_reaper() {
     # here as though cleanup were finished was the defect: wait for the one
     # in flight, bounded by what is left of the single deadline.
     if [ -n "$reaper_pid" ]; then
-      if await_exit "$reaper_pid" "$(capped 270)"; then
-        # The PROCESS status, not the file. Substituting reap.status here
-        # let a CLEAN file written before a crash or a KILL become rc 0 --
-        # the same "read the artefact instead of the outcome" defect this
-        # driver exists to avoid.
-        wait "$reaper_pid" 2>/dev/null
-        reap_rc=$?
-      else
-        kill -KILL "$reaper_pid" 2>/dev/null || true
-        reap_rc=2
-      fi
+      # Plain wait: this reaper was launched under its own
+      # `timeout --kill-after=30`, so it is already bounded and needs no
+      # second escalation here. The KILL that used to be here targeted
+      # `reaper_pid`, which is itself a timeout(1) -- so it killed the
+      # timeout and ORPHANED the reaper, the same defect as the controller
+      # case at a site nobody had noticed.
+      wait "$reaper_pid" 2>/dev/null
+      reap_rc=$?
+      reaper_pid=""
       # Evidence is checked SEPARATELY and can only make things worse.
       reap_evidence=$(reap_verdict_file)
       if [ "$reap_rc" -eq 0 ] && [ "$reap_evidence" != "CLEAN" ]; then
@@ -214,6 +183,7 @@ run_reaper() {
   wait "$reaper_pid"
   reap_rc=$?
   echo "reaper_pid=$reaper_pid reap_rc=$reap_rc"
+  reaper_pid=""          # waited for: never signal this number again
   return 0
 }
 
@@ -225,57 +195,35 @@ on_cancel() {
   # cleanup is still running.
   trap '' INT TERM HUP
 
-  echo "wrapper cancelled by $1"
-  cpid=$(controller_pid)
-
+  # The TERM is the FIRST statement, before any command substitution. The
+  # shell reaps children at every `$( )`, and once a pid is reaped the number
+  # is free for reuse -- so a signal issued after a substitution may land on
+  # a stranger. This is the only signal the wrapper sends.
   if [ -n "$driver_pid" ]; then
     kill -TERM "$driver_pid" 2>/dev/null || true
   fi
+  echo "wrapper cancelled by $1"
 
-  # Retire the CONTROLLER, not just the timeout in front of it, and only when
-  # provenance says this PID is still ours.
-  if [ -z "$cpid" ]; then
-    controller_retired="unknown-no-published-pid"
-    [ -n "$driver_pid" ] && kill -KILL "$driver_pid" 2>/dev/null || true
-  else
-    ident0=$(controller_ident "$cpid")
-    if ! owns_controller "$ident0"; then
-      # Either it already exited (and the PID may now be someone else's), or
-      # it never was ours. Do not signal it.
-      controller_retired="unverified-pid-not-signalled"
-    elif await_exit "$cpid" "$(capped "$CONTROLLER_RETIRE_S")"; then
-      controller_retired="terminated"
-    else
-      # REVALIDATE. Up to CONTROLLER_RETIRE_S has passed since ident0; if the
-      # process exited in that window the PID may now belong to something
-      # else, and a KILL would hit an unrelated process.
-      ident1=$(controller_ident "$cpid")
-      if [ "$ident1" != "$ident0" ]; then
-        controller_retired="pid-changed-identity-not-killed"
-      else
-        kill -KILL "$cpid" 2>/dev/null || true
-        [ -n "$driver_pid" ] && kill -KILL "$driver_pid" 2>/dev/null || true
-        if await_exit "$cpid" "$(capped 10)"; then
-          controller_retired="killed"
-        else
-          controller_retired="STILL-ALIVE"
-        fi
-      fi
-    fi
+  # The controller is NOT signalled. See the deletion note above: the wrapper
+  # never parented it, so it has no identity for it. The driver's own
+  # `timeout --kill-after=60` bounds it.
+  if [ -n "$driver_pid" ]; then
+    wait "$driver_pid" 2>/dev/null
+    driver_rc=$?
+    driver_pid=""        # waited for: never signal this number again
   fi
-
-  echo "controller_retired=$controller_retired"
   run_reaper
-  echo "driver_rc=${driver_rc:-cancelled}"
+  echo "driver_rc=${driver_rc:-unreturned}"
 
-  if [ "$controller_retired" = "terminated" ] || \
-     [ "$controller_retired" = "killed" ]; then
-    if [ "${reap_rc:-2}" -eq 0 ]; then
-      echo "VERDICT: CANCELLED"
-      exit 130
-    fi
+  # Verdict gate, rewritten in the SAME change as the deletion. Leaving the
+  # old gate -- which required controller_retired to be "terminated" or
+  # "killed" -- would have made every cancellation exit 2, because nothing
+  # sets that variable any more.
+  if [ -n "${driver_rc:-}" ] && [ "${reap_rc:-2}" -eq 0 ]; then
+    echo "VERDICT: CANCELLED"
+    exit 130
   fi
-  echo "VERDICT: CANCELLED-UNRESOLVED (controller=$controller_retired, reap_rc=${reap_rc:-unset})"
+  echo "VERDICT: CANCELLED-UNRESOLVED (driver=${driver_rc:-unreturned}, reap_rc=${reap_rc:-unset})"
   exit 2
 }
 trap 'on_cancel INT'  INT
@@ -298,6 +246,7 @@ dterm=$(launch_term 2760 60) || {
 driver_pid=$!
 wait "$driver_pid"
 driver_rc=$?
+driver_pid=""            # waited for: never signal this number again
 echo "driver_rc=$driver_rc"
 
 run_reaper
