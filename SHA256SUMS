@@ -6905,7 +6905,7 @@ d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766  oracle/0004/ev
 8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a  oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch
 d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d  oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch
 d65f0f1157e54267a09a6b748005f4a220626cf2941780527984e9d41933edd7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
-c4014df17a683cd62f1e79a65287d186292460a0596e49192ca0126017e11a75  oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md
+68b73316cbc0c1eca590faf271cabf369f94b938de4e5e4a9870743217b965a5  oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md
 d86c3279035b9e69c8400ac05f1da00fca99699e0879e1ce6c014c47d37124de  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md
 7b43a916b5d34718f0ee37a4e9eb90532a0347370254ad879619401fae5e82c8  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-DESIGN-2.md
 5ad91a2c61b5f9b64c1f19c983d500be96089da704cf19dc3f5227d9c1113121  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-DESIGN-3.md
@@ -6921,7 +6921,7 @@ cd6809e529d769e2537fa1c365eaef79e3a704a94330b79f70629c3e4d20f102  oracle/0004/ev
 7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187  oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch
 adb05acc4f6b84a7e7672a4a4044836f587f90c213be01737d1efcb0804bea38  oracle/0004/evidence/2026-09-08-r20-proposed-revision/reap_leftovers.py
 06ea2622c4b5740bcecdd9d76fb2ee8a44bc52bd73fc53eca1b0cf83b9b7f7a7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py
-60a40e93c5713025b6c64fdf4c0da93ae31bc16f92f0888301e834df777e2552  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
+3b5c636f587ea2e4e5aaba5c5c077aa3c9ce00a3110abced4a9ec6ff5e1cd8d7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
 795e3c7cb4958217a543d5700f7e731db1cdfc768b2d6c48f8dffb41a51f2c6c  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md
 46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch
 e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-narrowed-PROSE-NONTERMINATING.txt

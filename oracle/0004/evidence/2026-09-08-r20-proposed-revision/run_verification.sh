@@ -16,7 +16,7 @@
 #   driver external KILL grace .......   60s   -> driver worst case 2760s
 #   reaper external TERM .............  240s   (clamped to remaining)
 #   reaper external KILL grace .......   30s   -> reaper  worst case  270s
-#   normal path ...................... 3030s
+#   normal path ...................... 3030s + clock-read overhead (below)
 #
 # The earlier claim that 3030s bounds EVERY path was WITHDRAWN, and the
 # reasons are now addressed in source but NOT reviewed:
@@ -40,7 +40,7 @@
 #
 # The driver's in-process deadline cannot bound a process in an
 # uninterruptible wait, and an external KILL runs none of its cleanup. That
-# is why the reaper runs on every exit path below, including cancellation.
+# is why the reaper is invoked below on the paths that can reach it.
 
 set -u
 

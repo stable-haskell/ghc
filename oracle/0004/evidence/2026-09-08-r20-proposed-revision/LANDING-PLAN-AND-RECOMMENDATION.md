@@ -151,3 +151,94 @@ budget 210s short.
 
 Neither fix is applied and neither is approved. Both are operator decisions,
 and Fix-1 additionally needs a measurement the resource hold currently forbids.
+
+
+---
+
+# Fix-2: applied, reviewed three times, ACCEPTED. The line of work stops here.
+
+Third review recommends acceptance and recommends **against** a sixth round.
+
+## The count that decides it
+
+| | baseline `9584336a` | current |
+|---|---|---|
+| `kill -KILL` sites | **4** | **0** |
+| `kill -TERM` sites | 1 | 1 |
+| `kill -0` polling (spins on zombies) | yes | none |
+| stale-pid clears after `wait` | **none** | 2 |
+
+## The baseline is more dangerous than the finding that started this
+
+It was described as "a substring match over `ps` plus a 210s window". That
+understated it. **The baseline never clears `driver_pid` after its main
+`wait`**, so a cancellation arriving after the driver was reaped finds a
+stale, already-reaped pid and sends it `kill -TERM` and then `kill -KILL`
+with **no identity check at all** — worse than the controller kill this whole
+line of work was about, which was at least gated on a `ps` re-read that could
+refuse. Its `kill -KILL` on `reaper_pid` additionally targets a `timeout(1)`,
+orphaning the reaper itself.
+
+**[verified]** The baseline contains one `driver_pid=""` — the initialiser —
+and none after the wait. The current file has two more.
+
+So on a first real run: **the baseline can SIGKILL an arbitrary process on
+the host; the current state cannot send any signal but one SIGTERM to a pid
+it owns and has not yet reaped.** Every residual defect in the current state
+fails toward UNRESOLVED — a wrong verdict, never a wrong signal. That
+asymmetry decides it. Reverting would trade two comment errors for four
+unsound kills.
+
+## What the review verified
+
+* **The F1 fix is sound and one-sided.** `driver_waited` has two assignments,
+  monotone 0→1, set only inside `on_cancel` when that function held a live
+  pid and obtained a status for it. It cannot be 1 with an untrustworthy
+  result. It *can* be 0 on a clean cancellation — three ways, all yielding
+  CANCELLED-UNRESOLVED. **It can only under-claim, never over-claim**, which
+  is the correct failure direction.
+* **No stray text anywhere**, in any of the four states. The above-shebang
+  insertion I made existed only in the working tree and was fixed before the
+  commit; no committed state ever carried it.
+* **The reorder is right**: `awaited_pid` is set before it is read on every
+  path, and the audit line now carries the final rc.
+* **The header table's arithmetic checks out**: `launch_term 2760 60` → 2700
+  with a 60s grace = 2760; `launch_term 270 30` → 240 with 30 = 270;
+  2760 + 270 = 3030 = `TOTAL_WALL_S`.
+* **Pattern broken**: 2 prose defects, **0 code defects** — the first state in
+  five rounds not to add a code defect.
+
+## The two prose defects, fixed as a two-line diff
+
+Authorised in that exact form — "if it cannot be done as a diff touching only
+`:19` and `:43`, do nothing". **[verified]** the diff is 2 insertions, 2
+deletions, at exactly those lines.
+
+* `:43` asserted the reaper "runs on every exit path below, including
+  cancellation". False on at least three paths, including a **~7 second**
+  window between `reap_started=1` and `reaper_pid=$!` — spanning a
+  `timeout … python3` clock read — where the reaper is permanently disabled.
+  Now says it is invoked on the paths that can reach it.
+* `:19` quoted 3030s as the normal-path bound while the file itself declares
+  up to 7s per clock read and 10s for the baseline as **outside** the budget.
+  The true figure is ~3054s. Now annotated.
+
+## Still open, unfixed, and not claimed closed
+
+Both predate Fix-2 and neither was made worse. A cancellation before
+`driver_pid=$!` sends no TERM and leaves a `timeout --kill-after=60 2700`
+job — up to 46 minutes — running orphaned. And the ~7s reaper-launch window
+above subsumes the narrower `&`-to-assignment race recorded earlier.
+
+## Why no sixth round
+
+"Convening a sixth round to edit two comment lines is the pathology, not the
+cure." Rounds 4 and 5 showed the risk here is **mechanical** — a botched
+editor slice — not analytical, so a comment-only round carries real
+regression risk against near-zero return.
+
+The capability defect Fix-2 existed to remove is removed, and provably: four
+unauthorised kills to zero. **The Fix-2 line stops here.** The remaining
+engineering value in `oracle/0004` is in `run_bounded.py` — 319 changed lines
+never reviewed at this depth — and in the fact that this script has still
+never been executed, which no further reading will change.

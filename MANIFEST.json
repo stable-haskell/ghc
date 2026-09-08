@@ -34541,8 +34541,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md",
-      "bytes": 8136,
-      "sha256": "c4014df17a683cd62f1e79a65287d186292460a0596e49192ca0126017e11a75"
+      "bytes": 12581,
+      "sha256": "68b73316cbc0c1eca590faf271cabf369f94b938de4e5e4a9870743217b965a5"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md",
@@ -34621,8 +34621,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",
-      "bytes": 13650,
-      "sha256": "60a40e93c5713025b6c64fdf4c0da93ae31bc16f92f0888301e834df777e2552"
+      "bytes": 13674,
+      "sha256": "3b5c636f587ea2e4e5aaba5c5c077aa3c9ce00a3110abced4a9ec6ff5e1cd8d7"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md",
