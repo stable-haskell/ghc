@@ -326,3 +326,24 @@ is a **third** implementation of a rule already written twice, and
 `test_terminates_agree.py` binds only the other two. Nothing detects drift
 between the new predicate and its twins. Binding all three requires a change
 to that test.
+
+
+## Regrade and one further declaration, per the Fable verdict
+
+**The duplicate-case-tag finding is MEDIUM, not HIGH.** The artifact verifies,
+builds identically and dispatches `7` to the first alt; `_LIT_INT` admits only
+`-?\d+#`, so the text/value gap is exactly leading zeros and `-0#`, which
+GHC's printer does not emit, and no plausible non-adversarial change
+introduces it. Declared here under clause 2. Measurement: `7#` and `07#` both
+resolve to `7`; `0#`, `-0#` and `00#` all resolve to `0`. The one-line fix is
+prepared and unapplied.
+
+**LOW, newly declared:** `lower.py:436-437` (alternatives) and `:449-450`
+(joins) append a dead `OpReturn` after a body whose last op is a terminating
+`OpCase`. Measurement: `test_execute.py` `_swap_k` exercises exactly this — a
+join body ending in an all-terminating `OpCase` — and
+`test_self_jump_k_0_5_returns_5` emits, library-verifies and executes it
+successfully. These dead returns follow an op that already returns correctly,
+which is why they are harmless, and why they are treated differently from the
+terminator defect, whose dead ops are the user's continuation. Declared here
+rather than only in the proposal.

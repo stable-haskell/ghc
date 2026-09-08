@@ -6,8 +6,10 @@ expected-99 claim, a "breaks nothing" claim and a request for a semantics
 decision, with retractions appended below them. All of that is removed rather
 than annotated; git history preserves it. Everything here is current.
 
-Status: **revise-before-integration review is COMPLETE**
-(`lowering-review-32d48784.md` plus the delta at `e2b0abfe`). Independent
+Status: **review COMPLETE**, including a Fable 5.1 verdict recorded in-repo at
+`FABLE-VERDICT.md`. (The earlier working reviews live under `.agent-runs/`,
+which `.gitignore:1` excludes — a later reader cannot re-derive those from the
+repository, so `FABLE-VERDICT.md` carries the reasoning that matters.) Independent
 verification returned 0 for both `git apply --check` commands and for
 `git diff --check 32d48784..e2b0abfe`.
 
@@ -32,7 +34,12 @@ artifact representation is fixed.
 
 ## What the patches do
 
-* **HIGH 2** — dedupe case tags by `_int_hash_as_java_long(tag)` instead of by
+* **HIGH 2 — regraded MEDIUM by Fable**, and still worth landing. The
+  artifact verifies, builds identically and dispatches correctly; the
+  text/value gap is exactly leading zeros and `-0#`, which GHC's printer does
+  not emit, so no well-formed source is miscompiled. It is a
+  refusal-completeness defect and belongs to §5 **clause 2**. The fix:
+  dedupe case tags by `_int_hash_as_java_long(tag)` instead of by
   tag text, keying `__DEFAULT` by text. `Emit.emitCase` dispatches every
   non-default tag through `Long.parseLong`, and the int parser deliberately
   admits leading zeros, so `7#` and `07#` name one dispatch target and the
@@ -44,11 +51,18 @@ artifact representation is fixed.
 
 ## Why refusal, and why this is not a question for the operator
 
-The typed refusal states the **kernel's existing restriction**. On this IR
-contract a `Ret` becomes a method `OpReturn`, and no frontend `Expr` adapter
-establishes nested returns as continuation results. An earlier draft asked the
-operator to choose between "refuse" and "drop" as though this were a general
-Haskell-semantics question. **It is not, and that request is withdrawn.**
+The typed refusal states the **kernel's existing restriction**, and dropping
+the dead sequel would **silently discard source** — the defect with a different
+spelling. An earlier draft asked the operator to choose between the two as
+though this were a general Haskell-semantics question. **It is not, and that
+request is withdrawn.**
+
+**One supporting argument is struck.** I wrote that "no frontend `Expr`
+adapter establishes nested returns as continuation results". Fable found that
+vacuous: there is **no non-test `Binding(` constructor anywhere** in
+`backend/` or `patches/` — every binding is hand-transcribed in tests. The
+restriction rests on `_value_slot` and `test_lower.py:789`, not on an
+adapter.
 
 ## What `_ops_terminate` is, precisely
 
@@ -145,8 +159,11 @@ trees, so the silent-skip trap the goal file warns about did not apply here —
 verified by the per-test `... ok` lines and a zero skip count, not inferred
 from the summary.
 
-So `Emit`, `javac` and the JVM **were** exercised — by the twin differential
-guard, which passes unchanged in both directions.
+So `javac` and the JVM **were** exercised — by the twin differential guard.
+**But not the emission path**: `PlantTerminates.java:23-33` calls only
+`parseAll` and `terminates` by reflection. `Emit`'s emitter was not exercised
+by anything in this proposal. An earlier sentence here said "`Emit`, `javac`
+and the JVM were exercised", which invited over-reading.
 
 **Scoped statement of what is NOT reproduced:** the original HIGH 1
 reproducer has never been **emitted, verified or executed**. No `Emit` run, no

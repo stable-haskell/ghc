@@ -6846,9 +6846,9 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-bcf0b498a6d90dcf3ca29f86058313bf14cd34dc864a5ff2d4e5bff9628478cc  oracle/0004/AC-STATUS.md
+8a49f0cfb0dc92fcb1807a90edbad2ab9c59a9670f018927a0879a987af99f4b  oracle/0004/AC-STATUS.md
 215a1aeb4545a4d5032a7c02ed7019e0272e57fe596723e0d4bb921890d6af42  oracle/0004/DECISIONS-PENDING.md
-36ad7dd6e01f945b027ce9046e80c9812381bffd629e2f11126ee51331891799  oracle/0004/PATH-TO-COMPLETION.md
+914947bd67aad3dfeba5556d9fe418d043cdd5edd205e10cfe13d2a050df01f2  oracle/0004/PATH-TO-COMPLETION.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6936,7 +6936,7 @@ e0ad759c4e1627f1ec709a78a2f28532b15c1a7ecd0def1729e0d2920738c1a2  oracle/0004/ev
 53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/run_bounded-REJECTED-2.py
 b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c  oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md
 5ac6a5318cf25bb8da240d17ecfdd16d1760dc8c2da2ad0def8cce0a212d7bc0  oracle/0004/evidence/2026-09-08-review-gate-1138/FABLE-VERDICT.md
-e39db3dc41f51dcc61646d5113769cb04340cb648a06a078a18361e1765e7368  oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md
+31b9a08e86e87d1e997b695c96acef72467929eb6952a4e658c7ae4bce264505  oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md
 3934c458504c8832c21b0d805c9412e8d504d451c0f4a16d514ea375e3e90308  oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md
 e208bb358b696537668b8bf1b5ec7692c86e462d682690ba1ac049252dfdc572  oracle/0004/evidence/2026-09-08-review-gate-1138/lower-high1-high2.patch
 d27e4d22b47b3cddcd80f634c9802a28f8ece9aca347828d68cea130894be219  oracle/0004/evidence/2026-09-08-review-gate-1138/test-lower-regressions.patch

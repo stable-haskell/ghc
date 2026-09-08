@@ -41,12 +41,22 @@ The review I ran for the 50-commit gate **is** a round of the kind clause 1
 requires — it covered production code changed across 108 commits — and it
 **returned two HIGH findings in the code** (`evidence/2026-09-08-review-gate-1138/`).
 
-Both are HIGH under the frozen definition: the shipped artifact exhibits them.
-Finding 1 either emits an unreachable sequel that yields a wrong answer, or —
-depending on the JDK's `DeadCodeOption`, which was not confirmed — produces a
-class the verifier rejects, which is squarely one of AC10's four named
-categories. Finding 2 emits a dead alt body from input the whole pipeline
-accepts.
+**Fable regraded them.** See
+`evidence/2026-09-08-review-gate-1138/FABLE-VERDICT.md`.
+
+* **HIGH 1 stands**, but not on the reasoning this document previously gave.
+  The verifier-rejection branch is **closed by construction** — `Emit` builds
+  with `ClassFile.of()` and no options, so the JDK default patches dead code,
+  and it verifies before writing and exits 2 on error. The project's own
+  executed suite already shows the dead-sequel shape verifying and running
+  (`test_execute.py` `_swap_k` / `test_self_jump_k_0_5_returns_5`). What holds
+  instead: a well-formed sequencing shape **without** a binder is silently
+  miscompiled, while the same shape **with** one is refused — HIGH-M, on a
+  static trace.
+* **HIGH 2 is MEDIUM.** The artifact verifies, builds identically and
+  dispatches correctly; no well-formed source is miscompiled, since the
+  text/value gap is exactly leading zeros and `-0#`, which GHC's printer does
+  not emit. It moves to **clause 2**, not clause 1.
 
 So clause 1 needs **two more rounds after the repairs**, not one. The
 consecutive count is zero.

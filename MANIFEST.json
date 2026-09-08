@@ -34246,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 22298,
-      "sha256": "bcf0b498a6d90dcf3ca29f86058313bf14cd34dc864a5ff2d4e5bff9628478cc"
+      "bytes": 23472,
+      "sha256": "8a49f0cfb0dc92fcb1807a90edbad2ab9c59a9670f018927a0879a987af99f4b"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34256,8 +34256,8 @@
     },
     {
       "path": "oracle/0004/PATH-TO-COMPLETION.md",
-      "bytes": 6381,
-      "sha256": "36ad7dd6e01f945b027ce9046e80c9812381bffd629e2f11126ee51331891799"
+      "bytes": 6977,
+      "sha256": "914947bd67aad3dfeba5556d9fe418d043cdd5edd205e10cfe13d2a050df01f2"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34696,8 +34696,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md",
-      "bytes": 8735,
-      "sha256": "e39db3dc41f51dcc61646d5113769cb04340cb648a06a078a18361e1765e7368"
+      "bytes": 9822,
+      "sha256": "31b9a08e86e87d1e997b695c96acef72467929eb6952a4e658c7ae4bce264505"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md",
