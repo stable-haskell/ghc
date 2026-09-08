@@ -190,7 +190,7 @@ class Registry:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.groups: dict[int, str] = {}
+        self.groups: dict[int, dict[str, str]] = {}
         self.own = os.getpgrp()
         self.path: Path | None = None
         # A swallowed publication failure is worse than no ledger at all: a
@@ -222,10 +222,17 @@ class Registry:
             # either. Atomic replacement does not help if the write failed.
             self.publish_failures.append(f"{type(e).__name__}: {e}")
 
-    def add(self, pgid: int, name: str) -> None:
+    def add(self, pgid: int, name: str, anchor: str = "") -> None:
+        """Register a group with an identity the external reaper can verify.
+
+        A bare pgid is a number, and numbers are reused. `anchor` is the
+        launched command line: before signalling, the reaper requires a live
+        member of the group to still match it. Membership alone proves the
+        group exists, not that it is ours.
+        """
         assert pgid != self.own, f"refusing to register own group {pgid}"
         with self.lock:
-            self.groups[pgid] = name
+            self.groups[pgid] = {"name": name, "anchor": anchor}
         self._persist()
 
     def drop(self, pgid: int) -> None:
@@ -235,7 +242,7 @@ class Registry:
 
     def snapshot(self) -> list[tuple[int, str]]:
         with self.lock:
-            return sorted(self.groups.items())
+            return sorted((k, v["name"]) for k, v in self.groups.items())
 
 
 REGISTRY = Registry()
@@ -422,12 +429,26 @@ def run_bounded(name: str, argv: list[str], cwd: Path, out: Path,
     proc = None
     pgid = None
     try:
-        proc = subprocess.Popen(
-            argv, cwd=str(cwd), env=child_env(), stdin=subprocess.DEVNULL,
-            stdout=sink, stderr=err, start_new_session=True,
-        )
-        pgid = proc.pid                      # session leader: pgid == pid
-        REGISTRY.add(pgid, name)             # registered immediately (F2)
+        # The launch-to-registration transition is not interruptible. A
+        # handler raising between Popen returning and the registration below
+        # left pgid unbound, so the cleanup path skipped a child that then
+        # existed nowhere -- not in this process, not in the ledger, not to
+        # the external reaper. Blocking the three signals across the
+        # transition closes it: anything pending is delivered on unblock, by
+        # which point ownership is published. Assignment is not atomic with
+        # the call that precedes it, so narrowing the window is not enough.
+        _blocked = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)
+        signal.pthread_sigmask(signal.SIG_BLOCK, _blocked)
+        try:
+            proc = subprocess.Popen(
+                argv, cwd=str(cwd), env=child_env(), stdin=subprocess.DEVNULL,
+                stdout=sink, stderr=err, start_new_session=True,
+            )
+            pgid = proc.pid                  # session leader: pgid == pid
+            # Anchor: what the reaper must still see to claim ownership.
+            REGISTRY.add(pgid, name, anchor=" ".join(argv))
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, _blocked)
         (out / f"{name}.pgid").write_text(f"{pgid}\n")
         try:
             rc = proc.wait(timeout=budget)
@@ -444,6 +465,11 @@ def run_bounded(name: str, argv: list[str], cwd: Path, out: Path,
                 state = f"completed-leftover:{final}"
         return Step(name, rc, state, out)
     except BaseException:                    # includes KeyboardInterrupt (F2)
+        if pgid is None and proc is not None:
+            # Should be unreachable while the mask above holds; if it is not,
+            # publish before reaping so the child is never anonymous.
+            pgid = proc.pid
+            REGISTRY.add(pgid, name, anchor=" ".join(argv))
         if pgid is not None:
             reap_group(pgid, proc)
         raise
@@ -634,133 +660,154 @@ def main(argv: list[str] | None = None) -> int:
     failed: list[str] = []
     leftovers: list[str] = []
 
+    removed: list[str] = []
+
+    def write_status() -> None:
+        (out / "cleanup.status").write_text(json.dumps({
+            "leftover_groups": leftovers,
+            "failed": failed,
+            "voided": voided,
+            "exports_removed": removed,
+            "exports_kept": [] if removed else [str(e) for e in exports],
+            "external_reaper": str(out / "registered-groups.json"),
+        }, indent=2) + "\n")
+
     # The guard spans the cleanup too: __exit__ must not restore the default
     # SIGTERM disposition while reaping and rmtree are still to run.
-    with HardDeadline(deadline) as hard:
+    #
+    # And an OUTER boundary spans the guard itself. cleanup.status is written
+    # while the handlers are still installed, so a TERM or ALRM after that
+    # write but before the guard exits used to raise an uncaught
+    # DeadlineExceeded and exit 1 -- with a clean ledger on disk, which the
+    # reaper reads as CLEAN and the wrapper maps to FAIL-IMPLEMENTATION. A
+    # cancellation reported as an implementation failure. Here it is void.
+    try:
+      with HardDeadline(deadline) as hard:
+          try:
+              oid = resolve_commit(args.repo, args.commit, out, deadline)
+              frozen = {}
+              for tag, src in (("r06", args.r06_patch), ("mr", args.mr_patch)):
+                  if src is not None:
+                      path, digest = freeze_patch(src, tag, out)
+                      frozen[tag] = {"argv_path": str(src),
+                                     "frozen": str(path), "sha256": digest}
+              (out / "manifest.json").write_text(json.dumps({
+                  "sequence": seq,
+                  "resolved_commit": oid,
+                  "argv": sys.argv,
+                  "authorization": auth.read_text().strip(),
+                  "total_budget_s": TOTAL_BUDGET_S,
+                  "cleanup_budget_s": CLEANUP_BUDGET_S,
+                  "patches": frozen,
+                  "expected_under_mutation": EXPECTED_UNDER_MUTATION,
+                  "control_contract": [
+                      {"test": n, "outcome": o, "rc": r}
+                      for n, o, r in CONTROL_CONTRACT
+                  ],
+              }, indent=2) + "\n")
+
+              # Sequence C uses two separate exports at the same oid (F6).
+              plan = {"A": ["r06"], "B": ["mr"], "C": ["r06", "mr"]}[seq]
+
+              for tag in plan:
+                  export = out / f"export-{tag}"
+                  export_tree(args.repo, oid, export, tag, out, deadline)
+                  exports.append(export)
+                  missing = [q for q in PREFLIGHT if not (export / q).exists()]
+                  if missing:
+                      raise RuntimeError(f"pre-flight: missing {missing}")
+                  patch = Path(frozen[tag]["frozen"])
+                  if sha256(patch) != frozen[tag]["sha256"]:
+                      raise RuntimeError(f"frozen patch {tag} changed on disk")
+                  apply_patch(export, patch, tag, out, deadline)
+                  modules = R06_MODULES if tag == "r06" else MR_MODULES
+                  step = run_bounded(
+                      f"suite-{tag}",
+                      ["nix", "develop", "--offline", "-c",
+                       "python3", "-m", "unittest", *modules],
+                      export, out, deadline, need_s=600.0)
+                  (out / f"suite-{tag}.status").write_text(
+                      f"rc={step.rc}\nstate={step.state}\n")
+                  if step.state != "completed":
+                      voided.append(f"suite-{tag}:{step.state}")
+                  elif step.rc != 0:
+                      failed.append(f"suite-{tag}:rc={step.rc}")
+
+              # The mutation control runs only on a green mr export.
+              if seq in ("B", "C") and not failed and not voided:
+                  export = out / "export-mr"
+                  src = export / "backend/tests/test_sandbox.py"
+                  text = src.read_text()
+                  if text.count(MUTATION_OLD) != 1:
+                      voided.append("mutation-anchor-not-unique")
+                  else:
+                      src.write_text(text.replace(MUTATION_OLD, MUTATION_NEW))
+                      assert src.read_text().count(MUTATION_NEW) == 1, "edit lost"
+                      results = {}
+                      for test, want, want_rc in CONTROL_CONTRACT:
+                          step, got = run_named_test(test, export, out, deadline)
+                          results[test] = {
+                              "expected_outcome": want, "observed_outcome": got,
+                              "expected_rc": want_rc, "observed_rc": step.rc,
+                              "supervisor_state": step.state,
+                          }
+                          if (got != want or step.rc != want_rc
+                                  or step.state != "completed"):
+                              voided.append(
+                                  f"control/{test}:{got}:rc={step.rc}"
+                                  f":{step.state}")
+                      (out / "mr-control.verdict").write_text(json.dumps({
+                          "verdict": ("SENSITIVE" if not voided else "VOID"),
+                          "results": results,
+                          "note": ("both named outcomes AND both exit codes "
+                                   "must match; sensitivity is never inferred "
+                                   "from a nonzero exit"),
+                      }, indent=2) + "\n")
+          except DeadlineExceeded as e:
+              voided.append(f"deadline:{e}")
+          except BaseException as e:                                  # F2
+              # Recorded and converted, never re-raised: an unhandled exception
+              # exits 1, which is the "failed" code. A cancelled run is void.
+              voided.append(f"{type(e).__name__}:{e}")
+          finally:
+              # Bounded cleanup, still inside the guard (handlers installed).
+              try:
+                  # Inside the try: an alarm or TERM landing between the old
+                  # deadline and this call would otherwise escape the finally
+                  # and exit 1, which reads as FAIL-IMPLEMENTATION rather than
+                  # as the timeout it is.
+                  hard.rearm(CLEANUP_BUDGET_S)
+                  reaper.stop()
+                  for pgid, name in REGISTRY.snapshot():
+                      state = reap_group(pgid, None)
+                      if state != EMPTY:
+                          leftovers.append(f"{name}:pgid={pgid}:{state}")
+                  if reaper.fired:
+                      voided.append("reaper-fired")
+                  for f in REGISTRY.publish_failures:
+                      # The in-memory registry still drove local cleanup above;
+                      # what is lost is the ledger an external reaper reads.
+                      voided.append(f"ownership-ledger-unpublished:{f}")
+                  removed = []
+                  if not (failed or voided or leftovers):
+                      for export in exports:
+                          try:
+                              shutil.rmtree(export)   # no ignore_errors (F5)
+                              removed.append(str(export))
+                          except OSError as e:
+                              leftovers.append(f"rmtree:{export}:{e}")
+              except DeadlineExceeded as e:
+                  voided.append(f"cleanup-deadline:{e}")
+                  removed = []
+              write_status()
+
+    except BaseException as e:
+        # Includes DeadlineExceeded from the window after write_status().
+        voided.append(f"cancelled-after-cleanup:{type(e).__name__}:{e}")
         try:
-            oid = resolve_commit(args.repo, args.commit, out, deadline)
-            frozen = {}
-            for tag, src in (("r06", args.r06_patch), ("mr", args.mr_patch)):
-                if src is not None:
-                    path, digest = freeze_patch(src, tag, out)
-                    frozen[tag] = {"argv_path": str(src),
-                                   "frozen": str(path), "sha256": digest}
-            (out / "manifest.json").write_text(json.dumps({
-                "sequence": seq,
-                "resolved_commit": oid,
-                "argv": sys.argv,
-                "authorization": auth.read_text().strip(),
-                "total_budget_s": TOTAL_BUDGET_S,
-                "cleanup_budget_s": CLEANUP_BUDGET_S,
-                "patches": frozen,
-                "expected_under_mutation": EXPECTED_UNDER_MUTATION,
-                "control_contract": [
-                    {"test": n, "outcome": o, "rc": r}
-                    for n, o, r in CONTROL_CONTRACT
-                ],
-            }, indent=2) + "\n")
-
-            # Sequence C uses two separate exports at the same oid (F6).
-            plan = {"A": ["r06"], "B": ["mr"], "C": ["r06", "mr"]}[seq]
-
-            for tag in plan:
-                export = out / f"export-{tag}"
-                export_tree(args.repo, oid, export, tag, out, deadline)
-                exports.append(export)
-                missing = [q for q in PREFLIGHT if not (export / q).exists()]
-                if missing:
-                    raise RuntimeError(f"pre-flight: missing {missing}")
-                patch = Path(frozen[tag]["frozen"])
-                if sha256(patch) != frozen[tag]["sha256"]:
-                    raise RuntimeError(f"frozen patch {tag} changed on disk")
-                apply_patch(export, patch, tag, out, deadline)
-                modules = R06_MODULES if tag == "r06" else MR_MODULES
-                step = run_bounded(
-                    f"suite-{tag}",
-                    ["nix", "develop", "--offline", "-c",
-                     "python3", "-m", "unittest", *modules],
-                    export, out, deadline, need_s=600.0)
-                (out / f"suite-{tag}.status").write_text(
-                    f"rc={step.rc}\nstate={step.state}\n")
-                if step.state != "completed":
-                    voided.append(f"suite-{tag}:{step.state}")
-                elif step.rc != 0:
-                    failed.append(f"suite-{tag}:rc={step.rc}")
-
-            # The mutation control runs only on a green mr export.
-            if seq in ("B", "C") and not failed and not voided:
-                export = out / "export-mr"
-                src = export / "backend/tests/test_sandbox.py"
-                text = src.read_text()
-                if text.count(MUTATION_OLD) != 1:
-                    voided.append("mutation-anchor-not-unique")
-                else:
-                    src.write_text(text.replace(MUTATION_OLD, MUTATION_NEW))
-                    assert src.read_text().count(MUTATION_NEW) == 1, "edit lost"
-                    results = {}
-                    for test, want, want_rc in CONTROL_CONTRACT:
-                        step, got = run_named_test(test, export, out, deadline)
-                        results[test] = {
-                            "expected_outcome": want, "observed_outcome": got,
-                            "expected_rc": want_rc, "observed_rc": step.rc,
-                            "supervisor_state": step.state,
-                        }
-                        if (got != want or step.rc != want_rc
-                                or step.state != "completed"):
-                            voided.append(
-                                f"control/{test}:{got}:rc={step.rc}"
-                                f":{step.state}")
-                    (out / "mr-control.verdict").write_text(json.dumps({
-                        "verdict": ("SENSITIVE" if not voided else "VOID"),
-                        "results": results,
-                        "note": ("both named outcomes AND both exit codes "
-                                 "must match; sensitivity is never inferred "
-                                 "from a nonzero exit"),
-                    }, indent=2) + "\n")
-        except DeadlineExceeded as e:
-            voided.append(f"deadline:{e}")
-        except BaseException as e:                                  # F2
-            # Recorded and converted, never re-raised: an unhandled exception
-            # exits 1, which is the "failed" code. A cancelled run is void.
-            voided.append(f"{type(e).__name__}:{e}")
-        finally:
-            # Bounded cleanup, still inside the guard (handlers installed).
-            try:
-                # Inside the try: an alarm or TERM landing between the old
-                # deadline and this call would otherwise escape the finally
-                # and exit 1, which reads as FAIL-IMPLEMENTATION rather than
-                # as the timeout it is.
-                hard.rearm(CLEANUP_BUDGET_S)
-                reaper.stop()
-                for pgid, name in REGISTRY.snapshot():
-                    state = reap_group(pgid, None)
-                    if state != EMPTY:
-                        leftovers.append(f"{name}:pgid={pgid}:{state}")
-                if reaper.fired:
-                    voided.append("reaper-fired")
-                for f in REGISTRY.publish_failures:
-                    # The in-memory registry still drove local cleanup above;
-                    # what is lost is the ledger an external reaper reads.
-                    voided.append(f"ownership-ledger-unpublished:{f}")
-                removed = []
-                if not (failed or voided or leftovers):
-                    for export in exports:
-                        try:
-                            shutil.rmtree(export)   # no ignore_errors (F5)
-                            removed.append(str(export))
-                        except OSError as e:
-                            leftovers.append(f"rmtree:{export}:{e}")
-            except DeadlineExceeded as e:
-                voided.append(f"cleanup-deadline:{e}")
-                removed = []
-            (out / "cleanup.status").write_text(json.dumps({
-                "leftover_groups": leftovers,
-                "failed": failed,
-                "voided": voided,
-                "exports_removed": removed,
-                "exports_kept": [] if removed else [str(e) for e in exports],
-                "external_reaper": str(out / "registered-groups.json"),
-            }, indent=2) + "\n")
+            write_status()          # so the ledger stops saying "clean"
+        except OSError:
+            pass
 
     if voided or leftovers:
         return 2                     # void: no verdict, evidence retained

@@ -35,6 +35,15 @@ def check(name, ok, detail=""):
 COMPLETE_STATUS = {"voided": [], "leftover_groups": [], "failed": []}
 
 
+def entry(name, anchor="sh"):
+    """A ledger entry carrying a verifiable ownership anchor.
+
+    A bare string is the legacy shape and is now refused: a pgid is a number,
+    numbers are reused, and a group with no anchor cannot be shown to be ours.
+    """
+    return {"name": name, "anchor": anchor}
+
+
 def attempt(payload=None, raw=None, status=COMPLETE_STATUS):
     """An attempt directory with a registry, and by default a complete status.
 
@@ -89,23 +98,27 @@ check("status recording a publication failure is UNRESOLVED",
 
 # --- pgid validation: never signal something dangerous ---
 own = os.getpgrp()
-rc, rep = verdict(attempt(payload={"live_groups": {str(own): "self"}}))
+rc, rep = verdict(attempt(payload={"live_groups": {str(own): entry("self")}}))
 check("the reaper's own group is refused, not signalled",
       rc == UNRESOLVED and any("own group" in p for p in rep["problems"]),
       f"rc={rc}")
 
 for bad, label in ((0, "zero"), (-1, "negative")):
-    rc, rep = verdict(attempt(payload={"live_groups": {str(bad): "x"}}))
+    rc, rep = verdict(attempt(payload={"live_groups": {str(bad): entry("x")}}))
     check(f"a {label} pgid is refused (kill(-pgid) would be catastrophic)",
           rc == UNRESOLVED, f"rc={rc}")
 
-rc, rep = verdict(attempt(payload={"live_groups": {"not-a-pid": "x"}}))
+rc, rep = verdict(attempt(payload={"live_groups": {"not-a-pid": entry("x")}}))
 check("a non-integer pgid is refused", rc == UNRESOLVED, f"rc={rc}")
+
+rc, rep = verdict(attempt(payload={"live_groups": {"4242": "legacy-bare-name"}}))
+check("a legacy entry with no anchor is refused, not signalled",
+      rc == UNRESOLVED and any("anchor" in q for q in rep["problems"]), f"rc={rc}")
 
 # --- a group that has already finished ---
 p = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
 p.wait()
-rc, rep = verdict(attempt(payload={"live_groups": {str(p.pid): "finished"}}))
+rc, rep = verdict(attempt(payload={"live_groups": {str(p.pid): entry("finished")}}))
 check("an already-finished group, with a complete status, is CLEAN",
       rc == CLEAN, f"rc={rc} {rep['groups']}")
 
@@ -113,7 +126,7 @@ check("an already-finished group, with a complete status, is CLEAN",
 live = subprocess.Popen(["sh", "-c", "sleep 60 & sleep 60"],
                         start_new_session=True)
 time.sleep(0.5)
-rc, rep = verdict(attempt(payload={"live_groups": {str(live.pid): "suite-mr"}}))
+rc, rep = verdict(attempt(payload={"live_groups": {str(live.pid): entry("suite-mr")}}))
 check("LIVE: a real leftover group is reaped and reported CLEAN",
       rc == CLEAN, f"rc={rc} {rep['groups']}")
 try:

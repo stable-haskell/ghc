@@ -34566,8 +34566,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_reaper.py",
-      "bytes": 4995,
-      "sha256": "9207d0119ecb38f06794d16d35edb5b87bc5dab5d8933a87bcbb37fede4caf1d"
+      "bytes": 5566,
+      "sha256": "02d49519f9e17e58d82588aa7c3b27bf2b7a39c0ff3650db9f15d1f92bdfae18"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py",
@@ -34586,13 +34586,13 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/reap_leftovers.py",
-      "bytes": 7842,
-      "sha256": "04d3ca5db0af5c14b24a1967c1209ff8cdfdfcf5c228550f7b2b27625f20b3ca"
+      "bytes": 9439,
+      "sha256": "7762e4b40fad55c5c849401a4c556369526db1af8c26fb12905c9ce18081ff77"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 32410,
-      "sha256": "827ca2f3793f3ac6d5e84dd526c33306b6c69a4f177193c014e0eceba7280cb3"
+      "bytes": 35079,
+      "sha256": "f3c68ef17a567e16c963240e8f1307f7a4d6ac3e2a784f920c89d2598dced062"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",

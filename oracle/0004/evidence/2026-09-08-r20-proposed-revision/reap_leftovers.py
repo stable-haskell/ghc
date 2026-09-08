@@ -32,9 +32,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import subprocess
+
 from run_bounded import (            # the same contract the driver uses
-    Deadline, DeadlineExceeded, HardDeadline, census, reap_group,
-    EMPTY, MEMBERS, UNKNOWN,
+    CENSUS_BUDGET_S, Deadline, DeadlineExceeded, HardDeadline, census,
+    reap_group, EMPTY, MEMBERS, UNKNOWN,
 )
 
 DEFAULT_CAP_S = 180.0
@@ -74,8 +76,33 @@ def load_groups(path: Path) -> tuple[dict[int, str], list[str]]:
         if pgid == own:
             problems.append(f"pgid {pgid} is this reaper's own group")
             continue
-        groups[pgid] = str(name)
+        # A legacy bare-string entry carries no verifiable identity. Fail
+        # closed: record it so the verdict cannot be CLEAN, and never signal.
+        if not isinstance(name, dict) or not name.get("anchor"):
+            problems.append(f"pgid {pgid} has no ownership anchor; refusing "
+                            f"to signal a group whose identity is unknown")
+            continue
+        groups[pgid] = name
     return groups, problems
+
+
+def owns_group(pgid: int, anchor: str) -> bool:
+    """Does this group still contain a process matching what we launched?
+
+    PGIDs are reused. Membership proves the group exists; the anchor is what
+    makes it OURS. If this cannot be established the caller must refuse to
+    signal and report UNRESOLVED rather than kill a stranger.
+    """
+    try:
+        r = subprocess.run(["ps", "-o", "command=", "-g", str(pgid)],
+                           capture_output=True, text=True,
+                           timeout=CENSUS_BUDGET_S)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    if r.returncode != 0:
+        return False
+    head = anchor.split()[0] if anchor.split() else anchor
+    return any(head in line for line in r.stdout.splitlines() if line.strip())
 
 
 def incompleteness(attempt_dir: Path) -> list[str]:
@@ -141,10 +168,17 @@ def main(argv: list[str] | None = None) -> int:
         # itself be wedged, and it was previously outside every bound.
         with HardDeadline(deadline):
             groups, problems = load_groups(registry)
-            for pgid, name in sorted(groups.items()):
+            for pgid, entry in sorted(groups.items()):
+                name = entry["name"]
                 state, _ = census(pgid)
                 if state == EMPTY:
                     results[f"{name}:{pgid}"] = "already-gone"
+                    continue
+                if not owns_group(pgid, entry["anchor"]):
+                    results[f"{name}:{pgid}"] = "ownership-unverified"
+                    problems.append(
+                        f"pgid {pgid} is live but no member matches the "
+                        f"recorded anchor; not signalling a reused group")
                     continue
                 if state == UNKNOWN:
                     # Do not signal a group we cannot see, and do not call it
