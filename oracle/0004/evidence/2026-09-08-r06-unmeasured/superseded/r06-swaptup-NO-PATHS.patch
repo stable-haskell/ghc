@@ -1,0 +1,48 @@
+diff -ru --label a --label b a b
+--- a
++++ b
+@@ -31,7 +31,7 @@
+         identity="C5Unar.swapTup",
+         source_arity=1,
+         slots=("us0", "us1"),
+-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
++        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
+     )
+ 
+ 
+diff -ru --label a --label b a b
+--- a
++++ b
+@@ -86,7 +86,7 @@
+         identity="C5Unar.swapTup",
+         source_arity=1,
+         slots=("us0", "us1"),
+-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
++        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
+     )
+ 
+ 
+diff -ru --label a --label b a b
+--- a
++++ b
+@@ -38,7 +38,7 @@
+         identity="C5Unar.swapTup",
+         source_arity=1,
+         slots=("us0", "us1"),
+-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
++        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
+     )
+ 
+ 
+diff -ru --label a --label b a b
+--- a
++++ b
+@@ -87,7 +87,7 @@
+         identity="C5Unar.swapTup",
+         source_arity=1,
+         slots=("us0", "us1"),
+-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
++        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
+     )
+ 
+ 

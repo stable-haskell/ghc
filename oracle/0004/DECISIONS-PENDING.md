@@ -1,16 +1,39 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0004 — the four decisions, with their artifacts
 
-Every proposal below is **prepared, unapplied, and mechanically applicable**.
-Nothing here is a request to approve unspecified future work; each names an
-exact patch and the exact consequence of yes and of no.
+## CURRENT STATE — read this before the decision list
 
-Goal 0004 is **NOT COMPLETE**. AC10 is **UNRESOLVED**. Clause 1 of §5 is not
-established — commits landed after round 7's `fc6fa428` pin and `8da797fe`
-carries executable test edits, so §5 as written forces another round. Clause
-2 fails on MEDIUM-R and R06 below.
+Written at 100% context, replacing an earlier summary that said everything
+was ready and blocked solely on decisions. **That is no longer accurate.**
+
+**No operator approval has been received on any of the four decisions.**
+**No further test run or full gate is authorized.** The infrastructure retry
+allowance is spent (three gate attempts, two R06 attempts).
+
+| item | actual state |
+|---|---|
+| R06 patch | header defect **repaired**; independently rechecked: `git apply --check` = 0, `--numstat` shows exactly 1 addition / 1 deletion in each of the four files. **Runtime behaviour still unverified.** |
+| MEDIUM-R patch | draft 8, applies, static pre-flight clean. **Unverified.** |
+| first bounded driver | **REJECTED** in static review for six defects — no new session/group, leader-only liveness (catalogue R01), deadline excluding setup and non-monotonic, `set -e` discarding failure status, missing sequence scripts, no offline/sanitized execution. Retained at `superseded/driver-REJECTED.md`. **Never executed.** |
+| replacement driver | `run_bounded.py` written and compiles. **STILL IN PREPARATION — not yet statically reviewed by anyone.** Do not treat as ready. |
+| R20 patch | applies; operator act; unapplied |
+| seven repository-wide HIGHs | **all OPEN** |
+| `tests/provenance` slice1/slice2 | **failing, undiagnosed**, no threshold moved |
+| full gate | **has never passed** on the integrated tree |
+| periodic review gate | **open at 50**, `make review-status` rc=1, tag deliberately deferred |
+
+Monitor continuity and evidence: `.agent-runs/codebase-review-2026-09-08/monitoring.json`.
+
+A note on the artifacts below, since it bears on how much to trust them: the
+MEDIUM-R patch took **eight** drafts and the driver has taken two, each
+earlier one presented as complete and each found defective by someone reading
+the resulting source rather than my summary of it. `git apply --check`
+establishes syntax, never semantics. Assume the same of anything here not
+marked independently rechecked.
 
 ---
+
+Every proposal below is 
 
 ## 1. MEDIUM-R — may I change two assertions?
 

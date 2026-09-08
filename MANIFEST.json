@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7557,
+  "file_count": 7560,
   "files": [
     {
       "path": ".envrc",
@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 6565,
-      "sha256": "cc70cd610277f89a9f6e444a5fe646b051960ef8f22d9199529a9ad55e9b4b57"
+      "bytes": 8184,
+      "sha256": "553c202f7df27b206a970d04a4bc49c358a59deb97dff5c00d97ea168131e6f6"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34526,13 +34526,18 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch",
+      "bytes": 1264,
+      "sha256": "8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch",
       "bytes": 1160,
       "sha256": "d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
-      "bytes": 7800,
-      "sha256": "e39a4751a1c8634dd9f9addf51ff1c2900d2427896991c2090554a6c3cd5ebff"
+      "bytes": 8259,
+      "sha256": "340837aaffd2e8968413c8ceebb862faafced006bf7e5f07964c5722b600df80"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
@@ -34543,6 +34548,16 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch",
       "bytes": 4505,
       "sha256": "7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
+      "bytes": 6987,
+      "sha256": "53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md",
+      "bytes": 2128,
+      "sha256": "795e3c7cb4958217a543d5700f7e731db1cdfc768b2d6c48f8dffb41a51f2c6c"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch",
