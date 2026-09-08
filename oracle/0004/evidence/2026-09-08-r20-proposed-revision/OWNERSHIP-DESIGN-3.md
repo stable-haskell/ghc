@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Ownership and deadline, revision 3 — PROPOSAL, UNREVIEWED
+# Ownership and deadline, revision 3 — REVIEWED, **NOT ACCEPTED**
 
 Supersedes Part 1 of `OWNERSHIP-DESIGN-2.md`, which was reviewed and NOT
 ACCEPTED on three HIGH findings. Hypothesis **(a)** — ownership by unreaped
 parenthood — survived that review unbroken and is retained without
 re-derivation. Everything else in Part 1 is re-specified.
 
-**Status: proposal. Unreviewed, unimplemented, unapproved.** Notes marked
+**Status: reviewed and NOT ACCEPTED.** Three HIGH; see the review at the end. Notes marked
 **[verified]** are mine, checked against source or measured on this machine.
 
 ---
@@ -63,8 +63,14 @@ Why the alternatives fail:
 * **`kill(L, 0)`** — measured: succeeds on a zombie. It is the F1 defect
   itself. Deleted from C, and from `run_verification.sh:157` (`await_exit`),
   where it spins the full limit against a process that has already exited.
-  **[verified]** `await_exit` is `kill -0` in a `sleep 1` loop (`:154-162`).
-  It is invoked on `$cpid` (`:246`, `:253`), not on `driver_pid`.
+  **[CORRECTED — my `[verified]` here was wrong.]** `await_exit` is `kill -0`
+  in a `sleep 1` loop (`:154-162`), and it is invoked at **`:181`, `:246`,
+  `:258`**. `:253` is `if [ "$ident1" != "$ident0" ]`, not a call site — I
+  reproduced that citation from the designer under a `[verified]` tag without
+  checking it. Worse, the missed `:181` is `await_exit "$reaper_pid"`, and
+  `reaper_pid=$!` at `:213` is **also a `timeout(1)`** — so §0's structural
+  finding applies at a second site, where `kill -KILL "$reaper_pid"` (`:189`)
+  kills the timeout and orphans the reaper. Rev 3 never mentions it.
 * **`os.waitid(P_PID, L, WEXITED|WNOWAIT)`** — measured absent on CPython
   3.12.14 darwin. That `WNOWAIT`/`P_PID`/`WEXITED` exist is a trap: they name
   a call that is not there.
@@ -339,3 +345,141 @@ nothing does, which is D8.
 Completeness is not claimed. D8, D9 and `setsid()` escape remain unsolvable
 under the stated constraints; D12 is a recorded leak; F3 is closed only if the
 wrapper edits are actually made.
+
+
+---
+
+# Independent review — three HIGH, seven MEDIUM, five LOW. NOT ACCEPTED.
+
+Findings marked **[verified]** were checked by me against source or measured.
+
+## The delta table overstates closure on its two most load-bearing rows
+
+**H1 (HIGH) — deleting `EMPTY` has a blast radius §8 does not name.
+[verified.]** §8 says F2 is closed and cites "the parse rewrite at
+`run_bounded.py:257,262-272`". Every consumer of `EMPTY` lies **outside**
+that range: `:287, :289, :300, :302, :313, :315` (`reap_group`'s branches and
+returns), `:472, :475` (`Step.state`), `:794` (the leftovers loop) — plus
+`reap_leftovers.py:185, 217-221`. `REGISTRY.drop` is reachable *only* through
+those branches, so deleting EMPTY means no group is ever dropped, `leftovers`
+is non-empty on every run, `main` returns 2, and `run_verification.sh:315`
+reports UNRESOLVED. **Applying exactly the change §8 authorises produces a
+driver that can never emit PASS and a reaper that can never emit CLEAN.**
+
+**H2 (HIGH) — I6 is unimplementable against the cited range. [verified.]**
+I6 forbids reaping S before §3, and §3 permits one `waitpid`. The tree reaps
+the leader at `:295`, `:308` (comment: `# reap the leader (F2)`), `:465`, and
+via `reap_group(pgid, proc)` at `:485` — none in the cited range. Rev 3's
+preamble retains hypothesis (a) "without re-derivation", but design 2's §0
+was a **defect report against source**, not part of (a). Retaining (a)
+without re-deriving it silently dropped the four code deletions (a) requires
+in order to hold at all.
+
+**H3 (HIGH) — the relay's last hop is contradicted by source, and the
+cancellation path livelocks. [verified.]** W2's chain is "timeout forwards to
+C, C closes `ctl_w`, S sees EOF". But `run_bounded.py:367-368` is
+
+    def _raise(self, signum, _frame) -> None:
+        raise DeadlineExceeded(f"hard deadline: signal {signum}")
+
+installed for SIGALRM/SIGTERM/SIGINT at `:371-373`. On TERM, C **raises**; it
+closes no pipe. `ctl_w` closes only at C's exit. So: TERM → C censuses to
+SETTLED → S is still blocked in `poll([ctl_r])` because C is alive holding
+`ctl_w` → SETTLED unreachable → cleanup deadline fires → C exits → *only
+then* does S tear down, with C already gone and the zombie released to
+`launchd`. **That is D8 on the ordinary cancellation path.** §9 declared only
+the *first* hop unverified; the last hop is not unverified but contradicted.
+
+## Also found
+
+* **M5 — I12 contradicts the tree at sites §8 does not name, and
+  `reap_leftovers.py` *requires* the predicate I12 forbids.**
+  `run_bounded.py:225-236` builds `anchor=" ".join(argv)` expressly to gate a
+  signal, called at `:462`/`:483`; `reap_leftovers.py:88-95` refuses any group
+  whose anchor is missing. **So an implementer who obeys I12 and drops the
+  anchor makes the reaper refuse every group** → UNRESOLVED → exit 2. Also:
+  with `owns_group` pinned `False`, `reap_leftovers.py:201` is dead code
+  today, so §9 item 6's "a coherent tool remains" is trivially true and proves
+  nothing.
+* **M6 — F9 is closed for the channel and open for the consumer.** §1.3 says
+  the verdict comes from RESULT and nothing else, but `Step.state` gates
+  `classify()` at `:555-558` and the control contract at `:742-745`,
+  `:765-769` — and `Step.state` is produced solely by the `proc.wait()`/
+  `reap_group` that H2 deletes. The "unclean" guard evaporates and a log-text
+  parser becomes the sole gate on a run whose supervision status is now
+  unobservable.
+* **M7 — the arithmetic does not merely "may not fit"; it does not fit, on
+  the NORMAL path. [verified by computation from the literals.]**
+  `CLEANUP_BUDGET_S=180`, `TERM_GRACE_S=KILL_GRACE_S=30`,
+  `CENSUS_BUDGET_S=15`. `reap_group` costs, per group, an entry census plus a
+  30s TERM loop *each iteration of which runs a census* plus a 30s KILL loop
+  plus a final census ≈ **90s**. Sequence C registers up to four groups, plus
+  `reaper.stop()`'s 30s join → **390s against a 180s reserve, a 210s overrun
+  before rev 3 adds anything.** Rev 3 then adds a census-until-SETTLED loop
+  inside the same reserve. Consequence: SETTLED is never reached, §3's "does
+  not reap" branch fires, and **D12 becomes the normal-path outcome rather
+  than the exceptional one.** On the external-timeout path, TERM lands at 2700
+  with 60s to KILL — less than one TERM grace plus one census — so SETTLED is
+  structurally unreachable and every timeout routes deterministically to D8.
+* **M8 — W3's ordering rule does not eliminate the hazard it names.** The
+  dominant producer is the completion race, not `$( )`: if the driver exits
+  first, `wait` at `:299` reaps it in the main flow and a TERM landing before
+  `:300` signals a freed pid. `driver_rc` is assigned one statement *after*
+  the reap, so the second clause's only witness is unset in exactly that gap.
+  Unfixable in `sh`. The identical shape sits unguarded at `:214`/`:189`.
+* **M9 — a NEW failure mode rev 3 introduces.** `rc 1 + empty stdout + empty
+  stderr` maps to OWNERSHIP_LOST, and I8 makes it **absorbing**. Design 2
+  mapped the same observable to EMPTY and re-censused. `run_bounded.py:82-83`
+  records that macOS `ps -g` exits 1 for *both* "no such group" and "empty
+  group". Rev 3's defence is that emptiness is impossible under I6 — which
+  holds only if I6 holds, and H2 shows it does not. One stray reap converts a
+  recoverable state into a permanent disarm of cleanup for that phase.
+* **M10 — the census pays for the `state` column and then uses it only for
+  the leader.** After S's `kill(0, SIGKILL)`, S's children are reparented to
+  `launchd` but **keep pgid L** until reaped, so `ps -g L` lists them as `Z`.
+  The table calls that LEFTOVER_LIVE and "re-signals" — a no-op against
+  zombies — burning census iterations it cannot afford (M7). The fix is one
+  character of data it already fetched.
+* **L11-L15** — the `Z` poll has no stated period, so M7's input is missing;
+  `.split('\n')` on trailing-newline stdout yields a final `''` which under
+  "any failure → UNKNOWN" makes every census UNKNOWN forever, and the design
+  never says which splitter; the verdict table has no row for `rc 1` with
+  non-empty stdout, so it is not total; `CONTROLLER_RETIRE_S` becomes dead
+  with a comment that is then false; F5's "one `setitimer` syscall" residual
+  understates an uncapped window spanning CPython startup.
+
+## What survived the attack
+
+The reviewer **could not break the retirement rule on its own merits** — a
+descendant forking as it is killed leaves a child in L, but its parent was a
+live member and would have been listed, so SETTLED would not have been
+reached; D-state members are listed; KILL latency keeps a target listed
+rather than hidden.
+
+**But it produced something sharper.** SETTLED is a statement about
+*membership of group L*, not about *descendants*. A descendant that called
+`setsid()` is invisible to the census, so **SETTLED can be true while
+descendants are alive.** §1.2's "Live strangers cannot occur … Membership of
+L **is** the identity" is only the forward direction; the converse — every
+live descendant is a member of L — is what §3's "keeps the leftover safely
+re-signallable" and D12 lean on, and it is **false by the design's own
+D-table**. That conflation is the flaw underneath the flaws.
+
+Z-reachability also survived at the kernel level: `kill(0, SIGKILL)` delivers
+to self, S becomes a zombie of C and stays listed in L. The extra condition
+is C-side — that nothing calls `proc.wait()` — which is exactly H2.
+
+## Not examined
+
+`driver-selftest/` in full — notably, the measured probe used a process that
+is simultaneously pid, pgid leader and sid leader, so **it cannot by itself
+distinguish `ps -g` meaning "by process group" from "by session"**;
+`run_bounded.py:568-635`; `reap_leftovers.py:1-45` and `:230+`; Part 2 rules
+1-7; design 2's case table N1-N26; and all three dynamic questions
+(`timeout` forwarding, `/bin/sh` reaping, `nix develop` fd inheritance).
+
+## Disposition
+
+**Not accepted.** §8's delta table overstates closure on its two most
+load-bearing rows, and the design as written cannot produce a PASS on the
+normal path.
