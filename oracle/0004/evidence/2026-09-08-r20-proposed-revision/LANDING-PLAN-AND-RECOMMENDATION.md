@@ -60,7 +60,12 @@ Independent of any redesign:
   anything.** This is a fourth structural hole, beyond the three HIGH already
   recorded.
 
-## 3. Fix-2 — the wrapper. Pure deletion. **Recommended.**
+## 3. Fix-2 — the wrapper. Pure deletion. **APPLIED and ACCEPTED.**
+
+> Landed at `bb4a361f`; two repair rounds; accepted on third review at
+> `35a973a0`. Line numbers below are pre-Fix-2. What follows is the
+> recommendation as written, kept as the record of the reasoning.
+
 
 Delete `run_verification.sh:120-131`, `:137-142`, `:144-151`, `:154-162`,
 `:229`, and the retire block `:235-265`. Reduce `on_cancel` to: mask,

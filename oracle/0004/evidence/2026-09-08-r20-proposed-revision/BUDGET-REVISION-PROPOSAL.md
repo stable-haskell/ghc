@@ -397,7 +397,15 @@ and a reading do not establish it, and that each repair was incomplete:
    now returns 0 and fails. The rest is **OPEN**, and the true worst case is
    larger than 3030s and has not been computed. **3030s must not be quoted
    as an all-path bound**; the amendment's figure covers the normal path.
-4. **PID provenance.** `owns_controller` validates once, then waits up to
+4. **PID provenance — CLOSED by Fix-2 (deletion), not by repair.** The
+   machinery below no longer exists: `owns_controller`, `controller_ident`,
+   `controller_pid`, `await_exit` and `CONTROLLER_RETIRE_S` all have zero
+   definitions in `run_verification.sh` as of `bb4a361f`. The wrapper never
+   parented the controller, so it never had an identity to revalidate; the
+   answer was removal. The description below is retained as the record of
+   what was found, not as current state.
+
+   `owns_controller` validates once, then waits up to
    `CONTROLLER_RETIRE_S` before KILL without revalidating, and matches a
    command substring with no parent or start-time identity. The PID may be
    reused during that wait. **OPEN.**

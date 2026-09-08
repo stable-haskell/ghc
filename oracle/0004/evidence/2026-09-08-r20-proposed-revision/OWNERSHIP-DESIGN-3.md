@@ -219,6 +219,15 @@ always: write RESULT-or-VOID, flush, `kill(0,TERM)`, grace, `kill(0,KILL)`.
 
 ## 5. Wrapper cancellation (F3)
 
+> **STATUS, added after this document was written: W1 has LANDED.** Fix-2
+> (`bb4a361f`, accepted after three reviews at `35a973a0`) deleted
+> `controller_pid`, `controller_ident`, `owns_controller`, `await_exit`, the
+> retire block and all four `kill -KILL` sites. Every line number cited below
+> refers to the pre-Fix-2 file and will not resolve against current source.
+> W2-W5 are superseded by what actually landed; see
+> `LANDING-PLAN-AND-RECOMMENDATION.md`.
+
+
 * **W1 — delete, do not repair.** `controller_pid()` (`:120-131`),
   `controller_ident()` (`:137-142`), `owns_controller()` (`:144-151`),
   `await_exit` on the controller (`:154-162`), the KILL at `:256` and the
