@@ -6905,12 +6905,13 @@ d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766  oracle/0004/ev
 8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a  oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch
 d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d  oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch
 d65f0f1157e54267a09a6b748005f4a220626cf2941780527984e9d41933edd7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
-88de1b77e60ad48d0c674d01b6bfeb7e20c4d4d9dbffa7e1d7182ee0a4c488cb  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md
+f3f25e5b376133446b5f15a7daebd3e9621ee91e31eae8d75b9972516a5c2f46  oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md
 21c843f56bf97ac41ca8d46ab402199479066aa0fa1e4ac6a7af5c39557defa4  oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md
 7c83e8449465d3d7041cc986560e22a892bace2140f70d128ddbef84d46c732e  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/README.md
 1724cfadf7280416c9bd0bb1068d4ea9e8d3db1d4832003bd84e1579db4f0526  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/live-run.log
 55a661a95f49a8c585208b0c71938dadd08bd22fbbc84add93f82f38dd8a62a4  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_census.py
 4951219315a0dd11f7fdbdf1eae763eacf0e7bb5cebdef5f2daaf67373d13910  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify.py
+ee4261f8ee180e40dacd3b49898128a05b5746d0ae291eb3b5627bc346421c30  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_ownership_spec.py
 02d49519f9e17e58d82588aa7c3b27bf2b7a39c0ff3650db9f15d1f92bdfae18  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_reaper.py
 6743a80195aa615981fb7c9dfedffcc46328d1e53e934d7029ff3d5edb08fab5  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py
 cd6809e529d769e2537fa1c365eaef79e3a704a94330b79f70629c3e4d20f102  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_live.py

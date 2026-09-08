@@ -146,6 +146,21 @@ Deadline:
 Each case names the observable that decides it. None is satisfied by an exit
 status alone.
 
+## The cases as code
+
+`driver-selftest/test_ownership_spec.py` encodes all fifteen. It is **red by
+design and unrun**: `owns_group` returns `False`, so every case needing a reap
+fails, and the seven deadline cases are explicit TODOs against the wrapper
+harness. The file is the specification, written before the implementation, so
+the design can be rejected on its merits rather than after a seventh round of
+patched code.
+
+Cases 1, 3 and 8 are the ones that killed earlier attempts: same-executable
+pgid reuse (which the executable-name predicate wrongly accepted),
+grandchildren surviving a differently-named leader (which it wrongly refused),
+and malformed ledgers that must resolve rather than raise, since a raise exits
+1 and the wrapper reads that as LEFTOVER.
+
 ## What is being asked
 
 Review of **this document**, not of another patch. If the anchor mechanism is
