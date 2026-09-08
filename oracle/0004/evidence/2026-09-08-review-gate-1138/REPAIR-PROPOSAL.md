@@ -89,18 +89,28 @@ mismatch, not an accepted bad scrutinee**, and the parent-acceptance claim was
 false. It now declares a real local `JoinBinder("k", ("v",), Ret(...))`, and
 the unpatched lowerer genuinely **accepts** the shape (`Refusal not raised`).
 
-## Module-level comparison — PARTIAL, not proof
+## Module-level validation — COMPLETE, with `refuse` resolvable
 
-    module, unpatched: FAILED (failures=8, errors=1)
-    module, patched:   FAILED (errors=1)
+The earlier "partial" caveat is resolved. `refuse` lives at
+`patches/ghc/adapter/refuse.py`; putting that directory on `PYTHONPATH` is the
+repository-established import path, and the scratch tree's `ModuleNotFoundError`
+was a scratch-layout artifact, not an open question.
 
-**The one error is present in BOTH** and is `ModuleNotFoundError: No module
-named 'refuse'` — the adapter lives outside `backend/`, and the scratch tree
-is a copy of `backend/`. **This is not proof that the patch breaks nothing.**
+    PYTHONPATH=patches/ghc/adapter python3 -m unittest tests.test_lower
 
-Outstanding, not run: the full module with `refuse` resolvable, the guard
-checks, and the corpus checks. No infrastructure retry was spent and no gate
-was launched.
+    unpatched: Ran 52 tests ... FAILED (failures=8)
+    patched:   Ran 52 tests ... OK
+
+**Zero failures, zero errors on the patched tree.** The eight failures on the
+unpatched tree are exactly the six new negative controls (the tag test
+contributing three subTests). Nothing else in the module changes state.
+
+The twin differential guard is unaffected in both directions:
+
+    tests.test_terminates_agree   unpatched: OK    patched: OK
+
+Still not run, and not required for this decision: the corpus checks and the
+full gate. No infrastructure retry was spent.
 
 ## Evidence status
 
@@ -120,7 +130,8 @@ nested returns as continuation results.
   or weakened, and the existing branching-as-value diagnostic is preserved by
   ordering rather than by modification.
 * **The lower patch** — on review completion.
-* **Full validation** — on running with `refuse` resolvable.
+* **Corpus checks and the full gate** — not run, and not needed for the
+  test-change decision. The module-level validation above is complete.
 
 ## Related disposition
 
