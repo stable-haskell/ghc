@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7569,
+  "file_count": 7571,
   "files": [
     {
       "path": ".envrc",
@@ -34565,6 +34565,11 @@
       "sha256": "4951219315a0dd11f7fdbdf1eae763eacf0e7bb5cebdef5f2daaf67373d13910"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_reaper.py",
+      "bytes": 3729,
+      "sha256": "bf12f5bd8dccc7526c28cb5aea09aaf49eb713c61b0892dd3e0746525b9b8942"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py",
       "bytes": 1279,
       "sha256": "6743a80195aa615981fb7c9dfedffcc46328d1e53e934d7029ff3d5edb08fab5"
@@ -34588,6 +34593,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
       "bytes": 31448,
       "sha256": "84a641e8e85bfdd8370b5cb0bcd4ce420fef1fee8fddd2574f665e681561fcf8"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",
+      "bytes": 2838,
+      "sha256": "17f8b31a0a54c60a9d311523811b18be48c0ab797132e8de0a44d2bc426d52c8"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md",
