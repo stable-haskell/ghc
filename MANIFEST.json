@@ -34466,8 +34466,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 18682472,
-      "sha256": "7a306289a19df1bcb1519b1571384ef6ea49a184ee77b0f18a63d41b810cba53"
+      "bytes": 18684253,
+      "sha256": "d774f3abe65b2392b8ef4529d9d4c4f56c700ac92e88ba4304f2a0ce8dd7c587"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",

@@ -344021,3 +344021,37 @@ Draft 7:
 Status: 8 hunks, unapplied, **unverified**. `git apply --check` is syntax.
 The finite list is now checked; running it needs the bounded job in the
 budget proposal.
+
+## Static pre-flight — what can be checked without spending the run
+
+Done so the one bounded job is not wasted on an error a read would have
+caught. All read-only, on the patched source.
+
+**Name resolution.** Both new tests resolve every loaded name against
+module-level imports, assignments and their own locals: **0 unresolved**.
+`hashlib`, `shutil` and `tempfile` are all imported.
+
+**Caller census — 26 `_sandbox_profile` call sites, enumerated by AST.**
+The question that matters is whether any existing caller silently loses a
+write it needs. It does not:
+
+* 18 callers pass no write keyword. All are read-side or deny-side probes —
+  order guards, `/Users` denials, the home-credential and sibling-TMPDIR
+  tests, `_launch_probe`. None writes.
+* `test_each_measured_allow_is_necessary` (3 sites) drop-ones `omit_read`
+  and `omit_sys` keys only. Its "full profile still runs" arm needs no write:
+  emit and `Launch` complete with none, measured rc=0 `values=3`.
+* 8 sites opt in with `write_scratch` — the two write tests, the trust-anchor
+  regression, and the five boundary assertions.
+
+**`omit_write` still gates.** The new emit sits inside the existing
+`if "work" not in omit_w:` block, so the drop-one arm passing
+`write_scratch=scratch, omit_write={"work"}` yields no write allow, and
+omission remains the only variable between the two arms.
+
+**What this does not establish.** Whether `sandbox-exec` actually denies the
+two anchor writes at runtime, whether the scratch control still succeeds
+under the narrowed profile, and whether the boundary rejections raise where
+expected. Those need execution. This pre-flight only rules out the failure
+modes that a static read can rule out — which is exactly the class of error
+that wasted both prior R06 attempts.
