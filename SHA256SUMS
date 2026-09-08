@@ -6847,7 +6847,7 @@ a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/ev
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
 6ae9c094214e9b58825f35a6b4143efed965b2ce95ebd39663c8f1bb5b4da3b0  oracle/0004/AC-STATUS.md
-3ec4d8724c58f59baaa370ad1333e0cc06d5fac25c7ff45069c0125f69f25cda  oracle/0004/DECISIONS-PENDING.md
+964e86364e34baefe583d112a98295cdc9adedad78a1c752eb09ea2bbe7b8c4d  oracle/0004/DECISIONS-PENDING.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
 a352c18390bb0c5edbcc19c89a32b7e44c017bb45e33192a71781db8e38ee6cc  oracle/0004/evidence/2026-09-07-ac2-determinism-control/REPORT.md
 11973be74d8ee6187ed8a4eb357dcdb29fb95bd9bccd56e40f507a1b4d6810a2  oracle/0004/evidence/2026-09-07-ac2-determinism-control/baseline.log
@@ -6904,7 +6904,7 @@ d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766  oracle/0004/ev
 22f8f1478c265977ffd9a988b01a24a2ed837b0cc613feab1cb9b6aacffaad7a  oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.log
 8bab7b6e44806dfe16bf065f7acdf81b8e099fe07f566cf38c11656de963362a  oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch
 d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d  oracle/0004/evidence/2026-09-08-r06-unmeasured/superseded/r06-swaptup-NO-PATHS.patch
-eeb65eb7d1fd1572fff5218d4e2a408f24c84155ba81a2f25b22d07871552e87  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
+3948a1e9d6216a789482c783849b2e9f66e8a8365c330143125db69629ae5d62  oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md
 21c843f56bf97ac41ca8d46ab402199479066aa0fa1e4ac6a7af5c39557defa4  oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md
 7c83e8449465d3d7041cc986560e22a892bace2140f70d128ddbef84d46c732e  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/README.md
 1724cfadf7280416c9bd0bb1068d4ea9e8d3db1d4832003bd84e1579db4f0526  oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/live-run.log
@@ -6916,7 +6916,7 @@ cd6809e529d769e2537fa1c365eaef79e3a704a94330b79f70629c3e4d20f102  oracle/0004/ev
 7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187  oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch
 04d3ca5db0af5c14b24a1967c1209ff8cdfdfcf5c228550f7b2b27625f20b3ca  oracle/0004/evidence/2026-09-08-r20-proposed-revision/reap_leftovers.py
 827ca2f3793f3ac6d5e84dd526c33306b6c69a4f177193c014e0eceba7280cb3  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py
-6ac33b779d13945c9ca9d03b68d61239b6fa4e27696798669566994b85870b8b  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
+4588a6cdd4bcfd0393632511a99ce0b923669ffd7e47327fa06d6effd2a6f16e  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
 795e3c7cb4958217a543d5700f7e731db1cdfc768b2d6c48f8dffb41a51f2c6c  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md
 46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch
 e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-narrowed-PROSE-NONTERMINATING.txt

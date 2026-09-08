@@ -42,9 +42,11 @@ caps is up to 2700s of work plus export and Nix startup, which is not what
 * **Aggregate deadline: 2400s**, measured from driver start and covering
   `git archive`, `nix develop` startup, every invocation in the sequence,
   and cleanup. Not per-run.
-* **Invocation count**: Sequence A = 1, Sequence B = 2 (green run, then the
-  control), Sequence C = 3. An earlier draft said 4; that was arithmetic I
-  did not check.
+* **Invocation count**: Sequence A = 1, Sequence B = **3**, Sequence C = **4**
+  test processes. The control is not one invocation: it is a named negative
+  and a named positive, run separately so one outcome maps to one test. An
+  earlier draft said 4 for C and I retracted it as "arithmetic I did not
+  check" — the retraction was the error; 4 was right.
 * **Enforcement**: an out-of-session watchdog sends `TERM` to the driver's
   process group at the deadline, waits **30s**, then `KILL`. The watchdog
   runs in its own session and excludes its own PID — both defects were hit
@@ -373,36 +375,33 @@ crash. Every malformed root shape is now UNRESOLVED; all six shapes check
 out against the pure guard.
 
 
-## The four wrapper defects, now closed
+## The four wrapper defects — still OPEN
 
-All four were found in static review after the cancellation path was written,
-carried explicitly as OPEN in the previous revision, and repaired here. Still
-source-only: nothing has been run.
+The previous revision called these closed. Review found that syntax checks
+and a reading do not establish it, and that each repair was incomplete:
 
-1. **Cancellation during the reaper was unowned.** A signal arriving inside
-   `wait "$reaper_pid"` entered `on_cancel`, called `run_reaper`, and that
-   returned immediately because `reap_started=1` — never resuming the wait
-   for the reaper still in flight. Masking repeats covered the *second*
-   signal, not the first one landing during reaping. `run_reaper` now
-   detects the in-flight case, awaits that reaper under the remaining
-   deadline, reads its verdict from `reap.status` rather than inventing one,
-   and KILLs plus reports `2` if it does not finish.
-2. **`controller_pid()` was an unbounded read on the cancellation path** —
-   the same defect fixed twice inside `reap_leftovers.py`. Every helper read
-   is now under `timeout $READ_CAP_S`; there are no unbounded reads left on
-   any path.
-3. **The cancellation worst case was not the normal-path 3030s.** It added
-   controller retirement plus the reaper *after* up to 2700s had already
-   elapsed. There is now **one deadline**, fixed at start: `remaining()` and
-   `capped()` derive every later bound from it, including the driver's own
-   `timeout`. 3030s is now the total on every path, not just the happy one.
-4. **A published `controller_pid` was not proof of ownership.** PIDs are
-   reused, so signalling a stale one hits an unrelated process.
-   `owns_controller()` now requires the live command line to name both
-   `run_bounded.py` and this attempt directory before any signal. If it
-   cannot be verified the PID is **not signalled** and the run is reported
-   `unverified-pid-not-signalled` — an outcome, not a silent skip.
+1. **In-flight reaper.** `run_reaper` now awaits a reaper already running
+   rather than returning as though cleanup were done. But the branch then
+   replaced the process status with `reap.status` content, so a CLEAN file
+   written before a crash or a KILL became rc 0 — the same "read the artefact
+   instead of the outcome" defect the driver exists to avoid. Now `wait`'s
+   actual status is kept and the file is checked separately, able only to
+   worsen the verdict. **Remaining**: unreviewed.
+2. **Bounded reads.** The three `READ_CAP_S` helpers are bounded but are
+   neither clamped to the remaining budget nor given a KILL grace. **OPEN.**
+3. **The all-path bound does not follow, and the claim is WITHDRAWN.**
+   `remaining()` reads wall clock rather than a monotonic source; `START` is
+   taken after setup; each `capped N` is followed by a KILL grace added
+   *after* the remaining budget rather than inside it. Flooring an expired
+   budget to 1 — which let new work start after expiry — is fixed: `capped`
+   now returns 0 and fails. The rest is **OPEN**, and the true worst case is
+   larger than 3030s and has not been computed. **3030s must not be quoted
+   as an all-path bound**; the amendment's figure covers the normal path.
+4. **PID provenance.** `owns_controller` validates once, then waits up to
+   `CONTROLLER_RETIRE_S` before KILL without revalidating, and matches a
+   command substring with no parent or start-time identity. The PID may be
+   reused during that wait. **OPEN.**
 
-The wrapper remains **unrun and unreviewed at this revision**. Closing a
-defect in source is not evidence that the repair works; that is exactly the
-distinction this proposal has been wrong about before.
+An independent reviewer is reading the Python ledger and reaper paths at
+`1d4420eb`; the shell wrapper is under separate review. Nothing here is
+closed on my own say-so.

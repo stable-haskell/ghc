@@ -7,11 +7,8 @@
 #
 #   sh run_verification.sh <sequence A|B|C> <repo> <commit> <attempt-dir>
 #
-# ONE DEADLINE, ALL PATHS. The binding number is 3030s of wall clock, fixed
-# at start. Every later bound is computed from what remains of it, so the
-# cancellation path cannot extend the total -- an earlier version added the
-# controller retirement and the reaper AFTER up to 2700s had already elapsed,
-# and its 3030s was normal-path arithmetic only.
+# BUDGET. A single wall-clock deadline is fixed at start and every later
+# bound is derived from what remains. The figure below is the NORMAL path.
 #
 #   driver aggregate (in-process) .... 2400s   TOTAL_BUDGET_S
 #   driver cleanup   (in-process) ....  180s   CLEANUP_BUDGET_S
@@ -19,8 +16,24 @@
 #   driver external KILL grace .......   60s   -> driver worst case 2760s
 #   reaper external TERM .............  240s   (clamped to remaining)
 #   reaper external KILL grace .......   30s   -> reaper  worst case  270s
-#   ------------------------------------------------------------------
-#   TOTAL wall clock, every path ..... 3030s
+#   normal path ...................... 3030s
+#
+# The earlier claim that 3030s bounds EVERY path is WITHDRAWN. It does not
+# follow, for reasons found in review and still OPEN here:
+#   * `remaining()` reads wall-clock `date`, not a monotonic clock, so a
+#     clock step changes the bound;
+#   * `START` is taken after setup, not at process start;
+#   * each `capped N` is followed by an unclamped KILL grace, which is added
+#     AFTER the remaining budget rather than inside it;
+#   * the three READ_CAP_S helper reads are neither clamped to remaining nor
+#     given a KILL grace.
+# Until those are closed the true worst case is larger than 3030s and has not
+# been computed. Do not quote 3030s as an all-path bound.
+#
+# Also open: `owns_controller` validates the PID once and then waits up to
+# CONTROLLER_RETIRE_S before KILL without revalidating, and it matches on a
+# command substring with no parent or start-time identity, so the PID may be
+# reused during that wait.
 #
 # The driver's in-process deadline cannot bound a process in an
 # uninterruptible wait, and an external KILL runs none of its cleanup. That
@@ -56,15 +69,17 @@ reap_started=0
 controller_retired="unknown"
 
 # What is left of the single deadline. Never returns less than 1.
+# NOTE: wall clock, not monotonic. Recorded as an open defect above.
 remaining() {
-  left=$(( START + TOTAL_WALL_S - $(date +%s) ))
-  [ "$left" -lt 1 ] && left=1
-  echo "$left"
+  echo $(( START + TOTAL_WALL_S - $(date +%s) ))
 }
 
-# min(a, remaining)
+# min(a, remaining). Prints 0 and returns 1 when the budget is spent, so a
+# caller cannot start new work on an expired deadline; flooring this to 1
+# was exactly that bug.
 capped() {
   want="$1"; left=$(remaining)
+  if [ "$left" -le 0 ]; then echo 0; return 1; fi
   [ "$want" -gt "$left" ] && want="$left"
   echo "$want"
 }
@@ -125,13 +140,20 @@ run_reaper() {
     # in flight, bounded by what is left of the single deadline.
     if [ -n "$reaper_pid" ]; then
       if await_exit "$reaper_pid" "$(capped 270)"; then
-        case "$(reap_verdict_file)" in
-          CLEAN) reap_rc=0 ;;
-          LEFTOVER) reap_rc=1 ;;
-          *) reap_rc=2 ;;
-        esac
+        # The PROCESS status, not the file. Substituting reap.status here
+        # let a CLEAN file written before a crash or a KILL become rc 0 --
+        # the same "read the artefact instead of the outcome" defect this
+        # driver exists to avoid.
+        wait "$reaper_pid" 2>/dev/null
+        reap_rc=$?
       else
         kill -KILL "$reaper_pid" 2>/dev/null || true
+        reap_rc=2
+      fi
+      # Evidence is checked SEPARATELY and can only make things worse.
+      reap_evidence=$(reap_verdict_file)
+      if [ "$reap_rc" -eq 0 ] && [ "$reap_evidence" != "CLEAN" ]; then
+        echo "reaper exited 0 but reap.status says $reap_evidence"
         reap_rc=2
       fi
       echo "reaper_pid=$reaper_pid (awaited in flight) reap_rc=$reap_rc"
