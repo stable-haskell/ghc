@@ -19,8 +19,8 @@ allowance is spent (three gate attempts, two R06 attempts).
 | first bounded driver | **REJECTED** in static review for six defects — no new session/group, leader-only liveness (catalogue R01), deadline excluding setup and non-monotonic, `set -e` discarding failure status, missing sequence scripts, no offline/sanitized execution. Retained at `superseded/driver-REJECTED.md`. **Never executed.** |
 | replacement driver | `run_bounded.py` **NOT READY**, now at **draft 5**. Drafts 2, 3 and 4 were each found defective in static review — 8, then 5, then 5 findings. Draft 5 adds: exact module selections (draft 3 called `make backend-tests`, the full sweep the budget forbids), `HardDeadline` via SIGALRM/TERM/INT spanning the cleanup (a daemon thread is not a deadline and cannot end a stalled main thread), fail-closed `census`, frozen patch bytes, the runner's rc in the control contract, and test identity required on success as well as failure — a defect independently reproduced, where `Ran 1 test` + `OK` from a *different* test read as the positive control passing. `driver-selftest/` is 29 offline cases, all passing, over the classifier, the supervision gate and the census. those three paths are **now tested**: `driver-selftest/test_supervision_live.py` is 16 live cases with real children and real signals, all passing, run under an external `timeout` with the real rc and full log retained. It covers R01's actual trigger — a leader exiting rc 0 while a same-group child remains — which the timeout-only case does **not** reproduce, since there the leader is still alive when the group is killed. Draft 5 is still **unreviewed**. |
 | what is still untested | cleanup after the **controller itself** dies — nothing establishes that. `reap_leftovers.py` and `run_verification.sh` are written and **unrun**; `driver-selftest/test_reaper.py` exists with no passing claim attached. |
-| wrapper | `run_verification.sh` — the authorised invocation, with the cap arithmetic stated (2400 + 180 in-process, 2700 external, 240 reaper; **2940s worst case**) and the reaper called unconditionally, since the case it exists for is the one where the driver was killed before its own cleanup. **Unrun.** |
-| external cleanup | `reap_leftovers.sh` — an external timeout kills the controller but does not own the child sessions, so the controller publishes their pgids as it registers them. Its first version parsed that list with `sed` and silently dropped every entry but the last (JSON commas), reaping one group and reporting success. |
+| wrapper | `run_verification.sh` — the authorised invocation. Worst case is **3030s wall clock** (2700+60 driver, 240+30 reaper); the earlier 2940s dropped both KILL graces. The **cancellation path has four open defects** — see BUDGET-REVISION-PROPOSAL.md, "Open wrapper defects". **Unrun.** |
+| external cleanup | `reap_leftovers.py` — imports the driver's own `census`/`reap_group` rather than reimplementing them. Reports CLEAN / LEFTOVER / **UNRESOLVED**; a ledger whose completeness cannot be established is never CLEAN, for empty *and* nonempty ledgers. The superseded `.sh` version is under `superseded/`: it reimplemented the census fail-open and parsed pgids with `sed`, dropping every entry but the last. **Unrun.** |
 | R20 patch | applies; operator act; unapplied |
 | seven repository-wide HIGHs | **all OPEN** |
 | `tests/provenance` slice1/slice2 | **failing, undiagnosed**, no threshold moved |
@@ -92,8 +92,10 @@ and cannot disambiguate; the source can. `test_execute.py:152` already uses
 the swap, so the suite holds two contradictory transcriptions of one binding.
 Not covered by `admit.py:28-30`, which bounds bodies the tree cannot check.
 
-**Consequence is UNMEASURED.** Two attempts produced only ImportErrors from
-an incomplete export; neither says what the correction breaks.
+**Consequence is UNMEASURED.** Two attempts failed on an incomplete export.
+The broad tracebacks were lost, so the failure mode is **not established** —
+an earlier note here called them ImportErrors, which the retained evidence
+does not support. Neither attempt says what the correction breaks.
 
 **Yes** -> apply and measure in decision 4's run.
 **No** -> R06 stays declared. Clause 2 stays unmet.
@@ -143,8 +145,11 @@ and is spent — three gate attempts and two R06 attempts, accounted for in
 
 **Scope**: Sequences A (R06), B (MEDIUM-R, including its failing control),
 or C (both, in separate exports), specified exactly in the proposal —
-modules named per sequence, 900s cap, TERM then 30s grace then KILL, direct
-child exit captured, full log retained, export cleaned up. Never `make
+modules named per sequence; **2400s in-process aggregate inside a 3030s
+wall-clock maximum**; TERM then KILL with the graces stated in the
+amendment; direct child exit captured, full log retained, export cleaned up.
+Test processes: **A=1, B=3, C=4** — the control is two separately named
+invocations, not one. Never `make
 ready`, `make check`, or a discovery sweep.
 
 **The amendment text** to be committed to the goal file *before* any run is

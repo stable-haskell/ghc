@@ -237,9 +237,12 @@ that the anchor changed.
 ## Sequence C — both approved
 
 Sequence A, then Sequence B, in that order, in **separate** exports so
-neither patch's failures are attributed to the other. **Three** invocations
-(1 + 2), one at a time, under the single 2400s aggregate deadline: the cap counts the authorisation, not the
-process count, and every run is bounded and logged.
+neither patch's failures are attributed to the other. **Four** test processes
+(A's one suite, B's one suite, and the control's two separately named
+invocations), one at a time, under the single 2400s aggregate deadline. Per
+sequence: **A=1, B=3, C=4**. An earlier count of 2 and 3 predated the split
+of the control into a named negative and a named positive. The cap counts the
+authorisation, not the process count, and every run is bounded and logged.
 
 
 ## Driver draft 4 — still NOT READY
@@ -368,3 +371,31 @@ outside every bound. It now runs inside the guard. A non-object JSON root
 exiting 1 — which the wrapper reads as **LEFTOVER**. A wrong verdict, not a
 crash. Every malformed root shape is now UNRESOLVED; all six shapes check
 out against the pure guard.
+
+
+## Open wrapper defects — carried forward, NOT fixed
+
+Found in static review after the cancellation path was written. Recorded here
+because they must survive compaction; none is repaired yet.
+
+1. **Cancellation during the reaper is unowned.** A signal arriving inside
+   `wait "$reaper_pid"` enters `on_cancel`, which calls `run_reaper`, which
+   returns immediately because `reap_started=1` — and then never resumes
+   waiting for the reaper that is still running. Masking repeat signals
+   covers the second cancellation, not the first one that lands during
+   reaping.
+2. **`controller_pid()` is an unbounded read on the cancellation path**, a
+   Python filesystem read outside every timeout — the same defect just fixed
+   twice inside `reap_leftovers.py`.
+3. **The cancellation path's worst case is not the normal path's.** It adds
+   `CONTROLLER_RETIRE_S` plus 10s before external reaping, and can begin
+   after nearly all 2700s have elapsed. The 3030s figure is normal-path
+   arithmetic. This needs a single remaining-deadline calculation, or the
+   amendment must bind the true cancellation worst case explicitly.
+4. **A registry `controller_pid` is not proof of current ownership.** PIDs are
+   reused. Signalling on a stale published PID can hit an unrelated process.
+   Provenance must be validated before any signal.
+
+Until these are closed the wrapper must not be presented as enforcing its own
+specification, and the amendment's wall-clock figure covers only the normal
+path.

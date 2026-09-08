@@ -193,6 +193,10 @@ class Registry:
         self.groups: dict[int, str] = {}
         self.own = os.getpgrp()
         self.path: Path | None = None
+        # A swallowed publication failure is worse than no ledger at all: a
+        # stale-but-valid empty file would let the external reaper report
+        # CLEAN while a group is live. Recorded, and it voids the run.
+        self.publish_failures: list[str] = []
 
     def bind(self, path: Path) -> None:
         """Publish ownership to disk.
@@ -213,8 +217,10 @@ class Registry:
                 {"controller_pid": os.getpid(), "own_pgid": self.own,
                  "live_groups": self.groups}, indent=2) + "\n")
             tmp.replace(self.path)
-        except OSError:
-            pass                     # never let bookkeeping break cleanup
+        except OSError as e:
+            # Never raise -- that would break cleanup -- but never hide it
+            # either. Atomic replacement does not help if the write failed.
+            self.publish_failures.append(f"{type(e).__name__}: {e}")
 
     def add(self, pgid: int, name: str) -> None:
         assert pgid != self.own, f"refusing to register own group {pgid}"
@@ -444,8 +450,8 @@ def run_bounded(name: str, argv: list[str], cwd: Path, out: Path,
     finally:
         sink.close()
         err.close()
-        if pgid is not None and REGISTRY.snapshot():
-            pass                             # drop happens in reap_group
+        # No REGISTRY.drop here: reap_group owns that, and only after it has
+        # verified the group is actually gone.
 
 
 # --------------------------------------------------------------------------
@@ -719,8 +725,12 @@ def main(argv: list[str] | None = None) -> int:
             voided.append(f"{type(e).__name__}:{e}")
         finally:
             # Bounded cleanup, still inside the guard (handlers installed).
-            hard.rearm(CLEANUP_BUDGET_S)
             try:
+                # Inside the try: an alarm or TERM landing between the old
+                # deadline and this call would otherwise escape the finally
+                # and exit 1, which reads as FAIL-IMPLEMENTATION rather than
+                # as the timeout it is.
+                hard.rearm(CLEANUP_BUDGET_S)
                 reaper.stop()
                 for pgid, name in REGISTRY.snapshot():
                     state = reap_group(pgid, None)
@@ -728,6 +738,10 @@ def main(argv: list[str] | None = None) -> int:
                         leftovers.append(f"{name}:pgid={pgid}:{state}")
                 if reaper.fired:
                     voided.append("reaper-fired")
+                for f in REGISTRY.publish_failures:
+                    # The in-memory registry still drove local cleanup above;
+                    # what is lost is the ledger an external reaper reads.
+                    voided.append(f"ownership-ledger-unpublished:{f}")
                 removed = []
                 if not (failed or voided or leftovers):
                     for export in exports:

@@ -78,6 +78,52 @@ def load_groups(path: Path) -> tuple[dict[int, str], list[str]]:
     return groups, problems
 
 
+def incompleteness(attempt_dir: Path) -> list[str]:
+    """Why the ledger may be incomplete. Empty list means it is trustworthy.
+
+    The presence of `cleanup.status` establishes nothing on its own -- it may
+    itself record a failed publication, a leftover group, or a void run.
+    """
+    status = attempt_dir / "cleanup.status"
+    if not status.is_file():
+        return ["controller left no cleanup.status; the ledger may be "
+                "missing any group registered after its last successful "
+                "write, so completeness cannot be established"]
+    try:
+        rec = json.loads(status.read_text())
+    except (OSError, ValueError) as e:
+        return [f"cleanup.status unreadable ({e}); completeness unknown"]
+    if not isinstance(rec, dict):
+        return [f"cleanup.status root is {type(rec).__name__}, not an object"]
+
+    # Require the full expected schema with explicit lists. `rec.get(k) or []`
+    # read a missing key, {}, 0, false and "" as "no problems recorded" --
+    # absence of evidence presented as evidence of absence.
+    why: list[str] = []
+    for field in ("voided", "leftover_groups", "failed"):
+        if field not in rec:
+            why.append(f"cleanup.status has no {field!r} field; it is not the "
+                       f"record this tool knows how to trust")
+        elif not isinstance(rec[field], list):
+            why.append(f"cleanup.status {field!r} is "
+                       f"{type(rec[field]).__name__}, not a list")
+    if why:
+        return why
+
+    voided = rec["voided"]
+    unpublished = [v for v in voided
+                   if str(v).startswith("ownership-ledger-unpublished")]
+    if unpublished:
+        why.append(f"controller could not publish ownership: {unpublished}; "
+                   f"groups may be missing from the ledger")
+    elif voided:
+        why.append(f"controller recorded the run void: {voided}")
+    if rec["leftover_groups"]:
+        why.append(f"controller recorded leftovers of its own: "
+                   f"{rec['leftover_groups']}")
+    return why
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("attempt_dir", type=Path)
@@ -107,9 +153,21 @@ def main(argv: list[str] | None = None) -> int:
                     problems.append(f"census unknown for pgid {pgid}")
                     continue
                 results[f"{name}:{pgid}"] = reap_group(pgid, None)
+            # Inside the guard: this reads a file too, and putting it outside
+            # reintroduced exactly the unbounded read just fixed for
+            # load_groups.
+            problems.extend(incompleteness(args.attempt_dir))
     except DeadlineExceeded as e:
         problems.append(f"cap reached: {e}")
 
+    # Completeness is a separate question from what was reaped above, and it
+    # applies to a NONEMPTY ledger too: group A recorded, group B's
+    # publication fails, the controller dies -- this tool then reaps A and
+    # would call it CLEAN while B is stranded. Checking only for an empty
+    # ledger misses that entirely.
+    #
+    # Every positively owned group is still reaped, whatever this says. What
+    # it decides is whether the result may be called CLEAN.
     leftover = [k for k, v in results.items() if v == MEMBERS]
     unresolved = problems or [k for k, v in results.items()
                               if v not in ("already-gone", EMPTY)]
