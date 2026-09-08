@@ -1,0 +1,126 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Goal 0004 — the four decisions, with their artifacts
+
+Every proposal below is **prepared, unapplied, and mechanically applicable**.
+Nothing here is a request to approve unspecified future work; each names an
+exact patch and the exact consequence of yes and of no.
+
+Goal 0004 is **NOT COMPLETE**. AC10 is **UNRESOLVED**. Clause 1 of §5 is not
+established — commits landed after round 7's `fc6fa428` pin and `8da797fe`
+carries executable test edits, so §5 as written forces another round. Clause
+2 fails on MEDIUM-R and R06 below.
+
+---
+
+## 1. MEDIUM-R — may I change two assertions?
+
+**Artifact**: `evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch`
+(7 hunks; `git apply --check` clean). Six superseded drafts under
+`superseded/`, each named for its defect.
+
+**Asks**: convert `test_sandbox.py:959` and `:1153` from requiring the
+work-wide write allow to asserting the production profile emits **no**
+`file-write*` at all, and route the write plant through an explicit
+`write_scratch` opt-in confined to a strict subdirectory of the work
+directory.
+
+**Why**: `cp/` — the classpath `Launch` loads — and every `.sb` profile live
+inside the directory the current allow covers. Measured: `Launch.class`
+truncated 6484 -> 1 bytes; launch 1 rewrote its profile to `(allow default)`
+and launch 2 then listed the home, `count=252`. Emit and `Launch` complete
+with **no** write allow (rc=0, `values=3`), so the pipeline needs none of it.
+
+**Instruction source**: the recurring **Supervisor check-in**'s STANDING
+RULES — *"Never weaken a test; test changes need explicit operator
+approval."* A distinct source from the code-review monitor. The project's
+general anti-masking rule does **not** cover this change; citing it earlier
+overstated the constraint.
+
+**Yes** -> apply, then the bounded run in decision 4 verifies it, including
+the failing control (revert the scratch grant to work-wide inside the
+builder; the trust-anchor regression must redden).
+**No** -> MEDIUM-R stays declared with its measurements. Clause 2 stays unmet.
+
+---
+
+## 2. R06 — may I correct four `swapTup` fixtures?
+
+**Artifact**: `evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch`
+(four lines, one per file).
+
+**Asks**: change `(SlotRef("us0"), SlotRef("us1"))` to
+`(SlotRef("us1"), SlotRef("us0"))` in `test_corpus_lower.py:89`,
+`test_lower.py:85`, `test_admit.py:31`, `test_emit.py:38`.
+
+**Why**: `Sentinel.hs:22-25` is `case t of (# a, b #) -> (# b, a #)` — a
+swap. The dump prints `[us us]` for both binders because GHC drops Uniques
+and cannot disambiguate; the source can. `test_execute.py:152` already uses
+the swap, so the suite holds two contradictory transcriptions of one binding.
+Not covered by `admit.py:28-30`, which bounds bodies the tree cannot check.
+
+**Consequence is UNMEASURED.** Two attempts produced only ImportErrors from
+an incomplete export; neither says what the correction breaks.
+
+**Yes** -> apply and measure in decision 4's run.
+**No** -> R06 stays declared. Clause 2 stays unmet.
+
+---
+
+## 3. R20 — invalidating revision to §5?
+
+**Artifact**: `evidence/2026-09-08-r20-proposed-revision/r20-revision.patch`
+(2 hunks, +34/-2; `git apply --check` clean).
+
+**Asks**: amend `docs/testing/GOAL-0004-FREEZE.md` §5 so a round over an
+unchanged tree counts when it re-runs the suite in a clean export and
+re-executes the touched controls, and so an append-only review attestation
+forces no round and is owed no later review.
+
+**Why**: §5 cannot terminate as written. The commit recording the second
+clean round is itself a commit after that round; and a round over unchanged
+code cannot count. Confirmed independently by a read-only policy reviewer
+(`.agent-runs/codebase-review-2026-09-08/r20-policy-review-cb9883f3.md`).
+
+**The bar is untouched**: two rounds with no HIGH, every MEDIUM closed or
+declared, a HIGH still resets the count. Attestations exclude
+`oracle/expected/`, `oracle/protected/`, contracts, `goals/`, `docs/adr/`,
+`docs/spec/`, `docs/policy/`, `docs/testing/`, source pins and goal-state.
+
+**This is an operator act.** Changing a goal's criteria after results are
+visible needs an explicit invalidating revision, and the freeze is in the
+normative frozen set. I will not apply it.
+
+**Yes** -> §5 becomes satisfiable either way.
+**No** -> AC10 cannot be decided by any number of further rounds.
+
+---
+
+## 4. Budget — one bounded verification job?
+
+**Artifact**:
+`evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md`.
+
+**Asks**: one additional infrastructure job. The allowance is one per slice
+and is spent — three gate attempts and two R06 attempts, accounted for in
+`2026-09-08-retry-budget-breach/` and `2026-09-08-r06-unmeasured/`.
+
+**Scope**: one `git archive` complete export; apply whichever of decisions
+1-2 are approved; run the five affected modules under a 600s cap with the
+exit code captured without a pipeline and the full log retained. Not `make
+ready`, not a discovery sweep, not the gate.
+
+**No thresholds move. No criterion weakens.**
+
+---
+
+## What none of these touch
+
+Seven repository-wide HIGHs remain **OPEN**, two of them (R05, R15) against
+**Goal 0001, which is marked complete** — whether that reopens its acceptance
+is a separate operator decision. The `tests/provenance` slice1 and slice2
+supervision failures remain undiagnosed and handed off, with no threshold
+moved. No full gate has passed on the integrated tree.
+
+The periodic review gate is **open at 50** and `make review-status` returns
+rc=1. Its tag is deliberately deferred: placing it would reset the counter
+over commits no round has reviewed.
