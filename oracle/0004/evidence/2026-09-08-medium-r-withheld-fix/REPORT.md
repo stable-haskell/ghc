@@ -343993,3 +343993,31 @@ other instrument in this goal was held to.
   function in the patched source: the unrelated method has 0 occurrences,
   the writes test 1, the drop-one test 2.
 * Compiles, and a `symtable` walk reports no undefined `scratch` reference.
+
+## Draft 7 — the finite list, checked
+
+Draft 6 was not complete, and the gap was one I had been told about and
+still missed: **there are two production assertions, not one.**
+`test_writes_outside_work_are_denied_and_work_write_succeeds` has one, and
+`test_profile_does_not_allow_slash_or_all_tmpdir` (original line 959) has
+another. I scoped my AST edit to the first method and reported the
+assertion count from that method alone, so the second would have failed
+under the new default. Re-reading the complete patched source — not the
+diff, not a grep count — is what found it.
+
+Draft 7:
+
+* **both** production assertions now require `assertNotIn("file-write*")`.
+  Verified by re-reading the patched source: `assertIn(_allow_write_work
+  (self.work)` occurrences remaining, **0**;
+* the builder docstring describes the **intended** behaviour instead of
+  still declaring MEDIUM-R unfixed, and no longer says "three assertions".
+  The historical declaration stays in `evidence/`, not in the source;
+* the promised boundary is now **asserted**, not just claimed:
+  `test_write_scratch_boundary_is_enforced` rejects `work` itself, `cp`, a
+  descendant of `cp`, and a symlink resolving outside, with a genuine
+  subdirectory accepted as the control so the rule is not vacuous.
+
+Status: 8 hunks, unapplied, **unverified**. `git apply --check` is syntax.
+The finite list is now checked; running it needs the bounded job in the
+budget proposal.

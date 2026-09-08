@@ -8,7 +8,7 @@
  import pwd
  import shutil
  import subprocess
-@@ -232,6 +233,7 @@
+@@ -232,28 +233,21 @@
      omit_read: frozenset[str] | set[str] = frozenset(),
      omit_write: frozenset[str] | set[str] = frozenset(),
      omit_sys: frozenset[str] | set[str] = frozenset(),
@@ -16,7 +16,39 @@
  ) -> str:
      """Deny-default allow-list. Every allow is load-bearing by drop-one.
  
-@@ -289,7 +291,23 @@
+-    **Declared (MEDIUM-R, review 5).** The write allow covers the whole
+-    work directory, and two trust anchors live inside it: ``cp/`` — the
+-    classpath ``Launch`` loads — and every ``.sb`` profile the harness
+-    writes. So a sandboxed child can truncate ``Launch.class`` (measured:
+-    6484 bytes to 1) or rewrite the profile a LATER launch is given
+-    (measured: launch 1 rewrites it to ``(allow default)``; launch 2 on the
+-    same path then lists the home, count=252). One launch cannot cross its
+-    own boundary — symlink, ``..``, hard link and rename all fail — so this
+-    is a cross-launch weakness, not an escape.
+-
+-    The pipeline needs none of it: emit and Launch complete with **no write
+-    allow at all** (rc=0, values=3); only the write plant needs it. The
+-    correct fix is to drop the write allow from the production-shaped
+-    profile and give the plant its own ``work/scratch``. That changes three
+-    existing assertions which currently require the write allow to be
+-    present, so it is held for operator approval rather than done here.
++    Writes are OFF by default. A caller opts in with ``write_scratch``,
++    which must resolve to a strict subdirectory of ``work`` and must not
++    cover ``cp/``. This is the MEDIUM-R fix: a work-wide write allow covered
++    the classpath ``Launch`` loads and every ``.sb`` profile, letting a
++    sandboxed child subvert a LATER launch. Measured before the fix:
++    ``Launch.class`` 6484 -> 1 bytes, and a profile rewritten to
++    ``(allow default)`` after which the next launch listed the home
++    (count=252). Emit and ``Launch`` need no write allow at all.
+ 
+-    Also declared: a hard link planted from outside by a same-user actor
+-    aliases into the work directory, which a path-based allow cannot see.
++    The historical declaration of this gap, made while it was unfixed,
++    is retained in ``oracle/0004/evidence/`` rather than here.
+ 
+     omit_read: {'root'}, {'jdk'}, {'coreservices'}, {'work'}.
+     omit_write: {'work'}. omit_sys: {'process'}, {'sysctl'}, {'mach'},
+@@ -289,7 +283,23 @@
      for p in deny_literals:
          lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
      if "work" not in omit_w:
@@ -41,7 +73,17 @@
      lines.append("(deny network*)")
      return "\n".join(lines) + "\n"
  
-@@ -1132,7 +1150,9 @@
+@@ -956,7 +966,8 @@
+         self.assertIn(_ALLOW_READ_ROOT, profile)
+         self.assertIn(_allow_read_jdk(), profile)
+         self.assertIn(_ALLOW_READ_CORESERVICES, profile)
+-        self.assertIn(_allow_write_work(self.work), profile)
++        # MEDIUM-R: the production profile grants no write at all.
++        self.assertNotIn("file-write*", profile)
+         self.assertNotIn('(subpath "/private/var/folders")', profile)
+         self.assertNotIn('(subpath "/private/tmp")', profile)
+         self.assertNotIn("(allow file-map-executable)", profile)
+@@ -1132,7 +1143,9 @@
          sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-ww-")).resolve()
          outside = sibling / "out.bin"
          outside2 = Path("/private/tmp") / f"jvm-ac9-ww-{os.getpid()}"
@@ -52,7 +94,7 @@
          self.assertFalse(str(sibling).startswith(str(self.work)))
          cmd = self._write_cmd(
              outside=outside, outside2=outside2, workwrite=workwrite,
-@@ -1149,8 +1169,9 @@
+@@ -1149,8 +1162,9 @@
          outside2.unlink()
          workwrite.unlink()
  
@@ -64,7 +106,7 @@
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
-@@ -1172,13 +1193,80 @@
+@@ -1172,13 +1186,110 @@
          self.assertFalse(outside2.exists())
          self.assertEqual(workwrite.stat().st_size, 1)
  
@@ -133,6 +175,36 @@
 +            "the profile this launch was given was modified",
 +        )
 +
++    def test_write_scratch_boundary_is_enforced(self) -> None:
++        """The boundary the builder claims: strict subdirectory of work.
++
++        Promised by the docstring and previously unasserted. Three
++        rejections and one acceptance, so the rule is not vacuous:
++        work itself, the classpath, a descendant of the classpath, and a
++        symlink whose target resolves outside work.
++        """
++        with self.assertRaises(ValueError):
++            _sandbox_profile(self.work, write_scratch=self.work)
++        with self.assertRaises(ValueError):
++            _sandbox_profile(self.work, write_scratch=self.cp)
++        deep = self.cp / "ghcjvm" / "runtime"
++        with self.assertRaises(ValueError):
++            _sandbox_profile(self.work, write_scratch=deep)
++        outside = Path(tempfile.mkdtemp(prefix="jvm-ws-out-")).resolve()
++        link = self.work / "escape-link"
++        if link.is_symlink() or link.exists():
++            link.unlink()
++        link.symlink_to(outside, target_is_directory=True)
++        with self.assertRaises(ValueError):
++            _sandbox_profile(self.work, write_scratch=link)
++        # Control: a genuine strict subdirectory is accepted.
++        ok = self.work / "ws-ok"
++        ok.mkdir(exist_ok=True)
++        self.assertIn(
++            _allow_write_work(ok),
++            _sandbox_profile(self.work, write_scratch=ok),
++        )
++
      def test_omit_work_write_denies_the_work_write_plant(self) -> None:
          """Drop-one: the work write allow is the only write entry.
  
@@ -146,7 +218,7 @@
          dest = self.work / "omit-write.class"
          dest.write_bytes(self.writeplant)
          java_args = [
-@@ -1192,7 +1280,10 @@
+@@ -1192,7 +1303,10 @@
              "--method", "run$s0",
          ]
          full = self.work / "omit-w-full.sb"
@@ -158,7 +230,7 @@
          r_ok = subprocess.run(
              [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
              capture_output=True, text=True, env=_child_env(),
-@@ -1204,10 +1295,12 @@
+@@ -1204,10 +1318,12 @@
  
          omitted = self.work / "omit-w.sb"
          omitted.write_text(
