@@ -166,3 +166,61 @@ separate and much smaller; it does not require this driver at all.
 Reviewing before running was the right call, and this is the evidence for it:
 none of these six would have been visible in a green run, and several would
 have produced a confident wrong verdict.
+
+
+---
+
+# Disposition after acting on the findings
+
+## HIGH 1 — CLOSED, with its root cause fixed
+
+`_verbose_ok` now matches both shapes `unittest -v` emits. The root cause was
+the fixtures, not the parser: all 17 hand-written cases used the no-docstring
+form, so the suite encoded my belief about the format.
+`driver-selftest/test_classify_real.py` generates its fixtures by running
+unittest in-process. A generated fixture cannot encode a belief about a
+format.
+
+## HIGH 2 — CLOSED
+
+`suite_outcome()` reads the suite log and `main` consumes it.
+`driver-selftest/test_suite_outcome.py`, 5 cases against generated output, all
+passing. Two of them **exit 0 while being wrong** — a zero-test collection and
+a fully-skipped module — which is precisely the wrong-PASS state. `rc == 0` is
+no longer sufficient for a sequence-A pass.
+
+## HIGH 3 — **DOWNGRADED to MEDIUM. Both of its stated mechanisms are refuted
+by measurement.**
+
+The finding claimed "a zero-byte patch, or one whose hunks are all context,
+exits 0 from both [`--check` and apply]". Measured on this machine:
+
+* empty patch → `git apply --check` **rc 128**, `git apply` **rc 128**;
+* all-context hunk → **rc 128** (git rejects it as corrupt).
+
+So neither applies cleanly, and the specific wrong-PASS path — "sequence A can
+report PASS for a run in which no patch content was applied" — **is not
+reachable by either route the finding named.** The review reasoned statically
+and was wrong about git's behaviour here.
+
+What survives is the weaker, real point: nothing *verifies* the post-condition,
+so the driver relies on git's rejection rather than establishing the tree
+changed. That is a missing check, not a reachable false PASS. Recorded as
+MEDIUM and not patched, because a patch would add a `git apply --numstat` call
+and two hashing passes to defend against a state no one has shown to exist.
+
+**Correcting the headline:** the earlier claim that "an unmodified tree running
+nothing reports PASS" was two claims joined. The *running nothing* half is real
+and now closed (HIGH 2). The *unmodified tree* half rests on HIGH 3 and does
+not hold.
+
+## HIGH 4, 5, 6 — still open, unpatched
+
+The AUTHORIZED gate reads the parent and compares nothing; `Registry._persist`
+runs outside the lock; sequence C's allowances sum to 2550s against 2400s.
+
+## Decision 4
+
+Still **do not approve in its current form** — HIGH 4, 5 and 6 stand, and the
+over-commitment alone means sequence C is admitted through the second suite and
+refused at the first control test, spending ~35 minutes for a VOID.

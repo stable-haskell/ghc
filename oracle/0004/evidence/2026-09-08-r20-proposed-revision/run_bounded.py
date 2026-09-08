@@ -558,6 +558,40 @@ def classify(log: Path, test_name: str, expect_anchor: bool) -> str:
     return "failed:anchor-sha-inequality"
 
 
+def suite_outcome(log: Path) -> str:
+    """Read what a suite run actually DID, not merely what it exited with.
+
+    HIGH 2: the suite's 600s log was written and never parsed, so the entire
+    basis for a sequence-A PASS was `rc == 0`. But a collection of ZERO tests
+    prints OK and exits 0, and so does a module in which every test is
+    skipped. An unmodified tree running nothing reported PASS.
+
+    Tokens: ok, no-tests, all-skipped, failed, no-summary, unreadable.
+    A skip is not a pass -- the same rule `classify` already applies to the
+    control, which the suite path did not.
+    """
+    try:
+        text = log.read_text(errors="replace")
+    except OSError:
+        return "unreadable"
+    m = re.search(r"^Ran (\d+) tests?\b", text, re.MULTILINE)
+    if not m:
+        return "no-summary"
+    ran = int(m.group(1))
+    if ran == 0:
+        return "no-tests"
+    skipped = 0
+    s = re.search(r"\bskipped=(\d+)", text)
+    if s:
+        skipped = int(s.group(1))
+    if skipped >= ran:
+        return "all-skipped"
+    tail = text[m.start():]
+    if re.search(r"^OK\b", tail, re.MULTILINE):
+        return "ok"
+    return "failed"
+
+
 def run_named_test(test: str, export: Path, out: Path,
                    deadline: Deadline) -> tuple[Step, str]:
     step = run_bounded(
@@ -759,12 +793,17 @@ def main(argv: list[str] | None = None) -> int:
                       ["nix", "develop", "--offline", "-c",
                        "python3", "-m", "unittest", *modules],
                       export, out, deadline, need_s=600.0)
+                  outcome = suite_outcome(out / f"suite-{tag}.log")
                   (out / f"suite-{tag}.status").write_text(
-                      f"rc={step.rc}\nstate={step.state}\n")
+                      f"rc={step.rc}\nstate={step.state}\noutcome={outcome}\n")
                   if step.state != "completed":
                       voided.append(f"suite-{tag}:{step.state}")
-                  elif step.rc != 0:
-                      failed.append(f"suite-{tag}:rc={step.rc}")
+                  elif step.rc != 0 or outcome == "failed":
+                      failed.append(f"suite-{tag}:rc={step.rc}:{outcome}")
+                  elif outcome != "ok":
+                      # rc 0 is not evidence that a suite ran. Zero tests collected,
+                      # or every test skipped, both print OK and exit 0. MEASURED.
+                      voided.append(f"suite-{tag}:rc=0-but-{outcome}")
 
               # The mutation control runs only on a green mr export.
               if seq in ("B", "C") and not failed and not voided:
