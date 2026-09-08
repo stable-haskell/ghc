@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7575,
+  "file_count": 7576,
   "files": [
     {
       "path": ".envrc",
@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 16409,
-      "sha256": "e8c678d605ff3a6ccf0dc9ca1a835936497c89cefceaee91d3fc7c86c3d290f2"
+      "bytes": 18590,
+      "sha256": "ee558edd8f272ba5e6ae3fa5f91aa60138a7423cbc2a716203ef45258ff94ad3"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34538,6 +34538,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
       "bytes": 27401,
       "sha256": "d65f0f1157e54267a09a6b748005f4a220626cf2941780527984e9d41933edd7"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md",
+      "bytes": 8136,
+      "sha256": "c4014df17a683cd62f1e79a65287d186292460a0596e49192ca0126017e11a75"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md",

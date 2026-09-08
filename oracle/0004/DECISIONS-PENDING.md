@@ -220,3 +220,45 @@ them. That is a decision, and it is not mine:
 
 I am not choosing between these. Nothing about them blocks the other four
 decisions, and nothing about them is repairable under the active goal.
+
+
+---
+
+## 6. Fix-2 and Fix-1 — a smaller change that may be worth more than the redesign
+
+Newly surfaced 2026-09-08 after four ownership design rounds, three of them
+rejected. Full memo: `evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md`.
+
+**The constraint everything follows from:** with a plain `Popen` child as
+process-group leader, you cannot learn its exit status without releasing its
+pgid. `wait`, `poll` and `waitpid(WNOHANG)` all reap; `os.waitid(…WNOWAIT)` is
+measured absent on this CPython. So a fix must give up the leader's status
+(unacceptable), or the right to signal the group after the step completes (the
+minimal fix — leftovers get reported, not killed), or interpose a process that
+holds the pgid and reports over a pipe (revision 3, which is why it needs a
+new process).
+
+**Two defects verified in the tree**: reap-then-signal in the driver, and a
+`kill -KILL` authorised by a substring match over `ps` output in the wrapper,
+with up to 210s between check and kill.
+
+**Fix-2 (wrapper)** — pure deletion, one file, ~55 lines removed, no Python
+touched. Closes the resemblance kill entirely, plus a second instance of the
+same defect at `:181`/`:189` that revision 3 never noticed. One trap: the
+`controller_retired` verdict gate at `:81`/`:271-278` must be rewritten in the
+same commit or every cancellation exits 2.
+
+**Fix-1 (driver)** — ~20 lines, closes reap-then-signal globally. **Needs one
+measurement first**: does a completed `nix develop -c python3 -m unittest`
+step leave descendants in its pgid? If it does, PASS becomes unreachable. The
+resource hold currently bars that run, so Fix-1 waits on the hold, not on more
+design.
+
+**Revision 3** — recommended NOT to land. Its mechanism survived attack, but
+the change set it implies is 10 files, atomic with no coherent intermediate
+state, 210s short of its own cleanup budget before it adds anything, holed in
+two places with no authorised repair, and carrying a case table its own text
+declares absent rather than passing.
+
+**The decision**: land Fix-2 now; measure then decide Fix-1; keep hypothesis
+(a) and shelve revision 3. All three are yours, not mine. |
