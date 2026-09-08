@@ -373,29 +373,36 @@ crash. Every malformed root shape is now UNRESOLVED; all six shapes check
 out against the pure guard.
 
 
-## Open wrapper defects — carried forward, NOT fixed
+## The four wrapper defects, now closed
 
-Found in static review after the cancellation path was written. Recorded here
-because they must survive compaction; none is repaired yet.
+All four were found in static review after the cancellation path was written,
+carried explicitly as OPEN in the previous revision, and repaired here. Still
+source-only: nothing has been run.
 
-1. **Cancellation during the reaper is unowned.** A signal arriving inside
-   `wait "$reaper_pid"` enters `on_cancel`, which calls `run_reaper`, which
-   returns immediately because `reap_started=1` — and then never resumes
-   waiting for the reaper that is still running. Masking repeat signals
-   covers the second cancellation, not the first one that lands during
-   reaping.
-2. **`controller_pid()` is an unbounded read on the cancellation path**, a
-   Python filesystem read outside every timeout — the same defect just fixed
-   twice inside `reap_leftovers.py`.
-3. **The cancellation path's worst case is not the normal path's.** It adds
-   `CONTROLLER_RETIRE_S` plus 10s before external reaping, and can begin
-   after nearly all 2700s have elapsed. The 3030s figure is normal-path
-   arithmetic. This needs a single remaining-deadline calculation, or the
-   amendment must bind the true cancellation worst case explicitly.
-4. **A registry `controller_pid` is not proof of current ownership.** PIDs are
-   reused. Signalling on a stale published PID can hit an unrelated process.
-   Provenance must be validated before any signal.
+1. **Cancellation during the reaper was unowned.** A signal arriving inside
+   `wait "$reaper_pid"` entered `on_cancel`, called `run_reaper`, and that
+   returned immediately because `reap_started=1` — never resuming the wait
+   for the reaper still in flight. Masking repeats covered the *second*
+   signal, not the first one landing during reaping. `run_reaper` now
+   detects the in-flight case, awaits that reaper under the remaining
+   deadline, reads its verdict from `reap.status` rather than inventing one,
+   and KILLs plus reports `2` if it does not finish.
+2. **`controller_pid()` was an unbounded read on the cancellation path** —
+   the same defect fixed twice inside `reap_leftovers.py`. Every helper read
+   is now under `timeout $READ_CAP_S`; there are no unbounded reads left on
+   any path.
+3. **The cancellation worst case was not the normal-path 3030s.** It added
+   controller retirement plus the reaper *after* up to 2700s had already
+   elapsed. There is now **one deadline**, fixed at start: `remaining()` and
+   `capped()` derive every later bound from it, including the driver's own
+   `timeout`. 3030s is now the total on every path, not just the happy one.
+4. **A published `controller_pid` was not proof of ownership.** PIDs are
+   reused, so signalling a stale one hits an unrelated process.
+   `owns_controller()` now requires the live command line to name both
+   `run_bounded.py` and this attempt directory before any signal. If it
+   cannot be verified the PID is **not signalled** and the run is reported
+   `unverified-pid-not-signalled` — an outcome, not a silent skip.
 
-Until these are closed the wrapper must not be presented as enforcing its own
-specification, and the amendment's wall-clock figure covers only the normal
-path.
+The wrapper remains **unrun and unreviewed at this revision**. Closing a
+defect in source is not evidence that the repair works; that is exactly the
+distinction this proposal has been wrong about before.
