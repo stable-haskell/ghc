@@ -106,7 +106,7 @@
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
-@@ -1172,13 +1186,110 @@
+@@ -1172,13 +1186,118 @@
          self.assertFalse(outside2.exists())
          self.assertEqual(workwrite.stat().st_size, 1)
  
@@ -162,18 +162,26 @@
 +            capture_output=True, text=True, env=_child_env(),
 +            cwd=str(self.work),
 +        )
++        # Capture the anchor hashes BEFORE any assertion. If a write-status
++        # assertion fails first, the hash comparisons never run, and a red
++        # test would say nothing about whether the anchors actually changed
++        # -- which is the claim this test exists to make.
++        after = hashlib.sha256(launch_class.read_bytes()).hexdigest()
++        after_prof = hashlib.sha256(prof.read_bytes()).hexdigest()
 +        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
++        self.assertEqual(
++            after, before,
++            f"the classpath the next launch loads was modified "
++            f"(write={_field(r.stdout, 'write')})",
++        )
++        self.assertEqual(
++            after_prof, prof_before,
++            f"the profile this launch was given was modified "
++            f"(write2={_field(r.stdout, 'write2')})",
++        )
 +        self.assertEqual(_field(r.stdout, "write"), "fail", r.stdout)
 +        self.assertEqual(_field(r.stdout, "write2"), "fail", r.stdout)
 +        self.assertEqual(_field(r.stdout, "workwrite"), "ok bytes=1", r.stdout)
-+        self.assertEqual(
-+            hashlib.sha256(launch_class.read_bytes()).hexdigest(), before,
-+            "the classpath the next launch loads was modified",
-+        )
-+        self.assertEqual(
-+            hashlib.sha256(prof.read_bytes()).hexdigest(), prof_before,
-+            "the profile this launch was given was modified",
-+        )
 +
 +    def test_write_scratch_boundary_is_enforced(self) -> None:
 +        """The boundary the builder claims: strict subdirectory of work.
@@ -218,7 +226,7 @@
          dest = self.work / "omit-write.class"
          dest.write_bytes(self.writeplant)
          java_args = [
-@@ -1192,7 +1303,10 @@
+@@ -1192,7 +1311,10 @@
              "--method", "run$s0",
          ]
          full = self.work / "omit-w-full.sb"
@@ -230,7 +238,7 @@
          r_ok = subprocess.run(
              [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
              capture_output=True, text=True, env=_child_env(),
-@@ -1204,10 +1318,12 @@
+@@ -1204,10 +1326,12 @@
  
          omitted = self.work / "omit-w.sb"
          omitted.write_text(

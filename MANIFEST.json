@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7556,
+  "file_count": 7557,
   "files": [
     {
       "path": ".envrc",
@@ -34471,8 +34471,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
-      "bytes": 11978,
-      "sha256": "6fdc86cca702ec6595a6082caf466fe8b7d28a3de372a5e06cb8a1162beed1e2"
+      "bytes": 12433,
+      "sha256": "e5332e28928691c060e8ae8738a2374ecbc54a7d30a0ab135334aa8a2d9243dc"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-INCOMPLETE.patch",
@@ -34505,6 +34505,11 @@
       "sha256": "d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v7-ASSERTION-ORDER.patch",
+      "bytes": 11978,
+      "sha256": "6fdc86cca702ec6595a6082caf466fe8b7d28a3de372a5e06cb8a1162beed1e2"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md",
       "bytes": 4617,
       "sha256": "749dda1b9bcbf7f2c6443f77ce8a85dd5264a973ba133a2781a491fa7e964ce4"
@@ -34526,8 +34531,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
-      "bytes": 4371,
-      "sha256": "9500f03be6b954a70d98a4ee1fd6c1749ce0072cafb99f9e579b7547c9b760ca"
+      "bytes": 7800,
+      "sha256": "e39a4751a1c8634dd9f9addf51ff1c2900d2427896991c2090554a6c3cd5ebff"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
