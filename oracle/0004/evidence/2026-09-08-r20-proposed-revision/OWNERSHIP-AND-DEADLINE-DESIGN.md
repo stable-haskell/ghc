@@ -35,28 +35,56 @@ The common error: each test asks *"is something here that looks like what we
 launched?"* The question is *"is this the thing we launched?"* Resemblance is
 not identity, and every predicate above is a resemblance test.
 
-### The mechanism: a group anchor — **CONSTRUCTION BROKEN, UNDER REVIEW**
+### The mechanism: a group anchor — **REJECTED**
 
-The idea is a group anchor holding a random 128-bit token, recorded in the
-ledger; a group is ours iff some live member's argv carries that token as a
-whitespace-delimited field, compared by **equality, not containment** (a
-recorded token that is a prefix of a live one must not authorise — case 7).
+Final review at `2809f2dd`, retained at
+`.agent-runs/codebase-review-2026-09-08/ownership-design-review-2809f2dd.md`.
+Four HIGH blockers and one MEDIUM. The anchor mechanism is withdrawn, not
+patched.
 
-The concrete construction I proposed does not work. Interim review found:
+1. **The token never reaches the running process.** `exec` replaces argv, so
+   the token lives only in the shell's `$0` and the surviving `sleep` carries
+   nothing. The mechanism failed its own case 3.
+2. **A group TERM destroys the identity needed for the KILL.** The anchor is
+   a group member, so it dies with the first TERM — while a TERM-resistant
+   grandchild survives. The ownership rule then forbids the escalation that
+   is precisely what is needed. "Reaped last" supplied no mechanism.
+3. **Inspection is not atomic with signalling.** The token check succeeds,
+   the members exit, the pgid is reused, and the signal lands on the
+   replacement. *Another `ps` only moves the race.* Case 4 covered only an
+   anchor missing **before** inspection, not identity lost between a
+   successful inspection and each TERM or KILL.
+4. **Pre-fork reservation does not finish the launch protocol.** A child can
+   exist before it executes its token-bearing image: the controller dies, the
+   reaper scans and sees no token, and the child starts afterwards.
+   UNRESOLVED prevents a false CLEAN but terminates nothing, and the proposed
+   `sleep 2147483647` has no independent lifetime cap.
+5. **MEDIUM — "unforgeable" was wrong.** argv and the ledger are both
+   readable, so any same-user process can copy the token. Randomness prevents
+   accidental collision, not copying.
 
-* `sh -c 'exec sleep 2147483647' ghcjvm-anchor-<token>` puts the token in the
-  shell's `$0`, and **`exec` replaces argv** — so the surviving `sleep`
-  carries no token at all. The mechanism fails its own case 3;
-* a group-wide TERM kills the anchor **alongside** the cooperative work,
-  which leaves a TERM-ignoring grandchild alive with no surviving identity to
-  authorise the follow-up KILL. The anchor dies exactly when it is still
-  needed;
-* "the anchor is reaped last" was asserted with **no mechanism** behind it.
+### Threat model, now stated
 
-I am not revising this until the complete ownership report arrives. Patching
-the construction now is what the last six rounds did, and reviewing a moving
-target is what made them expensive. The *property* in "The property" above
-stands; the mechanism for establishing it is open.
+Corrected in response to finding 5. This design defends against **accidental**
+misidentification — pgid reuse, stale ledgers, coincidentally similar command
+lines — among cooperating same-user processes. It does **not** defend against
+a hostile same-user peer, which can read the token from argv or the ledger and
+impersonate the group. A same-user attacker can already signal these processes
+directly, so token secrecy buys nothing; claiming otherwise was the error.
+
+### Where this leaves ownership
+
+Finding 3 is structural, not a construction bug: **any** scheme that
+authenticates a numeric pgid from outside and then signals it has a window
+between the check and the signal. That is why five predicates in a row failed
+— they were all variants of the same losing shape.
+
+A candidate direction, recorded and **not approved**: a process that retains
+an inherited control channel and signals **its own still-live group** never
+consults a numeric identity from outside, so the race has nothing to bind to.
+It needs a complete handshake, death and deadline design before it is
+anything more than a direction. I am not designing it in this session — see
+the bound below.
 
 ### Cost, stated
 
@@ -191,3 +219,31 @@ and malformed ledgers that must resolve rather than raise, since a raise exits
 
 Review of **this document**, not of another patch. If the anchor mechanism is
 wrong, it is cheaper to say so here than after a seventh implementation.
+
+
+## Bound on remaining work in this session
+
+Recorded at the monitor's instruction, along with a **200k soft-token
+incident** (200.9k observed on a displayed turn).
+
+Ownership is now a design problem with a rejected mechanism and one unproven
+candidate. It is **not** finishable here, and attempting it inside a session
+this long is how the previous six regressions happened. Remaining work in
+this session is limited to:
+
+* recording findings and keeping the index and handoff accurate;
+* no new implementation, no live tests, no Nix, no builds.
+
+The next session starts from: this document's Part 1 (property intact,
+mechanism rejected, candidate direction noted), Part 2 (deadline rules
+corrected — resident monotonic accounting, cleanup reserved at admission),
+and the fifteen cases in `driver-selftest/test_ownership_spec.py`, which
+remain the specification and remain red.
+
+## Scope check: none of the seven repository HIGHs is workable here
+
+Checked so the avenue is closed rather than left open. R01-R05, R08 and R15
+cite no path under `backend/**`, which is Goal 0004's allowed scope. So none
+can be repaired under the active goal, and R05/R15 additionally belong to
+Goal 0001, which is complete and must not be re-opened. They stay OPEN and
+stranded pending decision 5.
