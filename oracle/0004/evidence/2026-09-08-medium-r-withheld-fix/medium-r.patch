@@ -1,6 +1,14 @@
 --- a/backend/tests/test_sandbox.py
 +++ b/backend/tests/test_sandbox.py
-@@ -232,6 +232,7 @@
+@@ -57,6 +57,7 @@
+ from __future__ import annotations
+ 
+ import os
++import hashlib
+ import pwd
+ import shutil
+ import subprocess
+@@ -232,6 +233,7 @@
      omit_read: frozenset[str] | set[str] = frozenset(),
      omit_write: frozenset[str] | set[str] = frozenset(),
      omit_sys: frozenset[str] | set[str] = frozenset(),
@@ -8,48 +16,32 @@
  ) -> str:
      """Deny-default allow-list. Every allow is load-bearing by drop-one.
  
-@@ -289,7 +290,27 @@
+@@ -289,7 +291,23 @@
      for p in deny_literals:
          lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
      if "work" not in omit_w:
 -        lines.append(_allow_write_work(work))
-+        # MEDIUM-R: emit and Launch complete with NO write allow (rc=0,
-+        # values=3). A work-wide allow covers cp/ -- the classpath Launch
-+        # loads -- and every .sb profile, so a sandboxed child can truncate
-+        # Launch.class or rewrite the profile a LATER launch is given.
-+        # Writes are granted only into a scratch directory a caller names.
-+        #
-+        # The boundary is enforced, not assumed: scratch must resolve to a
-+        # STRICT subdirectory of work, so work itself, cp/, and a symlink
-+        # pointing outside are all rejected. The caller creates it; this
-+        # function has no side effect on the filesystem.
++        # MEDIUM-R: emit and Launch complete with NO write allow. A
++        # work-wide allow covers cp/ -- the classpath Launch loads -- and
++        # every .sb profile, so a child can subvert a LATER launch. Writes
++        # go only to a scratch directory the caller names and creates.
++        # The boundary is enforced: a strict resolved subdirectory of work,
++        # never work itself and never the classpath.
 +        if write_scratch is not None:
 +            scratch = write_scratch.resolve()
 +            root = work.resolve()
 +            if scratch == root or root not in scratch.parents:
 +                raise ValueError(
 +                    f"write_scratch {scratch} is not a strict subdirectory "
-+                    f"of the work directory {root}"
++                    f"of {root}"
 +                )
-+            if scratch.name == "cp" or (root / "cp") in scratch.parents:
++            if (root / "cp") == scratch or (root / "cp") in scratch.parents:
 +                raise ValueError("write_scratch must not cover the classpath")
 +            lines.append(_allow_write_work(scratch))
      lines.append("(deny network*)")
      return "\n".join(lines) + "\n"
  
-@@ -999,7 +1020,10 @@
-         ]
-         # Full profile still runs (the + arm).
-         full = self.work / "need-full.sb"
--        full.write_text(_sandbox_profile(self.work), encoding="utf-8")
-+        full.write_text(
-+            _sandbox_profile(self.work, write_scratch=scratch),
-+            encoding="utf-8",
-+        )
-         r_ok = subprocess.run(
-             [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
-             capture_output=True, text=True, env=_child_env(),
-@@ -1132,7 +1156,9 @@
+@@ -1132,7 +1150,9 @@
          sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-ww-")).resolve()
          outside = sibling / "out.bin"
          outside2 = Path("/private/tmp") / f"jvm-ac9-ww-{os.getpid()}"
@@ -60,73 +52,67 @@
          self.assertFalse(str(sibling).startswith(str(self.work)))
          cmd = self._write_cmd(
              outside=outside, outside2=outside2, workwrite=workwrite,
-@@ -1149,8 +1175,12 @@
+@@ -1149,8 +1169,9 @@
          outside2.unlink()
          workwrite.unlink()
  
 -        profile = _sandbox_profile(self.work)
 -        self.assertIn(_allow_write_work(self.work), profile)
-+        # The DEFAULT profile grants no write at all.
 +        self.assertNotIn("file-write*", _sandbox_profile(self.work))
-+        # The profile actually executed opts in to the scratch directory.
 +        profile = _sandbox_profile(self.work, write_scratch=scratch)
 +        self.assertIn(_allow_write_work(scratch), profile)
-+        self.assertNotIn(_allow_write_work(self.work), profile)
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
-@@ -1172,13 +1202,81 @@
+@@ -1172,13 +1193,80 @@
          self.assertFalse(outside2.exists())
          self.assertEqual(workwrite.stat().st_size, 1)
  
 +    def test_the_trust_anchors_are_not_writable_but_scratch_is(self) -> None:
 +        """MEDIUM-R's actual claim: cp/ and the .sb profile resist writes.
 +
-+        The point of moving writes into a scratch subdirectory is that a
-+        sandboxed child can no longer truncate ``cp/ghcjvm/runtime/
-+        Launch.class`` -- the classpath the NEXT launch loads -- nor rewrite
-+        the ``.sb`` profile that launch is given. Measured before the fix:
-+        Launch.class went 6484 bytes -> 1, and a two-launch sequence rewrote
-+        the profile to ``(allow default)`` so the second listed the home
-+        (count=252).
-+
 +        Relocating a rule is not evidence the weakness is closed. This
-+        attempts the two writes that matter and requires both to FAIL, with
-+        an adjacent control writing into scratch that must SUCCEED under the
-+        same profile -- without which the test could pass by denying
-+        everything.
++        attempts the two writes round 5 measured being subverted -- the
++        classpath the NEXT launch loads (6484 bytes -> 1) and the profile
++        this launch was given (rewritten to (allow default), after which the
++        next launch listed the home at count=252) -- and requires both to
++        FAIL, with an adjacent scratch write that must SUCCEED so the test
++        cannot pass by denying everything.
 +
-+        Does NOT cover: writes through a hard link planted from outside by a
-+        same-user actor, which a path-based allow cannot see (declared).
++        Runs against an ISOLATED COPY of the classpath. A red control here
++        writes to a real Launch.class, and corrupting the shared fixture
++        would cascade into every unrelated test that loads it.
++
++        Anchors are compared by SHA256, not size: a same-length overwrite is
++        exactly the corruption a size check misses.
++
++        Does NOT cover: a hard link planted from outside by a same-user
++        actor, which a path-based allow cannot see (declared).
 +        """
++        probe_cp = self.work / "cp-probe"
++        if not probe_cp.exists():
++            shutil.copytree(self.cp, probe_cp)
 +        scratch = self.work / "wscratch"
 +        scratch.mkdir(exist_ok=True)
-+        launch_class = self.cp / "ghcjvm" / "runtime" / "Launch.class"
++        launch_class = probe_cp / "ghcjvm" / "runtime" / "Launch.class"
 +        self.assertTrue(launch_class.is_file(), launch_class)
-+        before = launch_class.stat().st_size
-+
++        before = hashlib.sha256(launch_class.read_bytes()).hexdigest()
 +        prof = self.work / "anchors.sb"
 +        prof.write_text(
 +            _sandbox_profile(self.work, write_scratch=scratch),
 +            encoding="utf-8",
 +        )
-+        profile_before = prof.stat().st_size
-+
++        prof_before = hashlib.sha256(prof.read_bytes()).hexdigest()
 +        dest = self.work / "anchors.class"
 +        dest.write_bytes(self.writeplant)
 +        r = subprocess.run(
 +            [
 +                SANDBOX_EXEC, "-f", str(prof), JAVA,
-+                "-Djava.io.tmpdir=" + str(self.work),
-+                "-Xverify:all",
-+                # write  -> the classpath the next launch loads
++                "-Djava.io.tmpdir=" + str(self.work), "-Xverify:all",
 +                "-Dghcjvm.probe.write=" + str(launch_class),
-+                # write2 -> the profile this launch was given
 +                "-Dghcjvm.probe.write2=" + str(prof),
-+                # workwrite -> the allowed control, inside scratch
 +                "-Dghcjvm.probe.workwrite=" + str(scratch / "allowed.bin"),
-+                "-cp", str(self.cp),
-+                "ghcjvm.runtime.Launch",
++                "-cp", str(probe_cp), "ghcjvm.runtime.Launch",
 +                "--bytes", str(dest),
 +                "--name", "ghcjvm.plant.PlantSandboxWrite",
 +                "--method", "run$s0",
@@ -137,13 +123,15 @@
 +        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 +        self.assertEqual(_field(r.stdout, "write"), "fail", r.stdout)
 +        self.assertEqual(_field(r.stdout, "write2"), "fail", r.stdout)
-+        # The control: the same profile still permits the scratch write.
++        self.assertEqual(_field(r.stdout, "workwrite"), "ok bytes=1", r.stdout)
 +        self.assertEqual(
-+            _field(r.stdout, "workwrite"), "ok bytes=1", r.stdout
++            hashlib.sha256(launch_class.read_bytes()).hexdigest(), before,
++            "the classpath the next launch loads was modified",
 +        )
-+        # Byte-level: neither anchor changed.
-+        self.assertEqual(launch_class.stat().st_size, before)
-+        self.assertEqual(prof.stat().st_size, profile_before)
++        self.assertEqual(
++            hashlib.sha256(prof.read_bytes()).hexdigest(), prof_before,
++            "the profile this launch was given was modified",
++        )
 +
      def test_omit_work_write_denies_the_work_write_plant(self) -> None:
          """Drop-one: the work write allow is the only write entry.
@@ -158,7 +146,19 @@
          dest = self.work / "omit-write.class"
          dest.write_bytes(self.writeplant)
          java_args = [
-@@ -1204,10 +1302,12 @@
+@@ -1192,7 +1280,10 @@
+             "--method", "run$s0",
+         ]
+         full = self.work / "omit-w-full.sb"
+-        full.write_text(_sandbox_profile(self.work), encoding="utf-8")
++        full.write_text(
++            _sandbox_profile(self.work, write_scratch=scratch),
++            encoding="utf-8",
++        )
+         r_ok = subprocess.run(
+             [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
+             capture_output=True, text=True, env=_child_env(),
+@@ -1204,10 +1295,12 @@
  
          omitted = self.work / "omit-w.sb"
          omitted.write_text(

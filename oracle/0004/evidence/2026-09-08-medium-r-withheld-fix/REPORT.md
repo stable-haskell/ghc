@@ -343953,3 +343953,43 @@ semantics on this patch. Running it needs a complete export and the
 infrastructure budget is spent; see `BUDGET-REVISION-PROPOSAL.md`, which asks
 for exactly one bounded job.
 
+
+## The failing control, specified
+
+A red control must reintroduce the defect through the **production path**,
+not trip on an interface mismatch. Passing `write_scratch=` to the old
+signature raises `TypeError` — that demonstrates the parameter is new, and
+nothing about the weakness.
+
+**The correct control:** inside the patched `_sandbox_profile`, replace the
+scratch grant with the old work-wide one —
+
+    lines.append(_allow_write_work(work))          # was: (scratch)
+
+— leaving every call site and both write tests unchanged. Expected result:
+`test_the_trust_anchors_are_not_writable_but_scratch_is` fails with
+`write=ok bytes=1` and a changed `Launch.class` SHA256, because a work-wide
+grant covers `cp/` again. `test_writes_outside_work_are_denied_and_work_
+write_succeeds` should also fail on its default-profile assertion, since the
+default profile would emit `file-write*` once more.
+
+If reverting that one line leaves the suite green, the regression is not
+testing what it claims and the patch is not ready — the same standard every
+other instrument in this goal was held to.
+
+## Draft 6 — what changed from draft 5
+
+* **Anchors compared by SHA256, not size.** A same-length overwrite is
+  precisely the corruption a size check cannot see, and "byte-level" was the
+  word I used for a size comparison.
+* **Runs against an isolated copy of the classpath** (`cp-probe`). The red
+  control writes to a real `Launch.class`; corrupting the shared fixture
+  would cascade into every unrelated test that loads it.
+* Edits are AST-scoped with asserted match counts. Draft 4's first-occurrence
+  replacements landed in `test_each_measured_allow_is_necessary`, which
+  precedes both write tests and also contains `_sandbox_profile(self.work)`
+  — so `scratch` was referenced where it was never defined, and the real
+  `omit-w-full.sb` call was left untouched. Verified now by inspecting each
+  function in the patched source: the unrelated method has 0 occurrences,
+  the writes test 1, the drop-one test 2.
+* Compiles, and a `symtable` walk reports no undefined `scratch` reference.

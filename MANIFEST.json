@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7550,
+  "file_count": 7552,
   "files": [
     {
       "path": ".envrc",
@@ -34461,13 +34461,13 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 18678927,
-      "sha256": "21b136a1dae2c235314403d2f0659ca50f99249133da0298b84335ff5e41c077"
+      "bytes": 18681026,
+      "sha256": "604e714ffcd2f19e9d379d6b8edd66fda73ef9326037528b7b9af1187f38c6fb"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
-      "bytes": 8197,
-      "sha256": "31888240baf432e3ef949c0fa8d5ac6ef23f222fc523270cf9b0651435d50740"
+      "bytes": 7922,
+      "sha256": "d6d87f51cc46482f1c53d6f1281ea2b3f2b7936d4469278edbfb9649edadb766"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-INCOMPLETE.patch",
@@ -34483,6 +34483,16 @@
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v3-NO-REGRESSION.patch",
       "bytes": 4784,
       "sha256": "2d7f5c0d04b1000ad86f96943a1c9e9ade478d0ce8bdd4d431e6f03dc7bca1c2"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v4-WRONG-METHOD.patch",
+      "bytes": 8197,
+      "sha256": "31888240baf432e3ef949c0fa8d5ac6ef23f222fc523270cf9b0651435d50740"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v5-SIZE-ONLY.patch",
+      "bytes": 7034,
+      "sha256": "42c3fff8f23c2d4ab6ec8f29828b462d2d9fe29f0761ae7dabf6ac58abccc2db"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md",
