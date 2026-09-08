@@ -905,5 +905,111 @@ class NestingDepthTests(unittest.TestCase):
             sys.setrecursionlimit(old)
 
 
+class TerminatorAndTagValueTests(unittest.TestCase):
+    """Regression cover for the two HIGHs found by the review at 108 commits.
+
+    Six are NEGATIVE controls in the goal file's sense: each fails when the
+    defect is reintroduced, and each is verified to fail against unpatched
+    source. The seventh, `test_distinct_tag_values_are_still_admitted`, is a
+    POSITIVE control and passes both before and after -- it exists so the
+    suite cannot pass by refusing everything. An earlier docstring called them
+    all negative.
+    """
+
+    P = "0" * 64
+
+    def test_terminating_scrutinee_without_binder_is_refused(self):
+        """HIGH 1(a). `Case.bound` defaults to None, so the old guard --
+        `_value_slot`, called only when a binder exists -- was never consulted.
+        Pre-repair this lowered to OpCase, OpLit, OpReturn: two sequel ops at
+        an unreachable PC."""
+        b = Binding(identity="C1Prim.addPrim", slots=("x",),
+            body=Case(scrutinee=Case(SlotRef("x"),
+                        alts=(("0#", Ret((Lit("1#"),))),
+                              ("__DEFAULT", Ret((Lit("2#"),))))),
+                      alts=(("__DEFAULT", Ret((Lit("99#"),))),)))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        self.assertIn("unreachable", str(cm.exception))
+
+    def test_terminating_ret_scrutinee_is_refused(self):
+        """HIGH 1(b). A `Ret` scrutinee has NON-empty dests, so emptiness of
+        `dests` could not express the property. Pre-repair: OpReturn, OpLit,
+        OpReturn."""
+        b = Binding(identity="C1Prim.retSeq", slots=("x",),
+            body=Case(scrutinee=Ret((SlotRef("x"),)),
+                      alts=(("__DEFAULT", Ret((Lit("7#"),))),), bound="y"))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        self.assertIn("unreachable", str(cm.exception))
+
+    def test_case_tags_equal_by_value_are_refused(self):
+        """HIGH 2. `_int_hash_as_java_long` admits leading zeros and
+        `Emit.emitCase` dispatches through `Long.parseLong`, so 7# and 07# are
+        ONE target and the second body would be dead. Text membership could
+        not express it."""
+        for a, c in (("7#", "07#"), ("0#", "-0#"), ("0#", "00#")):
+            with self.subTest(pair=(a, c)):
+                b = Binding(identity="C1Prim.dupTag", slots=("x",),
+                    body=Case(SlotRef("x"),
+                              alts=((a, Ret((Lit("1#"),))),
+                                    (c, Ret((Lit("2#"),))),
+                                    ("__DEFAULT", Ret((Lit("3#"),))))))
+                with self.assertRaises(Refusal) as cm:
+                    lower(b, self.P)
+                self.assertIn("duplicate case tag value", str(cm.exception))
+
+    def test_branching_outer_case_with_terminating_scrutinee_is_refused(self):
+        """Coverage gap: every other case here exercises the STRICT-SEQ path.
+        A branching outer case (two or more alts) takes the other branch, and
+        its refusal has a different message."""
+        b = Binding(identity="C1Prim.branchOuter", slots=("x",),
+            body=Case(scrutinee=Ret((SlotRef("x"),)),
+                      alts=(("0#", Ret((Lit("1#"),))),
+                            ("__DEFAULT", Ret((Lit("2#"),))))))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        self.assertIn("unreachable", str(cm.exception))
+
+    def test_jump_scrutinee_is_refused(self):
+        """`OpJump` is the other terminator `_ops_terminate` recognises, and
+        no other case here reaches it.
+
+        `k` MUST be a real local join binder. An earlier draft used a bare
+        `Jump("k", ...)` with no binder, and the unpatched lowerer already
+        refused that with "join k is not a binder of this block" -- so the red
+        was a diagnostic mismatch, not an accepted bad scrutinee, and the
+        parent-acceptance claim was false.
+        """
+        b = Binding(identity="C1Prim.jumpSeq", slots=("x",),
+            joins=(JoinBinder("k", ("v",), Ret((SlotRef("v"),))),),
+            body=Case(scrutinee=Jump("k", (SlotRef("x"),)),
+                      alts=(("__DEFAULT", Ret((Lit("5#"),))),)))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        self.assertIn("unreachable", str(cm.exception))
+
+    def test_wrapped_terminating_scrutinee_is_refused(self):
+        """The terminator is not the immediate scrutinee but the last op of a
+        sequence that is. `_ops_terminate` is a LAST-OP predicate, so this is
+        the shape that shows it looks through a prefix."""
+        b = Binding(identity="C1Prim.wrapped", slots=("x",),
+            body=Case(scrutinee=Case(scrutinee=SlotRef("x"),
+                                     alts=(("__DEFAULT", Ret((Lit("3#"),))),),
+                                     bound="w"),
+                      alts=(("__DEFAULT", Ret((Lit("4#"),))),)))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        self.assertIn("unreachable", str(cm.exception))
+
+    def test_distinct_tag_values_are_still_admitted(self):
+        """Positive control: the repair must not refuse legitimate alts."""
+        b = Binding(identity="C1Prim.okTags", slots=("x",),
+            body=Case(SlotRef("x"),
+                      alts=(("7#", Ret((Lit("1#"),))),
+                            ("8#", Ret((Lit("2#"),))),
+                            ("__DEFAULT", Ret((Lit("3#"),))))))
+        self.assertIsNotNone(lower(b, self.P))
+
 if __name__ == "__main__":
     unittest.main()

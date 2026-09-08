@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 19222,
-      "sha256": "c0e3a031c7c99d8bc391c494ab315da14d4db3677d35db13f33ac49cd1c5ff89"
+      "bytes": 21331,
+      "sha256": "66b54b009bf514ce667ab83c1a9f33757850820918d3a0590019cc9cc01a3a06"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -341,8 +341,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 34237,
-      "sha256": "c6ed7dd86f1ac8ce7d7ce0abe8f53071446c15b1237e4f24b346b0e04564addf"
+      "bytes": 39745,
+      "sha256": "46e27c0314bd85ab10dc69dc204f7c49b6e099af8631932187d4cde8e933aca4"
     },
     {
       "path": "backend/tests/test_manifest.py",

@@ -322,6 +322,30 @@ def _is_strict_seq(expr: Case) -> bool:
     return len(expr.alts) == 1 and expr.alts[0][0] == "__DEFAULT"
 
 
+def _ops_terminate(ops: tuple[Op, ...]) -> bool:
+    """Does this op sequence leave no fall-through edge?
+
+    The property `_value_slot` was asked to stand in for. Emptiness of `dests`
+    is an enumerated proxy: false for `Ret`, and never consulted at all when a
+    `Case` has no binder, since `Case.bound` defaults to None.
+
+    DECLARED RISK, not coverage. This is a THIRD implementation of a rule
+    already written twice -- `plan.py:_terminates` and `Emit.terminates`.
+    `test_terminates_agree.py` binds those TWO to each other and does not know
+    about this one, so nothing detects drift between it and its twins. Binding
+    all three needs a change to that test, which needs operator approval.
+    """
+    if not ops:
+        return False
+    last = ops[-1]
+    if isinstance(last, (OpReturn, OpJump)):
+        return True
+    if isinstance(last, OpCase):
+        return bool(last.alts) and all(
+            _ops_terminate(body) for _tag, body in last.alts)
+    return False
+
+
 def _value_slot(dests: tuple[int, ...]) -> int:
     """Result slot of an expression used as a value.
 
@@ -405,8 +429,17 @@ def _lower_case(
         # §4a: case <expr> of binder { __DEFAULT -> e } is sequencing.
         saved = bank.snapshot()
         scrut_ops, dests = _lower_expr(scrut, bank, depth + 1)
+        # ORDER MATTERS. `_value_slot` runs first so that a branching case
+        # used as a value keeps its existing diagnostic ("branching"/"value"),
+        # which `test_branching_case_as_a_value_is_a_typed_refusal` asserts.
+        # An earlier draft checked termination first and preempted it.
         if expr.bound is not None:
             bank.alias(expr.bound, _value_slot(dests))
+        if _ops_terminate(scrut_ops):
+            raise Refusal(
+                "a terminating expression cannot be sequenced; "
+                "its continuation is unreachable"
+            )
         body_ops, body_dests = _lower_expr(expr.alts[0][1], bank, depth + 1)
         bank.restore(saved)
         return scrut_ops + body_ops, body_dests
@@ -419,14 +452,25 @@ def _lower_case(
         prefix_ops, dests = _lower_expr(scrut, bank, depth + 1)
         prefix = prefix_ops
         src = _value_slot(dests)
+        if _ops_terminate(prefix_ops):
+            raise Refusal(
+                "a terminating expression cannot be a case scrutinee; "
+                "the dispatch is unreachable"
+            )
 
-    seen: list[str] = []
+    seen: list[object] = []
     alts: list[tuple[str, tuple[Op, ...]]] = []
     for tag, body in expr.alts:
-        if tag in seen:
-            raise Refusal(f"duplicate case tag {tag}")
-        seen.append(tag)
         _check_case_tag(tag)
+        # Dedupe by VALUE, not by text. `_int_hash_as_java_long` deliberately
+        # admits leading zeros and `-0#`, and `Emit.emitCase` dispatches every
+        # non-default tag through `Long.parseLong`, so "7#" and "07#" name ONE
+        # dispatch target and the second alt body would be unreachable.
+        key: object = (tag if tag == "__DEFAULT"
+                       else _int_hash_as_java_long(tag))
+        if key in seen:
+            raise Refusal(f"duplicate case tag value {tag}")
+        seen.append(key)
         # M1: sibling alts may bind the same name. Snapshot like joins.
         saved = bank.snapshot()
         if expr.bound is not None:
