@@ -15,12 +15,15 @@ carries executable test edits, so §5 as written forces another round. Clause
 ## 1. MEDIUM-R — may I change two assertions?
 
 **Artifact**: `evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch`
-(7 hunks; `git apply --check` clean). Six superseded drafts under
-`superseded/`, each named for its defect.
+(9 hunks, 247 lines; `git apply --check` clean — syntax only). **Seven**
+superseded drafts under `superseded/`, each named for the defect that
+superseded it: INCOMPLETE, NO-CALLSITE, NO-REGRESSION, WRONG-METHOD,
+SIZE-ONLY, MISSED-959.
 
-**Asks**: convert `test_sandbox.py:959` and `:1153` from requiring the
-work-wide write allow to asserting the production profile emits **no**
-`file-write*` at all, and route the write plant through an explicit
+**Asks**: convert **both** production assertions — `test_profile_does_not_allow_slash_or_all_tmpdir`
+and `test_writes_outside_work_are_denied_and_work_write_succeeds` — from
+requiring the work-wide write allow to asserting the production profile
+emits **no** `file-write*` at all, and route the write plant through an explicit
 `write_scratch` opt-in confined to a strict subdirectory of the work
 directory.
 
@@ -36,9 +39,12 @@ approval."* A distinct source from the code-review monitor. The project's
 general anti-masking rule does **not** cover this change; citing it earlier
 overstated the constraint.
 
-**Yes** -> apply, then the bounded run in decision 4 verifies it, including
-the failing control (revert the scratch grant to work-wide inside the
-builder; the trust-anchor regression must redden).
+**Yes** -> apply, then **Sequence B** of decision 4 verifies it: one green
+`test_sandbox` run, then the failing control (revert the scratch grant to
+work-wide inside the builder), which must redden the trust-anchor regression
+and the production-profile assertion. An earlier version of this index
+pointed at a run that listed only the R06 modules and budgeted no control —
+it could not have verified this patch.
 **No** -> MEDIUM-R stays declared with its measurements. Clause 2 stays unmet.
 
 ---
@@ -104,10 +110,15 @@ normative frozen set. I will not apply it.
 and is spent — three gate attempts and two R06 attempts, accounted for in
 `2026-09-08-retry-budget-breach/` and `2026-09-08-r06-unmeasured/`.
 
-**Scope**: one `git archive` complete export; apply whichever of decisions
-1-2 are approved; run the five affected modules under a 600s cap with the
-exit code captured without a pipeline and the full log retained. Not `make
-ready`, not a discovery sweep, not the gate.
+**Scope**: Sequences A (R06), B (MEDIUM-R, including its failing control),
+or C (both, in separate exports), specified exactly in the proposal —
+modules named per sequence, 900s cap, TERM then 30s grace then KILL, direct
+child exit captured, full log retained, export cleaned up. Never `make
+ready`, `make check`, or a discovery sweep.
+
+**The amendment text** to be committed to the goal file *before* any run is
+quoted verbatim in the proposal. This evidence file does not itself raise
+the cap.
 
 **No thresholds move. No criterion weakens.**
 
