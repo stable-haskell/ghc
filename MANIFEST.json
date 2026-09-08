@@ -34541,8 +34541,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md",
-      "bytes": 13645,
-      "sha256": "422cee7ffa784645072d821a2a8e050418aff494b3614f043f21a82669b676e6"
+      "bytes": 17568,
+      "sha256": "fb0c23923e8828f6b8d8e94d2050894d934f140473dfb938731a60cec1084d8d"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md",
@@ -34591,8 +34591,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify_real.py",
-      "bytes": 2176,
-      "sha256": "1a583fca277efef28368a1936fa840534e8193ebaea805d5a21b3a022aae960a"
+      "bytes": 3289,
+      "sha256": "45bf1e93726e165229444a5784a0504c3704b1db9ab521bd9417b57291ce957b"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_ownership_spec.py",
@@ -34611,8 +34611,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_suite_outcome.py",
-      "bytes": 1548,
-      "sha256": "87c9dd601db65903a6acd8370b0a08431fccfa4f3bc5b649de181e2329be0da7"
+      "bytes": 1703,
+      "sha256": "1a09df4a197cf99b3ea75128f9fe4b21c8d35a14f75b60dc028c6ceef2ea4508"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py",
@@ -34636,8 +34636,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 42259,
-      "sha256": "d97285149665dc91102ab5e37db57762257bcf762d61abe037d407503a7a295f"
+      "bytes": 45443,
+      "sha256": "6ffd47d3c97e3d171d26d285b23425bcfb25a1810555588fff0175d01fed4e5f"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",

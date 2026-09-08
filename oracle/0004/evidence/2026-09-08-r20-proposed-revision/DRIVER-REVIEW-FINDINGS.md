@@ -265,3 +265,83 @@ fit.** The options are: raise the aggregate above ~2730s (2550 + 180), or
 authorise A and B as two separate jobs, each of which fits comfortably. That
 is an operator choice, not mine — but the proposal as written cannot be
 executed even with a perfect driver.
+
+
+---
+
+# Second review of the repairs: none of the five was complete
+
+Six more findings. The worst was mine and it defeated the deadline.
+
+## The repair that broke the deadline — **[verified]**
+
+`_persist`'s `except BaseException` swallowed `DeadlineExceeded`, which
+`HardDeadline._raise` raises for **SIGALRM, SIGTERM and SIGINT** at an
+arbitrary bytecode boundary — including inside `_persist`'s `write_text`, the
+one call there that can stall. `setitimer` is one-shot, so a swallowed SIGALRM
+is the *only* SIGALRM: the aggregate deadline was gone for the rest of the
+run. The wrapper's sole cancellation signal is TERM, also swallowed. And the
+module docstring says "the `KeyboardInterrupt`/`BaseException` paths all run
+it" — the repair contradicted it directly.
+
+**The reviewer's own suggested fix was also wrong**, and measurement shows
+why: `DeadlineExceeded` **is a `RuntimeError`**, so catching
+`(TypeError, ValueError, RuntimeError)` swallows it too. The fix has to
+re-raise it by name, first. Now: `except DeadlineExceeded: raise`, then
+`except (OSError, TypeError, ValueError)`.
+
+## `_verbose_ok` missed a third shape, from a cause it never considered
+
+`run_bounded` merges the child's stdout and stderr into **one log**, and these
+tests launch subprocesses, so a child write can land between `" ... "` and
+`"ok"`, producing a **three-line** form. Matching two shapes left B and C
+unable to return 0 — the same symptom as HIGH 1, from a second cause.
+
+The fix stops matching the marker at all. The caller has already established
+`Ran 1 test` exactly once and a summary of OK, so exactly one test ran and
+passed; all that remains is confirming *which*, which the id line settles.
+Two interleaved cases added, both passing.
+
+## The skip rule did not say what its comment claimed
+
+`suite_outcome` claimed "the same rule `classify` applies", but `classify`
+rejects **any** skip while it rejected only a *total* skip — 136 of 137
+skipped returned `ok`. A `@skipUnless` on an unprovisioned host silently
+empties a module. **My own fixture encoded the weaker rule as correct**
+(`"2 pass, 1 skipped" -> "ok"`), which is the fourth time in this session a
+test asserted an assumption rather than the property. Both fixed.
+
+## The budget: only sequence A fits
+
+`plan_need` omitted the reap term the originating review had already handed
+me — `reap_group` runs after every step and is charged to nothing, at ~90s
+worst case each. With it:
+
+| sequence | needs | admissible | result |
+|---|---|---|---|
+| A | 1530s | 2220s | admitted |
+| **B** | **2310s** | 2220s | **REFUSED** |
+| **C** | **3720s** | 2220s | **REFUSED** |
+
+And "cleanup is reserved out of the aggregate" was false: the deadline was
+still `Deadline(TOTAL_BUDGET_S)` with a further 180s armed on top. Now
+`Deadline(workable)`, so the reserve is enforced rather than asserted.
+
+## The AUTHORIZED gate was prefix-matchable and approved a name, not a commit
+
+Substring tests are prefix-matchable in the wrong direction: an approval
+reading `commit=abcdef0123…` was satisfied by `--commit a`, and
+`resolve_commit` would then resolve whatever `a` names *now*. It compared the
+raw argv value, never the resolved object. And `sequence=A is NOT approved`
+passed, because a substring cannot express negation. Now `key=value` lines are
+parsed and whole values compared, with the commit checked against the
+**resolved oid** after resolution. Five attack cases check out.
+
+## Four mechanical errors of my own in this round
+
+Three index-based slice replacements broke the file — one mis-indented an
+inserted block, and one **silently deleted `_SHA_NE`, `MUTATION_OLD` and
+`MUTATION_NEW`** by spanning them, which `py_compile` accepted and only the
+self-tests caught (`NameError` at run time). All restored; all five suites
+pass. The lesson is narrow and practical: replace by line index with an
+asserted anchor, never by `str.index` slice across a region.

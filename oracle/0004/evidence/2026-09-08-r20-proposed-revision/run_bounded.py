@@ -147,31 +147,34 @@ EXPECTED_UNDER_MUTATION = {
 ANCHOR_MESSAGE = "the classpath the next launch loads was modified"
 ANCHOR_WRITE_FIELD = "(write=ok bytes=1)"
 def _verbose_ok(name: str):
-    """Match THIS test passing, in either shape `unittest -v` emits.
+    """Match THIS test's id line in `unittest -v` output.
 
-    `TextTestResult.getDescription` returns the test id alone when the method
-    has no docstring, but `id + "\n" + first docstring line` when it has one,
-    and `startTest` writes that before `" ... "`. So a passing test appears as
-    EITHER
+    Deliberately does NOT try to match the `... ok` marker. `TextTestResult`
+    writes the description, then `" ... "`, then the status, with no newline
+    between them -- so the marker lands on whichever line the stream happens
+    to be on. There are at least three shapes:
 
-        test_x (mod.Cls.test_x) ... ok
+        test_x (mod.Cls.test_x) ... ok                    no docstring
+        test_x (mod.Cls.test_x)                           docstring
+        First docstring line. ... ok
+        test_x (mod.Cls.test_x)                           docstring, and a
+        First docstring line. ... child wrote here        child wrote to the
+        ok                                                 merged log
 
-    OR, when it has a docstring,
+    The third is not hypothetical: `run_bounded` merges the child's stdout and
+    stderr into one log, and these tests launch subprocesses. Matching shapes
+    one and two only was the second cause of the same symptom HIGH 1 had.
 
-        test_x (mod.Cls.test_x)
-        First line of the docstring. ... ok
+    Identity does not need the marker. The caller has already established that
+    `Ran 1 test` appears exactly once and that the summary is OK -- so exactly
+    one test ran and it passed. All that remains is to confirm it was this one,
+    which the id line alone settles.
 
-    Matching only the first shape was a HIGH: GREEN_TEST has a docstring, so a
-    clean pass classified as `ok-names-another-test`, and sequences B and C
-    could never return 0. Loosening to a bare `... ok` search would be worse --
-    it matches the docstring line of ANY test, reopening the identity hole
-    this function exists to close. Both shapes are anchored on the id line.
+    Residual, declared: a different test whose first docstring line is
+    literally this id line would match. That needs an attacker-supplied patch.
     """
-    ident = re.escape(name) + r" \([^)]*\)"
-    return re.compile(
-        r"^" + ident + r" \.\.\. ok\s*$"          # no docstring
-        r"|^" + ident + r"\s*\n.*\.\.\. ok\s*$",  # docstring: id, then desc
-        re.MULTILINE)
+    return re.compile(r"^" + re.escape(name) + r" \([^)]*\)", re.MULTILINE)
+
 
 _SHA_NE = re.compile(r"AssertionError: '([0-9a-f]{64})' != '([0-9a-f]{64})'")
 
@@ -260,10 +263,19 @@ class Registry:
             tmp = self.path.with_suffix(f".{os.getpid()}.{next(self._seq)}.tmp")
             tmp.write_text(payload)
             tmp.replace(self.path)
-        except BaseException as e:
-            # Never raise -- that would break cleanup -- but never hide it
-            # either. BaseException, not OSError: a serialisation error is not
-            # an OSError and used to escape this handler entirely.
+        except DeadlineExceeded:
+            # MUST propagate. `except BaseException` here swallowed it, and
+            # because `setitimer` is one-shot a swallowed SIGALRM is the ONLY
+            # SIGALRM -- the aggregate deadline was gone for the rest of the
+            # run. It also swallowed the wrapper's SIGTERM, its sole means of
+            # cancellation, and KeyboardInterrupt. Note that catching
+            # RuntimeError would swallow it too: DeadlineExceeded IS a
+            # RuntimeError. It has to be re-raised by name, first.
+            raise
+        except (OSError, TypeError, ValueError) as e:
+            # Narrow, and matching the stated reason: a serialisation error is
+            # not an OSError. Never raise for these -- that would break
+            # cleanup -- but never hide them either.
             self.publish_failures.append(f"{type(e).__name__}: {e}")
             if tmp is not None:
                 try:
@@ -611,7 +623,15 @@ def plan_need(seq: str) -> float:
                + STEP_NEEDS["suite"])
     tags = {"A": 1, "B": 1, "C": 2}[seq]
     control = 2 * STEP_NEEDS["control_test"] if seq in ("B", "C") else 0.0
-    return STEP_NEEDS["resolve"] + tags * per_tag + control
+    steps = 1 + tags * 5 + (2 if seq in ("B", "C") else 0)
+    # Every step is reaped afterwards, and reap_group is NOT charged to
+    # Deadline.require -- its worst case is an entry census, a TERM grace
+    # whose every iteration censuses, a KILL grace likewise, and a final
+    # census. Omitting this term is why the first version of this function
+    # admitted a plan it was written to refuse.
+    reap = steps * (CENSUS_BUDGET_S + TERM_GRACE_S + KILL_GRACE_S
+                    + CENSUS_BUDGET_S)
+    return STEP_NEEDS["resolve"] + tags * per_tag + control + reap
 
 
 def suite_outcome(log: Path) -> str:
@@ -640,8 +660,13 @@ def suite_outcome(log: Path) -> str:
     s = re.search(r"\bskipped=(\d+)", text)
     if s:
         skipped = int(s.group(1))
-    if skipped >= ran:
-        return "all-skipped"
+    if skipped > 0:
+        # ANY skip, not just a total one. `classify` returns "skipped" on any
+        # skip; claiming to apply "the same rule" while accepting 136 of 137
+        # skipped was a weaker rule wearing the same words. A @skipUnless on an
+        # unprovisioned host silently empties a module, and this is the only
+        # thing that notices.
+        return "all-skipped" if skipped >= ran else "partially-skipped"
     tail = text[m.start():]
     if re.search(r"^OK\b", tail, re.MULTILINE):
         return "ok"
@@ -767,10 +792,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing to reuse {args.out}", file=sys.stderr)
         return 2
 
-    # HIGH 4: the gate used to test only that the file EXISTS, in the parent
-    # directory, and its contents were copied into the manifest and compared
-    # to nothing. One approval therefore covered every sibling attempt
-    # directory, for any sequence, commit and patch pair, without limit.
+    # The approval must name what it approves, EXACTLY.
+    #
+    # First version tested only that the file existed. Second version used
+    # substring tests, which are prefix-matchable in the wrong direction: an
+    # approval reading `commit=abcdef0123` was satisfied by `--commit a`, and
+    # `resolve_commit` would then resolve whatever `a` names now. It also
+    # compared the raw argv value, never the resolved object, so an approval
+    # naming a branch authorised whatever that branch pointed at later. And
+    # `sequence=A is NOT approved` passed the sequence test, because a
+    # substring cannot express negation.
+    #
+    # Now: parse `key=value` lines and compare whole values. The commit is
+    # checked against the RESOLVED oid, after resolution, not against argv.
     auth = args.out.parent / "AUTHORIZED"
     if not auth.is_file():
         print(f"NOT APPROVED TO RUN: no {auth}", file=sys.stderr)
@@ -780,14 +814,20 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"NOT APPROVED TO RUN: {auth} unreadable: {e}", file=sys.stderr)
         return 3
-    # The approval must name what it approves. Both tokens are required.
-    if f"sequence={seq}" not in auth_text:
-        print(f"NOT APPROVED TO RUN: {auth} does not contain "
-              f"'sequence={seq}'", file=sys.stderr)
+    approval: dict[str, str] = {}
+    for line in auth_text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        approval[k.strip()] = v.strip()
+    if approval.get("sequence") != seq:
+        print(f"NOT APPROVED TO RUN: {auth} approves sequence "
+              f"{approval.get('sequence')!r}, not {seq!r}", file=sys.stderr)
         return 3
-    if f"commit={args.commit}" not in auth_text:
-        print(f"NOT APPROVED TO RUN: {auth} does not contain "
-              f"'commit={args.commit}'", file=sys.stderr)
+    if "commit" not in approval:
+        print(f"NOT APPROVED TO RUN: {auth} names no commit", file=sys.stderr)
+        return 3
         return 3
 
     # HIGH 6: refuse a plan that cannot fit, BEFORE spending anything on it.
@@ -802,7 +842,12 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
 
-    deadline = Deadline(TOTAL_BUDGET_S)        # fixed before setup (F1)
+    # The reserve is now ENFORCED, not merely subtracted in the admission
+    # arithmetic. The previous version kept Deadline(TOTAL_BUDGET_S) and then
+    # armed a further CLEANUP_BUDGET_S on top, so cleanup still ran past the
+    # aggregate -- the comment asserted containment the code did not implement.
+    deadline = Deadline(workable)
+
     reaper = Reaper(deadline)
     reaper.start()
     args.out.mkdir(parents=True)
@@ -838,6 +883,13 @@ def main(argv: list[str] | None = None) -> int:
       with HardDeadline(deadline) as hard:
           try:
               oid = resolve_commit(args.repo, args.commit, out, deadline)
+              if approval["commit"] != oid:
+                  # Checked against the RESOLVED object, not the argv name: a
+                  # branch can move between approval and run.
+                  raise RuntimeError(
+                      f"NOT APPROVED: {auth} approves commit "
+                      f"{approval['commit']}, but {args.commit!r} resolved "
+                      f"to {oid}")
               frozen = {}
               for tag, src in (("r06", args.r06_patch), ("mr", args.mr_patch)):
                   if src is not None:

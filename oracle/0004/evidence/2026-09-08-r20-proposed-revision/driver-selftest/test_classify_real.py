@@ -23,6 +23,18 @@ def emit(name, docstring, body):
 G = "test_profile_does_not_allow_slash_or_all_tmpdir"
 DOC = "Allow-/ is how /var/folders stayed readable. It must not return."
 
+def interleave(out):
+    """Splice child output between the description and the status.
+
+    `run_bounded` merges the child's stdout and stderr into ONE log, and these
+    tests launch subprocesses, so a newline-terminated child write can land
+    between `" ... "` and `"ok"`. Derived from real output by one documented
+    transformation, because a subprocess cannot write into this in-process
+    StringIO. This is the THIRD shape, and the previous fix handled only two.
+    """
+    return out.replace(" ... ok", " ... [child] wrote here\nok", 1)
+
+
 cases = [
     ("ok, WITH docstring (the real GREEN_TEST shape)", G, DOC, "pass", "ok"),
     ("ok, no docstring",                               G, None, "pass", "ok"),
@@ -37,6 +49,12 @@ cases = [
     ("docstring ends '... ok' and the test passes", G,
      "Checks the thing ... ok", "pass", "ok"),
 ]
+
+extra = [
+    ("INTERLEAVED: child output between description and status", G, DOC,
+     "pass", "ok", interleave),
+    ("INTERLEAVED, no docstring", G, None, "pass", "ok", interleave),
+]
 bad = 0
 for label, name, doc, body, want in cases:
     out = emit(name, doc, body)
@@ -46,5 +64,15 @@ for label, name, doc, body, want in cases:
     bad += not ok
     print(f"  {'PASS' if ok else 'FAIL'}  {label:44s} -> {got}"
           + ("" if ok else f"   (want {want})"))
-print(f"\n{len(cases)-bad}/{len(cases)} against REAL unittest output")
+for label, name, doc, body, want, xf in extra:
+    out = xf(emit(name, doc, body))
+    import pathlib; p = pathlib.Path("r.log"); p.write_text(out)
+    got = drv.classify(p, G, expect_anchor=False)
+    ok = got == want
+    bad += not ok
+    print(f"  {'PASS' if ok else 'FAIL'}  {label:44s} -> {got}"
+          + ("" if ok else f"   (want {want})"))
+
+total = len(cases) + len(extra)
+print(f"\n{total-bad}/{total} against REAL unittest output")
 raise SystemExit(1 if bad else 0)

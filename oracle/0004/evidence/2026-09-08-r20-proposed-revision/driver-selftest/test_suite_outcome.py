@@ -22,7 +22,9 @@ cases = [
     ("3 real passes",            dict(n_ok=3),              "ok"),
     ("ZERO tests collected",     dict(),                    "no-tests"),
     ("all 3 skipped",            dict(n_skip=3),            "all-skipped"),
-    ("2 pass, 1 skipped",        dict(n_ok=2, n_skip=1),    "ok"),
+    # ANY skip is not a pass -- the rule `classify` applies. This fixture
+    # previously expected "ok", encoding the weaker rule as correct.
+    ("2 pass, 1 skipped",        dict(n_ok=2, n_skip=1), "partially-skipped"),
     ("1 failure",                dict(n_ok=1, n_fail=1),    "failed"),
 ]
 bad = 0
