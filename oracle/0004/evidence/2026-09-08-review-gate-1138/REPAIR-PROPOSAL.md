@@ -6,8 +6,17 @@ expected-99 claim, a "breaks nothing" claim and a request for a semantics
 decision, with retractions appended below them. All of that is removed rather
 than annotated; git history preserves it. Everything here is current.
 
-Status: **revise before integration** (`lowering-review-32d48784.md`). Not an
-acceptance. **HIGH 1 is not resolved.**
+Status: **revise-before-integration review is COMPLETE**
+(`lowering-review-32d48784.md` plus the delta at `e2b0abfe`). Independent
+verification returned 0 for both `git apply --check` commands and for
+`git diff --check 32d48784..e2b0abfe`.
+
+This is **not AC10 acceptance**, and **neither HIGH is closed** by proposal
+review. The two patches are kept together so the repair is validated
+failing-first when authorized.
+
+**The one remaining integration decision is the explicit test-change
+authorization required by the active goal.**
 
 ## The two patches
 
@@ -129,7 +138,9 @@ nested returns as continuation results.
   EXPLICIT operator approval."* It adds only; no existing assertion is edited
   or weakened, and the existing branching-as-value diagnostic is preserved by
   ordering rather than by modification.
-* **The lower patch** — on review completion.
+* **The lower patch** — blocked only by being kept together with the test
+  patch, so the repair is validated failing-first when authorized. It is
+  **not** waiting on a reviewer; independent review and delta are complete.
 * **Corpus checks and the full gate** — not run, and not needed for the
   test-change decision. The module-level validation above is complete.
 
