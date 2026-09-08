@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7587,
+  "file_count": 7588,
   "files": [
     {
       "path": ".envrc",
@@ -34246,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 23472,
-      "sha256": "8a49f0cfb0dc92fcb1807a90edbad2ab9c59a9670f018927a0879a987af99f4b"
+      "bytes": 24209,
+      "sha256": "e5668179fcab808a4daf302dee6a53ff10f8eeb52becb077aa8415413e23537e"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34703,6 +34703,11 @@
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md",
       "bytes": 6201,
       "sha256": "3934c458504c8832c21b0d805c9412e8d504d451c0f4a16d514ea375e3e90308"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/ROUND-A.md",
+      "bytes": 4373,
+      "sha256": "57cbc6ebc4914c91a81ac99328edf7f443add75a7b5625f375b850929f4ca02a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/lower-high1-high2.patch",

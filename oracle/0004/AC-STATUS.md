@@ -291,7 +291,7 @@ These four are declared. None is closed; each states what was measured so a
 later reader can re-derive the decision.
 
 * **M3 — `_check_case_tag` guards one path only.** Measured: exactly **one
-  call site** in `backend/` excluding tests (`lower.py:429`; the other two
+  call site** in `backend/` excluding tests (`lower.py:464`; the other two
   hits are the definition and a docstring mention). `check_plan`,
   `estimate_pool`, `encode_block` and `Emit.parseAll` do not re-derive it, so
   a hand-built `Block` — the declared input type — carrying a `Double#` tag
@@ -336,9 +336,9 @@ builds identically and dispatches `7` to the first alt; `_LIT_INT` admits only
 GHC's printer does not emit, and no plausible non-adversarial change
 introduces it. Declared here under clause 2. Measurement: `7#` and `07#` both
 resolve to `7`; `0#`, `-0#` and `00#` all resolve to `0`. The one-line fix is
-prepared and unapplied.
+landed at `9e292253`, together with its regression tests.
 
-**LOW, newly declared:** `lower.py:436-437` (alternatives) and `:449-450`
+**LOW, newly declared:** `lower.py:480-481` (alternatives) and `:493-494`
 (joins) append a dead `OpReturn` after a body whose last op is a terminating
 `OpCase`. Measurement: `test_execute.py` `_swap_k` exercises exactly this — a
 join body ending in an all-terminating `OpCase` — and
@@ -347,3 +347,16 @@ successfully. These dead returns follow an op that already returns correctly,
 which is why they are harmless, and why they are treated differently from the
 terminator defect, whose dead ops are the user's continuation. Declared here
 rather than only in the proposal.
+
+
+**Also declared here, not only in the module docstring:** a hand-built `Block`
+bypasses `lower()` entirely, so neither the terminator refusal nor the tag
+dedupe constrains the declared input type. Measurement: `lower()` is the only
+producer that applies them, and `check_plan`, `estimate_pool`, `encode_block`
+and `Emit.parseAll` do not re-derive either.
+
+**Observation, Round A:** the third dead-return site, `_lower_body`
+(`lower.py:524-525`), tests `(OpReturn, OpJump, OpCase)` — including `OpCase`
+— and is therefore correct. The two LOW sites test only `(OpReturn, OpJump)`.
+Same file, same author, correct form at the body level, so the omission is an
+oversight rather than a design choice.
