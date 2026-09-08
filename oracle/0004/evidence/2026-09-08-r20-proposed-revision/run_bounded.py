@@ -429,26 +429,37 @@ def run_bounded(name: str, argv: list[str], cwd: Path, out: Path,
     proc = None
     pgid = None
     try:
-        # The launch-to-registration transition is not interruptible. A
-        # handler raising between Popen returning and the registration below
-        # left pgid unbound, so the cleanup path skipped a child that then
-        # existed nowhere -- not in this process, not in the ledger, not to
-        # the external reaper. Blocking the three signals across the
-        # transition closes it: anything pending is delivered on unblock, by
-        # which point ownership is published. Assignment is not atomic with
-        # the call that precedes it, so narrowing the window is not enough.
-        _blocked = (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)
-        signal.pthread_sigmask(signal.SIG_BLOCK, _blocked)
-        try:
-            proc = subprocess.Popen(
-                argv, cwd=str(cwd), env=child_env(), stdin=subprocess.DEVNULL,
-                stdout=sink, stderr=err, start_new_session=True,
-            )
-            pgid = proc.pid                  # session leader: pgid == pid
-            # Anchor: what the reaper must still see to claim ownership.
-            REGISTRY.add(pgid, name, anchor=" ".join(argv))
-        finally:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, _blocked)
+        # HIGH, STILL OPEN: the launch-to-registration transition.
+        #
+        # A handler raising between Popen returning and the registration
+        # below leaves pgid unbound, and the child then exists nowhere: not
+        # here, not in the ledger, not to the external reaper. Assignment is
+        # not atomic with the call before it, so narrowing the window does
+        # not close it.
+        #
+        # A pthread_sigmask around the transition was tried and REVERTED. It
+        # does not work and it broke something else:
+        #   * pthread_sigmask masks only the calling thread, and the Reaper
+        #     thread is already running. A process-directed signal lands
+        #     there, and CPython still schedules the Python handler on the
+        #     main thread -- so the window stays open;
+        #   * the fork/exec child INHERITS the blocked mask, so the launched
+        #     command could ignore SIGTERM, breaking the very reaping the
+        #     mask was meant to protect;
+        #   * SIG_UNBLOCK discards a pre-existing caller mask instead of
+        #     restoring the saved one;
+        #   * and no mask addresses a KILL of the controller before it
+        #     publishes at all.
+        #
+        # Closing this needs a launch handshake, or an owner independent of
+        # this process, which is not designed yet.
+        proc = subprocess.Popen(
+            argv, cwd=str(cwd), env=child_env(), stdin=subprocess.DEVNULL,
+            stdout=sink, stderr=err, start_new_session=True,
+        )
+        pgid = proc.pid                      # session leader: pgid == pid
+        # Anchor: what the reaper must still see to claim ownership.
+        REGISTRY.add(pgid, name, anchor=" ".join(argv))
         (out / f"{name}.pgid").write_text(f"{pgid}\n")
         try:
             rc = proc.wait(timeout=budget)
@@ -804,9 +815,12 @@ def main(argv: list[str] | None = None) -> int:
     except BaseException as e:
         # Includes DeadlineExceeded from the window after write_status().
         voided.append(f"cancelled-after-cleanup:{type(e).__name__}:{e}")
+        # BEST EFFORT, and outside the guard by construction: HardDeadline
+        # has exited, so this write is NOT bounded. It is one small write to
+        # a path already written once. Declared rather than pretended.
         try:
             write_status()          # so the ledger stops saying "clean"
-        except OSError:
+        except BaseException:
             pass
 
     if voided or leftovers:

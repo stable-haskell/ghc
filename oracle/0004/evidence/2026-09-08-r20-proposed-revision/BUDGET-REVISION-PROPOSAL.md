@@ -439,6 +439,31 @@ new and none is repaired:
   reported as an implementation failure. Needs an outer boundary around the
   final publication and the guard exit that returns void.
 
+### Status of those three
+
+* **HIGH launch ownership — STILL OPEN.** I tried a `pthread_sigmask` around
+  the launch-to-registration transition and **reverted it**. It does not
+  close the window and it introduced a worse defect:
+  `pthread_sigmask` masks only the calling thread while the `Reaper` thread
+  is already running, so a process-directed signal lands there and CPython
+  still schedules the handler on the main thread; the fork/exec child
+  **inherits the blocked mask**, so the launched command could ignore
+  SIGTERM — breaking the very reaping the mask was meant to protect;
+  `SIG_UNBLOCK` discards a pre-existing caller mask instead of restoring the
+  saved one; and no mask addresses a KILL of the controller before it
+  publishes at all. Closing this needs a launch handshake or an owner
+  independent of the controller. **Not designed yet.**
+* **HIGH stale PGID — addressed in source, unreviewed.** The ledger now
+  carries the launched command line as an ownership anchor, and the reaper
+  requires a live group member to match it before signalling; when it cannot,
+  it refuses and reports UNRESOLVED. Legacy anchorless entries are refused
+  the same way.
+* **MEDIUM post-status cancellation — addressed in source, unreviewed**, with
+  one declared limit: the outer boundary's `write_status()` retry runs after
+  `HardDeadline` has exited and is therefore **not bounded**. It is one small
+  write to a path already written once, and it is declared rather than
+  presented as bounded.
+
 **Fixed from that report:** the reaper fixtures. They expected CLEAN without
 writing `cleanup.status`, contradicting the completeness rule, so they could
 not have passed. Positives now supply a complete record and the

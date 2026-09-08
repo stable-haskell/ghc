@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 13185,
-      "sha256": "964e86364e34baefe583d112a98295cdc9adedad78a1c752eb09ea2bbe7b8c4d"
+      "bytes": 13546,
+      "sha256": "bf96fe91caebc6f8f80d7e71dfead534f21528b83b7cf6cd935e25b4a1791fca"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34536,8 +34536,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
-      "bytes": 24490,
-      "sha256": "1768841415f1f24f9f823e749227535451c280d0303d0be46a7053a4b52b10cf"
+      "bytes": 26005,
+      "sha256": "dcb30add1a5b2ab470e7074cb9419e1436d1610562c332809617a477cb922d7e"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
@@ -34591,8 +34591,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 35079,
-      "sha256": "f3c68ef17a567e16c963240e8f1307f7a4d6ac3e2a784f920c89d2598dced062"
+      "bytes": 35830,
+      "sha256": "06ea2622c4b5740bcecdd9d76fb2ee8a44bc52bd73fc53eca1b0cf83b9b7f7a7"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",
