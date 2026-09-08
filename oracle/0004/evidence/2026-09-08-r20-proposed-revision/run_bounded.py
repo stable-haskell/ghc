@@ -106,6 +106,7 @@ TOTAL_BUDGET_S = 2400.0     # proposal line 37
 TERM_GRACE_S = 30.0         # proposal line 44
 KILL_GRACE_S = 30.0
 CENSUS_BUDGET_S = 15.0
+CLEANUP_BUDGET_S = 180.0
 SETUP_BUDGET_S = 120.0
 
 # Exact selections from the proposal. `make backend-tests` is a full
@@ -144,6 +145,11 @@ EXPECTED_UNDER_MUTATION = {
 # fail is the SHA equality, with this message and two differing digests.
 ANCHOR_MESSAGE = "the classpath the next launch loads was modified"
 ANCHOR_WRITE_FIELD = "(write=ok bytes=1)"
+def _verbose_ok(name: str):
+    """The -v line for one passing test: `name (mod.Cls.name) ... ok`."""
+    return re.compile(r"^" + re.escape(name) + r" \([^)]*\) \.\.\. ok\s*$",
+                      re.MULTILINE)
+
 _SHA_NE = re.compile(r"AssertionError: '([0-9a-f]{64})' != '([0-9a-f]{64})'")
 
 MUTATION_OLD = "lines.append(_allow_write_work(scratch))"
@@ -186,15 +192,40 @@ class Registry:
         self.lock = threading.Lock()
         self.groups: dict[int, str] = {}
         self.own = os.getpgrp()
+        self.path: Path | None = None
+
+    def bind(self, path: Path) -> None:
+        """Publish ownership to disk.
+
+        An external timeout kills THIS controller; it does not own the child
+        sessions. Whoever cleans up afterwards needs the pgids, so they are
+        written as they are registered, not at exit.
+        """
+        self.path = path
+        self._persist()
+
+    def _persist(self) -> None:
+        if self.path is None:
+            return
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(
+                {"controller_pid": os.getpid(), "own_pgid": self.own,
+                 "live_groups": self.groups}, indent=2) + "\n")
+            tmp.replace(self.path)
+        except OSError:
+            pass                     # never let bookkeeping break cleanup
 
     def add(self, pgid: int, name: str) -> None:
         assert pgid != self.own, f"refusing to register own group {pgid}"
         with self.lock:
             self.groups[pgid] = name
+        self._persist()
 
     def drop(self, pgid: int) -> None:
         with self.lock:
             self.groups.pop(pgid, None)
+        self._persist()
 
     def snapshot(self) -> list[tuple[int, str]]:
         with self.lock:
@@ -331,6 +362,16 @@ class HardDeadline:
                          max(1.0, self.deadline.remaining()))
         return self
 
+    def rearm(self, seconds: float) -> None:
+        """Re-arm for the cleanup phase.
+
+        Cleanup -- reaping, rmtree, writing the status -- must itself be
+        bounded. Without this the alarm expires (or is disarmed) before the
+        `finally` runs, leaving exactly the unbounded tail this class exists
+        to prevent.
+        """
+        signal.setitimer(signal.ITIMER_REAL, max(1.0, seconds))
+
     def __exit__(self, *exc) -> None:
         signal.setitimer(signal.ITIMER_REAL, 0)
         for sig, handler in self.prev.items():
@@ -423,10 +464,16 @@ def classify(log: Path, test_name: str, expect_anchor: bool) -> str:
         return "unreadable"
     if text.count("Ran 1 test") != 1:
         return "no-single-test"
+    _VERBOSE_OK = _verbose_ok(test_name)
     tail = text[text.index("Ran 1 test"):]
     if "skipped" in tail:
         return "skipped"
     if "\nOK\n" in tail or tail.rstrip().endswith("OK"):
+        # A pass must also be THIS test's pass. `Ran 1 test` + `OK` says one
+        # test passed, not which; a selection that resolved to a different
+        # test would otherwise be read as the positive control passing.
+        if not _VERBOSE_OK.search(text):
+            return "ok-names-another-test"
         return "ok"
     if "FAILED (errors=1)" in tail:
         return "error"
@@ -521,6 +568,28 @@ def sha256(p: Path) -> str:
 # Main.
 # --------------------------------------------------------------------------
 
+# The control contract, in one place: outcome AND the runner's own exit code.
+# A correct-looking log followed by a signal or a nonstandard exit must not be
+# read as sensitivity.
+CONTROL_CONTRACT = (
+    (ANCHOR_TEST, "failed:anchor-sha-inequality", 1),
+    (GREEN_TEST, "ok", 0),
+)
+
+
+def freeze_patch(src: Path, tag: str, out: Path) -> tuple[Path, str]:
+    """Copy the patch into the attempt directory and pin its digest.
+
+    The argv path is mutable for the whole run. Everything after this point
+    reads the frozen copy, and the digest is re-checked before it is applied.
+    """
+    frozen_dir = out / "patches"
+    frozen_dir.mkdir(exist_ok=True)
+    frozen = frozen_dir / f"{tag}.patch"
+    frozen.write_bytes(src.read_bytes())
+    return frozen, sha256(frozen)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sequence", required=True, choices=("A", "B", "C"))
@@ -536,9 +605,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("sequence %s needs --r06-patch" % seq)
     if seq in ("B", "C") and not args.mr_patch:
         ap.error("sequence %s needs --mr-patch" % seq)
-    for p in (args.r06_patch, args.mr_patch):
-        if p is not None and not p.is_file():
-            ap.error(f"no such patch: {p}")
+    for q in (args.r06_patch, args.mr_patch):
+        if q is not None and not q.is_file():
+            ap.error(f"no such patch: {q}")
     if args.out.exists():                                          # F8
         print(f"refusing to reuse {args.out}", file=sys.stderr)
         return 2
@@ -553,112 +622,131 @@ def main(argv: list[str] | None = None) -> int:
     reaper.start()
     args.out.mkdir(parents=True)
     out = args.out
+    REGISTRY.bind(out / "registered-groups.json")
     exports: list[Path] = []
     voided: list[str] = []
     failed: list[str] = []
+    leftovers: list[str] = []
 
-    try:
-      with HardDeadline(deadline):
-          oid = resolve_commit(args.repo, args.commit, out, deadline)
-          (out / "manifest.json").write_text(json.dumps({
-              "sequence": seq,
-              "resolved_commit": oid,
-              "argv": sys.argv,
-              "authorization": auth.read_text().strip(),
-              "total_budget_s": TOTAL_BUDGET_S,
-              "patches": {
-                  n: {"path": str(p), "sha256": sha256(p)}
-                  for n, p in (("r06", args.r06_patch), ("mr", args.mr_patch))
-                  if p is not None
-              },
-              "expected_under_mutation": EXPECTED_UNDER_MUTATION,
-              "executed_control_selection": [ANCHOR_TEST, GREEN_TEST],
-          }, indent=2) + "\n")
+    # The guard spans the cleanup too: __exit__ must not restore the default
+    # SIGTERM disposition while reaping and rmtree are still to run.
+    with HardDeadline(deadline) as hard:
+        try:
+            oid = resolve_commit(args.repo, args.commit, out, deadline)
+            frozen = {}
+            for tag, src in (("r06", args.r06_patch), ("mr", args.mr_patch)):
+                if src is not None:
+                    path, digest = freeze_patch(src, tag, out)
+                    frozen[tag] = {"argv_path": str(src),
+                                   "frozen": str(path), "sha256": digest}
+            (out / "manifest.json").write_text(json.dumps({
+                "sequence": seq,
+                "resolved_commit": oid,
+                "argv": sys.argv,
+                "authorization": auth.read_text().strip(),
+                "total_budget_s": TOTAL_BUDGET_S,
+                "cleanup_budget_s": CLEANUP_BUDGET_S,
+                "patches": frozen,
+                "expected_under_mutation": EXPECTED_UNDER_MUTATION,
+                "control_contract": [
+                    {"test": n, "outcome": o, "rc": r}
+                    for n, o, r in CONTROL_CONTRACT
+                ],
+            }, indent=2) + "\n")
 
-          # Sequence C uses two separate exports at the same oid (F6).
-          plan = {"A": [("r06", args.r06_patch)],
-                  "B": [("mr", args.mr_patch)],
-                  "C": [("r06", args.r06_patch), ("mr", args.mr_patch)]}[seq]
+            # Sequence C uses two separate exports at the same oid (F6).
+            plan = {"A": ["r06"], "B": ["mr"], "C": ["r06", "mr"]}[seq]
 
-          for tag, patch in plan:
-              export = out / f"export-{tag}"
-              export_tree(args.repo, oid, export, tag, out, deadline)
-              exports.append(export)
-              missing = [q for q in PREFLIGHT if not (export / q).exists()]
-              if missing:
-                  raise RuntimeError(f"pre-flight: missing {missing}")
-              apply_patch(export, patch, tag, out, deadline)
-              modules = R06_MODULES if tag == "r06" else MR_MODULES
-              step = run_bounded(
-                  f"suite-{tag}",
-                  ["nix", "develop", "--offline", "-c",
-                   "python3", "-m", "unittest", *modules],
-                  export, out, deadline, need_s=600.0)
-              (out / f"suite-{tag}.status").write_text(
-                  f"rc={step.rc}\nstate={step.state}\n")
-              if step.state != "completed":
-                  voided.append(f"suite-{tag}:{step.state}")
-              elif step.rc != 0:
-                  failed.append(f"suite-{tag}:rc={step.rc}")
+            for tag in plan:
+                export = out / f"export-{tag}"
+                export_tree(args.repo, oid, export, tag, out, deadline)
+                exports.append(export)
+                missing = [q for q in PREFLIGHT if not (export / q).exists()]
+                if missing:
+                    raise RuntimeError(f"pre-flight: missing {missing}")
+                patch = Path(frozen[tag]["frozen"])
+                if sha256(patch) != frozen[tag]["sha256"]:
+                    raise RuntimeError(f"frozen patch {tag} changed on disk")
+                apply_patch(export, patch, tag, out, deadline)
+                modules = R06_MODULES if tag == "r06" else MR_MODULES
+                step = run_bounded(
+                    f"suite-{tag}",
+                    ["nix", "develop", "--offline", "-c",
+                     "python3", "-m", "unittest", *modules],
+                    export, out, deadline, need_s=600.0)
+                (out / f"suite-{tag}.status").write_text(
+                    f"rc={step.rc}\nstate={step.state}\n")
+                if step.state != "completed":
+                    voided.append(f"suite-{tag}:{step.state}")
+                elif step.rc != 0:
+                    failed.append(f"suite-{tag}:rc={step.rc}")
 
-          # The mutation control runs only on a green mr export.
-          if seq in ("B", "C") and not failed and not voided:
-              export = out / "export-mr"
-              src = export / "backend/tests/test_sandbox.py"
-              text = src.read_text()
-              if text.count(MUTATION_OLD) != 1:
-                  voided.append("mutation-anchor-not-unique")
-              else:
-                  src.write_text(text.replace(MUTATION_OLD, MUTATION_NEW))
-                  assert src.read_text().count(MUTATION_NEW) == 1, "edit lost"
-                  results = {}
-                  for test, want in ((ANCHOR_TEST,
-                                      "failed:anchor-sha-inequality"),
-                                     (GREEN_TEST, "ok")):
-                      step, got = run_named_test(test, export, out, deadline)
-                      results[test] = {"expected": want, "observed": got,
-                                       "supervisor_state": step.state}
-                      if got != want or step.state != "completed":
-                          voided.append(
-                              f"control/{test}:{got}:{step.state}")
-                  (out / "mr-control.verdict").write_text(json.dumps({
-                      "verdict": ("SENSITIVE" if not voided else "VOID"),
-                      "results": results,
-                      "note": ("sensitivity is read from the two named "
-                               "outcomes, never from an exit status"),
-                  }, indent=2) + "\n")
-    except DeadlineExceeded as e:
-        voided.append(f"deadline:{e}")
-    except BaseException as e:                                      # F2
-        # Recorded and converted, never re-raised: an unhandled exception
-        # would exit 1, which is the "failed" code. A cancelled run is void.
-        voided.append(f"{type(e).__name__}:{e}")
-    finally:
-        reaper.stop()
-        leftovers = []
-        for pgid, name in REGISTRY.snapshot():
-            state = reap_group(pgid, None)
-            if state != EMPTY:
-                leftovers.append(f"{name}:pgid={pgid}:{state}")
-        if reaper.fired:
-            voided.append("reaper-fired")
-        keep = bool(failed or voided or leftovers)
-        removed = []
-        if not keep:
-            for export in exports:
-                try:
-                    shutil.rmtree(export)          # no ignore_errors (F5)
-                    removed.append(str(export))
-                except OSError as e:
-                    leftovers.append(f"rmtree:{export}:{e}")
-                    keep = True
-        (out / "cleanup.status").write_text(json.dumps({
-            "leftover_groups": leftovers,
-            "failed": failed,
-            "voided": voided,
-            "exports_removed": removed,
-            "exports_kept": [] if removed else [str(e) for e in exports],
-        }, indent=2) + "\n")
+            # The mutation control runs only on a green mr export.
+            if seq in ("B", "C") and not failed and not voided:
+                export = out / "export-mr"
+                src = export / "backend/tests/test_sandbox.py"
+                text = src.read_text()
+                if text.count(MUTATION_OLD) != 1:
+                    voided.append("mutation-anchor-not-unique")
+                else:
+                    src.write_text(text.replace(MUTATION_OLD, MUTATION_NEW))
+                    assert src.read_text().count(MUTATION_NEW) == 1, "edit lost"
+                    results = {}
+                    for test, want, want_rc in CONTROL_CONTRACT:
+                        step, got = run_named_test(test, export, out, deadline)
+                        results[test] = {
+                            "expected_outcome": want, "observed_outcome": got,
+                            "expected_rc": want_rc, "observed_rc": step.rc,
+                            "supervisor_state": step.state,
+                        }
+                        if (got != want or step.rc != want_rc
+                                or step.state != "completed"):
+                            voided.append(
+                                f"control/{test}:{got}:rc={step.rc}"
+                                f":{step.state}")
+                    (out / "mr-control.verdict").write_text(json.dumps({
+                        "verdict": ("SENSITIVE" if not voided else "VOID"),
+                        "results": results,
+                        "note": ("both named outcomes AND both exit codes "
+                                 "must match; sensitivity is never inferred "
+                                 "from a nonzero exit"),
+                    }, indent=2) + "\n")
+        except DeadlineExceeded as e:
+            voided.append(f"deadline:{e}")
+        except BaseException as e:                                  # F2
+            # Recorded and converted, never re-raised: an unhandled exception
+            # exits 1, which is the "failed" code. A cancelled run is void.
+            voided.append(f"{type(e).__name__}:{e}")
+        finally:
+            # Bounded cleanup, still inside the guard (handlers installed).
+            hard.rearm(CLEANUP_BUDGET_S)
+            try:
+                reaper.stop()
+                for pgid, name in REGISTRY.snapshot():
+                    state = reap_group(pgid, None)
+                    if state != EMPTY:
+                        leftovers.append(f"{name}:pgid={pgid}:{state}")
+                if reaper.fired:
+                    voided.append("reaper-fired")
+                removed = []
+                if not (failed or voided or leftovers):
+                    for export in exports:
+                        try:
+                            shutil.rmtree(export)   # no ignore_errors (F5)
+                            removed.append(str(export))
+                        except OSError as e:
+                            leftovers.append(f"rmtree:{export}:{e}")
+            except DeadlineExceeded as e:
+                voided.append(f"cleanup-deadline:{e}")
+                removed = []
+            (out / "cleanup.status").write_text(json.dumps({
+                "leftover_groups": leftovers,
+                "failed": failed,
+                "voided": voided,
+                "exports_removed": removed,
+                "exports_kept": [] if removed else [str(e) for e in exports],
+                "external_reaper": str(out / "registered-groups.json"),
+            }, indent=2) + "\n")
 
     if voided or leftovers:
         return 2                     # void: no verdict, evidence retained

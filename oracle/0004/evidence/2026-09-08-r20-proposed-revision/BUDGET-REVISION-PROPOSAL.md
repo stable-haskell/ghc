@@ -284,3 +284,56 @@ signals. Their correctness rests on review alone.
 
 The driver is not ready and is not proposed as ready. It refuses to start
 without an `AUTHORIZED` file, which no run in this session has.
+
+
+## Draft 5 — five more, four from review and one found while testing
+
+* **The `ok` branch never checked test identity.** `Ran 1 test` + `OK` says
+  one test passed, not which. A selection resolving to another test read as
+  the positive control passing. Independently reproduced
+  (`classifier-wrong-positive.json`, `"classification": "ok"`); the same
+  input now returns `ok-names-another-test`. Identity is required on success
+  exactly as on failure.
+* **The runner's exit code is now part of the contract**: the anchor must be
+  outcome `failed:anchor-sha-inequality` **and** rc 1; the positive must be
+  `ok` **and** rc 0; both with `state=completed`. A correct-looking log
+  followed by a signal or nonstandard exit is void, not SENSITIVE.
+* **`HardDeadline.__exit__` ran before the outer `finally`**, so reaping,
+  `rmtree` and `cleanup.status` were outside the alarm and outside the TERM
+  handler — the unbounded tail the class exists to prevent. The guard now
+  spans the cleanup, which is re-armed with its own 180s budget.
+* **Patch bytes are frozen.** The argv paths stayed mutable for the whole
+  run. Each patch is copied to `patches/<tag>.patch` at startup, its digest
+  recorded in the manifest, and re-verified immediately before it is applied.
+* **Who cleans up if the controller cannot.** An external timeout kills the
+  controller; it does not own the child sessions, which are separate process
+  groups by construction. The controller now publishes their pgids to
+  `registered-groups.json` as it registers them, and `reap_leftovers.sh`
+  finishes the job — one TERM pass, a fixed wait, one KILL pass, then a
+  census that reports what survived.
+
+While testing that script I found its first version parsed the pgid list
+with `sed`, which silently dropped every entry but the last because JSON
+puts a comma after the others. It would have reaped one group and reported
+success. It parses the JSON properly now.
+
+## Operator invocation — the external timeout is not optional
+
+The driver's in-process deadline is defence in depth. It cannot bound a
+process in an uninterruptible wait, and a KILL runs none of its cleanup. The
+authorised command is therefore:
+
+    timeout --kill-after=60 2700 python3 run_bounded.py \
+      --sequence C --repo "$REPO" --commit <oid> --out <attempt-dir> \
+      --r06-patch <path> --mr-patch <path>
+    sh reap_leftovers.sh <attempt-dir>      # always, whatever the rc above
+
+2700 leaves the driver's own 2400s aggregate plus its 180s cleanup room to
+finish first, so the external kill is the backstop and not the normal path.
+The reaper runs unconditionally, because the case it exists for is the one
+where the driver did not get to run its own.
+
+`driver-selftest/` is now 17 + 4 + 8 = 29 cases, all passing.
+
+Still NOT READY: draft 5 has not been reviewed, and `reap_group`,
+`HardDeadline` and the real-subprocess path remain untested by anything.
