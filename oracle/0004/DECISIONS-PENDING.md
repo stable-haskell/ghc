@@ -17,7 +17,7 @@ allowance is spent (three gate attempts, two R06 attempts).
 | R06 patch | header defect **repaired**; independently rechecked: `git apply --check` = 0, `--numstat` shows exactly 1 addition / 1 deletion in each of the four files. **Runtime behaviour still unverified.** |
 | MEDIUM-R patch | draft 8, applies, static pre-flight clean. **Unverified.** |
 | first bounded driver | **REJECTED** in static review for six defects — no new session/group, leader-only liveness (catalogue R01), deadline excluding setup and non-monotonic, `set -e` discarding failure status, missing sequence scripts, no offline/sanitized execution. Retained at `superseded/driver-REJECTED.md`. **Never executed.** |
-| replacement driver | `run_bounded.py` **NOT READY**, now at **draft 5**. Drafts 2, 3 and 4 were each found defective in static review — 8, then 5, then 5 findings. Draft 5 adds: exact module selections (draft 3 called `make backend-tests`, the full sweep the budget forbids), `HardDeadline` via SIGALRM/TERM/INT spanning the cleanup (a daemon thread is not a deadline and cannot end a stalled main thread), fail-closed `census`, frozen patch bytes, the runner's rc in the control contract, and test identity required on success as well as failure — a defect independently reproduced, where `Ran 1 test` + `OK` from a *different* test read as the positive control passing. `driver-selftest/` is 29 offline cases, all passing, over the classifier, the supervision gate and the census. those three paths are **now tested**: `driver-selftest/test_supervision_live.py` is 16 live cases with real children and real signals, all passing, run under an external `timeout` with the real rc and full log retained. It covers R01's actual trigger — a leader exiting rc 0 while a same-group child remains — which the timeout-only case does **not** reproduce, since there the leader is still alive when the group is killed. Draft 5 is still **unreviewed**. |
+| driver `run_bounded.py` | Reviewed at depth for the first time and repaired across three rounds. **Six original HIGH: four closed, one downgraded on measurement, one standing as a MEDIUM.** Two further repair-review rounds closed six more. Review of this file is **closed** on the third reviewer's recommendation — the decision it informs is already made, the defect-injection rate is not falling, and the residual risk is dominated by what static review cannot reach. **Only sequence A is admissible** (see decision 4). Ten self-test files pass. The launch-to-registration gap stays declared and needs a design that does not exist. Full log: `evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md`. |
 | cleanup-review findings | HIGH launch ownership **OPEN** (a sigmask attempt was reverted: it masks only the calling thread, the child inherits the block and could ignore SIGTERM, and no mask covers a KILL before publication — needs a launch handshake). HIGH stale-PGID **OPEN** (the command-line anchor authenticated any group running the same executable; `owns_group` now refuses unconditionally and the reaper reports UNRESOLVED rather than signalling). MEDIUM post-status misattribution addressed in source, **unreviewed**. The design at `evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md` has been reviewed and its mechanism **REJECTED**; it is no longer awaiting review. `driver-selftest/test_ownership_spec.py` is an **unrun, incomplete sketch** against that rejected mechanism — invalid `sleep` invocation, assertions on return codes rather than on whether a child was signalled, no cleanup of the sessions it creates, and cases 9-15 unconditional TODOs. Retained as a record of the case list only; do not run or repair it. |
 | what is still untested | cleanup after the **controller itself** dies — nothing establishes that. `reap_leftovers.py` and `run_verification.sh` are written and **unrun**; `driver-selftest/test_reaper.py` exists with no passing claim attached. |
 | wrapper | `run_verification.sh` — the authorised invocation. 3030s bounds the **normal path only**; the claim that it bounds every path is **WITHDRAWN** — no all-path proof has been accepted. The four cancellation defects are **still OPEN**; two sub-parts are repaired (an expired budget no longer floors to 1 and so cannot start new work; the in-flight reaper keeps `wait`'s real status instead of substituting `reap.status`). **Unrun.** Reviews are FINAL, not in progress: `.agent-runs/codebase-review-2026-09-08/cleanup-review-1d4420eb.md` and `ownership-design-review-2809f2dd.md`. The wrapper still computes budgets in the shell with dynamic helper reads; the design's fixed-constant and reserved-cleanup rules are **proposed, not implemented**. |
@@ -293,3 +293,60 @@ and does not need this driver.
 Also verified: the AUTHORIZED gate reads the *parent* directory and never
 compares the file's contents to anything, so one approval covers every sibling
 attempt directory for any sequence, commit and patch pair, unlimited times. |
+
+
+---
+
+## Decision 4, FINAL FORM — the arithmetic, not a judgement
+
+Superseding the earlier "do not approve in its current form". The driver now
+refuses an inadmissible plan **before spending anything**, and the numbers are
+settled:
+
+| sequence | needs | admissible (2400 − 180 cleanup) | result |
+|---|---|---|---|
+| **A** (R06 only) | 1710s | 2220s | **fits**, ~510s slack |
+| B (MEDIUM-R + control) | 2550s | 2220s | refused |
+| C (both) | 4110s | 2220s | refused |
+
+Per-step reap is **120s**, not 90s: each grace loop tests the clock at the top
+and *then* censuses, so each can overrun by a full census budget. The earlier
+90s figure was a floor.
+
+**The proposal asks for C.** C cannot run under the proposed budget, and
+neither can B. Three ways forward, all yours:
+
+1. **Authorise sequence A only.** It fits with real slack, and it is the R06
+   consequence measurement that decision 2 has been waiting on.
+2. **Raise the aggregate.** B needs ~2730s; C needs ~4290s.
+3. **Split B into two jobs** — the green suite and the mutation control as
+   separate authorisations.
+
+Option 1 needs no budget revision at all, which may make decisions 2 and 4
+separable for the first time.
+
+## What running sequence A would and would not establish
+
+**Would**: whether the R06 fixture correction breaks any of the five modules
+that pass with the wrong transcription — the measurement decision 2 needs.
+
+**Would not**: anything about MEDIUM-R sensitivity. That is sequence B, which
+does not fit.
+
+## State at `f68459ad`
+
+* Fix-2 **accepted** after three reviews; the wrapper's four `kill -KILL`
+  sites are zero, and it signals only one pid it owns, once, before any
+  command substitution.
+* Ownership: mechanism **rejected**; hypothesis (a) — ownership by unreaped
+  parenthood — survived adversarial attack and is the one durable result of
+  four design rounds. The candidate direction is recorded, not designed.
+* Ten self-test files pass, covering the classifier (against **generated**
+  unittest output, not hand-written fixtures), suite outcomes, the census, the
+  supervision gate, live supervision with real signals, the registry under
+  contention, and the approval gate and admission arithmetic.
+* The gate rerun owed after the metadata correction is **still outstanding**.
+* The seven repository HIGHs are **all open** and **none is workable under
+  Goal 0004's scope**.
+
+Nothing is approved. Six decisions stand.
