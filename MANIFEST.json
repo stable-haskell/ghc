@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7548,
+  "file_count": 7549,
   "files": [
     {
       "path": ".envrc",
@@ -34461,18 +34461,23 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 6639,
-      "sha256": "0c9b114255e8d110e7655c92f14fa8474786fdb025ee13e903df9ea65effc085"
+      "bytes": 13481895,
+      "sha256": "1928c44ebc4694582623dc41aa741e5a360ea4a93d98581f047cf81e9d38508a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
-      "bytes": 3412,
-      "sha256": "c34f8737ba03911060603da19491c9c339614e47ac85ee3286347fa141a878c3"
+      "bytes": 4784,
+      "sha256": "2d7f5c0d04b1000ad86f96943a1c9e9ade478d0ce8bdd4d431e6f03dc7bca1c2"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-INCOMPLETE.patch",
       "bytes": 1996,
       "sha256": "f351b6f6c0176c274d2c9cb0803b8aa435f7757b509fdc7cf9465c7520a66ec1"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v2-NO-CALLSITE.patch",
+      "bytes": 3412,
+      "sha256": "c34f8737ba03911060603da19491c9c339614e47ac85ee3286347fa141a878c3"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md",

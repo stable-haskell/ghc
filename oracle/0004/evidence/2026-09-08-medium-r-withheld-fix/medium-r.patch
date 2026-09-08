@@ -8,7 +8,7 @@
  ) -> str:
      """Deny-default allow-list. Every allow is load-bearing by drop-one.
  
-@@ -289,7 +290,15 @@
+@@ -289,7 +290,27 @@
      for p in deny_literals:
          lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
      if "work" not in omit_w:
@@ -17,26 +17,39 @@
 +        # values=3). A work-wide allow covers cp/ -- the classpath Launch
 +        # loads -- and every .sb profile, so a sandboxed child can truncate
 +        # Launch.class or rewrite the profile a LATER launch is given.
-+        # Writes are granted only into a scratch subdirectory a caller names.
++        # Writes are granted only into a scratch directory a caller names.
++        #
++        # The boundary is enforced, not assumed: scratch must resolve to a
++        # STRICT subdirectory of work, so work itself, cp/, and a symlink
++        # pointing outside are all rejected. The caller creates it; this
++        # function has no side effect on the filesystem.
 +        if write_scratch is not None:
 +            scratch = write_scratch.resolve()
-+            scratch.mkdir(parents=True, exist_ok=True)
++            root = work.resolve()
++            if scratch == root or root not in scratch.parents:
++                raise ValueError(
++                    f"write_scratch {scratch} is not a strict subdirectory "
++                    f"of the work directory {root}"
++                )
++            if scratch.name == "cp" or (root / "cp") in scratch.parents:
++                raise ValueError("write_scratch must not cover the classpath")
 +            lines.append(_allow_write_work(scratch))
      lines.append("(deny network*)")
      return "\n".join(lines) + "\n"
  
-@@ -956,7 +965,9 @@
-         self.assertIn(_ALLOW_READ_ROOT, profile)
-         self.assertIn(_allow_read_jdk(), profile)
-         self.assertIn(_ALLOW_READ_CORESERVICES, profile)
--        self.assertIn(_allow_write_work(self.work), profile)
-+        # The production profile grants NO write. Asserting the absence of
-+        # one string would not establish that; assert no file-write* rule.
-+        self.assertNotIn("file-write*", profile)
-         self.assertNotIn('(subpath "/private/var/folders")', profile)
-         self.assertNotIn('(subpath "/private/tmp")', profile)
-         self.assertNotIn("(allow file-map-executable)", profile)
-@@ -1132,7 +1143,9 @@
+@@ -999,7 +1020,10 @@
+         ]
+         # Full profile still runs (the + arm).
+         full = self.work / "need-full.sb"
+-        full.write_text(_sandbox_profile(self.work), encoding="utf-8")
++        full.write_text(
++            _sandbox_profile(self.work, write_scratch=scratch),
++            encoding="utf-8",
++        )
+         r_ok = subprocess.run(
+             [SANDBOX_EXEC, "-f", str(full), JAVA, *java_args],
+             capture_output=True, text=True, env=_child_env(),
+@@ -1132,7 +1156,9 @@
          sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-ww-")).resolve()
          outside = sibling / "out.bin"
          outside2 = Path("/private/tmp") / f"jvm-ac9-ww-{os.getpid()}"
@@ -47,18 +60,22 @@
          self.assertFalse(str(sibling).startswith(str(self.work)))
          cmd = self._write_cmd(
              outside=outside, outside2=outside2, workwrite=workwrite,
-@@ -1150,7 +1163,9 @@
+@@ -1149,8 +1175,12 @@
+         outside2.unlink()
          workwrite.unlink()
  
-         profile = _sandbox_profile(self.work)
+-        profile = _sandbox_profile(self.work)
 -        self.assertIn(_allow_write_work(self.work), profile)
-+        # The production profile grants NO write. Asserting the absence of
-+        # one string would not establish that; assert no file-write* rule.
-+        self.assertNotIn("file-write*", profile)
++        # The DEFAULT profile grants no write at all.
++        self.assertNotIn("file-write*", _sandbox_profile(self.work))
++        # The profile actually executed opts in to the scratch directory.
++        profile = _sandbox_profile(self.work, write_scratch=scratch)
++        self.assertIn(_allow_write_work(scratch), profile)
++        self.assertNotIn(_allow_write_work(self.work), profile)
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
-@@ -1178,7 +1193,9 @@
+@@ -1178,7 +1208,9 @@
          emit+Launch needs no writes (measured). The plant is the
          workload that makes this entry load-bearing.
          """
@@ -69,3 +86,18 @@
          dest = self.work / "omit-write.class"
          dest.write_bytes(self.writeplant)
          java_args = [
+@@ -1204,10 +1236,12 @@
+ 
+         omitted = self.work / "omit-w.sb"
+         omitted.write_text(
+-            _sandbox_profile(self.work, omit_write={"work"}),
++            _sandbox_profile(
++                self.work, write_scratch=scratch, omit_write={"work"},
++            ),
+             encoding="utf-8",
+         )
+-        self.assertNotIn(_allow_write_work(self.work), omitted.read_text())
++        self.assertNotIn(_allow_write_work(scratch), omitted.read_text())
+         r = subprocess.run(
+             [SANDBOX_EXEC, "-f", str(omitted), JAVA, *java_args],
+             capture_output=True, text=True, env=_child_env(),
