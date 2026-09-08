@@ -214,13 +214,54 @@ nothing reports PASS" was two claims joined. The *running nothing* half is real
 and now closed (HIGH 2). The *unmodified tree* half rests on HIGH 3 and does
 not hold.
 
-## HIGH 4, 5, 6 — still open, unpatched
+## HIGH 4 — CLOSED
 
-The AUTHORIZED gate reads the parent and compares nothing; `Registry._persist`
-runs outside the lock; sequence C's allowances sum to 2550s against 2400s.
+The gate now requires the approval to **name what it approves**: the file must
+contain `sequence=<A|B|C>` and `commit=<the argv commit>`, or the run is
+refused with rc 3. Previously it tested only that the file existed, in the
+parent directory, and copied its contents into the manifest without comparing
+them to anything — so one approval covered every sibling attempt directory,
+for any sequence, commit and patch pair, without limit.
 
-## Decision 4
+## HIGH 5 — CLOSED
 
-Still **do not approve in its current form** — HIGH 4, 5 and 6 stand, and the
-over-commitment alone means sequence C is admitted through the second suite and
-refused at the first control test, spending ~35 minutes for a VOID.
+Serialise, write and replace now all happen under the caller's lock, the temp
+name is unique per call, and the handler catches `BaseException` rather than
+`OSError` — a serialisation error is not an `OSError` and used to escape it
+entirely, killing the Reaper thread mid-loop. `Registry.add` refusing our own
+pgid is now a `raise`, not an `assert`, so it survives `-O`.
+
+`driver-selftest/test_registry_concurrency.py`: 1000 concurrent add/drop pairs
+across two threads, **5243 locked comparisons, zero mismatches**, no publish
+failures, no leftover temp files.
+
+*A note on the test.* Its first version read the published file and the
+in-memory truth at **different instants** and reported a stale-clean publish
+that did not exist. Reading both under the lock the publish holds is what
+makes the comparison meaningful. That is the third time today a test encoded
+an assumption rather than the property — the others being the classifier
+fixtures (HIGH 1) and my `git apply` demo (HIGH 3).
+
+## HIGH 6 — CLOSED, and it changes the answer for sequence C
+
+`plan_need()` computes the whole sequence's worst case and `main` refuses an
+inadmissible plan **before spending anything**, with cleanup reserved out of
+the aggregate rather than extending past it:
+
+| sequence | needs | admissible (2400 − 180) | result |
+|---|---|---|---|
+| A | 990s | 2220s | admitted |
+| B | 1590s | 2220s | admitted |
+| **C** | **2550s** | 2220s | **REFUSED at admission** |
+
+**Sequence C is not runnable under the proposed budget.** It was previously
+admitted through both suites and refused at the first control test, ~35
+minutes in, for a VOID. Now it refuses immediately and says why.
+
+## Decision 4 — what to approve, revised
+
+The proposal asks for sequence C ("both, in separate exports"). **C does not
+fit.** The options are: raise the aggregate above ~2730s (2550 + 180), or
+authorise A and B as two separate jobs, each of which fits comfortably. That
+is an operator choice, not mine — but the proposal as written cannot be
+executed even with a perfect driver.

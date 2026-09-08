@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -219,6 +220,7 @@ class Registry:
         # stale-but-valid empty file would let the external reaper report
         # CLEAN while a group is live. Recorded, and it voids the run.
         self.publish_failures: list[str] = []
+        self._seq = itertools.count()
 
     def bind(self, path: Path) -> None:
         """Publish ownership to disk.
@@ -227,22 +229,47 @@ class Registry:
         sessions. Whoever cleans up afterwards needs the pgids, so they are
         written as they are registered, not at exit.
         """
-        self.path = path
-        self._persist()
+        with self.lock:
+            self.path = path
+            self._persist()
 
     def _persist(self) -> None:
+        """Publish the ledger. MUST be called with self.lock already held.
+
+        HIGH 5: this used to run AFTER the caller released the lock, from both
+        the main thread and the Reaper thread, writing a FIXED temp path. Three
+        defects followed. A stale-clean publish: the reaper serialises an empty
+        map, the main thread adds a group and publishes it, then the reaper's
+        older buffer replaces it -- the ledger says no live groups while one is
+        alive, and nothing enters publish_failures because nothing failed. A
+        torn write: both threads truncating the same temp path. And a
+        `RuntimeError: dictionary changed size during iteration` from
+        serialising an unsynchronised dict, which is not an OSError and so
+        escaped the handler, killing the Reaper thread mid-loop.
+
+        Serialise, write and replace now all happen under the caller's lock,
+        and the temp name is unique per call.
+        """
         if self.path is None:
             return
+        tmp = None
         try:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(
+            payload = json.dumps(
                 {"controller_pid": os.getpid(), "own_pgid": self.own,
-                 "live_groups": self.groups}, indent=2) + "\n")
+                 "live_groups": dict(self.groups)}, indent=2) + "\n"
+            tmp = self.path.with_suffix(f".{os.getpid()}.{next(self._seq)}.tmp")
+            tmp.write_text(payload)
             tmp.replace(self.path)
-        except OSError as e:
+        except BaseException as e:
             # Never raise -- that would break cleanup -- but never hide it
-            # either. Atomic replacement does not help if the write failed.
+            # either. BaseException, not OSError: a serialisation error is not
+            # an OSError and used to escape this handler entirely.
             self.publish_failures.append(f"{type(e).__name__}: {e}")
+            if tmp is not None:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
 
     def add(self, pgid: int, name: str, anchor: str = "") -> None:
         """Register a group with an identity the external reaper can verify.
@@ -252,15 +279,18 @@ class Registry:
         member of the group to still match it. Membership alone proves the
         group exists, not that it is ours.
         """
-        assert pgid != self.own, f"refusing to register own group {pgid}"
+        if pgid == self.own:
+            # Was an `assert`, which vanishes under -O. Signalling our own
+            # group would kill the controller and every child at once.
+            raise RuntimeError(f"refusing to register own group {pgid}")
         with self.lock:
             self.groups[pgid] = {"name": name, "anchor": anchor}
-        self._persist()
+            self._persist()
 
     def drop(self, pgid: int) -> None:
         with self.lock:
             self.groups.pop(pgid, None)
-        self._persist()
+            self._persist()
 
     def snapshot(self) -> list[tuple[int, str]]:
         with self.lock:
@@ -558,6 +588,32 @@ def classify(log: Path, test_name: str, expect_anchor: bool) -> str:
     return "failed:anchor-sha-inequality"
 
 
+# Per-step allowances, in one place so the plan total can be computed before
+# anything starts. HIGH 6: admission was per-step only, so sequence C -- whose
+# steps sum to more than the aggregate -- was admitted all the way through the
+# second suite and refused at the first control test, ~35 minutes in.
+STEP_NEEDS = {
+    "resolve": 30.0,
+    "archive": SETUP_BUDGET_S,
+    "extract": SETUP_BUDGET_S,
+    "check": 60.0,
+    "apply": 60.0,
+    "numstat": 60.0,
+    "suite": 600.0,
+    "control_test": 300.0,
+}
+
+
+def plan_need(seq: str) -> float:
+    """Worst-case seconds the whole sequence can ask for."""
+    per_tag = (STEP_NEEDS["archive"] + STEP_NEEDS["extract"]
+               + STEP_NEEDS["check"] + STEP_NEEDS["apply"]
+               + STEP_NEEDS["suite"])
+    tags = {"A": 1, "B": 1, "C": 2}[seq]
+    control = 2 * STEP_NEEDS["control_test"] if seq in ("B", "C") else 0.0
+    return STEP_NEEDS["resolve"] + tags * per_tag + control
+
+
 def suite_outcome(log: Path) -> str:
     """Read what a suite run actually DID, not merely what it exited with.
 
@@ -711,10 +767,40 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing to reuse {args.out}", file=sys.stderr)
         return 2
 
+    # HIGH 4: the gate used to test only that the file EXISTS, in the parent
+    # directory, and its contents were copied into the manifest and compared
+    # to nothing. One approval therefore covered every sibling attempt
+    # directory, for any sequence, commit and patch pair, without limit.
     auth = args.out.parent / "AUTHORIZED"
     if not auth.is_file():
         print(f"NOT APPROVED TO RUN: no {auth}", file=sys.stderr)
         return 3
+    try:
+        auth_text = auth.read_text()
+    except OSError as e:
+        print(f"NOT APPROVED TO RUN: {auth} unreadable: {e}", file=sys.stderr)
+        return 3
+    # The approval must name what it approves. Both tokens are required.
+    if f"sequence={seq}" not in auth_text:
+        print(f"NOT APPROVED TO RUN: {auth} does not contain "
+              f"'sequence={seq}'", file=sys.stderr)
+        return 3
+    if f"commit={args.commit}" not in auth_text:
+        print(f"NOT APPROVED TO RUN: {auth} does not contain "
+              f"'commit={args.commit}'", file=sys.stderr)
+        return 3
+
+    # HIGH 6: refuse a plan that cannot fit, BEFORE spending anything on it.
+    # Cleanup is reserved out of the aggregate rather than extending past it.
+    need = plan_need(seq)
+    workable = TOTAL_BUDGET_S - CLEANUP_BUDGET_S
+    if need > workable:
+        print(f"sequence {seq} needs up to {need:.0f}s but only "
+              f"{workable:.0f}s is admissible ({TOTAL_BUDGET_S:.0f}s aggregate "
+              f"less {CLEANUP_BUDGET_S:.0f}s reserved for cleanup). "
+              f"Refusing before starting rather than voiding partway.",
+              file=sys.stderr)
+        return 2
 
     deadline = Deadline(TOTAL_BUDGET_S)        # fixed before setup (F1)
     reaper = Reaper(deadline)
@@ -762,7 +848,7 @@ def main(argv: list[str] | None = None) -> int:
                   "sequence": seq,
                   "resolved_commit": oid,
                   "argv": sys.argv,
-                  "authorization": auth.read_text().strip(),
+                  "authorization": auth_text.strip(),
                   "total_budget_s": TOTAL_BUDGET_S,
                   "cleanup_budget_s": CLEANUP_BUDGET_S,
                   "patches": frozen,

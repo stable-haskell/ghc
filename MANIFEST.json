@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7579,
+  "file_count": 7580,
   "files": [
     {
       "path": ".envrc",
@@ -34541,8 +34541,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md",
-      "bytes": 11550,
-      "sha256": "436607c9a4de60fe3e49f9707e1756439fbb540138036d0fbabb826b29ba51d6"
+      "bytes": 13645,
+      "sha256": "422cee7ffa784645072d821a2a8e050418aff494b3614f043f21a82669b676e6"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md",
@@ -34605,6 +34605,11 @@
       "sha256": "02d49519f9e17e58d82588aa7c3b27bf2b7a39c0ff3650db9f15d1f92bdfae18"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_registry_concurrency.py",
+      "bytes": 2440,
+      "sha256": "e344c46391d5f9778102c184f820f13afeb6ea8ffac47a8cffd5d3399e44af9d"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_suite_outcome.py",
       "bytes": 1548,
       "sha256": "87c9dd601db65903a6acd8370b0a08431fccfa4f3bc5b649de181e2329be0da7"
@@ -34631,8 +34636,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 38288,
-      "sha256": "ff38794073abf2d2ebd346888517f54cbe9d8a3b32ef6a86e8a49004e42618c4"
+      "bytes": 42259,
+      "sha256": "d97285149665dc91102ab5e37db57762257bcf762d61abe037d407503a7a295f"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",
