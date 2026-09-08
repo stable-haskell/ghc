@@ -1,0 +1,48 @@
+NARROWED R20 PROPOSAL — unaccepted, not applied.
+
+Replaces the broad directory carve-out, which was unsafe: oracle/** holds
+protected sources and expected results, and docs/testing/** contains the
+normative freeze itself including §5 and the acceptance criteria.
+
+Proposed §5 addition:
+
+    ### Review attestation (PROPOSED — not accepted)
+
+    A commit is an ATTESTATION when it satisfies ALL of:
+
+      1. it adds files only under oracle/<goal>/evidence/<date>-<name>/,
+         plus MANIFEST.json and SHA256SUMS;
+      2. it MODIFIES no existing file except those two manifests;
+      3. it touches NOTHING under: oracle/expected/, oracle/protected/,
+         oracle/*/contract.json, oracle/*/src/, goals/, docs/adr/,
+         docs/spec/, docs/policy/, docs/testing/, sources/manifest.json,
+         profiles/, state/goal-state.json;
+      4. its added files are review reports and their raw artifacts —
+         not oracle inputs, expected results, acceptance criteria,
+         classifications, or source pins.
+
+    An attestation does not force another round. It is APPEND-ONLY over a
+    tree already reviewed, so it cannot alter what was reviewed.
+
+    The round that follows gives the attestation a SEMANTIC review — does
+    the report describe the tree it names, are its verdicts supported —
+    and records that judgement in its own report. This is not a hash
+    check: a hash shows a file changed, not whether an expectation
+    weakened.
+
+    That semantic review is discharged WITHIN the round that follows and
+    creates no further obligation, so the recursion ends.
+
+Why each clause is there:
+
+  1+2 append-only: an attestation cannot rewrite reviewed content.
+  3    excludes every path that can weaken acceptance without touching
+       implementation code — the hole in the broad version.
+  4    a file's location does not make it an attestation; its content must
+       be a report, not an input or an expectation.
+
+The no-unresolved-HIGH bar is untouched. Two consecutive rounds must still
+return no HIGH in the code, clause 2 still requires every MEDIUM closed or
+declared with its measurement, and a round finding a HIGH still resets the
+count. An attestation cannot introduce a HIGH in code it does not contain,
+and cannot alter an expectation because clause 3 forbids it.

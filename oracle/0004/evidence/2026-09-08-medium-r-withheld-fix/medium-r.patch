@@ -1,5 +1,5 @@
---- orig.py	2026-09-08 08:53:19.908400000 +0900
-+++ new.py	2026-09-08 08:53:19.997243013 +0900
+--- a/backend/tests/test_sandbox.py
++++ b/backend/tests/test_sandbox.py
 @@ -232,6 +232,7 @@
      omit_read: frozenset[str] | set[str] = frozenset(),
      omit_write: frozenset[str] | set[str] = frozenset(),
@@ -8,35 +8,64 @@
  ) -> str:
      """Deny-default allow-list. Every allow is load-bearing by drop-one.
  
-@@ -289,7 +290,12 @@
+@@ -289,7 +290,15 @@
      for p in deny_literals:
          lines.append(f'(deny file-read* (literal "{p.resolve()}"))')
      if "work" not in omit_w:
 -        lines.append(_allow_write_work(work))
 +        # MEDIUM-R: emit and Launch complete with NO write allow (rc=0,
-+        # values=3). The work-wide allow covered cp/ -- the classpath Launch
-+        # loads -- and every .sb profile, so a child could truncate
-+        # Launch.class or rewrite the profile the NEXT launch is given.
++        # values=3). A work-wide allow covers cp/ -- the classpath Launch
++        # loads -- and every .sb profile, so a sandboxed child can truncate
++        # Launch.class or rewrite the profile a LATER launch is given.
++        # Writes are granted only into a scratch subdirectory a caller names.
 +        if write_scratch is not None:
-+            lines.append(_allow_write_work(write_scratch.resolve()))
++            scratch = write_scratch.resolve()
++            scratch.mkdir(parents=True, exist_ok=True)
++            lines.append(_allow_write_work(scratch))
      lines.append("(deny network*)")
      return "\n".join(lines) + "\n"
  
-@@ -956,7 +962,7 @@
+@@ -956,7 +965,9 @@
          self.assertIn(_ALLOW_READ_ROOT, profile)
          self.assertIn(_allow_read_jdk(), profile)
          self.assertIn(_ALLOW_READ_CORESERVICES, profile)
 -        self.assertIn(_allow_write_work(self.work), profile)
-+        self.assertNotIn(_allow_write_work(self.work), profile)
++        # The production profile grants NO write. Asserting the absence of
++        # one string would not establish that; assert no file-write* rule.
++        self.assertNotIn("file-write*", profile)
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          self.assertNotIn("(allow file-map-executable)", profile)
-@@ -1150,7 +1156,7 @@
+@@ -1132,7 +1143,9 @@
+         sibling = Path(tempfile.mkdtemp(prefix="jvm-ac9-ww-")).resolve()
+         outside = sibling / "out.bin"
+         outside2 = Path("/private/tmp") / f"jvm-ac9-ww-{os.getpid()}"
+-        workwrite = self.work / "work-out.bin"
++        scratch = self.work / "wscratch"
++        scratch.mkdir(exist_ok=True)
++        workwrite = scratch / "work-out.bin"
+         self.assertFalse(str(sibling).startswith(str(self.work)))
+         cmd = self._write_cmd(
+             outside=outside, outside2=outside2, workwrite=workwrite,
+@@ -1150,7 +1163,9 @@
          workwrite.unlink()
  
          profile = _sandbox_profile(self.work)
 -        self.assertIn(_allow_write_work(self.work), profile)
-+        self.assertNotIn(_allow_write_work(self.work), profile)
++        # The production profile grants NO write. Asserting the absence of
++        # one string would not establish that; assert no file-write* rule.
++        self.assertNotIn("file-write*", profile)
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
+@@ -1178,7 +1193,9 @@
+         emit+Launch needs no writes (measured). The plant is the
+         workload that makes this entry load-bearing.
+         """
+-        workwrite = self.work / "omit-write.bin"
++        scratch = self.work / "wscratch"
++        scratch.mkdir(exist_ok=True)
++        workwrite = scratch / "omit-write.bin"
+         dest = self.work / "omit-write.class"
+         dest.write_bytes(self.writeplant)
+         java_args = [

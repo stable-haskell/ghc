@@ -45,7 +45,20 @@ or any `.sb` file.
 
 ## Why it is withheld — naming the instruction source precisely
 
-**`medium-r.patch` IS INCOMPLETE AND MUST NOT BE APPLIED AS IT STANDS.** An
+**`medium-r.patch` is now COMPLETE and mechanically applicable** —
+`git apply --check` passes, 6 hunks, repository-relative paths. It supplies
+`write_scratch` at both write-test call sites, relocates `work-out.bin` and
+`omit-write.bin` into a `wscratch` subdirectory, and replaces the two
+`assertIn` sites with `assertNotIn("file-write*", profile)` — asserting that
+the production profile emits **no write rule at all**, rather than the
+absence of one string.
+
+It is still **unverified**: running it needs a complete export and the
+infrastructure budget is spent. See `BUDGET-REVISION-PROPOSAL.md` in the R20
+directory.
+
+The superseded first draft is kept at `superseded/medium-r-INCOMPLETE.patch`.
+Its defects, found by external review and not by me: An
 external review found what I did not: it adds the `write_scratch` parameter
 and the conditional emit, but **never supplies `write_scratch` at any call
 site**, and never moves `work-out.bin` / `omit-write.bin` into a scratch
@@ -83,10 +96,10 @@ rules were in play and I had been treating them as one:
   squarely cover this change: the program is not broken or newly wrong, and
   the tests are not wrong either — they faithfully encode a weaker profile I
   am proposing to tighten.
-* The supervising check-in carries a **broader** standing rule: *"Never
-  weaken a test; test changes need explicit operator approval."* That is the
-  rule that binds here, and it is an operator instruction rather than my
-  interpretation.
+* The recurring **Supervisor check-in** message — a distinct source from the
+  code-review monitor, and not that monitor's instruction — carries under
+  STANDING RULES the exact sentence: *"Never weaken a test; test changes need
+  explicit operator approval."* That is the rule that binds here.
 
 So: the ask is required by the supervisor's standing rule, not by the
 general anti-masking rule. I had been citing the latter, which overstated

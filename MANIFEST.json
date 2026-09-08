@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7543,
+  "file_count": 7548,
   "files": [
     {
       "path": ".envrc",
@@ -34355,6 +34355,11 @@
       "sha256": "b2f937d1e6a7ccc88e78b7b52feaac442eecded0183c11b9a117dee7b88050fe"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-completion-review-7/REPORT.md",
+      "bytes": 4225,
+      "sha256": "892e8c3ffc4051906956c1cba9f3fe879678a7c9ac666353d0cfd258433e6eb9"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-completion-review/REPORT.md",
       "bytes": 7053,
       "sha256": "24a985f2c5556db4f65e9b6e7f24fc3d85bfd456a7554b1b1c71f49daec4f77a"
@@ -34456,18 +34461,23 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 5897,
-      "sha256": "f7ae2ec8ec189a7c6c691d5fb0c1f392a82ef186dca7e36f2d5ba9d2f6118e7a"
+      "bytes": 6639,
+      "sha256": "0c9b114255e8d110e7655c92f14fa8474786fdb025ee13e903df9ea65effc085"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
+      "bytes": 3412,
+      "sha256": "c34f8737ba03911060603da19491c9c339614e47ac85ee3286347fa141a878c3"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-INCOMPLETE.patch",
       "bytes": 1996,
       "sha256": "f351b6f6c0176c274d2c9cb0803b8aa435f7757b509fdc7cf9465c7520a66ec1"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md",
-      "bytes": 3113,
-      "sha256": "687f321978c53333a07e5d278f11d942940f02f237b0c89db370d2c95a21cc66"
+      "bytes": 4617,
+      "sha256": "749dda1b9bcbf7f2c6443f77ce8a85dd5264a973ba133a2781a491fa7e964ce4"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.exit",
@@ -34480,12 +34490,27 @@
       "sha256": "22f8f1478c265977ffd9a988b01a24a2ed837b0cc613feab1cb9b6aacffaad7a"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch",
+      "bytes": 1160,
+      "sha256": "d8294fa3ccd12881b73220aa8d178fead953b4cf2ee68608be671f4c7f76194d"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
+      "bytes": 1831,
+      "sha256": "0e867c582d4c5efd5065ffc22f2beddfa1cc5938351c2bbd307ed39ec814a675"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
       "bytes": 4712,
       "sha256": "b1f4854b7d8b633f6809baf5e4290fab883c31aeda801fd02478d9759db694f5"
     },
     {
-      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-proposed.patch",
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-narrowed.patch.txt",
+      "bytes": 2314,
+      "sha256": "e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch",
       "bytes": 2160,
       "sha256": "46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf"
     },

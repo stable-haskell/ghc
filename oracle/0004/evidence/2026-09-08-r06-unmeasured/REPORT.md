@@ -58,3 +58,38 @@ swap form, which is why the suite currently contradicts itself.
 
 Until that runs, R06's consequence is **UNRESOLVED**, and the ledger says
 declared-not-closed on that basis.
+
+## The exact patch and the command that would verify it
+
+`r06-swaptup.patch` in this directory: four corrected lines, one per file —
+`test_corpus_lower.py`, `test_lower.py`, `test_admit.py`, `test_emit.py`.
+Each swaps `(SlotRef("us0"), SlotRef("us1"))` to
+`(SlotRef("us1"), SlotRef("us0"))`, matching `Sentinel.hs:22-25` and
+`test_execute.py:152`.
+
+**Required inputs, asserted present before the run** — their absence is why
+both prior attempts produced ImportErrors rather than results:
+
+    patches/ghc/corpus/observed/bundle.txt
+    patches/ghc/jstg/
+    patches/ghc/adapter/
+
+**The verification, once the budget question is resolved:**
+
+    git archive <commit> | tar -x -C "$EXPORT"      # complete tracked tree
+    cd "$EXPORT"
+    for p in patches/ghc/corpus/observed/bundle.txt patches/ghc/jstg \
+             patches/ghc/adapter; do
+      test -e "$p" || { echo "MISSING $p — not a valid export"; exit 2; }
+    done
+    git apply r06-swaptup.patch
+    timeout 600 python3 -m unittest \
+      backend.tests.test_corpus_lower backend.tests.test_lower \
+      backend.tests.test_admit backend.tests.test_emit \
+      backend.tests.test_execute > narrow.log 2>&1
+    echo "$?" > narrow.exit          # no pipeline; tail's status is not the suite's
+
+**The interesting outcome** is any test that passed with the identity form
+and fails with the swap. That would name exactly what the wrong
+transcription was silently validating — which is the question R06 poses and
+neither attempt answered.
