@@ -30,7 +30,32 @@ reviewed code round 6 had already seen and found three record defects, a
 provenance gap in the probe fixture, and the two stale citations my own
 "re-derived by opening each file" commit had introduced.
 
-## What the draft does
+## THE DRAFT'S CARVE-OUT IS UNSAFE — do not apply this version
+
+An external review identified a real hole. Exempting `oracle/**` and
+`docs/testing/**` by directory is wrong:
+
+* `oracle/**` holds **protected sources and expected results**. A change
+  there can invalidate evidence or alter an expectation without touching one
+  line of implementation.
+* `docs/testing/**` contains **the normative freeze itself** — including the
+  acceptance criteria and §5. A directory carve-out would let the rule that
+  judges the work be edited under the exemption it grants.
+
+And "the next round verifies it by hash" is not review: a hash detects that
+a file changed, not whether the change weakened an expectation. It also
+re-creates the terminal obligation it was meant to remove, since the
+verification is still owed to a later round.
+
+Any narrowed exception must be limited to an **append-only review
+attestation over an immutable reviewed tree**, must receive **semantic**
+review of that attestation, and must **exclude** oracle inputs, expected
+results, acceptance criteria, classifications and source pins.
+
+The patch adds **35** lines, not the 26 I reported — I counted additions
+with a filter that dropped the diff's own context markers.
+
+## What the draft does (the unsafe version, for reference)
 
 **Amendment 1, record-only commits.** A commit touching only `oracle/**`,
 `docs/testing/**`, `MANIFEST.json` and `SHA256SUMS` does not force another

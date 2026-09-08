@@ -1,0 +1,43 @@
+E.E...........................................E............................................
+======================================================================
+ERROR: test_corpus_lower (unittest.loader._FailedTest.test_corpus_lower)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_corpus_lower
+Traceback (most recent call last):
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/r06/backend/tests/test_corpus_lower.py", line 21, in <module>
+    import canonical  # noqa: E402
+    ^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'canonical'
+
+
+======================================================================
+ERROR: test_admitted_forms_bind_the_R4_1_table (backend.tests.test_lower.AlphabetTests.test_admitted_forms_bind_the_R4_1_table)
+Copied set must not drift from refuse.ALLOW_FORMS / DENY_FORMS.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/r06/backend/tests/test_lower.py", line 416, in test_admitted_forms_bind_the_R4_1_table
+    import refuse  # noqa: E402
+    ^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'refuse'
+
+======================================================================
+ERROR: test_admit (unittest.loader._FailedTest.test_admit)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_admit
+Traceback (most recent call last):
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/private/tmp/claude-501/-Users-angerman-Projects-zw3rk-jvm-ghc/62946b9e-14f1-4909-8351-acedfbafb6c5/scratchpad/r06/backend/tests/test_admit.py", line 19, in <module>
+    import features  # noqa: E402
+    ^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'features'
+
+
+----------------------------------------------------------------------
+Ran 91 tests in 145.159s
+
+FAILED (errors=3)

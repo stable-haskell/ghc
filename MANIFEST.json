@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7540,
+  "file_count": 7543,
   "files": [
     {
       "path": ".envrc",
@@ -34246,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 19636,
-      "sha256": "4fd843325f4fe17ec86cab0006b28185666d6bc0ca1bbd7f9ae9618582892aef"
+      "bytes": 19608,
+      "sha256": "6ae9c094214e9b58825f35a6b4143efed965b2ce95ebd39663c8f1bb5b4da3b0"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34456,8 +34456,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md",
-      "bytes": 4630,
-      "sha256": "b68954c6ac9b12ca11c0e99e19035282073b61279d8bacf95e743bc0d6c02ce7"
+      "bytes": 5897,
+      "sha256": "f7ae2ec8ec189a7c6c691d5fb0c1f392a82ef186dca7e36f2d5ba9d2f6118e7a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch",
@@ -34465,9 +34465,24 @@
       "sha256": "f351b6f6c0176c274d2c9cb0803b8aa435f7757b509fdc7cf9465c7520a66ec1"
     },
     {
+      "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md",
+      "bytes": 3113,
+      "sha256": "687f321978c53333a07e5d278f11d942940f02f237b0c89db370d2c95a21cc66"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.exit",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.log",
+      "bytes": 2464,
+      "sha256": "22f8f1478c265977ffd9a988b01a24a2ed837b0cc613feab1cb9b6aacffaad7a"
+    },
+    {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
-      "bytes": 3433,
-      "sha256": "740689912a7fe8d0e1004673d2ba622a330231fdc2f930dc6a55a569cdab7cc1"
+      "bytes": 4712,
+      "sha256": "b1f4854b7d8b633f6809baf5e4290fab883c31aeda801fd02478d9759db694f5"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-proposed.patch",

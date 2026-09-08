@@ -45,8 +45,29 @@ or any `.sb` file.
 
 ## Why it is withheld — naming the instruction source precisely
 
-`medium-r.patch` in this directory is the **exact** diff, applied and
-diffed rather than sketched. It changes 14 lines: the `write_scratch`
+**`medium-r.patch` IS INCOMPLETE AND MUST NOT BE APPLIED AS IT STANDS.** An
+external review found what I did not: it adds the `write_scratch` parameter
+and the conditional emit, but **never supplies `write_scratch` at any call
+site**, and never moves `work-out.bin` / `omit-write.bin` into a scratch
+subdirectory. Both positive write tests still expect `ok bytes=1` under
+`_sandbox_profile(self.work)`, which this patch makes deny every write. My
+report claimed the write plant opts in; the diff does not do that.
+
+A further defect in the ask itself: `assertNotIn(work-wide allow)` does not
+establish the absence of **all** write grants — it establishes the absence of
+one specific string. The completed patch needs a positive assertion that no
+`file-write*` rule is emitted at all.
+
+The patch also used `orig.py`/`new.py` paths rather than repository-relative
+ones, so it cannot be applied with `git apply`.
+
+**Status: draft, not ready for approval.** The completed version must supply
+`write_scratch` at the plant's call sites, relocate the write targets, and be
+run in an isolated **complete** export — not a `backend/`-only copy, which
+lacks `patches/ghc/{corpus,jstg,adapter}` and produces ImportErrors that look
+like failures. Its narrow positive and negative results must be preserved.
+
+What follows describes the intended change, not a reviewable patch. It changes 14 lines: the `write_scratch`
 parameter, the conditional emit, and **two** `assertIn` -> `assertNotIn`
 conversions at what are currently `test_sandbox.py:959` and `:1153`. The
 other two sites I listed are not assertion changes and need no approval:
