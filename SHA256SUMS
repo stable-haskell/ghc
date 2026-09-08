@@ -6935,10 +6935,10 @@ e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b  oracle/0004/ev
 e0ad759c4e1627f1ec709a78a2f28532b15c1a7ecd0def1729e0d2920738c1a2  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/reap_leftovers-REJECTED.sh
 53b478ea62ce11db0f9f48e7c52672b7180ad4fa78b7c1bca62190fbe59f18e6  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/run_bounded-REJECTED-2.py
 b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c  oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md
-d3500ec034b4d7b92001dde00f6ad1063b57f6faf4edb9e6e06f2cffe0ba5b97  oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md
+3141fe695ecbda7f1cbae188e180b1c2d4f10a290f15e71e0ae5ffdf05808429  oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md
 3934c458504c8832c21b0d805c9412e8d504d451c0f4a16d514ea375e3e90308  oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md
 e3d98e5954746b7e36b421671bbbbd812808c41ac3f713b383f004b8f2c2e588  oracle/0004/evidence/2026-09-08-review-gate-1138/lower-high1-high2.patch
-35750d5b520ebbbf049851200fbd28ec23dcc21abd95ddd9cc01a57be8db9197  oracle/0004/evidence/2026-09-08-review-gate-1138/test-lower-regressions.patch
+f26b3d1f52646e9e8822bfefb960c8b3b60d61a6db1b4361e6a886910b408131  oracle/0004/evidence/2026-09-08-review-gate-1138/test-lower-regressions.patch
 4676fa8de3584b235a25be4a37b6ac2ce80b02b175190c2bf188e85d2004d7f4  oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md
 35f5bde6b63d1317f13d6080a9269d0998d00042137fd0c9186ec14b08a87f14  oracle/0004/evidence/2026-09-08-test-count-correction/REPORT.md
 cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e  oracle/0004/evidence/2026-09-08-tree-wide-review-49/REPORT.md

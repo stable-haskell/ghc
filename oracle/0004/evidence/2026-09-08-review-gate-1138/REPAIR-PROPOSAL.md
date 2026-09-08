@@ -155,3 +155,91 @@ emits sequel ops after a terminator — reproduced. The *consequence* of that,
 in bytecode or in source semantics, is not established. HIGH 1 is therefore
 **not resolved** pending the final review; the patch is the proposed
 disposition, not a settled one.
+
+
+---
+
+# FINAL corrected proposal — revise-before-integration, not accepted
+
+Per `lowering-review-32d48784.md`. Verdict: **revise before integration.**
+
+## The refusal is the EXISTING kernel restriction — not a semantics question
+
+I framed this as an operator decision between "refuse" and "drop". **That
+framing was wrong and is withdrawn.** The review finds the typed refusal
+supported as the kernel's *existing* restriction: on this IR contract a `Ret`
+becomes a method `OpReturn`, and no frontend `Expr` adapter establishes nested
+returns as continuation results. So refusing a shape whose continuation is
+unreachable states a restriction the kernel already has. **Nobody needs to
+invent general Haskell semantics for this fix**, and I should not have asked.
+
+Corollary, already withdrawn and restated: the expected-99 claim is **not
+proven**. What is reproduced is that `lower()` accepts the shape and emits
+sequel ops after a terminator.
+
+## What `_ops_terminate` is, stated precisely
+
+**A last-op predicate with a well-formed-prefix precondition — not a general
+reachability proof.** It inspects `ops[-1]` and, for `OpCase`, recurses into
+alts. It assumes the prefix is well formed; it does not prove any op in the
+prefix is reachable. Anything relying on it for reachability is relying on
+more than it establishes.
+
+## Limits — the terminator defect class is NOT closed
+
+Two dead-return paths remain, both using the same last-op check that does
+**not** recognise a terminating `OpCase`:
+
+* **alternatives**, `lower.py:436-437` — an alt body whose last op is a
+  terminating `OpCase` still gets a dead `OpReturn` appended;
+* **joins**, `lower.py:449-450` — identical shape, identical omission.
+
+And **a hand-built `Block` bypasses `lower()` entirely**, so neither the
+repair nor these two sites constrain the declared input type at all.
+
+This patch closes the two shapes it names on the scrutinee path. It does not
+close the class.
+
+## New coverage added, per the review
+
+Three cases the first draft lacked, all failing-first:
+
+| case | why it was a gap | unpatched | patched |
+|---|---|---|---|
+| branching **outer** Case | every other case took the strict-seq path; this takes the other branch, with a different message | FAIL | ok |
+| `Jump` scrutinee | the other terminator `_ops_terminate` recognises; nothing reached it | FAIL | ok |
+| wrapped terminating scrutinee | shows the predicate looks through a prefix | FAIL | ok |
+
+Existing diagnostic assertions are untouched.
+
+## Exact validation counts — a PARTIAL comparison, stated as such
+
+`TerminatorAndTagValueTests`, 7 methods:
+
+* **unpatched**: `FAILED (failures=8)` — 6 negative methods fail (the tag test
+  contributes 3 subTests), and `test_distinct_tag_values_are_still_admitted`
+  **passes**, as it must.
+* **patched**: `Ran 7 tests ... OK`.
+
+Whole `test_lower` module in the scratch tree:
+
+* **unpatched**: `FAILED (failures=8, errors=1)`
+* **patched**: `FAILED (errors=1)`
+
+**The single error is present in BOTH and is `ModuleNotFoundError: No module
+named 'refuse'`** — the adapter lives outside `backend/`, which my `cp -R
+backend` scratch tree does not contain. **This is a partial comparison and is
+not proof that the patch breaks nothing.** Outstanding and not run: the full
+module with `refuse` resolvable, the guard checks, and the corpus checks.
+
+## What remains blocked, and by what
+
+* **The test patch** (`test-lower-regressions.patch`, 7 methods) is blocked by
+  the goal file's explicit rule: *"A test change needs EXPLICIT operator
+  approval."* It adds only — no existing assertion is edited, none weakened.
+* **The lower patch** is blocked on the final review completing, not on a
+  semantics decision. That decision is withdrawn.
+* **Full-module, guard and corpus validation** is blocked on running them with
+  `refuse` resolvable. Not attempted: no additional infrastructure retry, no
+  full gate.
+* **HIGH 1 is not resolved.** The patch is a proposed disposition.

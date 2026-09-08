@@ -1,6 +1,6 @@
 --- a/backend/tests/test_lower.py
 +++ b/backend/tests/test_lower.py
-@@ -905,5 +905,66 @@
+@@ -905,5 +905,101 @@
              sys.setrecursionlimit(old)
  
  
@@ -55,6 +55,41 @@
 +                with self.assertRaises(Refusal) as cm:
 +                    lower(b, self.P)
 +                self.assertIn("duplicate case tag value", str(cm.exception))
++
++    def test_branching_outer_case_with_terminating_scrutinee_is_refused(self):
++        """Coverage gap: every other case here exercises the STRICT-SEQ path.
++        A branching outer case (two or more alts) takes the other branch, and
++        its refusal has a different message."""
++        b = Binding(identity="C1Prim.branchOuter", slots=("x",),
++            body=Case(scrutinee=Ret((SlotRef("x"),)),
++                      alts=(("0#", Ret((Lit("1#"),))),
++                            ("__DEFAULT", Ret((Lit("2#"),))))))
++        with self.assertRaises(Refusal) as cm:
++            lower(b, self.P)
++        self.assertIn("unreachable", str(cm.exception))
++
++    def test_jump_scrutinee_is_refused(self):
++        """`OpJump` is the other terminator `_ops_terminate` recognises, and
++        no other case here reaches it."""
++        b = Binding(identity="C1Prim.jumpSeq", slots=("x",),
++            body=Case(scrutinee=Jump("k", (SlotRef("x"),)),
++                      alts=(("__DEFAULT", Ret((Lit("5#"),))),)))
++        with self.assertRaises(Refusal) as cm:
++            lower(b, self.P)
++        self.assertIn("unreachable", str(cm.exception))
++
++    def test_wrapped_terminating_scrutinee_is_refused(self):
++        """The terminator is not the immediate scrutinee but the last op of a
++        sequence that is. `_ops_terminate` is a LAST-OP predicate, so this is
++        the shape that shows it looks through a prefix."""
++        b = Binding(identity="C1Prim.wrapped", slots=("x",),
++            body=Case(scrutinee=Case(scrutinee=SlotRef("x"),
++                                     alts=(("__DEFAULT", Ret((Lit("3#"),))),),
++                                     bound="w"),
++                      alts=(("__DEFAULT", Ret((Lit("4#"),))),)))
++        with self.assertRaises(Refusal) as cm:
++            lower(b, self.P)
++        self.assertIn("unreachable", str(cm.exception))
 +
 +    def test_distinct_tag_values_are_still_admitted(self):
 +        """Positive control: the repair must not refuse legitimate alts."""
