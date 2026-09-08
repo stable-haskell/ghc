@@ -170,8 +170,13 @@ def _verbose_ok(name: str):
     one test ran and it passed. All that remains is to confirm it was this one,
     which the id line alone settles.
 
-    Residual, declared: a different test whose first docstring line is
-    literally this id line would match. That needs an attacker-supplied patch.
+    Residual, declared: `search` runs over the whole log, not just the tail,
+    so ANY line beginning with this test's id would match -- a child writing
+    such a line is enough; no attacker-supplied patch is needed, as an earlier
+    version of this note claimed. What bounds it is the caller: `classify`
+    reaches this only when exactly one test ran, no FAILED summary is present,
+    and the summary is OK, and `CONTROL_CONTRACT` additionally requires the
+    runner's own exit code to match.
     """
     return re.compile(r"^" + re.escape(name) + r" \([^)]*\)", re.MULTILINE)
 
@@ -272,10 +277,16 @@ class Registry:
             # RuntimeError would swallow it too: DeadlineExceeded IS a
             # RuntimeError. It has to be re-raised by name, first.
             raise
-        except (OSError, TypeError, ValueError) as e:
-            # Narrow, and matching the stated reason: a serialisation error is
-            # not an OSError. Never raise for these -- that would break
-            # cleanup -- but never hide them either.
+        except Exception as e:
+            # `Exception`, not an allowlist. The stated reason for widening at
+            # all was that a serialisation error is not an OSError -- but an
+            # allowlist of (OSError, TypeError, ValueError) leaves every other
+            # Exception free to kill the Reaper thread mid-loop, which is the
+            # third defect this class docstring cites. `Exception` also leaves
+            # KeyboardInterrupt and SystemExit to propagate, and the clause
+            # above re-raises DeadlineExceeded before this is reached.
+            # Never raise for these -- that would break cleanup -- but never
+            # hide them either.
             self.publish_failures.append(f"{type(e).__name__}: {e}")
             if tmp is not None:
                 try:
@@ -541,8 +552,9 @@ def run_bounded(name: str, argv: list[str], cwd: Path, out: Path,
         return Step(name, rc, state, out)
     except BaseException:                    # includes KeyboardInterrupt (F2)
         if pgid is None and proc is not None:
-            # Should be unreachable while the mask above holds; if it is not,
-            # publish before reaping so the child is never anonymous.
+            # Publish before reaping so the child is never anonymous. (An
+            # earlier note said "unreachable while the mask above holds" --
+            # there is no mask; it was tried and reverted, as recorded above.)
             pgid = proc.pid
             REGISTRY.add(pgid, name, anchor=" ".join(argv))
         if pgid is not None:
@@ -575,15 +587,34 @@ def classify(log: Path, test_name: str, expect_anchor: bool) -> str:
     tail = text[text.index("Ran 1 test"):]
     if "skipped" in tail:
         return "skipped"
-    if "\nOK\n" in tail or tail.rstrip().endswith("OK"):
+    if "FAILED (errors=1)" in tail:
+        return "error"
+    # Any FAILED summary excludes the OK branch. `not in tail -> other` is a
+    # CATCH-ALL and must stay AFTER the OK test -- putting it before made
+    # every genuinely-OK log return "other".
+    failed_summary = "FAILED (" in tail
+    if failed_summary and "FAILED (failures=1)" not in tail:
+        return "other"
+    # OK is tested LAST, after every FAILED form.
+    #
+    # It used to come first. `_verbose_ok` then required the `... ok` marker
+    # adjacent to the id line, so a FAILED run whose merged log happened to
+    # contain a bare `OK` returned "ok-names-another-test" -- a wrong token,
+    # but in the safe direction. Dropping the marker, to handle interleaved
+    # child output, removed that accidental guard and turned the same log
+    # into a FALSE PASS. Ordering restores the property deliberately: a log
+    # carrying any FAILED summary can no longer reach the OK branch at all.
+    if not failed_summary and ("\nOK\n" in tail
+                               or tail.rstrip().endswith("OK")):
         # A pass must also be THIS test's pass. `Ran 1 test` + `OK` says one
         # test passed, not which; a selection that resolved to a different
         # test would otherwise be read as the positive control passing.
         if not _VERBOSE_OK.search(text):
             return "ok-names-another-test"
         return "ok"
-    if "FAILED (errors=1)" in tail:
-        return "error"
+    # Neither OK nor a failures=1 summary: no interpretable outcome. This is
+    # the catch-all that used to sit above the OK branch as
+    # `if "FAILED (failures=1)" not in tail`.
     if "FAILED (failures=1)" not in tail:
         return "other"
     if f"FAIL: {test_name}" not in text:
@@ -616,6 +647,27 @@ STEP_NEEDS = {
 }
 
 
+def parse_approval(text: str) -> dict[str, str]:
+    """Parse an AUTHORIZED file into whole key/value pairs.
+
+    Whole values, never substrings: a substring test is prefix-matchable in
+    the wrong direction (an approval naming a full oid was satisfied by a
+    one-character `--commit`), and it cannot express negation (`sequence=A is
+    NOT approved` passed the old test).
+
+    Later keys win, silently -- a known weakness, declared rather than fixed,
+    because detecting it would need a policy on what a duplicate means.
+    """
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip()
+    return out
+
+
 def plan_need(seq: str) -> float:
     """Worst-case seconds the whole sequence can ask for."""
     per_tag = (STEP_NEEDS["archive"] + STEP_NEEDS["extract"]
@@ -629,8 +681,12 @@ def plan_need(seq: str) -> float:
     # whose every iteration censuses, a KILL grace likewise, and a final
     # census. Omitting this term is why the first version of this function
     # admitted a plan it was written to refuse.
-    reap = steps * (CENSUS_BUDGET_S + TERM_GRACE_S + KILL_GRACE_S
-                    + CENSUS_BUDGET_S)
+    # Each grace loop tests the clock at the TOP, then waits and runs a
+    # census that may itself take CENSUS_BUDGET_S -- so each grace can overrun
+    # by that much. Charging 90s/step ignored the overrun and understated the
+    # need by ~30s/step; this is the real bound.
+    reap = steps * (CENSUS_BUDGET_S + (TERM_GRACE_S + CENSUS_BUDGET_S)
+                    + (KILL_GRACE_S + CENSUS_BUDGET_S) + CENSUS_BUDGET_S)
     return STEP_NEEDS["resolve"] + tags * per_tag + control + reap
 
 
@@ -805,6 +861,12 @@ def main(argv: list[str] | None = None) -> int:
     #
     # Now: parse `key=value` lines and compare whole values. The commit is
     # checked against the RESOLVED oid, after resolution, not against argv.
+    #
+    # What this does NOT bind, stated plainly rather than implied away: the
+    # patches. `--r06-patch` and `--mr-patch` are unconstrained argv, and they
+    # determine what is actually tested. Duplicate keys silently take the last
+    # value. And the commit VALUE check happens after the run has started, so
+    # it exits 2 (void) rather than 3 (unauthorised).
     auth = args.out.parent / "AUTHORIZED"
     if not auth.is_file():
         print(f"NOT APPROVED TO RUN: no {auth}", file=sys.stderr)
@@ -814,20 +876,13 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"NOT APPROVED TO RUN: {auth} unreadable: {e}", file=sys.stderr)
         return 3
-    approval: dict[str, str] = {}
-    for line in auth_text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, _, v = line.partition("=")
-        approval[k.strip()] = v.strip()
+    approval = parse_approval(auth_text)
     if approval.get("sequence") != seq:
         print(f"NOT APPROVED TO RUN: {auth} approves sequence "
               f"{approval.get('sequence')!r}, not {seq!r}", file=sys.stderr)
         return 3
     if "commit" not in approval:
         print(f"NOT APPROVED TO RUN: {auth} names no commit", file=sys.stderr)
-        return 3
         return 3
 
     # HIGH 6: refuse a plan that cannot fit, BEFORE spending anything on it.

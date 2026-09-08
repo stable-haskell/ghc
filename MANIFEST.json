@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7580,
+  "file_count": 7581,
   "files": [
     {
       "path": ".envrc",
@@ -34541,8 +34541,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/DRIVER-REVIEW-FINDINGS.md",
-      "bytes": 17568,
-      "sha256": "fb0c23923e8828f6b8d8e94d2050894d934f140473dfb938731a60cec1084d8d"
+      "bytes": 20974,
+      "sha256": "7a29cd0369273fa21c8303abcb75f9c129d5a2d7a932ad2ae42207b011d0d38d"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/LANDING-PLAN-AND-RECOMMENDATION.md",
@@ -34578,6 +34578,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/live-run.log",
       "bytes": 977,
       "sha256": "1724cfadf7280416c9bd0bb1068d4ea9e8d3db1d4832003bd84e1579db4f0526"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_approval_and_plan.py",
+      "bytes": 3562,
+      "sha256": "7f565f57db7d679525c4bbf34a8f7196b1cfdaedaa07dcf89f9c225fb8096bfc"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_census.py",
@@ -34636,8 +34641,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",
-      "bytes": 45443,
-      "sha256": "6ffd47d3c97e3d171d26d285b23425bcfb25a1810555588fff0175d01fed4e5f"
+      "bytes": 48695,
+      "sha256": "aff74d7adf991513cabcfdba3516294b454a48eb3e8e68d5c15e0811e185ae45"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",

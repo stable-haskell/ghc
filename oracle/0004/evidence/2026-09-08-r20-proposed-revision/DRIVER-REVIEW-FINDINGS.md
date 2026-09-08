@@ -345,3 +345,71 @@ inserted block, and one **silently deleted `_SHA_NE`, `MUTATION_OLD` and
 self-tests caught (`NameError` at run time). All restored; all five suites
 pass. The lesson is narrow and practical: replace by line index with an
 asserted anchor, never by `str.index` slice across a region.
+
+
+---
+
+# Close-out. Review of this file stops here.
+
+Third review recommended **(c) stop reviewing**, with a six-item close-out
+first. All six are done. The reasoning I accept: the decision this driver
+exists to inform is already made and static review made it; the
+defect-injection rate is not falling; and the residual risk is now dominated
+by things static review cannot reach.
+
+## The regression I introduced last round — **the important one**
+
+Dropping the `... ok` marker from `_verbose_ok` (to handle interleaved child
+output) removed an *accidental* guard. `classify` tested OK **before** the
+FAILED branches, and the old adjacency requirement meant a failed run whose
+merged log contained a stray `OK` returned `ok-names-another-test` — a wrong
+token in the **safe** direction. Without it, the same log became a **false
+pass**.
+
+Fixed by ordering: FAILED forms are decided first, and the OK branch is
+guarded by `not failed_summary`. Getting there took two attempts — my first
+reorder moved the `FAILED (failures=1) not in tail -> other` **catch-all**
+above the OK test, which made every genuinely-OK log return `other`. The
+catch-all belongs after. Regression case added: a failed run with a stray
+`OK` line now returns `failed:failures=1`.
+
+## The other five
+
+* **Orphan `return 3` deleted** — dead tail of a replaced block, which
+  `py_compile` accepts. Fifth mechanical artifact of an index-based edit.
+* **`_persist` widened to `except Exception`** after the `DeadlineExceeded`
+  re-raise. The allowlist matched the *words* of the stated reason while
+  leaving every other `Exception` free to kill the Reaper thread mid-loop —
+  which is the defect the class docstring cites. `KeyboardInterrupt` and
+  `SystemExit` still propagate.
+* **The reap term is now the real bound.** Each grace loop tests the clock at
+  the top, then censuses, so each can overrun by `CENSUS_BUDGET_S`. 90s/step
+  was a floor; **120s/step** is the bound. A=1710s, B=2550s, C=4110s against
+  2220s admissible.
+* **Five overclaiming comments fixed or deleted**, including one carried for
+  four rounds ("unreachable while the mask above holds" — there is no mask, it
+  was reverted).
+* **Coverage for the approval gate and the admission arithmetic.** These were
+  the two highest-consequence changes and the only two with no test, which is
+  exactly why a dead `return 3` survived a full review round inside the
+  approval block. The parser is extracted so it can be exercised: 11 cases,
+  including every attack the substring version failed. Plus explicit
+  arithmetic for `plan_need`.
+
+  My first version of that arithmetic check ended in `or True` and could never
+  fail — the tautological-test defect, written into the suite meant to catch
+  it. Replaced with an explicit computation.
+
+## Where this leaves the driver
+
+Nine self-test files, all passing. Six original HIGH: four closed, one
+downgraded on measurement, one standing as a MEDIUM missing post-condition.
+Two further rounds of repair-review closed six more and left the declared
+launch-to-registration gap, which needs a design that does not exist.
+
+**Only sequence A is admissible.** It has ~510s of slack. The proposal asks
+for C, which needs 4110s.
+
+**The next real information about this driver comes from running sequence A,
+not from a fifth reading.** That needs an operator decision and the resource
+hold lifted — neither is mine.
