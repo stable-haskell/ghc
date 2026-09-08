@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7574,
+  "file_count": 7575,
   "files": [
     {
       "path": ".envrc",
@@ -34548,6 +34548,11 @@
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-DESIGN-2.md",
       "bytes": 30412,
       "sha256": "7b43a916b5d34718f0ee37a4e9eb90532a0347370254ad879619401fae5e82c8"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-DESIGN-3.md",
+      "bytes": 18241,
+      "sha256": "aa4707ca8bc90a287d67eed88d8d6e57bf09c1663d3222a6a0b5f38047ed017f"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
