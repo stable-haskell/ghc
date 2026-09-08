@@ -53,7 +53,7 @@ fi
 # MONOTONIC baseline, taken before any setup work. Wall clock was wrong here:
 # an NTP step or a DST change moved the deadline. `date +%s` is never used for
 # budgeting now. Taken before argument parsing so setup is inside the budget.
-MONO_START=$("$TIMEOUT" 10 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
+MONO_START=$("$TIMEOUT" --kill-after=2 8 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
 if [ -z "$MONO_START" ]; then
   echo "cannot read a monotonic clock; refusing to run unbudgeted" >&2
   exit 3
@@ -82,7 +82,9 @@ controller_retired="unknown"
 
 # What is left of the single deadline. 0 means spent.
 remaining() {
-  now=$("$TIMEOUT" 5 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
+  # Fixed bound, not `capped`: this read is how `capped` learns the time.
+  # Its cost is DECLARED overhead, at most 7s per call, not inside the budget.
+  now=$("$TIMEOUT" --kill-after=2 5 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
   # An unreadable clock must not read as "budget available".
   if [ -z "$now" ]; then echo 0; return; fi
   echo $(( MONO_START + TOTAL_WALL_S - now ))
@@ -98,11 +100,25 @@ capped() {
   echo "$want"
 }
 
+# TERM duration for a phase that must contain BOTH its TERM and its KILL
+# grace inside the remaining budget. Fails when the phase is too short to
+# honour its own grace, rather than emitting a floor.
+#
+# Deducting the grace and flooring TERM to 1 does NOT contain the phase:
+# 5s remaining gave term=1 plus a fixed 30s grace, so 31s were spent against
+# a 5s budget; 20s remaining gave 1+60=61s. Refusing is the only bound.
+launch_term() {
+  want="$1"; grace="$2"
+  phase=$(capped "$want") || return 1
+  if [ "$phase" -le "$grace" ]; then return 1; fi
+  echo $(( phase - grace ))
+}
+
 # The controller's PID, published by the driver. Killing driver_pid only kills
 # timeout(1); the controller may still be running its own bounded cleanup
 # behind it. BOUNDED -- this is a filesystem read on the cancellation path.
 controller_pid() {
-  rcap=$(capped "$READ_CAP_S") || { echo ""; return; }
+  rcap=$(launch_term "$READ_CAP_S" 2) || { echo ""; return; }
   "$TIMEOUT" --kill-after=2 "$rcap" python3 - "$OUT/registered-groups.json" <<'PY' 2>/dev/null || true
 import json, sys
 try:
@@ -120,7 +136,7 @@ PY
 # time and parent -- a substring match alone cannot tell a reused PID apart.
 controller_ident() {
   pid="$1"
-  rcap=$(capped "$READ_CAP_S") || { echo ""; return; }
+  rcap=$(launch_term "$READ_CAP_S" 2) || { echo ""; return; }
   "$TIMEOUT" --kill-after=2 "$rcap" ps -o lstart=,ppid=,command= -p "$pid" \
     2>/dev/null || echo ""
 }
@@ -146,7 +162,7 @@ await_exit() {
 }
 
 reap_verdict_file() {
-  rcap=$(capped "$READ_CAP_S") || { echo UNKNOWN; return; }
+  rcap=$(launch_term "$READ_CAP_S" 2) || { echo UNKNOWN; return; }
   "$TIMEOUT" --kill-after=2 "$rcap" python3 - "$OUT/reap.status" <<'PY' 2>/dev/null || echo UNKNOWN
 import json, sys
 try:
@@ -187,8 +203,11 @@ run_reaper() {
   # The phase is capped to what remains, and the KILL grace is taken from
   # INSIDE that phase, not added after it. Previously each `capped N` was
   # followed by an unclamped grace, so the graces fell outside the budget.
-  phase=$(capped 270) || { echo "budget spent; not starting the reaper"; return 1; }
-  term=$(( phase - 30 )); [ "$term" -lt 1 ] && term=1
+  term=$(launch_term 270 30) || {
+    echo "budget too short for a reaper phase plus its 30s grace; not starting"
+    reap_rc=2
+    return 1
+  }
   "$TIMEOUT" --kill-after=30 "$term" python3 \
     "$HERE/reap_leftovers.py" "$OUT" --cap "$term" &
   reaper_pid=$!
@@ -273,8 +292,8 @@ esac
 
 # Backgrounded so the shell keeps a PID to cancel, and so traps are serviced
 # promptly rather than only after a foreground child returns.
-dphase=$(capped 2760) || { echo "budget spent before the driver started" >&2; exit 2; }
-dterm=$(( dphase - 60 )); [ "$dterm" -lt 1 ] && dterm=1
+dterm=$(launch_term 2760 60) || {
+  echo "budget too short for a driver phase plus its 60s grace" >&2; exit 2; }
 "$TIMEOUT" --kill-after=60 "$dterm" python3 "$HERE/run_bounded.py" "$@" &
 driver_pid=$!
 wait "$driver_pid"

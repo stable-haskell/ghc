@@ -31,13 +31,25 @@ def check(name, ok, detail=""):
     print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
 
 
-def attempt(payload=None, raw=None):
-    """An attempt directory with a registry of the given shape."""
+# A controller that finished cleanly publishes all three fields explicitly.
+COMPLETE_STATUS = {"voided": [], "leftover_groups": [], "failed": []}
+
+
+def attempt(payload=None, raw=None, status=COMPLETE_STATUS):
+    """An attempt directory with a registry, and by default a complete status.
+
+    CLEAN requires BOTH a readable ledger and a completion record: an empty
+    ledger with no cleanup.status is a controller that died before publishing,
+    not a controller that had nothing to publish. Positive fixtures therefore
+    have to supply a complete status; passing status=None is the negative.
+    """
     d = pathlib.Path(tempfile.mkdtemp())
     if raw is not None:
         (d / "registered-groups.json").write_text(raw)
     elif payload is not None:
         (d / "registered-groups.json").write_text(json.dumps(payload, indent=2))
+    if status is not None:
+        (d / "cleanup.status").write_text(json.dumps(status, indent=2))
     return d
 
 
@@ -59,8 +71,21 @@ rc, rep = verdict(attempt(payload={"controller_pid": 1}))
 check("registry without live_groups is UNRESOLVED", rc == UNRESOLVED, f"rc={rc}")
 
 rc, rep = verdict(attempt(payload={"live_groups": {}}))
-check("a registry recording no groups is CLEAN",
+check("empty ledger WITH a complete status is CLEAN",
       rc == CLEAN and rep["verdict"] == "CLEAN", f"rc={rc}")
+
+rc, rep = verdict(attempt(payload={"live_groups": {}}, status=None))
+check("empty ledger with NO cleanup.status is UNRESOLVED",
+      rc == UNRESOLVED, f"rc={rc}")
+
+rc, rep = verdict(attempt(payload={"live_groups": {}}, status={"voided": []}))
+check("status missing required fields is UNRESOLVED", rc == UNRESOLVED, f"rc={rc}")
+
+rc, rep = verdict(attempt(payload={"live_groups": {}},
+                          status={"voided": ["ownership-ledger-unpublished:x"],
+                                  "leftover_groups": [], "failed": []}))
+check("status recording a publication failure is UNRESOLVED",
+      rc == UNRESOLVED, f"rc={rc}")
 
 # --- pgid validation: never signal something dangerous ---
 own = os.getpgrp()
@@ -81,7 +106,7 @@ check("a non-integer pgid is refused", rc == UNRESOLVED, f"rc={rc}")
 p = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
 p.wait()
 rc, rep = verdict(attempt(payload={"live_groups": {str(p.pid): "finished"}}))
-check("an already-finished group is CLEAN",
+check("an already-finished group, with a complete status, is CLEAN",
       rc == CLEAN, f"rc={rc} {rep['groups']}")
 
 # --- LIVE: a real group is actually reaped ---

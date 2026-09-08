@@ -405,3 +405,50 @@ and a reading do not establish it, and that each repair was incomplete:
 An independent reviewer is reading the Python ledger and reaper paths at
 `1d4420eb`; the shell wrapper is under separate review. Nothing here is
 closed on my own say-so.
+
+
+## Cleanup review at 1d4420eb — two HIGHs and a MEDIUM, all OPEN
+
+Retained at `.agent-runs/codebase-review-2026-09-08/cleanup-review-1d4420eb.md`.
+Static only. The reviewer confirms the earlier stale-ledger false-CLEAN cases
+are addressed and found no remaining false CLEAN on those paths. These are
+new and none is repaired:
+
+* **HIGH — cancellation can strand an unregistered child.**
+  `run_bounded.py:425-430` creates a separate-session child *before* assigning
+  `pgid` and publishing ownership. A handled signal in that window leaves
+  `pgid=None`, the exception handler skips reaping, and final cleanup visits
+  only registered groups — so the child's identity exists nowhere, locally or
+  externally. The completeness rule prevents a false CLEAN but cannot
+  terminate that child. Needs a launch handshake, or an owner independent of
+  the controller, covering cancellation *during* launch separately from
+  cancellation after registration.
+* **HIGH — a stale PGID can kill an unrelated process.** Both
+  `reap_leftovers.py` and `run_bounded.py:283,296` signal a recorded PGID
+  after checking only that it is positive and currently has members.
+  Membership proves existence, not ownership, and PGIDs are reused. Needs an
+  identity that survives leader exit; signals must be refused and the result
+  reported UNRESOLVED when ownership is unknown. The shell-side PID
+  revalidation does not repair this — it is a different identity.
+* **MEDIUM — cancellation after a clean status write is misattributed.**
+  `run_bounded.py:756-763` publishes `cleanup.status` while the `HardDeadline`
+  handlers are still installed. A TERM or ALRM after that write but before
+  the guard exits raises an uncaught `DeadlineExceeded` and Python exits 1;
+  the ledger and status stay clean, so the reaper says CLEAN and the wrapper
+  maps driver=1/reaper=0 to **FAIL-IMPLEMENTATION**. A cancellation is
+  reported as an implementation failure. Needs an outer boundary around the
+  final publication and the guard exit that returns void.
+
+**Fixed from that report:** the reaper fixtures. They expected CLEAN without
+writing `cleanup.status`, contradicting the completeness rule, so they could
+not have passed. Positives now supply a complete record and the
+missing/malformed-status negatives are explicit.
+
+## Gate rerun after the metadata correction — not done
+
+`AGENTS.md` asks for a gate rerun after a history correction. It has not run:
+the host-pressure hold bars it and the infrastructure retry allowance is
+spent. The correction was metadata-only and independently verified to
+preserve every tree, author, date and subject, so no gate-visible content
+changed — but that is an argument, not a gate run, and it is recorded as an
+outstanding obligation rather than waived.
