@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Goal 0004 — the four decisions, with their artifacts
+# Goal 0004 — the decisions, with their artifacts
+
+(The title said *four*. A fifth surfaced on 2026-09-08; see the end.)
 
 ## CURRENT STATE — read this before the decision list
 
@@ -164,3 +166,47 @@ moved. No full gate has passed on the integrated tree.
 The periodic review gate is **open at 50** and `make review-status` returns
 rc=1. Its tag is deliberately deferred: placing it would reset the counter
 over commits no round has reviewed.
+
+
+---
+
+## 5. R05 and R15 have nowhere to be fixed — newly surfaced, not yet decided
+
+Checked because a stop hook asserted Goal 0001 was incomplete and that two
+goals were active at once. **Both claims are wrong**, and the record now
+says why:
+
+* `state/goal-state.json` — `0001: complete`, `0004: active`, `0020: complete`.
+* `goals/0001-*.md` header says `Status: complete`. Its body says the goal
+  "stays blocked until 0020 completes" and that 0020 "must complete before
+  this goal may return to ready" — that condition is **satisfied**, because
+  `goals/0020-*.md` is `Status: complete`. The file reads as
+  self-contradictory only if you stop at the body.
+* Exactly one goal is active. There is no §5 violation.
+
+**The consequence nobody recorded.** The goal file, lines 197-201, closes
+Goal 0001's six joints with a verdict each, all PASS-WITH-BOUND, and then
+says: *"Do not re-open them; re-activating a complete goal violates this
+file's own 'only ONE goal is active at a time'."*
+
+R05 (deadlock/weak composition clears a live weak too early) and R15 (stack
+verifier loses closure provenance through `Object`) are HIGH findings whose
+subject matter is Goal 0001's. So they cannot be repaired under Goal 0001
+without breaking the no-re-open rule, and they are out of scope for Goal
+0004, whose allowed paths are `backend/**`. The external catalogue's
+recommended order (§5.1) says to fix R01-R05, R08 and R15 in bounded slices,
+which no currently active goal permits.
+
+They are therefore **stranded**: real, HIGH, and with no goal that may touch
+them. That is a decision, and it is not mine:
+
+* **(a)** open a new goal for the Goal 0001 repairs, making it the one active
+  goal after 0004 closes; or
+* **(b)** carry R05 and R15 as declared, measured debt against 0001's
+  PASS-WITH-BOUND verdicts, which means amending 0001's completion record to
+  name them — an edit to a complete goal; or
+* **(c)** decide the two findings do not hold, which needs someone to say so
+  against the catalogue's evidence.
+
+I am not choosing between these. Nothing about them blocks the other four
+decisions, and nothing about them is repairable under the active goal.
