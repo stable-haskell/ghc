@@ -75,6 +75,7 @@ READ_CAP_S=10                 # any helper read; none may be unbounded
 
 driver_pid=""
 driver_rc=""
+driver_waited=0
 reaper_pid=""
 reap_rc=""
 reap_started=0
@@ -131,12 +132,16 @@ launch_term() {
 #
 # Containment does not come from here. It comes from the driver's own
 # `timeout --kill-after=60` and the reaper's, both of which are in source
-# below. Deleting these costs cancellation LATENCY, not containment -- and
-# the magnitude is large, so it is stated rather than waved at: the old path
-# escalated within roughly 490s, this one blocks on the driver's own bound of
-# `dterm + 60` (about 2820s) plus the reaper's 270s. With INT/TERM/HUP masked
-# for that whole window, only SIGKILL escapes it. That is the price of not
-# signalling a number this process cannot own.
+# below. Deleting these costs cancellation LATENCY, not containment.
+#
+# NO MAGNITUDE IS RESTATED HERE, deliberately. An earlier version of this
+# comment gave one and it was wrong three ways: it said `dterm + 60` was
+# about 2820s, when `launch_term` subtracts the grace so `dterm` is 2700 and
+# the sum is 2760 -- the figure the header table already carries; it added
+# the reaper's full 270s when that phase is clamped to what remains; and it
+# said only SIGKILL escapes the mask, when INT/TERM/HUP are the only signals
+# ignored, leaving QUIT, USR1, USR2 and others to terminate by default. The
+# header table above is the single source for these numbers.
 
 reap_verdict_file() {
   rcap=$(launch_term "$READ_CAP_S" 2) || { echo UNKNOWN; return; }
@@ -164,14 +169,14 @@ run_reaper() {
       wait "$reaper_pid" 2>/dev/null
       reap_rc=$?
       if [ "$reap_rc" -eq 127 ]; then
-        # Same as the driver case: the interrupted wait consumed the status.
-        # Report unresolved rather than reading reap.status in its place --
-        # substituting the artefact for the outcome is the defect this whole
-        # driver exists to avoid.
-        echo "reaper status unavailable (already reaped); reporting unresolved"
+        # 127 means "no status", from either an already-consumed wait or a
+        # reaper that failed to exec. The wrapper cannot tell which, so it
+        # names neither -- an earlier version asserted "already reaped",
+        # which is a cause it does not know.
+        echo "reaper status unavailable (wait returned 127); reporting unresolved"
         reap_rc=2
       fi
-      echo "reaper_pid=$reaper_pid (awaited in flight) reap_rc=$reap_rc"
+      awaited_pid="$reaper_pid"
       reaper_pid=""
       # Evidence is checked SEPARATELY and can only make things worse.
       reap_evidence=$(reap_verdict_file)
@@ -179,6 +184,9 @@ run_reaper() {
         echo "reaper exited 0 but reap.status says $reap_evidence"
         reap_rc=2
       fi
+      # Logged LAST, so the line carries the pid AND the final rc. Logging it
+      # before the cross-check printed an rc the run then overrode.
+      echo "reaper_pid=$awaited_pid (awaited in flight) reap_rc=$reap_rc"
     fi
     return 0
   fi
@@ -216,9 +224,10 @@ on_cancel() {
   # shell reaps "at every $( )", implying the ordering closes the reuse
   # window. It does not. macOS /bin/sh reaps asynchronously in its SIGCHLD
   # handler, so the pid can be released at any point, not only at a
-  # substitution. Going first shrinks the window to sub-millisecond; it does
-  # not eliminate it, and this signal can still in principle land on a
-  # stranger. Closing it needs a capability the wrapper does not have.
+  # substitution. Going first narrows the window; it does not eliminate it,
+  # and this signal can still in principle land on a stranger. No magnitude
+  # is claimed -- an earlier version said "sub-millisecond", which was
+  # unmeasured. Closing it needs a capability the wrapper does not have.
   if [ -n "$driver_pid" ]; then
     kill -TERM "$driver_pid" 2>/dev/null || true
   fi
@@ -238,17 +247,25 @@ on_cancel() {
     driver_rc=$?
     if [ "$driver_rc" -eq 127 ]; then
       driver_rc=""       # no status available; do not fabricate one
+      echo "driver status unavailable (wait returned 127)"
+    else
+      driver_waited=1    # a status this function actually obtained
     fi
     driver_pid=""        # waited for: never signal this number again
   fi
   run_reaper
   echo "driver_rc=${driver_rc:-unreturned}"
 
-  # Verdict gate, rewritten in the SAME change as the deletion. Leaving the
-  # old gate -- which required controller_retired to be "terminated" or
-  # "killed" -- would have made every cancellation exit 2, because nothing
-  # sets that variable any more.
-  if [ -n "${driver_rc:-}" ] && [ "${reap_rc:-2}" -eq 0 ]; then
+  # Gate on a FLAG THIS FUNCTION SET, not on the value of driver_rc.
+  #
+  # The previous gate tested `[ -n "$driver_rc" ]`. That is satisfied by a
+  # value the MAIN path assigned -- including 127 from a driver that never
+  # launched, and 2/3/124 which the non-cancellation block maps to
+  # UNRESOLVED. Cancelling during the reaper phase then printed CANCELLED
+  # with exit 130 for a run that had already failed. Guarding the assignment
+  # (the earlier repair) does not help: on that path the guard is skipped,
+  # because `driver_pid` was already cleared.
+  if [ "$driver_waited" -eq 1 ] && [ "${reap_rc:-2}" -eq 0 ]; then
     echo "VERDICT: CANCELLED"
     exit 130
   fi
