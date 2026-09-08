@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Ownership and deadline, second design — PROPOSAL, UNREVIEWED
+# Ownership and deadline, second design — REVIEWED, **NOT ACCEPTED**
 
 Replaces Part 1 of `OWNERSHIP-AND-DEADLINE-DESIGN.md`, whose group-anchor
 mechanism was rejected. Part 2 rules 1-7 are retained and addressed in §4.
 
-**Status: proposal only. Not reviewed, not implemented, not approved.** No
+**Status: reviewed and NOT ACCEPTED. Not implemented, not approved.**
+Three HIGH findings stand against it; see the review section at the end. No
 source has been changed on the strength of it. It is recorded here so an
 independent reviewer can read it from a pin rather than from a transcript.
 
@@ -32,6 +33,12 @@ KILL at 303 fires at a number whose meaning the function itself released.
 called from the `Reaper` thread as `reap_group(pgid, None)` (338) while the
 main path calls it with `proc` (471, 474, 485), so the concurrent-reap
 hazard is real too.
+
+**[verified] It is live on the NORMAL completion path too, not only the TERM
+loop.** `run_bounded.py:465` reaps the leader with `proc.wait(timeout=budget)`
+and `:471`/`:474` then call `reap_group(pgid, proc)`, which signals the pgid at
+`:290` and `:303`. §0 as first written located the defect only in the TERM
+loop; that understated it.
 
 This is the inverse of the mechanism below: the identity the design needs is
 currently being discarded on the normal path.
@@ -95,7 +102,10 @@ signal. Any implementation must not assume `waitid`.
 
 The launched child is not the workload. It is a small supervisor *S* that
 becomes session leader, holds the read end of a pipe whose only write end is
-in *C*, and forks the workload *W* into its own group. When *C* dies for any
+in *C*, and forks the workload *W* **into group L, S's own group — S never
+calls `setpgid` on W**. (An earlier revision of this line said "into its own
+group", which reads as *W gets a new group*; on that reading every
+`kill(0, …)` misses W and mechanism (b) collapses entirely.) When *C* dies for any
 reason the last write end closes, *S* sees EOF, and *S* terminates its own
 group from inside.
 
@@ -392,3 +402,129 @@ sits at it.
 ## What is asked
 
 Independent review of this document. No implementation until it has one.
+
+
+---
+
+# Independent review — three HIGH, six MEDIUM, three LOW. NOT ACCEPTED.
+
+Adversarial read-only review at pin `6758a497`. Findings marked
+**[verified]** were checked by me against source or measured on this machine;
+the rest are the reviewer's static analysis.
+
+## The design cannot observe the state its own cleanup branches on
+
+**F1 (HIGH) — the mandated fallback cannot do the job.** With `os.waitid`
+absent, §1 concluded `kill(pid, 0)` for liveness is mandatory. That is
+self-defeating: I6 keeps *S* an **unreaped zombie** from the moment it exits,
+and `kill(2)` succeeds on a zombie — the process exists until it is waited
+for, the signal is merely discarded. So `kill(L, 0)` returns success forever
+once *S* exits. *C* can never learn that *S* finished without reaping it, and
+reaping it destroys hypothesis (a). My verification checked that the
+primitive *exists*, not that it *works* — that was the gap.
+
+**F2 (HIGH) — under I6 the census can never be EMPTY. [verified by
+measurement.]** A zombie remains a member of its process group. I probed it
+rather than reasoning about it, because the reviewer named this as the one
+premise they could not test:
+
+    leader pid/pgid = 55839 (zombie, unreaped)
+    ps -o pid=,state= -g 55839  ->  rc=0  stdout='55839 Z   '
+
+`census` returns EMPTY only on `returncode == 1` with empty stdout and stderr
+(`run_bounded.py:270-271`). With the zombie listed, rc is 0 and stdout is
+non-empty, so the census reports **MEMBERS** forever. §2's cleanup path
+("`killpg(L,KILL)`; census; **only then** `waitpid(S)`") therefore records
+`LEFTOVER` on every run and then never reaps *S*, permanently. D5, D6, N4 and
+N21 all assert outcomes the design's own observable cannot produce.
+
+The same probe validates the remedy: `ps -o state=` returned `Z`, so the
+zombie *is* distinguishable — the census predicate must exclude L and
+establish L's state separately.
+
+**F3 (HIGH) — the previous failure mode is still in the tree and still
+authorises a kill. [verified against source.]** §1 claims "no external party
+ever authenticates a pgid because no external party ever signals," and the
+case table retired the argv-predicate case as unnecessary. Both are wrong.
+`run_verification.sh:144-151` is still `case "$ident" in *run_bounded.py*"$OUT"*)`
+— substring resemblance over `ps -o lstart=,ppid=,command=` — and it
+authorises `kill -KILL "$cpid"` at `:256`. Between the check and the kill sits
+`await_exit "$cpid" "$(capped "$CONTROLLER_RETIRE_S")"` — **up to 210s**. The
+revalidation at `:249-253` is the same shape again, and `lstart` has
+one-second granularity. This is prior finding 3 (check not atomic with the
+action it authorises) and prior finding 5 (resemblance, not identity)
+surviving intact. **U3 is un-retired and reopened.**
+
+## Also found
+
+* **F4 — D2 cites a mechanism that does not exist. [verified.]** D2 says the
+  pre-exec child is reached by "the wrapper's group-KILL". `run_verification.sh`
+  issues **no group signal anywhere**: every `kill` at `:157`, `:189`, `:232`,
+  `:239`, `:256`, `:257` targets a single pid, none negated. The only group
+  signal belongs to `timeout(1)` itself, and it fires only on expiry, never on
+  cancellation. D2's first clause is struck; its real resolution is the second
+  clause (the child execs *S*, which EOFs at once).
+* **F5 — a fourth unsolved leak, omitted from §3 and §5.** *S* completes I2
+  (ignore TERM/INT/HUP) and wedges *before* I4 (arm cap); *C* enters the
+  ACK-timeout path, sends `killpg(L,TERM)` which *S* now ignores, and is
+  SIGKILLed during the grace before the KILL. Result: an uncapped, TERM-immune
+  supervisor past the EOF it is wedged on, with no surviving signaller. The
+  ordering makes it worse than necessary — I2 before I4 puts "immune to the
+  only outside signal" ahead of "self-bounded". Swapping them shrinks the
+  window to nothing structurally interesting.
+* **F6 — the flock witness is blind to exactly the processes that leak, by
+  construction.** The workload is `python3 -m unittest` driving a JVM, and
+  CPython's `Popen` defaults to `close_fds=True`, so **every `java` process
+  the suite spawns necessarily drops `live_fd`**. The witnessed set is at best
+  {S, nix's shell, the unittest interpreter}. The JVMs — the processes most
+  likely to hang — can never hold the lock. §5.1's "detectable only via the
+  lock" becomes, for the D8 case, "not detectable". This is a certainty, not
+  the edge case N15 treats it as.
+* **F7 — "refused ⇒ a descendant is definitely alive" has two non-descendant
+  holders**: a witness probing between steps 2 and 6 (while *C* itself holds
+  `LOCK_SH`), and a witness that does not close the fd after a successful
+  probe. Both are false LEFTOVERs — labelling errors, not wrongful kills — but
+  the claim is stated as unconditional and "sound, atomic".
+* **F8 — I3 names no mechanism.** The only `subprocess` hook between fork and
+  exec is `preexec_fn`, documented unsafe with threads and deprecation-flagged
+  — and §4 moves the census *into* *S*, which is the obvious reason *S* would
+  grow a thread. N14's guard must assert against the exec'd image, not the
+  child pid.
+* **F9 — no result channel.** Nothing carries *W*'s exit status back to *C*,
+  and I6 forbids reaping *S* first. The natural implementation is
+  `proc.wait()` — precisely the §0 defect.
+* **F11 (LOW) — hypothesis (a) survives.** The reviewer could not break steps
+  2 or 3: `setpgid` cannot create group L (its argument must equal the
+  target's own pid or name an existing group in the caller's session), and on
+  BSD/XNU `setsid()` additionally fails EPERM when a group with the caller's
+  pid already exists. Sessions are joinable only by creating one, so a stranger
+  cannot enter session L. But the real load-bearer is that the zombie keeps
+  group L **non-empty** as well as pid L allocated — which is exactly what F2
+  shows the census cannot cope with. It should be said out loud in §1.
+* **F12 (LOW)** — D0's window is off by one: step 2 creates the lock file
+  before step 3 writes the intent, so "nothing on disk" is false between them.
+* **F13 (LOW)** — I1 needs a clause forbidding `os.fork`, `multiprocessing`
+  and `posix_spawn` file-actions in *C*, which would duplicate `ctl_w` without
+  touching `pass_fds`.
+
+**Withdrawn by the reviewer after checking:** a suspicion that macOS `ps -g`
+omits non-tty sessions. `driver-selftest/live-run.log` shows the grandchild
+and leader-exit cases passing against `start_new_session=True` children, so
+`-g` does select them.
+
+## Not examined
+
+`Registry`/`Deadline`/`HardDeadline` internals; `reap_leftovers.py:main`
+onward, so "deleting the signalling path leaves a coherent tool" is
+unverified; Part 2 rules 1-7 in full and §4's arithmetic against the wrapper's
+literals; whether `nix develop` re-execs or drops fds; `driver-selftest/`
+beyond one log and 60 lines.
+
+## Disposition
+
+Hypothesis (a) clears the bar it was set — prior finding 3 — for the
+controller, structurally. That is real progress and the first mechanism in
+seven attempts to do so. But F1 and F2 mean the design as written cannot
+observe the state its cleanup path branches on, and F3 means the resemblance
+predicate six attempts died on is still live in the tree and still authorises
+a kill. **Not accepted. No implementation.**
