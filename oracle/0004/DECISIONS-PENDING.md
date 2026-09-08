@@ -15,7 +15,8 @@ allowance is spent (three gate attempts, two R06 attempts).
 | R06 patch | header defect **repaired**; independently rechecked: `git apply --check` = 0, `--numstat` shows exactly 1 addition / 1 deletion in each of the four files. **Runtime behaviour still unverified.** |
 | MEDIUM-R patch | draft 8, applies, static pre-flight clean. **Unverified.** |
 | first bounded driver | **REJECTED** in static review for six defects — no new session/group, leader-only liveness (catalogue R01), deadline excluding setup and non-monotonic, `set -e` discarding failure status, missing sequence scripts, no offline/sanitized execution. Retained at `superseded/driver-REJECTED.md`. **Never executed.** |
-| replacement driver | `run_bounded.py` **NOT READY**. Independent static review is in progress and has already found blocking defects: unquoted `shell=True` interpolation outside any timeout; `git apply`/`ps` unbounded; and a control verdict that reads **any** nonzero exit as "reddened", so a timeout or ImportError is indistinguishable from the control working — while a green control returns rc=0 and deletes the export. Compilation is syntax, not supervision. |
+| replacement driver | `run_bounded.py` **NOT READY**, now at **draft 5**. Drafts 2, 3 and 4 were each found defective in static review — 8, then 5, then 5 findings. Draft 5 adds: exact module selections (draft 3 called `make backend-tests`, the full sweep the budget forbids), `HardDeadline` via SIGALRM/TERM/INT spanning the cleanup (a daemon thread is not a deadline and cannot end a stalled main thread), fail-closed `census`, frozen patch bytes, the runner's rc in the control contract, and test identity required on success as well as failure — a defect independently reproduced, where `Ran 1 test` + `OK` from a *different* test read as the positive control passing. `driver-selftest/` is 29 offline cases, all passing, over the classifier, the supervision gate and the census. **`reap_group`, `HardDeadline` and the real-subprocess path are untested by anything** and rest on review. Draft 5 is unreviewed. |
+| external cleanup | `reap_leftovers.sh` — an external timeout kills the controller but does not own the child sessions, so the controller publishes their pgids as it registers them. Its first version parsed that list with `sed` and silently dropped every entry but the last (JSON commas), reaping one group and reporting success. |
 | R20 patch | applies; operator act; unapplied |
 | seven repository-wide HIGHs | **all OPEN** |
 | `tests/provenance` slice1/slice2 | **failing, undiagnosed**, no threshold moved |
@@ -25,7 +26,7 @@ allowance is spent (three gate attempts, two R06 attempts).
 Monitor continuity and evidence: `.agent-runs/codebase-review-2026-09-08/monitoring.json`.
 
 A note on the artifacts below, since it bears on how much to trust them: the
-MEDIUM-R patch took **eight** drafts and the driver has taken two, each
+MEDIUM-R patch took **eight** drafts and the driver has taken five, each
 earlier one presented as complete and each found defective by someone reading
 the resulting source rather than my summary of it. `git apply --check`
 establishes syntax, never semantics. Assume the same of anything here not
