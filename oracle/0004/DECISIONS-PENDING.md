@@ -15,7 +15,7 @@ allowance is spent (three gate attempts, two R06 attempts).
 | R06 patch | header defect **repaired**; independently rechecked: `git apply --check` = 0, `--numstat` shows exactly 1 addition / 1 deletion in each of the four files. **Runtime behaviour still unverified.** |
 | MEDIUM-R patch | draft 8, applies, static pre-flight clean. **Unverified.** |
 | first bounded driver | **REJECTED** in static review for six defects — no new session/group, leader-only liveness (catalogue R01), deadline excluding setup and non-monotonic, `set -e` discarding failure status, missing sequence scripts, no offline/sanitized execution. Retained at `superseded/driver-REJECTED.md`. **Never executed.** |
-| replacement driver | `run_bounded.py` written and compiles. **STILL IN PREPARATION — not yet statically reviewed by anyone.** Do not treat as ready. |
+| replacement driver | `run_bounded.py` **NOT READY**. Independent static review is in progress and has already found blocking defects: unquoted `shell=True` interpolation outside any timeout; `git apply`/`ps` unbounded; and a control verdict that reads **any** nonzero exit as "reddened", so a timeout or ImportError is indistinguishable from the control working — while a green control returns rc=0 and deletes the export. Compilation is syntax, not supervision. |
 | R20 patch | applies; operator act; unapplied |
 | seven repository-wide HIGHs | **all OPEN** |
 | `tests/provenance` slice1/slice2 | **failing, undiagnosed**, no threshold moved |

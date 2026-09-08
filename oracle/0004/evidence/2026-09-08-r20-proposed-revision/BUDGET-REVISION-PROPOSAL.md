@@ -71,8 +71,36 @@ of something already hit in this session. It is retained at
 6. no `--offline`, no sanitized environment, the watchdog was never joined,
    and cleanup was prose only.
 
-`run_bounded.py`, in this directory, is the rewrite. It is **unexecuted** and
-no run is authorized.
+`run_bounded.py`, in this directory, is the rewrite. It is **unexecuted, NOT
+READY, and under independent static review.** Compilation establishes syntax,
+not supervision — the same conflation that got the first driver rejected.
+
+**Blocking defects already found in it by that review, before it finished:**
+
+* `git archive` runs with `shell=True` and **unquoted** interpolation of
+  repo, commit and outdir, and sits **outside any enforced timeout**.
+  `git apply` and `ps` are likewise unbounded, so the "aggregate deadline"
+  does not cover them.
+* **The control verdict accepts any nonzero exit as success.** A
+  `mr-control` run that times out, or dies on an ImportError, is written as
+  `control-reddened` — indistinguishable from the control actually catching
+  the reintroduced defect. That is the identical error I made twice already:
+  reading `tail`'s exit as the suite's, and reading ImportErrors as R06
+  evidence. A control that fails for the wrong reason is not a control.
+* `mr-control` returning **0** — the control staying green, which means the
+  regression proves nothing — does **not** set `failed`, and leftover
+  processes do not affect the return status. So a green control or an
+  infrastructure failure can end as driver **rc=0** and **delete the export**
+  needed to diagnose it.
+
+The verdict must distinguish three outcomes, not two: the control reddened
+**for the expected reason** (the named assertions failed), the control stayed
+green (regression proves nothing), and the control failed for any other
+reason (infrastructure — the run is void, keep the export). Only the first is
+success.
+
+No rewrite until the independent review reports; racing it would produce a
+third draft reviewed against a moving target.
 
 **How each defect is addressed**
 
