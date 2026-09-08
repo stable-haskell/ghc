@@ -80,3 +80,78 @@ The four MEDIUMs from the same review: `_check_case_tag` on one path only,
 `check_plan` outside the recursion window, the tautological
 `check_slots_not_arity`, and the `Loader.identityOf` twin gap. Clause 2 of the
 freeze's §5 requires each **closed or declared with its measurement**.
+
+
+---
+
+# Corrections after the fresh review of 32d48784
+
+Five, all incorporated. Patches regenerated; both still `git apply --check`
+clean (`lower` 48+/4−, tests 61+/0−).
+
+## 1. The proposed class was appended AFTER `unittest.main()` — fixed
+
+`test_lower.py` ends with the `if __name__ == "__main__"` guard, so direct-file
+execution would not have discovered the new class. It now precedes the entry
+point. **[verified]** `python3 test_lower.py TerminatorAndTagValueTests` →
+`Ran 4 tests ... OK`.
+
+## 2. "All four tests fail" was wrong — the positive control passes
+
+**[verified]** exact result against current source: **5 failures across 3
+methods**, and the positive control **passes**.
+
+| method / subTest | current |
+|---|---|
+| `test_case_tags_equal_by_value_are_refused` (`7#`,`07#`) | FAIL |
+| … (`0#`,`-0#`) | FAIL |
+| … (`0#`,`00#`) | FAIL |
+| `test_terminating_ret_scrutinee_is_refused` | FAIL |
+| `test_terminating_scrutinee_without_binder_is_refused` | FAIL |
+| `test_distinct_tag_values_are_still_admitted` | **ok** |
+
+The positive control passing pre-repair is correct and required: it proves the
+suite is not simply refusing everything.
+
+## 3. The docstring claimed a test that does not exist — corrected
+
+It said "a differential test binds all three". **[verified]**
+`test_terminates_agree.py` binds `plan._terminates` and `Emit.terminates` —
+**two**. It does not know about `_ops_terminate`, which is a **third**
+implementation of the same rule bound by nothing. The docstring now declares
+that as a risk rather than asserting coverage. Binding all three needs a
+change to that test, which needs approval.
+
+## 4. The repair preempted an existing regression — fixed, assertion untouched
+
+The reviewer found that the new refusal fired **before** `_value_slot` in
+`BranchingCaseAsValueTests.test_branching_case_as_a_value_is_a_typed_refusal`
+(`test_lower.py:789-808`), which requires both "branching" and "value" in the
+diagnostic — and the new message has neither. A branching case's alts all
+terminate, so `_ops_terminate` was true and preempted the existing message.
+
+Fixed by **ordering, not by changing the assertion**: `_value_slot` runs first
+on both paths, so the existing diagnostic contract is preserved.
+**[verified]** `BranchingCaseAsValueTests` → `Ran 2 tests ... OK`, and the
+whole suite is unchanged against a control:
+
+    unpatched control : Ran 45 tests ... FAILED (errors=1)
+    patched           : Ran 49 tests ... FAILED (errors=1)
+
+The single error is identical in both — `ModuleNotFoundError: No module named
+'refuse'`, an artifact of the scratch tree, since the adapter lives outside
+`backend/`. **The patch adds four tests and breaks nothing.**
+
+## 5. The expected-99 claim is WITHDRAWN
+
+The reviewer finds the typed refusal defensible at the current kernel
+boundary, but on this IR contract a `Ret` becomes a method `OpReturn`, and no
+frontend `Expr` adapter establishes nested returns as continuation results.
+**So "the function returns 1 or 2 where the correct answer is 99" is not
+established** and is withdrawn.
+
+What survives: `lower()` accepts a shape whose continuation is unreachable and
+emits sequel ops after a terminator — reproduced. The *consequence* of that,
+in bytecode or in source semantics, is not established. HIGH 1 is therefore
+**not resolved** pending the final review; the patch is the proposed
+disposition, not a settled one.

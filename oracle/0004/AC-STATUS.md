@@ -282,3 +282,47 @@ Review 4's clean-code finding is pinned at `107e8eda`. **Repair 14** (`19743294`
 This goal's own record says a repair round needs its own review, and that
 applies to the repairs that follow a clean verdict as much as to the ones
 before it.
+
+
+## MEDIUMs from the review gate at 108 commits — declared, per §5 clause 2
+
+Clause 2 requires every MEDIUM **closed or declared with its measurement**.
+These four are declared. None is closed; each states what was measured so a
+later reader can re-derive the decision.
+
+* **M3 — `_check_case_tag` guards one path only.** Measured: exactly **one
+  call site** in `backend/` excluding tests (`lower.py:429`; the other two
+  hits are the definition and a docstring mention). `check_plan`,
+  `estimate_pool`, `encode_block` and `Emit.parseAll` do not re-derive it, so
+  a hand-built `Block` — the declared input type — carrying a `Double#` tag
+  reaches `Long.parseLong("2.0#")` and fails with a Java stack trace as its
+  refusal reason rather than at the typed gate.
+* **M4 — `check_plan` runs outside the raised recursion window.** Measured:
+  `emit.py:231` raises the limit and `:235` restores it, while `check_plan` is
+  called at `:290` — outside that window. `check_plan` reaches the recursive
+  `_terminates`. ~1500 nested `OpCase`s is under `MAX_EXPR_DEPTH = 4096`, so
+  not a refusable shape, and raises `RecursionError`, which both `plan.py` and
+  `lower.py` state is not an acceptable outcome.
+* **M5 — `check_slots_not_arity` cannot fail on production output.** Measured:
+  `_lower_body` sets `params = tuple(range(len(binding.slots)))`, so
+  `len(block.params) == len(binding.slots)` holds by construction for every
+  block `lower()` emits; the comparison restates its own constant. No
+  production caller — the only non-test references are the re-export at
+  `lowering/__init__.py:28,52`. **It must not be counted as coverage for the
+  `C5Unar.swapTup` unarisation trap** (Arity=1, two slots), which `_lower_body`
+  handles correctly on its own.
+* **M6 — `Loader.identityOf` omits two gates its Python twin applies.**
+  Measured by reading both: `names.parse_qualified` runs `LEAKY.search` first
+  and re-admits the recovered identity through `split_identity`;
+  `Loader.identityOf` does neither. Consequence on the refusal path: `Launch`
+  prints `identity=` + whatever `identityOf` returned, so a path-shaped token
+  can reach stdout, which `Launch`'s own class doc forbids.
+  `test_identity_agree.py` declares the leading-zero-shard split and pins it;
+  it does not mention the LEAKY or R2.3 splits, which are unobserved rather
+  than declared.
+
+**Also newly declared, introduced by the proposed repair:** `_ops_terminate`
+is a **third** implementation of a rule already written twice, and
+`test_terminates_agree.py` binds only the other two. Nothing detects drift
+between the new predicate and its twins. Binding all three requires a change
+to that test.

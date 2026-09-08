@@ -1,11 +1,9 @@
 --- a/backend/tests/test_lower.py
 +++ b/backend/tests/test_lower.py
-@@ -907,3 +907,65 @@
+@@ -905,5 +905,66 @@
+             sys.setrecursionlimit(old)
  
- if __name__ == "__main__":
-     unittest.main()
-+
-+
+ 
 +class TerminatorAndTagValueTests(unittest.TestCase):
 +    """Regression cover for the two HIGHs found by the review at 108 commits.
 +
@@ -66,3 +64,6 @@
 +                            ("8#", Ret((Lit("2#"),))),
 +                            ("__DEFAULT", Ret((Lit("3#"),))))))
 +        self.assertIsNotNone(lower(b, self.P))
++
+ if __name__ == "__main__":
+     unittest.main()

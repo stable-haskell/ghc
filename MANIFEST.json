@@ -34246,8 +34246,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 19608,
-      "sha256": "6ae9c094214e9b58825f35a6b4143efed965b2ce95ebd39663c8f1bb5b4da3b0"
+      "bytes": 22298,
+      "sha256": "bcf0b498a6d90dcf3ca29f86058313bf14cd34dc864a5ff2d4e5bff9628478cc"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34691,8 +34691,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPAIR-PROPOSAL.md",
-      "bytes": 3869,
-      "sha256": "7132386bba6718ea27c61bce925b1da6cfd3a54846e82c710e9921fb7754fe25"
+      "bytes": 7287,
+      "sha256": "d3500ec034b4d7b92001dde00f6ad1063b57f6faf4edb9e6e06f2cffe0ba5b97"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md",
@@ -34701,13 +34701,13 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/lower-high1-high2.patch",
-      "bytes": 3398,
-      "sha256": "4b6dcefd1ab0452f63d2a304c772a6dbc1db4c20aaa7ec6d0a44426c774b6c1c"
+      "bytes": 3525,
+      "sha256": "e3d98e5954746b7e36b421671bbbbd812808c41ac3f713b383f004b8f2c2e588"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/test-lower-regressions.patch",
-      "bytes": 3297,
-      "sha256": "9e03833aa83750c30bd1d2344c7cfbf301740d1e024fe3a9c876808124dd745d"
+      "bytes": 3337,
+      "sha256": "35750d5b520ebbbf049851200fbd28ec23dcc21abd95ddd9cc01a57be8db9197"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md",
