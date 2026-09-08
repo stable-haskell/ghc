@@ -78,7 +78,17 @@ def load_groups(path: Path) -> tuple[dict[int, str], list[str]]:
             continue
         # A legacy bare-string entry carries no verifiable identity. Fail
         # closed: record it so the verdict cannot be CLEAN, and never signal.
-        if not isinstance(name, dict) or not name.get("anchor"):
+        # Every field is type-checked here. A truthy non-string anchor made
+        # a later .split() raise, and a missing name made a later lookup
+        # raise -- so malformed evidence exited 1 instead of UNRESOLVED.
+        if not isinstance(name, dict):
+            problems.append(f"pgid {pgid} entry is "
+                            f"{type(name).__name__}, not an object")
+            continue
+        if not isinstance(name.get("name"), str):
+            problems.append(f"pgid {pgid} entry has no string 'name'")
+            continue
+        if not isinstance(name.get("anchor"), str) or not name["anchor"]:
             problems.append(f"pgid {pgid} has no ownership anchor; refusing "
                             f"to signal a group whose identity is unknown")
             continue
@@ -87,22 +97,23 @@ def load_groups(path: Path) -> tuple[dict[int, str], list[str]]:
 
 
 def owns_group(pgid: int, anchor: str) -> bool:
-    """Does this group still contain a process matching what we launched?
+    """Can this group be shown to be OURS? Currently: never.
 
-    PGIDs are reused. Membership proves the group exists; the anchor is what
-    makes it OURS. If this cannot be established the caller must refuse to
-    signal and report UNRESOLVED rather than kill a stranger.
+    The previous implementation reduced the recorded command to its
+    executable name and accepted any group containing it. That authenticates
+    nothing: an old `nix develop ...` entry matches ANY replacement group
+    running nix, and `sh ...` matches any unrelated shell. It also rejects
+    legitimate surviving grandchildren once a differently-named leader has
+    exited. It is executable-name matching, not creation identity, and the
+    reused-PGID counterexample survives it unchanged.
+
+    Rather than signal on an unsound predicate, this returns False until the
+    group-anchor design in OWNERSHIP-AND-DEADLINE-DESIGN.md is implemented
+    and reviewed. The consequence is deliberate and is not a silent
+    weakening: the reaper reports UNRESOLVED and names the pgids for a human
+    instead of killing something it cannot identify.
     """
-    try:
-        r = subprocess.run(["ps", "-o", "command=", "-g", str(pgid)],
-                           capture_output=True, text=True,
-                           timeout=CENSUS_BUDGET_S)
-    except (subprocess.TimeoutExpired, OSError):
-        return False
-    if r.returncode != 0:
-        return False
-    head = anchor.split()[0] if anchor.split() else anchor
-    return any(head in line for line in r.stdout.splitlines() if line.strip())
+    return False
 
 
 def incompleteness(attempt_dir: Path) -> list[str]:
@@ -177,8 +188,9 @@ def main(argv: list[str] | None = None) -> int:
                 if not owns_group(pgid, entry["anchor"]):
                     results[f"{name}:{pgid}"] = "ownership-unverified"
                     problems.append(
-                        f"pgid {pgid} is live but no member matches the "
-                        f"recorded anchor; not signalling a reused group")
+                        f"pgid {pgid} is live but its ownership cannot be "
+                        f"established; not signalling. Inspect it by hand: "
+                        f"ps -o pid=,command= -g {pgid}")
                     continue
                 if state == UNKNOWN:
                     # Do not signal a group we cannot see, and do not call it

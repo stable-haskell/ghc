@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7571,
+  "file_count": 7572,
   "files": [
     {
       "path": ".envrc",
@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 13546,
-      "sha256": "bf96fe91caebc6f8f80d7e71dfead534f21528b83b7cf6cd935e25b4a1791fca"
+      "bytes": 13882,
+      "sha256": "0c5999a28d45c7bd0024307c5e17a6665e5a4e7c1a8abe86cfb12b1d17dcdb51"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34536,8 +34536,13 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/BUDGET-REVISION-PROPOSAL.md",
-      "bytes": 26005,
-      "sha256": "dcb30add1a5b2ab470e7074cb9419e1436d1610562c332809617a477cb922d7e"
+      "bytes": 27401,
+      "sha256": "d65f0f1157e54267a09a6b748005f4a220626cf2941780527984e9d41933edd7"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/OWNERSHIP-AND-DEADLINE-DESIGN.md",
+      "bytes": 7415,
+      "sha256": "88de1b77e60ad48d0c674d01b6bfeb7e20c4d4d9dbffa7e1d7182ee0a4c488cb"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/REPORT.md",
@@ -34586,8 +34591,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/reap_leftovers.py",
-      "bytes": 9439,
-      "sha256": "7762e4b40fad55c5c849401a4c556369526db1af8c26fb12905c9ce18081ff77"
+      "bytes": 10250,
+      "sha256": "adb05acc4f6b84a7e7672a4a4044836f587f90c213be01737d1efcb0804bea38"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py",

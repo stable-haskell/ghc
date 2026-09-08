@@ -453,11 +453,16 @@ new and none is repaired:
   saved one; and no mask addresses a KILL of the controller before it
   publishes at all. Closing this needs a launch handshake or an owner
   independent of the controller. **Not designed yet.**
-* **HIGH stale PGID — addressed in source, unreviewed.** The ledger now
-  carries the launched command line as an ownership anchor, and the reaper
-  requires a live group member to match it before signalling; when it cannot,
-  it refuses and reports UNRESOLVED. Legacy anchorless entries are refused
-  the same way.
+* **HIGH stale PGID — STILL OPEN.** The command-line anchor I added was also
+  unsound: it reduced the record to its executable name and accepted any
+  group containing it, so an old `nix develop ...` entry authenticated **any**
+  replacement nix group and `sh ...` matched any shell. It also wrongly
+  refused legitimate grandchildren after a differently-named leader exited.
+  That is executable-name matching, not creation identity, and the original
+  reused-PGID counterexample survived it. `owns_group` now returns `False`
+  unconditionally: the reaper refuses to signal and reports UNRESOLVED,
+  naming the pgids for a human. Refusing to act is safe; killing a stranger
+  is not.
 * **MEDIUM post-status cancellation — addressed in source, unreviewed**, with
   one declared limit: the outer boundary's `write_status()` retry runs after
   `HardDeadline` has exited and is therefore **not bounded**. It is one small
@@ -477,3 +482,24 @@ spent. The correction was metadata-only and independently verified to
 preserve every tree, author, date and subject, so no gate-visible content
 changed — but that is an argument, not a gate run, and it is recorded as an
 outstanding obligation rather than waived.
+
+
+## A design, instead of a seventh patch
+
+Six consecutive repairs to ownership and the deadline each introduced a new
+defect. That is a pattern, not bad luck: each was a local patch to a
+predicate, and the predicates were unsound for reasons a patch cannot reach.
+
+`OWNERSHIP-AND-DEADLINE-DESIGN.md` states the two properties, the mechanism
+proposed for each, what the design explicitly does **not** solve, and fifteen
+adversarial cases to be written as tests **before** any implementation.
+
+The ownership mechanism is a group anchor holding a random 128-bit token in
+its argv, recorded in the ledger. A group is ours only if a live member
+carries that exact token. It survives leader exit, is exact rather than a
+substring of a shared executable name, and cannot be reproduced by a reused
+pgid, because the token was never on this machine before this attempt.
+
+**What is asked for is review of that document, not of more code.** If the
+mechanism is wrong it is far cheaper to say so now than after a seventh
+implementation.
