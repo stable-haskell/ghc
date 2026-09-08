@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7581,
+  "file_count": 7582,
   "files": [
     {
       "path": ".envrc",
@@ -34683,6 +34683,11 @@
       "path": "oracle/0004/evidence/2026-09-08-retry-budget-breach/REPORT.md",
       "bytes": 3471,
       "sha256": "b22c456d06dfd54ca7f9ee3b9b036bb86626103bd7116b8e9f1c6c1d3685841c"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-08-review-gate-1138/REPORT.md",
+      "bytes": 6201,
+      "sha256": "3934c458504c8832c21b0d805c9412e8d504d451c0f4a16d514ea375e3e90308"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-sandbox-measurements/REPORT.md",
