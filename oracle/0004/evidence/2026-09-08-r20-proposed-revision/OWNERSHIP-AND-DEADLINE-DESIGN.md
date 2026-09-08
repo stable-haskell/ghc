@@ -35,40 +35,28 @@ The common error: each test asks *"is something here that looks like what we
 launched?"* The question is *"is this the thing we launched?"* Resemblance is
 not identity, and every predicate above is a resemblance test.
 
-### The mechanism: a group anchor carrying an unforgeable token
+### The mechanism: a group anchor — **CONSTRUCTION BROKEN, UNDER REVIEW**
 
-At launch, the controller mints a random token — 128 bits, `secrets`, one per
-group — and starts an **anchor process** inside the new session whose only
-job is to hold that token in its `argv` and sleep until killed:
+The idea is a group anchor holding a random 128-bit token, recorded in the
+ledger; a group is ours iff some live member's argv carries that token as a
+whitespace-delimited field, compared by **equality, not containment** (a
+recorded token that is a prefix of a live one must not authorise — case 7).
 
-    sh -c 'exec sleep 2147483647' ghcjvm-anchor-<attempt-id>-<token>
+The concrete construction I proposed does not work. Interim review found:
 
-The token is recorded in the ledger with the pgid. A group is ours **iff**
-some live member's argv contains a whitespace-delimited field **equal** to the
-token. A reused pgid cannot reproduce it: the token was never on the machine
-before this attempt.
+* `sh -c 'exec sleep 2147483647' ghcjvm-anchor-<token>` puts the token in the
+  shell's `$0`, and **`exec` replaces argv** — so the surviving `sleep`
+  carries no token at all. The mechanism fails its own case 3;
+* a group-wide TERM kills the anchor **alongside** the cooperative work,
+  which leaves a TERM-ignoring grandchild alive with no surviving identity to
+  authorise the follow-up KILL. The anchor dies exactly when it is still
+  needed;
+* "the anchor is reaped last" was asserted with **no mechanism** behind it.
 
-**Equality, not containment.** The obvious implementation is
-`token in command_line`, and it is wrong: a recorded token that is a *prefix*
-of a live one — `…-G-abcdef` against `…-G-abcdef123456` — would authorise a
-group that is not ours. That is case 7, and it exists because containment is
-the natural thing to write. Split the command line on whitespace and compare
-fields for equality. Fixed-length tokens do not remove the need: the check
-must be equality regardless, or a later change to token length silently
-reopens it.
-
-Properties this has that the others do not:
-
-* it **survives leader exit**, because the anchor is not the leader and is
-  killed only by us or by the group signal;
-* it is **exact**, not a substring of a shared executable name;
-* it is **unforgeable**, because it is random per group;
-* it distinguishes **our** grandchildren from a stranger's, because the test
-  is on the group, not on any one process's name.
-
-Ordering: the anchor starts first and is reaped last, so the window in which
-the group exists without a verifiable identity is the anchor's own launch —
-which is Part 3's problem, not this one.
+I am not revising this until the complete ownership report arrives. Patching
+the construction now is what the last six rounds did, and reviewing a moving
+target is what made them expensive. The *property* in "The property" above
+stands; the mechanism for establishing it is open.
 
 ### Cost, stated
 
@@ -85,18 +73,46 @@ check. Both are inside the existing census budget.
 
 ### The rules
 
-1. One monotonic baseline, taken before argument parsing. Wall clock is
+1. **One monotonic baseline**, taken before argument parsing. Wall clock is
    forbidden: an NTP step or DST change moves it.
-2. Every phase is `term + grace <= remaining`. A phase too short to honour
-   its own grace is **refused**, never floored — flooring produced 31s of
-   spend against 5s of budget.
+2. Every phase satisfies `term + grace <= remaining`. A phase too short to
+   honour its own grace is **refused**, never floored — flooring produced 31s
+   of spend against a 5s budget.
 3. A budget computation is a **checked assignment**, never an argument
    substitution: a failing `$(...)` does not stop the command, and
-   `timeout 0` *disables* the timeout, so the guard produced an unbounded
-   job — the exact inverse of its purpose.
-4. Clock reads cannot be bounded by the budget they compute. Their cost is
-   **declared overhead**, ≤7s per call, and counted separately.
-5. Cancellation is its own verdict. It is never folded into pass or fail, and
+   `timeout 0` *disables* the timeout, so the guard produced an unbounded job
+   — the exact inverse of its purpose.
+4. **The shell computes no budgets.** This replaces the previous rule 4,
+   which excluded up to 7s per clock read without bounding how many reads
+   occur — so the "one budget, every path" claim did not hold, because the
+   overhead was unbounded in the number of calls.
+
+   The controller already has `time.monotonic()` for free, with no helper
+   process. So all dynamic budgeting lives there, and the shell issues only
+   **fixed constants**:
+
+       timeout --kill-after=K1 T1 python3 run_bounded.py ...
+       timeout --kill-after=K2 T2 python3 reap_leftovers.py ...
+
+   The all-path maximum is then `T1 + K1 + T2 + K2`, a sum of literals, with
+   no per-read overhead to account for. That is a finite stated cap rather
+   than an argument about how many times a clock was read.
+5. **Cleanup time is reserved at admission.** The budget is
+   `TOTAL = WORK + CLEANUP_RESERVE`, and a work phase is admitted only
+   against `remaining - CLEANUP_RESERVE`. Cleanup draws on the reserve, which
+   work can never consume.
+
+   The previous draft spent the whole budget on work and then promised
+   cleanup outside it. Case 11 asserted the first child is still reaped when
+   the budget expires between phases, and **phase refusal alone cannot
+   establish that** — refusing to start the second phase says nothing about
+   having time to reap the first. Reserving at admission is what makes case
+   11 true rather than hoped for.
+6. **Defined outcome when the reserve is also exhausted**: the run is
+   `UNRESOLVED`, the ledger records which groups were not reaped, and the
+   external owner is named in the output. Never CLEAN, and never a silent
+   best-effort.
+7. Cancellation is its own verdict. It is never folded into pass or fail, and
    never inferred from an exit status alone.
 
 ## Part 3 — What this design does NOT solve
