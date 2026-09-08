@@ -43,9 +43,19 @@ job is to hold that token in its `argv` and sleep until killed:
 
     sh -c 'exec sleep 2147483647' ghcjvm-anchor-<attempt-id>-<token>
 
-The token is recorded in the ledger with the pgid. A group is ours **iff** a
-live member's command line contains that exact token. A reused pgid cannot
-reproduce it: the token was never on the machine before this attempt.
+The token is recorded in the ledger with the pgid. A group is ours **iff**
+some live member's argv contains a whitespace-delimited field **equal** to the
+token. A reused pgid cannot reproduce it: the token was never on the machine
+before this attempt.
+
+**Equality, not containment.** The obvious implementation is
+`token in command_line`, and it is wrong: a recorded token that is a *prefix*
+of a live one — `…-G-abcdef` against `…-G-abcdef123456` — would authorise a
+group that is not ours. That is case 7, and it exists because containment is
+the natural thing to write. Split the command line on whitespace and compare
+fields for equality. Fixed-length tokens do not remove the need: the check
+must be equality regardless, or a later change to token length silently
+reopens it.
 
 Properties this has that the others do not:
 
