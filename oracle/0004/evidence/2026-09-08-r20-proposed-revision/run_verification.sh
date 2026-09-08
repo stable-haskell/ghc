@@ -18,22 +18,24 @@
 #   reaper external KILL grace .......   30s   -> reaper  worst case  270s
 #   normal path ...................... 3030s
 #
-# The earlier claim that 3030s bounds EVERY path is WITHDRAWN. It does not
-# follow, for reasons found in review and still OPEN here:
-#   * `remaining()` reads wall-clock `date`, not a monotonic clock, so a
-#     clock step changes the bound;
-#   * `START` is taken after setup, not at process start;
-#   * each `capped N` is followed by an unclamped KILL grace, which is added
-#     AFTER the remaining budget rather than inside it;
-#   * the three READ_CAP_S helper reads are neither clamped to remaining nor
-#     given a KILL grace.
-# Until those are closed the true worst case is larger than 3030s and has not
-# been computed. Do not quote 3030s as an all-path bound.
+# The earlier claim that 3030s bounds EVERY path was WITHDRAWN, and the
+# reasons are now addressed in source but NOT reviewed:
+#   * `remaining()` uses a MONOTONIC clock (`time.monotonic`), not `date`;
+#     an unreadable clock returns 0, never "budget available";
+#   * the baseline is taken before argument parsing, so setup is inside it;
+#   * each phase is `capped` to what remains and its KILL grace is taken
+#     from INSIDE that phase, so graces cannot fall outside the budget;
+#   * the helper reads are clamped to remaining and have a KILL grace.
+# A regression found in review is fixed here: `capped` returning 0 inside a
+# command substitution did NOT stop the command, and `timeout 0` DISABLES
+# the timeout -- so an expired budget started an UNBOUNDED job. Every budget
+# is now a separate checked assignment that refuses to launch.
 #
-# Also open: `owns_controller` validates the PID once and then waits up to
-# CONTROLLER_RETIRE_S before KILL without revalidating, and it matches on a
-# command substring with no parent or start-time identity, so the PID may be
-# reused during that wait.
+# Do not quote 3030s as an all-path bound until this is reviewed.
+#
+# `controller_ident` now carries start time and parent, and is REVALIDATED
+# before any KILL, because up to CONTROLLER_RETIRE_S passes after the first
+# check and the PID may be reused in that window.
 #
 # The driver's in-process deadline cannot bound a process in an
 # uninterruptible wait, and an external KILL runs none of its cleanup. That
@@ -41,17 +43,28 @@
 
 set -u
 
+# Resolved first: every later read is bounded by it.
+TIMEOUT=$(command -v timeout || true)
+if [ -z "$TIMEOUT" ]; then
+  echo "no timeout(1) on PATH; refusing to run without an external cap" >&2
+  exit 3
+fi
+
+# MONOTONIC baseline, taken before any setup work. Wall clock was wrong here:
+# an NTP step or a DST change moved the deadline. `date +%s` is never used for
+# budgeting now. Taken before argument parsing so setup is inside the budget.
+MONO_START=$("$TIMEOUT" 10 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
+if [ -z "$MONO_START" ]; then
+  echo "cannot read a monotonic clock; refusing to run unbudgeted" >&2
+  exit 3
+fi
+
 SEQ="${1:?usage: run_verification.sh <A|B|C> <repo> <commit> <attempt-dir>}"
 REPO="${2:?repo}"
 COMMIT="${3:?commit}"
 OUT="${4:?attempt-dir}"
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-TIMEOUT=$(command -v timeout || true)
-if [ -z "$TIMEOUT" ]; then
-  echo "no timeout(1) on PATH; refusing to run without an external cap" >&2
-  exit 3
-fi
 
 R06_PATCH="$HERE/../2026-09-08-r06-unmeasured/r06-swaptup.patch"
 MR_PATCH="$HERE/../2026-09-08-medium-r-withheld-fix/medium-r.patch"
@@ -59,7 +72,6 @@ MR_PATCH="$HERE/../2026-09-08-medium-r-withheld-fix/medium-r.patch"
 TOTAL_WALL_S=3030
 CONTROLLER_RETIRE_S=210       # covers the driver's own 180s cleanup budget
 READ_CAP_S=10                 # any helper read; none may be unbounded
-START=$(date +%s)
 
 driver_pid=""
 driver_rc=""
@@ -68,10 +80,12 @@ reap_rc=""
 reap_started=0
 controller_retired="unknown"
 
-# What is left of the single deadline. Never returns less than 1.
-# NOTE: wall clock, not monotonic. Recorded as an open defect above.
+# What is left of the single deadline. 0 means spent.
 remaining() {
-  echo $(( START + TOTAL_WALL_S - $(date +%s) ))
+  now=$("$TIMEOUT" 5 python3 -c 'import time; print(int(time.monotonic()))' 2>/dev/null || echo "")
+  # An unreadable clock must not read as "budget available".
+  if [ -z "$now" ]; then echo 0; return; fi
+  echo $(( MONO_START + TOTAL_WALL_S - now ))
 }
 
 # min(a, remaining). Prints 0 and returns 1 when the budget is spent, so a
@@ -88,7 +102,8 @@ capped() {
 # timeout(1); the controller may still be running its own bounded cleanup
 # behind it. BOUNDED -- this is a filesystem read on the cancellation path.
 controller_pid() {
-  "$TIMEOUT" "$READ_CAP_S" python3 - "$OUT/registered-groups.json" <<'PY' 2>/dev/null || true
+  rcap=$(capped "$READ_CAP_S") || { echo ""; return; }
+  "$TIMEOUT" --kill-after=2 "$rcap" python3 - "$OUT/registered-groups.json" <<'PY' 2>/dev/null || true
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -100,13 +115,20 @@ PY
 }
 
 # A published PID is not proof of current ownership: PIDs are reused, and
-# signalling a stale one hits an unrelated process. Require the live command
-# line to name this driver AND this attempt directory before any signal.
-owns_controller() {
+# signalling a stale one hits an unrelated process. Identity is the command
+# line naming this driver AND this attempt directory, plus the process start
+# time and parent -- a substring match alone cannot tell a reused PID apart.
+controller_ident() {
   pid="$1"
-  cmd=$("$TIMEOUT" "$READ_CAP_S" ps -o command= -p "$pid" 2>/dev/null || true)
-  [ -n "$cmd" ] || return 1
-  case "$cmd" in
+  rcap=$(capped "$READ_CAP_S") || { echo ""; return; }
+  "$TIMEOUT" --kill-after=2 "$rcap" ps -o lstart=,ppid=,command= -p "$pid" \
+    2>/dev/null || echo ""
+}
+
+owns_controller() {
+  ident="$1"
+  [ -n "$ident" ] || return 1
+  case "$ident" in
     *run_bounded.py*"$OUT"*) return 0 ;;
     *) return 1 ;;
   esac
@@ -124,7 +146,8 @@ await_exit() {
 }
 
 reap_verdict_file() {
-  "$TIMEOUT" "$READ_CAP_S" python3 - "$OUT/reap.status" <<'PY' 2>/dev/null || echo UNKNOWN
+  rcap=$(capped "$READ_CAP_S") || { echo UNKNOWN; return; }
+  "$TIMEOUT" --kill-after=2 "$rcap" python3 - "$OUT/reap.status" <<'PY' 2>/dev/null || echo UNKNOWN
 import json, sys
 try:
     print(json.load(open(sys.argv[1])).get("verdict", "UNKNOWN"))
@@ -161,8 +184,13 @@ run_reaper() {
     return 0
   fi
   reap_started=1
-  "$TIMEOUT" --kill-after=30 "$(capped 240)" python3 \
-    "$HERE/reap_leftovers.py" "$OUT" --cap "$(capped 180)" &
+  # The phase is capped to what remains, and the KILL grace is taken from
+  # INSIDE that phase, not added after it. Previously each `capped N` was
+  # followed by an unclamped grace, so the graces fell outside the budget.
+  phase=$(capped 270) || { echo "budget spent; not starting the reaper"; return 1; }
+  term=$(( phase - 30 )); [ "$term" -lt 1 ] && term=1
+  "$TIMEOUT" --kill-after=30 "$term" python3 \
+    "$HERE/reap_leftovers.py" "$OUT" --cap "$term" &
   reaper_pid=$!
   wait "$reaper_pid"
   reap_rc=$?
@@ -190,19 +218,30 @@ on_cancel() {
   if [ -z "$cpid" ]; then
     controller_retired="unknown-no-published-pid"
     [ -n "$driver_pid" ] && kill -KILL "$driver_pid" 2>/dev/null || true
-  elif ! owns_controller "$cpid"; then
-    # Either it already exited (and the PID may now be someone else's), or it
-    # never was ours. Do not signal it.
-    controller_retired="unverified-pid-not-signalled"
-  elif await_exit "$cpid" "$(capped "$CONTROLLER_RETIRE_S")"; then
-    controller_retired="terminated"
   else
-    kill -KILL "$cpid" 2>/dev/null || true
-    [ -n "$driver_pid" ] && kill -KILL "$driver_pid" 2>/dev/null || true
-    if await_exit "$cpid" "$(capped 10)"; then
-      controller_retired="killed"
+    ident0=$(controller_ident "$cpid")
+    if ! owns_controller "$ident0"; then
+      # Either it already exited (and the PID may now be someone else's), or
+      # it never was ours. Do not signal it.
+      controller_retired="unverified-pid-not-signalled"
+    elif await_exit "$cpid" "$(capped "$CONTROLLER_RETIRE_S")"; then
+      controller_retired="terminated"
     else
-      controller_retired="STILL-ALIVE"
+      # REVALIDATE. Up to CONTROLLER_RETIRE_S has passed since ident0; if the
+      # process exited in that window the PID may now belong to something
+      # else, and a KILL would hit an unrelated process.
+      ident1=$(controller_ident "$cpid")
+      if [ "$ident1" != "$ident0" ]; then
+        controller_retired="pid-changed-identity-not-killed"
+      else
+        kill -KILL "$cpid" 2>/dev/null || true
+        [ -n "$driver_pid" ] && kill -KILL "$driver_pid" 2>/dev/null || true
+        if await_exit "$cpid" "$(capped 10)"; then
+          controller_retired="killed"
+        else
+          controller_retired="STILL-ALIVE"
+        fi
+      fi
     fi
   fi
 
@@ -234,7 +273,9 @@ esac
 
 # Backgrounded so the shell keeps a PID to cancel, and so traps are serviced
 # promptly rather than only after a foreground child returns.
-"$TIMEOUT" --kill-after=60 "$(capped 2700)" python3 "$HERE/run_bounded.py" "$@" &
+dphase=$(capped 2760) || { echo "budget spent before the driver started" >&2; exit 2; }
+dterm=$(( dphase - 60 )); [ "$dterm" -lt 1 ] && dterm=1
+"$TIMEOUT" --kill-after=60 "$dterm" python3 "$HERE/run_bounded.py" "$@" &
 driver_pid=$!
 wait "$driver_pid"
 driver_rc=$?

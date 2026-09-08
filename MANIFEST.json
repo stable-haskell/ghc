@@ -34596,8 +34596,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh",
-      "bytes": 9168,
-      "sha256": "4588a6cdd4bcfd0393632511a99ce0b923669ffd7e47327fa06d6effd2a6f16e"
+      "bytes": 11253,
+      "sha256": "64966474cadb65bf7fcae1ca8d179bf6bb40290a8b42bb4896570a8737714c27"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md",
