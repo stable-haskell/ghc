@@ -6889,10 +6889,11 @@ e010b42524dcc5d2beb9e3a89a53ea31fa1a23d3002e4f42dcf931d45bef8cb2  oracle/0004/ev
 f339cfc8e4007a1173aee2f7001a7a60542df78e99717578dee1e82527f6c0b6  oracle/0004/evidence/2026-09-08-gate-run-3-slice1/RAW-LOG-SHA256.txt
 3443ae679ed2447f1d31c708223ee2480e63bcc007e88415697d042bea3cc359  oracle/0004/evidence/2026-09-08-gate-run-3-slice1/REPORT.md
 5db1e786b1ad28b84bfc1b8181427202df2f81f587f28f8f0fd8f711bad7bf9c  oracle/0004/evidence/2026-09-08-gate-run-3-slice1/gate-run-3.log.gz
-1928c44ebc4694582623dc41aa741e5a360ea4a93d98581f047cf81e9d38508a  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md
-2d7f5c0d04b1000ad86f96943a1c9e9ade478d0ce8bdd4d431e6f03dc7bca1c2  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch
+21b136a1dae2c235314403d2f0659ca50f99249133da0298b84335ff5e41c077  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/REPORT.md
+31888240baf432e3ef949c0fa8d5ac6ef23f222fc523270cf9b0651435d50740  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/medium-r.patch
 f351b6f6c0176c274d2c9cb0803b8aa435f7757b509fdc7cf9465c7520a66ec1  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-INCOMPLETE.patch
 c34f8737ba03911060603da19491c9c339614e47ac85ee3286347fa141a878c3  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v2-NO-CALLSITE.patch
+2d7f5c0d04b1000ad86f96943a1c9e9ade478d0ce8bdd4d431e6f03dc7bca1c2  oracle/0004/evidence/2026-09-08-medium-r-withheld-fix/superseded/medium-r-v3-NO-REGRESSION.patch
 749dda1b9bcbf7f2c6443f77ce8a85dd5264a973ba133a2781a491fa7e964ce4  oracle/0004/evidence/2026-09-08-r06-unmeasured/REPORT.md
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.exit
 22f8f1478c265977ffd9a988b01a24a2ed837b0cc613feab1cb9b6aacffaad7a  oracle/0004/evidence/2026-09-08-r06-unmeasured/narrow.log

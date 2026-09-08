@@ -75,7 +75,79 @@
          self.assertNotIn('(subpath "/private/var/folders")', profile)
          self.assertNotIn('(subpath "/private/tmp")', profile)
          prof = self.work / "ac9-write.sb"
-@@ -1178,7 +1208,9 @@
+@@ -1172,13 +1202,81 @@
+         self.assertFalse(outside2.exists())
+         self.assertEqual(workwrite.stat().st_size, 1)
+ 
++    def test_the_trust_anchors_are_not_writable_but_scratch_is(self) -> None:
++        """MEDIUM-R's actual claim: cp/ and the .sb profile resist writes.
++
++        The point of moving writes into a scratch subdirectory is that a
++        sandboxed child can no longer truncate ``cp/ghcjvm/runtime/
++        Launch.class`` -- the classpath the NEXT launch loads -- nor rewrite
++        the ``.sb`` profile that launch is given. Measured before the fix:
++        Launch.class went 6484 bytes -> 1, and a two-launch sequence rewrote
++        the profile to ``(allow default)`` so the second listed the home
++        (count=252).
++
++        Relocating a rule is not evidence the weakness is closed. This
++        attempts the two writes that matter and requires both to FAIL, with
++        an adjacent control writing into scratch that must SUCCEED under the
++        same profile -- without which the test could pass by denying
++        everything.
++
++        Does NOT cover: writes through a hard link planted from outside by a
++        same-user actor, which a path-based allow cannot see (declared).
++        """
++        scratch = self.work / "wscratch"
++        scratch.mkdir(exist_ok=True)
++        launch_class = self.cp / "ghcjvm" / "runtime" / "Launch.class"
++        self.assertTrue(launch_class.is_file(), launch_class)
++        before = launch_class.stat().st_size
++
++        prof = self.work / "anchors.sb"
++        prof.write_text(
++            _sandbox_profile(self.work, write_scratch=scratch),
++            encoding="utf-8",
++        )
++        profile_before = prof.stat().st_size
++
++        dest = self.work / "anchors.class"
++        dest.write_bytes(self.writeplant)
++        r = subprocess.run(
++            [
++                SANDBOX_EXEC, "-f", str(prof), JAVA,
++                "-Djava.io.tmpdir=" + str(self.work),
++                "-Xverify:all",
++                # write  -> the classpath the next launch loads
++                "-Dghcjvm.probe.write=" + str(launch_class),
++                # write2 -> the profile this launch was given
++                "-Dghcjvm.probe.write2=" + str(prof),
++                # workwrite -> the allowed control, inside scratch
++                "-Dghcjvm.probe.workwrite=" + str(scratch / "allowed.bin"),
++                "-cp", str(self.cp),
++                "ghcjvm.runtime.Launch",
++                "--bytes", str(dest),
++                "--name", "ghcjvm.plant.PlantSandboxWrite",
++                "--method", "run$s0",
++            ],
++            capture_output=True, text=True, env=_child_env(),
++            cwd=str(self.work),
++        )
++        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
++        self.assertEqual(_field(r.stdout, "write"), "fail", r.stdout)
++        self.assertEqual(_field(r.stdout, "write2"), "fail", r.stdout)
++        # The control: the same profile still permits the scratch write.
++        self.assertEqual(
++            _field(r.stdout, "workwrite"), "ok bytes=1", r.stdout
++        )
++        # Byte-level: neither anchor changed.
++        self.assertEqual(launch_class.stat().st_size, before)
++        self.assertEqual(prof.stat().st_size, profile_before)
++
+     def test_omit_work_write_denies_the_work_write_plant(self) -> None:
+         """Drop-one: the work write allow is the only write entry.
+ 
          emit+Launch needs no writes (measured). The plant is the
          workload that makes this entry load-bearing.
          """
@@ -86,7 +158,7 @@
          dest = self.work / "omit-write.class"
          dest.write_bytes(self.writeplant)
          java_args = [
-@@ -1204,10 +1236,12 @@
+@@ -1204,10 +1302,12 @@
  
          omitted = self.work / "omit-w.sb"
          omitted.write_text(
