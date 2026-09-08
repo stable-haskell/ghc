@@ -6921,7 +6921,7 @@ cd6809e529d769e2537fa1c365eaef79e3a704a94330b79f70629c3e4d20f102  oracle/0004/ev
 7bbc4e83d515616a56bd3b90b795e50f7bff705e2bacd3a62fe8051b736b1187  oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch
 adb05acc4f6b84a7e7672a4a4044836f587f90c213be01737d1efcb0804bea38  oracle/0004/evidence/2026-09-08-r20-proposed-revision/reap_leftovers.py
 06ea2622c4b5740bcecdd9d76fb2ee8a44bc52bd73fc53eca1b0cf83b9b7f7a7  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_bounded.py
-30623f4ee76b6da86b6265d34355098e8c3c765b850f674f22d70e4b0beaae54  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
+8d64a5d96730ce187ebada647437159c2e36cda3d7903ca3bfd2fff6efca7dc9  oracle/0004/evidence/2026-09-08-r20-proposed-revision/run_verification.sh
 795e3c7cb4958217a543d5700f7e731db1cdfc768b2d6c48f8dffb41a51f2c6c  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/driver-REJECTED.md
 46882a4754ed2443454133a49a7e8c87e556cdccd1535dcb550bc7d90a460ecf  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-BROAD-UNSAFE.patch
 e174cd15b8a1c3da61c3c2b728b08770a98d405ac3a936cb0ec2ab29c12df45b  oracle/0004/evidence/2026-09-08-r20-proposed-revision/superseded/r20-narrowed-PROSE-NONTERMINATING.txt

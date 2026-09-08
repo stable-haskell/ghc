@@ -33,9 +33,10 @@
 #
 # Do not quote 3030s as an all-path bound until this is reviewed.
 #
-# `controller_ident` now carries start time and parent, and is REVALIDATED
-# before any KILL, because up to CONTROLLER_RETIRE_S passes after the first
-# check and the PID may be reused in that window.
+# The controller is no longer signalled by this wrapper at all, and
+# `controller_ident`/`CONTROLLER_RETIRE_S` are deleted. See the deletion note
+# further down: the wrapper never parented the controller, so it never had an
+# identity for it to revalidate.
 #
 # The driver's in-process deadline cannot bound a process in an
 # uninterruptible wait, and an external KILL runs none of its cleanup. That
@@ -130,7 +131,12 @@ launch_term() {
 #
 # Containment does not come from here. It comes from the driver's own
 # `timeout --kill-after=60` and the reaper's, both of which are in source
-# below. Deleting these costs cancellation LATENCY, not containment.
+# below. Deleting these costs cancellation LATENCY, not containment -- and
+# the magnitude is large, so it is stated rather than waved at: the old path
+# escalated within roughly 490s, this one blocks on the driver's own bound of
+# `dterm + 60` (about 2820s) plus the reaper's 270s. With INT/TERM/HUP masked
+# for that whole window, only SIGKILL escapes it. That is the price of not
+# signalling a number this process cannot own.
 
 reap_verdict_file() {
   rcap=$(launch_term "$READ_CAP_S" 2) || { echo UNKNOWN; return; }
@@ -157,6 +163,15 @@ run_reaper() {
       # case at a site nobody had noticed.
       wait "$reaper_pid" 2>/dev/null
       reap_rc=$?
+      if [ "$reap_rc" -eq 127 ]; then
+        # Same as the driver case: the interrupted wait consumed the status.
+        # Report unresolved rather than reading reap.status in its place --
+        # substituting the artefact for the outcome is the defect this whole
+        # driver exists to avoid.
+        echo "reaper status unavailable (already reaped); reporting unresolved"
+        reap_rc=2
+      fi
+      echo "reaper_pid=$reaper_pid (awaited in flight) reap_rc=$reap_rc"
       reaper_pid=""
       # Evidence is checked SEPARATELY and can only make things worse.
       reap_evidence=$(reap_verdict_file)
@@ -164,7 +179,6 @@ run_reaper() {
         echo "reaper exited 0 but reap.status says $reap_evidence"
         reap_rc=2
       fi
-      echo "reaper_pid=$reaper_pid (awaited in flight) reap_rc=$reap_rc"
     fi
     return 0
   fi
@@ -195,10 +209,16 @@ on_cancel() {
   # cleanup is still running.
   trap '' INT TERM HUP
 
-  # The TERM is the FIRST statement, before any command substitution. The
-  # shell reaps children at every `$( )`, and once a pid is reaped the number
-  # is free for reuse -- so a signal issued after a substitution may land on
-  # a stranger. This is the only signal the wrapper sends.
+  # The TERM is the FIRST statement, before any command substitution, and it
+  # is the only signal this wrapper sends.
+  #
+  # NARROWS, does not close: an earlier version of this comment said the
+  # shell reaps "at every $( )", implying the ordering closes the reuse
+  # window. It does not. macOS /bin/sh reaps asynchronously in its SIGCHLD
+  # handler, so the pid can be released at any point, not only at a
+  # substitution. Going first shrinks the window to sub-millisecond; it does
+  # not eliminate it, and this signal can still in principle land on a
+  # stranger. Closing it needs a capability the wrapper does not have.
   if [ -n "$driver_pid" ]; then
     kill -TERM "$driver_pid" 2>/dev/null || true
   fi
@@ -208,8 +228,17 @@ on_cancel() {
   # never parented it, so it has no identity for it. The driver's own
   # `timeout --kill-after=60` bounds it.
   if [ -n "$driver_pid" ]; then
+    # This runs INSIDE the trap that interrupted the wait at the bottom of
+    # the file. If that wait already consumed the status, `wait` here returns
+    # 127 for "not a known child" -- which is not a status and must never be
+    # recorded as one. A real 127 (command not found) is folded in with it
+    # deliberately: both mean "no trustworthy driver result", and the safe
+    # reading of an unavailable result is UNRESOLVED, not CANCELLED.
     wait "$driver_pid" 2>/dev/null
     driver_rc=$?
+    if [ "$driver_rc" -eq 127 ]; then
+      driver_rc=""       # no status available; do not fabricate one
+    fi
     driver_pid=""        # waited for: never signal this number again
   fi
   run_reaper
