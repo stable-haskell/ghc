@@ -114,9 +114,11 @@ was a scratch-layout artifact, not an open question.
 unpatched tree are exactly the six new negative controls (the tag test
 contributing three subTests). Nothing else in the module changes state.
 
-The twin differential guard is unaffected in both directions:
+The twin differential guard is unaffected in both directions, and it **ran
+rather than skipped** — see the Evidence status section for its exact command,
+counts and skip status:
 
-    tests.test_terminates_agree   unpatched: OK    patched: OK
+    tests.test_terminates_agree   unpatched: Ran 2 ... OK    patched: Ran 2 ... OK
 
 Still not run, and not required for this decision: the corpus checks and the
 full gate. No infrastructure retry was spent.
@@ -126,11 +128,35 @@ full gate. No infrastructure retry was spent.
 **Reproduced:** `lower()` accepts these shapes and emits sequel ops after a
 terminating op, observed by running it against both trees.
 
-**Static trace, NOT reproduced:** every claim about resulting *bytecode*. No
-`javac`, no JVM, no `Emit` run. Whether HIGH 1 would yield a wrong answer or a
+**Correction — the blanket "no javac, no JVM, no Emit run" was stale.**
+`test_terminates_agree` *does* compile and execute Java, and it **ran, it did
+not skip**, in both trees:
+
+    PYTHONPATH=patches/ghc/adapter python3 -m unittest tests.test_terminates_agree -v
+
+    scratch tree : Ran 2 tests in 4.019s ... OK    (both `... ok`, 0 skipped)
+    main checkout: Ran 2 tests in 4.329s ... OK    (both `... ok`, 0 skipped)
+
+It calls `compile_skeleton` (`:127`), `javac`s `plant/PlantTerminates.java`
+(`:128-129`) and launches `java -cp … ghcjvm.plant.PlantTerminates` (`:147-148`).
+The ~4s runtime is consistent with a real toolchain invocation; a pure-Python
+test in this module runs in milliseconds. Note `.cache/` is absent from **both**
+trees, so the silent-skip trap the goal file warns about did not apply here —
+verified by the per-test `... ok` lines and a zero skip count, not inferred
+from the summary.
+
+So `Emit`, `javac` and the JVM **were** exercised — by the twin differential
+guard, which passes unchanged in both directions.
+
+**Scoped statement of what is NOT reproduced:** the original HIGH 1
+reproducer has never been **emitted, verified or executed**. No `Emit` run, no
+`javac`, no JVM for *that* IR. Whether it would yield a wrong answer or a
 verifier rejection is unestablished, and the earlier "returns 1 or 2 where the
 answer is 99" claim is **withdrawn** — the IR contract does not establish
 nested returns as continuation results.
+
+**Reproduced, to be exact:** that `lower()` accepts the shapes and emits sequel
+ops after a terminating op, observed by running `lower()` against both trees.
 
 ## What remains blocked
 
