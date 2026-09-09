@@ -40,7 +40,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from lowering.ir import (
+from lowering.ir import (  # noqa: F401
+    terminates,
     Block,
     Join,
     Op,
@@ -195,24 +196,12 @@ def _group_cost(ops: list[Op], joins: tuple[Join, ...], continuing: bool) -> int
     return n
 
 
-def _terminates(ops: list[Op] | tuple[Op, ...]) -> bool:
-    """True when control cannot fall through the last op.
-
-    Twin of the emitter's terminates() in backend/emit. Change both together.
-    OpCase terminates only if every alternative terminates. The op
-    kind is not that property: a DEFAULT alt of APPLY then more
-    block ops is a fall-through.
-    """
-    if not ops:
-        return False
-    last = ops[-1]
-    if isinstance(last, (OpReturn, OpJump)):
-        return True
-    if isinstance(last, OpCase):
-        if not last.alts:
-            return False
-        return all(_terminates(body) for _tag, body in last.alts)
-    return False
+# Re-exported so `from split.plan import _terminates` keeps working -- notably
+# `tests/test_terminates_agree.py`, which binds the Python rule to the Java
+# one. The implementation lives in `lowering.ir`; this module had its own copy
+# and a third appeared in `lower.py`, which is how three implementations of one
+# rule came to exist with only two of them bound.
+_terminates = terminates
 
 
 def _rename(block: Block, shard: int) -> str:

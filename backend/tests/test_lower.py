@@ -1011,5 +1011,70 @@ class TerminatorAndTagValueTests(unittest.TestCase):
                             ("__DEFAULT", Ret((Lit("3#"),))))))
         self.assertIsNotNone(lower(b, self.P))
 
+class RoundBTests(unittest.TestCase):
+    """Three defects Round A left declared, each independently motivated.
+
+    Negative controls: each fails when the defect is reintroduced.
+    """
+
+    P = "0" * 64
+
+    def test_no_dead_return_after_a_terminating_alt_body(self):
+        """LOW, declared. The alt and join sites tested only
+        `(OpReturn, OpJump)`, so an alt body ending in a terminating `OpCase`
+        got a dead `OpReturn` appended. `_lower_body` already tested for
+        `OpCase` too -- same file, same author -- so this was an oversight.
+        The precise predicate is `terminates`, which the alternatives now use.
+        """
+        b = Binding(identity="C1Prim.nestedAlt", slots=("x",),
+            body=Case(SlotRef("x"), alts=(
+                ("0#", Case(SlotRef("x"), alts=(
+                    ("0#", Ret((Lit("1#"),))),
+                    ("__DEFAULT", Ret((Lit("2#"),)))))),
+                ("__DEFAULT", Ret((Lit("3#"),))))))
+        from lowering.ir import OpCase
+        blk = lower(b, self.P)
+        outer = blk.body[-1]
+        inner_body = outer.alts[0][1]
+        self.assertIsInstance(inner_body[-1], OpCase,
+            f"dead op appended after a terminating OpCase: "
+            f"{[type(o).__name__ for o in inner_body]}")
+
+    def test_terminating_scrutinee_diagnostic_names_the_terminator(self):
+        """LOW, declared. A `Jump`/`Ret` scrutinee yields `dests=()`, so
+        `_value_slot` fired first and reported "a branching case cannot be
+        used as a value" -- the wrong name for a shape that is not a branching
+        case. A genuine terminator must report as one; a branching case must
+        keep its own diagnostic (pinned at test_branching_case_as_a_value...).
+        """
+        b = Binding(identity="C1Prim.jumpDiag", slots=("x",),
+            joins=(JoinBinder("k", ("v",), Ret((SlotRef("v"),))),),
+            body=Case(scrutinee=Jump("k", (SlotRef("x"),)),
+                      alts=(("__DEFAULT", Ret((Lit("5#"),))),), bound="y"))
+        with self.assertRaises(Refusal) as cm:
+            lower(b, self.P)
+        msg = str(cm.exception).lower()
+        self.assertIn("unreachable", msg)
+        self.assertNotIn("branching", msg)
+
+    def test_one_python_terminates_implementation(self):
+        """MEDIUM, declared. The repair added a THIRD implementation of a rule
+        already written twice. `test_terminates_agree` binds only
+        `plan._terminates` and `Emit.terminates`, so the new one was unbound.
+        Consolidated: the lowerer and the planner must be the SAME object, so
+        the existing differential test covers both.
+        """
+        from lowering import ir
+        from split.plan import _terminates
+        self.assertIs(_terminates, ir.terminates)
+        # `lowering/__init__.py` re-exports the `lower` FUNCTION, which
+        # shadows the module name on the package object -- so both
+        # `from lowering import lower` and `import lowering.lower` yield the
+        # function. sys.modules is the only reliable handle on the module.
+        import sys
+        lower_mod = sys.modules["lowering.lower"]
+        self.assertIs(lower_mod.terminates, ir.terminates)
+
+
 if __name__ == "__main__":
     unittest.main()

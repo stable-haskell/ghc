@@ -219,3 +219,31 @@ class Block:
     params: tuple[int, ...]
     body: tuple[Op, ...]
     joins: tuple[Join, ...] = ()
+
+
+def terminates(ops: "list[Op] | tuple[Op, ...]") -> bool:
+    """True when control cannot fall through the last op.
+
+    THE canonical Python implementation. Its only twin is the emitter's
+    `terminates()` in `backend/emit/Emit.java`, and
+    `tests/test_terminates_agree.py` binds the two differentially.
+
+    It lives here, rather than in `split.plan` or `lowering.lower`, because
+    both need it and a rule written twice in one language drifts. An earlier
+    repair added a third copy in `lower.py`, which the differential test did
+    not know about; consolidating here removed it.
+
+    `OpCase` terminates only if EVERY alternative terminates. The op kind is
+    not that property: a DEFAULT alt of APPLY followed by more block ops is a
+    fall-through.
+    """
+    if not ops:
+        return False
+    last = ops[-1]
+    if isinstance(last, (OpReturn, OpJump)):
+        return True
+    if isinstance(last, OpCase):
+        if not last.alts:
+            return False
+        return all(terminates(body) for _tag, body in last.alts)
+    return False

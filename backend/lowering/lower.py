@@ -52,6 +52,7 @@ from naming.names import Refusal as NameRefusal
 from naming.names import name_entity
 
 from .ir import (
+    terminates,
     ADMITTED_FORMS,
     ALLOW_FOREIGN,
     DENIED_FORMS,
@@ -322,30 +323,6 @@ def _is_strict_seq(expr: Case) -> bool:
     return len(expr.alts) == 1 and expr.alts[0][0] == "__DEFAULT"
 
 
-def _ops_terminate(ops: tuple[Op, ...]) -> bool:
-    """Does this op sequence leave no fall-through edge?
-
-    The property `_value_slot` was asked to stand in for. Emptiness of `dests`
-    is an enumerated proxy: false for `Ret`, and never consulted at all when a
-    `Case` has no binder, since `Case.bound` defaults to None.
-
-    DECLARED RISK, not coverage. This is a THIRD implementation of a rule
-    already written twice -- `plan.py:_terminates` and `Emit.terminates`.
-    `test_terminates_agree.py` binds those TWO to each other and does not know
-    about this one, so nothing detects drift between it and its twins. Binding
-    all three needs a change to that test, which needs operator approval.
-    """
-    if not ops:
-        return False
-    last = ops[-1]
-    if isinstance(last, (OpReturn, OpJump)):
-        return True
-    if isinstance(last, OpCase):
-        return bool(last.alts) and all(
-            _ops_terminate(body) for _tag, body in last.alts)
-    return False
-
-
 def _value_slot(dests: tuple[int, ...]) -> int:
     """Result slot of an expression used as a value.
 
@@ -433,9 +410,19 @@ def _lower_case(
         # used as a value keeps its existing diagnostic ("branching"/"value"),
         # which `test_branching_case_as_a_value_is_a_typed_refusal` asserts.
         # An earlier draft checked termination first and preempted it.
+        # A GENUINE terminator (OpReturn/OpJump) is named as one, before
+        # `_value_slot` can call it "a branching case used as a value" -- the
+        # wrong name for a shape that is not a branching case. A branching
+        # case still reaches `_value_slot` and keeps its own diagnostic,
+        # pinned by test_branching_case_as_a_value_is_a_typed_refusal.
+        if scrut_ops and isinstance(scrut_ops[-1], (OpReturn, OpJump)):
+            raise Refusal(
+                "a terminating expression cannot be sequenced; "
+                "its continuation is unreachable"
+            )
         if expr.bound is not None:
             bank.alias(expr.bound, _value_slot(dests))
-        if _ops_terminate(scrut_ops):
+        if terminates(scrut_ops):
             raise Refusal(
                 "a terminating expression cannot be sequenced; "
                 "its continuation is unreachable"
@@ -451,8 +438,13 @@ def _lower_case(
     else:
         prefix_ops, dests = _lower_expr(scrut, bank, depth + 1)
         prefix = prefix_ops
+        if prefix_ops and isinstance(prefix_ops[-1], (OpReturn, OpJump)):
+            raise Refusal(
+                "a terminating expression cannot be a case scrutinee; "
+                "the dispatch is unreachable"
+            )
         src = _value_slot(dests)
-        if _ops_terminate(prefix_ops):
+        if terminates(prefix_ops):
             raise Refusal(
                 "a terminating expression cannot be a case scrutinee; "
                 "the dispatch is unreachable"
@@ -477,7 +469,12 @@ def _lower_case(
             bank.alias(expr.bound, src)
         body_ops, dests = _lower_expr(body, bank, depth + 1)
         bank.restore(saved)
-        if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
+        # `terminates`, not a last-op isinstance test. Testing only for
+        # OpReturn/OpJump appended a DEAD OpReturn after an alt body ending in
+        # a terminating OpCase. `_lower_body` below already tested for OpCase
+        # as well -- same file, same author -- so this was an oversight, and
+        # `terminates` is the precise form both should have used.
+        if not terminates(body_ops):
             body_ops = body_ops + (OpReturn(dests),)
         alts.append((tag, body_ops))
     return prefix + (OpCase(src, tuple(alts)),), ()
@@ -490,7 +487,7 @@ def _lower_join(join: JoinBinder, outer: _Slots) -> Join:
     saved = outer.snapshot()
     params = tuple(outer.shadow(s) for s in join.slots)
     body_ops, dests = _lower_expr(join.body, outer, 0)
-    if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump)):
+    if not terminates(body_ops):        # same oversight as the alt site above
         body_ops = body_ops + (OpReturn(dests),)
     outer.restore(saved)
     return Join(label=join.name, params=params, body=body_ops)
@@ -521,7 +518,10 @@ def _lower_body(binding: Binding, profile: str, shard: int) -> Block:
     params = tuple(range(len(binding.slots)))
 
     body_ops, dests = _lower_expr(binding.body, bank, 0)
-    if not body_ops or not isinstance(body_ops[-1], (OpReturn, OpJump, OpCase)):
+    # This site already included OpCase and so was already right; `terminates`
+    # is strictly more precise, since a NON-terminating OpCase does fall
+    # through and does need a return.
+    if not terminates(body_ops):
         body_ops = body_ops + (OpReturn(dests),)
 
     labels: list[str] = []

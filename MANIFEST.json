@@ -141,13 +141,13 @@
     },
     {
       "path": "backend/lowering/ir.py",
-      "bytes": 4739,
-      "sha256": "706d76d69a713ad1e8e6de253956aeaf1db378ec77bdd8535899707ee90a647c"
+      "bytes": 5800,
+      "sha256": "ee12c8b95a6421fbe461ab3113930fb270f275455b00409a073c82ccf3e7b569"
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 21331,
-      "sha256": "66b54b009bf514ce667ab83c1a9f33757850820918d3a0590019cc9cc01a3a06"
+      "bytes": 21658,
+      "sha256": "cf609f005a68a30f73298158219eb2349bda03f33802355fd1e4d8576cb4d491"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 19185,
-      "sha256": "4b12d5a72c44d2a2f7bd95223160d2a0e4e2535c95e23c5d24b939dadd6a68c2"
+      "bytes": 18950,
+      "sha256": "39dfc74d7fd586a4426e86526fc783b28dd0601761aa08cf2ad0a1d9ebdf7030"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -341,8 +341,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 39745,
-      "sha256": "46e27c0314bd85ab10dc69dc204f7c49b6e099af8631932187d4cde8e933aca4"
+      "bytes": 42921,
+      "sha256": "9a8395cd481a8a2e18d9bc111b48a12d6ad59f4d9d76a38fb2a454dfff8e4b6f"
     },
     {
       "path": "backend/tests/test_manifest.py",
