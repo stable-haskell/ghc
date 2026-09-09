@@ -321,11 +321,21 @@ later reader can re-derive the decision.
   it does not mention the LEAKY or R2.3 splits, which are unobserved rather
   than declared.
 
-**Also newly declared, introduced by the proposed repair:** `_ops_terminate`
-is a **third** implementation of a rule already written twice, and
-`test_terminates_agree.py` binds only the other two. Nothing detects drift
-between the new predicate and its twins. Binding all three requires a change
-to that test.
+**CLOSED at `8b591a81`.** The third implementation is gone. The canonical
+Python rule now lives in `lowering/ir.py`; `split.plan._terminates` is an
+alias for it and `lower.py` imports it, so there is **one** Python
+implementation and one Java one, bound differentially by the unchanged
+`test_terminates_agree.py`. Measurement: `plan._terminates is ir.terminates`
+and `sys.modules["lowering.lower"].terminates is ir.terminates`, both asserted
+by `test_one_python_terminates_implementation`.
+
+**LOW, declared at Round B (not fixed, to avoid re-opening clause 1):** the
+join-site dead-return fix at `lower.py:490` has **no negative control** —
+reverting it alone leaves every test green. Also stale names: `_ops_terminate`
+in `test_lower.py:975,:994`; the `_value_slot`-runs-first comment at
+`lower.py:409-412`, now contradicted by `:418`; and `plan.py:_terminates`
+cited in `test_terminates_agree.py:3,:174` and `Emit.java:636` where the rule
+now lives in `ir.py`.
 
 
 ## Regrade and one further declaration, per the Fable verdict
