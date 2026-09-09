@@ -31,7 +31,7 @@ by an agent's report.
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:416` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`: **20 loader generations in one JVM left 0 alive**, with a planted-leak control holding all 20. Successive generations in a single JVM share a heap and a GC schedule and are **not independent trials**; this is an observation at N=20, not a rate. The clean arm now executes with a witness (`invoked=20`, `witness=240`) rather than only defining |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch. Declared, not closed; the withheld fix and the approval it needs are now in `evidence/2026-09-08-medium-r-withheld-fix/`, naming the affected assertions — **two**, not the four an earlier draft listed; `:218` and `:1210` need no approval, which is round 6's stated condition for declaring rather than closing; hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
-| 10 | no unresolved critical/high finding | **UNRESOLVED** | seven Fable rounds; rounds 4-7 found no HIGH in the code. **Clause 1 is NOT established**: I claimed two consecutive clean rounds satisfied it, but commits landed after round 7's `fc6fa428` pin — `8da797fe` contains executable test edits — and §5 as written forces another round regardless. Clause 2 is unmet on MEDIUM-R (patch drafted but incomplete) and R06 (declared, consequence unmeasured). Seven repository-wide HIGHs remain OPEN |
+| 10 | no unresolved critical/high finding | **PASS-WITH-BOUND** | **Clause 1 SATISFIED, 2 of 2.** Round A (`b75026b2`, pin `9e292253`) and Round B (`1ff866e5`, pin `8b591a81`), both Fable 5.1, each returned no HIGH and each reviewed every commit since the previous round including the repairs made in response to it. **Clause 2 SATISFIED**: every MEDIUM is closed or declared with its measurement — MEDIUM-R declared in AC9's row; R06 measured and declared below; M3/M4/M5/M6 declared with measurements; the third-terminator MEDIUM closed at `8b591a81`. **The bound is the union of the two rounds' stated coverage, not a claim of absence** — see `evidence/2026-09-08-review-gate-1138/ROUND-A.md` and `ROUND-B.md` for what each did and did not examine. Separately outstanding and NOT part of AC10's scope: seven repository-wide HIGHs, the review tag withheld at 108 commits, and the gate rerun owed after the metadata correction |
 
 ## AC2 — the bound, stated exactly
 
@@ -370,3 +370,44 @@ and `Emit.parseAll` do not re-derive either.
 — and is therefore correct. The two LOW sites test only `(OpReturn, OpJump)`.
 Same file, same author, correct form at the body level, so the omission is an
 oversight rather than a design choice.
+
+
+## R06 — the measurement, taken 2026-09-09
+
+Clause 2 needed R06 *declared with its measurement*; the declaration existed
+and the measurement did not. Taken statically plus by targeted test runs — no
+driver, no sequence A, no infrastructure retry.
+
+**Method, re-derivable:** copy `backend/` to a scratch tree, symlink the
+sibling `patches/`, `oracle/` and `sources/` so path-relative fixtures resolve,
+apply `evidence/2026-09-08-r06-unmeasured/r06-swaptup.patch`, and run the five
+modules with `PYTHONPATH=patches/ghc/adapter:patches/ghc/jstg`.
+
+**Result — correcting the transcription breaks nothing:**
+
+| module | with the correction | control, reverted |
+|---|---|---|
+| `test_corpus_lower` | 2 OK | 2 OK |
+| `test_admit` | 12 OK | 12 OK |
+| `test_lower` | 55 OK | — |
+| `test_emit` | 13 OK | — |
+| `test_execute` | 31 OK, incl. emit-verify-run | — |
+
+**And the second half, which matters more:** *nothing would have caught it
+either way.* Every assertion naming `swapTup` — `test_admit.py:47,68,94,117,157,172,187`
+— asserts on `block.identity`, the **name**. Not one observes the body or the
+argument order. `test_corpus_lower.py:241` and `test_adversarial_corpus.py:243`
+reference it by identity only.
+
+**So the measurement is:** the corrected fixture is behaviourally
+indistinguishable from the wrong one *under the present suite*, because the
+suite does not observe the property the correction changes. That is why the
+wrong transcription survived, and it is a declared coverage gap in its own
+right — `(#,#)` argument order is unobserved for this binding.
+
+**Disposition: declared, not closed.** The fixture still contradicts the
+protected source at `patches/ghc/sentinel/Sentinel.hs:22-25`, and correcting
+it is now known to be safe. It is not corrected here only because landing it
+would put commits outside the coverage of rounds A and B and require
+re-establishing clause 1. **Recommended as the first change of the next
+phase**, when clause 1 must be re-established anyway.

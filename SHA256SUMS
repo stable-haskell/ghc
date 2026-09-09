@@ -6846,7 +6846,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-2761d17242a1d3765ce4cafa6d75c829db4e65f570411f77fcccd0b7c81ecf4d  oracle/0004/AC-STATUS.md
+eaacc98e372e8f5fc8b5f759acb64da8a84a5dfb6e7c15b41f1210b50bb0e298  oracle/0004/AC-STATUS.md
 215a1aeb4545a4d5032a7c02ed7019e0272e57fe596723e0d4bb921890d6af42  oracle/0004/DECISIONS-PENDING.md
 914947bd67aad3dfeba5556d9fe418d043cdd5edd205e10cfe13d2a050df01f2  oracle/0004/PATH-TO-COMPLETION.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
