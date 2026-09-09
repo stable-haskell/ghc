@@ -27,7 +27,7 @@ by an agent's report.
 | 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py:82` `test_planted_unverified_class_is_refused_not_executed` |
 | 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator checked against **~40 enumerated op forms**, all bounded; two real pool under-estimates found and fixed. A count of forms chosen by construction is **coverage, not a sampling bound** — no rate is claimed. Minimum code margin 11 bytes at `RETURN 0`. In-suite stranding coverage is ncase=2 plus `check_plan`'s refusal; the 1/3/5 figures are from a reviewer sweep, recorded in `evidence/2026-09-08-fix-review/` |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17 tests), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
-| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify` — the verifier arm, a different plant and a different `<clinit>` shape. `test_lower.py:530` is the `<clinit>` refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
+| 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify`, which is the **`<clinit>` arm, not the verifier arm** — its own docstring says so and `test_emit.py:172` asserts `refused=clinit`. The verifier arm is `PlantBadStack` (`test_emit.py:175`, `refused=verify-error`). **This is the third wrong citation on this row, which claims "verified by opening each file"; it was not.** `test_lower.py:530` is the `<clinit>` refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:416` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`: **20 loader generations in one JVM left 0 alive**, with a planted-leak control holding all 20. Successive generations in a single JVM share a heap and a GC schedule and are **not independent trials**; this is an observation at N=20, not a rate. The clean arm now executes with a witness (`invoked=20`, `witness=240`) rather than only defining |
 | 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch. Declared, not closed; the withheld fix and the approval it needs are now in `evidence/2026-09-08-medium-r-withheld-fix/`, naming the affected assertions — **two**, not the four an earlier draft listed; `:218` and `:1210` need no approval, which is round 6's stated condition for declaring rather than closing; hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
@@ -411,3 +411,60 @@ it is now known to be safe. It is not corrected here only because landing it
 would put commits outside the coverage of rounds A and B and require
 re-establishing clause 1. **Recommended as the first change of the next
 phase**, when clause 1 must be re-established anyway.
+
+
+## Rows narrowed to what the tests actually assert — test-suite review, 2026-09-09
+
+A review of the 33 test and plant files unreviewed since `review-1030` (5662
+insertions) found no whole-test tautology and **no verdict that flips**. It did
+find four rows claiming more than their tests assert. Narrowed here; the
+verdicts stand, the bounds do not.
+
+**AC1 — the "3 lower, 12 refuse" split is NOT asserted.**
+`test_corpus_lower.py` asserts three things: `crashes == []` (:294),
+`unnamed == []` (:298), and `MUST_LOWER - set(lowered) == []` (:303). It does
+**not** assert that the other twelve were refused — `refused` is interpolated
+into a failure message only (:307). **If a hand-written stand-in began
+lowering — scope creeping past ADR 0009's seven forms — the test stays
+green.** The row should read: *asserts 3 lower, 0 crash, and that every
+refusal names a rule.* Making the split assertable needs
+`assertEqual(set(lowered), set(MUST_LOWER))` and a count on `refused`, which
+is a test change.
+
+**AC3 — the `-Xverify:all` citation points at the weaker arm.**
+`test_verify.py:97` is carried by `refused=stack-map-missing` and
+`assertNotIn("invoked=")`, which are Launch's own prints; its structural
+attribute check is not verifier output, and it is the one Launch in the suite
+run **without** `-Xverify:all`. The genuine verifier arm is `test_emit.py:175`
+(`PlantBadStack` → `refused=verify-error`). Additionally
+`PlantNoStackMap.java:45-46` emits `iconst_0; ifeq skip`, so its
+`executed=1` witness is **unreachable** and its docstring's claim about it is
+false.
+
+**AC9 — "a control that fails when the allowlist or a prefix grows" is
+broader than what is tested.** Growth is caught only for a credential-shaped
+name, `HOME`, `DOCKER_CONFIG`, or a `NIX_` prefix. Adding `PGPASSFILE`,
+`GNUPGHOME`, `GIT_ASKPASS`, `SSH_ASKPASS`, `NETRC` or `DOCKER_HOST` leaves
+every test green — the file itself declares this. Also **`DYLD_LIBRARY_PATH`
+and `LD_LIBRARY_PATH` are on the child allowlist**, an inherited
+code-injection vector the row does not mention.
+
+Two of AC9's sandbox "controls" red for the wrong cause: `outside=fail`
+(`test_sandbox.py:531`) uses a marker **inside** the allowed work subtree with
+an explicit per-file deny, so it would stay red even if deny-default
+regressed; and `home-cred=fail` (:704-750) explicitly denies the fake home it
+then fails to read. Both properties **are** genuinely established elsewhere —
+`test_sibling_tmpdir_file_is_denied` (:1039) and
+`test_profile_denies_passwd_home_credentials` (:802) — so AC9's verdict
+stands on those, not on the misattributed pair.
+
+**And the F7 defect class survived its own repair.** `test_sandbox.py:655-659`
+loops asserting `not _credential_shape(name)` over `_child_env()`, but
+`_admitted_env_name` already returns False for any credential-shaped name — so
+the loop **cannot fail under any mutation**. The two review rounds did not
+examine it; by their own stated coverage they were not looking here.
+
+**Disposition:** declared, not fixed. Every fix above is a test change, which
+would put commits outside the coverage of rounds A and B and require
+re-establishing clause 1. Clause 2 permits declaring with the measurement, and
+the measurements are the line citations above.
