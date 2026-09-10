@@ -1,6 +1,6 @@
 # Goal 0021 — Repair the Stranded Defects That Deadlock the Goal Chain
 
-- **Status:** draft
+- **Status:** active
 - **Mode:** bounded repair of infrastructure and spike instruments
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

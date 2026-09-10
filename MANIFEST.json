@@ -876,13 +876,13 @@
     },
     {
       "path": "goals/0021-stranded-defect-repair.md",
-      "bytes": 11532,
-      "sha256": "350b1e9d186c7aaa8d3d7726952439ee1a975849a76b728e2dc2f283b25541ca"
+      "bytes": 11533,
+      "sha256": "9ee1ef311581883a04b38df55961e0cea38dba00b506c0bf05341b3a6507fe02"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3145,
-      "sha256": "82f4345fac8c10a2f8193913c67c98f7c58a5bb6dc594d8049da814549a8ca5f"
+      "bytes": 3265,
+      "sha256": "9554962af8e33790fe7d9d9caca009b66cf15f4f1d00602ca40e57f72478a2e9"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -36911,8 +36911,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10979,
-      "sha256": "bb172d4c6ebf1a313a8542c98afe39a8ee62ae3c13ff35ae91ac74acafe676f8"
+      "bytes": 11429,
+      "sha256": "77b5377885315a09a5af1807358f8ef376e39e20b551dae828769a61ce930363"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -36996,8 +36996,8 @@
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
-      "bytes": 7856,
-      "sha256": "f3aa8a53b8cab88bf527b0d1c60dd8f4babd56b6bcee7efa50823aaeb374b430"
+      "bytes": 8915,
+      "sha256": "d2605a6deb3e334104b0e2e8b07bc0cee1994908d9836bf925b458f7336cd964"
     },
     {
       "path": "tests/foundation/test_goal_status_consistency.py",

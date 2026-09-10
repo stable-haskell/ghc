@@ -15,7 +15,22 @@ class GoalGraphTests(unittest.TestCase):
     def test_0020_is_inserted_without_renumbering_0000_0019(self) -> None:
         state = json.loads(STATE.read_text(encoding="utf-8"))
         ids = [g["id"] for g in state["goals"]]
-        self.assertEqual(ids, [f"{i:04d}" for i in range(21)])
+        # 2026-09-10, operator-approved: was
+        # `assertEqual(ids, [f"{i:04d}" for i in range(21)])`. That is an
+        # enumeration standing in for the property this test NAMES, which is
+        # that 0020 was inserted without renumbering 0000-0019. It also
+        # asserted, incidentally, that no goal after 0020 may ever exist -- so
+        # ADDING goal 0021 failed a test about RENUMBERING, and the chain could
+        # not gain the goal that owns its stranded defects.
+        # Generalised to the invariant, which is strictly stronger on the named
+        # property: 0000..0020 must appear as a contiguous, in-order prefix, and
+        # every id must be unique and sorted. Renumbering, out-of-order
+        # insertion and duplicate ids all still fail; appending does not.
+        # Precedent: the g1-status pin below was generalised the same way, for
+        # the same reason, on 2026-09-03.
+        self.assertEqual(ids[:21], [f"{i:04d}" for i in range(21)])
+        self.assertEqual(len(set(ids)), len(ids), "duplicate goal id")
+        self.assertEqual(ids, sorted(ids), "goal ids out of order")
         g0 = next(g for g in state["goals"] if g["id"] == "0000")
         g1 = next(g for g in state["goals"] if g["id"] == "0001")
         g20 = next(g for g in state["goals"] if g["id"] == "0020")

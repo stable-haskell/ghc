@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0021",
   "goals": [
     {
       "id": "0000",
@@ -301,6 +301,20 @@
       "completion_commit": "75c6720",
       "artifact_manifest": "artifacts/native-ghc/manifest.json",
       "updated_at": "2026-09-03"
+    },
+    {
+      "id": "0021",
+      "slug": "stranded-defect-repair",
+      "title": "Repair the Stranded Defects That Deadlock the Goal Chain",
+      "status": "active",
+      "depends_on": [
+        "0000"
+      ],
+      "goal_file": "goals/0021-stranded-defect-repair.md",
+      "prompt_file": "goal-prompts/0021-stranded-defect-repair.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-10"
     }
   ]
 }
