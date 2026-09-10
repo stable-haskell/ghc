@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7686,
+  "file_count": 7687,
   "files": [
     {
       "path": ".envrc",
@@ -131,8 +131,8 @@
     },
     {
       "path": "backend/emit/emit.py",
-      "bytes": 12337,
-      "sha256": "ab560dd1c629f8fdfb22f12b2865a50feb4c7ce9ce82837c7abb0a42c5e6083f"
+      "bytes": 12805,
+      "sha256": "5c75403858cb29e850d97921f0ef2316b69100566051726d603ee24dac9f9e39"
     },
     {
       "path": "backend/lowering/__init__.py",
@@ -146,8 +146,8 @@
     },
     {
       "path": "backend/lowering/lower.py",
-      "bytes": 21658,
-      "sha256": "cf609f005a68a30f73298158219eb2349bda03f33802355fd1e4d8576cb4d491"
+      "bytes": 21698,
+      "sha256": "597e33c420afa9dc5b7553fa899aa2ca00945d4257eddfd23a2d15a2971892ce"
     },
     {
       "path": "backend/naming/__init__.py",
@@ -156,13 +156,13 @@
     },
     {
       "path": "backend/naming/manifest.py",
-      "bytes": 9744,
-      "sha256": "3a7ef7586698911bb0cbec5e676ad17517132e3854e90172f84fe93bb759008b"
+      "bytes": 9722,
+      "sha256": "b1c789892289e623e9307e1f40f02d0fe44918013e771b168c8d2c541f04bb3f"
     },
     {
       "path": "backend/naming/names.py",
-      "bytes": 6292,
-      "sha256": "a0dbfe76039a978b220d12e205f1d370c58c77792c9b3c3e5bfff7b94f3e5cb0"
+      "bytes": 6476,
+      "sha256": "de5e20ad168697fb9091875deab98a904a66798a455fd3624ea45601e7e9c299"
     },
     {
       "path": "backend/runtime/Bank.java",
@@ -196,8 +196,8 @@
     },
     {
       "path": "backend/split/plan.py",
-      "bytes": 18950,
-      "sha256": "39dfc74d7fd586a4426e86526fc783b28dd0601761aa08cf2ad0a1d9ebdf7030"
+      "bytes": 20496,
+      "sha256": "dacfa86069c12b8fc5e2dd0ffc91cfa3e5ae468adfdf8b7494a1e14c5d82ca2f"
     },
     {
       "path": "backend/src/Placeholder.java",
@@ -287,7 +287,7 @@
     {
       "path": "backend/tests/test_admit.py",
       "bytes": 7394,
-      "sha256": "5dfc8b4868e10ad38578c3b3bf6707440827aee344620ea375166452120fa62b"
+      "sha256": "7aba6136fdc774f859679b5d734c43b55b008b4ee4cda5932c74230d2198d38c"
     },
     {
       "path": "backend/tests/test_adversarial_corpus.py",
@@ -297,7 +297,7 @@
     {
       "path": "backend/tests/test_corpus_lower.py",
       "bytes": 8676,
-      "sha256": "1d8ae4255f2d297a30908bbfe2841048b4f0f793cea0091d87b56df447dc2229"
+      "sha256": "e61a4d3bc6f1e133149d4a585d185958b0356f7f4b5b4c3b436f7bd930593bb6"
     },
     {
       "path": "backend/tests/test_determinism.py",
@@ -307,7 +307,7 @@
     {
       "path": "backend/tests/test_emit.py",
       "bytes": 10937,
-      "sha256": "3296210d64a0ec2654738b5c9fb5c5209be16a2d2a440e45bb7c709088db6ccd"
+      "sha256": "83f131bd62b774afea516b87031b65288551e160e8bd24e59cf17406120de56b"
     },
     {
       "path": "backend/tests/test_execute.py",
@@ -341,8 +341,8 @@
     },
     {
       "path": "backend/tests/test_lower.py",
-      "bytes": 42921,
-      "sha256": "9a8395cd481a8a2e18d9bc111b48a12d6ad59f4d9d76a38fb2a454dfff8e4b6f"
+      "bytes": 43401,
+      "sha256": "5b182f0e7d975437283b56e508744b1fa8a9d84e6e37d3e04d4abd3f8bb45bee"
     },
     {
       "path": "backend/tests/test_manifest.py",
@@ -352,12 +352,12 @@
     {
       "path": "backend/tests/test_module_class.py",
       "bytes": 8661,
-      "sha256": "d156301e5a4b591244e7a2e5b12a64f5555149ae873655f435d6427624d0b717"
+      "sha256": "3205413b5c6aa397f83f7163340c01a00d14f0e12191fd2bacc1a5f2ecfcaa24"
     },
     {
       "path": "backend/tests/test_names.py",
-      "bytes": 4438,
-      "sha256": "78147eb078ddf6bc7da5cb0cb20e62f342cba69621b0a0781b876a89f18c0322"
+      "bytes": 4890,
+      "sha256": "3fca72fcfab811f0a12df4ef822a8531585f06da1dc9f6ed6c3fcb3087667ff8"
     },
     {
       "path": "backend/tests/test_sandbox.py",
@@ -376,8 +376,8 @@
     },
     {
       "path": "backend/tests/test_split.py",
-      "bytes": 45330,
-      "sha256": "7b29a000e6453ab140c6034a276076a9f371d5c05a00fa2b059a0fc7e917503c"
+      "bytes": 47062,
+      "sha256": "db1c23951342ad477157e5af87a4b816291955972788f32f643da74b1eae3874"
     },
     {
       "path": "backend/tests/test_split_determinism.py",
@@ -392,7 +392,7 @@
     {
       "path": "backend/tests/test_verify.py",
       "bytes": 5061,
-      "sha256": "8a862ff4db48442effafd50a1f52d820090df71312e6a02be8845ce461fe8e3b"
+      "sha256": "1ff695620c2939d6ce2f6c096a34107fd5b98a5fd4c2f8a2012cc5d5d33a1d8c"
     },
     {
       "path": "backend/verify/__init__.py",
@@ -36391,8 +36391,8 @@
     },
     {
       "path": "scripts/run_agent.py",
-      "bytes": 18694,
-      "sha256": "33a286f24e6c2ca2279504f00eb7f3151185626af1502afdf4de5b35ff7604e0"
+      "bytes": 18885,
+      "sha256": "a408d651f1d041b6351a5c8383c99e40aa46ffe012cb2cdf010f2f522898c0d3"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -36621,8 +36621,8 @@
     },
     {
       "path": "spikes/ffi/results/ffi-cases.txt",
-      "bytes": 15686,
-      "sha256": "948c1e3cb17d13f4e3881eff4f34644ee05037f7739977879313aee40688aa1f"
+      "bytes": 15794,
+      "sha256": "f347dcbe7b9ee410a298946e239f9e84037aa933fef6e83e44dac83062112481"
     },
     {
       "path": "spikes/ffi/results/ffi-measurements.txt",
@@ -36641,8 +36641,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases.java",
-      "bytes": 27321,
-      "sha256": "b48a18ce947554017080699cb92f6926fe776ac604a194014cab1266a1c454ca"
+      "bytes": 27961,
+      "sha256": "1337474c97bb224da4970ff83dfac6b9017c6101f68847afbc9f7ae3db62bc61"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Cases2.java",
@@ -36661,8 +36661,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Main.java",
-      "bytes": 13090,
-      "sha256": "35561958027125e355dfd42fc1e06ebd7618ad75a46f6081b73b1290a28ad17e"
+      "bytes": 13121,
+      "sha256": "2cd2afbde2d0c92af7a2a90560cdb0f83b8e043559c33aa65056fff8762d543f"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Native.java",
@@ -36671,8 +36671,8 @@
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Rt.java",
-      "bytes": 10265,
-      "sha256": "81113c7e07a9db081747a9f2a15d463cd7da06c1f2d797610f3ac0861dc032dc"
+      "bytes": 10569,
+      "sha256": "8e6524fdbe3623b56d5d5d18d25b07849336223647d360930af29fd7d00a57bf"
     },
     {
       "path": "spikes/ffi/src/jvmghc/spike/ffi/Uaf.java",
@@ -37120,6 +37120,11 @@
       "sha256": "181eda765b329e3aed0750c1620a16812828fc6590620fd8cdbbc8b290f9e2c0"
     },
     {
+      "path": "tests/foundation/fakes/silent_ok.py",
+      "bytes": 341,
+      "sha256": "80edfdd6dfcd2dd0ebbfd4ebbf06ca94236810ae13c6a50893273a18e1387821"
+    },
+    {
       "path": "tests/foundation/fakes/success.py",
       "bytes": 1516,
       "sha256": "1bbcef8e738773efd4f23473c758e8faed75640a624d549c21dceac8d8806766"
@@ -37156,8 +37161,8 @@
     },
     {
       "path": "tests/foundation/test_env.py",
-      "bytes": 5962,
-      "sha256": "9f23b7475a1e654f387c96a0f97e1733caa19bf43fb0f1df13692abbbe89ee11"
+      "bytes": 6826,
+      "sha256": "ccf8695133979c3db7461e56cf060df6070538115e13a684b07ace326031b519"
     },
     {
       "path": "tests/foundation/test_env_nix_toolchain.py",
@@ -37231,8 +37236,8 @@
     },
     {
       "path": "tests/foundation/test_runner.py",
-      "bytes": 14175,
-      "sha256": "59d1d7af605287c2bcfe312d2f4b9a8754baad457dc33d684efe7ef9afcb7190"
+      "bytes": 15346,
+      "sha256": "d07e066390d621f7e0d9128fb102e6c90bcc89b6b3defdd24ce37ea75b2aeaaa"
     },
     {
       "path": "tests/foundation/test_spdx_headers.py",
@@ -37241,8 +37246,8 @@
     },
     {
       "path": "tests/foundation/test_supervisor.py",
-      "bytes": 5868,
-      "sha256": "21990931548693c426dd56667acd86941ebfb297cbe8d67ea0a6867599ad7428"
+      "bytes": 7585,
+      "sha256": "1bd90f2a7fc2d815cc370b3a1dc4cae4c2e0bff41f7e66b34793b96d6755a4ff"
     },
     {
       "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
