@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7648,
+  "file_count": 7652,
   "files": [
     {
       "path": ".envrc",
@@ -35015,6 +35015,16 @@
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-r03-r08-repair/REPORT.md",
+      "bytes": 4760,
+      "sha256": "5d12328e54dd19c5d03c5244ab7ee3684b1f946003f006e0cf50d80594c8d43c"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r03-r08-repair/after-repair.log",
+      "bytes": 1022,
+      "sha256": "9c73908a4145d4f4537af678d95814ec5f75265bfe258b093c8e9249609a78b0"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/REPORT.md",
       "bytes": 3273,
       "sha256": "b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca"
@@ -35026,13 +35036,13 @@
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
-      "bytes": 1003,
-      "sha256": "4e1e67ddfc4e3cf38036dc21682b3c241e6e7418ad72eee6efd55034fa967ad6"
+      "bytes": 1022,
+      "sha256": "9c73908a4145d4f4537af678d95814ec5f75265bfe258b093c8e9249609a78b0"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
-      "bytes": 8275,
-      "sha256": "6d4a922d5637bb5560583151a41e279db51dfca7b292da0b2d656cd3c34b6c7a"
+      "bytes": 9558,
+      "sha256": "314b3cf0fe825a35e7e0d9236f50c1ae7b15274d961fe1150e416835ff334fbb"
     },
     {
       "path": "oracle/README.md",
@@ -36226,8 +36236,8 @@
     },
     {
       "path": "scripts/run_agent.py",
-      "bytes": 11898,
-      "sha256": "38f10b80faf274d1b6e5d1c2818125c1689f16de70d399273988a17fc5b38690"
+      "bytes": 16325,
+      "sha256": "125da3a0cc37eb8d64e1d22f578c3665b05815f5686a5311ca7a06f677ec57cc"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -36945,9 +36955,19 @@
       "sha256": "0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352"
     },
     {
+      "path": "tests/foundation/fakes/self_failed.py",
+      "bytes": 1687,
+      "sha256": "181eda765b329e3aed0750c1620a16812828fc6590620fd8cdbbc8b290f9e2c0"
+    },
+    {
       "path": "tests/foundation/fakes/success.py",
       "bytes": 1516,
       "sha256": "1bbcef8e738773efd4f23473c758e8faed75640a624d549c21dceac8d8806766"
+    },
+    {
+      "path": "tests/foundation/fakes/wrong_identity.py",
+      "bytes": 1628,
+      "sha256": "2e9927c3e0c5a4ba930d3c0d0555895576d51683fb0411ba0f9d60aefebee70b"
     },
     {
       "path": "tests/foundation/test_0001_contract.py",
@@ -37041,8 +37061,8 @@
     },
     {
       "path": "tests/foundation/test_runner.py",
-      "bytes": 5879,
-      "sha256": "8ac1e6241c2546b150614d52dfbd6dffad2f4ca00b48068d7481bf9c29f19669"
+      "bytes": 8974,
+      "sha256": "477e33d2501844201f5376b63aa267d6618a792f008be21bcc1988c5f501d508"
     },
     {
       "path": "tests/foundation/test_spdx_headers.py",

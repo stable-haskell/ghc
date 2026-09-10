@@ -62,9 +62,35 @@ def r03_status_overwrite() -> None:
                 return True
         return False
 
-    branches = [n.lineno for n in ast.walk(tree)
-                if isinstance(n, (ast.If, ast.While, ast.Assert))
-                and reads_report_status(getattr(n, "test", n))]
+    # Corrections three and four to this one predicate, both recorded because
+    # the fourth would have PASSED the defective file.
+    #   3. Asking only for a BRANCH on the report's status was right for
+    #      detecting the original defect and wrong as a test of the repair: the
+    #      repair consumes the status by passing it to a resolver, not by
+    #      branching, so the probe called a repaired file unrepaired.
+    #   4. Widening to "any node that mentions report['status']" then counted
+    #      the WRITE `report["status"] = status` as a read, because walking an
+    #      Assign walks its target too. That made the probe vacuous: it reported
+    #      the ORIGINAL, defective code as repaired.
+    # The property is consumption in a VALUE position -- read the value side of
+    # an assignment, the test of a branch, the arguments of a call, never a
+    # store target.
+    def value_positions(node):
+        if isinstance(node, ast.Assign):
+            return [node.value]
+        if isinstance(node, (ast.If, ast.While)):
+            return [node.test]
+        if isinstance(node, ast.Assert):
+            return [node.test]
+        if isinstance(node, ast.Call):
+            return list(node.args) + [kw.value for kw in node.keywords]
+        return []
+
+    consumers = sorted({
+        n.lineno for n in ast.walk(tree)
+        if any(reads_report_status(pos) for pos in value_positions(n))
+    })
+    branches = consumers
     writes = [n.lineno for n in ast.walk(tree)
               if isinstance(n, ast.Assign) and len(n.targets) == 1
               and isinstance(n.targets[0], ast.Subscript)
@@ -75,8 +101,8 @@ def r03_status_overwrite() -> None:
     ok = bool(writes) and not branches
     record("R03", "REPRODUCES" if ok else "DOES NOT REPRO",
            f"report['status'] written at {writes}; conditions branching on the "
-           f"report's own status: {branches or 'NONE'} -- a zero-exit child "
-           f"reporting failed is saved as the derived status")
+           f"report's own status: {branches or 'NONE'} -- if NONE, a zero-exit "
+           f"child reporting failed is saved as the derived status")
 
 
 def r08_network_policy() -> None:

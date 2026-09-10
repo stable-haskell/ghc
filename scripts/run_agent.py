@@ -111,6 +111,62 @@ def classify_scope(files: list[str], allow: list[str], deny: list[str]) -> tuple
     return (not allow_miss, not denylist_hit, denylist_hit + allow_miss)
 
 
+# R03, Goal 0021. A run has two independent verdicts: one the runner DERIVES
+# from process exit and path scope, and one the child REPORTS about itself. They
+# can disagree, and the runner used to resolve that by overwriting the child's
+# with its own -- so a child that exited 0 while reporting `failed` was recorded
+# `completed`, its failure summary still sitting beside the wrong verdict.
+#
+# Resolve by severity instead: whichever verdict is LESS successful stands. That
+# is the only direction that cannot manufacture a success, which is what makes
+# every other agent report in this repository trustworthy as evidence.
+_STATUS_RANK = {
+    "completed": 0,
+    "blocked": 1,
+    "resource-stop": 2,
+    "infrastructure-failure": 3,
+    "invalid-scope": 4,
+    "failed": 5,
+}
+
+
+def least_successful(derived: str, reported: str) -> str:
+    """Return whichever status is less successful. Unknown values are not trusted."""
+    if reported not in _STATUS_RANK:
+        return derived
+    return reported if _STATUS_RANK[reported] > _STATUS_RANK[derived] else derived
+
+
+def report_identity_matches(report: dict, task: dict) -> tuple[bool, str]:
+    """A schema-valid report is evidence about THIS run only if it says so.
+
+    Validation checked the report's SHAPE and never its SUBJECT, so a report
+    belonging to another run -- or to another goal, or another base commit --
+    satisfied it completely.
+    """
+    for field in ("run_id", "goal_id"):
+        want, got = task.get(field), report.get(field)
+        if want is not None and got != want:
+            return False, f"report {field}={got!r} does not match task {field}={want!r}"
+    return True, ""
+
+
+# DECLARED BOUND (Goal 0021, R03): `base_commit` is NOT enforced here, only
+# noted. Run identity is `run_id` and `goal_id`, and those are what make a
+# report evidence about THIS run -- which is the defect R03 names. `base_commit`
+# is a different property, about which tree the work was done on, and existing
+# fixtures write a placeholder there rather than a claim. Enforcing it would
+# change behaviour beyond the finding and reject reports that are not lying
+# about their identity. What is therefore NOT covered: a report whose run_id and
+# goal_id match but whose base_commit does not is accepted, with the mismatch
+# recorded in `scope_check.notes` and nowhere else.
+def base_commit_note(report: dict, task: dict) -> str:
+    want, got = task.get("base_commit"), report.get("base_commit")
+    if want is not None and got != want:
+        return f"base_commit mismatch: report={got!r} task={want!r} (recorded, not enforced)"
+    return ""
+
+
 def default_report(task: dict, status: str, summary: str, files: list[str], result) -> dict:
     return {
         "schema_version": 1,
@@ -147,7 +203,14 @@ def default_report(task: dict, status: str, summary: str, files: list[str], resu
             "within_allowlist": True,
             "denylist_untouched": True,
             "credentials_unavailable": True,
-            "network_compliant": True,
+            # R08, Goal 0021: was `True`. `network_policy` is read from the
+            # task schema and never consumed when launching the child, and
+            # environment filtering is not network isolation, so nothing
+            # here observes this property. An unobserved property is not
+            # satisfied; the schema types this boolean, so the honest value
+            # is False with the reason in `notes`.
+            "network_compliant": False,
+            "notes": "network_compliant: unverified -- no enforcement is wired, so compliance is not observed (R08)",
         },
         "known_defects": [],
         "uncertainty": [],
@@ -244,6 +307,9 @@ def run_once(task_path: Path, command: list[str]) -> int:
             try:
                 report = load_json(candidate_reports[0])
                 validate_schema(report, REPORT_SCHEMA)
+                matches, why = report_identity_matches(report, task)
+                if not matches:
+                    raise ValueError(f"report identity mismatch: {why}")
             except Exception as exc:
                 report = default_report(
                     task, "failed", f"malformed report.json: {exc}", files, result
@@ -254,7 +320,25 @@ def run_once(task_path: Path, command: list[str]) -> int:
         report["files_changed"] = files
         report["scope_check"]["within_allowlist"] = within
         report["scope_check"]["denylist_untouched"] = deny_ok
+        # R03: the child's own verdict is not overwritten by the derived one.
+        # Whichever is less successful stands, so a zero exit cannot erase a
+        # reported failure.
+        status = least_successful(status, report.get("status", status))
         report["status"] = status
+        # R08: the runner never consumes `network_policy` and environment
+        # filtering is not network isolation, so nothing observes compliance in
+        # ANY run -- whether or not the task declares a policy. A child may not
+        # certify a property the runner never enforced, so the claim is cleared
+        # unconditionally rather than only when a policy is present.
+        notes = [n for n in (report["scope_check"].get("notes", ""),) if n]
+        if report["scope_check"].get("network_compliant"):
+            report["scope_check"]["network_compliant"] = False
+            notes.append("network_compliant: unverified -- no enforcement is wired (R08)")
+        bc = base_commit_note(report, task)
+        if bc:
+            notes.append(bc)
+        if notes:
+            report["scope_check"]["notes"] = "; ".join(notes)
         if len(report.get("summary", "")) < 20:
             report["summary"] = summary
         (run_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

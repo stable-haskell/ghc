@@ -118,6 +118,63 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["status"], "failed")
         self.assertIn("malformed", report["summary"])
 
+    # --- R01/R03/R08 repair coverage, Goal 0021 -------------------------------
+
+    def test_zero_exit_child_reporting_failed_is_not_saved_as_completed(self) -> None:
+        """R03 negative control. The child's OWN status must survive.
+
+        The runner derives a status from process exit and scope, then writes it
+        over whatever the child reported. A child that exits 0 while reporting
+        `failed` therefore had its failure erased and was recorded `completed`,
+        with the failure summary still sitting beside the wrong verdict.
+        """
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "self_failed.py")
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            report["status"], "failed",
+            "the child reported failed and exited 0; the runner must preserve the "
+            "less-successful outcome, not derive success from the exit code",
+        )
+        self.assertNotEqual(proc.returncode, 0, "a failed run must not exit 0")
+
+    def test_report_for_another_run_is_not_treated_as_this_runs_evidence(self) -> None:
+        """R03 negative control, identity half.
+
+        A schema-valid report proves nothing about THIS run unless its identity
+        matches. Validation checked the shape and never the subject.
+        """
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "wrong_identity.py")
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(
+            report["status"], "completed",
+            "a report carrying another run's run_id was accepted as this run's evidence",
+        )
+        self.assertNotEqual(proc.returncode, 0)
+
+    def test_network_compliance_is_not_claimed_without_enforcement(self) -> None:
+        """R08 negative control.
+
+        `network_policy` is read from the task schema and never consumed when
+        launching the child, while the default report asserts
+        `network_compliant: True`. Environment filtering is not network
+        isolation. An unobserved property may not be reported as satisfied.
+        """
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "success.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        notes = report["scope_check"].get("notes", "")
+        self.assertFalse(
+            report["scope_check"]["network_compliant"] and "unverified" not in notes.lower(),
+            "network_compliant is asserted true with no enforcement behind it; "
+            "record it as unverified instead",
+        )
+
     def test_overlapping_lease_rejected(self) -> None:
         rid1 = "t-" + uuid.uuid4().hex[:10]
         rid2 = "t-" + uuid.uuid4().hex[:10]
