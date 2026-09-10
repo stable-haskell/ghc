@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 
 from .names import (
     DIGEST,
+    _ASCII_SHARD,
     LEAKY,
     Refusal,
     name_entity,
@@ -182,7 +183,7 @@ def parse_manifest(text: str) -> Manifest:
         if len(parts) != 4:
             raise Refusal(f"manifest record is not identity/name/shard/profile: {ln!r}")
         ident, name, shard_text, entry_profile = parts
-        if not shard_text.isdigit() or (shard_text.startswith("0") and shard_text != "0"):
+        if not _ASCII_SHARD.fullmatch(shard_text):
             raise Refusal(f"manifest shard is not canonical: {ln!r}")
         entries.append(LinkEntry(
             identity=ident,

@@ -108,6 +108,15 @@ class NameMappingTests(unittest.TestCase):
         with self.assertRaises(Refusal):
             parse_qualified(planted)
 
+    def test_unicode_shard_digits_are_refused(self) -> None:
+        """R17: Arabic-Indic / fullwidth / superscript are not canonical shards."""
+        good = name_entity("C1Prim.addPrim", FROZEN, 0)
+        for spelling in ("٠", "０", "²", "٠٠"):
+            planted = good.qualified[:-1] + spelling
+            with self.subTest(spelling=spelling):
+                with self.assertRaises(Refusal):
+                    parse_qualified(planted)
+
 
 if __name__ == "__main__":
     unittest.main()

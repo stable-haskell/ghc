@@ -83,10 +83,10 @@ from .ir import (
 # GHC atoms: 7# Int#, 2.0## Double#, 1.5# Float#, 5## Word#.
 # R4.1 admits Int# and Double# widths. Float# and Word# are refused
 # by name, not silently stored as the other width (F8).
-_LIT_INT = re.compile(r"^-?\d+#$")
-_LIT_WORD = re.compile(r"^-?\d+##$")
-_LIT_FRAC = re.compile(r"^-?\d+\.\d+(?:[eE][+-]?\d+)?$")
-_LIT_EXP = re.compile(r"^-?\d+[eE][+-]?\d+$")
+_LIT_INT = re.compile(r"^-?\d+#$", re.ASCII)
+_LIT_WORD = re.compile(r"^-?\d+##$", re.ASCII)
+_LIT_FRAC = re.compile(r"^-?\d+\.\d+(?:[eE][+-]?\d+)?$", re.ASCII)
+_LIT_EXP = re.compile(r"^-?\d+[eE][+-]?\d+$", re.ASCII)
 
 #: F9. Nested strict ``case`` is the shape of a large STG function.
 #: A typed refusal at this depth; a RecursionError is not.

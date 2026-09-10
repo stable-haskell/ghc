@@ -82,12 +82,12 @@ def _case_on_n(tag: str) -> Binding:
 
 
 def _swap_tup() -> Binding:
-    """C5Unar.swapTup: Arity=1, two unarised slots, `(#,#) [us us]`."""
+    """C5Unar.swapTup: Arity=1, two unarised slots, `(#,#) [us us]` swapped."""
     return Binding(
         identity="C5Unar.swapTup",
         source_arity=1,
         slots=("us0", "us1"),
-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
+        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
     )
 
 
@@ -114,6 +114,18 @@ class AlphabetTests(unittest.TestCase):
                     op.form for op in block.body if isinstance(op, OpApply)
                 ]
                 self.assertEqual(applies, [form])
+
+    def test_unicode_int_literal_is_refused(self) -> None:
+        """N1: ``\\d`` is ASCII. Fullwidth / Arabic-Indic are not Int#."""
+        for text in ("７#", "٠#", "７#"):
+            with self.subTest(text=text):
+                b = Binding(
+                    identity="C1Prim.addPrim",
+                    slots=("n",),
+                    body=Lit(text),
+                )
+                with self.assertRaises(Refusal):
+                    lower(b, FROZEN)
 
     def test_unknown_form_is_a_refusal_not_a_gap(self) -> None:
         """Control: mystery# refuses. Restored +# passes."""

@@ -43,6 +43,9 @@ IDENTITY = re.compile(r"^[A-Za-z][A-Za-z0-9]*\.[A-Za-z$][A-Za-z0-9_'$]*$")
 #: of the digest is out of scope; we only demand this form.
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
+#: Shard index as written by name_entity. Unicode Nd digits are not canonical.
+_ASCII_SHARD = re.compile(r"^(0|[1-9][0-9]*)$")
+
 PACKAGE = "ghcjvm"
 
 #: R3.5 / LEAKY's six arms. A generated name is the same surface one
@@ -164,8 +167,9 @@ def parse_qualified(name: str) -> EntityName:
         raise Refusal(f"name does not carry a shard index: {name!r}")
     encoded_occ, shard_text = member[:at], member[at + len(marker):]
     # "0" is allowed; leading zeros ("00", "01") are not, so the shard
-    # encoding is unique and reversible.
-    if not shard_text.isdigit() or (shard_text.startswith("0") and shard_text != "0"):
+    # encoding is unique and reversible. ASCII digits only: str.isdigit()
+    # accepts Arabic-Indic / fullwidth zeros as shard 0 (R17).
+    if not _ASCII_SHARD.fullmatch(shard_text):
         raise Refusal(f"name carries a non-canonical shard: {name!r}")
     shard = int(shard_text)
     occ = unescape_occ(encoded_occ)
