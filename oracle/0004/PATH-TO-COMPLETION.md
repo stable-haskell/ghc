@@ -25,12 +25,17 @@ PASS-WITH-BOUND, each with its bound stated in `AC-STATUS.md`. Rows 1, 3 and 9
 carry narrowings added 2026-09-09 and written onto the rows themselves
 2026-09-10.
 
-**AC10 is PASS-WITH-BOUND** as of 2026-09-10, so **all ten are settled** — and
-that is not the whole remaining gap. The full gate does not pass (rc=2,
-`test_d9c_p0_slice2_stable_supervisor`, undiagnosed and not called a flake),
-and the gate rerun owed after the metadata correction is still outstanding.
-Neither is an AC10 clause; both block the completion ritual. Seven
-repository-wide HIGHs remain open outside every active goal.
+**AC10 is PASS-WITH-BOUND** as of 2026-09-10, so **all ten are settled**. Two
+of the three things that blocked the completion ritual are now cleared:
+`make ready` is rc=0 in the MAIN tree and the `AGENTS.md:31` gate rerun is
+discharged by it (`oracle/0004/evidence/2026-09-10-check-report/`). **That is
+one draw, not a fix** — `make ready` contains the intermittent mode-1 failure,
+and a green run is the majority outcome at its rate.
+
+What remains outside this goal: seven repository-wide HIGHs, open and owned by
+no active goal, which block **Goal 0005's** reconciliation gate rather than
+AC10. `goals/0021-stranded-defect-repair.md` is proposed to own them and awaits
+operator activation.
 
 ## AC10's condition, exactly as frozen
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7638,
+  "file_count": 7643,
   "files": [
     {
       "path": ".envrc",
@@ -34256,8 +34256,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 37620,
-      "sha256": "72f3f169b70ac503ea3092e28d6407e74a6ecb53fc977eb816b62b07c47c7e1b"
+      "bytes": 38358,
+      "sha256": "c174755a0b87fa2bd5afae598b3f921f9112821f498610badd7121d36a418928"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34266,8 +34266,8 @@
     },
     {
       "path": "oracle/0004/PATH-TO-COMPLETION.md",
-      "bytes": 8400,
-      "sha256": "65b482ccb610c474eae551472ca4f013e963a81a081d43b675c717960e643333"
+      "bytes": 8660,
+      "sha256": "84bd3ca5bf904594b8a5bb750f010fd8c45c411cc2dda63bec21496b19e8afc4"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",
@@ -34748,6 +34748,31 @@
       "path": "oracle/0004/evidence/2026-09-08-tree-wide-review-49/REPORT.md",
       "bytes": 3244,
       "sha256": "cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-check-report/REPORT.md",
+      "bytes": 3427,
+      "sha256": "1a6fe6db28500596d2635a623457f005d73824542bbbc5df71fdbbf4ec5aa0cd"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-check-report/check-report.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-check-report/check-report.log",
+      "bytes": 974,
+      "sha256": "63f5a4be2b9880ec7404a34b442ba209dd99c1b6c24cd43ae358e7682b4208c6"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-check-report/ready.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-check-report/ready.log",
+      "bytes": 426085,
+      "sha256": "afbbe6272a5c8ee0923772433b7a76fdae8d2afb966cfbd13f2b04a1d489301b"
     },
     {
       "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/DRAWS.md",

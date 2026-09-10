@@ -254,8 +254,15 @@ If a source commit lands, clause 1 resets and two fresh rounds are owed.
 
 ## What is still true, and still blocking
 
-* **The full gate does not pass.** rc=2, open failure in
-  `tests/provenance/test_d9c_p0_slice2_stable_supervisor`. **The mechanism is
+* **The full gate PASSES as of 2026-09-10** — `make check-report` 18/18,
+  `make ready` rc=0, artifacts at `evidence/2026-09-10-check-report/`. The rc=2
+  above was the 2026-09-08 frozen-tree run and is superseded. **This is one
+  draw, not a fix**: `make ready` contains the intermittent failure below, whose
+  rate makes a green run the majority outcome. 0 failures in 39 draws today
+  bounds the rate at ~3/39 and establishes nothing about zero.
+* **The `AGENTS.md:31` gate rerun owed after the metadata correction is
+  DISCHARGED**, by that same rc=0 `make ready`.
+* **The mode-1 failure remains OPEN.** **The mechanism is
   now established** (`evidence/2026-09-10-mode1-mechanism/`): the gate that
   fires is `_slot_has_active_claims`, from `sole_wait_claimed=True` with
   `wait_invoked=False`, and the claimant is the background reaper drain thread.
@@ -267,10 +274,13 @@ If a source commit lands, clause 1 resets and two fresh rounds are owed.
   scope, and it is still deliberately not called a flake. 12 gate draws and 25
   probe attempts were clean, which at the prior rate happens more than one time
   in five and establishes nothing.
-* **The gate rerun owed after the metadata-only history correction** is an
-  `AGENTS.md` obligation, still outstanding.
-* **`make ready` in the MAIN tree** is the completion ritual's precondition and
-  cannot run under the resource hold.
+* ~~The gate rerun owed after the metadata-only history correction~~ —
+  **DISCHARGED 2026-09-10**, `make ready` rc=0 with artifacts.
+* ~~`make ready` in the MAIN tree cannot run under the resource hold~~ — **it
+  ran, rc=0, 2026-09-10.** The hold rested on an 84% swap figure that is
+  30-day accumulated residue; measured marginal paging was **0 KiB/s** and
+  physical use 58-63% against a 70% soft incident. Measure the marginal rate
+  before declaring a resource condition.
 
 None of these is an AC10 clause. All of them block completion.
 
