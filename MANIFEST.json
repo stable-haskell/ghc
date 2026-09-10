@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7643,
+  "file_count": 7644,
   "files": [
     {
       "path": ".envrc",
@@ -733,6 +733,11 @@
       "path": "goal-prompts/0020-native-ghc-reproducible-oracle-provenance.goal",
       "bytes": 1621,
       "sha256": "2bf6802eaafdd7b2becdd9846ea5d897be0a915a040fd189ee29581b8a7d4925"
+    },
+    {
+      "path": "goal-prompts/0021-stranded-defect-repair.goal",
+      "bytes": 4881,
+      "sha256": "eba895a725b2096548c2bd58759c08e80afea01bdfe8cbdbc90e337cfec733dc"
     },
     {
       "path": "goal-prompts/ORCHESTRATOR.goal",
