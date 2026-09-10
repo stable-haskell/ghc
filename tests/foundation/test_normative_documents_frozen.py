@@ -106,7 +106,11 @@ def _derived_normative_paths() -> frozenset:
 
 
 NORMATIVE_DOCS = {
-    "docs/testing/GOAL-0004-FREEZE.md": "37d9578e210f600f",
+    # Invalidating revision 1, 2026-09-10: §5 clause 1 and its escape sentence
+    # scoped to commits changing tracked source under backend/ or patches/.
+    # Operator-authorised; the revision states what was learned and shows it
+    # changes no verdict (0 source commits since 8b591a81). Was 37d9578e210f600f.
+    "docs/testing/GOAL-0004-FREEZE.md": "161deb648ab6762c",
     "goals/0004-jvm-bytecode-backend-kernel.md": "b0c079910c56d55e",
     "docs/adr/0001-post-unarise-jstg-seam.md": "3288311b01297ba1",
     "docs/adr/0002-explicit-semantic-stack.md": "5322f5e501496601",
