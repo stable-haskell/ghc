@@ -52,9 +52,14 @@ for an identity mismatch. **The log does not identify which branch fired.**
 Diagnosis requires observing the slot lifecycle and the taken branch under
 controlled scheduling, which has not been done.
 
-> **2026-09-10: the branch is now observed.** This file says below that "no
-> branch has been observed" of the at-least-five that `retain_incomplete` can
-> take. That is no longer true, and the gap it names is closed:
+> **2026-09-10: "no branch has been observed" was already false when this file
+> was written.** `e3b741e2` diagnosed mode 1 on 2026-09-07 -- the day before --
+> by instrumentation, naming branch 8 (`_slot_has_active_claims`) and the live
+> condition `sole_wait_claimed and not wait_invoked`. This file did not cite it.
+> That is a records defect in this report, not caution. (`retain_incomplete` has
+> **eight** return-False sites, not "at least five".) What 2026-09-10 adds is
+> only the identity of the claimant -- the background reaper drain loop, where
+> `e3b741e2` stopped at "something":
 > `evidence/2026-09-10-mode1-mechanism/` measures the gate that fires as
 > `_slot_has_active_claims`, from `sole_wait_claimed=True` with
 > `wait_invoked=False`, and traces the claimant to the background reaper drain

@@ -786,8 +786,8 @@
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
-      "bytes": 9405,
-      "sha256": "0b7fbd86cc9ae03e501afba018842195f83afcca78fe84b44baa8cc303e9e69b"
+      "bytes": 15240,
+      "sha256": "64249cc637401aae7ec8ec11f079de7a253710a15ba9333652e9172cef3322f3"
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
@@ -871,8 +871,8 @@
     },
     {
       "path": "goals/0021-stranded-defect-repair.md",
-      "bytes": 11100,
-      "sha256": "211a0703bf0aaa5ae9993019c47d7f809ac1cd9f8970653efc7fc81b413d289b"
+      "bytes": 11535,
+      "sha256": "b3c6d23da4bad39410037a511b01923835693be68a76a71236feaa64ea0f9db4"
     },
     {
       "path": "goals/INDEX.md",
@@ -34256,8 +34256,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 38358,
-      "sha256": "c174755a0b87fa2bd5afae598b3f921f9112821f498610badd7121d36a418928"
+      "bytes": 38511,
+      "sha256": "a0ce9806d5226c6cf4b5f7e5240c3e2a7b19f5adcb92370c2b65f9b451d18d2e"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34421,8 +34421,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md",
-      "bytes": 5237,
-      "sha256": "0d422ace0a013899bede8f9cf05e3de79634034e48683844d5f5875cc4c4908f"
+      "bytes": 5613,
+      "sha256": "48d295cd08b6d8611242261553379ee77a22d4e42fb918c171bfec7df20db422"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log",
@@ -34781,8 +34781,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/FINDING.md",
-      "bytes": 6898,
-      "sha256": "280bf1bb14dd83dd7b80cce525b875cca2400c2ed1b870110a7eac8b5dbefe7b"
+      "bytes": 8566,
+      "sha256": "f38456b90f1091fdba78ed0115f91bffba581587b6ea53f8b87b1f7508ee55a9"
     },
     {
       "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw1.exit",

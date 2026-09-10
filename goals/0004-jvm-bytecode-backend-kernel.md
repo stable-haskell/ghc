@@ -147,22 +147,100 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Outcome:** **COMPLETE — all ten acceptance criteria settled**: AC3, AC6,
+  AC7 PASS; AC1, AC2, AC4, AC5, AC8, AC9, AC10 PASS-WITH-BOUND, each bound
+  stated on its row in `oracle/0004/AC-STATUS.md`, which is authoritative over
+  this record where they differ. **Completion of this goal is not completion of
+  the repository** — see *Remaining uncertainty*.
+- **Prerequisite commits/artifacts verified:** Goal 0001 and Goal 0003 complete
+  in `state/goal-state.json`. Goal 0003 closed with three PARTIALs, each by
+  explicit invalidating revision, at a 16/17 gate stated honestly rather than
+  re-rolled.
+- **Initial active-goal commit:** `d6b6c01d` "Activate Goal 0004 in a dedicated
+  commit"
+- **Final commit:** the commit carrying this record
+- **Commits:** 145 on `master` from `d6b6c01d` through this commit
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0004-INTERFACE-MAP.md`,
+  `GOAL-0004-NAMING-AND-LINK-MANIFEST.md`, `GOAL-0004-LAYOUT-DECISIONS.md`;
+  IR/block ABI frozen in `GOAL-0004-JVM-IR-AND-BLOCK-ABI.md`. No change under
+  `oracle/expected/`, `oracle/protected/`, `docs/adr/`, `docs/spec/` or
+  `docs/policy/`. One normative pin moved — `docs/testing/GOAL-0004-FREEZE.md`,
+  `37d9578e210f600f` -> `161deb648ab6762c` — under Invalidating revision 1, with
+  the pin updated in the same change and the guard verified still red on
+  mutation.
+- **Delegated runs, branches, budgets, and integration verdicts:** 29 branches
+  under `agent/0004-*`. Every one integrated by governor re-run in the main
+  checkout, never on a delegate's report. Two writers plus one read-only
+  reviewer, one heavy build at a time, per
+  `docs/operations/RESOURCE-BUDGETS.md`.
+- **Independent reviewer and findings:** Five early rounds without a stopping
+  rule; the rule was then fixed in `GOAL-0004-FREEZE.md` §5 and binds from the
+  sixth. Two independent axes — JVM (classfile/verifier/classloader/naming) and
+  security (trust boundaries) — returned five HIGHs between them that neither
+  axis alone would have found. The 50-commit review gate, run at 108 commits,
+  found two further HIGHs in shipping code. Rounds A (`b75026b2`, pin
+  `9e292253`) and B (`1ff866e5`, pin `8b591a81`), both Fable 5.1, each returned
+  no HIGH over every source commit since the previous round including its
+  repairs, satisfying §5 clause 1 two of two. A final coverage-slice round at
+  pin `3b619904` returned three record defects and no code defect; all three are
+  repaired at `6fcd2372` and `c3be2779`.
+- **Exact commands and results:** `make check-report` 18/18 passed, 0 failed;
+  `make ready` rc=0 (`scaffold gates and spike gates passed`), fourteen spike
+  verdicts `JVM-001..006` and `DEAD-001..008` all PASS. Exit codes captured into
+  `.exit` files without a pipeline; logs and both exit files retained at
+  `oracle/0004/evidence/2026-09-10-check-report/`. Run from the MAIN tree.
+  `AGENTS.md:31`'s owed gate rerun after the metadata-only history correction is
+  discharged by that same run.
+- **Positive/negative/regression/differential/stress tests:** 2089 test
+  executions across the modules `make ready` runs. Every repair in this goal
+  carries a failing-first negative control demonstrated red before the fix and
+  green after, with an adjacent positive control so the suite cannot pass by
+  refusing everything. Determinism at N=20 with a two-site mutation control
+  giving 10 variations in 20; classloader soak at N=20 generations with a
+  planted-leak control holding all 20; sandbox at 25 tests with a 13-rule
+  deny-default profile in which every allow is load-bearing by drop-one.
+- **Oracle/profile/source/artifact hashes:** `MANIFEST.json` and `SHA256SUMS`
+  regenerated and committed with every change; `make hashes` leaves the tree
+  clean at this commit.
+- **CPU/RSS/disk/process/model/log use:** 32 GiB host, 10 CPUs. Before each gate
+  run: 58-63% physical memory used against a 70% soft incident, **0 KiB/s
+  marginal paging** measured over a 5s window. One heavy job at a time. A
+  200.9k-token session incident was recorded and that session was bounded to
+  records and handoff.
+- **Infrastructure retries/incidents:** **The one-retry-per-slice hard cap was
+  breached and is recorded, not waived**, at
+  `evidence/2026-09-08-retry-budget-breach/`. A resource hold was imposed at
+  load 308 and ~15 MiB free, and was later shown to have rested on an 84% swap
+  figure that is 30-day accumulated residue — a cumulative counter read as a
+  rate. That misreading, not the hardware, is what kept the gate unrun for two
+  days.
+- **Defects and permanent regressions:** Six of this goal's defects were
+  introduced by repairs, and two rounds found defects inside fixes for that
+  round's own earlier findings; the count is kept at *Repair-introduced defects,
+  counted* in `AC-STATUS.md`. No permanent regression is known. Eleven commits
+  were corrected by `git filter-branch` to remove forbidden `Claude-Session:`
+  trailers under the standing authorization at `AGENTS.md:31`, verified to
+  preserve every tree byte-identically, with the author and dates unchanged.
+- **Architecture/security/licensing decisions:** ADR 0009's corpus-bounded scope
+  governs AC1 and AC3. `Emit` builds with `ClassFile.of()` and verifies before
+  writing, exiting 2 — a verifier-rejected class cannot be shipped by
+  construction. Invalidating revision 1 to `GOAL-0004-FREEZE.md` scoped §5
+  clause 1 to source commits; it changes no verdict, and the arithmetic proving
+  that is stated in the revision itself. Apache-2.0 throughout.
+- **Target-defined/unsupported behavior introduced:** Terminating scrutinees and
+  value-position branching are **refused with a typed diagnostic**, not lowered.
+  Case tags equal by value are refused. Every refusal names a rule. No silent
+  discard of source was introduced.
+- **Remaining uncertainty:** **This goal is complete; the repository is not.**
+  Seven repository-wide HIGHs are open — R01, R02, R03, R08
+  (`scripts/run_agent.py`, `agent_env.py`, `agent_supervisor.py`), R04
+  (`scripts/build_native_ghc.sh`), R05 (`spikes/deadlock/`), R15
+  (`spikes/stack/`) — every one in a completed goal's territory, owned by no
+  active goal, and each blocking **Goal 0005's** reconciliation gate rather than
+  any criterion here. `goals/0021-stranded-defect-repair.md` is proposed to own
+  them and awaits operator activation. The `tests/provenance` mode-1 failure is
+  **OPEN** with its mechanism established but no fix; the green gate above is
+  one draw at a rate where green is the majority outcome, and 0 failures in 39
+  draws bounds that rate at ~3/39 and establishes nothing about zero. Every AC
+  bound is the union of stated coverage, never a claim of absence.

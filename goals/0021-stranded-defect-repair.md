@@ -125,10 +125,16 @@ HIGHs as a barrier to starting this goal; they are its subject.
    absence; fail if cleanup cannot be proved.
 4. **R04** (`scripts/build_native_ghc.sh`). Deadline-based nonblocking
    supervision; a silent child must not outlive the cap.
-5. **mode-1** (`tests/provenance`). Mechanism already established at
-   `oracle/0004/evidence/2026-09-10-mode1-mechanism/`; decide between ordering
-   the test against the reaper drain loop and letting `retain_incomplete`
-   tolerate a reaper-held sole-wait claim for the same proc.
+5. **mode-1** (`tests/provenance`). **No further diagnosis is needed and none
+   should be commissioned.** The branch was established at `e3b741e2`
+   (2026-09-07) and the claimant at
+   `oracle/0004/evidence/2026-09-10-mode1-mechanism/` (2026-09-10) — the second
+   partly re-derived the first because it did not find it. What is open is a
+   contract decision, stated identically by both: **should the launch-failure
+   path release its sole-wait claim?** If it should, this is a product defect in
+   `d9c_subprocess_budget.py`. If it legitimately may not, the test's
+   expectation is too strong and changing it needs explicit operator approval.
+   Decide that, then implement; do not instrument it a third time.
 6. **R05 and R15** (`spikes/`). Instrument repairs, each with the Goal 0001
    consequence statement.
 7. **Gate rerun**, then `make ready` in the MAIN tree.

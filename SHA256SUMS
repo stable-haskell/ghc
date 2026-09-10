@@ -154,7 +154,7 @@ ce0c727b3f82fe7a5b1674ed7dda566f60afbdbe61ae702bf6ad8e19e4700c05  goal-prompts/r
 56396a12d102383e360266f07fb89269da12de7da075fa29ad7c80de82b97fcd  goals/0001-architecture-falsification-spikes.md
 46cb60fdf2284c1f97ab3713a0636e387e06dfe98a36470148110d6e8c909490  goals/0002-ghc-to-jstg-adapter.md
 b595020453d0e5c0b7d2f12ac6da86506623d8beb5617e7f9ad4b9f4998565e5  goals/0003-jstg-v1-specification-and-validator.md
-0b7fbd86cc9ae03e501afba018842195f83afcca78fe84b44baa8cc303e9e69b  goals/0004-jvm-bytecode-backend-kernel.md
+64249cc637401aae7ec8ec11f079de7a253710a15ba9333652e9172cef3322f3  goals/0004-jvm-bytecode-backend-kernel.md
 10f6ef7bab22b20a5a3794c998515b43949738ff7ba07113493515a0cf51e738  goals/0005-strict-end-to-end-subset.md
 5feafa10e0c26f9a3fd590ccb6779333c70c33603f15d1aeab770c43c1b9d0a2  goals/0006-lazy-closures-paps-blackholes-cafs.md
 b16936a0cf2bbe2f8cb6ba3704cd83fe012608bf381e0d8ba81eb63d815878a3  goals/0007-explicit-stack-and-synchronous-exceptions.md
@@ -171,7 +171,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
 26096603b8d09c1f3ec657e342293d4c208827ac7bc3b3efbb426639244ba9d1  goals/0020-native-ghc-reproducible-oracle-provenance.md
-211a0703bf0aaa5ae9993019c47d7f809ac1cd9f8970653efc7fc81b413d289b  goals/0021-stranded-defect-repair.md
+b3c6d23da4bad39410037a511b01923835693be68a76a71236feaa64ea0f9db4  goals/0021-stranded-defect-repair.md
 456bdbcf28f69f878d40a7bba1bb348cb2ce41e5a5e28d1fc69b42181c541566  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 7dc5da0a450e936e5fb7f035ff493f8290c7119d4fd1367b4a3befcaff960952  handoff/ghc-determinism/STATUS.md
@@ -6848,7 +6848,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-c174755a0b87fa2bd5afae598b3f921f9112821f498610badd7121d36a418928  oracle/0004/AC-STATUS.md
+a0ce9806d5226c6cf4b5f7e5240c3e2a7b19f5adcb92370c2b65f9b451d18d2e  oracle/0004/AC-STATUS.md
 79b4bed4f95ef8210a914e49ad3d86e57d406420d55f387ba73f10e52b5eb6bf  oracle/0004/DECISIONS-PENDING.md
 84bd3ca5bf904594b8a5bb750f010fd8c45c411cc2dda63bec21496b19e8afc4  oracle/0004/PATH-TO-COMPLETION.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
@@ -6881,7 +6881,7 @@ d4ab876d39c2b5396d55b678d494140faaefb9c4bba12cb74e78e78eae62f8e5  oracle/0004/ev
 a927703fb202c51280815333a1edd9de6ab886c9f15d8616f07139348f146f2b  oracle/0004/evidence/2026-09-08-external-review-disposition/REPORT.md
 cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a  oracle/0004/evidence/2026-09-08-fix-review/REPORT.md
 172f437f103ec513fdd2ca8ff8b8224636c222c3b215c81c31965f4df20445a4  oracle/0004/evidence/2026-09-08-frozen-gate-run/RAW-LOG-SHA256.txt
-0d422ace0a013899bede8f9cf05e3de79634034e48683844d5f5875cc4c4908f  oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md
+48d295cd08b6d8611242261553379ee77a22d4e42fb918c171bfec7df20db422  oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md
 3eb6a2d7b4239e82c6110f32bd05eb436b0291a4d19b9e5d1ab87aab0bb30505  oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log
 3033e15ae2561fcec7ae413e653931462cc60fae5ab00a199457986f2554efbe  oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log.gz
 0064797516d96b6f101f1b581379dbcdafea2a7f4bb61cc1217e85ddd03efef2  oracle/0004/evidence/2026-09-08-gate-evidence/RAW-LOG-SHA256.txt
@@ -6953,7 +6953,7 @@ cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e  oracle/0004/ev
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-check-report/ready.exit
 afbbe6272a5c8ee0923772433b7a76fdae8d2afb966cfbd13f2b04a1d489301b  oracle/0004/evidence/2026-09-10-check-report/ready.log
 f153a3cd51f1d82e77343cdbe430843bae8ede1afdd4658e51fb6af902833d86  oracle/0004/evidence/2026-09-10-mode1-mechanism/DRAWS.md
-280bf1bb14dd83dd7b80cce525b875cca2400c2ed1b870110a7eac8b5dbefe7b  oracle/0004/evidence/2026-09-10-mode1-mechanism/FINDING.md
+f38456b90f1091fdba78ed0115f91bffba581587b6ea53f8b87b1f7508ee55a9  oracle/0004/evidence/2026-09-10-mode1-mechanism/FINDING.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw1.exit
 345c20efc6732b79da9d61b3f6a1825464741972107f4d4c08355473b8b9c91b  oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw1.tail
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw10.exit

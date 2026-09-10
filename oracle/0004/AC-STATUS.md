@@ -262,10 +262,12 @@ If a source commit lands, clause 1 resets and two fresh rounds are owed.
   bounds the rate at ~3/39 and establishes nothing about zero.
 * **The `AGENTS.md:31` gate rerun owed after the metadata correction is
   DISCHARGED**, by that same rc=0 `make ready`.
-* **The mode-1 failure remains OPEN.** **The mechanism is
-  now established** (`evidence/2026-09-10-mode1-mechanism/`): the gate that
-  fires is `_slot_has_active_claims`, from `sole_wait_claimed=True` with
-  `wait_invoked=False`, and the claimant is the background reaper drain thread.
+* **The mode-1 failure remains OPEN.** Its branch was established at
+  `e3b741e2` on **2026-09-07** — `_slot_has_active_claims`, live condition
+  `sole_wait_claimed and not wait_invoked` — and the 2026-09-08 gate report's
+  "no branch has been observed" was already false when written.
+  `evidence/2026-09-10-mode1-mechanism/` adds only the claimant: the background
+  reaper drain thread, where the earlier work stopped at "something".
   Identity is **not** the failing branch — `slot.proc is proc` holds. The test
   does not order itself against the drain loop, which is why the rate is a
   thread race. **Still OPEN**: a mechanism is not a fix, the choice between

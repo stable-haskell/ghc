@@ -1,5 +1,28 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Mode 1 — the mechanism, established
+# Mode 1 — the claimant identified. **The branch was already known.**
+
+> **CORRECTION, written on discovering it after the fact.** This file was
+> drafted as though the branch had never been observed. It had.
+> **`e3b741e2` (2026-09-07) already diagnosed mode 1**, by instrumentation,
+> reaching the identical conclusion: branch 8, `_slot_has_active_claims`, live
+> condition `sole_wait_claimed and not wait_invoked`, with all five flags
+> dumped — and it framed the remaining question as a contract decision in the
+> same terms used below. Two claims here were wrong and are fixed in place:
+> `retain_incomplete` has **eight** return-False sites, not six (counted by AST:
+> lines 1094, 1096, 1099, 1101, 1103, 1119, 1121, 1123); and the earlier work
+> measured that **the module alone reproduces** it, about one run in three to
+> six, while the single test alone passed 20 of 20 — so the two-module framing
+> below is my inference from one clean draw, not a measurement, and the earlier
+> measurement supersedes it.
+>
+> **What is new here is only the claimant.** `e3b741e2` ends at *"Something
+> claimed sole-wait on the launch-failure path and did not complete the wait."*
+> The stack trace below names that something: the background reaper drain loop.
+> That is a real but small increment, and the framing this file originally gave
+> it — a cause "not diagnosed" being closed — was wrong.
+>
+> The frozen-gate report of 2026-09-08 said *"no branch has been observed"*.
+> That was already false when written, by a day. Records defect, noted there.
 
 `test_identity_verification_failure_enriches_exact_proc`
 (`tests/provenance/test_d9c_p0_slice2_stable_supervisor.py:4570`) is the
@@ -12,8 +35,10 @@ halves were right. This file supplies the first half only.
 `retain_incomplete` returned False for the **exact** proc it was asked to
 retain, having correctly returned False for the `unrelated` proc two
 assertions earlier. The report refused to infer a mechanism from that, and was
-right to: `retain_incomplete` (`scripts/d9c_subprocess_budget.py:1079`) has six
-independent paths that return False.
+right to: `retain_incomplete` (`scripts/d9c_subprocess_budget.py:1079`) has
+**eight** paths that return False (AST count; see the correction above). But
+the report was **stale, not merely cautious** — the branch had been identified
+the previous day at `e3b741e2`.
 
 ## Evidence status, before the claims — read this first
 
