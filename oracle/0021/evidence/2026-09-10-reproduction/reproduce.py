@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Reproduce the stranded findings at HEAD. Read-only where possible; every
+process-spawning probe is bounded and cleans up unconditionally.
+
+Goal 0021's reconciliation gate step 2 requires each finding to be verified as
+still reproducing, and any that does not to be RECORDED, not dropped. This is
+that verification. It repairs nothing.
+
+Synthetic values only. No real credential is read or printed.
+"""
+from __future__ import annotations
+import ast, os, signal, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+assert (ROOT / "AGENTS.md").exists(), f"ROOT wrong: {ROOT}"
+sys.path.insert(0, str(ROOT / "scripts"))
+results: list[tuple[str, str, str]] = []
+
+
+def record(fid: str, verdict: str, detail: str) -> None:
+    results.append((fid, verdict, detail))
+    print(f"{fid:5} {verdict:14} {detail}", flush=True)
+
+
+def r02_sanitizer() -> None:
+    """R02: name denylist + unrestricted NIX_/LC_ prefix retention."""
+    from agent_env import sanitize_env
+    survive = {}
+    for k, v in [("NIX_CONFIG", "access-tokens = example.invalid=SYNTHETIC"),
+                 ("NIX_TOKEN", "SYNTHETIC"), ("LC_TOKEN", "SYNTHETIC")]:
+        survive[k] = k in sanitize_env({k: v})
+    stripped = "NIX_SECRET" not in sanitize_env({"NIX_SECRET": "SYNTHETIC"})
+    ok = all(survive.values()) and stripped
+    record("R02", "REPRODUCES" if ok else "DOES NOT REPRO",
+           f"survive={survive} NIX_SECRET stripped={stripped}")
+
+
+def r03_status_overwrite() -> None:
+    """R03: the child report's own status is never consulted before it is set.
+
+    Two earlier predicates here were wrong, in opposite directions, and both
+    were proxies rather than the property. "Is the node inside any If/Try in the
+    file" is true of nearly every statement -> false DOES-NOT-REPRODUCE. "Is any
+    If/Try between the node and its function" then called a broad wrapping `try:`
+    a guard -> false again. The property R03 actually names is: **does anything
+    branch on the report's OWN status before that status is overwritten?**
+    """
+    src = (ROOT / "scripts/run_agent.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+
+    def reads_report_status(test) -> bool:
+        for sub in ast.walk(test):
+            if (isinstance(sub, ast.Subscript) and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "report"
+                    and isinstance(sub.slice, ast.Constant) and sub.slice.value == "status"):
+                return True
+            if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "get" and isinstance(sub.func.value, ast.Name)
+                    and sub.func.value.id == "report" and sub.args
+                    and getattr(sub.args[0], "value", None) == "status"):
+                return True
+        return False
+
+    branches = [n.lineno for n in ast.walk(tree)
+                if isinstance(n, (ast.If, ast.While, ast.Assert))
+                and reads_report_status(getattr(n, "test", n))]
+    writes = [n.lineno for n in ast.walk(tree)
+              if isinstance(n, ast.Assign) and len(n.targets) == 1
+              and isinstance(n.targets[0], ast.Subscript)
+              and isinstance(n.targets[0].value, ast.Name)
+              and n.targets[0].value.id == "report"
+              and isinstance(n.targets[0].slice, ast.Constant)
+              and n.targets[0].slice.value == "status"]
+    ok = bool(writes) and not branches
+    record("R03", "REPRODUCES" if ok else "DOES NOT REPRO",
+           f"report['status'] written at {writes}; conditions branching on the "
+           f"report's own status: {branches or 'NONE'} -- a zero-exit child "
+           f"reporting failed is saved as the derived status")
+
+
+def r08_network_policy() -> None:
+    """R08: network_policy never consumed; network_compliant hardcoded True."""
+    src = (ROOT / "scripts/run_agent.py").read_text(encoding="utf-8")
+    consumed = src.count("network_policy")
+    hardcoded = '"network_compliant": True' in src
+    ok = consumed == 0 and hardcoded
+    record("R08", "REPRODUCES" if ok else "DOES NOT REPRO",
+           f"network_policy occurrences={consumed} network_compliant=True hardcoded={hardcoded}")
+
+
+def r01_group_liveness() -> None:
+    """R01: process_group_alive tests only the leader.
+
+    Bounded: the sleeper gets a 5s lifetime of its own AND is killed in
+    `finally`, so the probe cannot leave a stray process even if it fails.
+    """
+    from agent_supervisor import process_group_alive
+    leader = subprocess.Popen(
+        [sys.executable, "-c",
+         "import subprocess,sys,os;"
+         "subprocess.Popen([sys.executable,'-c','import time;time.sleep(5)']);"
+         "sys.exit(0)"],
+        start_new_session=True)
+    pgid = os.getpgid(leader.pid)
+    leader.wait(timeout=10)
+    time.sleep(0.4)
+    try:
+        reported = process_group_alive(leader.pid)
+        try:
+            os.killpg(pgid, 0); really_alive = True
+        except (ProcessLookupError, PermissionError):
+            really_alive = False
+        ok = really_alive and not reported
+        record("R01", "REPRODUCES" if ok else "DOES NOT REPRO",
+               f"leader exited 0; group members still alive={really_alive}; "
+               f"process_group_alive(leader)={reported}")
+    finally:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def r04_wall_cap() -> None:
+    """R04: the wrapper's loop blocks in readline() before checking the cap.
+
+    Static: the readline() call precedes the deadline comparison, and the
+    EOF/exit branch can break before the cap is examined at all.
+    """
+    src = (ROOT / "scripts/build_native_ghc.sh").read_text(encoding="utf-8").split("\n")
+    rl = next((i for i, l in enumerate(src) if ".readline()" in l), None)
+    brk = next((i for i, l in enumerate(src) if "proc.poll() is not None" in l), None)
+    cap = next((i for i, l in enumerate(src) if "time.monotonic() - start > timeout" in l), None)
+    ok = rl is not None and cap is not None and rl < cap and (brk is None or brk < cap)
+    record("R04", "REPRODUCES" if ok else "DOES NOT REPRO",
+           f"readline line={rl+1 if rl is not None else None} "
+           f"exit-break={brk+1 if brk is not None else None} "
+           f"cap-check={cap+1 if cap is not None else None} (blocking read precedes cap)")
+
+
+def r05_r15_static() -> None:
+    """R05/R15: STATIC ONLY. Neither is executed here; both need a JVM build."""
+    dp = (ROOT / "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java").read_text(encoding="utf-8").split("\n")
+    weak = next((i for i, l in enumerate(dp) if "SemanticPass.run" in l), None)
+    # THREE loops iterate world.waits() -- 88, 104, 113. The catalogue cites the
+    # one that discovers additional semantic roots, at 104. Taking the first
+    # match named the wrong line; enumerate them all and state which is meant.
+    waits = [i + 1 for i, l in enumerate(dp) if "world.waits()" in l]
+    discovery = 104 if 104 in waits else (waits[1] if len(waits) > 1 else None)
+    ok = weak is not None and discovery is not None and (weak + 1) < discovery
+    record("R05", "STATIC ONLY",
+           f"weak pass completes at line {weak + 1 if weak is not None else None}; "
+           f"world.waits() loops at {waits}; catalogued discovery loop={discovery}; "
+           f"weak-before-discovery={ok}; NOT executed")
+    vf = (ROOT / "spikes/stack/src/jvmghc/spike/stack/Verifier.java").read_text(encoding="utf-8")
+    by_desc = "tagOfDesc(rd)" in vf and "CLOSURE_DESC.equals(desc) ? CLOSURE : OTHER" in vf
+    record("R15", "STATIC ONLY",
+           f"returns classified by declared descriptor={by_desc} "
+           f"(Object identity(Object) therefore yields OTHER); NOT executed")
+
+
+for fn in (r02_sanitizer, r03_status_overwrite, r08_network_policy,
+           r01_group_liveness, r04_wall_cap, r05_r15_static):
+    try:
+        fn()
+    except Exception as exc:                      # noqa: BLE001 - a probe failure is a result
+        record(fn.__name__[:4].upper(), "PROBE ERROR", f"{type(exc).__name__}: {exc}")
+
+print("\n--- summary ---")
+for fid, verdict, _ in results:
+    print(f"{fid}: {verdict}")

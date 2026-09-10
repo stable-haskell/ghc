@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7644,
+  "file_count": 7648,
   "files": [
     {
       "path": ".envrc",
@@ -35013,6 +35013,26 @@
       "path": "oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log",
       "bytes": 154,
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-reproduction/REPORT.md",
+      "bytes": 3273,
+      "sha256": "b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
+      "bytes": 1003,
+      "sha256": "4e1e67ddfc4e3cf38036dc21682b3c241e6e7418ad72eee6efd55034fa967ad6"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
+      "bytes": 8275,
+      "sha256": "6d4a922d5637bb5560583151a41e279db51dfca7b292da0b2d656cd3c34b6c7a"
     },
     {
       "path": "oracle/README.md",
