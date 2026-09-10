@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from agent_supervisor import (  # noqa: E402
+    process_group_alive,
     run_supervised,
     terminate_process_group,
     wait_process_group_gone,
@@ -172,6 +173,45 @@ run_supervised(
                 poll_seconds=0.1,
             )
             self.assertEqual(result.stop_reason, "process-cap")
+
+    def test_leader_exit_does_not_leave_a_group_child(self) -> None:
+        """R01: a zero-exit leader must not leave a same-group sleeper alive."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            script = tmp_path / "fork_exit.sh"
+            pidfile = tmp_path / "sleeper.pid"
+            script.write_text(
+                "#!/bin/sh\n"
+                "/bin/sleep 20 &\n"
+                f"echo $! > {pidfile}\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            result = run_supervised(
+                argv=["/bin/sh", str(script)],
+                cwd=tmp_path,
+                env={"PATH": "/bin:/usr/bin"},
+                stdout_path=tmp_path / "out.log",
+                stderr_path=tmp_path / "err.log",
+                wall_seconds=8,
+                no_output_seconds=8,
+                max_processes=8,
+                max_log_bytes=1024 * 1024,
+                poll_seconds=0.1,
+            )
+            self.assertEqual(result.exit_code, 0, result.stderr_path.read_text(encoding="utf-8"))
+            self.assertIsNone(result.stop_reason)
+            self.assertTrue(pidfile.is_file(), "child did not record its pid")
+            sleeper = int(pidfile.read_text(encoding="utf-8").strip())
+            still = False
+            try:
+                os.kill(sleeper, 0)
+                still = True
+            except (ProcessLookupError, PermissionError, OSError):
+                still = False
+            self.assertFalse(still, f"sleeper pid {sleeper} still alive after leader exit")
+            self.assertFalse(process_group_alive(result.child_pid))
 
 
 if __name__ == "__main__":
