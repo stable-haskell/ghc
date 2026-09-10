@@ -402,6 +402,63 @@ def estimate_pool(plan: Plan) -> int:
     )
 
 
+def estimate_class_pool(blocks: tuple[Block, ...] | list[Block]) -> int:
+    """Class-level pool bound. Unique constants across every method.
+
+    Per-identity ``estimate_pool`` cannot see two bindings that share a
+    classfile (R09). POOL_BASE is charged once; constants are unioned.
+    """
+    consts: list[str] = []
+    ldc_ints: list[int] = []
+
+    def add_const(text: str) -> None:
+        if text not in consts:
+            consts.append(text)
+
+    def add_slot(v: int) -> None:
+        if _needs_ldc_int(v) and v not in ldc_ints:
+            ldc_ints.append(v)
+
+    def walk(ops: tuple[Op, ...]) -> None:
+        for op in ops:
+            if isinstance(op, OpLit):
+                add_const(op.text)
+                add_slot(op.dest)
+            elif isinstance(op, OpApply):
+                for n in op.args:
+                    add_slot(n)
+                for n in op.dests:
+                    add_slot(n)
+            elif isinstance(op, OpUnbox):
+                add_slot(op.scrutinee)
+                add_slot(op.dest)
+            elif isinstance(op, OpJump):
+                for n in op.args:
+                    add_slot(n)
+            elif isinstance(op, OpReturn):
+                for n in op.slots:
+                    add_slot(n)
+            elif isinstance(op, OpCase):
+                add_slot(op.scrutinee)
+                for tag, body in op.alts:
+                    if tag != "__DEFAULT":
+                        add_const(tag)
+                    walk(body)
+
+    for b in blocks:
+        walk(b.body)
+        for j in b.joins:
+            for n in j.params:
+                add_slot(n)
+            walk(j.body)
+    return (
+        POOL_BASE
+        + POOL_PER_SHARD * len(blocks)
+        + POOL_PER_LIT * len(consts)
+        + POOL_PER_LDC_INT * len(ldc_ints)
+    )
+
+
 def check_plan(plan: Plan, *, budgets: bool = True) -> None:
     """Refuse a plan that would overflow a budget or move a join across shards.
 

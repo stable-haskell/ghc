@@ -34,7 +34,14 @@ from lowering.ir import (
 )
 from naming.names import parse_qualified
 from lowering.lower import MAX_EXPR_DEPTH
-from split.plan import Plan, Shard, check_plan, max_case_depth
+from split.plan import (
+    POOL_MAX,
+    Plan,
+    Shard,
+    check_plan,
+    estimate_class_pool,
+    max_case_depth,
+)
 from split.plan import Refusal as PlanRefusal
 
 HERE = Path(__file__).resolve().parent
@@ -221,6 +228,14 @@ def emit_class(
         _check_plans_by_identity(blocks, continues)
     except PlanRefusal as exc:
         raise Refusal(str(exc)) from exc
+    # R09: per-identity plans cannot see two bindings that share a class.
+    # Always charge the class-level pool, including unsplit diagnostic emits
+    # (SPLIT_BLOCK_MAX may be skipped; the classfile u2 may not).
+    class_pool = estimate_class_pool(tuple(blocks))
+    if class_pool > POOL_MAX:
+        raise Refusal(
+            f"class pool estimate {class_pool} exceeds POOL_MAX={POOL_MAX}"
+        )
     work.mkdir(parents=True, exist_ok=True)
     if cp is None:
         cp = compile_skeleton(work / "cp")

@@ -57,6 +57,7 @@ from split.plan import (  # noqa: E402
     Shard,
     check_plan,
     estimate_block,
+    estimate_class_pool,
     estimate_pool,
     jump_targets,
     plan_block,
@@ -1217,6 +1218,32 @@ class ExhaustiveEstimateBoundTests(unittest.TestCase):
                 self._block((OpReturn((0,)),), params=(0,)),
                 continue_to="addPrim$s1",
             )
+
+
+class ClassPoolTests(unittest.TestCase):
+    def test_two_bindings_cannot_overflow_the_shared_class_pool(self) -> None:
+        """R09: per-identity plans can each look legal while the class overflows."""
+        n = 18000
+
+        def lit_block(identity: str, start: int) -> Block:
+            ops = tuple(OpLit(f"{start + i}#", 0) for i in range(n)) + (OpReturn((0,)),)
+            named = name_entity(identity, FROZEN)
+            return Block(
+                identity=identity,
+                name=named.qualified,
+                params=(0,),
+                body=ops,
+            )
+
+        a = lit_block("C1Prim.addPrim", 0)
+        b = lit_block("C1Prim.int2Double", n)
+        each = estimate_pool(Plan((Shard(0, a, None),)))
+        combined = estimate_class_pool((a, b))
+        self.assertLessEqual(each, POOL_MAX)
+        self.assertGreater(combined, POOL_MAX)
+        with self.assertRaises(EmitRefusal) as ctx:
+            emit_class((a, b), Path(tempfile.mkdtemp(prefix="jvm-r09-")))
+        self.assertIn("POOL_MAX", str(ctx.exception))
 
 
 if __name__ == "__main__":
