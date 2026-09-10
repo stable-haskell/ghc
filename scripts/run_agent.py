@@ -383,7 +383,10 @@ def run_once(task_path: Path, command: list[str]) -> int:
         (run_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if report_path.parent.exists() and report_path != run_dir / "report.json":
             report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        release(run_id, "rejected" if status == "invalid-scope" else "completed")
+        # N2: only a completed run releases the lease as completed.
+        # invalid-scope, failed, blocked, resource-stop, and
+        # infrastructure-failure are all rejected, not completed.
+        release(run_id, "completed" if status == "completed" else "rejected")
         print(f"run {run_id} status={status}")
         return 0 if status == "completed" else 1
     except Exception:

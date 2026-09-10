@@ -246,6 +246,16 @@ class RunnerTests(unittest.TestCase):
             "the surviving report is not the child's",
         )
         self.assertNotEqual(proc.returncode, 0, "a failed run must not exit 0")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from agent_leases import load_leases  # noqa: WPS433
+
+        leases = load_leases(path=self.leases)
+        matching = [x for x in leases["leases"] if x.get("run_id") == rid]
+        self.assertTrue(matching, leases)
+        self.assertEqual(
+            matching[0]["status"], "rejected",
+            "N2: a failed run must not release the lease as completed",
+        )
 
     def test_report_for_another_run_is_not_treated_as_this_runs_evidence(self) -> None:
         """R03 negative control, identity half.
@@ -282,6 +292,18 @@ class RunnerTests(unittest.TestCase):
             "network_compliant is asserted true with no enforcement behind it; "
             "record it as unverified instead",
         )
+
+    def test_default_report_does_not_claim_network_compliant(self) -> None:
+        """R08: a child that writes no report still must not claim compliance."""
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "silent_ok.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "completed")
+        self.assertFalse(report["scope_check"]["network_compliant"])
+        notes = report["scope_check"].get("notes", "")
+        self.assertIn("unverified", notes)
 
     def test_overlapping_lease_rejected(self) -> None:
         rid1 = "t-" + uuid.uuid4().hex[:10]
