@@ -606,8 +606,8 @@
     },
     {
       "path": "docs/testing/GOAL-0004-FREEZE.md",
-      "bytes": 6324,
-      "sha256": "7cd4f148c0e9e7b0818ba5c2bfc1a064a3cddaec6a831e5e96e764ad22621085"
+      "bytes": 10656,
+      "sha256": "95c968f210d54adf940192de92d72390e6b1ede82dce6dbe7e728ea1e0375476"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -34251,18 +34251,18 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 36344,
-      "sha256": "1fe5211a3b6bd976e409826b54563b709c7f2b09c0c317aabfcd6fd967e3394e"
+      "bytes": 36836,
+      "sha256": "eb0ab48d40f19e768478653dc373395ec094ec85a3f0dc2dd0e324664d4eedfb"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
-      "bytes": 22010,
-      "sha256": "215a1aeb4545a4d5032a7c02ed7019e0272e57fe596723e0d4bb921890d6af42"
+      "bytes": 22344,
+      "sha256": "79b4bed4f95ef8210a914e49ad3d86e57d406420d55f387ba73f10e52b5eb6bf"
     },
     {
       "path": "oracle/0004/PATH-TO-COMPLETION.md",
-      "bytes": 7963,
-      "sha256": "7d98096c1cb6f7f276f6b76baeba6bad1c8d636cadcb412859ac283f9e942ccd"
+      "bytes": 8400,
+      "sha256": "65b482ccb610c474eae551472ca4f013e963a81a081d43b675c717960e643333"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",

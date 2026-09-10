@@ -73,6 +73,78 @@ JSTG v1 semantics and version; Goal 0001's stack and direct-call decisions;
 the classfile/JDK profile and dependency pins; and the rule that no generated
 class initializer may evaluate Haskell code.
 
+## Invalidating revision 1 — 2026-09-10 — §5 clause 1 scoped to source commits
+
+Authorised by the operator on 2026-09-10, on a recommendation recorded before
+authorisation at `oracle/0004/AC-STATUS.md`, *The R20 terminal case*. This is
+the procedure this document's own header requires: nothing frozen may change
+after results are visible **except by an explicit invalidating revision that
+states what was learned**. What was learned is below.
+
+### What was learned: the rule could not be discharged as written
+
+§5 clause 1 required two consecutive clean rounds, each covering every commit
+since the last, and said a round over unchanged code does not count. *What
+forces another round regardless* said **any commit** — not any code commit.
+
+Those two sentences do not compose. A records commit forces a round. That
+round, if it finds only record defects, counts clean — but its own repairs are
+commits, which force the next round. A round over a frozen tree counts as
+nothing. **Working does not discharge the rule and stopping does not discharge
+it.** The goal recorded this as R20 and stated it must be fixed through the
+revision process, and explicitly **not** by manufacturing a change to make a
+round countable.
+
+It was not hypothetical. The coverage-slice round at pin `3b619904` returned
+three record defects — an evidence report that had been 18.7 MB of a repeated
+line since `f42aba8c`, an R06 measurement recorded with no retained artifact,
+and `docs/research/CODEBASE-REVIEW-2026-09-08.md`, the catalogue every
+R-number in every ledger cites, never committed at all. All three are real,
+all three are repaired at `6fcd2372` and `c3be2779`, and those repairs would
+have reset the count again.
+
+### Why this scoping and not a waiver
+
+§1 of this document defines HIGH in artifact terms: *the shipped artifact
+exhibits the defect.* A commit that changes no tracked source under `backend/`
+or `patches/` cannot change the shipped artifact, so it cannot introduce a
+HIGH as §1 defines one. Clause 1 was resetting on commits that §1 could never
+grade. The revision aligns clause 1 with §1 rather than lowering either.
+
+**Record defects are not thereby excused.** They are found, repaired and
+reviewed exactly as before — three were, in the round that prompted this. What
+changes is only that repairing them does not reset a counter measuring
+something else.
+
+### The arithmetic, stated so the revision cannot choose its own result
+
+The bar this document exists to protect is that a result may not retroactively
+choose the bar it is measured against. So: **this revision changes no verdict.**
+
+    git log --oneline 8b591a81..HEAD -- backend patches   ->   0 commits
+
+Zero source commits have landed since Round B's pin. Rounds A (`b75026b2`, pin
+`9e292253`) and B (`1ff866e5`, pin `8b591a81`) each returned no HIGH and each
+covered every source commit since the previous round. They satisfied clause 1
+under the old wording at the moment they ran, and they satisfy it under the
+new wording now. The revision does not rescue a failed round, promote a
+disputed one, or reinterpret any finding. It stops a satisfied clause from
+being un-satisfied by records work.
+
+If a source commit lands after this revision, clause 1 resets exactly as
+before and two fresh rounds are owed.
+
+### What this revision does NOT do
+
+* It does not settle AC10. AC10 also depends on clause 2 and on §1's artifact
+  test; both are argued in `AC-STATUS.md` row 10, not here.
+* It does not touch §1, §2, §6, or clause 2.
+* It does not make the tree green. The full gate is rc=2 with an open failure
+  in `tests/provenance/test_d9c_p0_slice2_stable_supervisor`, undiagnosed and
+  not called a flake.
+* It does not close the seven repository-wide HIGHs, which are outside every
+  active goal.
+
 ## §5 Stopping rule — fixed 2026-09-08, after five rounds without one
 
 The freeze required a stopping rule before rounds began. Goal 0004 ran five
@@ -88,9 +160,12 @@ to make an earlier round's verdict mean something it did not mean.
 Goal 0004's review rounds stop when **both** hold:
 
 1. **Two consecutive rounds return no HIGH finding in the code**, each round
-   reviewing every commit landed since the previous one — including the
-   repairs made in response to it. A round that reviews only unchanged code
-   does not count toward the two.
+   reviewing every **source commit** landed since the previous one — including
+   the repairs made in response to it. A round that reviews only unchanged
+   source does not count toward the two.
+   **[Invalidating revision 1, 2026-09-10]** — *source commit* means a commit
+   changing tracked files under `backend/` or `patches/`. Before the revision
+   this read "every commit" and "unchanged code"; see the revision below.
 2. **Every MEDIUM is either closed or declared** in the module docstring or
    `AC-STATUS.md`, with the measurement behind it, so a later reader can
    re-derive the decision without this session's context.
@@ -109,10 +184,15 @@ two rounds' stated coverage — not a claim of absence.
 
 ### What forces another round regardless
 
-Any commit landing **after** the round that cleared it. This has bitten
+Any **source commit** landing after the round that cleared it. This has bitten
 twice: repairs 14 and 15 landed after a clean verdict and were not covered by
-it. A clean verdict names a commit; work after that commit is unreviewed by
-definition.
+it. A clean verdict names a commit; source work after that commit is
+unreviewed by definition.
+
+**[Invalidating revision 1, 2026-09-10]** — this read "Any commit" and is now
+scoped to source commits, matching clause 1. Records commits still get
+reviewed; they simply do not reset clause 1's count. Nothing here weakens what
+a round must cover when a source commit does land.
 
 ### Why a rule was needed
 
