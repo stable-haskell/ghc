@@ -52,9 +52,11 @@ DEAD-006 status=PASS spec=determined obs=N=32 bad=0 lost=0 notReceived=0 rule-of
 DEAD-007 status=PASS spec=determined obs=N=32 notOne=0 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=true detail=unbounded=false winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
 DEAD-008 status=PASS spec=determined obs=enumerable=true resourceLive=true prematureDead=false continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=false natives=1 receivedAsync=true
 DEAD-009 status=PASS spec=determined obs=fiberMarkedViaWaitEdge=true weakStillActive=true continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE clearCount=0
-determined_fail=0 unresolved=0 of 9
+DEAD-010 status=PASS spec=determined obs=fiberMarked=true weakActive=true valueMarked=true waiterOnValueMarked=true falseBlocked=false continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE deliveries2=1
+DEAD-011 status=PASS spec=determined obs=unreachableKeyMarked=false cleared=true clearedExactlyOnce=true continuationSurvived=true continuationReceived=true detail=weakState=CLEARED clearCount=1
+determined_fail=0 unresolved=0 of 11
 joint=PASS
-artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/deadlock/dead-outcomes.txt sha256=db4ba4546039548434050aa47732935dac40460bdc54ede2a305298f1c9c14f3
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/deadlock/dead-outcomes.txt sha256=b97089bc02eed87f7cc69ab07bcf06a5a57820e922dd9f953b91de780809f066
 java -Xverify:all -cp out ghcjvm.deadlock.DeadMain --negative
 R7 DEAD-001-continuationJavaRoot DEAD-001 status=FAIL spec=determined obs=mvarIndependent=true blockedDelivered=false continuationSurvived=true continuationSurvived=true continuationReceived=false detail=defectContinuationJavaRoot=true fiberMarked=true contMarked=true deliveries=0
 R7 observed FAIL of DEAD-001-continuationJavaRoot falsifier=mvarIndependent=true
@@ -278,18 +280,18 @@ UAF stale-stub arena-closed=true stub-scope-alive=false
 #
 # A fatal error has been detected by the Java Runtime Environment:
 #
-#  SIGSEGV (0xb) at pc=0x000000011b3702b0, pid=69336, tid=4355
+#  SIGSEGV (0xb) at pc=0x000000011bbf02b0, pid=11198, tid=4611
 #
 # JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 # Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
 # Problematic frame:
-# v  ~StubRoutines::upcall_stub_load_target 0x000000011b3702b0
+# v  ~StubRoutines::upcall_stub_load_target 0x000000011bbf02b0
 #
 # No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 #
 # An error report file with more information is saved as:
-# build/hs_err_child_69336.log
-[0.219s][warning][os] Loading hsdis library failed
+# build/hs_err_child_11198.log
+[0.196s][warning][os] Loading hsdis library failed
 #
 # If you would like to submit a bug report, please visit:
 #   https://github.com/adoptium/adoptium-support/issues
@@ -297,7 +299,7 @@ UAF stale-stub arena-closed=true stub-scope-alive=false
 exit=134
 --- mode=reinterpret
 UAF reinterpret arena-closed=true
-UAF reinterpret read-after-free=0xe004c684
+UAF reinterpret read-after-free=0x60c0f6e1
 UAF reinterpret write-after-free=ok
 exit=0
 --- mode=wrong-layout
@@ -305,7 +307,7 @@ UAF wrong-layout linked=true size=16 correct-size=24
 #
 # A fatal error has been detected by the Java Runtime Environment:
 #
-#  SIGSEGV (0xb) at pc=0x0000000102def6a8, pid=69452, tid=5123
+#  SIGSEGV (0xb) at pc=0x00000001009ab6a8, pid=11309, tid=4611
 #
 # JRE version: OpenJDK Runtime Environment Temurin-25.0.3+9 (25.0.3+9) (build 25.0.3+9-LTS)
 # Java VM: OpenJDK 64-Bit Server VM Temurin-25.0.3+9 (25.0.3+9-LTS, mixed mode, sharing, tiered, compressed oops, compressed class ptrs, g1 gc, bsd-aarch64)
@@ -315,8 +317,8 @@ UAF wrong-layout linked=true size=16 correct-size=24
 # No core dump will be written. Core dumps have been disabled. To enable core dumping, try "ulimit -c unlimited" before starting Java again
 #
 # An error report file with more information is saved as:
-# build/hs_err_child_69452.log
-[0.212s][warning][os] Loading hsdis library failed
+# build/hs_err_child_11309.log
+[0.202s][warning][os] Loading hsdis library failed
 #
 # If you would like to submit a bug report, please visit:
 #   https://github.com/adoptium/adoptium-support/issues
@@ -346,10 +348,11 @@ HRP-008 pass=VACUOUS obs=N=32 stable=true rule-of-three-bound=N/A-VACUOUS detail
 HRP-009 pass=true obs=chain=64 allActivated=true rounds=65 roundCapFailsClosed=true objectCapFailsClosed=true detail=maxRounds=1024 maxObjects=10000 roundCap="HRP max fixed-point rounds exceeded: 3" objectCap="HRP max objects exceeded: 10001"
 HRP-010 pass=true obs=failedClosed=true detail=HRP-010 unclassified field on a -> b
 HRP-A09 pass=true obs=confluent=true finalizerActivated=true wcSurvives=true detail=forward{FA=true V2=true wc=ACTIVE} reverse{FA=true V2=true wc=ACTIVE} forwardMarked=[FA, K, K2, R, V, V2] reverseMarked=[FA, K, K2, R, V, V2] guard=key-conditioned note=not-a-frozen-matrix-row; tests the 2026-09-05 A-09 amendment
-failed=0 graded=9 vacuous=2 of 11
+HRP-012 pass=true obs=N=65 agree=65 disagree=0 oracle_shape=BOUND=random weak graphs, seed 20260821, no wait edges (DeadlockPass owns those) detail=mechanism=markOnly + activateWeaksAgainst iterated to a fixed point must equal SemanticPass.run's mark set; binds the duplicated activation rule so a revision to one copy cannot silently diverge from the copy DeadlockPass uses
+failed=0 graded=10 vacuous=2 of 12
 oracle_disagree=0
 joint=PASS-WITH-BOUND
-artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/reachability/hrp-outcomes.txt sha256=593fcf13dbab0b3f05edac4832240fd0ee02053e1eea07c33c184c9e2712d27a
+artifact /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/reachability/hrp-outcomes.txt sha256=8bce38424344e69b50641f5c9cae8d5b017c76bd4393e2e64454ddb2dffbb08e
 java -Xverify:all -cp out ghcjvm.reachability.HrpMain --reintroduce-admin-roots
 R7 HRP-001 drop-value-activation defect_on_pass=false defect_off_pass=true obs=("HRP-001",1,True,False)
 R7 observed FAIL of HRP-001 under drop-value-activation
@@ -674,7 +677,7 @@ os_version            = 26.5.2
 os_arch               = aarch64
 
 SINK                  = 0
-jvm_invocation_wall_s = 0.043
+jvm_invocation_wall_s = 0.127
 wall_budget_s         = 120 (frozen: thresholds.storage_wall_seconds_max)
 WALL-BUDGET-EXCEEDED  = no
 joint=PASS-WITH-BOUND
@@ -697,33 +700,33 @@ SELFTEST	positive-chase	PASS	a shuffled chase is accepted
   warmed JVM invocation 4/5
   warmed JVM invocation 5/5
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/raw-warmed.tsv (4500 rows)
-COLD	host/alloc-chain	0	4025917	40.259
-COLD	host/alloc-chain	1	1178625	11.786
-COLD	host/alloc-chain	2	1183084	11.831
-COLD	host/alloc-chain	3	1181000	11.810
-COLD	host/alloc-chain	4	1152250	11.523
+COLD	host/alloc-chain	0	4157167	41.572
+COLD	host/alloc-chain	1	991833	9.918
+COLD	host/alloc-chain	2	909000	9.090
+COLD	host/alloc-chain	3	848334	8.483
+COLD	host/alloc-chain	4	672625	6.726
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/cold.txt
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/interpreter-crosscheck.txt
-SCALE	host/alloc-chain        	1x=  6.148 ns/op	2x=  5.846 ns/op	4x=  5.861 ns/op	total_2x/1x= 1.90	total_4x/1x= 3.81
+SCALE	host/alloc-chain        	1x= 10.883 ns/op	2x=  3.918 ns/op	4x=  5.974 ns/op	total_2x/1x= 0.72	total_4x/1x= 2.20
 SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/8 ms	4x=0 coll/0 ms
-SCALE	slab/alloc-chain        	1x=  1.088 ns/op	2x=  1.107 ns/op	4x=  1.124 ns/op	total_2x/1x= 2.03	total_4x/1x= 4.13
+SCALE	slab/alloc-chain        	1x=  1.220 ns/op	2x=  1.255 ns/op	4x=  1.161 ns/op	total_2x/1x= 2.06	total_4x/1x= 3.81
 SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab-fresh/alloc-chain  	1x=  2.269 ns/op	2x=  2.399 ns/op	4x=  2.113 ns/op	total_2x/1x= 2.11	total_4x/1x= 3.72
+SCALE	slab-fresh/alloc-chain  	1x=  1.917 ns/op	2x=  1.950 ns/op	4x=  1.803 ns/op	total_2x/1x= 2.04	total_4x/1x= 3.76
 SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-seq         	1x=  2.773 ns/op	2x=  2.806 ns/op	4x=  2.803 ns/op	total_2x/1x= 2.02	total_4x/1x= 4.04
+SCALE	host/access-seq         	1x=  3.676 ns/op	2x=  2.233 ns/op	4x=  3.796 ns/op	total_2x/1x= 1.21	total_4x/1x= 4.13
 SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-seq         	1x=  2.937 ns/op	2x=  3.801 ns/op	4x=  3.640 ns/op	total_2x/1x= 2.59	total_4x/1x= 4.96
+SCALE	slab/access-seq         	1x=  4.169 ns/op	2x=  3.825 ns/op	4x=  3.093 ns/op	total_2x/1x= 1.83	total_4x/1x= 2.97
 SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-shuf        	1x= 20.958 ns/op	2x= 37.156 ns/op	4x= 67.922 ns/op	total_2x/1x= 3.55	total_4x/1x=12.96
+SCALE	host/access-shuf        	1x= 17.697 ns/op	2x= 24.754 ns/op	4x= 28.571 ns/op	total_2x/1x= 2.80	total_4x/1x= 6.46
 SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-shuf        	1x= 10.356 ns/op	2x= 16.674 ns/op	4x= 26.831 ns/op	total_2x/1x= 3.22	total_4x/1x=10.36
+SCALE	slab/access-shuf        	1x= 10.750 ns/op	2x= 13.167 ns/op	4x= 19.027 ns/op	total_2x/1x= 2.45	total_4x/1x= 7.08
 SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/write-ref          	1x=  8.793 ns/op	2x=  9.537 ns/op	4x=  9.227 ns/op	total_2x/1x= 2.17	total_4x/1x= 4.20
+SCALE	host/write-ref          	1x=  5.854 ns/op	2x=  8.685 ns/op	4x=  7.382 ns/op	total_2x/1x= 2.97	total_4x/1x= 5.04
 SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/write-handle       	1x=  1.725 ns/op	2x=  1.677 ns/op	4x=  1.844 ns/op	total_2x/1x= 1.94	total_4x/1x= 4.27
+SCALE	slab/write-handle       	1x=  1.652 ns/op	2x=  1.866 ns/op	4x=  2.037 ns/op	total_2x/1x= 2.26	total_4x/1x= 4.93
 SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/scaling-probe.txt
-  eliminated in 9 of 10 invocations
+  eliminated in 7 of 10 invocations
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/dce-control.txt
   wrote /Users/angerman/Projects/zw3rk/jvm-ghc/.gate-run/storage/secondary-probes.txt
 FOOTPRINT	host	N=100000:2404160 bytes	2N=200000:4808320 bytes	total_at_N=24.04 B/node	marginal=24.04 B/node
@@ -767,27 +770,27 @@ storage_wall_seconds_max = 120
 # configuration per JVM. Pooled sample below; per-JVM medians follow, because
 # process-to-process variation is not visible in a pooled sample.
 
-host/alloc-chain          N=500   min=    3.062  p25=    5.971  med=    7.592  p75=   11.037  p95=   14.905  max=  111.995  mean=    9.237  sd=   6.806
-slab/alloc-chain          N=500   min=    0.943  p25=    1.062  med=    1.094  p75=    1.295  p95=    2.486  max=   69.186  mean=    1.499  sd=   3.189
-slab-fresh/alloc-chain    N=500   min=    1.452  p25=    1.909  med=    2.150  p75=    2.542  p95=    4.027  max=   37.707  mean=    2.503  sd=   1.920
-host/access-seq           N=500   min=    2.170  p25=    2.223  med=    2.748  p75=    3.617  p95=    5.163  max=   29.581  mean=    3.368  sd=   2.680
-slab/access-seq           N=500   min=    1.583  p25=    2.912  med=    3.168  p75=    4.113  p95=    5.975  max=   76.409  mean=    3.868  sd=   4.069
-host/access-shuf          N=500   min=    9.385  p25=   18.294  med=   24.301  p75=   33.647  p95=   63.845  max=  416.491  mean=   30.263  sd=  25.700
-slab/access-shuf          N=500   min=    7.835  p25=    9.382  med=   11.035  p75=   14.797  p95=   32.115  max=  153.767  mean=   15.393  sd=  15.376
-host/write-ref            N=500   min=    5.714  p25=    8.243  med=    9.384  p75=   11.378  p95=   34.869  max=  215.731  mean=   14.159  sd=  19.706
-slab/write-handle         N=500   min=    1.379  p25=    1.427  med=    1.633  p75=    1.875  p95=    3.236  max=   18.336  mean=    1.927  sd=   1.396
+host/alloc-chain          N=500   min=    3.066  p25=    5.940  med=    9.525  p75=   11.752  p95=   16.461  max=   81.632  mean=   10.478  sd=   8.036
+slab/alloc-chain          N=500   min=    1.056  p25=    1.075  med=    1.163  p75=    1.472  p95=    2.175  max=  410.879  mean=    3.174  sd=  24.732
+slab-fresh/alloc-chain    N=500   min=    1.698  p25=    1.884  med=    2.184  p75=    2.626  p95=    4.115  max=   76.782  mean=    2.871  sd=   4.787
+host/access-seq           N=500   min=    2.170  p25=    3.225  med=    3.734  p75=    4.002  p95=    5.163  max=  171.907  mean=    4.749  sd=  10.957
+slab/access-seq           N=500   min=    1.897  p25=    2.898  med=    3.678  p75=    4.924  p95=    5.985  max=   88.744  mean=    4.229  sd=   4.952
+host/access-shuf          N=500   min=    8.822  p25=   17.730  med=   20.631  p75=   28.198  p95=   50.684  max=  220.667  mean=   25.544  sd=  18.188
+slab/access-shuf          N=500   min=    7.930  p25=   10.384  med=   10.702  p75=   12.752  p95=   16.490  max=   42.545  mean=   11.616  sd=   3.111
+host/write-ref            N=500   min=    5.843  p25=    7.886  med=    9.015  p75=   10.418  p95=   12.544  max=   29.589  mean=    9.268  sd=   2.068
+slab/write-handle         N=500   min=    1.372  p25=    1.606  med=    1.694  p75=    1.736  p95=    3.381  max=   24.586  mean=    1.928  sd=   1.499
 
 ## warmed, distribution of the 5 per-JVM medians (cross-process variance)
 
-host/alloc-chain          N=5     min=    6.621  p25=    6.717  med=    7.341  p75=    8.325  p95=   10.614  max=   10.614  mean=    7.924  sd=   1.650
-slab/alloc-chain          N=5     min=    0.969  p25=    1.090  med=    1.095  p75=    1.120  p95=    1.457  max=    1.457  mean=    1.146  sd=   0.183
-slab-fresh/alloc-chain    N=5     min=    1.899  p25=    1.947  med=    2.256  p75=    2.373  p95=    2.392  max=    2.392  mean=    2.173  sd=   0.235
-host/access-seq           N=5     min=    2.280  p25=    2.285  med=    2.324  p75=    2.793  p95=    3.190  max=    3.190  mean=    2.575  sd=   0.406
-slab/access-seq           N=5     min=    3.014  p25=    3.086  med=    3.090  p75=    3.388  p95=    3.469  max=    3.469  mean=    3.209  sd=   0.204
-host/access-shuf          N=5     min=   18.469  p25=   23.569  med=   26.081  p75=   26.162  p95=   28.245  max=   28.245  mean=   24.505  sd=   3.759
-slab/access-shuf          N=5     min=   10.126  p25=   10.262  med=   10.549  p75=   11.015  p95=   21.203  max=   21.203  mean=   12.631  sd=   4.804
-host/write-ref            N=5     min=    7.704  p25=    8.973  med=    9.852  p75=    9.917  p95=   13.744  max=   13.744  mean=   10.038  sd=   2.256
-slab/write-handle         N=5     min=    1.415  p25=    1.634  med=    1.679  p75=    1.694  p95=    1.725  max=    1.725  mean=    1.630  sd=   0.124
+host/alloc-chain          N=5     min=    6.082  p25=    6.251  med=    8.683  p75=   10.393  p95=   11.196  max=   11.196  mean=    8.521  sd=   2.334
+slab/alloc-chain          N=5     min=    1.063  p25=    1.161  med=    1.161  p75=    1.163  p95=    2.160  max=    2.160  mean=    1.341  sd=   0.459
+slab-fresh/alloc-chain    N=5     min=    1.895  p25=    1.925  med=    2.091  p75=    2.306  p95=    3.271  max=    3.271  mean=    2.298  sd=   0.568
+host/access-seq           N=5     min=    2.235  p25=    3.257  med=    3.735  p75=    3.814  p95=    4.475  max=    4.475  mean=    3.503  sd=   0.831
+slab/access-seq           N=5     min=    2.911  p25=    2.975  med=    4.197  p75=    4.224  p95=    4.710  max=    4.710  mean=    3.803  sd=   0.812
+host/access-shuf          N=5     min=   17.208  p25=   18.522  med=   20.284  p75=   25.876  p95=   27.085  max=   27.085  mean=   21.795  sd=   4.435
+slab/access-shuf          N=5     min=   10.617  p25=   10.626  med=   10.698  p75=   10.724  p95=   11.108  max=   11.108  mean=   10.755  sd=   0.203
+host/write-ref            N=5     min=    7.854  p25=    7.879  med=    9.652  p75=    9.988  p95=   10.207  max=   10.207  mean=    9.116  sd=   1.158
+slab/write-handle         N=5     min=    1.415  p25=    1.627  med=    1.704  p75=    1.709  p95=    1.788  max=    1.788  mean=    1.648  sd=   0.143
 
 ## garbage collection observed during each measured phase, per JVM invocation
 # The two representations are NOT symmetric here and the asymmetry is the
@@ -810,30 +813,30 @@ slab/write-handle              0/0           0/0           0/0           0/0    
 # rep 0 is the first execution of that loop in that process. These are
 # reported separately from the warmed numbers and are never mixed with them.
 
-host/alloc-chain          reps(ns/op) =    40.259     11.786     11.831     11.810     11.523
-slab/alloc-chain          reps(ns/op) =    31.877      5.664      5.379      5.359      5.390
-slab-fresh/alloc-chain    reps(ns/op) =    36.225      8.221      6.264      6.876      6.745
-host/access-seq           reps(ns/op) =    12.622      2.830      2.920      4.261      3.780
-slab/access-seq           reps(ns/op) =    19.698      5.665      5.286      3.682      2.763
-host/access-shuf          reps(ns/op) =    21.674     22.272     38.479     21.043     32.959
-slab/access-shuf          reps(ns/op) =    21.481     18.676     12.674     12.536     11.000
-host/write-ref            reps(ns/op) =    46.499     18.461     15.612     15.142      9.979
-slab/write-handle         reps(ns/op) =    31.254      6.762      4.710      6.517      5.731
+host/alloc-chain          reps(ns/op) =    41.572      9.918      9.090      8.483      6.726
+slab/alloc-chain          reps(ns/op) =    38.195      5.816      5.673      5.659      5.764
+slab-fresh/alloc-chain    reps(ns/op) =    31.803      6.641      6.486      6.670      7.151
+host/access-seq           reps(ns/op) =    11.404      3.385      4.153      3.919      3.757
+slab/access-seq           reps(ns/op) =    20.334      7.019      5.538      3.004      3.149
+host/access-shuf          reps(ns/op) =    32.068     23.683     17.766     24.286     20.749
+slab/access-shuf          reps(ns/op) =    18.528     22.305     12.962      8.340      8.655
+host/write-ref            reps(ns/op) =    34.752     25.344     16.531     20.398      8.732
+slab/write-handle         reps(ns/op) =    33.003      6.443      4.377      5.697      4.568
 
 ## dead-code-elimination control: identical loop, consumed vs discarded, 10 JVMs
 
-DCE	consumed_med_ns=86166	discarded_med_ns=42	ratio=2051.57
-DCE	consumed_med_ns=86083	discarded_med_ns=41	ratio=2099.59
-DCE	consumed_med_ns=87666	discarded_med_ns=41	ratio=2138.20
-DCE	consumed_med_ns=85917	discarded_med_ns=41	ratio=2095.54
-DCE	consumed_med_ns=86083	discarded_med_ns=41	ratio=2099.59
-DCE	consumed_med_ns=77500	discarded_med_ns=42	ratio=1845.24
-DCE	consumed_med_ns=82250	discarded_med_ns=42	ratio=1958.33
-DCE	consumed_med_ns=64125	discarded_med_ns=41	ratio=1564.02
-DCE	consumed_med_ns=63084	discarded_med_ns=42	ratio=1502.00
-DCE	consumed_med_ns=63084	discarded_med_ns=63042	ratio=1.00
+DCE	consumed_med_ns=77375	discarded_med_ns=41	ratio=1887.20
+DCE	consumed_med_ns=85583	discarded_med_ns=85625	ratio=1.00
+DCE	consumed_med_ns=63083	discarded_med_ns=41	ratio=1538.61
+DCE	consumed_med_ns=77417	discarded_med_ns=77416	ratio=1.00
+DCE	consumed_med_ns=77417	discarded_med_ns=42	ratio=1843.26
+DCE	consumed_med_ns=77375	discarded_med_ns=42	ratio=1842.26
+DCE	consumed_med_ns=85666	discarded_med_ns=85625	ratio=1.00
+DCE	consumed_med_ns=85833	discarded_med_ns=41	ratio=2093.49
+DCE	consumed_med_ns=85541	discarded_med_ns=41	ratio=2086.37
+DCE	consumed_med_ns=77334	discarded_med_ns=42	ratio=1841.29
 
-# the discarded loop was eliminated in 9 of 10 JVM
+# the discarded loop was eliminated in 7 of 10 JVM
 # invocations, and survived in the rest. Whether an unconsumed loop is
 # deleted is therefore NOT stable across processes at this configuration,
 # which is why the harness never relies on the JIT having kept a loop and
@@ -845,28 +848,28 @@ DCE	consumed_med_ns=63084	discarded_med_ns=63042	ratio=1.00
 
 ## scaling probe: ns/op at 1x, 2x and 4x the frozen iteration count
 
-SCALE	host/alloc-chain        	1x=  6.148 ns/op	2x=  5.846 ns/op	4x=  5.861 ns/op	total_2x/1x= 1.90	total_4x/1x= 3.81
+SCALE	host/alloc-chain        	1x= 10.883 ns/op	2x=  3.918 ns/op	4x=  5.974 ns/op	total_2x/1x= 0.72	total_4x/1x= 2.20
 SCALEGC	host/alloc-chain        	1x=0 coll/0 ms	2x=1 coll/8 ms	4x=0 coll/0 ms
-SCALE	slab/alloc-chain        	1x=  1.088 ns/op	2x=  1.107 ns/op	4x=  1.124 ns/op	total_2x/1x= 2.03	total_4x/1x= 4.13
+SCALE	slab/alloc-chain        	1x=  1.220 ns/op	2x=  1.255 ns/op	4x=  1.161 ns/op	total_2x/1x= 2.06	total_4x/1x= 3.81
 SCALEGC	slab/alloc-chain        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab-fresh/alloc-chain  	1x=  2.269 ns/op	2x=  2.399 ns/op	4x=  2.113 ns/op	total_2x/1x= 2.11	total_4x/1x= 3.72
+SCALE	slab-fresh/alloc-chain  	1x=  1.917 ns/op	2x=  1.950 ns/op	4x=  1.803 ns/op	total_2x/1x= 2.04	total_4x/1x= 3.76
 SCALEGC	slab-fresh/alloc-chain  	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-seq         	1x=  2.773 ns/op	2x=  2.806 ns/op	4x=  2.803 ns/op	total_2x/1x= 2.02	total_4x/1x= 4.04
+SCALE	host/access-seq         	1x=  3.676 ns/op	2x=  2.233 ns/op	4x=  3.796 ns/op	total_2x/1x= 1.21	total_4x/1x= 4.13
 SCALEGC	host/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-seq         	1x=  2.937 ns/op	2x=  3.801 ns/op	4x=  3.640 ns/op	total_2x/1x= 2.59	total_4x/1x= 4.96
+SCALE	slab/access-seq         	1x=  4.169 ns/op	2x=  3.825 ns/op	4x=  3.093 ns/op	total_2x/1x= 1.83	total_4x/1x= 2.97
 SCALEGC	slab/access-seq         	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/access-shuf        	1x= 20.958 ns/op	2x= 37.156 ns/op	4x= 67.922 ns/op	total_2x/1x= 3.55	total_4x/1x=12.96
+SCALE	host/access-shuf        	1x= 17.697 ns/op	2x= 24.754 ns/op	4x= 28.571 ns/op	total_2x/1x= 2.80	total_4x/1x= 6.46
 SCALEGC	host/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/access-shuf        	1x= 10.356 ns/op	2x= 16.674 ns/op	4x= 26.831 ns/op	total_2x/1x= 3.22	total_4x/1x=10.36
+SCALE	slab/access-shuf        	1x= 10.750 ns/op	2x= 13.167 ns/op	4x= 19.027 ns/op	total_2x/1x= 2.45	total_4x/1x= 7.08
 SCALEGC	slab/access-shuf        	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	host/write-ref          	1x=  8.793 ns/op	2x=  9.537 ns/op	4x=  9.227 ns/op	total_2x/1x= 2.17	total_4x/1x= 4.20
+SCALE	host/write-ref          	1x=  5.854 ns/op	2x=  8.685 ns/op	4x=  7.382 ns/op	total_2x/1x= 2.97	total_4x/1x= 5.04
 SCALEGC	host/write-ref          	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
-SCALE	slab/write-handle       	1x=  1.725 ns/op	2x=  1.677 ns/op	4x=  1.844 ns/op	total_2x/1x= 1.94	total_4x/1x= 4.27
+SCALE	slab/write-handle       	1x=  1.652 ns/op	2x=  1.866 ns/op	4x=  2.037 ns/op	total_2x/1x= 2.26	total_4x/1x= 4.93
 SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
 
 # Reading this: an eliminated loop keeps its TOTAL time flat, so its
 # total_4x/1x would sit near 1.00 and its ns/op would fall by about 4x.
-# The smallest total_4x/1x observed is 3.72 (slab-fresh/alloc-chain), so no
+# The smallest total_4x/1x observed is 2.20 (host/alloc-chain), so no
 # configuration is anywhere near the signature of complete elimination.
 #
 # This probe detects COMPLETE elimination only (total_4x/1x near 1.00).
@@ -877,6 +880,10 @@ SCALEGC	slab/write-handle       	1x=0 coll/0 ms	2x=0 coll/0 ms	4x=0 coll/0 ms
 # loop body survived intact.
 # The 3.5 cutoff below is undeclared: it is not a frozen contract
 # threshold. The derived sub-3.5 list is not reproducible across runs.
+#
+# Configurations that still scale sub-linearly (total_4x/1x < 3.5):
+#   host/alloc-chain = 2.20
+#   slab/access-seq = 2.97
 # For the allocation configurations the objects are proven present by
 # the untimed structural walk; for the access and write configurations
 # every rep's checksum is asserted against a value the loop never
@@ -913,9 +920,9 @@ FOOTPRINT	slab	N=100000:1048600 bytes	2N=200000:2097176 bytes	total_at_N=10.49 B
 # - No 'never slower than' or 'always within' claim is made. N reps bound a
 #   rate at roughly 3/N and never establish zero, so such a claim is not
 #   available from this sample and is not made.
-SUMMARIZE-SELFTEST	missing-file	PASS	MISSING-MEASUREMENT: warmed raw rows not found: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpl3mwmj81/empty/raw-warmed.tsv
-SUMMARIZE-SELFTEST	empty-tsv	PASS	MISSING-MEASUREMENT: warmed raw rows is empty: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpl3mwmj81/empty/raw-warmed.tsv
-SUMMARIZE-SELFTEST	wrong-shape	PASS	MISSING-MEASUREMENT: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpl3mwmj81/empty/raw-warmed.tsv has 1 rows, want 4500 (9 configurations x 500)
+SUMMARIZE-SELFTEST	missing-file	PASS	MISSING-MEASUREMENT: warmed raw rows not found: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpzwc81mzl/empty/raw-warmed.tsv
+SUMMARIZE-SELFTEST	empty-tsv	PASS	MISSING-MEASUREMENT: warmed raw rows is empty: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpzwc81mzl/empty/raw-warmed.tsv
+SUMMARIZE-SELFTEST	wrong-shape	PASS	MISSING-MEASUREMENT: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpzwc81mzl/empty/raw-warmed.tsv has 1 rows, want 4500 (9 configurations x 500)
 SUMMARIZE-SELFTEST	good-shape	PASS	assembled
 fault control fired, exit=2 (measurement omitted); summarize --selftest exit=0
 samples distinct: 5 warmed JVMs pairwise, interpreter != cold, -Xint named
@@ -929,14 +936,14 @@ spikes: all gates passed (6 ran: classfile, deadlock, ffi, reachability, stack, 
 validating /Users/angerman/Projects/zw3rk/jvm-ghc
 handoff validation passed
 goals: 22
-files: 16899
+files: 16924
 source verification passed
 profile stable-ghc-9.14
 ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
 == patches/ghc/adapter
 ............................................................................
 ----------------------------------------------------------------------
-Ran 76 tests in 0.281s
+Ran 76 tests in 0.302s
 
 OK
 == patches/ghc/identity
@@ -963,7 +970,7 @@ FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Utils.Outputable
 FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
 ......................
 ----------------------------------------------------------------------
-Ran 31 tests in 0.054s
+Ran 31 tests in 0.142s
 
 OK
 PASS: scanned=1 root=emit no Cmm
@@ -973,7 +980,7 @@ PASS: scanned=1 deny=backend/ no GHC-internal import
 PASS: scanned=3 root=emit no Cmm
 PASS: scanned=1 deny=backend/ no GHC-internal import
 == patches/ghc/sentinel
-FAIL-CLOSED: recorded compiler exit '1\n' from /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpkx22lpz4/disabled.exit is not 0; the disabled compile did not succeed
+FAIL-CLOSED: recorded compiler exit '1\n' from /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpn5l4cwmq/disabled.exit is not 0; the disabled compile did not succeed
 ..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(postdates recorded exit)']; existence alone is not evidence a compile produced them
 .FAIL-CLOSED: disabled-path dump still contains ['GHC-JVM-ADAPTER-STG:']; ordinary compilation must not emit STG dumps
 .FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
@@ -985,27 +992,27 @@ FAIL-CLOSED: recorded compiler exit '1\n' from /var/folders/pr/d_p9k5mj2ng95cw0z
 .FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
 .
 ----------------------------------------------------------------------
-Ran 18 tests in 2.136s
+Ran 18 tests in 3.124s
 
 OK
 disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
 compiler_exit=0 products=['Sentinel.o'] all_present=True
 PASS: disabled path emitted no STG dump header
-disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpybszbu82/out/disabled.txt bytes=0 dump_headers=[]
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp0ua7nr0k/out/disabled.txt bytes=0 dump_headers=[]
 compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
 PASS: disabled path emitted no STG dump header
 disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/fixtures/adapter-stg-real.txt bytes=1225 dump_headers=['GHC-JVM-ADAPTER-STG:']
 compiler_exit=0 products=['Sentinel.o'] all_present=True
-disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpl4f_oumq/j.txt bytes=36 dump_headers=[]
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpqcilpmv5/j.txt bytes=36 dump_headers=[]
 compiler_exit=0 products=['Sentinel.o'] all_present=True
 PASS: disabled path emitted no STG dump header
-disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpcx03il3k/d.txt bytes=55 dump_headers=['Initial STG:']
+disabled=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpm9aic07d/d.txt bytes=55 dump_headers=['Initial STG:']
 compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
 disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
 compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
 PASS: disabled path emitted no STG dump header
 pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
-post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpbm3o3o27/post.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpomaunn81/post.txt
 pre_header='Initial STG:' present=True
 post_header='Unarised STG:' present=True
 witness='Sentinel.swapTup' bound_pre=True bound_post=True
@@ -1015,7 +1022,7 @@ needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
 needle TUPLE_PAT '(#,#) a' pre=1 post=0
 PASS: every unarise-sensitive needle is present in PRE and absent in POST
 pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
-post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpn_q7ydbw/post.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp_iqzxeks/post.txt
 pre_header='Initial STG:' present=True
 post_header='Unarised STG:' present=True
 witness='Sentinel.swapTup' bound_pre=True bound_post=False
@@ -1024,7 +1031,7 @@ needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
 needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
 needle TUPLE_PAT '(#,#) a' pre=1 post=0
 pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
-post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpxszg30_e/post.txt
+post=/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp3_jouejy/post.txt
 pre_header='Initial STG:' present=True
 post_header='Unarised STG:' present=True
 witness='Sentinel.swapTup' bound_pre=True bound_post=False
@@ -1035,7 +1042,7 @@ needle TUPLE_PAT '(#,#) a' pre=1 post=0
 == patches/ghc/jstg
 ..............................................................................................................................................................................................................................
 ----------------------------------------------------------------------
-Ran 222 tests in 25.556s
+Ran 222 tests in 29.127s
 
 OK
 test_no_module_outside_lowering_or_admit_calls_lower (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_no_module_outside_lowering_or_admit_calls_lower) ... ok
@@ -1431,7 +1438,7 @@ THE control: loader consults verification; the method does not run. ... ok
 test_restored_verified_emit_executes (backend.tests.test_verify.LoaderPreconditionTests.test_restored_verified_emit_executes) ... ok
 
 ----------------------------------------------------------------------
-Ran 258 tests in 200.319s
+Ran 258 tests in 220.166s
 
 OK
 test_adversarial_review_report_digest (test_0001_contract.Goal0001ContractTests.test_adversarial_review_report_digest) ... ok
@@ -1484,6 +1491,10 @@ test_an_unknown_nix_name_is_not_kept_merely_for_its_prefix (test_env.R02Credenti
 The property is 'toolchain identity', not 'starts with NIX_'. ... ok
 test_bare_token_names_are_stripped_under_kept_prefixes (test_env.R02CredentialBearingPrefixTests.test_bare_token_names_are_stripped_under_kept_prefixes) ... ok
 test_nix_config_carrying_access_tokens_is_not_inherited (test_env.R02CredentialBearingPrefixTests.test_nix_config_carrying_access_tokens_is_not_inherited) ... ok
+test_no_live_nix_variable_is_dropped_unnoticed (test_env.R02CredentialBearingPrefixTests.test_no_live_nix_variable_is_dropped_unnoticed)
+L1/M-D: make "zero drift" a TESTED claim, not a stated one. ... ok
+test_the_exclusion_list_does_not_readmit_the_credential_vector (test_env.R02CredentialBearingPrefixTests.test_the_exclusion_list_does_not_readmit_the_credential_vector)
+M-D: the escape hatch must not become the hole. ... ok
 test_the_toolchain_identity_still_survives (test_env.R02CredentialBearingPrefixTests.test_the_toolchain_identity_still_survives)
 Positive control. Passes in both directions, by design. ... ok
 test_linker_wrapper_variables_survive_sanitising (test_env_nix_toolchain.NixToolchainEnvTests.test_linker_wrapper_variables_survive_sanitising)
@@ -1554,12 +1565,18 @@ test_leases_absent_from_manifest_json (test_manifest_excludes_lease_state.Manife
 test_leases_absent_from_sha256sums (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_leases_absent_from_sha256sums) ... ok
 test_validator_excludes_lease_file_in_the_function_that_matters (test_manifest_excludes_lease_state.ManifestExcludesLeaseStateTests.test_validator_excludes_lease_file_in_the_function_that_matters)
 The manifest comparison uses iter_handoff_paths, NOT iter_repo_files. ... ok
+test_a_late_final_line_is_not_lost_when_the_child_exits (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_late_final_line_is_not_lost_when_the_child_exits)
+M1a: the drain-before-break case. ... ok
 test_a_partial_line_without_a_newline_is_not_lost (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_partial_line_without_a_newline_is_not_lost)
 The catalogued follow-up names this case explicitly. ... ok
 test_a_silent_child_is_killed_at_the_cap (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_silent_child_is_killed_at_the_cap)
 Negative control. The child prints nothing and outlives the cap. ... ok
 test_a_talkative_child_still_streams_and_succeeds (test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_talkative_child_still_streams_and_succeeds)
 Positive control. Passes in both directions, so the repair cannot be ... ok
+test_eof_while_the_child_still_runs_does_not_spin (test_native_build_wall_cap.WallCapBoundsASilentChild.test_eof_while_the_child_still_runs_does_not_spin)
+M1b, now a REAL control (M-C, review round 2). ... ok
+test_the_drain_recovers_output_written_after_a_select_timeout (test_native_build_wall_cap.WallCapBoundsASilentChild.test_the_drain_recovers_output_written_after_a_select_timeout)
+M1a, now a REAL control (M-C, review round 2). ... ok
 test_no_TestCase_is_defined_below_the_main_block (test_no_test_hides_after_main.NoTestHidesAfterMain.test_no_TestCase_is_defined_below_the_main_block) ... ok
 test_every_normative_document_is_frozen (test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen) ... ok
 test_every_rule_is_still_in_its_own_section (test_normative_documents_frozen.NormativeDocumentTests.test_every_rule_is_still_in_its_own_section)
@@ -1578,6 +1595,7 @@ test_resolve_oracle_ghc_rejects_host_cache_and_unbound (test_oracle.OracleSmokeG
 test_resolve_oracle_ghc_uses_committed_manifest (test_oracle.OracleSmokeGuardTests.test_resolve_oracle_ghc_uses_committed_manifest) ... ok
 test_runners_do_not_default_to_host_cache (test_oracle.OracleSmokeGuardTests.test_runners_do_not_default_to_host_cache) ... ok
 test_write_expected_preflight_refuses_dirty_existing_and_failures (test_oracle.OracleSmokeGuardTests.test_write_expected_preflight_refuses_dirty_existing_and_failures) ... ok
+test_every_record_pins_the_digest_the_file_actually_has (test_pinned_runner_digests_track_the_tree.PinnedRunnerDigestsTrackTheTree.test_every_record_pins_the_digest_the_file_actually_has) ... ok
 test_every_tracked_spike_has_a_named_gate_target (test_run_spike_gates.RunSpikeGatesTests.test_every_tracked_spike_has_a_named_gate_target)
 A spike whose gate is not NAMED would have its target guessed. ... ok
 test_gate_target_refuses_an_unnamed_spike (test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_an_unnamed_spike) ... ok
@@ -1589,8 +1607,12 @@ test_reachability_gate_is_verify_not_check (test_run_spike_gates.RunSpikeGatesTe
 test_runner_asserts_the_tracked_spikes_actually_ran (test_run_spike_gates.RunSpikeGatesTests.test_runner_asserts_the_tracked_spikes_actually_ran) ... ok
 test_runner_clears_its_scratch_tree (test_run_spike_gates.RunSpikeGatesTests.test_runner_clears_its_scratch_tree)
 A spike that stops emitting an artifact must not pass on a stale copy. ... ok
+test_an_unrankable_status_resolves_to_failed_not_completed (test_runner.RunnerTests.test_an_unrankable_status_resolves_to_failed_not_completed)
+H3 negative control: the fail-open direction. ... ok
 test_credentials_unavailable_in_child (test_runner.RunnerTests.test_credentials_unavailable_in_child) ... ok
 test_denylist_edit_is_invalid_scope (test_runner.RunnerTests.test_denylist_edit_is_invalid_scope) ... ok
+test_every_schema_status_is_ranked (test_runner.RunnerTests.test_every_schema_status_is_ranked)
+H3: the rank must be GENERATED against the schema, not hand-copied. ... ok
 test_malformed_report_fails (test_runner.RunnerTests.test_malformed_report_fails) ... ok
 test_network_compliance_is_not_claimed_without_enforcement (test_runner.RunnerTests.test_network_compliance_is_not_claimed_without_enforcement)
 R08 negative control. ... ok
@@ -1598,6 +1620,9 @@ test_overlapping_lease_rejected (test_runner.RunnerTests.test_overlapping_lease_
 test_report_for_another_run_is_not_treated_as_this_runs_evidence (test_runner.RunnerTests.test_report_for_another_run_is_not_treated_as_this_runs_evidence)
 R03 negative control, identity half. ... ok
 test_success_fake_agent (test_runner.RunnerTests.test_success_fake_agent) ... ok
+test_unproven_group_cleanup_is_not_a_completed_run (test_runner.RunnerTests.test_unproven_group_cleanup_is_not_a_completed_run)
+H-B, review round 2. The proof must be CONSUMED, not merely recorded. ... Deleted branch agent/grok/t-88f77c20ab (was 93249f61).
+ok
 test_zero_exit_child_reporting_failed_is_not_saved_as_completed (test_runner.RunnerTests.test_zero_exit_child_reporting_failed_is_not_saved_as_completed)
 R03 negative control. The child's OWN status must survive. ... ok
 test_allowlist_entries_are_tracked_missing_spdx_and_reasoned (test_spdx_headers.SpdxHeaderTests.test_allowlist_entries_are_tracked_missing_spdx_and_reasoned)
@@ -1626,8 +1651,14 @@ test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.Com
 test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_injected_complete_tree_observation_drives_process_cap) ... ok
 test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_unknown_process_cap_metric_rejected_before_spawn) ... ok
 test_a_live_group_member_is_not_reported_absent (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_live_group_member_is_not_reported_absent) ... ok
+test_a_term_ignoring_child_is_reported_not_assumed_gone (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_term_ignoring_child_is_reported_not_assumed_gone)
+H1 / AC1's third named coverage, which had no test. ... ok
 test_an_empty_group_is_still_reported_absent (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_an_empty_group_is_still_reported_absent)
 Positive control. Passes in both directions, so the fix cannot be ... ok
+test_an_unprovable_census_is_reported_unproven_and_signals_nothing (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_an_unprovable_census_is_reported_unproven_and_signals_nothing)
+M-B, review round 2. The control for the LIE. ... ok
+test_the_supervisor_does_not_return_success_with_an_orphan_alive (test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_the_supervisor_does_not_return_success_with_an_orphan_alive)
+H1, Goal 0021 review. The control that was MISSING. ... ok
 test_no_NEW_module_lands_ungated (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_no_NEW_module_lands_ungated)
 The ratchet. Triage may shrink the set; nothing may grow it. ... ok
 test_the_pin_does_not_go_stale_when_triage_wires_a_module (test_ungated_provenance_pinned.UngatedProvenanceRatchetTests.test_the_pin_does_not_go_stale_when_triage_wires_a_module)
@@ -1647,9 +1678,10 @@ test_the_walk_prunes_instead_of_filtering_afterwards (test_validate_handoff_walk
 rglob cannot prune; os.walk can, by assigning to dirnames. ... ok
 
 ----------------------------------------------------------------------
-Ran 164 tests in 92.686s
+Ran 176 tests in 110.235s
 
 OK
+run t-88f77c20ab status=infrastructure-failure
 AC1	ok 	exit=0	want=0	committed dumps: adapter phase is post-unarise
 AC1	ok 	exit=2	want=2	CONTROL comparing the initial dump with ITSELF must fail
 AC4	ok 	exit=0	want=0	committed bundle.txt matches what bundle.py builds
@@ -1663,7 +1695,7 @@ test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests.te
 test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests.test_required_sections_and_current_gate_are_present) ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.106s
+Ran 3 tests in 0.113s
 
 OK
 test_wire11_measurements_classified_infrastructure_invalid (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationEvidenceTests.test_wire11_measurements_classified_infrastructure_invalid) ... ok
@@ -1700,7 +1732,7 @@ test_047_supervisors_do_not_import_reusable_evaluator (tests.provenance.test_nix
 test_raw_047_execution_files_sha256 (tests.provenance.test_nix_path_info_store_local_049000Z.Raw047ByteIdentityTests.test_raw_047_execution_files_sha256) ... ok
 
 ----------------------------------------------------------------------
-Ran 21 tests in 0.010s
+Ran 21 tests in 0.009s
 
 OK
 test_authorized_gate_required (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests.test_authorized_gate_required) ... ok
@@ -1816,7 +1848,7 @@ d9c_live_attribution_probe.py: error: unrecognized arguments: --contract /Users/
 ok
 test_cli_rejects_missing_evidence_directory (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests.test_cli_rejects_missing_evidence_directory) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
                                      [--contract-path CONTRACT_PATH]
-d9c_live_attribution_probe.py: error: evidence directory does not exist: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpgzgr9yy2/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3
+d9c_live_attribution_probe.py: error: evidence directory does not exist: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpmzdnw8gn/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3
 ok
 test_cli_requires_evidence_dir_argument (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests.test_cli_requires_evidence_dir_argument) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
                                      [--contract-path CONTRACT_PATH]
@@ -1931,7 +1963,7 @@ test_absolute_fake_start_expires_when_real_monotonic_is_large (tests.provenance.
 test_zero_started_monotonic_expires_under_large_epoch (tests.provenance.test_d9c_preflight_deadline_monotonic_portability_054000Z.ZeroStartExpiresUnderLargeEpochTests.test_zero_started_monotonic_expires_under_large_epoch) ... ok
 
 ----------------------------------------------------------------------
-Ran 206 tests in 8.331s
+Ran 206 tests in 4.926s
 
 OK
 test_frozen_v2_contract_hash_at_design_path (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.D9cContractV3DeadlineTests.test_frozen_v2_contract_hash_at_design_path) ... ok
@@ -2079,7 +2111,7 @@ test_stdout_detach_failure_still_detaches_stderr (tests.provenance.test_d9c_p0_s
 test_wait_drained_fake_clock_fails_closed (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ThirteenthReviewExecutorTests.test_wait_drained_fake_clock_fails_closed) ... ok
 
 ----------------------------------------------------------------------
-Ran 142 tests in 15.145s
+Ran 142 tests in 15.023s
 
 OK
 test_complete_lease_cleanup_atomic_without_conflicting_claims (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EighthAdversarialRemediationTests.test_complete_lease_cleanup_atomic_without_conflicting_claims) ... ok
@@ -2101,8 +2133,8 @@ test_launch_pending_kqueue_survives_sync_cleanup_until_daemon_succeeds (tests.pr
 test_pending_kqueue_blocks_slot_complete_until_daemon_closes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests.test_pending_kqueue_blocks_slot_complete_until_daemon_closes) ... ok
 test_retain_refuses_unenriched_unrelated_for_each_identity_field (tests.provenance.test_d9c_p0_slice2_stable_supervisor.EleventhAdversarialRemediationTests.test_retain_refuses_unenriched_unrelated_for_each_identity_field) ... ok
 test_cleanup_helper_refuses_mock_returncode_mutation (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests.test_cleanup_helper_refuses_mock_returncode_mutation) ... ok
-test_enrich_refuses_already_bound_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests.test_enrich_refuses_already_bound_slot) ... bound
-other
+test_enrich_refuses_already_bound_slot (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests.test_enrich_refuses_already_bound_slot) ... other
+bound
 ok
 test_launch_in_progress_held_until_retain_completes (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests.test_launch_in_progress_held_until_retain_completes) ... ok
 test_partial_lease_uses_update_not_enrich (tests.provenance.test_d9c_p0_slice2_stable_supervisor.FifteenthAdversarialRemediationTests.test_partial_lease_uses_update_not_enrich) ... ok
@@ -2264,7 +2296,7 @@ test_stable_supervisor_module_present (tests.provenance.test_d9c_p0_slice2_paren
 test_parent_integration_commit_recorded (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentRedCharacterizationCommitTests.test_parent_integration_commit_recorded) ... ok
 
 ----------------------------------------------------------------------
-Ran 141 tests in 35.216s
+Ran 141 tests in 41.286s
 
 OK (skipped=1)
 test_full_proof_set_verified_absent_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests.test_full_proof_set_verified_absent_is_gone) ... ok
@@ -2310,7 +2342,7 @@ test_store_path_vs_normalized_comm_still_alive_never_gone (tests.provenance.test
 test_supervisor_binds_before_finalize_ast_call_order (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests.test_supervisor_binds_before_finalize_ast_call_order) ... ok
 
 ----------------------------------------------------------------------
-Ran 36 tests in 0.063s
+Ran 36 tests in 0.062s
 
 OK
 test_builder_set_binding_does_not_populate_tree (tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance.P0Slice4DaemonTreeDisappearanceRedTests.test_builder_set_binding_does_not_populate_tree) ... ok
@@ -2350,7 +2382,7 @@ test_v4_deadlines_are_105_75_180_with_final_reserve_2 (tests.provenance.test_d9c
 test_v4_immutable_hard_split_still_false (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests.test_v4_immutable_hard_split_still_false) ... ok
 
 ----------------------------------------------------------------------
-Ran 12 tests in 0.049s
+Ran 12 tests in 0.040s
 
 OK
 test_171500Z_capture_bytes_untouched_by_active_binding_upgrade (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests.test_171500Z_capture_bytes_untouched_by_active_binding_upgrade) ... ok
@@ -2382,7 +2414,7 @@ test_standing_constants_match_agents_rule_14 (tests.provenance.test_d9c_one_shot
 test_standing_json_and_contract_bind_14400_3600 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests.test_standing_json_and_contract_bind_14400_3600) ... ok
 
 ----------------------------------------------------------------------
-Ran 25 tests in 0.323s
+Ran 25 tests in 0.296s
 
 OK
 test_selfref_drvpath (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0EvalDrvPathTests.test_selfref_drvpath) ... ok
@@ -2400,7 +2432,7 @@ test_usagefile_check_field_by_field_split (tests.provenance.test_phase0_ac6_chec
 test_usagefile_pass_and_no_kill (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_usagefile_pass_and_no_kill) ... ok
 
 ----------------------------------------------------------------------
-Ran 13 tests in 7.046s
+Ran 13 tests in 6.675s
 
 OK
 test_bootstrap_link_shaped_invocation_still_coerces (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkFinalizeArgvTests.test_bootstrap_link_shaped_invocation_still_coerces)
@@ -2456,7 +2488,7 @@ Regression: jobs_after must be read from the argv actually returned. ... ok
 test_no_trace_for_non_link_invocation (tests.provenance.test_optp_stage2_host_link_serial_jobs_073000Z.HostLinkSerialJobsTraceTests.test_no_trace_for_non_link_invocation) ... ok
 
 ----------------------------------------------------------------------
-Ran 32 tests in 0.076s
+Ran 32 tests in 0.043s
 
 OK
 test_consumed_markers_are_the_convention (tests.provenance.test_no_live_authorized_markers.NoLiveAuthorizedMarkerTests.test_consumed_markers_are_the_convention) ... ok
@@ -2464,7 +2496,7 @@ test_evidence_tree_exists (tests.provenance.test_no_live_authorized_markers.NoLi
 test_no_file_named_exactly_AUTHORIZED (tests.provenance.test_no_live_authorized_markers.NoLiveAuthorizedMarkerTests.test_no_file_named_exactly_AUTHORIZED) ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.330s
+Ran 3 tests in 0.189s
 
 OK
 test_goal_file_headers_match_state (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_goal_file_headers_match_state) ... ok
@@ -2483,7 +2515,7 @@ test_stays_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalS
 test_stays_without_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_without_still_is_a_claim) ... ok
 
 ----------------------------------------------------------------------
-Ran 10 tests in 0.136s
+Ran 10 tests in 0.113s
 
 OK
 test_derivation_hash_matches_the_bound_drv (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_derivation_hash_matches_the_bound_drv) ... ok
@@ -2492,7 +2524,7 @@ test_manifest_exists_and_names_a_drv (tests.provenance.test_manifest_inputs_matc
 test_superseded_binding_is_recorded_not_dropped (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_superseded_binding_is_recorded_not_dropped) ... ok
 
 ----------------------------------------------------------------------
-Ran 4 tests in 0.126s
+Ran 4 tests in 0.110s
 
 OK
 test_no_ds_store (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_ds_store) ... ok
@@ -2504,7 +2536,7 @@ test_no_pycache_directories (tests.provenance.test_no_tracked_build_artifacts.No
 test_no_python_bytecode (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_python_bytecode) ... ok
 
 ----------------------------------------------------------------------
-Ran 6 tests in 0.047s
+Ran 6 tests in 0.059s
 
 OK
 test_kill_when_both_signals_flat_past_no_output_cap (tests.provenance.test_supervise_nix_realization.BothSignalsSilentTests.test_kill_when_both_signals_flat_past_no_output_cap) ... ok
@@ -2531,7 +2563,7 @@ test_SCRIPTS_exists_and_holds_the_evaluator_it_imports (tests.provenance.test_su
 test_wall_cap_fires_even_with_continuous_growth (tests.provenance.test_supervise_nix_realization.WallCapIndependentTests.test_wall_cap_fires_even_with_continuous_growth) ... ok
 
 ----------------------------------------------------------------------
-Ran 19 tests in 0.011s
+Ran 19 tests in 0.007s
 
 OK
 test_cabal317_native_ghc_was_falsified_by_cabal_7107 (tests.provenance.test_native_ghc_recipe.NativeGhcRecipeTests.test_cabal317_native_ghc_was_falsified_by_cabal_7107) ... ok
@@ -3236,29 +3268,29 @@ test_unit_emission_site_is_exactly_cmdrepl (tests.provenance.test_optp_unit_back
 ghcOptUnitFiles (the field renderGhcOptions turns into "-unit ... ok
 
 ----------------------------------------------------------------------
-Ran 637 tests in 18.330s
+Ran 637 tests in 21.623s
 
 OK (skipped=1)
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage0
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage1
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage2.common
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage2.dynamic
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage2.static
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp57k59j8g/src/cabal.project.stage3
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage0
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage1
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage2.common
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage2.dynamic
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage2.static
-patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpr5cdpx1a/src/cabal.project.stage3
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage0
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage1
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage2.common
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage2.dynamic
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage2.static
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpw00ir8uc/src/cabal.project.stage3
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage0
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage1
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage2.common
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage2.dynamic
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage2.static
+patched /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpli05w2b2/src/cabal.project.stage3
 check: validation, source pins, and foundation tests passed
 last review tag: review-1168
-commits since review: 21
+commits since review: 25
 review gate not yet due
 physical memory: 32.0 GiB
 filesystem total: 3.6 TiB
 filesystem used:  2.9 TiB
-filesystem free:  744.9 GiB
+filesystem free:  742.5 GiB
 default agent cap: 2 writers + 1 read-only reviewer
 default heavy jobs: 1
 soft/hard memory incidents: 70% / 88% of physical memory

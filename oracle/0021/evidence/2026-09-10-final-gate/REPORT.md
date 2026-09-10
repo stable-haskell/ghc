@@ -1,6 +1,18 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # `make ready` rc=0 with all seven stranded HIGHs repaired
 
+> **Re-run at the round-2 pin. The digest collision happened a THIRD time.**
+> `scripts/agent_supervisor.py` is pinned by sha256 in five Goal 0020 records,
+> and every repair to it makes them stale — `a1246e14` → `ab5beed5` → `3948d178`
+> across the H1, M-A and round-2 fixes. Each time the gate went deterministically
+> red and each time I found out late, because the only guard lived in
+> `tests/provenance`, which `make ready` runs and `make foundation-tests` does
+> not — and between edits I run the latter constantly and the former rarely.
+> `tests/foundation/test_pinned_runner_digests_track_the_tree.py` now moves that
+> signal into the suite that runs after every edit, calling the same
+> `runner_supervisor_hashes()` rather than re-implementing it. Three occurrences
+> is a process defect, not carelessness, and it needed a structural fix.
+
     make ready   rc=0   "ready: scaffold gates and spike gates passed"
     FAIL/ERROR lines in the whole log: 0
 
