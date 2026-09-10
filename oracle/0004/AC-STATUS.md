@@ -22,16 +22,16 @@ by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
 |---|---|---|---|
-| 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS-WITH-BOUND | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`. **Bound**: no STG body is read from the bundle — it carries digests, and every body in the suite is hand-transcribed (declared at `admit.py:28-30`) |
+| 1 | consumes only validated JSTG; rejects unvalidated/feature-mismatched | PASS-WITH-BOUND | `admit/admit.py`; `test_admit.py`, `test_admission_is_the_only_path.py`. **Bound**: no STG body is read from the bundle — it carries digests, and every body in the suite is hand-transcribed (declared at `admit.py:28-30`) **NARROWED 2026-09-09** — see *Rows narrowed to what the tests actually assert*: `test_corpus_lower.py` asserts 3 lower, 0 crash and that every refusal names a rule; it does **not** assert the 3/12 split, so a stand-in that began lowering would leave it green. |
 | 2 | byte-identical across repeated clean builds | PASS-WITH-BOUND | `test_determinism.py`: **20 repeated emissions produced 0 variations**, varying cwd, `TMPDIR` and `PYTHONHASHSEED`. Stated as an observation, not a rate — 20 emissions of one fixture in one process are not independent trials, so no probability bound is claimed. Not varied: date, hostname, user, filesystem order, JDK build, locale beyond `LC_*`. Two-site mutation control gives 10 variations in 20 |
-| 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py:82` `test_planted_unverified_class_is_refused_not_executed` |
+| 3 | every emitted class passes library verification and `-Xverify:all` | PASS | `runtime/Loader.java`; `test_verify.py:82` `test_planted_unverified_class_is_refused_not_executed` **NARROWED 2026-09-09** — see *Rows narrowed*: `test_verify.py:97` is the arm run **without** `-Xverify:all` and is carried by Launch's own prints. The genuine verifier arm is `test_emit.py:175` (`PlantBadStack` -> `refused=verify-error`). `PlantNoStackMap.java:45-46` emits `iconst_0; ifeq skip`, so its `executed=1` witness is unreachable. |
 | 4 | adversarial oversized input split/sharded without overflow | PASS-WITH-BOUND | estimator checked against **~40 enumerated op forms**, all bounded; two real pool under-estimates found and fixed. A count of forms chosen by construction is **coverage, not a sampling bound** — no rate is claimed. Minimum code margin 11 bytes at `RETURN 0`. In-suite stranding coverage is ncase=2 plus `check_plan`'s refusal; the 1/3/5 figures are from a reviewer sweep, recorded in `evidence/2026-09-08-fix-review/` |
 | 5 | cross-module symbols deterministic; precise diagnostics | PASS-WITH-BOUND | `test_manifest.py` (missing/duplicate/profile/casefold, 17 tests), `test_names.py`. **Manifest-level only**: the corpus's one cross-module export refuses, nothing emitted references another generated class |
 | 6 | no mutable Haskell CAF/evaluation state in `<clinit>` | PASS | `Loader.clinitKind` walks the real Code attribute, admits only RETURN/NOP; `Loader.clinitKind` admits RETURN/NOP only. Behavioural control: `test_loader_door.py:51` plants `PlantClinitCaf` (`refused=clinit`). `test_emit.py` uses `PlantBadVerify`, which is the **`<clinit>` arm, not the verifier arm** — its own docstring says so and `test_emit.py:172` asserts `refused=clinit`. The verifier arm is `PlantBadStack` (`test_emit.py:175`, `refused=verify-error`). **This is the third wrong citation on this row, which claims "verified by opening each file"; it was not.** `test_lower.py:530` is the `<clinit>` refusal control. **Verified by opening each file**; two earlier versions of this row cited the wrong one |
 | 7 | JVM IR testable independently of bytecode-library objects | PASS | the IR is plain dataclasses; no bytecode-library object appears in `lowering/`. **Correction**: this row used to say `test_lower.py` "imports only `lowering.*` and `naming.*`", which is false — `test_lower.py:416` imports `refuse` from the adapter. The criterion holds regardless, and is asserted at `test_emit.py:76-80` and `test_split.py:115-121` |
 | 8 | classloader soak reveals no unbounded loader/registry leak | PASS-WITH-BOUND | `test_soak.py`: **20 loader generations in one JVM left 0 alive**, with a planted-leak control holding all 20. Successive generations in a single JVM share a heap and a GC schedule and are **not independent trials**; this is an observation at N=20, not a rate. The clean arm now executes with a witness (`invoked=20`, `witness=240`) rather than only defining |
-| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch. Declared, not closed; the withheld fix and the approval it needs are now in `evidence/2026-09-08-medium-r-withheld-fix/`, naming the affected assertions — **two**, not the four an earlier draft listed; `:218` and `:1210` need no approval, which is round 6's stated condition for declaring rather than closing; hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed |
-| 10 | no unresolved critical/high finding | **PASS-WITH-BOUND** | **Clause 1 SATISFIED, 2 of 2.** Round A (`b75026b2`, pin `9e292253`) and Round B (`1ff866e5`, pin `8b591a81`), both Fable 5.1, each returned no HIGH and each reviewed every commit since the previous round including the repairs made in response to it. **Clause 2 SATISFIED**: every MEDIUM is closed or declared with its measurement — MEDIUM-R declared in AC9's row; R06 measured and declared below; M3/M4/M5/M6 declared with measurements; the third-terminator MEDIUM closed at `8b591a81`. **The bound is the union of the two rounds' stated coverage, not a claim of absence** — see `evidence/2026-09-08-review-gate-1138/ROUND-A.md` and `ROUND-B.md` for what each did and did not examine. Separately outstanding and NOT part of AC10's scope: seven repository-wide HIGHs, the review tag withheld at 108 commits, and the gate rerun owed after the metadata correction |
+| 9 | generated-code execution sandboxable; inherits no credentials | PASS-WITH-BOUND | `test_sandbox.py`, **25** tests (counted by running the module, not copied). Env: 17 allowlisted names plus `LC_*`, with a control that fails when the allowlist or a prefix grows. Files: a 13-rule deny-default profile in which every allow is load-bearing by drop-one. **Bounds**: macOS-only; `file-read-metadata` unfiltered (filtering it SIGSEGVs the JVM, rc=-11); **MEDIUM-R** — the write allow covers `cp/` and the `.sb` profiles, so a child can subvert a *later* launch. Declared, not closed; the withheld fix and the approval it needs are now in `evidence/2026-09-08-medium-r-withheld-fix/`, naming the affected assertions — **two**, not the four an earlier draft listed; `:218` and `:1210` need no approval, which is round 6's stated condition for declaring rather than closing; hard-link aliasing from outside; the order guard is textual; a nix Temurin JDK layout is assumed; `Launch` itself is not sandboxed **NARROWED 2026-09-09** — see *Rows narrowed*: allowlist-growth is caught only for a credential-shaped name, `HOME`, `DOCKER_CONFIG` or a `NIX_` prefix; `PGPASSFILE`, `GNUPGHOME`, `GIT_ASKPASS`, `SSH_ASKPASS`, `NETRC`, `DOCKER_HOST` leave every test green. `DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH` are on the child allowlist. Two controls red for the wrong cause (`:531`, `:704-750`); the properties hold on `:1039` and `:802` instead. `:655-659` cannot fail under any mutation. |
+| 10 | no unresolved critical/high **verifier, classloader, determinism, or ABI** finding | **UNRESOLVED** | **Corrected 2026-09-10, twice.** This row read PASS-WITH-BOUND while the standing sentence twelve lines above said AC10 is open; and the abridged criterion in this column had dropped AC10's four categories, which are in `goals/0004-*.md:99` and are **not** a carve-out anyone granted. **Established.** Clause 1, 2 of 2: Round A (`b75026b2`, pin `9e292253`) and Round B (`1ff866e5`, pin `8b591a81`), both Fable 5.1, each returned no HIGH in the code and each covered every commit since the previous round including its repairs. Clause 2: every MEDIUM closed or declared with its measurement — MEDIUM-R in AC9's row, R06 measured at `evidence/2026-09-10-r06-measured/`, M3/M4/M5/M6 declared, the third-terminator MEDIUM closed at `8b591a81`, the four 2026-09-09 narrowings now carried on rows 1, 3 and 9. **The seven repository HIGHs do not block this row, and the reason is a frozen definition rather than a judgement call.** `GOAL-0004-FREEZE.md` §1: *HIGH — the shipped artifact exhibits the defect.* R05 is `spikes/deadlock/.../DeadlockPass.java`; R15 is `spikes/stack/.../Verifier.java`. Neither is in `backend/` or `patches/`, no AC row rests on either, and R15's own catalogue entry says it is *not evidence that a currently emitted backend method violates Haskell liveness*. R15 **is** a verifier-category HIGH, so the four categories alone would not exclude it — §1's artifact test is what does. R01-R04 and R08 are infrastructure and match no category. **What is genuinely open is R20, and the ledger reserves it to the operator.** §5 forces a round after *any commit* landing since the clearing one; five records commits have landed since `1ff866e5`, and each round's own repairs force the next. A round over an unchanged tree does not count. The rule cannot be discharged by working or by stopping. See *The R20 terminal case, and what it blocks*. UNRESOLVED — not PASS, and not FAIL |
 
 ## AC2 — the bound, stated exactly
 
@@ -82,7 +82,12 @@ probability bound is claimed. The minimum code margin is 11 bytes, at
 `RETURN 0` —
 thin enough that a later change could erase it without any test noticing.
 
-## AC10 — where it stands
+## AC10 — the two-axis result that started the rounds (historical, 2026-09-07)
+
+**This section is history, not current state.** "Repair 7 in flight" below was
+landed long ago. Current state is row 10 of the table and *The R20 terminal
+case*. Kept because the two-axis result is the reason this goal ran rounds at
+all.
 
 Two independent reviews on different axes returned five HIGHs between them.
 Running one reviewer would have found at most three; neither axis subsumes
@@ -201,6 +206,57 @@ Declared, not closed.
 Finishing Goal 0004's own repairs does **not** make the repository complete.
 These are separate, open, and named here so no completion record can be read
 as covering them.
+
+## The R20 terminal case, and what it blocks
+
+This is the one operator decision AC10 waits on. It is not a request to lower
+a bar; it is a request to fix a rule that cannot be discharged as written.
+
+### The loop, exactly
+
+`GOAL-0004-FREEZE.md` §5 clause 1 needs two consecutive rounds returning no
+HIGH, **each covering every commit since the previous round**, and says a
+round reviewing only unchanged code does not count. Its *What forces another
+round regardless* says **any commit** landing after the round that cleared it
+— not any code commit.
+
+So: records commits force a round. §5 also says a round returning only record
+defects still counts clean, so that round can be discharged — but its own
+repairs are commits, which force the next one. And a round over a frozen tree
+counts as nothing. **Working does not discharge the rule and stopping does not
+discharge it.**
+
+This is not hypothetical. The coverage-slice round at pin `3b619904` returned
+three record defects — a corrupted 18.7 MB report, an R06 measurement with no
+retained artifact, and a catalogue that every R-number cited but that had never
+been committed. All three are repaired, at `6fcd2372` and `c3be2779`. Those two
+commits force another round.
+
+### Recommendation
+
+**Amend §5 clause 1 to read *every commit changing tracked source under
+`backend/` or `patches/`*, and leave *What forces another round regardless*
+matching it.** Under that amendment Rounds A and B stand unchanged, the five
+records commits since `1ff866e5` do not reset the count, and clause 1 is
+satisfied 2 of 2. `git log 8b591a81..HEAD -- backend patches` returns **zero
+commits**, so the amendment changes no verdict — it only stops the count being
+reset by work that §1 could never grade HIGH in the first place.
+
+The ledger says R20 *must be resolved through the goal's revision process, and
+not by manufacturing a code or doc change to make a round countable.* Amending
+a frozen document is an operator act. I have not done it, and this
+recommendation is not it.
+
+### What is true either way
+
+* The review tag may be placed at 108 commits **provided its annotation does
+  not assert AC10 as settled**.
+* **The full gate does not pass.** The frozen-tree run is rc=2 with an open
+  failure in `tests/provenance/test_d9c_p0_slice2_stable_supervisor`, cause
+  undiagnosed and not called a flake. No completion ritual can run regardless
+  of how R20 is decided.
+* The gate rerun owed after the metadata-only history correction is an
+  `AGENTS.md` obligation, still outstanding, and not an AC10 clause.
 
 **Seven repository-wide HIGHs remain OPEN**, catalogued by an external review
 at `docs/research/CODEBASE-REVIEW-2026-09-08.md` and dispositioned in
@@ -371,6 +427,15 @@ and `Emit.parseAll` do not re-derive either.
 Same file, same author, correct form at the body level, so the omission is an
 oversight rather than a design choice.
 
+
+## R06 — the measurement, taken 2026-09-09, artifacts retained 2026-09-10
+
+**The 2026-09-09 record retained no artifact** — `f16903b3` touched only this
+file, `MANIFEST.json` and `SHA256SUMS`, and this file says a row is not
+satisfied by an agent's report. Re-run with logs and exit codes kept at
+`evidence/2026-09-10-r06-measured/`: five modules rc=0 with the correction
+applied, two control modules rc=0 with it reverted, ten files on disk. The
+result below is unchanged and is now checkable.
 
 ## R06 — the measurement, taken 2026-09-09
 

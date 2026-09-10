@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 30824,
-      "sha256": "4a9e0dd08ec604b348e40b5185122f41e7649ed841dcb3403080941fed6e0186"
+      "bytes": 36344,
+      "sha256": "1fe5211a3b6bd976e409826b54563b709c7f2b09c0c317aabfcd6fd967e3394e"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34261,8 +34261,8 @@
     },
     {
       "path": "oracle/0004/PATH-TO-COMPLETION.md",
-      "bytes": 6977,
-      "sha256": "914947bd67aad3dfeba5556d9fe418d043cdd5edd205e10cfe13d2a050df01f2"
+      "bytes": 7963,
+      "sha256": "7d98096c1cb6f7f276f6b76baeba6bad1c8d636cadcb412859ac283f9e942ccd"
     },
     {
       "path": "oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md",

@@ -5,12 +5,27 @@ Derived by working through `agent-scratch/jvm-ghc-full-implementation.goal`,
 `oracle/0004/AC-STATUS.md` and `docs/testing/GOAL-0004-FREEZE.md` §1 and §5.
 Every claim here is quoted or computed from those, not recalled.
 
+> **Superseded in part, 2026-09-10. `AC-STATUS.md` is the authority on verdicts;
+> this file is the route map.** Two corrections since it was written: the §1
+> quotation below said *"a plausible non-adversarial change would produce one"*
+> and the frozen text is *"introduces one that no instrument catches"* — a
+> misquote inside a block quote presented as verbatim, now fixed. And *Clause
+> 1: the counter is now at zero* was true when written and is not now: Rounds
+> A and B (`b75026b2`, `1ff866e5`) each returned no HIGH. What actually blocks
+> AC10 today is R20, not the counter — see *The R20 terminal case* in
+> `AC-STATUS.md`.
+
 ## Where the ten criteria actually stand
 
 **Nine are settled.** AC3, AC6, AC7 PASS. AC1, AC2, AC4, AC5, AC8, AC9
-PASS-WITH-BOUND, each with its bound stated in `AC-STATUS.md`.
+PASS-WITH-BOUND, each with its bound stated in `AC-STATUS.md`. Rows 1, 3 and 9
+carry narrowings added 2026-09-09 and written onto the rows themselves
+2026-09-10.
 
-**AC10 alone is UNRESOLVED.** It is the whole remaining gap.
+**AC10 alone is UNRESOLVED**, and it is not the whole remaining gap: the full
+gate does not pass (rc=2, `test_d9c_p0_slice2_stable_supervisor`), and the
+gate rerun owed after the metadata correction is still outstanding. Neither is
+an AC10 clause; both block the completion ritual.
 
 ## AC10's condition, exactly as frozen
 
@@ -21,7 +36,7 @@ eventual PARTIAL":
 > **HIGH** — the shipped artifact exhibits the defect: a class the verifier
 > rejects, a build that is not byte-identical, a symbol that resolves
 > differently, a loader that leaks. **Or** a plausible non-adversarial change
-> would produce one.
+> introduces one that no instrument catches.
 
 §5 gives two clauses, and **both** must hold:
 
