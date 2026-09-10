@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7657,
+  "file_count": 7662,
   "files": [
     {
       "path": ".envrc",
@@ -35045,6 +35045,31 @@
       "sha256": "c424f125399ad5d07f11b769300f35db5280d33b328516a7936adbc72f5d6ddf"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-r05-repair/REPORT.md",
+      "bytes": 3145,
+      "sha256": "9c13ac2c52b0857b3de724b9f3e1c9c7b432b83bda952273342e8fdb3538a428"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r05-repair/deadlock-check.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r05-repair/deadlock-check.log",
+      "bytes": 6360,
+      "sha256": "6f03343efc30722c60edbbd90f64e610a97d92333646a959063869dd043db4b6"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r05-repair/reachability-verify.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r05-repair/reachability-verify.log",
+      "bytes": 10569,
+      "sha256": "fa1091ef9828fe3a223a1c0c82b2a50bab918c71a2c92138c325afe65dab53d8"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/REPORT.md",
       "bytes": 3273,
       "sha256": "b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca"
@@ -36406,13 +36431,13 @@
     },
     {
       "path": "spikes/deadlock/out/dead-outcomes.txt",
-      "bytes": 2248,
-      "sha256": "2a55c9bd84a40912384ee4b9434bd9d77021864bb1b42e715413020d36799b97"
+      "bytes": 2427,
+      "sha256": "db4ba4546039548434050aa47732935dac40460bdc54ede2a305298f1c9c14f3"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java",
-      "bytes": 17199,
-      "sha256": "07743f7137ff0aede74ee28c3ea8277595033f7555bb258c26f3a3eca442df80"
+      "bytes": 18916,
+      "sha256": "77b5c8fa676f6bebd9d0959c0c66c161d86ff52016b3b15fbd8ddde9976c13be"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java",
@@ -36421,8 +36446,8 @@
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java",
-      "bytes": 6492,
-      "sha256": "7c78e750e6347f9e3f509cb7d2ad048a234e27e4e3d4e003495a51a54f119246"
+      "bytes": 7123,
+      "sha256": "1bff73513a0cbe28ea39a952471756779f338108e9ba5cb2601975576b98c295"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/Delivery.java",
@@ -36686,8 +36711,8 @@
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/SemanticPass.java",
-      "bytes": 9323,
-      "sha256": "b880dbc182416d33346eaa9d2b07324f9233f930f0a6bab379148d2849433c78"
+      "bytes": 10683,
+      "sha256": "69e301ad90ca78ee20d1645f1068009f8f43878230d1092f41e6d5196ec209fd"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java",

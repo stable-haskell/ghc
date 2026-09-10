@@ -1,0 +1,33 @@
+make: Entering directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/deadlock'
+mkdir -p out
+javac --release 25 -d out ../reachability/src/ghcjvm/reachability/Defect.java ../reachability/src/ghcjvm/reachability/EdgeKind.java ../reachability/src/ghcjvm/reachability/Heap.java ../reachability/src/ghcjvm/reachability/HeapObject.java ../reachability/src/ghcjvm/reachability/PassResult.java ../reachability/src/ghcjvm/reachability/SemanticPass.java ../reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java ../reachability/src/ghcjvm/reachability/WeakRecord.java src/ghcjvm/deadlock/WaitRecord.java src/ghcjvm/deadlock/World.java src/ghcjvm/deadlock/DeadlockPass.java src/ghcjvm/deadlock/WaitState.java src/ghcjvm/deadlock/DeadMain.java src/ghcjvm/deadlock/NativeFrame.java src/ghcjvm/deadlock/Delivery.java src/ghcjvm/deadlock/DeadCases.java
+java -Xverify:all -cp out ghcjvm.deadlock.DeadMain
+DEAD-001 status=PASS spec=determined obs=mvarIndependent=false blockedDelivered=true continuationSurvived=true continuationSurvived=true continuationReceived=true detail=defectContinuationJavaRoot=false fiberMarked=false contMarked=false deliveries=1
+DEAD-002 status=PASS spec=determined obs=classifiedCount=2 classified=[w1,w2] S-2=every-participant agree=true continuationSurvived=true continuationReceived=true detail=waitOrder=w1,w2 why=every waiter in the closed cycle was classified, per corrected S-2 rounds=2 N=20 bound~=0.15 (S-2 measurement, not this spike)
+DEAD-003 status=PASS spec=determined obs=falseBlocked=false waiterLive=true continuationReceivedAsync=true continuationSurvived=true continuationReceived=true detail=defectIgnoreWaitEdge=false mvarMarked=true deliveries=1
+DEAD-004 status=PASS spec=determined obs=tidLive=true fiberMarked=true mvarMarked=false blockedDelivered=false continuationSurvived=true continuationReceived=false detail=defectResourceOnlyDeadlock=false why=live ThreadId marked the fiber; resource unmarked is not sufficient N=20 bound~=0.15 (DEAD-004 thread-handle measurement, not this spike)
+DEAD-005 status=PASS spec=determined obs=classified=true tvarMarked=false S-4=STM-retry-classified agree=true continuationSurvived=true continuationReceived=true detail=keepTvarRoot=false N=20 bound~=0.15 (S-4 measurement, not this spike)
+DEAD-006 status=PASS spec=determined obs=N=32 bad=0 lost=0 notReceived=0 rule-of-three-bound~=0.09375 mechanism=WaitRecord.WaitState.CAS(BLOCKED→*) via DeadlockPass.takeDeadlock vs tryWake continuationSurvived=true continuationReceived=true detail=naive=false seed=20260820 (reachability random-graphs pin; no deadlock-specific seed exists)
+DEAD-007 status=PASS spec=determined obs=N=32 notOne=0 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=true detail=unbounded=false winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
+DEAD-008 status=PASS spec=determined obs=enumerable=true resourceLive=true prematureDead=false continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=false natives=1 receivedAsync=true
+DEAD-009 status=PASS spec=determined obs=fiberMarkedViaWaitEdge=true weakStillActive=true continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE clearCount=0
+determined_fail=0 unresolved=0 of 9
+joint=PASS
+artifact out/dead-outcomes.txt sha256=db4ba4546039548434050aa47732935dac40460bdc54ede2a305298f1c9c14f3
+java -Xverify:all -cp out ghcjvm.deadlock.DeadMain --negative
+R7 DEAD-001-continuationJavaRoot DEAD-001 status=FAIL spec=determined obs=mvarIndependent=true blockedDelivered=false continuationSurvived=true continuationSurvived=true continuationReceived=false detail=defectContinuationJavaRoot=true fiberMarked=true contMarked=true deliveries=0
+R7 observed FAIL of DEAD-001-continuationJavaRoot falsifier=mvarIndependent=true
+R7 DEAD-003-ignoreWaitEdge DEAD-003 status=FAIL spec=determined obs=falseBlocked=true waiterLive=false continuationReceivedAsync=false continuationSurvived=true continuationReceived=false detail=defectIgnoreWaitEdge=true mvarMarked=true deliveries=1
+R7 observed FAIL of DEAD-003-ignoreWaitEdge falsifier=falseBlocked=true
+R7 DEAD-006-naiveWaitState DEAD-006 status=FAIL spec=determined obs=N=32 bad=32 lost=0 notReceived=0 rule-of-three-bound~=0.09375 mechanism=WaitRecord.WaitState.CAS(BLOCKED→*) via DeadlockPass.takeDeadlock vs tryWake continuationSurvived=true continuationReceived=true detail=naive=true seed=20260820 (reachability random-graphs pin; no deadlock-specific seed exists)
+R7 observed FAIL of DEAD-006-naiveWaitState falsifier=bad>0 (wake and deadlock-take both succeeded on one WaitState)
+R7 DEAD-007-unboundedDelivery DEAD-007 status=FAIL spec=determined obs=N=32 notOne=32 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=false detail=unbounded=true winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
+R7 observed FAIL of DEAD-007-unboundedDelivery falsifier=notOne>0 (more than one delivery reached the continuation)
+R7 DEAD-008-skipNativeRegistry DEAD-008 status=FAIL spec=determined obs=enumerable=true resourceLive=false prematureDead=true continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=true natives=1 receivedAsync=false
+R7 observed FAIL of DEAD-008-skipNativeRegistry falsifier=prematureDead=true
+R7 DEAD-005-stm-keepTvarRoot DEAD-005 status=FAIL spec=determined obs=classified=false tvarMarked=true S-4=STM-retry-classified agree=false continuationSurvived=true continuationReceived=false detail=keepTvarRoot=true N=20 bound~=0.15 (S-4 measurement, not this spike)
+R7 observed FAIL of DEAD-005-stm-keepTvarRoot falsifier=tvarMarked=true
+R7 DEAD-004-resourceOnlyDeadlock DEAD-004 status=FAIL spec=determined obs=tidLive=true fiberMarked=true mvarMarked=false blockedDelivered=true continuationSurvived=true continuationReceived=true detail=defectResourceOnlyDeadlock=true why=resource-only delivery ignored a live ThreadId/TSO root N=20 bound~=0.15 (DEAD-004 thread-handle measurement, not this spike)
+R7 observed FAIL of DEAD-004-resourceOnlyDeadlock falsifier=blockedDelivered=true
+r7_unseen=0
+make: Leaving directory '/Users/angerman/Projects/zw3rk/jvm-ghc/spikes/deadlock'

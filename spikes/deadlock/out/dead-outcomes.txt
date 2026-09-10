@@ -6,4 +6,5 @@ DEAD-005 status=PASS spec=determined obs=classified=true tvarMarked=false S-4=ST
 DEAD-006 status=PASS spec=determined obs=N=32 bad=0 lost=0 notReceived=0 rule-of-three-bound~=0.09375 mechanism=WaitRecord.WaitState.CAS(BLOCKED→*) via DeadlockPass.takeDeadlock vs tryWake continuationSurvived=true continuationReceived=true detail=naive=false seed=20260820 (reachability random-graphs pin; no deadlock-specific seed exists)
 DEAD-007 status=PASS spec=determined obs=N=32 notOne=0 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=true detail=unbounded=false winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
 DEAD-008 status=PASS spec=determined obs=enumerable=true resourceLive=true prematureDead=false continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=false natives=1 receivedAsync=true
+DEAD-009 status=PASS spec=determined obs=fiberMarkedViaWaitEdge=true weakStillActive=true continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE clearCount=0
 joint=PASS

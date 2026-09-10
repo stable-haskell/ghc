@@ -3,6 +3,7 @@ package ghcjvm.deadlock;
 
 import ghcjvm.reachability.EdgeKind;
 import ghcjvm.reachability.HeapObject;
+import ghcjvm.reachability.WeakRecord;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -43,6 +44,7 @@ public final class DeadCases {
     out.add(dead006(false));
     out.add(dead007(false));
     out.add(dead008(false));
+    out.add(dead009());
     return out;
   }
 
@@ -146,6 +148,46 @@ public final class DeadCases {
             + " N=20 bound~=0.15 (S-2 measurement, not this spike)",
         survived,
         classified > 0);
+  }
+
+  /**
+   * DEAD-009 (R05): a weak whose key is reachable ONLY through a wait edge.
+   *
+   * <p>The composition defect. {@code SemanticPass.run} completes -- including
+   * clearing every ACTIVE weak whose key is unmarked -- BEFORE the wait-resource
+   * loop discovers additional semantic roots. Waiter discovery never reactivates
+   * what that clear already destroyed, so a weak key that is genuinely reachable
+   * via a live resource is cleared as though it were garbage.
+   *
+   * <p>Shape: {@code mvar} is a semantic root; {@code fiber} waits on it and is
+   * reachable only by the wait edge; a weak record keys on {@code fiber}. The
+   * pass must mark {@code fiber} AND leave the weak ACTIVE.
+   */
+  public static Outcome dead009() {
+    World w = new World();
+    HeapObject mvar = w.object("mvar");
+    HeapObject fiber = w.object("fiber");
+    HeapObject cont = w.object("cont");
+    HeapObject value = w.object("weak-value");
+    Delivery d = new Delivery();
+    w.block("w", mvar, fiber, cont, d);
+    w.addSemanticRoot(mvar);
+    WeakRecord weak = w.heap().weak("weak-on-fiber", fiber, value, null);
+
+    DeadlockPass.Result r = DeadlockPass.run(w, DeadlockPass.Options.correct());
+
+    boolean fiberMarked = r.marked(fiber);
+    boolean stillActive = weak.state() == WeakRecord.State.ACTIVE;
+    boolean pass = fiberMarked && stillActive;
+    return new Outcome(
+        "DEAD-009",
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "fiberMarkedViaWaitEdge=" + fiberMarked + " weakStillActive=" + stillActive,
+        "weakState=" + weak.state() + " clearCount=" + weak.clearCount(),
+        true,
+        true);
   }
 
   /** DEAD-003: user root → MVar; wait-edge must keep waiter; no false blocked. */

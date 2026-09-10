@@ -93,6 +93,38 @@ public final class SemanticPass {
     return run(heap, defects, maxScans, clearInactive, false);
   }
 
+  /**
+   * Mark only: compute reachability WITHOUT clearing any weak record.
+   *
+   * <p>R05, Goal 0021. A caller that discovers further semantic roots after the
+   * mark phase -- {@code DeadlockPass} discovers them through wait-resource
+   * edges -- cannot use {@link #run(Heap)}, because that clears every ACTIVE
+   * weak whose key is unmarked before the caller has finished deciding what is
+   * reachable. Clearing is irreversible, so the later discovery cannot undo it
+   * and a genuinely reachable key stays cleared.
+   *
+   * <p>This is NOT {@code Defect.NEVER_CLEAR}: that flag exists to reintroduce a
+   * defect for falsification and never clears at all. This defers the clear to
+   * the caller, which must then call {@link #clearInactiveAgainst}.
+   */
+  public static PassResult markOnly(Heap heap) {
+    return run(heap, Set.of(), MAX_ROUNDS, false, true);
+  }
+
+  /**
+   * Clear every ACTIVE weak whose key is absent from {@code marked}.
+   *
+   * <p>The deferred half of {@link #markOnly}. {@code marked} must be the
+   * caller's FINAL reachability answer, after every root it intends to add.
+   */
+  public static void clearInactiveAgainst(Heap heap, Set<HeapObject> marked) {
+    for (WeakRecord w : heap.weaks()) {
+      if (w.state() == WeakRecord.State.ACTIVE && !marked.contains(w.key())) {
+        w.clearOnce();
+      }
+    }
+  }
+
   private static PassResult run(
       Heap heap,
       Set<Defect> defects,

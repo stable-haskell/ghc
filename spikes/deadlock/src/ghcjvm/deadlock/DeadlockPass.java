@@ -81,7 +81,14 @@ public final class DeadlockPass {
       }
     }
 
-    PassResult base = SemanticPass.run(world.heap());
+    // R05, Goal 0021. This was `SemanticPass.run(world.heap())`, which clears
+    // every ACTIVE weak whose key is unmarked as its LAST step -- before the
+    // wait-resource loop below discovers additional semantic roots. Clearing is
+    // irreversible and waiter discovery never reactivates, so a weak whose key
+    // is reachable only through a live wait edge was destroyed as though it were
+    // garbage. Mark first, complete the fixed point, then clear against the
+    // final answer.
+    PassResult base = SemanticPass.markOnly(world.heap());
     Set<HeapObject> marked = new HashSet<>(base.markedSet());
 
     if (opt.continuationJavaRoot) {
@@ -108,6 +115,9 @@ public final class DeadlockPass {
         }
       }
     }
+
+    // R05: the deferred clear, against the completed marked set.
+    SemanticPass.clearInactiveAgainst(world.heap(), marked);
 
     int blocked = 0;
     for (WaitRecord w : world.waits()) {
