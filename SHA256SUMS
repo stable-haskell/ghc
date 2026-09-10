@@ -156,7 +156,7 @@ ce0c727b3f82fe7a5b1674ed7dda566f60afbdbe61ae702bf6ad8e19e4700c05  goal-prompts/r
 46cb60fdf2284c1f97ab3713a0636e387e06dfe98a36470148110d6e8c909490  goals/0002-ghc-to-jstg-adapter.md
 b595020453d0e5c0b7d2f12ac6da86506623d8beb5617e7f9ad4b9f4998565e5  goals/0003-jstg-v1-specification-and-validator.md
 d537d2160e2417f94e597cdf48eab0b563ca7b2cace632a8d6937e9ff6def2b4  goals/0004-jvm-bytecode-backend-kernel.md
-10f6ef7bab22b20a5a3794c998515b43949738ff7ba07113493515a0cf51e738  goals/0005-strict-end-to-end-subset.md
+f34821f874255019805c9aee6fca3ecab7b1bc0631aad237936fe4eb95eb1b7b  goals/0005-strict-end-to-end-subset.md
 5feafa10e0c26f9a3fd590ccb6779333c70c33603f15d1aeab770c43c1b9d0a2  goals/0006-lazy-closures-paps-blackholes-cafs.md
 b16936a0cf2bbe2f8cb6ba3704cd83fe012608bf381e0d8ba81eb63d815878a3  goals/0007-explicit-stack-and-synchronous-exceptions.md
 8faaaa3ed8fe5954da99b9f01bd071681e5d83d9c8739d5bc112089584b01ab5  goals/0008-asynchronous-exceptions-and-stack-observability.md
@@ -172,8 +172,8 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
 26096603b8d09c1f3ec657e342293d4c208827ac7bc3b3efbb426639244ba9d1  goals/0020-native-ghc-reproducible-oracle-provenance.md
-db7fb1394f82f803ca8515b3c15f4e29a2d7590cd79c4e19a2178fa7c5e7a943  goals/0021-stranded-defect-repair.md
-9554962af8e33790fe7d9d9caca009b66cf15f4f1d00602ca40e57f72478a2e9  goals/INDEX.md
+70c001d32a7fbb468a862d7de37e749b1518b8110a25cef50662a39eb47db0d0  goals/0021-stranded-defect-repair.md
+21be4f907d222940a70300fc70074840711fee1e3228f184097d08ef6bf4ee10  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 7dc5da0a450e936e5fb7f035ff493f8290c7119d4fd1367b4a3befcaff960952  handoff/ghc-determinism/STATUS.md
 fb9a4dcfbac78de3d6c9844da74ce12e29e05ea4fc992d05fb078a11d5d6080c  handoff/ghc-determinism/ghc-determinism.goal
@@ -7000,8 +7000,11 @@ bbc20f104e5fd55fc4ad1ce8a391e5e5153d2acc1a52c77612ee2092aa328976  oracle/0004/ev
 d937ce59768770e7f404092baaedb1c47f2d40973df4c05dad964a89abd389fa  oracle/0004/evidence/2026-09-10-r06-measured/test_execute.log
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.exit
 4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log
-88d9988f9c8dde0ae176b1b45075cb59469d3423aede27324711e0978f9d8b2d  oracle/0021/AC-STATUS.md
+35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md
 29f7e8343fbb9a6bc4b9417737e7ab7f701c0b43d3a5500e1be3c73240988aa9  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
+2dd8b26e61596f2c3d119dbcfa9ae25ea981e4cca562eeda29dea1ef328c90e7  oracle/0021/evidence/2026-09-10-completion-gate/REPORT.md
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0021/evidence/2026-09-10-completion-gate/ready.exit
+00f2276df124ab3e4b69a4c39a0af0f50999205e6947b0fb92fd5440888a0668  oracle/0021/evidence/2026-09-10-completion-gate/ready.log
 8d96a2dc6fbf635cf7100048b11ae80558fff92227ad900c06f4fc30cc21d440  oracle/0021/evidence/2026-09-10-final-gate/REPORT.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0021/evidence/2026-09-10-final-gate/ready.exit
 2bcb7862ee4d1d25ff6b410c9f5b55752f58df4fb6087e7851591967ab32fb26  oracle/0021/evidence/2026-09-10-final-gate/ready.log
@@ -7037,6 +7040,11 @@ f5c946017c352b08daf70b7f91cc69bd219603bccf90d0788f804cb55a6175d1  oracle/0021/ev
 2bbf30e4ccaa8140a33c7baaf1d7ca047745b0ea5d71248a4e7ff3e8d47d96d0  oracle/0021/evidence/2026-09-10-review-round-1/DISPOSITION.md
 2f1e6a8aae3e1980d8e821d528ecdb3cfa980fb1799efb6669029d03f00ba0b2  oracle/0021/evidence/2026-09-10-review-round-1/REPORT.md
 163f6c6ae4c364882de689558265c63f3f8d80eda21a459ea9095992c39a9a0a  oracle/0021/evidence/2026-09-10-review-round-2/REPORT.md
+09a916fecd43a4f8039b6e6c6f7257264fa643f335b227aa5f6e6054d215e99b  oracle/0021/evidence/2026-09-10-review-round-3/REPORT.md
+cf8ef51bb15b05d0d088bc1397efe12ebd41de78f03bc153cbb0a04758290e60  oracle/0021/evidence/2026-09-10-review-round-3/SOURCE-SKIPS.txt
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0021/evidence/2026-09-10-review-round-3/controls.exit
+3f96c02b7f9c50953377e8bfec76892f8f135e4a3569475061e41ba0b403b40d  oracle/0021/evidence/2026-09-10-review-round-3/controls.log
+5c083cf49b3a97aa25af44dfcb8a535ca47f89210aec237074866b6855180e29  oracle/0021/evidence/2026-09-10-review-round-3/copilot-luna.md
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
 c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f  oracle/expected/smoke.json
@@ -7413,7 +7421,7 @@ da515db12f324d92ceec4309e089ec2988e174d866852e3a2f48750c73db0ecd  spikes/storage
 e0bb6543c522744b669d59ab4ed5b856a71d6a05df020aceec94afa736d7084e  spikes/storage/src/ghcjvm/storage/Stats.java
 aa9b8a3f06e4c6a0f810a3e98ff429825e7175d541b5d6c33e3f1ebf7adfaabf  spikes/storage/src/ghcjvm/storage/Workload.java
 efc14633757e1bebb5174a6b7312c487a3cd4cb209bc824da0cf851c8917be8d  spikes/storage/summarize.py
-77b5377885315a09a5af1807358f8ef376e39e20b551dae828769a61ce930363  state/goal-state.json
+3bb15eaac187e1bdc25ae817c41b35bb6e0a3622c9892a9217be3d1d3d51fdf2  state/goal-state.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
 31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14  tests/docs/test_progress_report.py
 a1c2fe6bea01448cbce1667c249ab346ce692c7cc8618b9227616820fb0cd0b7  tests/foundation/UNGATED-PROVENANCE.json

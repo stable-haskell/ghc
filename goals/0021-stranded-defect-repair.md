@@ -1,6 +1,6 @@
 # Goal 0021 — Repair the Stranded Defects That Deadlock the Goal Chain
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** bounded repair of infrastructure and spike instruments
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -292,17 +292,19 @@ no push, no force-push.
 
 ## Completion record
 
-**Status: AC11 closed at pin `42a1e204`.** Round 3 found no HIGH in this
-goal's own repairs. The completion commit that moves `state/goal-state.json`
-is still separate: this record does not sign the goal complete by itself.
+**Status: complete.** Eleven of eleven criteria met. Round 3 found no HIGH
+in this goal's own repairs. `make ready` rc=0 at the signing pin. Goal 0005
+is `ready`, not `active`: its reconciliation and a dedicated activation
+commit are still owed.
 Every other field is filled from the tree; a field with no artifact behind
 it says so rather than a plausible sentence.
 
-- **Outcome:** eleven of eleven criteria met on the repairs. The seven stranded
-  HIGHs are closed (R01, R02, R03, R04, R05, R08, R15), mode-1 is declared with
-  mechanism and rate bound, `make ready` is rc=0 at `bea7d042`, the
-  `AGENTS.md:31` rerun is discharged, AC11 round 3 at `42a1e204` found no HIGH
-  in this goal's own repairs. Goal-state is not flipped here.
+- **Outcome:** eleven of eleven criteria met. The seven stranded HIGHs are
+  closed (R01, R02, R03, R04, R05, R08, R15), mode-1 is declared with mechanism
+  and rate bound, `make ready` is rc=0 at the signing pin, the `AGENTS.md:31`
+  rerun is discharged, AC11 round 3 at `42a1e204` found no HIGH in this goal's
+  own repairs. `state/goal-state.json` records this goal `complete` and Goal
+  0005 `ready`.
 - **Prerequisite commits/artifacts verified:** Goal 0000 complete. Each of the
   seven findings was re-verified as still reproducing at HEAD **before** repair,
   not copied from the catalogue —
@@ -310,8 +312,9 @@ it says so rather than a plausible sentence.
   REPRODUCES, two STATIC ONLY).
 - **Initial active-goal commit:** `d6135653` "Activate Goal 0021. The chain is
   no longer deadlocked." Proposal drafted at `0a84d185`.
-- **Final commit:** pending the completion commit after AC11. Round 3 report:
-  `oracle/0021/evidence/2026-09-10-review-round-3/`.
+- **Final commit:** the commit carrying this record. Round 3 report:
+  `oracle/0021/evidence/2026-09-10-review-round-3/`. Signing-pin gate:
+  `oracle/0021/evidence/2026-09-10-completion-gate/`.
 - **Commits:** 21 from `0a84d185`; 12 touch `scripts/`, `spikes/` or `tests/`.
 - **Interfaces and protected paths reconciled:** Goal 0021's own repair
   commits do not change `oracle/expected/**`, `oracle/protected/**`,
@@ -338,12 +341,14 @@ it says so rather than a plausible sentence.
   medium: digest-pinned runners unchanged, gate not shown red. Opus, Sol and
   Qwen were quota-skipped; DeepSeek returned tool-call XML.
 - **Exact commands and results:** `make ready` rc=0 ("scaffold gates and spike
-  gates passed", 0 FAIL/ERROR) at `bea7d042` from a clean tree;
-  `make foundation-tests` 175 OK; `make -C spikes/deadlock check` rc=0 (11/11,
-  `r7_unseen=0`); `make -C spikes/stack check` rc=0;
-  `make -C spikes/reachability verify` rc=0 (`oracle_disagree=0`, HRP-012
-  N=65 agree=65); `test_d9c_one_shot_execution_clearance` 25/25. Exit codes in
-  `.exit` files, captured without a pipeline; logs retained per repair.
+  gates passed", 0 unittest FAILED/ERROR lines) at the signing pin, wall ~477s,
+  log sha256 `00f2276df124ab3e4b69a4c39a0af0f50999205e6947b0fb92fd5440888a0668`,
+  captured outside the tree then copied. Earlier: `make foundation-tests` 175 OK;
+  `make -C spikes/deadlock check` rc=0 (11/11, `r7_unseen=0`);
+  `make -C spikes/stack check` rc=0; `make -C spikes/reachability verify` rc=0
+  (`oracle_disagree=0`, HRP-012 N=65 agree=65);
+  `test_d9c_one_shot_execution_clearance` 25/25. Exit codes in `.exit` files,
+  captured without a pipeline; logs retained per repair.
 - **Positive/negative/regression/differential/stress tests:** every repair has a
   negative control demonstrated red before and green after, and a positive
   control green in both directions. New: DEAD-009/010/011, HRP-012,
@@ -376,17 +381,17 @@ it says so rather than a plausible sentence.
   refusal, a bound, or a correction; no capability was added. R15's rule reports
   UNRESOLVED rather than analysing, which is the fail-closed direction and is
   declared as a bound.
-- **Remaining uncertainty:** AC11 is closed for the repairs. Mode-1 is **declared, not repaired** —
+- **Remaining uncertainty:** Mode-1 is **declared, not repaired** —
   the contract decision (should the launch-failure path release its sole-wait
   claim?) is untouched, and no third diagnosis should be commissioned. Every
   declared bound is in `AC-STATUS.md`, including the two R04 fixes that are
   defensive with a control and the R01 census being group-scoped, so a
   `setsid()` descendant is invisible.
-- **Next permitted goal:** **Goal 0005's reconciliation gate is unblocked on the
-  criterion that blocked it** — `goals/0005:37` refuses to start on an
-  unresolved critical/high finding, and the seven are closed. It is **not**
-  cleared to start until this record is signed, and
-  `state/goal-state.json` must move `0005` from `blocked` in that same commit.
+- **Next permitted goal:** Goal 0005. The HIGH-finding clause at
+  `goals/0005:37` is unblocked. Status is `ready`, not `active`. Reconciliation
+  (`make doctor`, `make review-status`, `make resources`, `make check`,
+  `make ready`, interface map, freeze) and a dedicated activation commit are
+  still owed. `0021` is on 0005's `depends_on`.
 - **Operator decisions outstanding:** (1) how the `oracle/0001/evidence` edit
   should have been authorised — see Decisions; (2) renaming
   `test_wait_process_group_gone_is_leader_only`, which states the R01 defect as
