@@ -1,0 +1,33 @@
+other
+----------------------------------------------------------------------
+Ran 1 test in 0.055s
+
+OK
+
+=== retain_incomplete calls, in order ===
+--- call 1 (proc = unrelated) -> False
+      registered_here          True
+      launch_in_progress       False
+      slot.proc is None        False
+      slot.proc is proc        False
+      lease_cleanup_active     False
+      signal_claimed           False
+      sole_wait_claimed        False
+      wait_invoked             False
+      anchor_close_claimed     False
+      anchor_closed            False
+      has_active_claims        False
+--- call 2 (proc = EXACT) -> True
+      registered_here          True
+      launch_in_progress       False
+      slot.proc is None        False
+      slot.proc is proc        True
+      lease_cleanup_active     False
+      signal_claimed           False
+      sole_wait_claimed        False
+      wait_invoked             False
+      anchor_close_claimed     False
+      anchor_closed            False
+      has_active_claims        False
+
+test failures: 0 errors: 0

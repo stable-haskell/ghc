@@ -6847,7 +6847,7 @@ fe4d54ccbdb13d1a05845c9703834522ecb22e6e9a4bf0e13890893cfcef4a98  oracle/0003/ev
 a542d57d8e03a86fad8d5c51928b488f515807f8c10c526332583ae1ea603b13  oracle/0003/evidence/2026-09-07-pid-marker-never-written/both-failures.txt
 85f424c1ddfd6907e874b6ee0ceb61df34d69e6ee13347d57a288dbb32ac418d  oracle/0003/evidence/2026-09-07-round18-highs-reclosed/FINDING.md
 61e5bae680caff831a3e110c5124806c94873a29104e997ec8d299d32ebb1c62  oracle/0003/evidence/2026-09-07-ungated-provenance-remeasured/FINDING.md
-eb0ab48d40f19e768478653dc373395ec094ec85a3f0dc2dd0e324664d4eedfb  oracle/0004/AC-STATUS.md
+72f3f169b70ac503ea3092e28d6407e74a6ecb53fc977eb816b62b07c47c7e1b  oracle/0004/AC-STATUS.md
 79b4bed4f95ef8210a914e49ad3d86e57d406420d55f387ba73f10e52b5eb6bf  oracle/0004/DECISIONS-PENDING.md
 65b482ccb610c474eae551472ca4f013e963a81a081d43b675c717960e643333  oracle/0004/PATH-TO-COMPLETION.md
 37551042c68aa8de2d76a22acd777cfe446925c63f68d115ffa41c9263adc3d9  oracle/0004/evidence/2026-09-07-ac1-rejection-paths/REPORT.md
@@ -6880,7 +6880,7 @@ d4ab876d39c2b5396d55b678d494140faaefb9c4bba12cb74e78e78eae62f8e5  oracle/0004/ev
 a927703fb202c51280815333a1edd9de6ab886c9f15d8616f07139348f146f2b  oracle/0004/evidence/2026-09-08-external-review-disposition/REPORT.md
 cebe809f7a2bd470a548fc03e5bc93c265e8cf49cf958b08afc17aa74cd01e7a  oracle/0004/evidence/2026-09-08-fix-review/REPORT.md
 172f437f103ec513fdd2ca8ff8b8224636c222c3b215c81c31965f4df20445a4  oracle/0004/evidence/2026-09-08-frozen-gate-run/RAW-LOG-SHA256.txt
-5d66ccebf6353a156da41e5046b7b70b3c59ca2473b349c1cd7c426041dfc6a7  oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md
+0d422ace0a013899bede8f9cf05e3de79634034e48683844d5f5875cc4c4908f  oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md
 3eb6a2d7b4239e82c6110f32bd05eb436b0291a4d19b9e5d1ab87aab0bb30505  oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log
 3033e15ae2561fcec7ae413e653931462cc60fae5ab00a199457986f2554efbe  oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log.gz
 0064797516d96b6f101f1b581379dbcdafea2a7f4bb61cc1217e85ddd03efef2  oracle/0004/evidence/2026-09-08-gate-evidence/RAW-LOG-SHA256.txt

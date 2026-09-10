@@ -52,6 +52,19 @@ for an identity mismatch. **The log does not identify which branch fired.**
 Diagnosis requires observing the slot lifecycle and the taken branch under
 controlled scheduling, which has not been done.
 
+> **2026-09-10: the branch is now observed.** This file says below that "no
+> branch has been observed" of the at-least-five that `retain_incomplete` can
+> take. That is no longer true, and the gap it names is closed:
+> `evidence/2026-09-10-mode1-mechanism/` measures the gate that fires as
+> `_slot_has_active_claims`, from `sole_wait_claimed=True` with
+> `wait_invoked=False`, and traces the claimant to the background reaper drain
+> thread (`_drain_loop` -> `_drain_once` -> `_attempt_sole_wait`). Identity is
+> **not** the failing branch: `slot.proc is proc` holds on the failing call.
+> The disposition below is otherwise unchanged and the failure stays OPEN --
+> a mechanism is not a fix, and choosing between "the test must order against
+> the reaper" and "`retain_incomplete` should tolerate this claim" is a design
+> decision in `scripts/`, outside Goal 0004's scope.
+
 ## Disposition: OPEN, and deliberately not called a flake
 
 I previously described this as "the known d9c flake, 2 failures in 16 runs".

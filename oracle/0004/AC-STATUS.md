@@ -255,8 +255,18 @@ If a source commit lands, clause 1 resets and two fresh rounds are owed.
 ## What is still true, and still blocking
 
 * **The full gate does not pass.** rc=2, open failure in
-  `tests/provenance/test_d9c_p0_slice2_stable_supervisor`, cause undiagnosed
-  and not called a flake.
+  `tests/provenance/test_d9c_p0_slice2_stable_supervisor`. **The mechanism is
+  now established** (`evidence/2026-09-10-mode1-mechanism/`): the gate that
+  fires is `_slot_has_active_claims`, from `sole_wait_claimed=True` with
+  `wait_invoked=False`, and the claimant is the background reaper drain thread.
+  Identity is **not** the failing branch — `slot.proc is proc` holds. The test
+  does not order itself against the drain loop, which is why the rate is a
+  thread race. **Still OPEN**: a mechanism is not a fix, the choice between
+  "the test must order against the reaper" and "`retain_incomplete` should
+  tolerate this claim" is a design decision in `scripts/`, outside this goal's
+  scope, and it is still deliberately not called a flake. 12 gate draws and 25
+  probe attempts were clean, which at the prior rate happens more than one time
+  in five and establishes nothing.
 * **The gate rerun owed after the metadata-only history correction** is an
   `AGENTS.md` obligation, still outstanding.
 * **`make ready` in the MAIN tree** is the completion ritual's precondition and

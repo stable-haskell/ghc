@@ -1,0 +1,12 @@
+other
+----------------------------------------------------------------------
+Ran 1 test in 0.051s
+
+OK
+
+=== sole-wait claim lifecycle ===
+
+try_claim_sole_wait -> True
+      d9c_subprocess_budget.py:1383 _drain_loop
+      d9c_subprocess_budget.py:1268 _drain_once
+      d9c_subprocess_budget.py:1146 _attempt_sole_wait

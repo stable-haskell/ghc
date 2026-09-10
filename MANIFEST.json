@@ -34251,8 +34251,8 @@
     },
     {
       "path": "oracle/0004/AC-STATUS.md",
-      "bytes": 36836,
-      "sha256": "eb0ab48d40f19e768478653dc373395ec094ec85a3f0dc2dd0e324664d4eedfb"
+      "bytes": 37620,
+      "sha256": "72f3f169b70ac503ea3092e28d6407e74a6ecb53fc977eb816b62b07c47c7e1b"
     },
     {
       "path": "oracle/0004/DECISIONS-PENDING.md",
@@ -34416,8 +34416,8 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/REPORT.md",
-      "bytes": 4359,
-      "sha256": "5d66ccebf6353a156da41e5046b7b70b3c59ca2473b349c1cd7c426041dfc6a7"
+      "bytes": 5237,
+      "sha256": "0d422ace0a013899bede8f9cf05e3de79634034e48683844d5f5875cc4c4908f"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-frozen-gate-run/gate.log",
