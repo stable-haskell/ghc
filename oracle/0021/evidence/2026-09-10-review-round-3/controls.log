@@ -1,0 +1,19 @@
+test_every_record_pins_the_digest_the_file_actually_has (tests.foundation.test_pinned_runner_digests_track_the_tree.PinnedRunnerDigestsTrackTheTree.test_every_record_pins_the_digest_the_file_actually_has) ... ok
+test_unproven_group_cleanup_is_not_a_completed_run (tests.foundation.test_runner.RunnerTests.test_unproven_group_cleanup_is_not_a_completed_run)
+H-B, review round 2. The proof must be CONSUMED, not merely recorded. ... Deleted branch agent/grok/t-e24a4abb84 (was 42a1e204).
+ok
+test_zero_exit_child_reporting_failed_is_not_saved_as_completed (tests.foundation.test_runner.RunnerTests.test_zero_exit_child_reporting_failed_is_not_saved_as_completed)
+R03 negative control. The child's OWN status must survive. ... ok
+test_default_report_does_not_claim_network_compliant (tests.foundation.test_runner.RunnerTests.test_default_report_does_not_claim_network_compliant)
+R08: a child that writes no report still must not claim compliance. ... ok
+test_leader_exit_does_not_leave_a_group_child (tests.foundation.test_supervisor.SupervisorTests.test_leader_exit_does_not_leave_a_group_child)
+R01: a zero-exit leader must not leave a same-group sleeper alive. ... ok
+test_a_silent_child_is_killed_at_the_cap (tests.foundation.test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_silent_child_is_killed_at_the_cap)
+Negative control. The child prints nothing and outlives the cap. ... ok
+test_nix_config_carrying_access_tokens_is_not_inherited (tests.foundation.test_env.R02CredentialBearingPrefixTests.test_nix_config_carrying_access_tokens_is_not_inherited) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 16.292s
+
+OK
+run t-e24a4abb84 status=infrastructure-failure

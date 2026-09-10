@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+opus: weekly limit resets 2026-09-12 03:00 Asia/Seoul
+codex-sol: usage limit until 2026-09-15 10:24
+qwen3.8-max: token-plan weekly quota exhausted, reset 2026-09-16 01:20 UTC
+deepseek-pro: emitted tool-call XML, not a review

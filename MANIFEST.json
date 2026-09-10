@@ -876,8 +876,8 @@
     },
     {
       "path": "goals/0021-stranded-defect-repair.md",
-      "bytes": 21541,
-      "sha256": "1fa49c173e9531ce06e52864adf68075803be112980c9b033d8433404aa1bfa3"
+      "bytes": 22289,
+      "sha256": "db7fb1394f82f803ca8515b3c15f4e29a2d7590cd79c4e19a2178fa7c5e7a943"
     },
     {
       "path": "goals/INDEX.md",
@@ -35016,8 +35016,8 @@
     },
     {
       "path": "oracle/0021/AC-STATUS.md",
-      "bytes": 14358,
-      "sha256": "122e28a02bf7b1674d838fd432b0d025d64857fef5037fed43444059961c72c5"
+      "bytes": 14536,
+      "sha256": "88d9988f9c8dde0ae176b1b45075cb59469d3423aede27324711e0978f9d8b2d"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md",
