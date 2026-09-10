@@ -3,7 +3,11 @@
 """Unit tests for optional complete-tree process cap in agent_supervisor."""
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -271,6 +275,61 @@ class CompleteTreeProcessCapTests(unittest.TestCase):
             )
         self.assertEqual(result.stop_reason, "attribution-error")
         self.assertFalse(process_group_alive(result.child_pid))
+
+
+
+
+class R01GroupLivenessTests(unittest.TestCase):
+    """R01, Goal 0021. `process_group_alive` reported on the LEADER only.
+
+    Its implementation is `ps -p <pid>`, which queries one process id. The
+    function's name states a property about a process GROUP; `ps -p` is a proxy
+    for the group's leader, and a leader can exit while its group keeps running.
+
+    So a child that forks a same-group sleeper and exits zero produced
+    `exit_code=0`, `stop_reason=None` and a report that the group was absent,
+    while `ps` still listed the sleeper in that group -- runaway children
+    surviving a successful agent completion, holding file handles and consuming
+    resources outside accounting.
+
+    Bounded twice: the sleeper carries its own short lifetime AND the group is
+    killed in `finally`, so this cannot leave a stray even if it fails.
+    """
+
+    def test_a_live_group_member_is_not_reported_absent(self) -> None:
+        leader = subprocess.Popen(
+            [sys.executable, "-c",
+             "import subprocess,sys;"
+             "subprocess.Popen([sys.executable,'-c','import time;time.sleep(5)']);"
+             "sys.exit(0)"],
+            start_new_session=True,
+        )
+        pgid = os.getpgid(leader.pid)
+        leader.wait(timeout=10)
+        time.sleep(0.4)
+        try:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                self.skipTest("the forked group did not outlive its leader here")
+            self.assertTrue(
+                process_group_alive(leader.pid),
+                "the leader exited but a member of its group is still running; "
+                "reporting the group absent is what lets runaways survive",
+            )
+        finally:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def test_an_empty_group_is_still_reported_absent(self) -> None:
+        """Positive control. Passes in both directions, so the fix cannot be
+        'always return True'."""
+        done = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        done.wait(timeout=10)
+        time.sleep(0.3)
+        self.assertFalse(process_group_alive(done.pid))
 
 
 if __name__ == "__main__":

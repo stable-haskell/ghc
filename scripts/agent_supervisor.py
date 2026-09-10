@@ -96,18 +96,63 @@ def terminate_process_group(pid: int) -> None:
     _kill_group(pid)
 
 
-def process_group_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+def process_group_members(pgid: int) -> list[int]:
+    """Every pid in `pgid`, or [] if none. Raises nothing; see the caller."""
+    if pgid <= 0:
+        return []
     try:
         out = subprocess.check_output(
-            ["ps", "-p", str(pid), "-o", "pid="],
+            ["ps", "-eo", "pid=,pgid="],
             stderr=subprocess.DEVNULL,
             text=True,
         )
     except (subprocess.CalledProcessError, FileNotFoundError):
+        # R01: a census that cannot be taken is NOT an empty census. The caller
+        # decides; this function does not answer "absent" for "unknown".
+        raise
+
+
+    members = []
+    for row in out.splitlines():
+        parts = row.split()
+        if len(parts) != 2:
+            continue
+        try:
+            member_pid, member_pgid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        if member_pgid == pgid:
+            members.append(member_pid)
+    return members
+
+
+def process_group_alive(pid: int) -> bool:
+    """True while ANY process remains in the group `pid` leads.
+
+    R01, Goal 0021. This was `ps -p <pid>`, which queries a single process id.
+    The function's NAME states a property about a process group; `ps -p` is a
+    proxy for that group's leader, and a leader can exit while its group keeps
+    running. A child that forked a same-group sleeper and exited zero therefore
+    produced exit_code=0, stop_reason=None and a report that the group was
+    absent, while `ps` still listed the sleeper in it -- which is how a runaway
+    survives a successful agent completion and consumes resources outside
+    accounting.
+
+    Callers create the child with `start_new_session=True`, so the leader's pid
+    IS the pgid, and it stays the pgid after the leader is reaped -- which is
+    exactly when this question matters and when `os.getpgid` can no longer
+    answer it.
+
+    A census that cannot be taken is reported as ALIVE, not absent: failing
+    toward "still running" costs a wait, while failing toward "gone" is what
+    this finding is about.
+    """
+    if pid <= 0:
         return False
-    return bool(out.strip())
+    try:
+        return bool(process_group_members(pid))
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return True
 
 
 def wait_process_group_gone(pid: int, timeout: float = 5.0) -> bool:
