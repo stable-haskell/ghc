@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0004",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -63,16 +63,16 @@
       "id": "0004",
       "slug": "jvm-bytecode-backend-kernel",
       "title": "Build the Verifier-Safe JVM Backend Kernel",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0001",
         "0003"
       ],
       "goal_file": "goals/0004-jvm-bytecode-backend-kernel.md",
       "prompt_file": "goal-prompts/0004-jvm-bytecode-backend-kernel.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-09-07"
+      "completion_commit": "7d0d5362",
+      "artifact_manifest": "oracle/0004/AC-STATUS.md",
+      "updated_at": "2026-09-10"
     },
     {
       "id": "0005",

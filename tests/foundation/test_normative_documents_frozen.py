@@ -111,7 +111,11 @@ NORMATIVE_DOCS = {
     # Operator-authorised; the revision states what was learned and shows it
     # changes no verdict (0 source commits since 8b591a81). Was 37d9578e210f600f.
     "docs/testing/GOAL-0004-FREEZE.md": "161deb648ab6762c",
-    "goals/0004-jvm-bytecode-backend-kernel.md": "b0c079910c56d55e",
+    # 2026-09-10: goal COMPLETE. Only "Status: active"->"complete" and the
+    # completion record changed; the ten acceptance criteria are BYTE-IDENTICAL
+    # to the frozen text (checked against b7b29777). Filling the completion
+    # record is the goal's own procedure, not a retroactive change of the bar.
+    "goals/0004-jvm-bytecode-backend-kernel.md": "08dabe63f2bbe425",
     "docs/adr/0001-post-unarise-jstg-seam.md": "3288311b01297ba1",
     "docs/adr/0002-explicit-semantic-stack.md": "5322f5e501496601",
     "docs/adr/0003-host-objects-with-semantic-reachability.md": "b10713a96512b946",

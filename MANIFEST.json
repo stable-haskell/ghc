@@ -551,8 +551,8 @@
     },
     {
       "path": "docs/research/CODEBASE-REVIEW-2026-09-08.md",
-      "bytes": 43768,
-      "sha256": "640e22f63d2803123b601f7ee491a4c1044cd8dca70a40c7734b1a4478c3bfc4"
+      "bytes": 44179,
+      "sha256": "4f3a87ecd4b2d7f112ddf6c183f822af70b6bed1582a98d9bec1ff10758166f0"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -786,8 +786,8 @@
     },
     {
       "path": "goals/0004-jvm-bytecode-backend-kernel.md",
-      "bytes": 15240,
-      "sha256": "64249cc637401aae7ec8ec11f079de7a253710a15ba9333652e9172cef3322f3"
+      "bytes": 15242,
+      "sha256": "d537d2160e2417f94e597cdf48eab0b563ca7b2cace632a8d6937e9ff6def2b4"
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
@@ -871,13 +871,13 @@
     },
     {
       "path": "goals/0021-stranded-defect-repair.md",
-      "bytes": 11535,
-      "sha256": "b3c6d23da4bad39410037a511b01923835693be68a76a71236feaa64ea0f9db4"
+      "bytes": 11532,
+      "sha256": "350b1e9d186c7aaa8d3d7726952439ee1a975849a76b728e2dc2f283b25541ca"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3143,
-      "sha256": "456bdbcf28f69f878d40a7bba1bb348cb2ce41e5a5e28d1fc69b42181c541566"
+      "bytes": 3145,
+      "sha256": "82f4345fac8c10a2f8193913c67c98f7c58a5bb6dc594d8049da814549a8ca5f"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -36886,8 +36886,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10951,
-      "sha256": "77d2fa824b580c7e5214e1d5b25e9a1c9b4acea7ed5ffa63c2113c2711ca0559"
+      "bytes": 10979,
+      "sha256": "bb172d4c6ebf1a313a8542c98afe39a8ee62ae3c13ff35ae91ac74acafe676f8"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -37001,8 +37001,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 15266,
-      "sha256": "e8b3ec240804cbc9a4aae93ef8dde3d7dfd6372b55e00d08b44c828f42df7b68"
+      "bytes": 15576,
+      "sha256": "c1a6128ec242b0ca5d057598c5e6539c1cc954245e4b395d737bcb3ea1f9e5e9"
     },
     {
       "path": "tests/foundation/test_oracle.py",

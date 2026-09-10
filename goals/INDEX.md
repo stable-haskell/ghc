@@ -6,7 +6,7 @@
 | [0001](./0001-architecture-falsification-spikes.md) | complete | 0000, 0020 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
 | [0002](./0002-ghc-to-jstg-adapter.md) | complete | 0001 | Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export |
 | [0003](./0003-jstg-v1-specification-and-validator.md) | complete | 0001, 0002 | Specify, Validate, and Tool JSTG v1 |
-| [0004](./0004-jvm-bytecode-backend-kernel.md) | active | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |
+| [0004](./0004-jvm-bytecode-backend-kernel.md) | complete | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |
 | [0005](./0005-strict-end-to-end-subset.md) | blocked | 0002, 0003, 0004 | Compile a Strict, Prelude-Light Haskell Subset End to End |
 | [0006](./0006-lazy-closures-paps-blackholes-cafs.md) | blocked | 0005 | Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs |
 | [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | blocked | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |

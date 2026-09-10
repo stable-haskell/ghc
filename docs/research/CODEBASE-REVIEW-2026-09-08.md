@@ -166,6 +166,12 @@ The same ledger says AC10 is `PASS-WITH-BOUND` in its table, has a section heade
 review. Its draft completion still says AC4 and AC10 are open. The reliable
 conclusion is **Goal 0004 is active and not accepted**, not a synthesized green
 verdict assembled from different revisions.
+**STALE AS OF 2026-09-10:** Goal 0004 is now `complete` in
+`state/goal-state.json` — all ten criteria settled, `make ready` rc=0, the owed
+gate rerun discharged, completion record filled. The sentence above was correct
+when written and is kept unedited: it records what was true at review time, and
+the disagreement it names between the draft completion and the ledger was real
+and has since been reconciled.
 
 ## 3. Issue catalogue
 
