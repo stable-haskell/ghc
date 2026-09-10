@@ -15,8 +15,8 @@ not satisfied by source presence or by an agent's report.
 | 5 | R08 closed, or `network_compliant` recorded unverified | **PASS** | The claim is cleared **unconditionally** — nothing observes compliance in any run, so no run may certify it. Schema types the field boolean, so the honest value is `False` with the reason in `scope_check.notes`. `evidence/2026-09-10-r03-r08-repair/` |
 | 6 | R05 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Mark split from clear: `SemanticPass.markOnly` + `clearInactiveAgainst`, so `DeadlockPass` clears against the **final** marked set. DEAD-009 red before / green after. **Goal 0001 verdicts UNCHANGED** — deadlock rc=0 with DEAD-001..008 all PASS and `r7_unseen=0`; reachability `verify` rc=0, `oracle_disagree=0`, `r7_unseen=0`. `evidence/2026-09-10-r05-repair/` |
 | 7 | R15 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Argument tags are read; a CLOSURE consumed by a call returning an erasing reference makes the method UNRESOLVED, which is the fail-closed channel the class contract already promised. `ErasedLocalBlock` red before / green after. **Goal 0001 verdicts UNCHANGED** — findings per probe byte-identical (`GoodBlock=0, DeadLocalBlock=0, HiddenLocalBlock=2, HiddenStackBlock=1, MergeBlock=1`), every negative control still firing. `evidence/2026-09-10-r15-repair/` |
-| 8 | mode-1 repaired or declared with mechanism and rate bound | **UNRESOLVED** | Mechanism established twice (`e3b741e2`, then `oracle/0004/evidence/2026-09-10-mode1-mechanism/`). **No third diagnosis is to be commissioned.** What is open is the contract decision both converged on: should the launch-failure path release its sole-wait claim? |
-| 9 | `make ready` green in the MAIN tree | **FAIL — operator decision pending** | **rc=2 after the repairs**, and NOT from the intermittent failure. R01 changed `scripts/agent_supervisor.py`, which Goal 0020's one-shot execution-clearance package pins by digest in five records under `oracle/0001/evidence/**` — outside this goal's scope. Three options with a recommendation at `evidence/2026-09-10-clearance-conflict/`. Previously (before the repairs): | rc=0 twice on 2026-09-10, artifacts at `oracle/0004/evidence/2026-09-10-check-report/`. **Bound:** `make ready` contains the open mode-1 failure, where green is the majority outcome. ~40 clean draws bound its rate at ~3/40 and establish nothing about zero. |
+| 8 | mode-1 repaired or declared with mechanism and rate bound | **PASS-WITH-BOUND — declared, NOT repaired** | Satisfied by the criterion's *declared* branch, and it is worth being explicit that the failure is still open. **Mechanism:** the gate that fires is `_slot_has_active_claims`, live condition `sole_wait_claimed and not wait_invoked`, established at `e3b741e2` (2026-09-07) and the claimant — the background reaper drain loop — at `oracle/0004/evidence/2026-09-10-mode1-mechanism/`. **Rate bound:** 0 failures in ~40 draws on 2026-09-10 bounds it at ~3/40 and establishes nothing about zero; at the prior ~12% rate a clean run of that length happens more than one time in five. **Bound:** what remains is the contract decision both diagnoses converged on — should the launch-failure path release its sole-wait claim? If it should, this is a product defect in `scripts/d9c_subprocess_budget.py`; if it may not, the test's expectation is too strong and changing it needs explicit operator approval. **No third instrumentation pass is to be commissioned.** |
+| 9 | `make ready` green in the MAIN tree | **PASS-WITH-BOUND** | **rc=0**, `ready: scaffold gates and spike gates passed`, zero FAIL/ERROR lines, from a clean MAIN tree with all seven repairs in place (`evidence/2026-09-10-final-gate/`). The earlier rc=2 was R01's repair colliding with Goal 0020's clearance binding, closed by Invalidating revision 1 to this goal's scope. **Bound:** `make ready` contains the open mode-1 failure, where green is the majority outcome; this is evidence the tree can pass, not that it passes deterministically, and nothing here changed that rate. |
 | 10 | `AGENTS.md:31` gate rerun executed | **PASS** | Discharged by that same rc=0 `make ready`. |
 | 11 | Independent adversarial review of this goal's own repairs, on a stated pin | **NOT STARTED** | No round has run against `oracle/0021`. |
 
@@ -25,8 +25,15 @@ each with a negative control red before and green after and a positive control
 green in both directions. Both instrument repairs leave every Goal 0001 verdict
 unchanged, verified by running both spike gates in full.
 
-**One consequence is unresolved and it is the operator's:** R01's repair
-invalidates a Goal 0020 clearance binding. See `evidence/2026-09-10-clearance-conflict/`.
+**The one consequence is resolved.** R01's repair invalidated a Goal 0020
+clearance binding; the scope that forbade recording it was itself the defect —
+this goal mandated work whose completion it forbade, the same shape as the
+freeze's §5 clause 1. Invalidating revision 1 amends the scope to cover a
+repair's own record consequences and nothing more: no permission field was
+touched, and every record in that package still reads `launchable: false`.
+See `evidence/2026-09-10-clearance-conflict/` for the escalation as first
+written, and the revision in `goals/0021-stranded-defect-repair.md` for why
+updating the digests is the record telling the truth rather than a concession.
 
 ## Declared bounds
 

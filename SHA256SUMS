@@ -7000,10 +7000,11 @@ bbc20f104e5fd55fc4ad1ce8a391e5e5153d2acc1a52c77612ee2092aa328976  oracle/0004/ev
 d937ce59768770e7f404092baaedb1c47f2d40973df4c05dad964a89abd389fa  oracle/0004/evidence/2026-09-10-r06-measured/test_execute.log
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.exit
 4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log
-a89b0ad1f330935b16ecac4fb733c67cd2cebd1a25a86cb918b8c1878be3d87e  oracle/0021/AC-STATUS.md
+c04f05f3e2b95b9e9bc8fee5ebce19f6c0f40744f2c588ca02ba4c911073f314  oracle/0021/AC-STATUS.md
 43e7d8b7ca907200322b914d714f896f694aa99aeafb58f595ee95f8190368b3  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
-53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3  oracle/0021/evidence/2026-09-10-final-gate/ready.exit
-9f77f231eec7ad984c3bd0ae02140e6d701ed7538bb4524599005ace9f488d12  oracle/0021/evidence/2026-09-10-final-gate/ready.log
+53bb0cdb088a28fdffd35360eb599998954a5b64a5e8c0ce8fc6ce7368edfd91  oracle/0021/evidence/2026-09-10-final-gate/REPORT.md
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0021/evidence/2026-09-10-final-gate/ready.exit
+8536aacb7f4b788e6d7afff09b3e4db0755db63b687b3c179ab2cb9412cd27dc  oracle/0021/evidence/2026-09-10-final-gate/ready.log
 b6efde8c62c18264356726242521ef30138c72dfc91b96d6cc8a49316715a1e7  oracle/0021/evidence/2026-09-10-r01-repair/REPORT.md
 ce4b5d194fbfa11dbf0491e0784341f3edb5cb3878345809e7580a3b2cffa6ad  oracle/0021/evidence/2026-09-10-r02-repair/REPORT.md
 5d12328e54dd19c5d03c5244ab7ee3684b1f946003f006e0cf50d80594c8d43c  oracle/0021/evidence/2026-09-10-r03-r08-repair/REPORT.md
