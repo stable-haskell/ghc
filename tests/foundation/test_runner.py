@@ -162,6 +162,20 @@ class RunnerTests(unittest.TestCase):
             "the child reported failed and exited 0; the runner must preserve the "
             "less-successful outcome, not derive success from the exit code",
         )
+        # M2, review round 1. `status == "failed"` alone has a SECOND sufficient
+        # cause: any rejection of the report -- malformed, identity mismatch, or
+        # base_commit if it is ever enforced -- also yields "failed", so this
+        # control would stay green with the child's verdict erased and replaced
+        # by a default report. Assert the child's OWN report survived.
+        self.assertIn(
+            "could not finish", report["summary"],
+            "the status is failed but the child's own report was discarded; this "
+            "control must red for preservation, not merely for failure",
+        )
+        self.assertEqual(
+            report["observations"][0]["text"], "scratch written",
+            "the surviving report is not the child's",
+        )
         self.assertNotEqual(proc.returncode, 0, "a failed run must not exit 0")
 
     def test_report_for_another_run_is_not_treated_as_this_runs_evidence(self) -> None:

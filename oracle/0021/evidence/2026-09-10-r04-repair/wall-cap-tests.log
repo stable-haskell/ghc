@@ -1,0 +1,13 @@
+test_a_late_final_line_is_not_lost_when_the_child_exits (tests.foundation.test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_late_final_line_is_not_lost_when_the_child_exits)
+M1a: the drain-before-break case. ... ok
+test_a_partial_line_without_a_newline_is_not_lost (tests.foundation.test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_partial_line_without_a_newline_is_not_lost)
+The catalogued follow-up names this case explicitly. ... ok
+test_a_silent_child_is_killed_at_the_cap (tests.foundation.test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_silent_child_is_killed_at_the_cap)
+Negative control. The child prints nothing and outlives the cap. ... ok
+test_a_talkative_child_still_streams_and_succeeds (tests.foundation.test_native_build_wall_cap.WallCapBoundsASilentChild.test_a_talkative_child_still_streams_and_succeeds)
+Positive control. Passes in both directions, so the repair cannot be ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 5.426s
+
+OK

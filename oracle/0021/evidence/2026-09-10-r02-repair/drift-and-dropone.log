@@ -1,0 +1,17 @@
+== drift: OLD prefix rule vs NEW named allowlist ==
+NIX_/LC_ names in this shell: 20
+newly DROPPED: none
+newly ADDED  : none
+MACOSX_DEPLOYMENT_TARGET kept: True (value present in shell: True )
+
+== drop-one ==
+  drop KEEP_NIX_EXACT   -> LOSES ['NIX_LDFLAGS']
+  drop KEEP_LC_EXACT    -> LOSES ['LC_TIME']
+  drop KEEP_NIX_MARKER  -> LOSES ['NIX_CC_WRAPPER_TARGET_HOST_arm64_apple_darwin']
+
+== credential negatives (synthetic only) ==
+  NIX_CONFIG   survives=False
+  NIX_TOKEN    survives=False
+  LC_TOKEN     survives=False
+  NIX_SECRET   survives=False
+  NIX_MADE_UP  survives=False

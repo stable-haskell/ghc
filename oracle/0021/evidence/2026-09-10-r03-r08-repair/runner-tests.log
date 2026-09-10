@@ -1,0 +1,20 @@
+test_an_unrankable_status_resolves_to_failed_not_completed (tests.foundation.test_runner.RunnerTests.test_an_unrankable_status_resolves_to_failed_not_completed)
+H3 negative control: the fail-open direction. ... ok
+test_credentials_unavailable_in_child (tests.foundation.test_runner.RunnerTests.test_credentials_unavailable_in_child) ... ok
+test_denylist_edit_is_invalid_scope (tests.foundation.test_runner.RunnerTests.test_denylist_edit_is_invalid_scope) ... ok
+test_every_schema_status_is_ranked (tests.foundation.test_runner.RunnerTests.test_every_schema_status_is_ranked)
+H3: the rank must be GENERATED against the schema, not hand-copied. ... ok
+test_malformed_report_fails (tests.foundation.test_runner.RunnerTests.test_malformed_report_fails) ... ok
+test_network_compliance_is_not_claimed_without_enforcement (tests.foundation.test_runner.RunnerTests.test_network_compliance_is_not_claimed_without_enforcement)
+R08 negative control. ... ok
+test_overlapping_lease_rejected (tests.foundation.test_runner.RunnerTests.test_overlapping_lease_rejected) ... ok
+test_report_for_another_run_is_not_treated_as_this_runs_evidence (tests.foundation.test_runner.RunnerTests.test_report_for_another_run_is_not_treated_as_this_runs_evidence)
+R03 negative control, identity half. ... ok
+test_success_fake_agent (tests.foundation.test_runner.RunnerTests.test_success_fake_agent) ... ok
+test_zero_exit_child_reporting_failed_is_not_saved_as_completed (tests.foundation.test_runner.RunnerTests.test_zero_exit_child_reporting_failed_is_not_saved_as_completed)
+R03 negative control. The child's OWN status must survive. ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 30.392s
+
+OK

@@ -52,6 +52,14 @@ KEEP = {
     "SDKROOT",
     "SSL_CERT_FILE",
     "JAVA_HOME",
+    # L1, review round 1 + wrapper survey. MACOSX_DEPLOYMENT_TARGET is set to
+    # 14.0 in both the direnv and `nix develop` shells and IS read by the cc
+    # wrapper (add-flags.sh) and add-local-ldflags-before.sh. It was dropped,
+    # and that was invisible only because the wrapper's baked default is also
+    # 14.0 -- measured identical `-mmacos-version-min=14.0`. If the shell ever
+    # pins a different deployment target, a child would silently revert to the
+    # default. It is toolchain identity, exactly like NIX_LDFLAGS.
+    "MACOSX_DEPLOYMENT_TARGET",
     "GHC0",
     "GHC_JVM_PROFILE",
     "GHC_JVM_SRC",
@@ -90,19 +98,47 @@ KEEP = {
 # identity as the Nix cc/bintools wrappers read it" and "the POSIX locale
 # categories", and both are nameable. They are named here instead.
 #
-# The locale categories are a closed set defined by POSIX, so enumerating them
-# is the property, not a proxy for it.
+# L1, review round 1. This said "a closed set defined by POSIX". Measured:
+# POSIX and the darwin SDK 14.4 locale.h define SEVEN (LC_ALL, LC_COLLATE,
+# LC_CTYPE, LC_MONETARY, LC_NUMERIC, LC_TIME, LC_MESSAGES); the other six are
+# GNU extensions present in glibc 2.42 bits/locale.h. The set below is exactly
+# glibc's thirteen -- complete for glibc, a strict superset for darwin -- but
+# "defined by POSIX" was the wrong attribution for six of them.
 KEEP_LC_EXACT = frozenset({
     "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_MONETARY",
     "LC_NUMERIC", "LC_TIME", "LC_PAPER", "LC_NAME", "LC_ADDRESS",
     "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION",
 })
 
-# The toolchain variables actually present in the pinned shell, enumerated
-# rather than matched by prefix. test_env_nix_toolchain.py establishes by
-# controlled experiment that removing NIX_LDFLAGS, NIX_LDFLAGS_FOR_TARGET and
+# The Nix/stdenv variables kept for the pinned toolchain, enumerated rather than
+# matched by prefix. test_env_nix_toolchain.py establishes by controlled
+# experiment that removing NIX_LDFLAGS, NIX_LDFLAGS_FOR_TARGET and
 # NIX_CFLAGS_COMPILE reproduces `ld: library not found for -liconv`, and that
 # the wrapper only applies NIX_LDFLAGS when its per-target marker is present.
+#
+# L1, review round 1. An earlier comment called this "the toolchain variables
+# actually present in the pinned shell ... as the Nix cc/bintools wrappers read
+# it". Both halves overstated. Measured against the pinned
+# clang-wrapper-21.1.8 and cctools-binutils-darwin-wrapper-1010.6 scripts:
+#   * NINE of the names below are never read by those wrappers at all --
+#     NIX_PATH, NIX_SSL_CERT_FILE, NIX_PROFILES, NIX_USER_PROFILE_DIR,
+#     NIX_BUILD_CORES, NIX_CC, NIX_BINTOOLS, NIX_APPLE_SDK_VERSION,
+#     NIX_NO_SELF_RPATH. They are Nix/stdenv identity, kept deliberately.
+#     NIX_CC and NIX_BINTOOLS are setup-hook OUTPUTS, not wrapper inputs.
+#   * FOUR are absent from both live shells: NIX_CFLAGS_COMPILE_FOR_TARGET,
+#     NIX_LDFLAGS_FOR_TARGET, NIX_LDFLAGS_BEFORE, NIX_CFLAGS_LINK. All four are
+#     genuine wrapper inputs; the _FOR_TARGET pair is read only under a TARGET
+#     marker this shell does not set.
+# The wrapper inputs deliberately NOT kept -- NIX_DEBUG, NIX_ENFORCE_PURITY,
+# NIX_CC/LD_USE_RESPONSE_FILE, NIX_SET_BUILD_ID, NIX_BUILD_ID_STYLE,
+# NIX_CFLAGS_COMPILE_BEFORE, NIX_CXXSTDLIB_COMPILE/LINK, NIX_LDFLAGS_AFTER,
+# NIX_DYNAMIC_LINKER and the *_WRAPPER_FLAGS_SET_* guards -- are unset in this
+# shell, and for each of them dropping is the safe direction. The FLAGS_SET
+# guards especially: a stale inherited "1" would make the wrapper SKIP
+# add-flags.sh and lose NIX_LDFLAGS entirely, so keeping them would be a bug.
+# Verified by controlled experiment: a C link against -liconv and a C++ compile
+# produce byte-identical wrapper flags under the full environment and under
+# sanitize_env()'s output.
 KEEP_NIX_EXACT = frozenset({
     "NIX_PATH", "NIX_SSL_CERT_FILE", "NIX_STORE", "NIX_PROFILES",
     "NIX_USER_PROFILE_DIR", "NIX_BUILD_CORES", "NIX_BUILD_TOP",

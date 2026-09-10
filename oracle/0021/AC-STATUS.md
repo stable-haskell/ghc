@@ -8,7 +8,7 @@ not satisfied by source presence or by an agent's report.
 
 | AC | criterion (abridged) | verdict | what settles it |
 |---|---|---|---|
-| 1 | R01 closed, or declared with its measurement | **PASS** | `process_group_alive` took a real group census (`ps -eo pid=,pgid=`) instead of `ps -p <leader>`. Negative control red before / green after; positive control green in both directions; a census that cannot be taken answers ALIVE, not absent. `evidence/2026-09-10-r01-repair/` |
+| 1 | R01 closed, or declared with its measurement | **PASS** | **Round 1 found this NOT closed (H1) and it was reopened and repaired.** The catalogue names three sites; the first pass repaired one, and `run_supervised` still returned `exit_code=0, stop_reason=None` with an orphan alive. Now: the group is terminated whenever any member remains, absence is proven, and the proof rides on `SupervisorResult.group_cleanup_proven`; an unverifiable census authorises **no signal** and reports `False`. All three of AC1's named coverages exist — leader-exit-with-live-child, ordinary completion, and the TERM-ignoring child. Controls assert about the **supervisor**, not the proxy. `evidence/2026-09-10-r01-repair/` |
 | 2 | R02 closed, or declared | **PASS** | `KEEP_PREFIXES = ("NIX_","LC_")` replaced by the named properties — POSIX locale categories, the enumerated Nix toolchain set, and a shape pattern for triple-salted wrapper markers. **Zero drift measured over all 20 live `NIX_`/`LC_` names.** Drop-one shows each family load-bearing. `evidence/2026-09-10-r02-repair/` |
 | 3 | R03 closed | **PASS** | The child's own verdict is no longer overwritten: `least_successful(derived, reported)` — the only direction that cannot manufacture a success. Identity (`run_id`, `goal_id`) validated before a report is evidence. **Bound:** `base_commit` noted, not enforced. `evidence/2026-09-10-r03-r08-repair/` |
 | 4 | R04 closed | **PASS** | Deadline checked first each iteration; selector-based read with a bounded wait; raw reads so a newline-less fragment cannot block past the cap. A silent child that previously ran 30s under a 2s cap **and exited 0** is now killed at the cap. `evidence/2026-09-10-r04-repair/` |
@@ -37,25 +37,77 @@ updating the digests is the record telling the truth rather than a concession.
 
 ## Declared bounds
 
-* **R03 / `base_commit`.** Run identity is `run_id` and `goal_id`, which is the
-  defect R03 names. `base_commit` is a different property, and existing fixtures
-  write a placeholder there rather than a claim; enforcing it rejected a report
-  that was not lying about its identity and broke a passing control. **Not
-  covered:** a report whose `run_id` and `goal_id` match but whose `base_commit`
-  does not is accepted, with the mismatch recorded in `scope_check.notes` and
-  nowhere else.
-* **R02 / drift.** Zero drift is measured against *this host's* environment, 20
-  names. A `NIX_` variable that some other machine needs and this one does not
-  set would be dropped. The enumeration is the property as observed here.
-* **AC9 / the gate.** As above: one green run of a suite containing a known
-  intermittent failure is evidence the tree can pass, not that it does.
+Every bound in this goal, in the file that claims authority over them.
 
-## Defects introduced by this goal's own repairs
+* **R03 / `base_commit`.** Run identity is `run_id` and `goal_id`; `base_commit`
+  is noted, not enforced. **Not covered:** a report whose `run_id` and `goal_id`
+  match but whose `base_commit` does not is accepted, with the mismatch recorded
+  in `scope_check.notes` and nowhere else.
+* **R03 / the severity rank (L2).** The six-way ordering is **not exercised**:
+  the child's report is loaded only when the derived status is already
+  `completed`, so this reduces to *completed loses to everything*. A
+  mis-ordering among the other five is unobservable today. The rank is bound to
+  the schema enum by `test_every_schema_status_is_ranked` so it cannot go stale.
+* **R02 / drift.** Zero drift is measured against **this host's** environment,
+  20 names, all of them `NIX_`. **The `LC_` family was measured against
+  nothing.** A `NIX_` variable another machine sets and this one does not would
+  be dropped.
+* **R04 / two defensive fixes with NO control (M1).** The drain-before-break
+  runs only when a write and an exit land strictly between a select timeout and
+  the following `poll()` — microseconds, not schedulable; a test with a child
+  writing 1.2s in stays green with the drain deleted. The EOF-while-running
+  guard cannot be reached through this wrapper at all, because `make` holds a
+  copy of the pipe's write end for the whole build. Both are cheap and correct;
+  neither is verified. A test asserting the second was written and **deleted**
+  when mutation showed it green either way.
+* **R04 / the fourth catalogued follow-up** — a surviving descendant after a
+  normal exit — is **not covered**.
+* **R05 / shape coverage.** DEAD-009, DEAD-010 and DEAD-011 construct three
+  shapes: a weak keyed on a wait-reachable object, a waiter on that weak's
+  value, and a genuinely unreachable key. **Not covered:** the catalogued
+  follow-up's alternating weak/wait chains and order permutations. The
+  native-registry roots are added before the mark phase and so are unaffected,
+  but nothing enforces that a future root discovery also precedes the clear —
+  the obligation that a `markOnly` caller must call `clearInactiveAgainst` is
+  structural, not checked.
+* **R05 / the Goal 0001 consequence.** Every deadlock and reachability verdict
+  is unchanged, run in full. That is a statement about the **suite**, which
+  before DEAD-010 could not observe the composition at all; it is not a claim
+  that the spike justifies the combined weak/wait algorithm in general.
+* **R15 / breadth (L3).** The new rule is a **reporting** rule, not an analysis.
+  It fires on every reference-returning call that consumes a CLOSURE, including
+  an instance method on a closure receiver, and cannot distinguish a helper that
+  returns the closure from one that discards it. Real generated code routing
+  closures through erased signatures would be reported UNRESOLVED **in bulk**
+  rather than analysed. On the probe corpus it fires only in `ErasedLocalBlock`
+  and the five counts are byte-identical, so no Goal 0001 verdict moves.
+* **AC9 / the gate.** One green `make ready` of a suite containing a known
+  intermittent failure is evidence the tree **can** pass, not that it does.
 
-**One, caught by a positive control before it shipped.** The first
-`report_identity_matches` also enforced `base_commit`, which broke
-`test_success_fake_agent` — a fixture writes a placeholder there. That is how
-the bound above was found rather than shipped.
+## Defects introduced by this goal's own repairs — FOUR, not one
+
+An earlier version of this section said "One". That was false, and it was false
+in the direction that flatters the work.
+
+1. **The first `report_identity_matches` also enforced `base_commit`**, which
+   broke `test_success_fake_agent` because a fixture writes a placeholder there.
+   Caught by a positive control before it shipped; it is how the R03 bound above
+   was found rather than shipped.
+2. **H1's first repair added a silent five-second wait** and still returned
+   success with an orphan alive — a behavioural change that closed nothing.
+3. **Removing `proc.poll()` from the supervisor's `finally` removed the reap**,
+   leaving the leader a zombie. A zombie appears in a pgid census, so cleanup
+   looked unprovable on every ordinary exit;
+   `test_sigterm_handler_pattern_reaps_child` failed 3 of 3.
+4. **The zombie filter parsed a column that can be empty.**
+   `ps -eo pid=,pgid=,state=` prints no state for a process mid-transition —
+   measured on a reparented orphan — so requiring three fields **silently
+   dropped that member** and the census missed the exact runaway it exists to
+   find. Now `maxsplit=2` on the two always-present fields, with a missing state
+   treated as live.
+
+Three of the four are the dominant defect class, and 3 and 4 sit inside the fix
+for 2.
 
 ## Defects in the verification probe — five, all found before it was trusted
 

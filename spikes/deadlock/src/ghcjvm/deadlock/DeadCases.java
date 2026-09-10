@@ -180,7 +180,11 @@ public final class DeadCases {
 
     boolean fiberMarked = r.marked(fiber);
     boolean stillActive = weak.state() == WeakRecord.State.ACTIVE;
-    boolean pass = fiberMarked && stillActive;
+    // L4, review round 1: these two were hardcoded true where every other case
+    // computes them, so the row asserted an outcome it never measured.
+    boolean survived = w.heap().registry().contains(cont);
+    boolean canReceive = d.offer(Delivery.Kind.ASYNC);
+    boolean pass = fiberMarked && stillActive && survived && canReceive;
     return new Outcome(
         "DEAD-009",
         pass ? "PASS" : "FAIL",
@@ -188,8 +192,8 @@ public final class DeadCases {
         null,
         "fiberMarkedViaWaitEdge=" + fiberMarked + " weakStillActive=" + stillActive,
         "weakState=" + weak.state() + " clearCount=" + weak.clearCount(),
-        true,
-        true);
+        survived,
+        canReceive);
   }
 
   /**
@@ -230,7 +234,10 @@ public final class DeadCases {
     boolean fiber2Marked = r.marked(fiber2);
     boolean falseBlocked = d2.received(Delivery.Kind.BLOCKED_INDEFINITELY);
     boolean active = weak.state() == WeakRecord.State.ACTIVE;
-    boolean pass = fiberMarked && active && valueMarked && fiber2Marked && !falseBlocked;
+    boolean survived = w.heap().registry().contains(cont2);
+    boolean canReceive = d2.offer(Delivery.Kind.ASYNC);
+    boolean pass = fiberMarked && active && valueMarked && fiber2Marked
+        && !falseBlocked && survived && canReceive;
     return new Outcome(
         "DEAD-010",
         pass ? "PASS" : "FAIL",
@@ -242,8 +249,8 @@ public final class DeadCases {
             + " waiterOnValueMarked=" + fiber2Marked
             + " falseBlocked=" + falseBlocked,
         "weakState=" + weak.state() + " deliveries2=" + d2.count(),
-        true,
-        true);
+        survived,
+        canReceive);
   }
 
   /**
@@ -273,7 +280,9 @@ public final class DeadCases {
     boolean keyUnreachable = !r.marked(garbage);
     boolean cleared = dead.state() == WeakRecord.State.CLEARED;
     boolean once = dead.clearCount() == 1;
-    boolean pass = keyUnreachable && cleared && once;
+    boolean survived = w.heap().registry().contains(cont);
+    boolean canReceive = d.offer(Delivery.Kind.ASYNC);
+    boolean pass = keyUnreachable && cleared && once && survived && canReceive;
     return new Outcome(
         "DEAD-011",
         pass ? "PASS" : "FAIL",
@@ -283,8 +292,8 @@ public final class DeadCases {
             + " cleared=" + cleared
             + " clearedExactlyOnce=" + once,
         "weakState=" + dead.state() + " clearCount=" + dead.clearCount(),
-        true,
-        true);
+        survived,
+        canReceive);
   }
 
   /** DEAD-003: user root → MVar; wait-edge must keep waiter; no false blocked. */

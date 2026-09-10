@@ -143,6 +143,16 @@ def least_successful(derived: str, reported: str) -> str:
 
     An unknown verdict now resolves to "failed". A status this function cannot
     rank is a status it cannot certify.
+
+    DECLARED (L2, review round 1): the six-way ordering is NOT exercised. The
+    child's report is loaded only when the derived status is already "completed"
+    (see the guard at the call site), so in practice this reduces to
+    "completed loses to everything else". A mis-ordering among the other five is
+    unobservable today, and describing this as "resolve by severity over an
+    explicit rank" overstates what runs. The full order is kept because the
+    guard is not part of this function's contract and could reasonably be
+    relaxed; the rank is bound to the schema enum by
+    test_every_schema_status_is_ranked so it cannot silently go stale.
     """
     if reported not in _STATUS_RANK:
         return "failed"

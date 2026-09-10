@@ -1,0 +1,23 @@
+test_attribution_error_fail_closed_on_observer_exception (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_error_fail_closed_on_observer_exception) ... ok
+test_attribution_refused_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_refused_fail_closed) ... ok
+test_attribution_unavailable_fail_closed_without_observer (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_attribution_unavailable_fail_closed_without_observer) ... ok
+test_cancel_plan_never_targets_external_pids (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancel_plan_never_targets_external_pids) ... ok
+test_cancellation_reaps_owned_client_process_group (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_cancellation_reaps_owned_client_process_group) ... ok
+test_complete_tree_invalid_count_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_count_fail_closed) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_complete_tree_invalid_observer_return_fail_closed) ... ok
+test_completed_child_skips_observer_and_terminate (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_completed_child_skips_observer_and_terminate) ... ok
+test_default_callers_use_client_pgid_only (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_default_callers_use_client_pgid_only) ... ok
+test_injected_complete_tree_observation_drives_process_cap (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_injected_complete_tree_observation_drives_process_cap) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests.test_unknown_process_cap_metric_rejected_before_spawn) ... ok
+test_a_live_group_member_is_not_reported_absent (tests.foundation.test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_live_group_member_is_not_reported_absent) ... ok
+test_a_term_ignoring_child_is_reported_not_assumed_gone (tests.foundation.test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_a_term_ignoring_child_is_reported_not_assumed_gone)
+H1 / AC1's third named coverage, which had no test. ... ok
+test_an_empty_group_is_still_reported_absent (tests.foundation.test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_an_empty_group_is_still_reported_absent)
+Positive control. Passes in both directions, so the fix cannot be ... ok
+test_the_supervisor_does_not_return_success_with_an_orphan_alive (tests.foundation.test_supervisor_complete_tree_cap.R01GroupLivenessTests.test_the_supervisor_does_not_return_success_with_an_orphan_alive)
+H1, Goal 0021 review. The control that was MISSING. ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 6.434s
+
+OK

@@ -66,6 +66,32 @@ class R02CredentialBearingPrefixTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotIn(name, sanitize_env({name: "SYNTHETIC"}))
 
+    def test_no_live_nix_variable_is_dropped_unnoticed(self) -> None:
+        """L1: make the "zero drift" claim TESTED rather than stated.
+
+        The claim behind the R02 repair is that the named allowlist keeps
+        everything the unrestricted prefix kept, for every NIX_ name this shell
+        actually sets. That was measured once by hand; this asserts it, so a
+        future shell that sets a new NIX_ variable fails here instead of
+        silently handing children a smaller environment.
+
+        NIX_GCROOT is excluded: `nix develop` sets it to the env derivation
+        path, and it is a nix-develop internal, not a wrapper input.
+        """
+        import os
+
+        live = {k for k in os.environ if k.startswith("NIX_")} - {"NIX_GCROOT"}
+        if not live:
+            self.skipTest("not inside the pinned dev shell; nothing to compare")
+        kept = set(sanitize_env(dict(os.environ)))
+        dropped = sorted(live - kept)
+        self.assertEqual(
+            dropped, [],
+            "NIX_ variables set by this shell are dropped by the allowlist; "
+            "either they are needed and the set must grow, or they must be "
+            "named in the comment as deliberately excluded",
+        )
+
     def test_the_toolchain_identity_still_survives(self) -> None:
         """Positive control. Passes in both directions, by design.
 

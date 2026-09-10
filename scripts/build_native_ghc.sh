@@ -97,6 +97,7 @@ with open(log_path, "ab") as log:
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ)
     pending = b""
+    eof = False
 
     def emit(chunk):
         sys.stdout.buffer.write(chunk)
@@ -121,14 +122,42 @@ with open(log_path, "ab") as log:
                 raise SystemExit(f"GHC bootstrap exceeded {timeout}s")
             remaining = timeout - (time.monotonic() - start)
             data = b""
-            if sel.select(timeout=max(0.0, min(1.0, remaining))):
-                data = os.read(proc.stdout.fileno(), 65536)
+            if not eof:
+                if sel.select(timeout=max(0.0, min(1.0, remaining))):
+                    data = os.read(proc.stdout.fileno(), 65536)
+                    if not data:
+                        # M1b: EOF while the child may still be RUNNING. A closed
+                        # pipe stays permanently readable, so continuing to select
+                        # on it spins at full CPU until the wall cap. Stop
+                        # selecting and fall back to a polite poll.
+                        eof = True
+                        sel.unregister(proc.stdout)
+            else:
+                time.sleep(min(0.1, max(0.0, remaining)))
             if data:
                 pending += data
                 *lines, pending = pending.split(b"\n")
                 for ln in lines:
                     emit(ln + b"\n")
-            elif proc.poll() is not None:
+                continue
+            if proc.poll() is not None:
+                # M1a: DRAIN before leaving. Reaching here through a select
+                # timeout used to break immediately, so bytes the child wrote and
+                # flushed between that timeout and this poll were dropped -- and
+                # what a build writes last is its error text. Bounded, and
+                # select-guarded, because a surviving grandchild can still hold
+                # the write end open and an unguarded read would block on it.
+                drain_until = time.monotonic() + 5.0
+                while not eof and time.monotonic() < drain_until:
+                    if not sel.select(timeout=0.2):
+                        break
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    pending += chunk
+                    *lines, pending = pending.split(b"\n")
+                    for ln in lines:
+                        emit(ln + b"\n")
                 if pending:
                     emit(pending + b"\n")
                     pending = b""

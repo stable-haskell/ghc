@@ -1,6 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The seven stranded findings still reproduce at HEAD
 
+> **M4, review round 1.** `reproduce.log` beside this file is **overwritten on
+> every run** and now shows all seven `DOES NOT REPRO`, while the line numbers
+> quoted below (`:257`, `:150`) are pre-repair. The gate-step-2 evidence this
+> file describes is retained separately as
+> `reproduce-BEFORE-REPAIRS.log`, taken from `9a707294`, which is the state this
+> report actually documents. The live log is the current state, not this one.
+
 Goal 0021's reconciliation gate step 2 requires each finding to be verified as
 still reproducing before repair begins, and any that no longer does to be
 **recorded with its evidence rather than dropped**. This discharges that step in

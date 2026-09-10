@@ -1,0 +1,4 @@
+exit_code=0 stop_reason=None elapsed=0.43s
+group_cleanup_proven=True
+after return: process_group_alive=False killpg(0)-alive=False
+VERDICT: group cleaned before return
