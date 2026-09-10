@@ -38,7 +38,7 @@ def _swap() -> Binding:
         identity="C5Unar.swapTup",
         source_arity=1,
         slots=("us0", "us1"),
-        body=App("(#,#)", (SlotRef("us0"), SlotRef("us1"))),
+        body=App("(#,#)", (SlotRef("us1"), SlotRef("us0"))),
     )
 
 
