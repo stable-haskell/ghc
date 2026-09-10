@@ -13,15 +13,20 @@ not satisfied by source presence or by an agent's report.
 | 3 | R03 closed | **PASS** | The child's own verdict is no longer overwritten: `least_successful(derived, reported)` — the only direction that cannot manufacture a success. Identity (`run_id`, `goal_id`) validated before a report is evidence. **Bound:** `base_commit` noted, not enforced. `evidence/2026-09-10-r03-r08-repair/` |
 | 4 | R04 closed | **PASS** | Deadline checked first each iteration; selector-based read with a bounded wait; raw reads so a newline-less fragment cannot block past the cap. A silent child that previously ran 30s under a 2s cap **and exited 0** is now killed at the cap. `evidence/2026-09-10-r04-repair/` |
 | 5 | R08 closed, or `network_compliant` recorded unverified | **PASS** | The claim is cleared **unconditionally** — nothing observes compliance in any run, so no run may certify it. Schema types the field boolean, so the honest value is `False` with the reason in `scope_check.notes`. `evidence/2026-09-10-r03-r08-repair/` |
-| 6 | R05 closed as an instrument, with its Goal 0001 consequence stated | **UNRESOLVED** | Verified static-only: the weak pass completes at `DeadlockPass.java:84` before the discovery loop at `:104`. Not executed; needs a JVM build. No repair attempted. |
-| 7 | R15 closed as an instrument, with its Goal 0001 consequence stated | **UNRESOLVED** | Verified static-only: returns classified by declared descriptor (`tagOfDesc(rd)`), so `Object identity(Object)` yields `OTHER`. Not executed; needs a JVM build. No repair attempted. |
+| 6 | R05 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Mark split from clear: `SemanticPass.markOnly` + `clearInactiveAgainst`, so `DeadlockPass` clears against the **final** marked set. DEAD-009 red before / green after. **Goal 0001 verdicts UNCHANGED** — deadlock rc=0 with DEAD-001..008 all PASS and `r7_unseen=0`; reachability `verify` rc=0, `oracle_disagree=0`, `r7_unseen=0`. `evidence/2026-09-10-r05-repair/` |
+| 7 | R15 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Argument tags are read; a CLOSURE consumed by a call returning an erasing reference makes the method UNRESOLVED, which is the fail-closed channel the class contract already promised. `ErasedLocalBlock` red before / green after. **Goal 0001 verdicts UNCHANGED** — findings per probe byte-identical (`GoodBlock=0, DeadLocalBlock=0, HiddenLocalBlock=2, HiddenStackBlock=1, MergeBlock=1`), every negative control still firing. `evidence/2026-09-10-r15-repair/` |
 | 8 | mode-1 repaired or declared with mechanism and rate bound | **UNRESOLVED** | Mechanism established twice (`e3b741e2`, then `oracle/0004/evidence/2026-09-10-mode1-mechanism/`). **No third diagnosis is to be commissioned.** What is open is the contract decision both converged on: should the launch-failure path release its sole-wait claim? |
-| 9 | `make ready` green in the MAIN tree | **PASS-WITH-BOUND** | rc=0 twice on 2026-09-10, artifacts at `oracle/0004/evidence/2026-09-10-check-report/`. **Bound:** `make ready` contains the open mode-1 failure, where green is the majority outcome. ~40 clean draws bound its rate at ~3/40 and establish nothing about zero. |
+| 9 | `make ready` green in the MAIN tree | **FAIL — operator decision pending** | **rc=2 after the repairs**, and NOT from the intermittent failure. R01 changed `scripts/agent_supervisor.py`, which Goal 0020's one-shot execution-clearance package pins by digest in five records under `oracle/0001/evidence/**` — outside this goal's scope. Three options with a recommendation at `evidence/2026-09-10-clearance-conflict/`. Previously (before the repairs): | rc=0 twice on 2026-09-10, artifacts at `oracle/0004/evidence/2026-09-10-check-report/`. **Bound:** `make ready` contains the open mode-1 failure, where green is the majority outcome. ~40 clean draws bound its rate at ~3/40 and establish nothing about zero. |
 | 10 | `AGENTS.md:31` gate rerun executed | **PASS** | Discharged by that same rc=0 `make ready`. |
 | 11 | Independent adversarial review of this goal's own repairs, on a stated pin | **NOT STARTED** | No round has run against `oracle/0021`. |
 
-**Five of seven stranded HIGHs are closed.** R05 and R15 remain, and both are
-instrument repairs in `spikes/` requiring a JVM build.
+**All seven stranded HIGHs are closed** — R01, R02, R03, R04, R05, R08, R15 —
+each with a negative control red before and green after and a positive control
+green in both directions. Both instrument repairs leave every Goal 0001 verdict
+unchanged, verified by running both spike gates in full.
+
+**One consequence is unresolved and it is the operator's:** R01's repair
+invalidates a Goal 0020 clearance binding. See `evidence/2026-09-10-clearance-conflict/`.
 
 ## Declared bounds
 
