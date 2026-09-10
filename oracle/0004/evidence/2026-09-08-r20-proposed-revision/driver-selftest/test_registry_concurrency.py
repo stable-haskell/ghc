@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """HIGH 5: the ledger must never publish a state that was never true.
 
 Run under an external cap:  timeout 60 python3 test_registry_concurrency.py

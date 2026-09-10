@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Coverage for the two changes that had none: the approval gate and the
 admission arithmetic.
 

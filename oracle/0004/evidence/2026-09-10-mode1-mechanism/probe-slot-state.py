@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Read-only diagnosis: why does retain_incomplete return False for the exact proc?
 
 Runs the failing test with retain_incomplete wrapped to report which gate fired.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 import pathlib, tempfile, drv
 T = drv.ANCHOR_TEST
 A, B = "a"*64, "b"*64

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """The 15 adversarial cases from OWNERSHIP-AND-DEADLINE-DESIGN.md, as code.
 
 RED BY DESIGN, AND UNRUN. The group-anchor mechanism does not exist: today

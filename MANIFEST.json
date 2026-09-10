@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7605,
+  "file_count": 7637,
   "files": [
     {
       "path": ".envrc",
@@ -34591,53 +34591,53 @@
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_approval_and_plan.py",
-      "bytes": 3562,
-      "sha256": "7f565f57db7d679525c4bbf34a8f7196b1cfdaedaa07dcf89f9c225fb8096bfc"
+      "bytes": 3600,
+      "sha256": "9aca8c0329db786e232273e7b8f3057306fc7ee4606fae8448fc8092c671da50"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_census.py",
-      "bytes": 1225,
-      "sha256": "55a661a95f49a8c585208b0c71938dadd08bd22fbbc84add93f82f38dd8a62a4"
+      "bytes": 1263,
+      "sha256": "8da373e15df2a2f5a92f8cafbbcaf0186e99d46c805fed62f14f6982eb72e4ff"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify.py",
-      "bytes": 3568,
-      "sha256": "4951219315a0dd11f7fdbdf1eae763eacf0e7bb5cebdef5f2daaf67373d13910"
+      "bytes": 3606,
+      "sha256": "b85fe46a8b3c0463b68a512e8a7151567a6efb26d1ad8c23cf6c1c1f2e68422a"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_classify_real.py",
-      "bytes": 3289,
-      "sha256": "45bf1e93726e165229444a5784a0504c3704b1db9ab521bd9417b57291ce957b"
+      "bytes": 3327,
+      "sha256": "d0aa96d92f929fdd6bf99b4c3ee3a221f1e8b08658dc5197398c2873b977ff80"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_ownership_spec.py",
-      "bytes": 6527,
-      "sha256": "ee4261f8ee180e40dacd3b49898128a05b5746d0ae291eb3b5627bc346421c30"
+      "bytes": 6565,
+      "sha256": "8214478cda9c58fa2c9cc5db39214043e1f1799241b23c0ba7b2bb4bff86bd4c"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_reaper.py",
-      "bytes": 5566,
-      "sha256": "02d49519f9e17e58d82588aa7c3b27bf2b7a39c0ff3650db9f15d1f92bdfae18"
+      "bytes": 5604,
+      "sha256": "75e24aa6a2cef65e685215c658048499d2d0a03c13ad4403c7656635edab7d6c"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_registry_concurrency.py",
-      "bytes": 2440,
-      "sha256": "e344c46391d5f9778102c184f820f13afeb6ea8ffac47a8cffd5d3399e44af9d"
+      "bytes": 2478,
+      "sha256": "69d6d0bab2c5b85e8f9e692f072bf903657724a6d41a3fa6cbdac324ba37b7d5"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_suite_outcome.py",
-      "bytes": 1703,
-      "sha256": "1a09df4a197cf99b3ea75128f9fe4b21c8d35a14f75b60dc028c6ceef2ea4508"
+      "bytes": 1741,
+      "sha256": "628626e2254226e536de9319216579f31698ce920cd6a8c1cc477d893b28b335"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_gate.py",
-      "bytes": 1279,
-      "sha256": "6743a80195aa615981fb7c9dfedffcc46328d1e53e934d7029ff3d5edb08fab5"
+      "bytes": 1317,
+      "sha256": "50c40aa29dbac342397c49e99586eddde6c062b0a9987317b4b3f9717c42a61b"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/driver-selftest/test_supervision_live.py",
-      "bytes": 5017,
-      "sha256": "cd6809e529d769e2537fa1c365eaef79e3a704a94330b79f70629c3e4d20f102"
+      "bytes": 5055,
+      "sha256": "85008838db31e656a1f25742b19f6a1d13d2e81435e437665e3e849b440ca423"
     },
     {
       "path": "oracle/0004/evidence/2026-09-08-r20-proposed-revision/r20-revision.patch",
@@ -34743,6 +34743,166 @@
       "path": "oracle/0004/evidence/2026-09-08-tree-wide-review-49/REPORT.md",
       "bytes": 3244,
       "sha256": "cd6128e520f98769634a94f29d01203d807ad9494c32ac085e533d966143555e"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/DRAWS.md",
+      "bytes": 2436,
+      "sha256": "f153a3cd51f1d82e77343cdbe430843bae8ede1afdd4658e51fb6af902833d86"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/FINDING.md",
+      "bytes": 6898,
+      "sha256": "280bf1bb14dd83dd7b80cce525b875cca2400c2ed1b870110a7eac8b5dbefe7b"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw1.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw1.tail",
+      "bytes": 112,
+      "sha256": "345c20efc6732b79da9d61b3f6a1825464741972107f4d4c08355473b8b9c91b"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw10.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw10.tail",
+      "bytes": 112,
+      "sha256": "5ff7d08e4f4b1c55165f91f56ba1cb0f6de0d0a2f6ae42b0acd2d895360bf3dc"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw11.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw11.tail",
+      "bytes": 112,
+      "sha256": "dbf3a5f0b63ab406fa0c9987e5c514fcc1605a4e333466c90c683d4e985f07ad"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw12.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw12.tail",
+      "bytes": 112,
+      "sha256": "eebeb0a88f560b85f428fa367630f9ff6b10dc809bb78f55f61554236e3f3711"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw2.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw2.tail",
+      "bytes": 112,
+      "sha256": "353bd292f489869a913a9f06ac986edbfea409db170e4ac60da39946e58458bf"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw3.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw3.tail",
+      "bytes": 112,
+      "sha256": "2e8124ac73d88197fd3e70eb22cf81959dab36e4b39ed7b07adb4defda4a6af0"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw4.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw4.tail",
+      "bytes": 112,
+      "sha256": "8d985901df07f3e59449fc77e15a718c3a23b3d18b1d4b7fcd112de862190791"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw5.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw5.tail",
+      "bytes": 112,
+      "sha256": "be546b8ac87c44757bc2c5ff787cf897d6fe3a54720da819770690f4bb8fe33b"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw6.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw6.tail",
+      "bytes": 112,
+      "sha256": "62e97822f21cbe3aff15d71a944e63e08bb9c472cc23789c74747a32b292b0e7"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw7.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw7.tail",
+      "bytes": 112,
+      "sha256": "b26602d8453875cda010ea9e068c7a89a789884c3aac9b8bd7902c49c0226a9f"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw8.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw8.tail",
+      "bytes": 112,
+      "sha256": "9c570d738bfd5aefcfd2c684bad668d7e9bfcaa1703b6254d8895ff4d777a250"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw9.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/draws/draw9.tail",
+      "bytes": 112,
+      "sha256": "3c03ed9124b01c70e001621fbd1916c9b0be597e655bac8e26de5c71e1d2558c"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-claim-lifecycle.exit",
+      "bytes": 5,
+      "sha256": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-claim-lifecycle.log",
+      "bytes": 317,
+      "sha256": "e54fb9cb2ed8b07fb4e873d5790f930798c6fb2d48b626ed43958526ed95108d"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-claim-lifecycle.py",
+      "bytes": 1202,
+      "sha256": "e359cc8d5c32fbf6a804fa7a4f8adb72f29fe0a2f161983b1dc66faf71f65eef"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-slot-state.exit",
+      "bytes": 5,
+      "sha256": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-slot-state.log",
+      "bytes": 1057,
+      "sha256": "fd07480d578600fe13eeadaa41b917cde6b922f88f3da9af3934dc913c10ad67"
+    },
+    {
+      "path": "oracle/0004/evidence/2026-09-10-mode1-mechanism/probe-slot-state.py",
+      "bytes": 1876,
+      "sha256": "509ad9c73e0fef950aa4ed5f18043f844d0f3267eea607d85e07d2e0772a03e6"
     },
     {
       "path": "oracle/0004/evidence/2026-09-10-r06-measured/CONTROL-test_admit.exit",

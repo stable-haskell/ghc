@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Generate REAL unittest -v output instead of hand-writing fixtures.
 
 The 17-case suite missed HIGH 1 because every `ok` fixture used the

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Live supervision tests: real children, real signals, no Nix, no repo tests.
 
 Every command is `sh`/`sleep`. The whole file runs in well under a minute.

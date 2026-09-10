@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 import pathlib, drv
 T = "test_the_trust_anchors_are_not_writable_but_scratch_is"
 G = "test_profile_does_not_allow_slash_or_all_tmpdir"

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 import sys, traceback, unittest
 sys.path.insert(0, "scripts"); sys.path.insert(0, "tests/provenance")
 import d9c_subprocess_budget as bm

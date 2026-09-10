@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Tests for reap_leftovers.py. WRITTEN BUT NOT YET RUN (resource hold).
 
 Run under an external cap, like the other live helper:
