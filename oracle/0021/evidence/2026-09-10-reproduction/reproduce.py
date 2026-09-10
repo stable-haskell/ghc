@@ -175,24 +175,35 @@ def r04_wall_cap() -> None:
 
 
 def r05_r15_static() -> None:
-    """R05/R15: STATIC ONLY. Neither is executed here; both need a JVM build."""
-    dp = (ROOT / "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java").read_text(encoding="utf-8").split("\n")
-    weak = next((i for i, l in enumerate(dp) if "SemanticPass.run" in l), None)
-    # THREE loops iterate world.waits() -- 88, 104, 113. The catalogue cites the
-    # one that discovers additional semantic roots, at 104. Taking the first
-    # match named the wrong line; enumerate them all and state which is meant.
-    waits = [i + 1 for i, l in enumerate(dp) if "world.waits()" in l]
-    discovery = 104 if 104 in waits else (waits[1] if len(waits) > 1 else None)
-    ok = weak is not None and discovery is not None and (weak + 1) < discovery
-    record("R05", "STATIC ONLY",
-           f"weak pass completes at line {weak + 1 if weak is not None else None}; "
-           f"world.waits() loops at {waits}; catalogued discovery loop={discovery}; "
-           f"weak-before-discovery={ok}; NOT executed")
+    """R05/R15: STATIC shape checks. Neither EXECUTES the spikes.
+
+    The executed evidence for both lives in the spike gates, run separately:
+    `make -C spikes/deadlock check` rc=0 with DEAD-009 PASS, and
+    `make -C spikes/stack check` rc=0 with the erased-local probe reported
+    UNRESOLVED. See evidence/2026-09-10-r05-repair/ and -r15-repair/.
+
+    What these two checks test is the SHAPE of the repair -- that the clear is
+    deferred and that argument tags are read -- so a later edit that removes the
+    repair is caught here even without a JVM.
+    """
+    dp = (ROOT / "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java").read_text(encoding="utf-8")
+    marks_first = "SemanticPass.markOnly(" in dp
+    clears_after = "clearInactiveAgainst" in dp
+    # The clear must come AFTER the wait-resource fixed point, not before it.
+    ordered = (marks_first and clears_after
+               and dp.index("clearInactiveAgainst") > dp.index("for (WaitRecord w : world.waits())"))
+    record("R05", "DOES NOT REPRO" if ordered else "REPRODUCES",
+           f"markOnly={marks_first} deferred-clear={clears_after} "
+           f"clear-after-wait-loop={ordered}; executed evidence in the deadlock spike gate")
+
     vf = (ROOT / "spikes/stack/src/jvmghc/spike/stack/Verifier.java").read_text(encoding="utf-8")
-    by_desc = "tagOfDesc(rd)" in vf and "CLOSURE_DESC.equals(desc) ? CLOSURE : OTHER" in vf
-    record("R15", "STATIC ONLY",
-           f"returns classified by declared descriptor={by_desc} "
-           f"(Object identity(Object) therefore yields OTHER); NOT executed")
+    # The defect was popping argument tags without reading them.
+    reads_args = "if (pop(stk) == CLOSURE) closureConsumed = true;" in vf
+    reports = "closure provenance erased through" in vf
+    ok = reads_args and reports
+    record("R15", "DOES NOT REPRO" if ok else "REPRODUCES",
+           f"reads-argument-tags={reads_args} reports-unresolved={reports}; "
+           f"executed evidence in the stack spike gate")
 
 
 for fn in (r02_sanitizer, r03_status_overwrite, r08_network_policy,

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7666,
+  "file_count": 7669,
   "files": [
     {
       "path": ".envrc",
@@ -35020,6 +35020,21 @@
       "sha256": "a56d2d07e87575cb7be3643e466432722453d7b9b12a5a208419c308395a1c50"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md",
+      "bytes": 3408,
+      "sha256": "43e7d8b7ca907200322b914d714f896f694aa99aeafb58f595ee95f8190368b3"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-final-gate/ready.exit",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-final-gate/ready.log",
+      "bytes": 293426,
+      "sha256": "9ec0b006690ad1f74e86e121fa0fc5fb44fdf81e0c803ea5630bd1cd0dadad86"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-r01-repair/REPORT.md",
       "bytes": 2472,
       "sha256": "b6efde8c62c18264356726242521ef30138c72dfc91b96d6cc8a49316715a1e7"
@@ -35096,13 +35111,13 @@
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
-      "bytes": 1079,
-      "sha256": "e4dc79ec54b6d6d01ddc07b071333dff56ab945109069706811e66b4d5123493"
+      "bytes": 1031,
+      "sha256": "2ecd12f07b46b8cac3f8519e4fcc82d0e9dd555b632dd84a1759e2e28c88a669"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
-      "bytes": 10210,
-      "sha256": "8487a4733c9d80657c4a6dc17534e0ebb983a60420730a7401864b6a6d760728"
+      "bytes": 10580,
+      "sha256": "efe70f02864c27579dd0dde55e4ee8b89b6a9d02e0105eb1ebb84e5760e37cf3"
     },
     {
       "path": "oracle/README.md",

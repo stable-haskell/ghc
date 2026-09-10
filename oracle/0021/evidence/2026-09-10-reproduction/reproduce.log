@@ -3,8 +3,8 @@ R03   DOES NOT REPRO report['status'] written at [327]; conditions branching on 
 R08   DOES NOT REPRO network_policy occurrences=2 network_compliant=True hardcoded=False
 R01   DOES NOT REPRO leader exited 0; group members still alive=True; process_group_alive(leader)=True
 R04   DOES NOT REPRO blocking readline=None cap-check=109 exit-break=131 selector-based=True (cap is examined before the loop can block)
-R05   STATIC ONLY    weak pass completes at line 84; world.waits() loops at [88, 104, 113]; catalogued discovery loop=104; weak-before-discovery=True; NOT executed
-R15   STATIC ONLY    returns classified by declared descriptor=True (Object identity(Object) therefore yields OTHER); NOT executed
+R05   DOES NOT REPRO markOnly=True deferred-clear=True clear-after-wait-loop=True; executed evidence in the deadlock spike gate
+R15   DOES NOT REPRO reads-argument-tags=True reports-unresolved=True; executed evidence in the stack spike gate
 
 --- summary ---
 R02: DOES NOT REPRO
@@ -12,5 +12,5 @@ R03: DOES NOT REPRO
 R08: DOES NOT REPRO
 R01: DOES NOT REPRO
 R04: DOES NOT REPRO
-R05: STATIC ONLY
-R15: STATIC ONLY
+R05: DOES NOT REPRO
+R15: DOES NOT REPRO

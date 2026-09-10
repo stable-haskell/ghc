@@ -7001,6 +7001,9 @@ d937ce59768770e7f404092baaedb1c47f2d40973df4c05dad964a89abd389fa  oracle/0004/ev
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.exit
 4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log
 a56d2d07e87575cb7be3643e466432722453d7b9b12a5a208419c308395a1c50  oracle/0021/AC-STATUS.md
+43e7d8b7ca907200322b914d714f896f694aa99aeafb58f595ee95f8190368b3  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
+53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3  oracle/0021/evidence/2026-09-10-final-gate/ready.exit
+9ec0b006690ad1f74e86e121fa0fc5fb44fdf81e0c803ea5630bd1cd0dadad86  oracle/0021/evidence/2026-09-10-final-gate/ready.log
 b6efde8c62c18264356726242521ef30138c72dfc91b96d6cc8a49316715a1e7  oracle/0021/evidence/2026-09-10-r01-repair/REPORT.md
 ce4b5d194fbfa11dbf0491e0784341f3edb5cb3878345809e7580a3b2cffa6ad  oracle/0021/evidence/2026-09-10-r02-repair/REPORT.md
 5d12328e54dd19c5d03c5244ab7ee3684b1f946003f006e0cf50d80594c8d43c  oracle/0021/evidence/2026-09-10-r03-r08-repair/REPORT.md
@@ -7016,8 +7019,8 @@ fa1091ef9828fe3a223a1c0c82b2a50bab918c71a2c92138c325afe65dab53d8  oracle/0021/ev
 f5c946017c352b08daf70b7f91cc69bd219603bccf90d0788f804cb55a6175d1  oracle/0021/evidence/2026-09-10-r15-repair/stack-check.log
 b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca  oracle/0021/evidence/2026-09-10-reproduction/REPORT.md
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0021/evidence/2026-09-10-reproduction/reproduce.exit
-e4dc79ec54b6d6d01ddc07b071333dff56ab945109069706811e66b4d5123493  oracle/0021/evidence/2026-09-10-reproduction/reproduce.log
-8487a4733c9d80657c4a6dc17534e0ebb983a60420730a7401864b6a6d760728  oracle/0021/evidence/2026-09-10-reproduction/reproduce.py
+2ecd12f07b46b8cac3f8519e4fcc82d0e9dd555b632dd84a1759e2e28c88a669  oracle/0021/evidence/2026-09-10-reproduction/reproduce.log
+efe70f02864c27579dd0dde55e4ee8b89b6a9d02e0105eb1ebb84e5760e37cf3  oracle/0021/evidence/2026-09-10-reproduction/reproduce.py
 d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182  oracle/README.md
 57f66e8edc0e1cfa2b4354a2486f0e7b1f0faf79a4d989cc51471c4657b79d56  oracle/expected/0001/programs.json
 c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f  oracle/expected/smoke.json
