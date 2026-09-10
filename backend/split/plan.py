@@ -337,6 +337,62 @@ def _needs_ldc_int(v: int) -> bool:
     return v < -32768 or v > 32767
 
 
+def _pool_items(
+    ops: tuple[Op, ...], joins: tuple[Join, ...] = ()
+) -> tuple[list[str], list[int]]:
+    """Unique lits/tags and sipush-overflow slot indices. Iterative.
+
+    RecursionError is not a refusal: ``jump_targets`` and
+    ``max_case_depth`` already walk CASE nests this way. A recursive
+    walk here turned ``test_deep_nesting_is_a_typed_refusal`` into a
+    crash on the emit path, which charges the class-level pool before
+    encode.
+    """
+    consts: list[str] = []
+    ldc_ints: list[int] = []
+
+    def add_const(text: str) -> None:
+        if text not in consts:
+            consts.append(text)
+
+    def add_slot(v: int) -> None:
+        if _needs_ldc_int(v) and v not in ldc_ints:
+            ldc_ints.append(v)
+
+    stack: list[tuple[Op, ...]] = [ops]
+    for j in joins:
+        for n in j.params:
+            add_slot(n)
+        stack.append(j.body)
+    while stack:
+        body = stack.pop()
+        for op in body:
+            if isinstance(op, OpLit):
+                add_const(op.text)
+                add_slot(op.dest)
+            elif isinstance(op, OpApply):
+                for n in op.args:
+                    add_slot(n)
+                for n in op.dests:
+                    add_slot(n)
+            elif isinstance(op, OpUnbox):
+                add_slot(op.scrutinee)
+                add_slot(op.dest)
+            elif isinstance(op, OpJump):
+                for n in op.args:
+                    add_slot(n)
+            elif isinstance(op, OpReturn):
+                for n in op.slots:
+                    add_slot(n)
+            elif isinstance(op, OpCase):
+                add_slot(op.scrutinee)
+                for tag, inner in op.alts:
+                    if tag != "__DEFAULT":
+                        add_const(tag)
+                    stack.append(inner)
+    return consts, ldc_ints
+
+
 def estimate_pool(plan: Plan) -> int:
     """Upper bound on the emitted constant-pool count.
 
@@ -353,47 +409,14 @@ def estimate_pool(plan: Plan) -> int:
     """
     consts: list[str] = []
     ldc_ints: list[int] = []
-
-    def add_const(text: str) -> None:
-        if text not in consts:
-            consts.append(text)
-
-    def add_slot(v: int) -> None:
-        if _needs_ldc_int(v) and v not in ldc_ints:
-            ldc_ints.append(v)
-
-    def walk(ops: tuple[Op, ...]) -> None:
-        for op in ops:
-            if isinstance(op, OpLit):
-                add_const(op.text)
-                add_slot(op.dest)
-            elif isinstance(op, OpApply):
-                for n in op.args:
-                    add_slot(n)
-                for n in op.dests:
-                    add_slot(n)
-            elif isinstance(op, OpUnbox):
-                add_slot(op.scrutinee)
-                add_slot(op.dest)
-            elif isinstance(op, OpJump):
-                for n in op.args:
-                    add_slot(n)
-            elif isinstance(op, OpReturn):
-                for n in op.slots:
-                    add_slot(n)
-            elif isinstance(op, OpCase):
-                add_slot(op.scrutinee)
-                for tag, body in op.alts:
-                    if tag != "__DEFAULT":
-                        add_const(tag)
-                    walk(body)
-
     for s in plan.shards:
-        walk(s.block.body)
-        for j in s.block.joins:
-            for n in j.params:
-                add_slot(n)
-            walk(j.body)
+        c, i = _pool_items(s.block.body, s.block.joins)
+        for text in c:
+            if text not in consts:
+                consts.append(text)
+        for v in i:
+            if v not in ldc_ints:
+                ldc_ints.append(v)
     return (
         POOL_BASE
         + POOL_PER_SHARD * len(plan.shards)
@@ -406,51 +429,18 @@ def estimate_class_pool(blocks: tuple[Block, ...] | list[Block]) -> int:
     """Class-level pool bound. Unique constants across every method.
 
     Per-identity ``estimate_pool`` cannot see two bindings that share a
-    classfile (R09). POOL_BASE is charged once; constants are unioned.
+    class (R09). POOL_BASE is charged once; constants are unioned.
     """
     consts: list[str] = []
     ldc_ints: list[int] = []
-
-    def add_const(text: str) -> None:
-        if text not in consts:
-            consts.append(text)
-
-    def add_slot(v: int) -> None:
-        if _needs_ldc_int(v) and v not in ldc_ints:
-            ldc_ints.append(v)
-
-    def walk(ops: tuple[Op, ...]) -> None:
-        for op in ops:
-            if isinstance(op, OpLit):
-                add_const(op.text)
-                add_slot(op.dest)
-            elif isinstance(op, OpApply):
-                for n in op.args:
-                    add_slot(n)
-                for n in op.dests:
-                    add_slot(n)
-            elif isinstance(op, OpUnbox):
-                add_slot(op.scrutinee)
-                add_slot(op.dest)
-            elif isinstance(op, OpJump):
-                for n in op.args:
-                    add_slot(n)
-            elif isinstance(op, OpReturn):
-                for n in op.slots:
-                    add_slot(n)
-            elif isinstance(op, OpCase):
-                add_slot(op.scrutinee)
-                for tag, body in op.alts:
-                    if tag != "__DEFAULT":
-                        add_const(tag)
-                    walk(body)
-
     for b in blocks:
-        walk(b.body)
-        for j in b.joins:
-            for n in j.params:
-                add_slot(n)
-            walk(j.body)
+        c, i = _pool_items(b.body, b.joins)
+        for text in c:
+            if text not in consts:
+                consts.append(text)
+        for v in i:
+            if v not in ldc_ints:
+                ldc_ints.append(v)
     return (
         POOL_BASE
         + POOL_PER_SHARD * len(blocks)

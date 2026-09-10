@@ -1221,6 +1221,23 @@ class ExhaustiveEstimateBoundTests(unittest.TestCase):
 
 
 class ClassPoolTests(unittest.TestCase):
+    def test_nested_cases_do_not_recursion_error_the_class_pool(self) -> None:
+        """R09: emit_class charges the class pool before encode. Iterative."""
+        ops: tuple = (OpReturn((0,)),)
+        for _ in range(400):
+            ops = (OpCase(0, (("__DEFAULT", ops),)),)
+        named = name_entity("C1Prim.addPrim", FROZEN)
+        block = Block(
+            identity="C1Prim.addPrim",
+            name=named.qualified,
+            params=(0,),
+            body=ops,
+        )
+        try:
+            estimate_class_pool((block,))
+        except RecursionError:
+            self.fail("estimate_class_pool RecursionError on nested CASE")
+
     def test_two_bindings_cannot_overflow_the_shared_class_pool(self) -> None:
         """R09: per-identity plans can each look legal while the class overflows."""
         n = 18000
