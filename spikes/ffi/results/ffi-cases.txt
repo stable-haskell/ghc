@@ -46,6 +46,9 @@ FFI-003 no_upcall_exception=ok
 FFI-003 ran_off_the_caller_thread=ok
 FFI-003 confined_stub_from_foreign_thread=returned:5
 FFI-003 FINDING=an upcall stub created in a CONFINED arena was entered successfully from a thread the JVM had never seen. Arena confinement constrains memory access, not upcall entry, so a confined arena gives no protection at the callback boundary. Combined with FFI-009's out-of-process result, the obligation is that callback entry points must never be owner-scoped stubs.
+FFI-ATTACH nested_same_fiber=ok
+FFI-ATTACH outer_present_after_inner_detach=ok
+FFI-ATTACH fully_detached=ok
 FFI-003 control[skipAttach]=fired observed=r=-999,attached=false,err=IllegalStateException
 FFI-004 runs=200
 FFI-004 depth=8

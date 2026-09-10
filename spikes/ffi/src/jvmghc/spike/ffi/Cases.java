@@ -581,4 +581,18 @@ final class Cases {
                 "required observation is self contained: other fibers progress. The "
                 + "capability model is RTS-SEMANTICS.md section 1's, not invented here.");
     }
+
+    /** R16: nested attachBound/detachBound must not drop the outer attach. */
+    static void ffiAttachNest() {
+        Rt.leave();
+        Rt.Fiber outer = Rt.attachBound();
+        Rt.Fiber inner = Rt.attachBound();
+        Chk.ok("FFI-ATTACH", "nested_same_fiber", outer == inner);
+        Rt.detachBound();
+        Chk.ok("FFI-ATTACH", "outer_present_after_inner_detach", Rt.current() == outer);
+        Rt.detachBound();
+        Chk.ok("FFI-ATTACH", "fully_detached", Rt.current() == null);
+        Chk.verdict("FFI-ATTACH", "PASS",
+                "attachBound is depth-counted; detachBound removes CURRENT only at depth 0");
+    }
 }

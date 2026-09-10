@@ -51,6 +51,8 @@ final class Rt {
         volatile Thread carrier;
         volatile boolean bound;
         volatile boolean attachedFromForeignThread;
+        /** Nested attachBound depth. detachBound must not drop the outer attach. */
+        int attachDepth;
         final ArrayDeque<Long> rootStack = new ArrayDeque<>();
         final ArrayDeque<ForeignFrame> foreignFrames = new ArrayDeque<>();
         /** Pending asynchronous exception, delivered only at a safe point. */
@@ -210,10 +212,14 @@ final class Rt {
      */
     static Fiber attachBound() {
         Fiber f = CURRENT.get();
-        if (f != null) return f;
+        if (f != null) {
+            f.attachDepth++;
+            return f;
+        }
         f = newFiber("bound-" + Thread.currentThread().getName());
         f.bound = true;
         f.attachedFromForeignThread = true;
+        f.attachDepth = 1;
         CURRENT.set(f);
         f.carrier = Thread.currentThread();
         return f;
@@ -221,7 +227,13 @@ final class Rt {
 
     static void detachBound() {
         Fiber f = CURRENT.get();
-        if (f != null && f.attachedFromForeignThread) CURRENT.remove();
+        if (f == null || !f.attachedFromForeignThread) {
+            return;
+        }
+        f.attachDepth--;
+        if (f.attachDepth <= 0) {
+            CURRENT.remove();
+        }
     }
 
     /** Every entry into modelled Haskell code goes through this gate. */

@@ -97,6 +97,7 @@ public final class Main {
                 "result=42,rootDeRefd=true,noCtlFailures=true",
                 "rootDeRefd=false");
         Cases.ffi003();
+        Cases.ffiAttachNest();
         control("FFI-003", "skipAttach",
                 () -> Defects.skipAttach = true,
                 Cases::ffi003Holds,
