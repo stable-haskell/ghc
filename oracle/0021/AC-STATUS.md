@@ -16,9 +16,9 @@ not satisfied by source presence or by an agent's report.
 | 6 | R05 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Mark split from clear: `SemanticPass.markOnly` + `clearInactiveAgainst`, so `DeadlockPass` clears against the **final** marked set. DEAD-009 red before / green after. **Goal 0001 verdicts UNCHANGED** — deadlock rc=0 with DEAD-001..008 all PASS and `r7_unseen=0`; reachability `verify` rc=0, `oracle_disagree=0`, `r7_unseen=0`. `evidence/2026-09-10-r05-repair/` |
 | 7 | R15 closed as an instrument, with its Goal 0001 consequence stated | **PASS** | Argument tags are read; a CLOSURE consumed by a call returning an erasing reference makes the method UNRESOLVED, which is the fail-closed channel the class contract already promised. `ErasedLocalBlock` red before / green after. **Goal 0001 verdicts UNCHANGED** — findings per probe byte-identical (`GoodBlock=0, DeadLocalBlock=0, HiddenLocalBlock=2, HiddenStackBlock=1, MergeBlock=1`), every negative control still firing. `evidence/2026-09-10-r15-repair/` |
 | 8 | mode-1 repaired or declared with mechanism and rate bound | **PASS-WITH-BOUND — declared, NOT repaired** | Satisfied by the criterion's *declared* branch, and it is worth being explicit that the failure is still open. **Mechanism:** the gate that fires is `_slot_has_active_claims`, live condition `sole_wait_claimed and not wait_invoked`, established at `e3b741e2` (2026-09-07) and the claimant — the background reaper drain loop — at `oracle/0004/evidence/2026-09-10-mode1-mechanism/`. **Rate bound:** 0 failures in ~40 draws on 2026-09-10 bounds it at ~3/40 and establishes nothing about zero; at the prior ~12% rate a clean run of that length happens more than one time in five. **Bound:** what remains is the contract decision both diagnoses converged on — should the launch-failure path release its sole-wait claim? If it should, this is a product defect in `scripts/d9c_subprocess_budget.py`; if it may not, the test's expectation is too strong and changing it needs explicit operator approval. **No third instrumentation pass is to be commissioned.** |
-| 9 | `make ready` green in the MAIN tree | **PASS-WITH-BOUND** | **rc=0**, `ready: scaffold gates and spike gates passed`, zero FAIL/ERROR lines, from a clean MAIN tree with all seven repairs in place (`evidence/2026-09-10-final-gate/`). The earlier rc=2 was R01's repair colliding with Goal 0020's clearance binding, closed by Invalidating revision 1 to this goal's scope. **Bound:** `make ready` contains the open mode-1 failure, where green is the majority outcome; this is evidence the tree can pass, not that it passes deterministically, and nothing here changed that rate. |
+| 9 | `make ready` green in the MAIN tree | **PASS-WITH-BOUND** | **This row read PASS at `1ffceb95` and was FALSE.** Round 2 (H-A) found the gate deterministically red: the H1 repair changed `scripts/agent_supervisor.py` again (`a1246e14` -> `ab5beed5`) and the five Goal 0020 clearance records still pinned the old digest — the exact consequence Invalidating revision 1 exists to record, **recreated by the very next repair and not recorded**. The cause was procedural: after the H1 fix I ran `foundation-tests` and the spike gates but **not** `make ready`. Digests updated; `test_d9c_one_shot_execution_clearance` 25/25 OK. **A row claiming a green gate is only valid against a gate run at that row's own pin.** Bound unchanged: `make ready` contains the open mode-1 failure, so green is evidence the tree *can* pass. |
 | 10 | `AGENTS.md:31` gate rerun executed | **PASS** | Discharged by that same rc=0 `make ready`. |
-| 11 | Independent adversarial review of this goal's own repairs, on a stated pin | **NOT STARTED** | No round has run against `oracle/0021`. |
+| 11 | Independent adversarial review of this goal's own repairs, on a stated pin | **TWO ROUNDS RUN; NOT YET CLEAN** | Round 1 (pin `99e309a1`): 3 HIGH, 5 MEDIUM, 5 LOW — all addressed. Round 2 (pin `1ffceb95`): **2 HIGH** (H-A the false AC9 row above; H-B `group_cleanup_proven` written and never read, so `run_agent` still reported `completed` with a live orphan), 5 MEDIUM, 8 LOW — all addressed here. **A third round is owed**, on a pin that includes these repairs. Neither round's findings were disputed; both were verified against source and by execution before repair. |
 
 **All seven stranded HIGHs are closed** — R01, R02, R03, R04, R05, R08, R15 —
 each with a negative control red before and green after and a positive control
@@ -81,6 +81,30 @@ Every bound in this goal, in the file that claims authority over them.
   closures through erased signatures would be reported UNRESOLVED **in bulk**
   rather than analysed. On the probe corpus it fires only in `ErasedLocalBlock`
   and the five counts are byte-identical, so no Goal 0001 verdict moves.
+* **R01 / scope of the census (L4, round 2).** The census is **group-scoped**: a
+  descendant that calls `setsid()` leaves the pgid and is invisible, so
+  `group_cleanup_proven` can be True with it alive. Correct for the field's
+  definition, and **not** covered.
+* **R01 / a stale test NAME (L5, round 2).**
+  `tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py:185` is called
+  `test_wait_process_group_gone_is_leader_only` — the R01 defect stated as a
+  property. Its body checks something else entirely and still holds (that the
+  generic helper does not reach into the Goal 0020 builder proof), so it is a
+  stale name, not a stale test. **Renaming is a test change and needs operator
+  approval**; until then the name invites the regression back.
+* **R03 / two more hand-copied schema fragments (L1, round 2).**
+  `run_agent.py:48-62` duplicates the status enum and the `scope_check` keys in
+  the no-`jsonschema` fallback. Unbound, but they fail closed, and `jsonschema`
+  is pinned in `flake.nix:86` and present, so the fallback is dormant here.
+* **R05 / no R7 negative for the new DEAD cases (L3, round 2).** DEAD-009, 010
+  and 011 are not in `DeadMain.runNegative`. By mutation, 010 and 011 do red for
+  the reasons they name; **DEAD-009 stays green under both mutants**, because
+  its falsifier is the eager clear inside `SemanticPass.run`, which no gate
+  mutant reintroduces.
+* **Pre-existing: `spikes/stack/results/stack-cases.txt` (L8, round 2)** is a
+  tracked artifact whose `unboundedAccel` line flips between JVM runs, so any
+  gate run dirties a clean checkout. Not introduced here; named so it is not
+  mistaken for this goal's doing.
 * **AC9 / the gate.** One green `make ready` of a suite containing a known
   intermittent failure is evidence the tree **can** pass, not that it does.
 

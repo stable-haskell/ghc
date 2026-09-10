@@ -100,8 +100,11 @@ which said *"That is the operator's call, not mine."* The correction:
   absence of a refusal is not evidence of permission.
 
 The edit's *content* was independently checked and is clean — every
-permission-shaped field in all five records is still false and the new digest
-matches the pinned file. **The defect is in who decided, not in what changed.**
+permission-shaped field in all five records is still false, and the digest
+tracks the working tree **by design** — so it must be re-recorded on every
+repair to a pinned file. It was not, after the H1 repair, and round 2 caught
+the gate red because of it (H-A). **Naming a digest here would go stale the
+next time the file is repaired; the invariant is the obligation, not the value.** **The defect is in who decided, not in what changed.**
 
 Recorded here because the goal's reconciliation gate forbids altering criteria
 after results are visible **except by an explicit invalidating revision that
@@ -135,7 +138,8 @@ The field semantics settle it, from the test's own comments:
 So the binding's job is to state what the tree is now and which paths have moved
 since clearance. After R01 it says neither. **Leaving it stale is what makes the
 record false**; updating it is the record telling the truth, and the mechanism
-already carries three such entries.
+carried one prior entry. (L7, review round 2: I wrote "three"; the list held
+one, and the second is mine.)
 
 It grants nothing: every record in that package reads `launchable: false`,
 `clearance_granted: false`, `probe_execution_permitted: false`,

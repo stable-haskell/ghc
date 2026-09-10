@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,88 @@ class WallCapBoundsASilentChild(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("Error 2", logp.read_text(encoding="utf-8"))
+
+    def test_the_drain_recovers_output_written_after_a_select_timeout(self) -> None:
+        """M1a, now a REAL control (M-C, review round 2).
+
+        I withdrew this as untestable. It is testable: fault-inject the select
+        so it reports a timeout while the child writes and exits, which is the
+        window the drain exists for. Verified by mutation -- deleting the drain
+        loop turns this red.
+        """
+        src = embedded_python().replace(
+            "if sel.select(timeout=max(0.0, min(1.0, remaining))):",
+            "if _FAULT(sel, max(0.0, min(1.0, remaining))):",
+            1,
+        )
+        harness = (
+            "import time\n"
+            "_first = [True]\n"
+            "def _FAULT(sel, t):\n"
+            "    r = sel.select(timeout=t)\n"
+            "    if _first[0] and r:\n"
+            "        _first[0] = False\n"
+            "        time.sleep(0.3)\n"
+            "        return []\n"
+            "    return r\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Path(tmp) / "src"
+            s.mkdir()
+            (s / "Makefile").write_text(
+                "all:\n\t@printf 'make: *** [all] Error 2\\n'\n", encoding="utf-8"
+            )
+            logp = Path(tmp) / "build.log"
+            env = os.environ.copy()
+            env.update({
+                "SRC": str(s), "LOG": str(logp), "TIMEOUT_SECS": "30",
+                "JOBS": "1", "GHC0": "true", "CABAL0": "true",
+            })
+            proc = subprocess.run(
+                [sys.executable, "-c", harness + src],
+                env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(
+                "Error 2", logp.read_text(encoding="utf-8"),
+                "the child wrote and exited across a select timeout and the "
+                "output was dropped; a build's last line is its error text",
+            )
+
+    def test_eof_while_the_child_still_runs_does_not_spin(self) -> None:
+        """M1b, now a REAL control (M-C, review round 2).
+
+        I claimed this was unreachable because `make` holds the pipe's write
+        end. But argv[0] is `make` resolved from PATH, so a PATH-shadowed `make`
+        that closes both descriptors and sleeps reaches it. Measured by CPU,
+        not wall time -- a spin costs a core, not a clock.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            fake_make = fake_bin / "make"
+            fake_make.write_text("#!/bin/sh\nexec 1>&- 2>&-\nsleep 3\n", encoding="utf-8")
+            fake_make.chmod(0o755)
+            s = Path(tmp) / "src"
+            s.mkdir()
+            env = os.environ.copy()
+            env.update({
+                "SRC": str(s), "LOG": str(Path(tmp) / "build.log"),
+                "TIMEOUT_SECS": "10", "JOBS": "1", "GHC0": "true", "CABAL0": "true",
+                "PATH": f"{fake_bin}:{env.get('PATH', '')}",
+            })
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            subprocess.run(
+                [sys.executable, "-c", embedded_python()],
+                env=env, capture_output=True, text=True, timeout=60,
+            )
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+            self.assertLess(
+                cpu, 1.0,
+                f"supervision burned {cpu:.2f}s of CPU while the child slept; a "
+                "closed pipe is being selected on after EOF",
+            )
 
     def test_a_talkative_child_still_streams_and_succeeds(self) -> None:
         """Positive control. Passes in both directions, so the repair cannot be

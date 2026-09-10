@@ -67,30 +67,47 @@ class R02CredentialBearingPrefixTests(unittest.TestCase):
                 self.assertNotIn(name, sanitize_env({name: "SYNTHETIC"}))
 
     def test_no_live_nix_variable_is_dropped_unnoticed(self) -> None:
-        """L1: make the "zero drift" claim TESTED rather than stated.
+        """L1/M-D: make "zero drift" a TESTED claim, not a stated one.
 
-        The claim behind the R02 repair is that the named allowlist keeps
-        everything the unrestricted prefix kept, for every NIX_ name this shell
-        actually sets. That was measured once by hand; this asserts it, so a
-        future shell that sets a new NIX_ variable fails here instead of
-        silently handing children a smaller environment.
-
-        NIX_GCROOT is excluded: `nix develop` sets it to the env derivation
-        path, and it is a nix-develop internal, not a wrapper input.
+        Every NIX_ name this shell sets must be either kept or **named** in
+        `DELIBERATELY_EXCLUDED` with a recorded reason. An earlier version
+        asserted only "kept", with a hardcoded NIX_GCROOT escape; that fails on
+        any host setting NIX_CONFIG or NIX_REMOTE, and NIX_CONFIG is the
+        credential vector R02 exists to strip -- so the guard would have
+        pressured the allowlist toward re-admitting it.
         """
         import os
 
-        live = {k for k in os.environ if k.startswith("NIX_")} - {"NIX_GCROOT"}
+        from agent_env import deliberately_excluded  # noqa: WPS433
+
+        live = {k for k in os.environ if k.startswith("NIX_")}
         if not live:
             self.skipTest("not inside the pinned dev shell; nothing to compare")
         kept = set(sanitize_env(dict(os.environ)))
-        dropped = sorted(live - kept)
+        unexplained = sorted(k for k in live - kept if not deliberately_excluded(k))
         self.assertEqual(
-            dropped, [],
-            "NIX_ variables set by this shell are dropped by the allowlist; "
-            "either they are needed and the set must grow, or they must be "
-            "named in the comment as deliberately excluded",
+            unexplained, [],
+            "NIX_ variables set by this shell are dropped and unexplained; "
+            "either they are needed and the allowlist must grow, or they must "
+            "be named in DELIBERATELY_EXCLUDED with the reason",
         )
+
+    def test_the_exclusion_list_does_not_readmit_the_credential_vector(self) -> None:
+        """M-D: the escape hatch must not become the hole.
+
+        `deliberately_excluded` is what stops the drift guard forcing the
+        allowlist open. It must never mark a name that `sanitize_env` actually
+        keeps -- an excluded-but-kept name would be a contradiction that reads
+        as safe.
+        """
+        from agent_env import DELIBERATELY_EXCLUDED  # noqa: WPS433
+
+        for name in sorted(DELIBERATELY_EXCLUDED):
+            with self.subTest(name=name):
+                self.assertNotIn(
+                    name, sanitize_env({name: "SYNTHETIC"}),
+                    f"{name} is listed as deliberately excluded but is kept",
+                )
 
     def test_the_toolchain_identity_still_survives(self) -> None:
         """Positive control. Passes in both directions, by design.

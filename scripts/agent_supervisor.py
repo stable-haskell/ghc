@@ -334,12 +334,17 @@ def _run_supervised_client_pgid_only(
             # repository has already graded "a kill authorised by resemblance"
             # a HIGH; signalling a pgid whose membership is unverified is the
             # same mistake. Unknown is reported, never acted on.
-            # Reap the leader first if it has already exited. The code this
-            # replaced called proc.poll() here, which reaps as a side effect;
-            # dropping that left the leader a zombie, and a zombie is listed by
-            # any pgid census. Cleanup then looked unprovable on the ordinary
-            # success path.
-            proc.poll()
+            # M-A, review round 2. This reaped FIRST and signalled afterwards.
+            # `_kill_one` falls back to `os.kill(pid, ...)` when `killpg` gets
+            # ESRCH, so once the leader was reaped that fallback aimed a SIGKILL
+            # at a pid the kernel had already freed for reuse. This repository
+            # graded "a kill authorised by resemblance" a HIGH; signalling a
+            # freed pid is the same mistake with a smaller window.
+            #
+            # Census and signal BEFORE the reap, so every signal is aimed at a
+            # pid that is still allocated. The zombie filter already excludes an
+            # exited-but-unreaped leader from the census, which is what made the
+            # reap look necessary in the first place.
             try:
                 members = process_group_members(proc.pid)
             except Exception:                     # noqa: BLE001 - see above
@@ -351,6 +356,9 @@ def _run_supervised_client_pgid_only(
                 group_cleanup_proven = False      # census failed: not proven
             else:
                 group_cleanup_proven = True       # observed empty
+            # Reap last. Dropping this entirely is what left the leader a zombie
+            # and made cleanup look unprovable on every ordinary exit.
+            proc.poll()
     wall = time.monotonic() - started
     log_bytes = stdout_path.stat().st_size + stderr_path.stat().st_size
     return SupervisorResult(

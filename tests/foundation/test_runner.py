@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 from pathlib import Path
 
@@ -120,6 +122,61 @@ class RunnerTests(unittest.TestCase):
 
     # --- R01/R03/R08 repair coverage, Goal 0021 -------------------------------
 
+    def test_unproven_group_cleanup_is_not_a_completed_run(self) -> None:
+        """H-B, review round 2. The proof must be CONSUMED, not merely recorded.
+
+        `SupervisorResult.group_cleanup_proven` was set by the supervisor and
+        read by nobody, so a run whose child process group could not be proven
+        empty was still saved `completed` with rc 0. That is R01's own sentence
+        -- runaway children surviving a successful agent completion -- at the
+        `run_agent` path the catalogue says R01 concerns.
+
+        Patches the supervisor in-process, because the condition (a census that
+        cannot be taken, or a member outliving TERM+KILL) cannot be staged
+        reliably from outside.
+        """
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        task_path = Path(self.tmp.name) / f"{rid}.json"
+        task_path.write_text(json.dumps(task), encoding="utf-8")
+        self.run_ids.append(rid)
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import run_agent  # noqa: WPS433
+
+        real = run_agent.run_supervised
+
+        def unprovable(*a, **k):
+            res = real(*a, **k)
+            return dataclasses.replace(res, group_cleanup_proven=False)
+
+        env_keys = ("GHC_JVM_LEASES", "GHC_JVM_AGENT_CLEANUP")
+        saved = {k: os.environ.get(k) for k in env_keys}
+        os.environ["GHC_JVM_LEASES"] = str(self.leases)
+        os.environ["GHC_JVM_AGENT_CLEANUP"] = "1"
+        try:
+            with mock.patch.object(run_agent, "run_supervised", unprovable):
+                rc = run_agent.run_once(
+                    task_path, [sys.executable, str(FAKES / "success.py")]
+                )
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(
+            report["status"], "completed",
+            "the child's process group could not be proven empty and the run was "
+            "still recorded completed",
+        )
+        self.assertNotEqual(rc, 0, "an unprovable-cleanup run must not exit 0")
+        self.assertIn("cleanup NOT proven", report["scope_check"].get("notes", ""))
+        # The child's own report must survive the downgrade, not be replaced.
+        self.assertEqual(report["observations"][0]["text"], "scratch written")
+
     def test_every_schema_status_is_ranked(self) -> None:
         """H3: the rank must be GENERATED against the schema, not hand-copied.
 
@@ -136,6 +193,18 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(
             sorted(_STATUS_RANK), sorted(schema["properties"]["status"]["enum"]),
             "_STATUS_RANK and the schema's status enum have drifted",
+        )
+        # L2, review round 2. The key set alone is not the property. A status
+        # added at rank 0 would TIE with "completed" and resolve to success --
+        # R03 again, through the guard meant to prevent it. Ranks must be
+        # distinct, and "completed" must be uniquely the most successful.
+        self.assertEqual(
+            len(set(_STATUS_RANK.values())), len(_STATUS_RANK),
+            "two statuses share a rank; least_successful cannot order them",
+        )
+        self.assertEqual(
+            min(_STATUS_RANK, key=_STATUS_RANK.get), "completed",
+            "'completed' is not uniquely the most successful status",
         )
 
     def test_an_unrankable_status_resolves_to_failed_not_completed(self) -> None:

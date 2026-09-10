@@ -5,7 +5,7 @@
   "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
   "runner_supervisor_hashes": {
     "d9c_live_attribution_probe.py": "1a5ad538d71b29b554f395111d529c4fc7bf6634862f7cb6334501820e713d12",
-    "agent_supervisor.py": "a1246e14c6b869f8533805fbe5b25d599ca8a9aa528c2fc5755c7cf6f7be3cb8",
+    "agent_supervisor.py": "ab5beed59245cd223ee22d5cf9cba37e982a891f47c1d8296b9985636706edaa",
     "d9c_supervision_contract.py": "1ce212aef77f8e9647aa59ef9cb0879891953bff5c4cc250d76236de246e4994",
     "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
   },

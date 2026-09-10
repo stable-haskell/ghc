@@ -2,6 +2,7 @@
 package ghcjvm.reachability;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -36,6 +37,7 @@ public final class HrpCases {
     out.add(hrp009(none));
     out.add(hrp010(none));
     out.add(hrpA09(none));
+    out.add(hrp012(none));
     return out;
   }
 
@@ -342,6 +344,142 @@ public final class HrpCases {
    * iteration 16 and shows the loop would notice an outcome that changed
    * mid-run; that is a property of the DETECTOR, not evidence about host GC.
    */
+  /**
+   * HRP-012 (M-E, Goal 0021 review round 2): {@code activateWeaksAgainst} must
+   * agree with the activation inside {@link SemanticPass#run}.
+   *
+   * <p>The two encode the same rule twice. {@code run}'s copy is the one a
+   * future revision edits -- the A-09 key-conditioned reading is recorded in the
+   * spec as yielding to a normative reclassification -- and nothing bound the
+   * copy {@code DeadlockPass} depends on. Drift would be silent: only the three
+   * DEAD shapes would notice, and only if they happened to cover it.
+   *
+   * <p>The property: over randomly generated weak graphs, marking without
+   * clearing and then iterating {@code activateWeaksAgainst} to a fixed point
+   * must reach exactly the mark set {@code run} reaches.
+   */
+  public static Outcome hrp012(Set<Defect> d) {
+    Random rnd = new Random(20260821L);
+    int n = 64;
+    int agree = 0;
+    String firstDisagreement = null;
+
+    // Targeted shape, constructed the way DeadlockPass actually uses this.
+    //
+    // Two earlier attempts did NOT discriminate, and both failures are worth
+    // recording. Random graphs alone never produced the state the two guards
+    // disagree on. Then a hand-built shape still agreed, because `markOnly`
+    // shares `run`'s activation loop and had ALREADY activated the weak --
+    // leaving `activateWeaksAgainst` a no-op, so the test compared `run` with
+    // itself.
+    //
+    // The rule is only exercised when a key becomes marked AFTER the mark
+    // phase, which is exactly what a wait edge does. Simulate that: arm A makes
+    // the key a root so `run` sees it; arm B does not, then adds the key to the
+    // mark set by hand and iterates. The value is a root in both, so the
+    // FINALIZER clause is the only thing that can differ.
+    {
+      Heap a = new Heap();
+      Heap b = new Heap();
+      HeapObject ka = a.object("k");
+      HeapObject va = a.object("v");
+      HeapObject fa = a.object("f");
+      HeapObject kb = b.object("k");
+      HeapObject vb = b.object("v");
+      HeapObject fb = b.object("f");
+      a.addSemanticRoot(ka);
+      a.addSemanticRoot(va);
+      b.addSemanticRoot(vb);          // key deliberately NOT a root here
+      a.weak("wf", ka, va, fa);
+      b.weak("wf", kb, vb, fb);
+
+      Set<String> viaRun0 = new TreeSet<>();
+      for (HeapObject o : SemanticPass.run(a, d).markedSet()) {
+        viaRun0.add(o.id());
+      }
+      Set<HeapObject> m0 = new HashSet<>(SemanticPass.markOnly(b).markedSet());
+      m0.add(kb);                     // the late discovery a wait edge performs
+      int g0 = 0;
+      while (SemanticPass.activateWeaksAgainst(b, m0)) {
+        if (++g0 > SemanticPass.MAX_ROUNDS) {
+          break;
+        }
+      }
+      Set<String> viaSplit0 = new TreeSet<>();
+      for (HeapObject o : m0) {
+        viaSplit0.add(o.id());
+      }
+      n++;
+      if (viaRun0.equals(viaSplit0)) {
+        agree++;
+      } else {
+        firstDisagreement = "late-key-finalizer run=" + viaRun0 + " split=" + viaSplit0;
+      }
+    }
+
+    for (int i = 0; i < n - 1; i++) {
+      Heap a = new Heap();
+      Heap b = new Heap();
+      int objs = 3 + rnd.nextInt(6);
+      HeapObject[] oa = new HeapObject[objs];
+      HeapObject[] ob = new HeapObject[objs];
+      for (int k = 0; k < objs; k++) {
+        oa[k] = a.object("o" + k);
+        ob[k] = b.object("o" + k);
+      }
+      int roots = 1 + rnd.nextInt(2);
+      for (int k = 0; k < roots; k++) {
+        int r = rnd.nextInt(objs);
+        a.addSemanticRoot(oa[r]);
+        b.addSemanticRoot(ob[r]);
+      }
+      int weaks = 1 + rnd.nextInt(3);
+      for (int k = 0; k < weaks; k++) {
+        int ki = rnd.nextInt(objs);
+        int vi = rnd.nextInt(objs);
+        int fi = rnd.nextInt(objs + 1);
+        HeapObject fa = fi == objs ? null : oa[fi];
+        HeapObject fb = fi == objs ? null : ob[fi];
+        a.weak("w" + k, oa[ki], oa[vi], fa);
+        b.weak("w" + k, ob[ki], ob[vi], fb);
+      }
+
+      Set<String> viaRun = new TreeSet<>();
+      for (HeapObject o : SemanticPass.run(a, d).markedSet()) {
+        viaRun.add(o.id());
+      }
+
+      Set<HeapObject> marked = new HashSet<>(SemanticPass.markOnly(b).markedSet());
+      int guard = 0;
+      while (SemanticPass.activateWeaksAgainst(b, marked)) {
+        if (++guard > SemanticPass.MAX_ROUNDS) {
+          break;
+        }
+      }
+      Set<String> viaSplit = new TreeSet<>();
+      for (HeapObject o : marked) {
+        viaSplit.add(o.id());
+      }
+
+      if (viaRun.equals(viaSplit)) {
+        agree++;
+      } else if (firstDisagreement == null) {
+        firstDisagreement = "graph#" + i + " run=" + viaRun + " split=" + viaSplit;
+      }
+    }
+    boolean pass = agree == n;
+    return new Outcome(
+        "HRP-012",
+        pass,
+        "N=" + n + " agree=" + agree + " disagree=" + (n - agree)
+            + (firstDisagreement == null ? "" : " first=" + firstDisagreement),
+        "mechanism=markOnly + activateWeaksAgainst iterated to a fixed point must equal"
+            + " SemanticPass.run's mark set; binds the duplicated activation rule so a"
+            + " revision to one copy cannot silently diverge from the copy DeadlockPass"
+            + " uses",
+        "BOUND=random weak graphs, seed 20260821, no wait edges (DeadlockPass owns those)");
+  }
+
   public static Outcome hrp008(Set<Defect> d) {
     final int n = 32;
     Heap h = new Heap();

@@ -346,6 +346,23 @@ def run_once(task_path: Path, command: list[str]) -> int:
         # Whichever is less successful stands, so a zero exit cannot erase a
         # reported failure.
         status = least_successful(status, report.get("status", status))
+        # H-B, review round 2. `SupervisorResult.group_cleanup_proven` was set by
+        # the supervisor and read by NOBODY, so a run whose child process group
+        # could not be proven empty was still saved `completed` with rc 0 -- and
+        # that is R01's sentence verbatim, "runaway children can survive
+        # successful agent completion", surviving at the run_agent path the
+        # catalogue says R01 concerns. The goal's own step 3 and the catalogue
+        # follow-up both say FAIL when cleanup cannot be proved.
+        #
+        # Applied AFTER the report is resolved, so the child's own report and
+        # summary survive the downgrade rather than being replaced by a default.
+        if getattr(result, "group_cleanup_proven", None) is False:
+            status = least_successful(status, "infrastructure-failure")
+            note = report["scope_check"].get("notes", "")
+            report["scope_check"]["notes"] = (note + "; " if note else "") + (
+                "process-group cleanup NOT proven: members may have survived, or "
+                "the census could not be taken (R01)"
+            )
         report["status"] = status
         # R08: the runner never consumes `network_policy` and environment
         # filtering is not network isolation, so nothing observes compliance in

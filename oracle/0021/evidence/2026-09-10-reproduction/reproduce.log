@@ -1,7 +1,7 @@
 R02   DOES NOT REPRO survive={'NIX_CONFIG': False, 'NIX_TOKEN': False, 'LC_TOKEN': False} NIX_SECRET stripped=True
-R03   DOES NOT REPRO report['status'] written at [349]; conditions branching on the report's own status: [348] -- if NONE, a zero-exit child reporting failed is saved as the derived status
+R03   DOES NOT REPRO report['status'] written at [366]; conditions branching on the report's own status: [348] -- if NONE, a zero-exit child reporting failed is saved as the derived status
 R08   DOES NOT REPRO network_policy occurrences=2 network_compliant=True hardcoded=False
-R01   DOES NOT REPRO leader exited 0; group members still alive=True; process_group_alive(leader)=True
+R01   DOES NOT REPRO leader exited 0; live non-zombie members (from ps)=True; process_group_alive(leader)=True
 R04   DOES NOT REPRO blocking readline=None cap-check=110 exit-break=143 selector-based=True (cap is examined before the loop can block)
 R05   DOES NOT REPRO markOnly=True deferred-clear=True clear-after-wait-loop=True; executed evidence in the deadlock spike gate
 R15   DOES NOT REPRO reads-argument-tags=True reports-unresolved=True; executed evidence in the stack spike gate

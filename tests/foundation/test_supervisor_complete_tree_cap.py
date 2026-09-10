@@ -353,15 +353,18 @@ class R01GroupLivenessTests(unittest.TestCase):
             self.assertIsNotNone(pid)
             assert pid is not None
             try:
-                alive = process_group_alive(pid)
-                self.assertFalse(
-                    alive,
-                    "run_supervised returned with a member of the child's process "
-                    "group still running",
+                # M-B, review round 2. This asked `process_group_alive` -- the
+                # very predicate under repair -- so a census that always answered
+                # [] passed it. Ask the KERNEL instead: killpg(pid, 0) succeeds
+                # while the group exists, and a `ps` row proves a live member.
+                self.assertRaises(
+                    (ProcessLookupError, PermissionError),
+                    os.killpg, pid, 0,
                 )
-                self.assertIsNot(
-                    result.group_cleanup_proven, False,
-                    "cleanup was not proven and the result does not say so",
+                self.assertIs(
+                    result.group_cleanup_proven, True,
+                    "the group is gone but the result does not say cleanup was "
+                    "proven; a supervisor that cannot tell must not claim it did",
                 )
             finally:
                 try:
@@ -396,17 +399,66 @@ class R01GroupLivenessTests(unittest.TestCase):
             self.assertIsNotNone(pid)
             assert pid is not None
             try:
-                if process_group_alive(pid):
-                    self.assertIs(
-                        result.group_cleanup_proven, False,
-                        "a TERM-ignoring child survived and the result claims "
-                        "cleanup was proven",
-                    )
+                # M-B: this used to assert only INSIDE `if process_group_alive`,
+                # so on any host where SIGKILL works it evaluated nothing at all
+                # -- AC1's third named coverage was a check never observed
+                # failing. Assert unconditionally, against the kernel: a child
+                # that ignores TERM must be escalated to KILL and be gone, and
+                # the result must say cleanup was proven.
+                gone = False
+                try:
+                    os.killpg(pid, 0)
+                except (ProcessLookupError, PermissionError):
+                    gone = True
+                self.assertTrue(
+                    gone,
+                    "a TERM-ignoring child outlived run_supervised; TERM was not "
+                    "escalated to KILL",
+                )
+                self.assertIs(
+                    result.group_cleanup_proven, True,
+                    "the TERM-ignoring child was killed but the result does not "
+                    "record cleanup as proven",
+                )
             finally:
                 try:
                     os.killpg(pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
+
+    def test_an_unprovable_census_is_reported_unproven_and_signals_nothing(self) -> None:
+        """M-B, review round 2. The control for the LIE.
+
+        The other two controls assert `group_cleanup_proven is True` on runs
+        where cleanup genuinely succeeds, so a supervisor hardcoding True passes
+        them both. This forces the one state where the honest answer is False --
+        a census that cannot be taken -- and additionally asserts that NO signal
+        is sent, because an unverified census must not authorise one.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with mock.patch(
+                "agent_supervisor.process_group_members",
+                side_effect=FileNotFoundError("ps unavailable"),
+            ):
+                with mock.patch("agent_supervisor.terminate_process_group") as term:
+                    result = run_supervised(
+                        argv=["/bin/echo", "ok"],
+                        cwd=tmp_path,
+                        env={"PATH": "/bin:/usr/bin"},
+                        stdout_path=tmp_path / "out.log",
+                        stderr_path=tmp_path / "err.log",
+                        wall_seconds=10,
+                        no_output_seconds=10,
+                        max_processes=8,
+                        max_log_bytes=1024 * 1024,
+                    )
+            self.assertIs(
+                result.group_cleanup_proven, False,
+                "the census could not be taken, so cleanup is NOT proven; a "
+                "supervisor that reports True here is claiming what it cannot see",
+            )
+            term.assert_not_called()
 
     def test_an_empty_group_is_still_reported_absent(self) -> None:
         """Positive control. Passes in both directions, so the fix cannot be

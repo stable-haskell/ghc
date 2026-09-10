@@ -132,14 +132,28 @@ def r01_group_liveness() -> None:
     leader.wait(timeout=10)
     time.sleep(0.4)
     try:
+        # L6, review round 2. This asked process_group_alive -- the predicate
+        # under repair -- so a census that always answered [] would have made
+        # the finding look fixed. Ask the KERNEL: a live, non-zombie row in the
+        # leader's pgid is the ground truth.
+        rows = subprocess.check_output(["ps", "-eo", "pid=,pgid=,state="], text=True)
+        live_members = []
+        for row in rows.splitlines():
+            parts = row.split(maxsplit=2)
+            if len(parts) < 2:
+                continue
+            try:
+                mpid, mpgid = int(parts[0]), int(parts[1])
+            except ValueError:
+                continue
+            state = parts[2].strip() if len(parts) > 2 else ""
+            if mpgid == pgid and not state.upper().startswith("Z"):
+                live_members.append(mpid)
+        really_alive = bool(live_members)
         reported = process_group_alive(leader.pid)
-        try:
-            os.killpg(pgid, 0); really_alive = True
-        except (ProcessLookupError, PermissionError):
-            really_alive = False
         ok = really_alive and not reported
         record("R01", "REPRODUCES" if ok else "DOES NOT REPRO",
-               f"leader exited 0; group members still alive={really_alive}; "
+               f"leader exited 0; live non-zombie members (from ps)={really_alive}; "
                f"process_group_alive(leader)={reported}")
     finally:
         try:

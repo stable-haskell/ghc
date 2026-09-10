@@ -37,7 +37,8 @@ Five records pin the old digest: `execution-review.json`,
 ## Why I did not just re-hash it
 
 There is a designed mechanism — `remediated_paths_after_head`, already carrying
-three entries — and updating the digest would make the gate green in about a
+ONE prior entry, not the three I wrote (L7, round 2) — and updating the digest
+would make the gate green in about a
 minute. Two reasons not to:
 
 1. **`oracle/0001/evidence/**` is outside this goal's declared scope.** Goal

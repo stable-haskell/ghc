@@ -160,6 +160,41 @@ KEEP_NIX_MARKER = re.compile(
 )
 
 
+# M-D, review round 2. The drift guard asserted that EVERY live NIX_ name
+# survives, with a hardcoded {"NIX_GCROOT"} escape. That fails on any host
+# setting NIX_CONFIG or NIX_REMOTE -- and NIX_CONFIG is the credential vector
+# R02 exists to strip, so the guard would have pressured the allowlist toward
+# re-admitting it. The exclusions are named here instead, so the guard checks
+# the claim "kept, or deliberately excluded for a stated reason" rather than
+# "kept".
+DELIBERATELY_EXCLUDED = {
+    # Carries `access-tokens = ...` in its VALUE. This is R02's finding.
+    "NIX_CONFIG",
+    # Daemon socket/URI. Ambient influence over which store a child talks to.
+    "NIX_REMOTE",
+    # `nix develop` internal: the env derivation path. Not a wrapper input.
+    "NIX_GCROOT",
+    # Read only by badPath() under NIX_ENFORCE_PURITY, which is never set in a
+    # shell; direnv strips NIX_BUILD_TOP anyway.
+    "NIX_ENFORCE_PURITY",
+    # Diagnostic only: >=1 prints flags, >=7 sets -x. No output change.
+    "NIX_DEBUG",
+    # Intra-wrapper handoff guards. A stale inherited "1" would make the wrapper
+    # SKIP add-flags.sh and lose NIX_LDFLAGS entirely, so keeping them is a bug.
+    # Matched by prefix because they are salted with the target triple.
+}
+DELIBERATELY_EXCLUDED_PREFIXES = (
+    "NIX_CC_WRAPPER_FLAGS_SET_",
+    "NIX_BINTOOLS_WRAPPER_FLAGS_SET_",
+    "NIX_LINK_TYPE_",
+)
+
+
+def deliberately_excluded(name: str) -> bool:
+    """True for a NIX_ name dropped on purpose, with the reason recorded above."""
+    return name in DELIBERATELY_EXCLUDED or name.startswith(DELIBERATELY_EXCLUDED_PREFIXES)
+
+
 def keeps_by_family(name: str) -> bool:
     """True for a name whose family is allowed. Deny patterns still run first."""
     if name in KEEP_LC_EXACT or name in KEEP_NIX_EXACT:
