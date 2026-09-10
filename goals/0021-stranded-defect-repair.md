@@ -292,7 +292,93 @@ no push, no force-push.
 
 ## Completion record
 
-Fill every field with exact commits, commands and results, test IDs, artifact
-hashes, subagent runs and verdicts, resources, incidents and retries, defects and
-regressions introduced by repairs, decisions taken, and the next permitted goal.
-State explicitly whether Goal 0005's reconciliation gate is thereby unblocked.
+**Status: NOT SIGNABLE. AC11 is open** — round 3 is running at `bea7d042`.
+Rounds 1 and 2 each found HIGH in this goal's own repairs, so a round that
+returns nothing is the only thing that closes it. Every other field is filled
+from the tree; a field with no artifact behind it says so rather than a
+plausible sentence.
+
+- **Outcome:** pending AC11. Ten of eleven criteria met: the seven stranded
+  HIGHs are closed (R01, R02, R03, R04, R05, R08, R15), mode-1 is declared with
+  mechanism and rate bound, `make ready` is rc=0, the `AGENTS.md:31` rerun is
+  discharged.
+- **Prerequisite commits/artifacts verified:** Goal 0000 complete. Each of the
+  seven findings was re-verified as still reproducing at HEAD **before** repair,
+  not copied from the catalogue —
+  `evidence/2026-09-10-reproduction/reproduce-BEFORE-REPAIRS.log` (five
+  REPRODUCES, two STATIC ONLY).
+- **Initial active-goal commit:** `d6135653` "Activate Goal 0021. The chain is
+  no longer deadlocked." Proposal drafted at `0a84d185`.
+- **Final commit:** pending AC11.
+- **Commits:** 21 from `0a84d185`; 12 touch `scripts/`, `spikes/` or `tests/`.
+- **Interfaces and protected paths reconciled:** no change under `backend/**`,
+  `oracle/expected/**`, `oracle/protected/**`, `docs/adr/**`, `docs/spec/**` or
+  `docs/policy/**`. **One protected surface was touched:** five Goal 0020
+  clearance records under `oracle/0001/evidence/**`, under Invalidating revision
+  1, digest and remediation notes only — no permission field, every record still
+  `launchable: false`. **How that was authorised is recorded honestly and is not
+  clean; see Decisions.**
+- **Delegated runs, branches, budgets, and integration verdicts:** no write
+  agents. Three read-only subagents: two adversarial review rounds (Fable, pins
+  `99e309a1` and `1ffceb95`) and one Nix wrapper-environment survey. Every
+  finding was verified by the governor against source or by execution before
+  repair; none was accepted on report. **R03 was repaired first, before any
+  agent report was trusted as evidence in this goal**, because R03 is the defect
+  that makes such a report unreliable.
+- **Independent reviewer and findings:** Round 1 (`99e309a1`) — 3 HIGH, 5
+  MEDIUM, 5 LOW. Round 2 (`1ffceb95`) — 2 HIGH, 5 MEDIUM, 8 LOW. All addressed;
+  **nothing disputed in either round.** Round 3 running at `bea7d042`.
+- **Exact commands and results:** `make ready` rc=0 ("scaffold gates and spike
+  gates passed", 0 FAIL/ERROR) at `bea7d042` from a clean tree;
+  `make foundation-tests` 175 OK; `make -C spikes/deadlock check` rc=0 (11/11,
+  `r7_unseen=0`); `make -C spikes/stack check` rc=0;
+  `make -C spikes/reachability verify` rc=0 (`oracle_disagree=0`, HRP-012
+  N=65 agree=65); `test_d9c_one_shot_execution_clearance` 25/25. Exit codes in
+  `.exit` files, captured without a pipeline; logs retained per repair.
+- **Positive/negative/regression/differential/stress tests:** every repair has a
+  negative control demonstrated red before and green after, and a positive
+  control green in both directions. New: DEAD-009/010/011, HRP-012,
+  `ErasedLocalBlock`, three supervisor controls, three runner controls, four
+  wall-cap controls, four `agent_env` controls, the schema-rank binding and the
+  pinned-digest guard. Each was mutation-tested; **two were deleted or rewritten
+  when mutation showed them green either way.**
+- **Oracle/profile/source/artifact hashes:** `MANIFEST.json` and `SHA256SUMS`
+  regenerated per commit; `make hashes` leaves the tree clean at this pin.
+- **CPU/RSS/disk/process/model/log use:** 32 GiB / 10 CPU host, one heavy job at
+  a time, every long job under a wall-clock timeout. Probes that fork
+  TERM-resistant children are bounded twice — own lifetime plus `SIGKILL` in a
+  `finally`; verified no stray process survives.
+- **Infrastructure retries/incidents:** none spent. The resource hold was shown
+  to rest on a cumulative counter read as a rate (0 KiB/s marginal paging).
+- **Defects and permanent regressions:** **SIX introduced by this goal's own
+  repairs**, all found and closed, listed in `oracle/0021/AC-STATUS.md`. The
+  most serious: a ledger row claiming a green gate while it was deterministically
+  red, three times over, from a digest-pinned file being repaired after its
+  digest was re-recorded. That is fixed structurally, not by discipline —
+  `tests/foundation/test_pinned_runner_digests_track_the_tree.py` moves the
+  signal into the suite that runs after every edit. No permanent regression is
+  known.
+- **Architecture/security/licensing decisions:** Invalidating revision 1 to this
+  goal's scope, because the scope as written mandated work whose completion it
+  forbade. R05 and R15 repaired as instruments with their Goal 0001 consequence
+  stated — **verdicts unchanged in both**, established by running both spike
+  gates in full. Apache-2.0 throughout.
+- **Target-defined/unsupported behavior introduced:** none. Every repair is a
+  refusal, a bound, or a correction; no capability was added. R15's rule reports
+  UNRESOLVED rather than analysing, which is the fail-closed direction and is
+  declared as a bound.
+- **Remaining uncertainty:** AC11 is open. Mode-1 is **declared, not repaired** —
+  the contract decision (should the launch-failure path release its sole-wait
+  claim?) is untouched, and no third diagnosis should be commissioned. Every
+  declared bound is in `AC-STATUS.md`, including the two R04 fixes that are
+  defensive with a control and the R01 census being group-scoped, so a
+  `setsid()` descendant is invisible.
+- **Next permitted goal:** **Goal 0005's reconciliation gate is unblocked on the
+  criterion that blocked it** — `goals/0005:37` refuses to start on an
+  unresolved critical/high finding, and the seven are closed. It is **not**
+  cleared to start until AC11 closes and this record is signed, and
+  `state/goal-state.json` must move `0005` from `blocked` in that same commit.
+- **Operator decisions outstanding:** (1) how the `oracle/0001/evidence` edit
+  should have been authorised — see Decisions; (2) renaming
+  `test_wait_process_group_gone_is_leader_only`, which states the R01 defect as
+  a test name while its body checks something else.
