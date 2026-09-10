@@ -43,5 +43,60 @@ class EnvSanitizeTests(unittest.TestCase):
         self.assertNotIn("CUSTOM_FOO", out)
 
 
+class R02CredentialBearingPrefixTests(unittest.TestCase):
+    """R02, Goal 0021. KEEP_PREFIXES retained NIX_ and LC_ without restriction.
+
+    The sanitizer is allowlist-shaped for exact names and DENYLIST-shaped for
+    these two prefixes: any NIX_* or LC_* name was kept unless it happened to
+    match a deny pattern. The patterns cover ACCESS_TOKEN, AUTH_TOKEN,
+    GITHUB_TOKEN and GITLAB_TOKEN, but not a bare TOKEN -- while the comment
+    beside them promised that "a NIX_-prefixed name matching
+    SECRET/API_KEY/TOKEN/PASSWORD is still stripped". That promise was false for
+    exactly the names an attacker would choose.
+
+    Synthetic values only.
+    """
+
+    def test_nix_config_carrying_access_tokens_is_not_inherited(self) -> None:
+        out = sanitize_env({"NIX_CONFIG": "access-tokens = example.invalid=SYNTHETIC"})
+        self.assertNotIn("NIX_CONFIG", out)
+
+    def test_bare_token_names_are_stripped_under_kept_prefixes(self) -> None:
+        for name in ("NIX_TOKEN", "LC_TOKEN"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, sanitize_env({name: "SYNTHETIC"}))
+
+    def test_the_toolchain_identity_still_survives(self) -> None:
+        """Positive control. Passes in both directions, by design.
+
+        These variables ARE the pinned toolchain -- several libiconv builds
+        exist in the store at once, so which one NIX_LDFLAGS names is a
+        provenance fact. Removing them reproduced
+        `ld: library not found for -liconv`.
+        """
+        marker = "NIX_CC_WRAPPER_TARGET_HOST_arm64_apple_darwin"
+        env = {
+            marker: "1",
+            "NIX_BINTOOLS_WRAPPER_TARGET_HOST_arm64_apple_darwin": "1",
+            "NIX_LDFLAGS": "-L/nix/store/synthetic/lib",
+            "NIX_CFLAGS_COMPILE": "-isystem /nix/store/synthetic/include",
+            "LC_ALL": "C",
+            "LC_CTYPE": "UTF-8",
+        }
+        out = sanitize_env(env)
+        for key in env:
+            with self.subTest(key=key):
+                self.assertIn(key, out)
+
+    def test_an_unknown_nix_name_is_not_kept_merely_for_its_prefix(self) -> None:
+        """The property is 'toolchain identity', not 'starts with NIX_'."""
+        out = sanitize_env({"NIX_TOTALLY_MADE_UP_AMBIENT_THING": "SYNTHETIC"})
+        self.assertNotIn("NIX_TOTALLY_MADE_UP_AMBIENT_THING", out)
+
+    def test_an_unknown_lc_name_is_not_kept_merely_for_its_prefix(self) -> None:
+        out = sanitize_env({"LC_MADE_UP": "SYNTHETIC"})
+        self.assertNotIn("LC_MADE_UP", out)
+
+
 if __name__ == "__main__":
     unittest.main()

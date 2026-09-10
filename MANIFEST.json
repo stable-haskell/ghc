@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7652,
+  "file_count": 7653,
   "files": [
     {
       "path": ".envrc",
@@ -35015,6 +35015,11 @@
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-r02-repair/REPORT.md",
+      "bytes": 3277,
+      "sha256": "ce4b5d194fbfa11dbf0491e0784341f3edb5cb3878345809e7580a3b2cffa6ad"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-r03-r08-repair/REPORT.md",
       "bytes": 4760,
       "sha256": "5d12328e54dd19c5d03c5244ab7ee3684b1f946003f006e0cf50d80594c8d43c"
@@ -35036,8 +35041,8 @@
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
-      "bytes": 1022,
-      "sha256": "9c73908a4145d4f4537af678d95814ec5f75265bfe258b093c8e9249609a78b0"
+      "bytes": 1029,
+      "sha256": "a209b86f5fa344f54bf9e67164c91926b8c39481788f28577868ee8ad67ee832"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
@@ -36116,8 +36121,8 @@
     },
     {
       "path": "scripts/agent_env.py",
-      "bytes": 3085,
-      "sha256": "cadb9985274636bf3db1694fc3637ee823bbdb788d8a90126e420ad7569a0d66"
+      "bytes": 5763,
+      "sha256": "e17b9d9c46954bd51497ce2b3a7e5ed7323f50092243c04bd318c8bde7aa0b07"
     },
     {
       "path": "scripts/agent_leases.py",
@@ -36996,8 +37001,8 @@
     },
     {
       "path": "tests/foundation/test_env.py",
-      "bytes": 1419,
-      "sha256": "658c6ceed1e08322f1187b1c5f88eeb3325941c6cb811c01aeccffef1476a98c"
+      "bytes": 3937,
+      "sha256": "71b69ffa89987505c97be865a34c90ab05524bff2976de0029d396f56f76e4b9"
     },
     {
       "path": "tests/foundation/test_env_nix_toolchain.py",
