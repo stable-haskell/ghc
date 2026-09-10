@@ -120,6 +120,31 @@ class RunnerTests(unittest.TestCase):
 
     # --- R01/R03/R08 repair coverage, Goal 0021 -------------------------------
 
+    def test_every_schema_status_is_ranked(self) -> None:
+        """H3: the rank must be GENERATED against the schema, not hand-copied.
+
+        _STATUS_RANK is a hand-written enumeration of a set the schema owns.
+        This binds them, so adding a status to the contract without ranking it
+        fails here instead of silently resolving to success.
+        """
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from run_agent import _STATUS_RANK  # noqa: WPS433
+
+        schema = json.loads(
+            (ROOT / "schemas/subagent-report.schema.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            sorted(_STATUS_RANK), sorted(schema["properties"]["status"]["enum"]),
+            "_STATUS_RANK and the schema's status enum have drifted",
+        )
+
+    def test_an_unrankable_status_resolves_to_failed_not_completed(self) -> None:
+        """H3 negative control: the fail-open direction."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from run_agent import least_successful  # noqa: WPS433
+
+        self.assertEqual(least_successful("completed", "a-status-added-later"), "failed")
+
     def test_zero_exit_child_reporting_failed_is_not_saved_as_completed(self) -> None:
         """R03 negative control. The child's OWN status must survive.
 

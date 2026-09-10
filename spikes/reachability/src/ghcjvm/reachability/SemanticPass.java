@@ -112,6 +112,47 @@ public final class SemanticPass {
   }
 
   /**
+   * One round of weak value/finalizer activation against a caller's mark set.
+   *
+   * <p>H2, Goal 0021 review. {@code REACHABILITY-AND-GC.md} §5 puts weak
+   * activation and waiter tracing inside ONE {@code repeat … until not changed}
+   * loop. {@link #markOnly} runs the weak fixed point to completion first, so a
+   * weak key that only becomes marked LATER -- through a caller's wait-resource
+   * edge -- never has its value or finalizer traced. The key is then live and
+   * the record ACTIVE while its value is treated as garbage, which can hand a
+   * waiter on that value a false BLOCKED_INDEFINITELY.
+   *
+   * <p>Deferring the clear (this goal's first R05 repair) did not fix that: it
+   * stopped a reachable key being cleared, and left the value unmarked.
+   *
+   * @return whether this round marked anything new, so the caller can iterate
+   *     its own edges and this one to a joint fixed point.
+   */
+  public static boolean activateWeaksAgainst(Heap heap, Set<HeapObject> marked) {
+    boolean changed = false;
+    for (WeakRecord w : heap.weaks()) {
+      if (w.state() != WeakRecord.State.ACTIVE) {
+        continue;
+      }
+      if (!marked.contains(w.key())) {
+        continue;
+      }
+      boolean anyUnmarked =
+          !marked.contains(w.value())
+              || (w.finalizer() != null && !marked.contains(w.finalizer()));
+      if (anyUnmarked) {
+        int before = marked.size();
+        traceStrong(w.value(), marked, false);
+        if (w.finalizer() != null) {
+          traceStrong(w.finalizer(), marked, false);
+        }
+        changed |= marked.size() > before;
+      }
+    }
+    return changed;
+  }
+
+  /**
    * Clear every ACTIVE weak whose key is absent from {@code marked}.
    *
    * <p>The deferred half of {@link #markOnly}. {@code marked} must be the

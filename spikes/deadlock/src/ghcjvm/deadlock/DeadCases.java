@@ -45,6 +45,8 @@ public final class DeadCases {
     out.add(dead007(false));
     out.add(dead008(false));
     out.add(dead009());
+    out.add(dead010());
+    out.add(dead011());
     return out;
   }
 
@@ -186,6 +188,101 @@ public final class DeadCases {
         null,
         "fiberMarkedViaWaitEdge=" + fiberMarked + " weakStillActive=" + stillActive,
         "weakState=" + weak.state() + " clearCount=" + weak.clearCount(),
+        true,
+        true);
+  }
+
+  /**
+   * DEAD-010 (R05 / H2): a waiter on a weak's VALUE, one edge beyond DEAD-009.
+   *
+   * <p>{@code REACHABILITY-AND-GC.md} §5 puts weak activation and waiter tracing
+   * in one {@code repeat … until not changed} loop. Running them in sequence is
+   * a different computation: a weak key marked by a wait edge never had its
+   * value traced, so the record stayed ACTIVE with its value treated as garbage
+   * and a waiter on that value received a false BLOCKED_INDEFINITELY.
+   *
+   * <p>DEAD-009 cannot see this: it checks {@code weak.state()} and
+   * {@code marked(fiber)} and never looks at the value.
+   *
+   * <p>Shape: {@code mvar} is a root; {@code fiber} waits on it, so it is marked
+   * only by the wait edge; a weak keys on {@code fiber} with value {@code val};
+   * {@code fiber2} waits on {@code val}.
+   */
+  public static Outcome dead010() {
+    World w = new World();
+    HeapObject mvar = w.object("mvar");
+    HeapObject fiber = w.object("fiber");
+    HeapObject cont = w.object("cont");
+    HeapObject val = w.object("weak-value");
+    HeapObject fiber2 = w.object("fiber2");
+    HeapObject cont2 = w.object("cont2");
+    Delivery d1 = new Delivery();
+    Delivery d2 = new Delivery();
+    w.block("w1", mvar, fiber, cont, d1);
+    w.block("w2", val, fiber2, cont2, d2);
+    w.addSemanticRoot(mvar);
+    WeakRecord weak = w.heap().weak("weak-on-fiber", fiber, val, null);
+
+    DeadlockPass.Result r = DeadlockPass.run(w, DeadlockPass.Options.correct());
+
+    boolean fiberMarked = r.marked(fiber);
+    boolean valueMarked = r.marked(val);
+    boolean fiber2Marked = r.marked(fiber2);
+    boolean falseBlocked = d2.received(Delivery.Kind.BLOCKED_INDEFINITELY);
+    boolean active = weak.state() == WeakRecord.State.ACTIVE;
+    boolean pass = fiberMarked && active && valueMarked && fiber2Marked && !falseBlocked;
+    return new Outcome(
+        "DEAD-010",
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "fiberMarked=" + fiberMarked
+            + " weakActive=" + active
+            + " valueMarked=" + valueMarked
+            + " waiterOnValueMarked=" + fiber2Marked
+            + " falseBlocked=" + falseBlocked,
+        "weakState=" + weak.state() + " deliveries2=" + d2.count(),
+        true,
+        true);
+  }
+
+  /**
+   * DEAD-011 (R05 / H2): the POSITIVE control for the deferred clear.
+   *
+   * <p>The review found that deleting {@code clearInactiveAgainst} left every
+   * deadlock case green: DEAD-009 and DEAD-010 both assert a weak is NOT
+   * cleared, so nothing in the suite could tell the repair apart from never
+   * clearing at all. A weak whose key is genuinely unreachable -- not a root,
+   * not a wait resource, not a waiter, reachable from nothing -- must still be
+   * cleared exactly once after the joint fixed point completes.
+   */
+  public static Outcome dead011() {
+    World w = new World();
+    HeapObject mvar = w.object("mvar");
+    HeapObject fiber = w.object("fiber");
+    HeapObject cont = w.object("cont");
+    HeapObject garbage = w.object("garbage-key");
+    HeapObject garbageVal = w.object("garbage-value");
+    Delivery d = new Delivery();
+    w.block("w", mvar, fiber, cont, d);
+    w.addSemanticRoot(mvar);
+    WeakRecord dead = w.heap().weak("weak-on-garbage", garbage, garbageVal, null);
+
+    DeadlockPass.Result r = DeadlockPass.run(w, DeadlockPass.Options.correct());
+
+    boolean keyUnreachable = !r.marked(garbage);
+    boolean cleared = dead.state() == WeakRecord.State.CLEARED;
+    boolean once = dead.clearCount() == 1;
+    boolean pass = keyUnreachable && cleared && once;
+    return new Outcome(
+        "DEAD-011",
+        pass ? "PASS" : "FAIL",
+        true,
+        null,
+        "unreachableKeyMarked=" + !keyUnreachable
+            + " cleared=" + cleared
+            + " clearedExactlyOnce=" + once,
+        "weakState=" + dead.state() + " clearCount=" + dead.clearCount(),
         true,
         true);
   }

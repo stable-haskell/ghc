@@ -65,6 +65,10 @@ class SupervisorResult:
     group_probe_status: str | None = None
     launch_started_monotonic: float | None = None
     cleanup_telemetry: dict[str, object] | None = None
+    # H1, Goal 0021 review. True when the child's process GROUP was observed
+    # empty before this result was returned; False when members survived or
+    # the census could not be taken. None only where no group was supervised.
+    group_cleanup_proven: bool | None = None
 
 
 def _descendant_count(pid: int) -> int:
@@ -102,7 +106,7 @@ def process_group_members(pgid: int) -> list[int]:
         return []
     try:
         out = subprocess.check_output(
-            ["ps", "-eo", "pid=,pgid="],
+            ["ps", "-eo", "pid=,pgid=,state="],
             stderr=subprocess.DEVNULL,
             text=True,
         )
@@ -114,12 +118,27 @@ def process_group_members(pgid: int) -> list[int]:
 
     members = []
     for row in out.splitlines():
-        parts = row.split()
-        if len(parts) != 2:
+        # `state` can come back EMPTY for a process mid-transition -- measured on
+        # a reparented orphan, which printed "29707 29692      /nix/store/...".
+        # Splitting into three fields then requiring three silently DROPPED that
+        # member, so the census missed the exact runaway this function exists to
+        # find. Parse the two fields that are always present, and treat a missing
+        # state as live: unknown must fail toward alive, never toward gone.
+        parts = row.split(maxsplit=2)
+        if len(parts) < 2:
             continue
         try:
             member_pid, member_pgid = int(parts[0]), int(parts[1])
         except ValueError:
+            continue
+        state = parts[2].strip() if len(parts) > 2 else ""
+        # A ZOMBIE is not a runaway. It holds no file handle, consumes no CPU and
+        # cannot mutate a worktree; it is a status waiting to be collected, and it
+        # vanishes the moment its parent reaps it. Counting one as a live member
+        # made cleanup unprovable for every ordinary exit -- measured as two
+        # consecutive five-second waits, which is a supervisor that hangs on
+        # success.
+        if state.upper().startswith("Z"):
             continue
         if member_pgid == pgid:
             members.append(member_pid)
@@ -297,12 +316,45 @@ def _run_supervised_client_pgid_only(
                 except subprocess.TimeoutExpired:
                     terminate_process_group(proc.pid)
         finally:
-            if proc.poll() is None:
+            # H1, Goal 0021 review. This read `if proc.poll() is None:` -- it
+            # terminated only a still-running LEADER. A child that forked a
+            # same-group sleeper and exited 0 made poll() return 0, so nothing
+            # was signalled, and wait_process_group_gone's answer was DISCARDED.
+            # run_supervised then returned exit_code=0, stop_reason=None, with
+            # the orphan alive: the sentence R01 is named by. Repairing
+            # process_group_alive alone only made the wait accurate, not the
+            # cleanup -- it bought a silent five-second pause before returning
+            # the same wrong answer.
+            #
+            # Terminate the group whenever any member remains, whether or not
+            # the leader is one of them, then PROVE absence and record the
+            # proof. Cleanup that cannot be proven is reported, not assumed.
+            #
+            # A census that cannot be taken does NOT authorise a signal. This
+            # repository has already graded "a kill authorised by resemblance"
+            # a HIGH; signalling a pgid whose membership is unverified is the
+            # same mistake. Unknown is reported, never acted on.
+            # Reap the leader first if it has already exited. The code this
+            # replaced called proc.poll() here, which reaps as a side effect;
+            # dropping that left the leader a zombie, and a zombie is listed by
+            # any pgid census. Cleanup then looked unprovable on the ordinary
+            # success path.
+            proc.poll()
+            try:
+                members = process_group_members(proc.pid)
+            except Exception:                     # noqa: BLE001 - see above
+                members = None
+            if members:
                 terminate_process_group(proc.pid)
-            wait_process_group_gone(proc.pid)
+                group_cleanup_proven = wait_process_group_gone(proc.pid)
+            elif members is None:
+                group_cleanup_proven = False      # census failed: not proven
+            else:
+                group_cleanup_proven = True       # observed empty
     wall = time.monotonic() - started
     log_bytes = stdout_path.stat().st_size + stderr_path.stat().st_size
     return SupervisorResult(
+        group_cleanup_proven=group_cleanup_proven,
         exit_code=proc.returncode,
         wall_seconds=wall,
         log_bytes=log_bytes,

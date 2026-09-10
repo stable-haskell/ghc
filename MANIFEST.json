@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7670,
+  "file_count": 7671,
   "files": [
     {
       "path": ".envrc",
@@ -35117,12 +35117,17 @@
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
       "bytes": 1031,
-      "sha256": "2ecd12f07b46b8cac3f8519e4fcc82d0e9dd555b632dd84a1759e2e28c88a669"
+      "sha256": "b38d0ff0be1e59df968e0be711e6112d260a11c54afe7c3e50171f478c5bf937"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
       "bytes": 10580,
       "sha256": "efe70f02864c27579dd0dde55e4ee8b89b6a9d02e0105eb1ebb84e5760e37cf3"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-review-round-1/REPORT.md",
+      "bytes": 4795,
+      "sha256": "2f1e6a8aae3e1980d8e821d528ecdb3cfa980fb1799efb6669029d03f00ba0b2"
     },
     {
       "path": "oracle/README.md",
@@ -36206,8 +36211,8 @@
     },
     {
       "path": "scripts/agent_supervisor.py",
-      "bytes": 28080,
-      "sha256": "a1246e14c6b869f8533805fbe5b25d599ca8a9aa528c2fc5755c7cf6f7be3cb8"
+      "bytes": 31421,
+      "sha256": "ab5beed59245cd223ee22d5cf9cba37e982a891f47c1d8296b9985636706edaa"
     },
     {
       "path": "scripts/build_native_ghc.sh",
@@ -36316,8 +36321,8 @@
     },
     {
       "path": "scripts/run_agent.py",
-      "bytes": 16325,
-      "sha256": "125da3a0cc37eb8d64e1d22f578c3665b05815f5686a5311ca7a06f677ec57cc"
+      "bytes": 16902,
+      "sha256": "6616b7c8475834813e6d79fdd9588f124140aca210437c2d6494dfdf94491877"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -36466,13 +36471,13 @@
     },
     {
       "path": "spikes/deadlock/out/dead-outcomes.txt",
-      "bytes": 2427,
-      "sha256": "db4ba4546039548434050aa47732935dac40460bdc54ede2a305298f1c9c14f3"
+      "bytes": 2847,
+      "sha256": "d454308fc089eeda557b8adc88e9cfd721c3c2e06263c216a561c943af8d0077"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadCases.java",
-      "bytes": 18916,
-      "sha256": "77b5c8fa676f6bebd9d0959c0c66c161d86ff52016b3b15fbd8ddde9976c13be"
+      "bytes": 22885,
+      "sha256": "b32f592ddc6cbadc7d567a4f73f628ece406445090bfdd7bf156b45824c1073e"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadMain.java",
@@ -36481,8 +36486,8 @@
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/DeadlockPass.java",
-      "bytes": 7123,
-      "sha256": "1bff73513a0cbe28ea39a952471756779f338108e9ba5cb2601975576b98c295"
+      "bytes": 7816,
+      "sha256": "92d70ca4ba215c0462fd16b19485f09606660b6e5dae65d64f32a9b0bdb9af14"
     },
     {
       "path": "spikes/deadlock/src/ghcjvm/deadlock/Delivery.java",
@@ -36746,8 +36751,8 @@
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/SemanticPass.java",
-      "bytes": 10683,
-      "sha256": "69e301ad90ca78ee20d1645f1068009f8f43878230d1092f41e6d5196ec209fd"
+      "bytes": 12340,
+      "sha256": "d01fd82871acca742fd9b522d96afd95ad1e49c9383eade170215344666a0402"
     },
     {
       "path": "spikes/reachability/src/ghcjvm/reachability/UnclassifiedFieldException.java",
@@ -36771,8 +36776,8 @@
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 15611,
-      "sha256": "7c9354ef98633a15a3206589eb4264aa649951e2879dfda0c60542eff0a33394"
+      "bytes": 15580,
+      "sha256": "7f98d0dd9a048fff839478844babd8460cf9de110069935f794609c87871ea7d"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
@@ -37151,8 +37156,8 @@
     },
     {
       "path": "tests/foundation/test_runner.py",
-      "bytes": 8974,
-      "sha256": "477e33d2501844201f5376b63aa267d6618a792f008be21bcc1988c5f501d508"
+      "bytes": 10113,
+      "sha256": "5211fe0adee57e759d15d9e639d44b1a2388f13734600bdf35778d15e160830d"
     },
     {
       "path": "tests/foundation/test_spdx_headers.py",
@@ -37166,8 +37171,8 @@
     },
     {
       "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
-      "bytes": 13567,
-      "sha256": "be1d7d4e5800d6116c14a1ed412d7712686acc6015e837394c4dc2a1321ee0bf"
+      "bytes": 17184,
+      "sha256": "c0c34182f97eaedbad8735e35b5e3e320425ae8303fd0be08d0204348084cfa5"
     },
     {
       "path": "tests/foundation/test_ungated_provenance_pinned.py",

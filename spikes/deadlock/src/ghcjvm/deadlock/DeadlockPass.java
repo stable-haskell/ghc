@@ -114,6 +114,15 @@ public final class DeadlockPass {
           changed = true;
         }
       }
+      // H2, Goal 0021 review. REACHABILITY-AND-GC.md section 5 puts weak
+      // activation and waiter tracing in ONE repeat-until-not-changed loop.
+      // Running the weak fixed point first and the wait edges after is not the
+      // same computation: a weak key marked by a wait edge never had its value
+      // or finalizer traced, so the record stayed ACTIVE with its value treated
+      // as garbage -- and a waiter on that value was handed a false
+      // BLOCKED_INDEFINITELY. Deferring the clear did not fix that; it only
+      // stopped the reachable key being cleared. The two must iterate together.
+      changed |= SemanticPass.activateWeaksAgainst(world.heap(), marked);
     }
 
     // R05: the deferred clear, against the completed marked set.

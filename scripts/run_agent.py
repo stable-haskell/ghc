@@ -131,9 +131,21 @@ _STATUS_RANK = {
 
 
 def least_successful(derived: str, reported: str) -> str:
-    """Return whichever status is less successful. Unknown values are not trusted."""
+    """Return whichever status is less successful.
+
+    H3, Goal 0021 review. This used to `return derived` for a status absent from
+    _STATUS_RANK, and the docstring called that "not trusted". It was the
+    opposite: the report is loaded only when `derived` is "completed", so an
+    unrecognised child verdict was resolved to SUCCESS. Adding one value to the
+    schema's `status` enum -- the contract file, a plausible non-adversarial
+    edit -- would have reproduced R03 exactly, and no test bound this rank to
+    that enum.
+
+    An unknown verdict now resolves to "failed". A status this function cannot
+    rank is a status it cannot certify.
+    """
     if reported not in _STATUS_RANK:
-        return derived
+        return "failed"
     return reported if _STATUS_RANK[reported] > _STATUS_RANK[derived] else derived
 
 

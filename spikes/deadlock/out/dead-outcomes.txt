@@ -7,4 +7,6 @@ DEAD-006 status=PASS spec=determined obs=N=32 bad=0 lost=0 notReceived=0 rule-of
 DEAD-007 status=PASS spec=determined obs=N=32 notOne=0 fiberLost=false rule-of-three-bound~=0.09375 mechanism=single-slot Delivery.offer continuationSurvived=true continuationReceived=true detail=unbounded=false winner_identity=NOT_GRADED (no frozen document selects async-vs-blocked order)
 DEAD-008 status=PASS spec=determined obs=enumerable=true resourceLive=true prematureDead=false continuationSurvived=true continuationSurvived=true continuationReceived=true detail=skipRegistry=false natives=1 receivedAsync=true
 DEAD-009 status=PASS spec=determined obs=fiberMarkedViaWaitEdge=true weakStillActive=true continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE clearCount=0
+DEAD-010 status=PASS spec=determined obs=fiberMarked=true weakActive=true valueMarked=true waiterOnValueMarked=true falseBlocked=false continuationSurvived=true continuationReceived=true detail=weakState=ACTIVE deliveries2=0
+DEAD-011 status=PASS spec=determined obs=unreachableKeyMarked=false cleared=true clearedExactlyOnce=true continuationSurvived=true continuationReceived=true detail=weakState=CLEARED clearCount=1
 joint=PASS

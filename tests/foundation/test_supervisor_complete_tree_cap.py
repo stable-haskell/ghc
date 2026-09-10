@@ -323,6 +323,91 @@ class R01GroupLivenessTests(unittest.TestCase):
             except (ProcessLookupError, PermissionError):
                 pass
 
+    def test_the_supervisor_does_not_return_success_with_an_orphan_alive(self) -> None:
+        """H1, Goal 0021 review. The control that was MISSING.
+
+        The first R01 control measured `process_group_alive` -- the proxy the
+        finding names -- and not the supervisor. So repairing the predicate
+        turned it green while the supervised path still returned exit_code=0,
+        stop_reason=None with an orphan running. The finding is named "general
+        supervisor can leave an ordinary child alive"; this asserts about the
+        supervisor.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            result = run_supervised(
+                argv=[sys.executable, "-c",
+                      "import subprocess,sys;"
+                      "subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
+                      "sys.exit(0)"],
+                cwd=tmp_path,
+                env={"PATH": "/bin:/usr/bin"},
+                stdout_path=tmp_path / "out.log",
+                stderr_path=tmp_path / "err.log",
+                wall_seconds=20,
+                no_output_seconds=20,
+                max_processes=8,
+                max_log_bytes=1024 * 1024,
+            )
+            pid = result.child_pid
+            self.assertIsNotNone(pid)
+            assert pid is not None
+            try:
+                alive = process_group_alive(pid)
+                self.assertFalse(
+                    alive,
+                    "run_supervised returned with a member of the child's process "
+                    "group still running",
+                )
+                self.assertIsNot(
+                    result.group_cleanup_proven, False,
+                    "cleanup was not proven and the result does not say so",
+                )
+            finally:
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
+    def test_a_term_ignoring_child_is_reported_not_assumed_gone(self) -> None:
+        """H1 / AC1's third named coverage, which had no test.
+
+        A child that ignores SIGTERM must not yield a result claiming clean
+        cleanup. Either it is gone, or `group_cleanup_proven` says it is not.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            result = run_supervised(
+                argv=[sys.executable, "-c",
+                      "import signal,time,sys;"
+                      "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+                      "print('ready', flush=True);"
+                      "time.sleep(30)"],
+                cwd=tmp_path,
+                env={"PATH": "/bin:/usr/bin"},
+                stdout_path=tmp_path / "out.log",
+                stderr_path=tmp_path / "err.log",
+                wall_seconds=3,
+                no_output_seconds=3,
+                max_processes=8,
+                max_log_bytes=1024 * 1024,
+            )
+            pid = result.child_pid
+            self.assertIsNotNone(pid)
+            assert pid is not None
+            try:
+                if process_group_alive(pid):
+                    self.assertIs(
+                        result.group_cleanup_proven, False,
+                        "a TERM-ignoring child survived and the result claims "
+                        "cleanup was proven",
+                    )
+            finally:
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+
     def test_an_empty_group_is_still_reported_absent(self) -> None:
         """Positive control. Passes in both directions, so the fix cannot be
         'always return True'."""
