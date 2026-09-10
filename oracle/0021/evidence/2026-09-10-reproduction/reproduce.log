@@ -2,7 +2,7 @@ R02   DOES NOT REPRO survive={'NIX_CONFIG': False, 'NIX_TOKEN': False, 'LC_TOKEN
 R03   DOES NOT REPRO report['status'] written at [327]; conditions branching on the report's own status: [326] -- if NONE, a zero-exit child reporting failed is saved as the derived status
 R08   DOES NOT REPRO network_policy occurrences=2 network_compliant=True hardcoded=False
 R01   DOES NOT REPRO leader exited 0; group members still alive=True; process_group_alive(leader)=True
-R04   REPRODUCES     readline line=87 exit-break=93 cap-check=95 (blocking read precedes cap)
+R04   DOES NOT REPRO blocking readline=None cap-check=109 exit-break=131 selector-based=True (cap is examined before the loop can block)
 R05   STATIC ONLY    weak pass completes at line 84; world.waits() loops at [88, 104, 113]; catalogued discovery loop=104; weak-before-discovery=True; NOT executed
 R15   STATIC ONLY    returns classified by declared descriptor=True (Object identity(Object) therefore yields OTHER); NOT executed
 
@@ -11,6 +11,6 @@ R02: DOES NOT REPRO
 R03: DOES NOT REPRO
 R08: DOES NOT REPRO
 R01: DOES NOT REPRO
-R04: REPRODUCES
+R04: DOES NOT REPRO
 R05: STATIC ONLY
 R15: STATIC ONLY

@@ -60,7 +60,7 @@ done
 # python timeout wrapper: kill the make process group on expiry; tee the log.
 export SRC JOBS GHC0 CABAL0 LOG TIMEOUT_SECS
 python3 - <<'PY'
-import os, signal, subprocess, sys, time
+import os, selectors, signal, subprocess, sys, time
 src = os.environ["SRC"]
 log_path = os.environ["LOG"]
 timeout = int(os.environ["TIMEOUT_SECS"])
@@ -82,16 +82,30 @@ with open(log_path, "ab") as log:
         start_new_session=True,
     )
     assert proc.stdout is not None
+    # R04, Goal 0021. This loop called proc.stdout.readline() FIRST, which
+    # blocks, and only checked the deadline afterwards -- so a child producing
+    # no output was never measured against the cap at all, and `make native-ghc`
+    # did not enforce the wall bound it advertises. The exit branch could also
+    # break out before the cap was examined. Measured: a silent child outlived a
+    # 2s cap by 30s and the wrapper still exited 0.
+    #
+    # Now the deadline is checked FIRST, every iteration, and the read waits on
+    # a selector with a bounded timeout so the loop wakes whether or not the
+    # child says anything. Raw reads are used rather than readline(), because a
+    # partial line with no newline would block readline() past the deadline for
+    # the same reason.
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    pending = b""
+
+    def emit(chunk):
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        log.write(chunk)
+        log.flush()
+
     try:
         while True:
-            line = proc.stdout.readline()
-            if line:
-                sys.stdout.buffer.write(line)
-                sys.stdout.buffer.flush()
-                log.write(line)
-                log.flush()
-            elif proc.poll() is not None:
-                break
             if time.monotonic() - start > timeout:
                 for sig in (signal.SIGTERM, signal.SIGKILL):
                     try:
@@ -102,8 +116,25 @@ with open(log_path, "ab") as log:
                         except Exception:
                             pass
                     time.sleep(1)
+                if pending:
+                    emit(pending + b"\n")
                 raise SystemExit(f"GHC bootstrap exceeded {timeout}s")
+            remaining = timeout - (time.monotonic() - start)
+            data = b""
+            if sel.select(timeout=max(0.0, min(1.0, remaining))):
+                data = os.read(proc.stdout.fileno(), 65536)
+            if data:
+                pending += data
+                *lines, pending = pending.split(b"\n")
+                for ln in lines:
+                    emit(ln + b"\n")
+            elif proc.poll() is not None:
+                if pending:
+                    emit(pending + b"\n")
+                    pending = b""
+                break
     finally:
+        sel.close()
         if proc.poll() is None:
             try:
                 os.killpg(proc.pid, signal.SIGTERM)

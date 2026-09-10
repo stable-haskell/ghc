@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7654,
+  "file_count": 7656,
   "files": [
     {
       "path": ".envrc",
@@ -35035,6 +35035,11 @@
       "sha256": "9c73908a4145d4f4537af678d95814ec5f75265bfe258b093c8e9249609a78b0"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-r04-repair/REPORT.md",
+      "bytes": 2621,
+      "sha256": "c424f125399ad5d07f11b769300f35db5280d33b328516a7936adbc72f5d6ddf"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/REPORT.md",
       "bytes": 3273,
       "sha256": "b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca"
@@ -35046,13 +35051,13 @@
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.log",
-      "bytes": 1032,
-      "sha256": "28fedf74ebfb35ca58c480ffa2a9289aa5d8a479f684252b30205df8514baea8"
+      "bytes": 1079,
+      "sha256": "e4dc79ec54b6d6d01ddc07b071333dff56ab945109069706811e66b4d5123493"
     },
     {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/reproduce.py",
-      "bytes": 9558,
-      "sha256": "314b3cf0fe825a35e7e0d9236f50c1ae7b15274d961fe1150e416835ff334fbb"
+      "bytes": 10210,
+      "sha256": "8487a4733c9d80657c4a6dc17534e0ebb983a60420730a7401864b6a6d760728"
     },
     {
       "path": "oracle/README.md",
@@ -36141,8 +36146,8 @@
     },
     {
       "path": "scripts/build_native_ghc.sh",
-      "bytes": 3507,
-      "sha256": "1112499dab0452ef22eb2234c782bcf39dc278ecdf3649b4098eb2bff28f5538"
+      "bytes": 4931,
+      "sha256": "50f4ae4b92a8b62b854c8c65be405201c39cf2e4f909a8606573d4919dfa8245"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -37048,6 +37053,11 @@
       "path": "tests/foundation/test_manifest_excludes_lease_state.py",
       "bytes": 5124,
       "sha256": "ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829"
+    },
+    {
+      "path": "tests/foundation/test_native_build_wall_cap.py",
+      "bytes": 4162,
+      "sha256": "5f6c6719d39c80138966386d54ff31cfcc8c13e4b4bf0bce214c482c020deab2"
     },
     {
       "path": "tests/foundation/test_no_test_hides_after_main.py",

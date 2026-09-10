@@ -154,15 +154,24 @@ def r04_wall_cap() -> None:
     Static: the readline() call precedes the deadline comparison, and the
     EOF/exit branch can break before the cap is examined at all.
     """
-    src = (ROOT / "scripts/build_native_ghc.sh").read_text(encoding="utf-8").split("\n")
-    rl = next((i for i, l in enumerate(src) if ".readline()" in l), None)
-    brk = next((i for i, l in enumerate(src) if "proc.poll() is not None" in l), None)
+    # Defect 5 in this probe: it scanned raw source text, so it matched
+    # `readline()` inside the REPAIR's own explanatory comment and reported a
+    # line number from prose. Comments are stripped first now -- a probe that
+    # reads commentary is measuring the wrong document.
+    raw = (ROOT / "scripts/build_native_ghc.sh").read_text(encoding="utf-8").split("\n")
+    src = [("" if l.lstrip().startswith("#") else l) for l in raw]
+    blocking_read = next((i for i, l in enumerate(src) if ".readline()" in l), None)
     cap = next((i for i, l in enumerate(src) if "time.monotonic() - start > timeout" in l), None)
-    ok = rl is not None and cap is not None and rl < cap and (brk is None or brk < cap)
-    record("R04", "REPRODUCES" if ok else "DOES NOT REPRO",
-           f"readline line={rl+1 if rl is not None else None} "
-           f"exit-break={brk+1 if brk is not None else None} "
-           f"cap-check={cap+1 if cap is not None else None} (blocking read precedes cap)")
+    brk = next((i for i, l in enumerate(src) if "proc.poll() is not None" in l), None)
+    selector = any("selectors" in l for l in src)
+    # R04's property: is the deadline examined before the loop can block?
+    reproduces = blocking_read is not None and cap is not None and blocking_read < cap
+    record("R04", "REPRODUCES" if reproduces else "DOES NOT REPRO",
+           f"blocking readline={blocking_read + 1 if blocking_read is not None else None} "
+           f"cap-check={cap + 1 if cap is not None else None} "
+           f"exit-break={brk + 1 if brk is not None else None} "
+           f"selector-based={selector} "
+           f"({'blocking read precedes the cap' if reproduces else 'cap is examined before the loop can block'})")
 
 
 def r05_r15_static() -> None:
