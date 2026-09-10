@@ -172,7 +172,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
 26096603b8d09c1f3ec657e342293d4c208827ac7bc3b3efbb426639244ba9d1  goals/0020-native-ghc-reproducible-oracle-provenance.md
-9ee1ef311581883a04b38df55961e0cea38dba00b506c0bf05341b3a6507fe02  goals/0021-stranded-defect-repair.md
+2b846c31f71c4c5a48994c39afaf2f57d72fdeb4371d91e2fe3cfc440ece001d  goals/0021-stranded-defect-repair.md
 9554962af8e33790fe7d9d9caca009b66cf15f4f1d00602ca40e57f72478a2e9  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 7dc5da0a450e936e5fb7f035ff493f8290c7119d4fd1367b4a3befcaff960952  handoff/ghc-determinism/STATUS.md
@@ -3868,13 +3868,13 @@ a79e9179d42e43792abdf6efca9404143e6d30ae0d4dec8745df2b20ca6c2b81  oracle/0001/ev
 3bdad75335bc2fdf27210fb8b26d0a05df60cf995083d02dea6e504e3a517cac  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
 90be9c49611100f0946aa90f4ad315ed9a715d50c5c89830bc10ea99db41ef3a  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attempt-consumed.json
 78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attribution-probe-result.json
-9126ae8446a8d8f99259346991c07e01c8827790b42d78fa3d7747398ec1b193  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+881b0aa099bab72badb027df079a56a4cabd039a6390317f01c447ea74564c5c  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
 d3b22733f628518a9eadf007999f93c1cf985aa35697b95002041e808b9884f1  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/bounded-discovery-trace.json
-31006e66d84aa72b7772a9bf6e9cf2be4404662fdddb0e0351e638fd5512ec5c  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json
+25ddae190bb21820c536094c2548d095799df4887f1565795971c5970a018c2d  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json
 39a7d9c389456cbeba47359b455ac5304f20c0914aae7d3fc2861e512d0e18a6  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json
-7f5a0c4562d0975f35432f88c9db0e76460265e71f5df3a6f03a3f6d1ac5a991  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
-7f5a0c4562d0975f35432f88c9db0e76460265e71f5df3a6f03a3f6d1ac5a991  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-pre-launch-deny.json
-7f5a0c4562d0975f35432f88c9db0e76460265e71f5df3a6f03a3f6d1ac5a991  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
+95c727801c28804227aab3b791f2bc5941077b24fc21a3c74e286c9c6febde00  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
+d6b6d38a7f01ef5cac7aee4659cb1db0c072d0d00e03ea2602ace9ad88f4ec1f  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-pre-launch-deny.json
+89d6ec2d26d09a3b79de2d5016e8ffcb5de983eb2fd01850f2c451f3cfa0cbb2  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
 db926dd39db3e92ccfe8600d897406bdadfcd270798ca35b6af983fb2d67d5bd  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-output-focused.txt
 662333d3e7ee790d73aa9a274b46e316c577595507c5a7c7598491d66ff99847  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-summary.json
 576098747b31444c9940a8d7d552e412a58780b82093784c0d48eeb25c601eda  oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/hold-prior-packages.json
@@ -7003,7 +7003,7 @@ d937ce59768770e7f404092baaedb1c47f2d40973df4c05dad964a89abd389fa  oracle/0004/ev
 a89b0ad1f330935b16ecac4fb733c67cd2cebd1a25a86cb918b8c1878be3d87e  oracle/0021/AC-STATUS.md
 43e7d8b7ca907200322b914d714f896f694aa99aeafb58f595ee95f8190368b3  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
 53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3  oracle/0021/evidence/2026-09-10-final-gate/ready.exit
-9ec0b006690ad1f74e86e121fa0fc5fb44fdf81e0c803ea5630bd1cd0dadad86  oracle/0021/evidence/2026-09-10-final-gate/ready.log
+9f77f231eec7ad984c3bd0ae02140e6d701ed7538bb4524599005ace9f488d12  oracle/0021/evidence/2026-09-10-final-gate/ready.log
 b6efde8c62c18264356726242521ef30138c72dfc91b96d6cc8a49316715a1e7  oracle/0021/evidence/2026-09-10-r01-repair/REPORT.md
 ce4b5d194fbfa11dbf0491e0784341f3edb5cb3878345809e7580a3b2cffa6ad  oracle/0021/evidence/2026-09-10-r02-repair/REPORT.md
 5d12328e54dd19c5d03c5244ab7ee3684b1f946003f006e0cf50d80594c8d43c  oracle/0021/evidence/2026-09-10-r03-r08-repair/REPORT.md

@@ -22,9 +22,17 @@
   },
   "runner_supervisor_hashes": {
     "d9c_live_attribution_probe.py": "1a5ad538d71b29b554f395111d529c4fc7bf6634862f7cb6334501820e713d12",
-    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "agent_supervisor.py": "a1246e14c6b869f8533805fbe5b25d599ca8a9aa528c2fc5755c7cf6f7be3cb8",
     "d9c_supervision_contract.py": "1ce212aef77f8e9647aa59ef9cb0879891953bff5c4cc250d76236de246e4994",
     "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "agent_supervisor_remediation": {
+    "goal": "0021",
+    "finding": "R01",
+    "date": "2026-09-10",
+    "previous_sha256": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "declares": "DIVERGENCE ONLY -- not a statement that any review examined the repaired content",
+    "grants": "nothing; every permission field in this package remains false"
   },
   "claims_p0_03_fixed": false,
   "claims_d9c_impl_p1_06_closed": false,

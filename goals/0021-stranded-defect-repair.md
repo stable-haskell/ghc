@@ -79,6 +79,55 @@ silently reopening a completed goal's acceptance.
 Do not proceed around a resource hard-cap breach. Do **not** treat the seven
 HIGHs as a barrier to starting this goal; they are its subject.
 
+## Invalidating revision 1 — 2026-09-10 — scope covers a repair's own record consequences
+
+Operator-authorised in substance by the standing instruction to follow this goal
+to completion; recorded here because the goal's reconciliation gate forbids
+altering criteria after results are visible **except by an explicit invalidating
+revision that states what was learned**.
+
+### What was learned
+
+The scope as first written — `scripts/**`, `spikes/**`, `tests/provenance/**` —
+**mandates work whose completion it forbids.** This goal requires repairing R01.
+R01 lives in `scripts/agent_supervisor.py`. That file is one of four in
+`REQUIRED_RUNNER_PATHS`, pinned by digest in five records under
+`oracle/0001/evidence/.../d9c-one-shot-execution-clearance-v5/`. So repairing
+R01 necessarily makes those records stale, and the scope forbids touching them.
+AC9 (`make ready` green) then cannot be satisfied by doing the work or by not
+doing it.
+
+That is the identical shape as `GOAL-0004-FREEZE.md` §5 clause 1 before its own
+revision today, and the remedy is the same: fix the rule rather than manufacture
+a way around it.
+
+### Why updating those records is the honest act, not a concession
+
+The field semantics settle it, from the test's own comments:
+
+* `runner_supervisor_hashes` — *"Working tree must match the bound surface (no
+  mid-edit drift)"*. It pins the **current** tree, not a historical review.
+* `remediated_paths_after_head` — *"Named head_commit tree must reproduce every
+  non-remediated path hash"*. Listing a path **declares** that it diverged from
+  the bound head.
+
+So the binding's job is to state what the tree is now and which paths have moved
+since clearance. After R01 it says neither. **Leaving it stale is what makes the
+record false**; updating it is the record telling the truth, and the mechanism
+already carries three such entries.
+
+It grants nothing: every record in that package reads `launchable: false`,
+`clearance_granted: false`, `probe_execution_permitted: false`,
+`live_probe_permitted: false`.
+
+### The amendment
+
+Scope gains: **the evidence records that a repair in scope necessarily
+invalidates, limited to recording the divergence** — updating a pinned digest to
+the repaired file and declaring the path remediated. It does **not** extend to
+granting a capability, flipping any `*_permitted` or `launchable` field, or
+re-issuing a clearance. Those remain operator acts and a stop condition.
+
 ## Non-goals
 
 - Any change under `backend/**`. Goal 0004 owns that and its criteria are settled.

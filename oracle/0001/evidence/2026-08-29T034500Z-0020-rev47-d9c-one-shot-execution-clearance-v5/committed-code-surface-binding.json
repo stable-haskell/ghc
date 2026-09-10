@@ -5,14 +5,25 @@
   "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
   "runner_supervisor_hashes": {
     "d9c_live_attribution_probe.py": "1a5ad538d71b29b554f395111d529c4fc7bf6634862f7cb6334501820e713d12",
-    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "agent_supervisor.py": "a1246e14c6b869f8533805fbe5b25d599ca8a9aa528c2fc5755c7cf6f7be3cb8",
     "d9c_supervision_contract.py": "1ce212aef77f8e9647aa59ef9cb0879891953bff5c4cc250d76236de246e4994",
     "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
   },
   "d9c_one_shot_execution_clearance_sha256": "debf23213357e307c027193b621285606df623335b371640b91588402590e9b4",
   "remediated_paths_after_head": [
+    "scripts/agent_supervisor.py",
     "scripts/d9c_one_shot_execution_clearance.py"
   ],
+  "agent_supervisor_remediation": {
+    "goal": "0021",
+    "finding": "R01",
+    "date": "2026-09-10",
+    "previous_sha256": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "why": "process_group_alive tested only the group LEADER (ps -p <pid>) while its name states a property about the GROUP, so a child that forked a same-group sleeper and exited zero was reported absent while ps still listed the sleeper. Repaired to take a real census.",
+    "declares": "DIVERGENCE ONLY. This records that the path changed after head_commit; it is not a statement that any review examined the repaired content.",
+    "grants": "nothing -- launchable, clearance_granted, probe_execution_permitted and live_probe_permitted all remain false in every record of this package",
+    "evidence": "oracle/0021/evidence/2026-09-10-r01-repair/ and 2026-09-10-clearance-conflict/"
+  },
   "d9c_serial_gate_harness_sha256": "7a19bb08eee31103f0b69eb9463f50f40ed30472376212bc68de59aa90d7dec8",
   "nix_tree_attribution_sha256": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
   "note": "034500Z consumed; sampler fingerprint re-frozen after zero-daemon row-retention fix; capture 78784d49\u2026 immutable; attribution PID\u2194token demotion 045000Z (optional telemetry, not launch blocker).",
