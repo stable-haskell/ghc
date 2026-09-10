@@ -42,6 +42,26 @@ class EnvSanitizeTests(unittest.TestCase):
         out = sanitize_env(env, extra_deny=["CUSTOM_FOO"])
         self.assertNotIn("CUSTOM_FOO", out)
 
+    def test_nix_and_lc_prefixes_do_not_keep_tokens(self) -> None:
+        """R02: NIX_/LC_ must not retain credential-bearing names.
+
+        Positive control: NIX_LDFLAGS still reaches the child (wrapper needs it).
+        """
+        env = {
+            "PATH": "/bin",
+            "NIX_LDFLAGS": "-L/nix/store/x-libiconv/lib",
+            "NIX_CONFIG": "access-tokens = example.invalid=SYNTHETIC",
+            "NIX_TOKEN": "SYNTHETIC",
+            "LC_TOKEN": "SYNTHETIC",
+            "NIX_SECRET": "GONE",
+            "LC_ALL": "C",
+        }
+        out = sanitize_env(env)
+        self.assertEqual(out.get("NIX_LDFLAGS"), "-L/nix/store/x-libiconv/lib")
+        self.assertEqual(out.get("LC_ALL"), "C")
+        for denied in ("NIX_CONFIG", "NIX_TOKEN", "LC_TOKEN", "NIX_SECRET"):
+            self.assertNotIn(denied, out, f"{denied} survived sanitize_env")
+
 
 class R02CredentialBearingPrefixTests(unittest.TestCase):
     """R02, Goal 0021. KEEP_PREFIXES retained NIX_ and LC_ without restriction.
