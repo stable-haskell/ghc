@@ -339,9 +339,37 @@ public final class Verifier {
                 case InvokeInstruction inv -> {
                     int args = inv.typeSymbol().parameterCount()
                              + (inv.opcode() == Opcode.INVOKESTATIC ? 0 : 1);
-                    for (int k = 0; k < args; k++) pop(stk);
+                    // R15, Goal 0021. The argument tags used to be popped and
+                    // DISCARDED, and the result tagged from the DECLARED return
+                    // descriptor alone. So `Object identity(Object)` produced
+                    // OTHER however closure-shaped its argument was, and a
+                    // closure laundered through it became invisible -- the same
+                    // hidden-local defect this verifier rejects, one cast apart.
+                    //
+                    // Provenance through erased references is not modelled here,
+                    // and the class contract says an unmodelled flow is
+                    // UNRESOLVED (fail closed) rather than accepted. So it is
+                    // reported, not silently downgraded. This is deliberately
+                    // conservative: it fires whenever a CLOSURE is consumed by a
+                    // call whose declared return is a reference that is not the
+                    // closure type, because that is exactly when the tag could
+                    // have flowed through unseen.
+                    boolean closureConsumed = false;
+                    for (int k = 0; k < args; k++) {
+                        if (pop(stk) == CLOSURE) closureConsumed = true;
+                    }
                     String rd = inv.typeSymbol().returnType().descriptorString();
-                    if (!"V".equals(rd)) stk.add(tagOfDesc(rd));
+                    if (!"V".equals(rd)) {
+                        int tag = tagOfDesc(rd);
+                        boolean returnsReference = rd.startsWith("L") || rd.startsWith("[");
+                        if (closureConsumed && tag == OTHER && returnsReference) {
+                            return "closure provenance erased through "
+                                 + inv.owner().asInternalName() + "." + inv.name().stringValue()
+                                 + " returning " + rd
+                                 + " (erased-reference provenance is not modelled)";
+                        }
+                        stk.add(tag);
+                    }
                 }
                 case OperatorInstruction op -> {
                     switch (op.opcode()) {

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7662,
+  "file_count": 7666,
   "files": [
     {
       "path": ".envrc",
@@ -35070,6 +35070,21 @@
       "sha256": "fa1091ef9828fe3a223a1c0c82b2a50bab918c71a2c92138c325afe65dab53d8"
     },
     {
+      "path": "oracle/0021/evidence/2026-09-10-r15-repair/REPORT.md",
+      "bytes": 3148,
+      "sha256": "53f91a6cc4b2edb65ebf1ca8d34072554cf959cfeefdc2fc6b2b01409114a1a4"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r15-repair/stack-check.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0021/evidence/2026-09-10-r15-repair/stack-check.log",
+      "bytes": 17438,
+      "sha256": "f5c946017c352b08daf70b7f91cc69bd219603bccf90d0788f804cb55a6175d1"
+    },
+    {
       "path": "oracle/0021/evidence/2026-09-10-reproduction/REPORT.md",
       "bytes": 3273,
       "sha256": "b6ad8d1bd15d36316ee11a43a6f7e7281991318f7cedb3bd695ce5cf243bf9ca"
@@ -36736,13 +36751,13 @@
     },
     {
       "path": "spikes/stack/results/stack-cases.txt",
-      "bytes": 15168,
-      "sha256": "51bbcfd5078d2d8ce7cd66c8547a91e04bcaf253d576483247a782c5e3111b66"
+      "bytes": 15611,
+      "sha256": "7c9354ef98633a15a3206589eb4264aa649951e2879dfda0c60542eff0a33394"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases.java",
-      "bytes": 37441,
-      "sha256": "ea34c4d4415426ae5b9ff6cfbfb7956fd16448ea0b504f89bb0b053feb5bbed7"
+      "bytes": 38687,
+      "sha256": "6e8f107e266db71bbbcd7f48911163b3e03a669597e64823323497c9d2d39646"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Cases2.java",
@@ -36786,13 +36801,18 @@
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/Verifier.java",
-      "bytes": 18781,
-      "sha256": "a8c44697068320a34df749a5038506cd5dbbba5e14cfe25ffd80643dfef9e0ef"
+      "bytes": 20626,
+      "sha256": "09c485c597f36a9e696c2424a6ee891da350b0a9e251f89f6be091cb3ca7814a"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/probe/DeadLocalBlock.java",
       "bytes": 724,
       "sha256": "8d4e03965719eb450870c04b40ae2605b4a69adaed3d4d1942004ac6a8279e50"
+    },
+    {
+      "path": "spikes/stack/src/jvmghc/spike/stack/probe/ErasedLocalBlock.java",
+      "bytes": 1428,
+      "sha256": "132ad79f9bdc688b02172c42a0961956617ff5cc7fbaa0a481b5a79b71075c19"
     },
     {
       "path": "spikes/stack/src/jvmghc/spike/stack/probe/GoodBlock.java",

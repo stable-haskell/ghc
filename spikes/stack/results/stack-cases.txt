@@ -38,6 +38,7 @@ STACK-004  PASS-WITH-BOUND
     PASS  verifier REJECTS HiddenStackBlock (hidden Java-local liveness at a semantic safe point)
     PASS  verifier REJECTS MergeBlock (hidden Java-local liveness at a semantic safe point)
     PASS  unmodelled code (a method with a Java exception handler) is reported UNRESOLVED and not accepted
+    PASS  a closure erased through a helper's Object return is NOT silently accepted -- it is rejected, or reported UNRESOLVED (fail closed)
     PASS  runtime audit rejects an undeclared live handle at a safe point
     NEG  OBSERVED-FAILING  verifier local-liveness rule :: with enforceLocalLiveness=false HiddenLocalBlock is ACCEPTED (findings=0)
     NEG  OBSERVED-FAILING  verifier operand-stack rule :: with enforceOperandStack=false HiddenStackBlock is ACCEPTED (findings=0)
@@ -49,6 +50,7 @@ STACK-004  PASS-WITH-BOUND
     verifier findings per probe class: {GoodBlock=0, DeadLocalBlock=0, HiddenLocalBlock=2, HiddenStackBlock=1, MergeBlock=1}
     fail-closed report: [jvmghc/spike/stack/probe/HandlerBlock.run(Ljvmghc/spike/stack/probe/SafePointApi$Slot;)V: exception handlers not modelled]
     probe classes are ordinary javac output analysed with the pinned JDK 25 Class-File API; no Unsafe, JNI or host stack introspection
+    ErasedLocalBlock findings=0 unresolved=[jvmghc/spike/stack/probe/ErasedLocalBlock.run(Ljvmghc/spike/stack/probe/SafePointApi$Slot;)V @1: closure provenance erased through jvmghc/spike/stack/probe/ErasedLocalBlock.identity returning Ljava/lang/Object; (erased-reference provenance is not modelled)]
     runtime audit message: hidden Java-local liveness at safe point 'bounce': 1 issued handle(s) not recorded in an explicit frame: [hiddenLive#1:CON]
     BOUND  the runtime audit only sees handles generated code DECLARES; a raw reference kept in an undeclared Java local is invisible to it. The load-bearing detector for STACK-004 is the static Class-File verifier, which is demonstrated above on real javac output.
     BOUND  the verifier models straight-line and branching code with no exception handlers; a method with handlers is reported UNRESOLVED (fail closed) rather than accepted. Probe coverage: [GoodBlock, DeadLocalBlock, HiddenLocalBlock, HiddenStackBlock, MergeBlock]

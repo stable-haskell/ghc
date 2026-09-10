@@ -341,6 +341,26 @@ public final class Cases {
         c.note("probe classes are ordinary javac output analysed with the pinned "
                + "JDK 25 Class-File API; no Unsafe, JNI or host stack introspection");
 
+        // R15, Goal 0021. The same hidden local as HiddenLocalBlock, laundered
+        // through a helper returning Object. Return values were classified by
+        // DECLARED descriptor, so identity(Object) yielded OTHER however
+        // closure-shaped its argument was, and the erased local -- live across
+        // the bounce exactly as in HiddenLocalBlock -- was silently ACCEPTED:
+        // 0 findings, 0 unresolved. One cast apart from a probe that is
+        // rejected. The contract says an unmodelled flow is UNRESOLVED, never
+        // accepted; this path was neither.
+        try {
+            Verifier.Result er = Verifier.verify(probes.resolve("ErasedLocalBlock.class"), true, true);
+            boolean silentlyAccepted = !er.rejected() && er.unresolved().isEmpty();
+            c.arch("a closure erased through a helper's Object return is NOT silently "
+                   + "accepted -- it is rejected, or reported UNRESOLVED (fail closed)",
+                   !silentlyAccepted);
+            c.note("ErasedLocalBlock findings=" + er.findings().size()
+                   + " unresolved=" + er.unresolved());
+        } catch (IOException e) {
+            c.unresolved("erased-local probe could not run: " + e);
+        }
+
         // Negative control: delete the rules and the same defects pass silently.
         try {
             Verifier.Result rl = Verifier.verify(probes.resolve("HiddenLocalBlock.class"), false, true);
