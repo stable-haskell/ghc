@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8650,
+  "file_count": 8651,
   "files": [
     {
       "path": ".envrc",
@@ -1946,8 +1946,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 56308,
-      "sha256": "57762a147aec9bcd3056dc497d16043abbb1223b87a8fa4dd652c1b1aff15f72"
+      "bytes": 57848,
+      "sha256": "6b3160797a3a3721f4ca08c58937247cf4ae8e439562857582a3385485085dcf"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -1961,8 +1961,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-      "bytes": 5798,
-      "sha256": "ee542716f8e5eab1534572f5401950a821bfdc2c7d87b57d7363160af32bdd18"
+      "bytes": 6592,
+      "sha256": "8fd9f473bfafff1dea08940c647fa59ea54f06acfb31981cfeb9458e569fe171"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
@@ -42083,6 +42083,11 @@
       "path": "tests/goal0005/test_order.py",
       "bytes": 7212,
       "sha256": "b624c63e10f829fd8df22daef04ac5ded9a0af8ca0a0d47d65b1c9f10243c21b"
+    },
+    {
+      "path": "tests/goal0005/test_register_capacity.py",
+      "bytes": 4229,
+      "sha256": "2b360b88b80458c3a5250304e0c0895784f9e85ac511de08788036caf617cfda"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

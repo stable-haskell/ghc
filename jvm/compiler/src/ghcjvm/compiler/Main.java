@@ -134,8 +134,27 @@ public final class Main {
           System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + v.refusal());
         }
       }
-      Codegen cg = new Codegen(admission, d, verdicts);
-      byte[] cls = cg.compile();
+      // A failure owned by one binding refuses that binding, which is recorded
+      // in the manifest, and the module is emitted again (F4). Each round
+      // refuses one more binding, so this ends.
+      Codegen cg;
+      byte[] cls;
+      while (true) {
+        cg = new Codegen(admission, d, verdicts);
+        try {
+          cls = cg.compile();
+          break;
+        } catch (Codegen.Failure f) {
+          Verdict v = f.owner() == null ? null : verdicts.get(f.owner().key());
+          if (v == null || v.refusal() != null) {
+            throw f;
+          }
+          Verdict refused = new Verdict(v.id(), f.getMessage(), v.refs());
+          verdicts.put(v.id().key(), refused);
+          order.set(order.indexOf(v), refused);
+          System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
+        }
+      }
       entries.put(cg.className + ".class", cls);
       entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
     }

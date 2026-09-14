@@ -77,12 +77,26 @@ final class Codegen {
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
 
-  /** A compile-time failure: the module cannot be emitted at all. */
+  /**
+   * A compile-time failure. With an owner, the top-level binding whose code
+   * cannot be emitted: the compiler refuses that binding and emits the module
+   * again (Goal 0022 finding F4). Without one, the module cannot be emitted.
+   */
   static final class Failure extends Exception {
     @java.io.Serial private static final long serialVersionUID = 1L;
+    private final transient Ident owner;
 
     Failure(String message) {
+      this(message, null);
+    }
+
+    Failure(String message, Ident owner) {
       super(message);
+      this.owner = owner;
+    }
+
+    Ident owner() {
+      return owner;
     }
   }
 
@@ -101,6 +115,9 @@ final class Codegen {
   final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
   private final List<Failure> failures = new ArrayList<>();
 
+  /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
+  private Ident owner;
+
   record Import(Ident id, int arity, List<Rep> argReps) {}
 
   /** A block: its descriptor fields and the code that fills its method. */
@@ -113,11 +130,14 @@ final class Codegen {
     int wordSlots;
     int refSlots;
     java.util.function.Consumer<CodeBuilder> body;
+    /** The top-level binding this block belongs to. */
+    final Ident owner;
 
-    BlockSpec(int label, int kind, String name) {
+    BlockSpec(int label, int kind, String name, Ident owner) {
       this.label = label;
       this.kind = kind;
       this.name = name;
+      this.owner = owner;
     }
   }
 
@@ -235,6 +255,7 @@ final class Codegen {
           }
           Verdict v = verdicts.get(b.binder().id().key());
           if (v.refusal() == null && b.rhs() instanceof Closure) {
+            owner = b.binder().id();
             BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
             entryLabel.put(b.binder().id().key(), spec.label);
           }
@@ -249,6 +270,7 @@ final class Codegen {
             entryBlock(b.binder().id(), cl);
           }
           if (v.refusal() == null && b.rhs() instanceof ConRhs con) {
+            owner = b.binder().id();
             staticDef(b.binder().id(), con);
           }
         }
@@ -280,6 +302,7 @@ final class Codegen {
       if (b.body == null) {
         throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
       }
+      owner = b.owner;
       clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
     }
     if (!failures.isEmpty()) {
@@ -366,7 +389,7 @@ final class Codegen {
   }
 
   private BlockSpec newBlock(int kind, String name) {
-    BlockSpec b = new BlockSpec(blocks.size(), kind, name);
+    BlockSpec b = new BlockSpec(blocks.size(), kind, name, owner);
     blocks.add(b);
     return b;
   }
@@ -476,6 +499,7 @@ final class Codegen {
         paramReps.add(repOf(v, outerLocals));
       }
       int[] lanes = laneCountsOfReps(paramReps);
+      capacity(lanes, "join point " + b.binder().id());
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       Map<String, Join> joinsForBody = new HashMap<>(scope);
@@ -1004,6 +1028,7 @@ final class Codegen {
       paramReps.add(repOf(v, outerLocals));
     }
     int[] lanes = laneCountsOfReps(paramReps);
+    capacity(lanes, "continuation of " + inner.binder().id());
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     Map<String, Join> joins = new HashMap<>(m.joins);
@@ -1224,8 +1249,25 @@ final class Codegen {
     try {
       body.run();
     } catch (Failure f) {
-      failures.add(f);
-      throw new RuntimeException(f);
+      Failure g = owned(f);
+      failures.add(g);
+      throw new RuntimeException(g);
+    }
+  }
+
+  /** {@code f}, attributed to the binding being emitted if it names none. */
+  private Failure owned(Failure f) {
+    return f.owner() != null || owner == null ? f : new Failure(f.getMessage(), owner);
+  }
+
+  /**
+   * A block's register arguments fit each lane (ADR 0012 section 3); otherwise
+   * the enclosing top-level binding is refused (F4, freeze N08).
+   */
+  private void capacity(int[] lanes, String what) throws Failure {
+    if (lanes[0] > Abi.REGISTER_CAPACITY || lanes[1] > Abi.REGISTER_CAPACITY) {
+      throw new Failure(what + " needs more than " + Abi.REGISTER_CAPACITY
+          + " registers per lane for its arguments and free variables", owner);
     }
   }
 
