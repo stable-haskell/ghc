@@ -32,7 +32,7 @@ def java() -> str:
 class RuntimeSelfCheck(unittest.TestCase):
     def test_every_self_check_passes(self) -> None:
         self.assertTrue(RTS_CLASSES.is_dir() and TEST_CLASSES.is_dir(), "run `make jvm` first")
-        r = subprocess.run([java(), "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.SelfCheck"],
+        r = subprocess.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.SelfCheck"],
                            capture_output=True, text=True, timeout=300)
         lines = [line for line in r.stdout.splitlines() if line]
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

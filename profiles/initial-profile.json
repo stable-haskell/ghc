@@ -1,18 +1,30 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "profile_id": "stable-ghc-9.14",
   "source_profile": "stable-ghc-9.14",
-  "jstg_abi": "jstg-0.1-draft",
-  "rts_abi": "ghc-jvm-rts-0.1-draft",
+  "jstg_abi": "jstg-2.0-draft",
+  "rts_abi": "ghc-jvm-rts-0.2-draft",
   "jdk_profile": "jdk-25",
   "classfile_major": 69,
   "machine_model": "jvm64",
   "platform_profile": "pure+ffm-darwin-aarch64",
   "bytecode_library": "jdk-25-classfile-api",
-  "integration_route": "in-tree-backend-hook",
+  "integration_route": "ghc-api-stg-hook",
   "ghc_origin": "https://github.com/stable-haskell/ghc",
   "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
   "bootstrap_ghc": "9.8.4",
   "word_bits": 64,
-  "notes": "Initial host is aarch64-darwin. Pure bytecode is the default execution profile; FFM is declared for later native-FFI work. See ADR 0006 and ADR 0007."
+  "register_capacity": 32,
+  "poll_fuel": 65536,
+  "default_stack_limit_slots": 64000000,
+  "java_lang_allowlist": [
+    "java/lang/Double",
+    "java/lang/Float",
+    "java/lang/Integer",
+    "java/lang/Long",
+    "java/lang/Math",
+    "java/lang/Object",
+    "java/lang/String"
+  ],
+  "notes": "Initial host is aarch64-darwin. Pure bytecode is the default execution profile; FFM is declared for later native-FFI work. See ADR 0006 and ADR 0007. Goal 0022 route: the ghc-jvm-frontend GHC API driver writes JSTG v2 from the oracle's stgToCmmHook (ADR 0010); the Java compiler emits dispatcher classes (ADR 0011) for the ghc-jvm-rts ABI (ADR 0012). register_capacity is per lane; poll_fuel counts backedge polls between yields; default_stack_limit_slots is per lane; java_lang_allowlist is the set of java.lang classes a generated class may name."
 }

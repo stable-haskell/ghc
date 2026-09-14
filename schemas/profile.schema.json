@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/ghc-jvm/profile-v1.schema.json",
-  "title": "GHC-JVM compatibility profile v1",
+  "$id": "https://example.invalid/ghc-jvm/profile-v2.schema.json",
+  "title": "GHC-JVM compatibility profile v2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -15,11 +15,15 @@
     "platform_profile",
     "bytecode_library",
     "integration_route",
-    "ghc_origin"
+    "ghc_origin",
+    "register_capacity",
+    "poll_fuel",
+    "default_stack_limit_slots",
+    "java_lang_allowlist"
   ],
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "profile_id": {
       "type": "string"
@@ -28,10 +32,12 @@
       "type": "string"
     },
     "jstg_abi": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^jstg-[0-9]+\\.[0-9]+(-draft)?$"
     },
     "rts_abi": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^ghc-jvm-rts-[0-9]+\\.[0-9]+(-draft)?$"
     },
     "jdk_profile": {
       "type": "string"
@@ -51,7 +57,8 @@
     "integration_route": {
       "enum": [
         "in-tree-backend-hook",
-        "external-plugin"
+        "external-plugin",
+        "ghc-api-stg-hook"
       ]
     },
     "ghc_origin": {
@@ -65,6 +72,26 @@
     },
     "word_bits": {
       "const": 64
+    },
+    "register_capacity": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "poll_fuel": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "default_stack_limit_slots": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "java_lang_allowlist": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^java/lang/[A-Za-z0-9_$]+$"
+      }
     },
     "notes": {
       "type": "string"

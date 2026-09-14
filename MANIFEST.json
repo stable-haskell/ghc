@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7808,
+  "file_count": 7810,
   "files": [
     {
       "path": ".envrc",
@@ -1068,6 +1068,11 @@
       "path": "jvm/rts/src/ghcjvm/rts/Stop.java",
       "bytes": 808,
       "sha256": "8e2af751114e5d272b9ad2cc2250afece19dad33844b7eeef47db358553ae34b"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
+      "bytes": 940,
+      "sha256": "a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
@@ -36791,8 +36796,8 @@
     },
     {
       "path": "profiles/initial-profile.json",
-      "bytes": 717,
-      "sha256": "59168430bc6e539d5a780cf593e5914face5519147666e65dbecaa8d52af32d0"
+      "bytes": 1397,
+      "sha256": "c094308f4fb85967af3b121db0abd5bcb3a2391660cd783e449b71c5225fe114"
     },
     {
       "path": "schemas/README.md",
@@ -36836,8 +36841,8 @@
     },
     {
       "path": "schemas/profile.schema.json",
-      "bytes": 1371,
-      "sha256": "7845633b375816e89df06d90ff0f730c1c530caeac0b7a07332d2e1158b9a41f"
+      "bytes": 2031,
+      "sha256": "dc619db6d4cba553937ba0065f684f0293c75d661462e043cf3fb4e6fa18b7e5"
     },
     {
       "path": "schemas/source-manifest.schema.json",
@@ -37026,8 +37031,8 @@
     },
     {
       "path": "scripts/verify_sources.py",
-      "bytes": 8770,
-      "sha256": "ae3f6ed610850e75a84519029e39c4ce67dc088bc1c9d20c84370feefc6b05f3"
+      "bytes": 8765,
+      "sha256": "63a3eed6e191a932c02b1869c289c774d6eda20bab4afa323a0b44e58e2753a8"
     },
     {
       "path": "scripts/verify_supervisor_launch.py",
@@ -37695,9 +37700,14 @@
       "sha256": "19054533d043e380f384509010424b03e5f8aa8971c8bb581d83e610d0f036fb"
     },
     {
+      "path": "tests/e2e/test_profile.py",
+      "bytes": 2867,
+      "sha256": "20f6d87a766e93f37fa182d25bad83520bc5937360bf19d3fd5dddf3f8f93d5b"
+    },
+    {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2135,
-      "sha256": "21432b708fd83ee13a9c13e4d478e996ee61fdc41a805881c4f131939bf2479a"
+      "bytes": 2145,
+      "sha256": "59866412ed4d8752237cdff4dc1031d0ae09af943f0d3c96d0d4f20373c662a5"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

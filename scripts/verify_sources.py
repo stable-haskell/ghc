@@ -99,8 +99,8 @@ def check_profile(manifest: dict, profile: dict, errors: list[str]) -> None:
         errors.append("ghc-src origin must be https://github.com/stable-haskell/ghc")
     if not ghc.get("immutable"):
         errors.append("ghc-src must be immutable")
-    if profile.get("integration_route") != "in-tree-backend-hook":
-        errors.append("initial integration_route must be in-tree-backend-hook")
+    if profile.get("integration_route") != "ghc-api-stg-hook":
+        errors.append("integration_route must be ghc-api-stg-hook (ADR 0010)")
     if profile.get("machine_model") != "jvm64":
         errors.append("machine_model must be jvm64")
 
