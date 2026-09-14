@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8006,
+  "file_count": 8007,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 18310,
-      "sha256": "3838c756e2c77da439de95728cf5471a9ee27d556e7066b1238a9d0005dc19fb"
+      "bytes": 18336,
+      "sha256": "48172c10b5aeaec5bff3c264b85ba3f1182a38e0aa1810c4432f32235e73b763"
     },
     {
       "path": "README.md",
@@ -38773,6 +38773,11 @@
       "path": "tests/foundation/test_goal0022_expected.py",
       "bytes": 2756,
       "sha256": "8e33f8b4cc9622cee45e0b04d7165f3d3bb47304fc098fc9a86e9c403718782b"
+    },
+    {
+      "path": "tests/foundation/test_goal0022_make_recipes.py",
+      "bytes": 2440,
+      "sha256": "3a5ae3befe600136fa70390a403bfc9adce18029410374980c9ed8083edcbcc9"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",

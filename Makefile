@@ -146,7 +146,7 @@ agent-status: ## Show active leases and agent run directories
 
 oracle-gcroot: ## Root the Goal 0020 oracle store path under .gcroots/ (path from artifacts/native-ghc/manifest.json)
 	@o=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); \
-	  mkdir -p .gcroots && nix-store --add-root .gcroots/native-ghc-oracle --indirect --realise "$$o"
+	  mkdir -p .gcroots && nix-store --option substitute false --add-root .gcroots/native-ghc-oracle --indirect --realise "$$o"
 
 frontend: ## Build the JSTG v2 frontend against the bound oracle (Goal 0022; --impure only for builtins.storePath)
 	@mkdir -p .build
