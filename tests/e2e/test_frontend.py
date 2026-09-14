@@ -153,6 +153,32 @@ class HookTransparency(unittest.TestCase):
                     self.assertTrue(any("Final STG" in line for line in a), f"{m}: not an STG dump")
                     self.assertEqual(a, b, f"{level} {m}: frontend STG differs from the oracle binary's")
 
+    def test_unique_allocation_flags_act_as_in_the_oracle_binary(self) -> None:
+        """Regression, 2026-09-14: the frontend ignored -dinitial-unique and
+        -dunique-increment. The ghc binary initialises its unique supply from
+        them after parsing flags (ghc/Main.hs:287); the driver did not, so its
+        raw STG differed from the oracle's under those flags. Compared without
+        -dsuppress-uniques, so the uniques themselves are checked.
+        """
+        ghc = oracle() / "bin" / "ghc"
+        perturb = ["-dinitial-unique=987654", "-dunique-increment=13"]
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            srcs = copy_modules(t / "src")
+            flags = ["-O1", *perturb, "-no-link", "-ddump-stg-final", "-ddump-to-file"]
+            fe = run([str(FRONTEND), "--jstg-no-hook", *flags, "-outputdir", str(t / "fe"), *srcs], t / "src")
+            self.assertEqual(fe.returncode, 0, fe.stderr)
+            gh = run([str(ghc), "--make", *flags, "-outputdir", str(t / "gh"), *srcs], t / "src")
+            self.assertEqual(gh.returncode, 0, gh.stderr)
+            plain = run([str(ghc), "--make", "-O1", "-no-link", "-ddump-stg-final", "-ddump-to-file",
+                         "-outputdir", str(t / "plain"), *srcs], t / "src")
+            self.assertEqual(plain.returncode, 0, plain.stderr)
+            # Control: the flags change the oracle binary's uniques at all.
+            self.assertNotEqual(stg_dump(t / "gh" / "C4Rec.dump-stg-final"), stg_dump(t / "plain" / "C4Rec.dump-stg-final"))
+            for m in MODULES:
+                self.assertEqual(stg_dump(t / "fe" / f"{m}.dump-stg-final"), stg_dump(t / "gh" / f"{m}.dump-stg-final"),
+                                 f"{m}: frontend uniques differ from the oracle binary's under {perturb}")
+
     def test_the_dump_comparison_can_fail(self) -> None:
         """Control: the timestamp filter removes only timestamps; -O0 and -O1 dumps still differ."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -45,6 +45,7 @@ import GHC.Platform.Ways (Way (..), hasWay)
 import GHC.StgToCmm (codeGen)
 import GHC.StgToCmm.Config (stgToCmmThisModule)
 import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Unit.Module (moduleName, moduleNameString)
 import GHC.Unit.Module.Graph (mgModSummaries)
 import GHC.Unit.Module.ModSummary (ms_mod_name)
@@ -112,6 +113,10 @@ main = do
     (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
     let refused = refusedFlags df1
     unless (null refused) $ liftIO (usage ("refused flags: " ++ unwords refused))
+    -- As ghc/Main.hs does after parsing flags: without this, -dinitial-unique
+    -- and -dunique-increment are silently ignored (regression test in
+    -- tests/e2e/test_frontend.py).
+    liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     _ <- G.setSessionDynFlags (gopt_set df1 Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
         -- GeneralFlag has Show but no Ord in the pinned GHC: sort by name.

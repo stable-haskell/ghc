@@ -651,8 +651,8 @@
     },
     {
       "path": "frontend/app/Main.hs",
-      "bytes": 6828,
-      "sha256": "a8ac17d3751fab3df3d9bda25eb59af0dd0f75ae55cfced31afe7172fa79282a"
+      "bytes": 7132,
+      "sha256": "366f713e689b02f8decf68e86b61dbc05e657af15bb9fd543301176afb784d92"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Export.hs",
@@ -37231,8 +37231,8 @@
     },
     {
       "path": "tests/e2e/test_frontend.py",
-      "bytes": 10681,
-      "sha256": "9657b36d666e7afbafa42b7d7ee7fe5d21302fc2d10093a0c5408f12e54a752b"
+      "bytes": 12498,
+      "sha256": "9b3ba9566d3a833a756e0c4b696dfff85452a05735b9fd4373903693cd7f142f"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
