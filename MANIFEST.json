@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8652,
+  "file_count": 8653,
   "files": [
     {
       "path": ".envrc",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 8706,
-      "sha256": "f1fb35ebbac748e195591184023e98624ad215521bb881ddf642c26938d569f4"
+      "bytes": 8804,
+      "sha256": "b7e1263609a7e7335881e75ce1558598faf251d3086fdbfa280522dc17b473b0"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -676,8 +676,8 @@
     },
     {
       "path": "frontend/app/Main.hs",
-      "bytes": 7829,
-      "sha256": "131cc76cb96ecf69468fec704091bf12323b6032fbdab790ff686679cb3f766c"
+      "bytes": 8508,
+      "sha256": "ea8898dbb931deecb0e9bb687e686896e143d8554545609e48180bbe1ecac644"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Export.hs",
@@ -42073,6 +42073,11 @@
       "path": "tests/goal0005/test_expected.py",
       "bytes": 6980,
       "sha256": "e3c9b84c224dc9c531b53f1ea12eb3eee634f2c8945650d6233de84e7194cdbd"
+    },
+    {
+      "path": "tests/goal0005/test_frontend_options.py",
+      "bytes": 2912,
+      "sha256": "a301bc8bc21e7dc4edc920b8ae715030fed04d6df078438bbad456e6d41ce536"
     },
     {
       "path": "tests/goal0005/test_negative_tooling.py",

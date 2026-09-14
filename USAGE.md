@@ -103,7 +103,8 @@ ghc-jvm-frontend [--ghc-libdir DIR] --jstg-out DIR [--jstg-no-hook] GHC-FLAGS...
 It compiles like `ghc --make`, always recompiling, and writes
 `DIR/<Module>.jstg.json` per module. `--jstg-no-hook` runs the same driver
 without the export hook. It refuses `-fobject-determinism`, `-prof`, `-g`,
-`-fhpc` and `-j` above 1.
+`-fhpc` and `-j` above 1, on the command line and in any module's `OPTIONS_GHC`
+pragma, where the refusal names the module.
 
 | Status | Meaning |
 |---|---|

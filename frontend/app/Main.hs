@@ -13,6 +13,9 @@
 -- (ADR 0010 §1). @--jstg-no-hook@ runs the same driver without the hook, as the
 -- control for the transparency check.
 --
+-- A refused flag is refused on the command line and in any module's
+-- @OPTIONS_GHC@ pragma, naming the module.
+--
 -- Exit status: 0 success; 1 compilation failed; 2 usage error or refused flag;
 -- 3 a module failed to serialize or produced no document.
 module Main (main) where
@@ -124,6 +127,14 @@ main = do
       installHook dir optArg written failures
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
     G.setTargets targets
+    -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
+    -- which the command line never shows (Goal 0005 freeze section 11, N11).
+    -- A module that does not parse is left to G.load, which reports it.
+    graph0 <- G.handleSourceError (const (pure Nothing)) (Just <$> G.depanal [] False)
+    forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
+      let refusedHere = refusedFlags (ms_hspp_opts ms)
+      unless (null refusedHere) $
+        liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused flags: " ++ unwords refusedHere))
     res <- G.load G.LoadAllTargets
     graph <- G.getModuleGraph
     pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries graph))
