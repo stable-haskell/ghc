@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8007,
+  "file_count": 8009,
   "files": [
     {
       "path": ".envrc",
@@ -37891,13 +37891,13 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 4835,
-      "sha256": "b248c4bbdfc1dd662764b8ca0885f399afcff591fc900855c3d14ab19cea6ad6"
+      "bytes": 4979,
+      "sha256": "958f0b79f3a82ae383df1e76e5a81b907da0c9a0d18ed22ecfd06ab69c7ee507"
     },
     {
       "path": "scripts/goal0022_expected.py",
-      "bytes": 3959,
-      "sha256": "b16d7ac6889d5898c0fbe0a5532ddace527d5d7877a7377bb98ddd9e7960188b"
+      "bytes": 4029,
+      "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
     },
     {
       "path": "scripts/next_goal.py",
@@ -37918,6 +37918,11 @@
       "path": "scripts/owned_process_group_lease.py",
       "bytes": 50196,
       "sha256": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+    },
+    {
+      "path": "scripts/procgroup.py",
+      "bytes": 1285,
+      "sha256": "938cedbdc0908e4627ef50c028bd256cbb384d892b6a7b0d4acc6bd66d45bea0"
     },
     {
       "path": "scripts/resources.py",
@@ -38656,33 +38661,33 @@
     },
     {
       "path": "tests/e2e/test_compiler_regressions.py",
-      "bytes": 5935,
-      "sha256": "933f8725896c95f73291622f18fa1e293b46b963085acad401f44ae6f6d75fa4"
+      "bytes": 6081,
+      "sha256": "217eddd96a62fef2d81d7194c076d7e09af184e8b80928ffafe1b0b1aed552a6"
     },
     {
       "path": "tests/e2e/test_execution.py",
-      "bytes": 16788,
-      "sha256": "0528beedac66b5eac985a8bd686dcf5ad2c4d347893dfb1164ae5d9e3313c296"
+      "bytes": 17014,
+      "sha256": "2a6b5135b29516a326a626eb9bb7b0237eb1ed58c700783bd1e23758d7c49d42"
     },
     {
       "path": "tests/e2e/test_frontend.py",
-      "bytes": 13288,
-      "sha256": "b1aaeae4ceea4b9d44f7299925da02da88d7cd207d8fef58a6b80758b8a6b1be"
+      "bytes": 13436,
+      "sha256": "f8590dc8cf4c8d951fcbe8e75a1f01fdf1bea9517bc8fe7a18cbef0f894fdd1c"
     },
     {
       "path": "tests/e2e/test_jstg_export.py",
-      "bytes": 8836,
-      "sha256": "d3dbfb25b0273059e8e9565398589339f427be88f329bcf0dfda7a6cda95c9a2"
+      "bytes": 8983,
+      "sha256": "3cb38eab880c220fe30bf7aea6706853aa2e3b0d4f12d77ba226c11180a4afa6"
     },
     {
       "path": "tests/e2e/test_profile.py",
-      "bytes": 2867,
-      "sha256": "20f6d87a766e93f37fa182d25bad83520bc5937360bf19d3fd5dddf3f8f93d5b"
+      "bytes": 3015,
+      "sha256": "9115174cd40c929d3084857e12474cd9720bb3009e1b0868828a214f4461b36b"
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2145,
-      "sha256": "59866412ed4d8752237cdff4dc1031d0ae09af943f0d3c96d0d4f20373c662a5"
+      "bytes": 2293,
+      "sha256": "c802a315fc9d128b8e91d4ddfec0a7ed2e99d4c5cfe8a98797bc7b6b0c701496"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
@@ -38828,6 +38833,11 @@
       "path": "tests/foundation/test_pinned_runner_digests_track_the_tree.py",
       "bytes": 2789,
       "sha256": "12a4c61e6edcb47b4749815c8982f99d006569235e64a297e563a70633cea41f"
+    },
+    {
+      "path": "tests/foundation/test_procgroup.py",
+      "bytes": 3398,
+      "sha256": "ed9b2ad2435cb37ffe0669e1ab43b87baa9060c731c56792b506815074714739"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",

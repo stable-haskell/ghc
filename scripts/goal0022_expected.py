@@ -22,10 +22,12 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import procgroup  # noqa: E402  -- a timeout ends the whole process group
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "oracle" / "0022" / "corpus"
@@ -44,12 +46,12 @@ def native_output(program: Path, level: str) -> bytes:
         work = Path(tmp)
         for src in program.glob("*.hs"):
             shutil.copy(src, work / src.name)
-        build = subprocess.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
-                               cwd=work, capture_output=True, text=True, timeout=TIMEOUT)
+        build = procgroup.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
+                              cwd=work, timeout=TIMEOUT)
         if build.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
         arg = (program / "ARGS").read_text(encoding="utf-8").strip()
-        run = subprocess.run([str(work / "prog"), arg], cwd=work, capture_output=True, timeout=TIMEOUT)
+        run = procgroup.run([str(work / "prog"), arg], cwd=work, timeout=TIMEOUT, text=False)
         if run.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: native run exited {run.returncode}")
         return run.stdout

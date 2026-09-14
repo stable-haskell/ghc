@@ -12,12 +12,15 @@ import copy
 import json
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 import jsonschema
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 PROFILE = ROOT / "profiles" / "initial-profile.json"
 SCHEMA = ROOT / "schemas" / "profile.schema.json"
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
@@ -57,7 +60,7 @@ class Profile(unittest.TestCase):
 
     def test_the_profile_equals_the_runtime_constants(self) -> None:
         self.assertTrue(RTS_CLASSES.is_dir() and TEST_CLASSES.is_dir(), "run `make jvm` first")
-        r = subprocess.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.AbiReport"],
+        r = procgroup.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.AbiReport"],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stderr)
         runtime = json.loads(r.stdout)

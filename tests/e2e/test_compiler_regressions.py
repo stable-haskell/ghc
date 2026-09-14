@@ -19,11 +19,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 FIXTURES = ROOT / "tests" / "e2e" / "fixtures" / "review-1215"
 CORPUS = ROOT / "oracle" / "0022" / "corpus"
 EXPECTED = ROOT / "oracle" / "0022" / "expected"
@@ -45,19 +48,19 @@ def compile_program(work: Path, sources: list[Path], level: str) -> tuple[subpro
     src.mkdir(parents=True)
     for s in sources:
         shutil.copy(s, src / s.name)
-    fe = subprocess.run([str(FRONTEND), "--jstg-out", str(docs), level, "-no-link", "-outputdir", str(work / "ghc"),
+    fe = procgroup.run([str(FRONTEND), "--jstg-out", str(docs), level, "-no-link", "-outputdir", str(work / "ghc"),
                          *[s.name for s in sources]], cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
     if fe.returncode != 0:
         raise AssertionError(f"frontend failed:\n{fe.stderr}")
     jar = work / "program.jar"
-    c = subprocess.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)]), "ghcjvm.compiler.Main",
+    c = procgroup.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)]), "ghcjvm.compiler.Main",
                         "--jar", str(jar), *sorted(str(p) for p in docs.glob("*.jstg.json"))],
                        capture_output=True, text=True, timeout=TIMEOUT)
     return c, jar, docs
 
 
 def launch(jar: Path, entry: str, n: str, *options: str) -> subprocess.CompletedProcess:
-    return subprocess.run([java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *options, str(jar), entry, n],
+    return procgroup.run([java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *options, str(jar), entry, n],
                           capture_output=True, text=True, timeout=TIMEOUT)
 
 

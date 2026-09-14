@@ -23,11 +23,14 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 MANIFEST = ROOT / "artifacts" / "native-ghc" / "manifest.json"
 
@@ -51,7 +54,7 @@ def oracle() -> Path:
 
 
 def run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+    return procgroup.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
 
 
 def copy_modules(dst: Path) -> list[str]:

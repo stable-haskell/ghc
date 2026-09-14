@@ -35,6 +35,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 DRIVER = ROOT / "scripts" / "ghc_jvm.py"
 CORPUS = ROOT / "oracle" / "0022" / "corpus"
 EXPECTED = ROOT / "oracle" / "0022" / "expected"
@@ -53,7 +55,7 @@ def build(program: str, level: str) -> tuple[subprocess.CompletedProcess, Path]:
     key = (program, level)
     if key not in _BUILDS:
         out = Path(_WORK.name) / f"{program}{level}"
-        r = subprocess.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", f"{program}.entry",
+        r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", f"{program}.entry",
                             level, *map(str, modules(program))], capture_output=True, text=True, timeout=TIMEOUT)
         _BUILDS[key] = (r, out)
     return _BUILDS[key]
@@ -67,7 +69,7 @@ def jar_of(program: str, level: str, test: unittest.TestCase) -> Path:
 
 def run(jar: Path, program: str, n: str, *options: str) -> subprocess.CompletedProcess:
     """Launch a program with the goal's resource budget: -Xmx1g and a timeout."""
-    return subprocess.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", *options, str(jar), f"{program}.entry", n],
+    return procgroup.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", *options, str(jar), f"{program}.entry", n],
                           capture_output=True, text=True, timeout=TIMEOUT)
 
 
@@ -78,7 +80,7 @@ def args_of(program: str) -> str:
 def javap(jar: Path, class_name: str) -> str:
     home = os.environ.get("JAVA_HOME")
     tool = str(Path(home) / "bin" / "javap") if home else "javap"
-    r = subprocess.run([tool, "-c", "-p", "-classpath", str(jar), class_name], capture_output=True, text=True, timeout=300)
+    r = procgroup.run([tool, "-c", "-p", "-classpath", str(jar), class_name], capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
         raise AssertionError(r.stderr)
     return r.stdout
@@ -307,7 +309,7 @@ class ReproducibleJar(unittest.TestCase):
     def test_two_builds_give_byte_identical_jars(self) -> None:
         first = jar_of("S08Xmod", "-O1", self).read_bytes()
         out = Path(_WORK.name) / "S08Xmod-again"
-        r = subprocess.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", "S08Xmod.entry", "-O1",
+        r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", "S08Xmod.entry", "-O1",
                             *map(str, modules("S08Xmod"))], capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((out / "program.jar").read_bytes(), first)
@@ -318,7 +320,7 @@ class DriverDiagnostics(unittest.TestCase):
     validator refusal is reported, maps to exit 3 and leaves no JAR."""
 
     def test_a_trailing_jvm_flag_is_a_usage_error(self) -> None:
-        r = subprocess.run([sys.executable, str(DRIVER), "run", "--jvm"], capture_output=True, text=True, timeout=60)
+        r = procgroup.run([sys.executable, str(DRIVER), "run", "--jvm"], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("--jvm needs a JVM option", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
@@ -335,6 +337,7 @@ class DriverDiagnostics(unittest.TestCase):
             root = Path(tmp) / "root"
             (root / "scripts").mkdir(parents=True)
             shutil.copy(DRIVER, root / "scripts" / DRIVER.name)
+            shutil.copy(ROOT / "scripts" / "procgroup.py", root / "scripts" / "procgroup.py")
             (root / ".build").symlink_to(ROOT / ".build")
             stub = root / "jstg2"
             stub.mkdir()
@@ -342,7 +345,7 @@ class DriverDiagnostics(unittest.TestCase):
             (stub / "__main__.py").write_text(
                 "import sys\nfor d in sys.argv[1:]:\n    print(d + ': V9.9: #: planted refusal')\nsys.exit(3)\n")
             out = Path(tmp) / "out"
-            r = subprocess.run([sys.executable, str(root / "scripts" / DRIVER.name), "build", "--out", str(out),
+            r = procgroup.run([sys.executable, str(root / "scripts" / DRIVER.name), "build", "--out", str(out),
                                 "--entry", "S01Lit.entry", "-O0", *map(str, modules("S01Lit"))],
                                capture_output=True, text=True, timeout=TIMEOUT)
             self.assertEqual(r.returncode, 3, r.stderr)

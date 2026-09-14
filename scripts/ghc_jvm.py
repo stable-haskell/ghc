@@ -29,8 +29,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import procgroup  # noqa: E402  -- a timeout ends the whole process group
+
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+FRONTEND =ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 TIMEOUT = 1800
@@ -44,7 +47,7 @@ def java() -> str:
 def step(name: str, argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Run one build step. Its output goes to standard error: the validator
     prints its findings on standard output, and a refusal must be visible."""
-    r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+    r = procgroup.run(argv, cwd=cwd, timeout=TIMEOUT)
     sys.stderr.write(r.stdout)
     sys.stderr.write(r.stderr)
     return r
@@ -107,7 +110,8 @@ def run(rest: list[str]) -> int:
     if not RTS_JAR.exists():
         print(f"ghc_jvm: {RTS_JAR} is missing; run `make jvm`", file=sys.stderr)
         return 2
-    return subprocess.run([java(), *jvm_opts, "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *launcher], timeout=TIMEOUT).returncode
+    return procgroup.run([java(), *jvm_opts, "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *launcher], timeout=TIMEOUT,
+                         capture_output=False).returncode
 
 
 def main() -> int:

@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
 EXPECTED_CHECKS = 20
@@ -32,7 +35,7 @@ def java() -> str:
 class RuntimeSelfCheck(unittest.TestCase):
     def test_every_self_check_passes(self) -> None:
         self.assertTrue(RTS_CLASSES.is_dir() and TEST_CLASSES.is_dir(), "run `make jvm` first")
-        r = subprocess.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.SelfCheck"],
+        r = procgroup.run([java(), "-Xmx1g", "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.SelfCheck"],
                            capture_output=True, text=True, timeout=300)
         lines = [line for line in r.stdout.splitlines() if line]
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +27,8 @@ from pathlib import Path
 import jsonschema
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 SCHEMA = ROOT / "schemas" / "jstg-v2.schema.json"
 PROFILE = ROOT / "profiles" / "initial-profile.json"
@@ -47,7 +50,7 @@ def export(work: Path, level: str) -> dict[str, bytes]:
         shutil.copy(p, src / p.name)
     jstg = work / "jstg"
     shutil.rmtree(jstg, ignore_errors=True)
-    r = subprocess.run(
+    r = procgroup.run(
         [str(FRONTEND), "--jstg-out", str(jstg), level, "-no-link", "-outputdir", str(work / "out"),
          *[p.name for p in SOURCES]],
         cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
@@ -132,7 +135,7 @@ def export_one(work: Path, source: Path, *flags: str) -> dict:
     src.mkdir(parents=True, exist_ok=True)
     shutil.copy(source, src / source.name)
     jstg = work / "jstg"
-    r = subprocess.run([str(FRONTEND), "--jstg-out", str(jstg), *flags, "-no-link", "-outputdir", str(work / "out"),
+    r = procgroup.run([str(FRONTEND), "--jstg-out", str(jstg), *flags, "-no-link", "-outputdir", str(work / "out"),
                         source.name], cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
     if r.returncode != 0:
         raise AssertionError(f"frontend exited {r.returncode}: {r.stderr}")
