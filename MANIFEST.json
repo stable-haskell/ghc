@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7814,
+  "file_count": 7815,
   "files": [
     {
       "path": ".envrc",
@@ -601,8 +601,8 @@
     },
     {
       "path": "docs/spec/JSTG-V2.md",
-      "bytes": 15419,
-      "sha256": "5f8421b61f4b39412a3dba71e1a74ec6401a2eae1ee6d4cf92ec5c401b577818"
+      "bytes": 17230,
+      "sha256": "39698f026a7063155cc20b2af32209b57f9004d1709670bc88af6e2efa1b9d61"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -656,13 +656,13 @@
     },
     {
       "path": "frontend/app/Main.hs",
-      "bytes": 7132,
-      "sha256": "366f713e689b02f8decf68e86b61dbc05e657af15bb9fd543301176afb784d92"
+      "bytes": 7829,
+      "sha256": "131cc76cb96ecf69468fec704091bf12323b6032fbdab790ff686679cb3f766c"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Export.hs",
-      "bytes": 21109,
-      "sha256": "1d60c75d107d7536c4fe5d905421a46fba6bb84b87a894b13326b4d98706dccc"
+      "bytes": 21534,
+      "sha256": "fe712742d0adff08bf7014651839bc0e17a1bfdda98a806e1262181a6de5f4b1"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Json.hs",
@@ -1011,8 +1011,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
-      "bytes": 13245,
-      "sha256": "5f879fb19cf944ade12a33dfa53ff8aa085572e31ebc9750c41ab069433a3c39"
+      "bytes": 13846,
+      "sha256": "5c67aaf3138d7e057ba1416db35d4d5cdf003e693753c79b5c9f4e395eb03530"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -36826,8 +36826,8 @@
     },
     {
       "path": "schemas/jstg-v2.schema.json",
-      "bytes": 17165,
-      "sha256": "a25998245d8141435067132b91805cb17e38503b69e7dee22fdd30fb81d6010c"
+      "bytes": 17602,
+      "sha256": "7725cd95c5c37f67fe6a179e16771946f44c45e8c092a1af4a5bccc0fa27f75d"
     },
     {
       "path": "schemas/leases.schema.json",
@@ -37705,6 +37705,11 @@
       "sha256": "55335e393870ba3ba30e11aae65d489c63a97fe7e760e53fbc5e410aabe3c78a"
     },
     {
+      "path": "tests/e2e/fixtures/review-1215/R3Options/R3Options.hs",
+      "bytes": 352,
+      "sha256": "3b754ebf7edc8500926e99e16988c87904151f4f06a82c4a8ba9500213171562"
+    },
+    {
       "path": "tests/e2e/test_compiler_regressions.py",
       "bytes": 5935,
       "sha256": "933f8725896c95f73291622f18fa1e293b46b963085acad401f44ae6f6d75fa4"
@@ -37716,8 +37721,8 @@
     },
     {
       "path": "tests/e2e/test_jstg_export.py",
-      "bytes": 5554,
-      "sha256": "19054533d043e380f384509010424b03e5f8aa8971c8bb581d83e610d0f036fb"
+      "bytes": 8836,
+      "sha256": "d3dbfb25b0273059e8e9565398589339f427be88f329bcf0dfda7a6cda95c9a2"
     },
     {
       "path": "tests/e2e/test_profile.py",
@@ -37851,8 +37856,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 16466,
-      "sha256": "fe4db1685cf0a84580d56f43811ce3fc17d484895adc787e0a2c6fc206c8724d"
+      "bytes": 16593,
+      "sha256": "bc7a78416b1b1dd6c0dff87bb8f6b93e9cd80a1acdeed3d6d96f2816c979af70"
     },
     {
       "path": "tests/foundation/test_oracle.py",

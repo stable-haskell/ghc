@@ -34,7 +34,7 @@ the value they parse to.
 
 **V1.2 — top-level keys.** The document is an object with exactly these keys:
 `bindings`, `constructors`, `externals`, `format`, `module`, `opt`,
-`opt_flags`, `producer`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
+`opt_flags`, `producer`, `profile`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
 `version` is `"2.0-draft"`; a reader refuses any other version.
 
 **V1.3 — not v1.** A v2 reader refuses an input that is not a JSON object,
@@ -49,9 +49,16 @@ reader refuses a v2 document by its first line (`docs/spec/JSTG-V1.md` R1.2).
 non-empty. `name` is the dotted module name; `unit` is the unit id string
 (`main` for the program being compiled).
 
-**V2.3 — optimisation.** `opt` is the last `-O` argument the producer saw, or
-`"-O0"`. `opt_flags` is an array of strings, sorted and without duplicates: the
-names of GHC's optimisation-level switches that were on.
+**V2.3 — flags.** `opt` is the last `-O` argument on the producer's command
+line, or `"-O0"`; it does not see `OPTIONS_GHC`. `opt_flags` is an array of
+strings, sorted and without duplicates: the names, as GHC's `Show` instance
+writes them, of every general flag (`GeneralFlag`) that is on in the module's
+effective flags — the command line together with the module's `OPTIONS_GHC`
+pragmas.
+
+**Bound.** Settings that are not general flags, such as `-fmax-worker-args=N`,
+are not recorded. `-dinitial-unique` and `-dunique-increment` do not change a
+document (`oracle/0022/evidence/2026-09-14-unique-perturbation/`).
 
 **V2.4 — known features.** `requires` is an array of feature names, sorted and
 without duplicates, each from this set:
@@ -68,6 +75,12 @@ without duplicates, each from this set:
 
 **V2.5 — exact features.** `requires` lists exactly the features whose
 constructs occur in the document.
+
+**V2.6 — profile.** `profile` is `{"jstg_abi": string, "machine_model": string,
+"profile_id": string, "source_profile": string, "word_bits": number}`: the
+producer's part of the ADR 0006 profile tuple, with the values of
+`profiles/initial-profile.json`. `jstg_abi` is `"jstg-"` followed by `version`.
+A reader refuses a profile it was not built for.
 
 ## 3. Identities
 
@@ -159,7 +172,10 @@ A top-level `BIND` is `{"binder": TOPBINDER, "rhs": RHS}`.
 
 **V5.3 — closures.** A closure right-hand side has the keys `args` (array of
 `BINDER`), `body` (`EXPR`), `ccs`, `free` (array of identities), `kind`
-(`"closure"`), `update`, and optionally `type_reps` (`REPS`). `update` is one of
+(`"closure"`), `update`, and optionally `type_reps` (`REPS`): the representation
+of the closure's result type, which `StgRhsClosure` records
+(`GHC/Stg/Syntax.hs`), present only when GHC gives that type a representation.
+`update` is one of
 `reentrant`, `updatable`, `single-entry`, `jumped-to`. `ccs` is one of
 `current`, `dont-care`, `caf`, `singleton`.
 
@@ -185,10 +201,10 @@ An expression `EXPR` is an object with key `e`:
 **V6.1 — keys.** An expression has exactly the keys its `e` names.
 
 **V6.2 — constructor applications.** In `con`, `arg_reps` is copied from GHC's
-`StgConApp`. GHC fills it only where unarisation rewrote an unboxed sum, and
-leaves it empty otherwise (Note [Representations in StgConApp] in
-`GHC.Stg.Unarise`). It is either empty or has one element per element of
-`args`.
+`StgConApp`. In codegen-input STG it is always empty: the unariser writes `[]`
+at every `StgConApp` it builds (`GHC/Stg/Unarise.hs`, lines 579 and 1167, pinned
+revision). A reader refuses a non-empty `arg_reps`. Each argument's own
+representation decides its lane.
 
 **V6.3 — operations.** `OP` is one of:
 
@@ -248,19 +264,28 @@ A `value` fits its `type`: `int` and `int64` in signed 64 bits, `int8` to
 **V9.1 — constructors.** `constructors` is sorted by the canonical rendering of
 `id`, without duplicates. An entry is `{"id": CONSTRUCTOR, "rep_arity": number,
 "tag": number, "tycon": TYCON}` plus exactly one of `field_reps` (`REPS`) or
-`unboxed` (`tuple` or `sum`). `tag` is at least 1. Every constructor identity
-used in the document appears.
+`unboxed` (`tuple` or `sum`). `tag` is at least 1. `rep_arity` is GHC's
+`dataConRepArity`; `field_reps` concatenates the representations of the
+constructor's representation argument types, so no relation between their
+lengths is required. Every constructor identity used by a `con` expression, a
+`data` alternative or a constructor right-hand side appears. The constructor
+lists inside `tycons` entries (V9.2) are exempt: they name every constructor of
+the type, described or not.
 
 **V9.2 — type constructors.** `tycons` is sorted by the canonical rendering of
 `id`, without duplicates. An entry is `{"constructors": [{"id": CONSTRUCTOR,
 "tag": number}, …], "id": TYCON}`, with tags 1, 2, …, n in order. Every type
-constructor identity used in the document appears.
+constructor identity used in the document appears. A type constructor is used
+when it is the `tycon` of an `alg` alternative type or of a `constructors`
+entry. An entry that nothing uses is allowed.
 
 **V9.3 — agreement.** A constructor entry's `tycon` lists that constructor with
 the same `tag`.
 
 **V9.4 — externals.** An entry is `{"arity": number, "details": DETAILS, "id":
-IDENTITY, "lf": LF}` and optionally `reps` (`REPS`). `LF` is one of `function`,
+IDENTITY, "lf": LF}` and optionally `reps` (`REPS`), which is absent exactly when
+GHC gives the identifier's type no representation (`typePrimRep_maybe` is
+`Nothing`). `LF` is one of `function`,
 `thunk`, `constructor`, `unknown`, `unlifted`, `let-no-escape`, `absent`.
 `DETAILS` is one of `con-worker`, `con-wrapper`, `record-selector`, `class-op`,
 `primop`, `foreign`, `other`.
@@ -284,7 +309,7 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `StgRhsCon` type | dropped: GHC keeps it only to rewrite the right-hand side into a closure |
 | `StgApp` | `app` |
 | `StgLit` | `lit` |
-| `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (as GHC gives it: empty unless unarisation rewrote a sum) |
+| `StgConApp` constructor, arguments, representations | `con`, `args`, `arg_reps` (always empty in codegen-input STG, V6.2) |
 | `StgConApp` `ConstructorNumber` | dropped: as for `StgRhsCon` |
 | `StgOpApp` operation, arguments, result type | `op`, `args`, `result_reps` |
 | `StgCase` | `case` |
@@ -306,7 +331,9 @@ Every constructor of the pinned STG syntax and literal types, and where it goes.
 | `LitLabel` | `label` (feature `ffi`) |
 | binder `Id` | identity (§3), `reps`, and `exported` at top level; all other `IdInfo` is dropped |
 | referenced `DataCon` | `constructors` entry |
-| referenced and local algebraic `TyCon` | `tycons` entry |
+| referenced `TyCon` | `tycons` entry |
+| local algebraic `TyCon` that is neither a class nor a newtype | `tycons` entry, and a `constructors` entry for each of its constructors |
+| local class or newtype `TyCon` not otherwise referenced | dropped: codegen-input STG does not use it |
 | referenced imported `Id` | `externals` entry: `arity`, `lf` (from its lambda-form info), `details`, `reps` |
 
 ## 11. Determinism

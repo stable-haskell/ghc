@@ -57,7 +57,9 @@ public final class Reader {
   private Reader() {}
 
   private static final Set<String> TOP_KEYS =
-      Set.of("bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "requires", "tycons", "version");
+      Set.of("bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version");
+
+  private static final Set<String> PROFILE_KEYS = Set.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
 
   public static Doc read(byte[] bytes) throws Refused {
     Map<String, Object> top = obj(Json.parse(bytes), "document");
@@ -67,6 +69,13 @@ public final class Reader {
     }
     if (!ghcjvm.rts.Abi.JSTG_ABI.equals("jstg-" + get(top, "version", "document"))) {
       throw new Refused("V1.2: unsupported version " + get(top, "version", "document"));
+    }
+    Map<String, Object> profile = obj(get(top, "profile", "document"), "profile");
+    exactKeys(profile, PROFILE_KEYS, "profile");
+    if (!ghcjvm.rts.Abi.JSTG_ABI.equals(get(profile, "jstg_abi", "profile"))
+        || !"jvm64".equals(get(profile, "machine_model", "profile"))
+        || num(get(profile, "word_bits", "profile"), "word_bits") != 64) {
+      throw new Refused("V2.6: this compiler was not built for profile " + Json.render(profile));
     }
     Map<String, Object> module = obj(get(top, "module", "document"), "module");
     List<String> requires = new ArrayList<>();

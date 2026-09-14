@@ -9,8 +9,10 @@
 - No document carries a GHC unique: identities have only the keys spec
   section 3 allows, which the schema enforces.
 
-The scope, ordinal and identity-uniqueness rules (spec V3, V4) are the
-independent validator's job; its suite covers them.
+The corpus is the Goal 0002 corpus (C1-C6) and every program module of the
+frozen Goal 0022 corpus. The scope, ordinal and identity-uniqueness rules
+(spec V3, V4) are the independent validator's job (`jstg2/`, AC4), not this
+suite's.
 """
 from __future__ import annotations
 
@@ -26,8 +28,13 @@ import jsonschema
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 SCHEMA = ROOT / "schemas" / "jstg-v2.schema.json"
+PROFILE = ROOT / "profiles" / "initial-profile.json"
+FIXTURES = ROOT / "tests" / "e2e" / "fixtures" / "review-1215"
 CORPUS = ROOT / "oracle" / "0002" / "corpus"
-MODULES = ["C1Prim", "C2Data", "C3Clos", "C4Rec", "C5Unar", "C6Xmod"]
+CORPUS_0022 = ROOT / "oracle" / "0022" / "corpus"
+SOURCES = [CORPUS / f"{m}.hs" for m in ["C1Prim", "C2Data", "C3Clos", "C4Rec", "C5Unar", "C6Xmod"]] + sorted(
+    p for p in CORPUS_0022.glob("*/*.hs") if p.name != "Main.hs")
+MODULES = [p.stem for p in SOURCES]
 LEVELS = ["-O0", "-O1"]
 TIMEOUT = 600
 
@@ -36,13 +43,13 @@ def export(work: Path, level: str) -> dict[str, bytes]:
     """Export the corpus at fixed paths under `work` and return name -> bytes."""
     src = work / "src"
     src.mkdir(parents=True, exist_ok=True)
-    for m in MODULES:
-        shutil.copy(CORPUS / f"{m}.hs", src / f"{m}.hs")
+    for p in SOURCES:
+        shutil.copy(p, src / p.name)
     jstg = work / "jstg"
     shutil.rmtree(jstg, ignore_errors=True)
     r = subprocess.run(
         [str(FRONTEND), "--jstg-out", str(jstg), level, "-no-link", "-outputdir", str(work / "out"),
-         *[f"{m}.hs" for m in MODULES]],
+         *[p.name for p in SOURCES]],
         cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
     if r.returncode != 0:
         raise AssertionError(f"frontend exited {r.returncode}: {r.stderr}")
@@ -111,11 +118,64 @@ class DocumentsAreWellFormed(unittest.TestCase):
         self.assertTrue(any(True for _ in self.validator.iter_errors(doc)))
 
     def test_the_canonical_check_refuses_reordered_keys(self) -> None:
-        """Control: a document with its keys out of order is not canonical."""
+        """Control: the canonical check used above fails on bytes whose keys are out of order."""
         data = next(iter(self.docs.values()))
         value = json.loads(data)
         shuffled = json.dumps(dict(reversed(list(value.items()))), separators=(",", ":"), ensure_ascii=False).encode()
-        self.assertNotEqual(shuffled, canonical(value))
+        with self.assertRaises(AssertionError):
+            self.assertEqual(shuffled, canonical(json.loads(shuffled)))
+
+
+def export_one(work: Path, source: Path, *flags: str) -> dict:
+    """Export one module with the given flags and return its parsed document."""
+    src = work / "src"
+    src.mkdir(parents=True, exist_ok=True)
+    shutil.copy(source, src / source.name)
+    jstg = work / "jstg"
+    r = subprocess.run([str(FRONTEND), "--jstg-out", str(jstg), *flags, "-no-link", "-outputdir", str(work / "out"),
+                        source.name], cwd=src, capture_output=True, text=True, timeout=TIMEOUT)
+    if r.returncode != 0:
+        raise AssertionError(f"frontend exited {r.returncode}: {r.stderr}")
+    return json.loads((jstg / f"{source.stem}.jstg.json").read_bytes())
+
+
+class HeaderRecordsTheEffectiveFlagsAndProfile(unittest.TestCase):
+    """Regression, periodic review of c6d5c74d (R3): `opt_flags` came from the
+    command line, so a module's `OPTIONS_GHC` and general flags outside the
+    optimisation levels were not recorded, and the header had no profile
+    tuple (ADR 0010 section 3). Spec V2.3 and V2.6."""
+
+    S01 = CORPUS_0022 / "S01Lit" / "S01Lit.hs"
+
+    def test_options_ghc_decides_the_recorded_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = FIXTURES / "R3Options" / "R3Options.hs"
+            at_o1 = export_one(Path(tmp) / "a", source, "-O1")
+            at_o0 = export_one(Path(tmp) / "b", source, "-O0")
+            self.assertEqual(at_o1["opt"], "-O1")
+            self.assertEqual(at_o1["opt_flags"], at_o0["opt_flags"])
+
+    def test_without_a_pragma_the_levels_record_different_flags(self) -> None:
+        """Control: the flag comparison above can fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            at_o1 = export_one(Path(tmp) / "a", self.S01, "-O1")
+            at_o0 = export_one(Path(tmp) / "b", self.S01, "-O0")
+            self.assertNotEqual(at_o1["opt_flags"], at_o0["opt_flags"])
+
+    def test_a_general_flag_outside_the_optimisation_levels_is_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = export_one(Path(tmp) / "a", self.S01, "-O0")
+            flagged = export_one(Path(tmp) / "b", self.S01, "-O0", "-dno-typeable-binds")
+            self.assertNotIn("Opt_NoTypeableBinds", plain["opt_flags"])
+            self.assertIn("Opt_NoTypeableBinds", flagged["opt_flags"])
+
+    def test_the_profile_header_equals_the_profile(self) -> None:
+        profile = json.loads(PROFILE.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = export_one(Path(tmp), self.S01, "-O0")
+        keys = ("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits")
+        self.assertEqual(doc["profile"], {k: profile[k] for k in keys})
+        self.assertEqual(doc["profile"]["jstg_abi"], "jstg-" + doc["version"])
 
 
 if __name__ == "__main__":

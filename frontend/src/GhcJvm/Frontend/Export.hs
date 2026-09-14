@@ -139,6 +139,18 @@ failWith msg = do
 
 -- ---------------------------------------------------------------------------
 
+-- | The producer's part of the ADR 0006 profile tuple (spec V2.6).
+-- tests/e2e/test_jstg_export.py checks it against profiles/initial-profile.json.
+profileJ :: J
+profileJ =
+  obj
+    [ ("profile_id", JStr "stable-ghc-9.14")
+    , ("source_profile", JStr "stable-ghc-9.14")
+    , ("jstg_abi", JStr "jstg-2.0-draft")
+    , ("machine_model", JStr "jvm64")
+    , ("word_bits", JNum 64)
+    ]
+
 exportModule :: ExportInput -> Either [String] J
 exportModule ei = case reverse (stErr final) of
   [] -> Right doc
@@ -161,6 +173,7 @@ exportModule ei = case reverse (stErr final) of
           , ("module", obj [("unit", JStr unit), ("name", JStr modName)])
           , ("opt", JStr (eiOpt ei))
           , ("opt_flags", JArr (map JStr (eiOptFlags ei)))
+          , ("profile", profileJ)
           , ("requires", JArr (map JStr (S.toAscList (stFeat s))))
           , ("bindings", JArr items)
           , ("constructors", JArr (M.elems (stCons s)))

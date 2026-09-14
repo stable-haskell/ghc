@@ -32,7 +32,7 @@ import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 import qualified GHC as G
 import GHC.Driver.Env (hsc_hooks, hsc_logger, hsc_tmpfs)
 import GHC.Driver.Hooks (Hooks (..))
-import GHC.Driver.Monad (getSession, modifySession)
+import GHC.Driver.Monad (getSession, modifySession, reflectGhc, reifyGhc)
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
@@ -40,15 +40,15 @@ import GHC.Driver.Session
   , gopt
   , gopt_set
   )
-import GHC.Driver.DynFlags (optLevelFlags)
 import GHC.Platform.Ways (Way (..), hasWay)
+import GHC.Types.SourceFile (HscSource (..))
 import GHC.StgToCmm (codeGen)
 import GHC.StgToCmm.Config (stgToCmmThisModule)
 import GHC.Types.SrcLoc (noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Unit.Module (moduleName, moduleNameString)
 import GHC.Unit.Module.Graph (mgModSummaries)
-import GHC.Unit.Module.ModSummary (ms_mod_name)
+import GHC.Unit.Module.ModSummary (ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
 import GHC.Version (cProjectVersion)
 
 import GhcJvm.Frontend.Export
@@ -119,11 +119,9 @@ main = do
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
     _ <- G.setSessionDynFlags (gopt_set df1 Opt_ForceRecomp)
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
-        -- GeneralFlag has Show but no Ord in the pinned GHC: sort by name.
-        optOn = nubSort (map show [f | (_, f) <- optLevelFlags, gopt f df1])
     forM_ outDir $ \dir -> do
       liftIO (createDirectoryIfMissing True dir)
-      installHook dir optArg optOn written failures
+      installHook dir optArg written failures
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
     G.setTargets targets
     res <- G.load G.LoadAllTargets
@@ -145,24 +143,36 @@ isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2
 nubSort :: Ord a => [a] -> [a]
 nubSort = concatMap (take 1) . group . sort
 
-installHook :: FilePath -> String -> [String] -> IORef [String] -> IORef [(String, [String])] -> G.Ghc ()
-installHook dir optArg optOn written failures = do
+-- | Every general flag that is on, by GHC's Show name, sorted (spec V2.3).
+-- GeneralFlag has Show and Enum but no Ord in the pinned GHC: sort by name.
+generalFlagsOn :: DynFlags -> [String]
+generalFlagsOn df = nubSort [show f | f <- [toEnum 0 ..], gopt f df]
+
+installHook :: FilePath -> String -> IORef [String] -> IORef [(String, [String])] -> G.Ghc ()
+installHook dir optArg written failures = do
   env <- getSession
+  session <- reifyGhc pure
   let logger = hsc_logger env
       tmpfs = hsc_tmpfs env
       hook cfg ipm tycons ccs binds = do
         let this = stgToCmmThisModule cfg
             name = moduleNameString (moduleName this)
-            input = ExportInput this optArg optOn cProjectVersion frontendVersion tycons binds
-        liftIO $ case exportModule input of
-          Left msgs -> modifyIORef' failures ((name, msgs) :)
-          Right doc -> do
-            let final = dir </> (name ++ ".jstg.json")
-                tmp = final ++ ".tmp"
-            withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
-            renameFile tmp final
-            modifyIORef' written (name :)
+        -- The module's effective flags, with its OPTIONS_GHC, are those of its
+        -- summary; `load` puts the module graph in the session before it
+        -- compiles (GHC.Driver.Make).
+        graph <- liftIO (reflectGhc G.getModuleGraph session)
+        liftIO $ case [ms | ms <- mgModSummaries graph, ms_mod ms == this, ms_hsc_src ms == HsSrcFile] of
+          [ms] -> writeDocument name (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion frontendVersion tycons binds)
+          found -> modifyIORef' failures ((name, ["expected one module summary, found " ++ show (length found)]) :)
         fst <$> codeGen logger tmpfs cfg ipm tycons ccs binds
+      writeDocument name input = case exportModule input of
+        Left msgs -> modifyIORef' failures ((name, msgs) :)
+        Right doc -> do
+          let final = dir </> (name ++ ".jstg.json")
+              tmp = final ++ ".tmp"
+          withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
+          renameFile tmp final
+          modifyIORef' written (name :)
   modifySession $ \e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}}
 
 -- Silence an unused-import warning on platforms where throwIO is not needed.

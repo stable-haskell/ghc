@@ -5,7 +5,7 @@
   "description": "Structure only (docs/spec/JSTG-V2.md sections 2 and 5-9). The spec is normative where the two differ. Canonical bytes, identities, ordinals, scope, table agreement and exact features are semantic rules checked by jstg2/.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "requires", "tycons", "version"],
+  "required": ["bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"],
   "properties": {
     "format": {"const": "jstg"},
     "version": {"const": "2.0-draft"},
@@ -23,6 +23,18 @@
     },
     "opt": {"type": "string"},
     "opt_flags": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits"],
+      "properties": {
+        "jstg_abi": {"const": "jstg-2.0-draft"},
+        "machine_model": {"const": "jvm64"},
+        "profile_id": {"type": "string"},
+        "source_profile": {"type": "string"},
+        "word_bits": {"const": 64}
+      }
+    },
     "requires": {
       "type": "array",
       "uniqueItems": true,
