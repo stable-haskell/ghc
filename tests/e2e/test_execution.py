@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0022 AC5-AC10: the skeleton corpus through the whole path.
+
+Every program is built by `scripts/ghc_jvm.py build`: frontend, validator,
+compiler and link check. The driver has no way to skip the validator.
+
+- AC5  every positive program at -O0 and -O1 prints its frozen native output.
+- AC6  S04Deep and S05Mutual at depth 1,000,000 pass under -Xss256k and under
+       -Xint; no run raises StackOverflowError; recursion past an explicit
+       small stack limit ends in the typed stack-limit fault (N6).
+- AC7  S06Tuple's block methods allocate nothing; S07Data's do (control).
+- AC8  N01-N05 are refused at link, naming the binding and the reason, and no
+       JAR remains; S10Unused links and runs (AC5).
+- AC9  the generated classes run under -Xverify:all; a missing identity and an
+       arity mismatch in a tampered manifest are refused before any block runs.
+- AC10 no generated method writes a static field, or a field of a generated
+       class outside a constructor (with a planted control); S03Loop yields at
+       least once per fuel interval; S04Deep and S06Tuple pass under the
+       live-extent check.
+
+Builds are cached per program and level in one temporary directory for the run.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DRIVER = ROOT / "scripts" / "ghc_jvm.py"
+CORPUS = ROOT / "oracle" / "0022" / "corpus"
+EXPECTED = ROOT / "oracle" / "0022" / "expected"
+LEVELS = ("-O0", "-O1")
+POSITIVE = sorted(p.name for p in CORPUS.iterdir() if p.is_dir() and p.name.startswith("S"))
+TIMEOUT = 900
+_WORK = tempfile.TemporaryDirectory()
+_BUILDS: dict[tuple[str, str], tuple[subprocess.CompletedProcess, Path]] = {}
+
+
+def modules(program: str) -> list[Path]:
+    return sorted(p for p in (CORPUS / program).glob("*.hs") if p.name != "Main.hs")
+
+
+def build(program: str, level: str) -> tuple[subprocess.CompletedProcess, Path]:
+    key = (program, level)
+    if key not in _BUILDS:
+        out = Path(_WORK.name) / f"{program}{level}"
+        r = subprocess.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", f"{program}.entry",
+                            level, *map(str, modules(program))], capture_output=True, text=True, timeout=TIMEOUT)
+        _BUILDS[key] = (r, out)
+    return _BUILDS[key]
+
+
+def jar_of(program: str, level: str, test: unittest.TestCase) -> Path:
+    r, out = build(program, level)
+    test.assertEqual(r.returncode, 0, f"{program} {level} build failed:\n{r.stderr}")
+    return out / "program.jar"
+
+
+def run(jar: Path, program: str, n: str, *options: str) -> subprocess.CompletedProcess:
+    """Launch a program with the goal's resource budget: -Xmx1g and a timeout."""
+    return subprocess.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", *options, str(jar), f"{program}.entry", n],
+                          capture_output=True, text=True, timeout=TIMEOUT)
+
+
+def args_of(program: str) -> str:
+    return (CORPUS / program / "ARGS").read_text(encoding="utf-8").strip()
+
+
+def javap(jar: Path, class_name: str) -> str:
+    home = os.environ.get("JAVA_HOME")
+    tool = str(Path(home) / "bin" / "javap") if home else "javap"
+    r = subprocess.run([tool, "-c", "-p", "-classpath", str(jar), class_name], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return r.stdout
+
+
+def methods(listing: str) -> dict[str, list[str]]:
+    """Method name -> instruction lines, from `javap -c -p`.
+
+    javap prints a constructor under its qualified class name; it is keyed
+    as `<init>`.
+    """
+    out: dict[str, list[str]] = {}
+    current = None
+    for line in listing.splitlines():
+        m = re.match(r"^  (?:[\w<>\[\]$.]+ )*([\w<>$.]+)\(.*\);$", line)
+        if m:
+            current = "<init>" if "." in m.group(1) else m.group(1)
+            out[current] = []
+        elif current and re.match(r"^\s+\d+: ", line):
+            out[current].append(line.strip())
+    return out
+
+
+def allocations(listing: str) -> list[str]:
+    return [f"{name}: {ins}" for name, body in methods(listing).items() if re.fullmatch(r"b\d+", name)
+            for ins in body if re.search(r"\b(new|newarray|anewarray|multianewarray)\b", ins)]
+
+
+def hidden_state(listing: str) -> list[str]:
+    bad = []
+    for name, body in methods(listing).items():
+        for ins in body:
+            if "putstatic" in ins:
+                bad.append(f"{name}: {ins}")
+            if name != "<init>" and re.search(r"putfield\s+#\d+\s+// Field (?!ghcjvm/rts/)", ins):
+                bad.append(f"{name}: {ins}")
+    return bad
+
+
+def module_classes(jar: Path) -> list[str]:
+    with zipfile.ZipFile(jar) as z:
+        return sorted(n[:-len(".class")].replace("/", ".") for n in z.namelist() if n.endswith(".class"))
+
+
+class Execution(unittest.TestCase):
+    def test_every_positive_program_matches_its_native_output(self) -> None:
+        self.assertEqual(len(POSITIVE), 10)
+        for program in POSITIVE:
+            for level in LEVELS:
+                with self.subTest(program=program, level=level):
+                    jar = jar_of(program, level, self)
+                    r = run(jar, program, args_of(program))
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout.encode(), (EXPECTED / f"{program}{level}.out").read_bytes())
+
+    def test_a_wrong_output_would_be_seen(self) -> None:
+        """Control: the comparison distinguishes programs."""
+        self.assertNotEqual((EXPECTED / "S01Lit-O0.out").read_bytes(), (EXPECTED / "S04Deep-O0.out").read_bytes())
+
+
+class JavaStackIndependence(unittest.TestCase):
+    def test_deep_recursion_needs_no_java_stack(self) -> None:
+        for program in ("S04Deep", "S05Mutual"):
+            for level in LEVELS:
+                jar = jar_of(program, level, self)
+                for jvm in (["--jvm", "-Xss256k"], ["--jvm", "-Xint", "--jvm", "-Xss256k"]):
+                    with self.subTest(program=program, level=level, jvm=jvm):
+                        r = run(jar, program, "1000000", *jvm)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        self.assertNotIn("StackOverflowError", r.stderr)
+                        self.assertEqual(r.stdout.encode(), (EXPECTED / f"{program}{level}.out").read_bytes())
+
+    def test_recursion_past_the_stack_limit_is_a_typed_fault(self) -> None:
+        jar = jar_of("S04Deep", "-O1", self)
+        r = run(jar, "S04Deep", "1000000", "--stack-limit", "1000")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("stack limit exceeded", r.stderr)
+        self.assertNotIn("StackOverflowError", r.stderr)
+
+
+class NoAbiTuple(unittest.TestCase):
+    def test_unboxed_tuple_paths_allocate_nothing(self) -> None:
+        for level in LEVELS:
+            jar = jar_of("S06Tuple", level, self)
+            with self.subTest(level=level):
+                listing = javap(jar, "hs.main.S06Tuple")
+                self.assertTrue(any(re.fullmatch(r"b\d+", name) for name in methods(listing)), "no block methods scanned")
+                self.assertEqual(allocations(listing), [])
+
+    def test_the_allocation_scan_sees_constructor_allocation(self) -> None:
+        """Control: S07Data allocates constructors in its block methods."""
+        jar = jar_of("S07Data", "-O1", self)
+        self.assertTrue(any("ghcjvm/rts/Con" in a for a in allocations(javap(jar, "hs.main.S07Data"))))
+
+
+REFUSALS = {
+    "N01Thunk": ("N01Thunk.table", "updatable"),
+    "N02Unknown": ("N02Unknown.entry", "used as a value"),
+    "N03Foreign": ("N03Foreign.entry", "foreign operation labs"),
+    "N04Base": ("N04Base.entry", "not in the program"),
+    "N05Cycle": ("cyclic top-level constructors", "N05Cycle.ring"),
+}
+
+
+class Refusals(unittest.TestCase):
+    def test_negative_programs_are_refused_at_link_and_leave_no_jar(self) -> None:
+        for program, (binding, reason) in REFUSALS.items():
+            for level in (CORPUS / program / "OPT").read_text(encoding="utf-8").split():
+                with self.subTest(program=program, level=level):
+                    r, out = build(program, level)
+                    self.assertEqual(r.returncode, 5, r.stderr)
+                    self.assertIn("link refused", r.stderr)
+                    self.assertIn(binding, r.stderr)
+                    self.assertIn(reason, r.stderr)
+                    self.assertFalse((out / "program.jar").exists())
+                    self.assertFalse((out / "program.jar.building").exists())
+
+
+class VerificationAndLinking(unittest.TestCase):
+    def test_generated_classes_run_under_xverify_all(self) -> None:
+        for program in POSITIVE:
+            jar = jar_of(program, "-O1", self)
+            with self.subTest(program=program):
+                r = run(jar, program, args_of(program), "--jvm", "-Xverify:all")
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def _tampered(self, edit) -> subprocess.CompletedProcess:
+        jar = jar_of("S08Xmod", "-O1", self)
+        entries = {}
+        with zipfile.ZipFile(jar) as z:
+            for name in z.namelist():
+                entries[name] = z.read(name)
+        name = "hs/main/S08Lib.link.json"
+        manifest = json.loads(entries[name])
+        edit(manifest)
+        entries[name] = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        target = Path(_WORK.name) / f"tampered-{len(os.listdir(_WORK.name))}.jar"
+        with zipfile.ZipFile(target, "w") as z:
+            for n in sorted(entries):
+                z.writestr(n, entries[n])
+        return run(target, "S08Xmod", args_of("S08Xmod"))
+
+    @staticmethod
+    def _scale(manifest):
+        return [b for b in manifest["bindings"] if b["id"]["name"] in ("scale", "$wscale") and b["kind"] == "function"]
+
+    def test_a_missing_identity_is_refused_before_running(self) -> None:
+        def drop(manifest):
+            for b in self._scale(manifest):
+                manifest["bindings"].remove(b)
+        r = self._tampered(drop)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("missing identity", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_an_arity_mismatch_is_refused_before_running(self) -> None:
+        def widen(manifest):
+            for b in self._scale(manifest):
+                b["arity"] += 1
+        r = self._tampered(widen)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("arity", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_a_representation_mismatch_is_refused_before_running(self) -> None:
+        def retype(manifest):
+            for b in self._scale(manifest):
+                b["arg_reps"][0] = "word" if b["arg_reps"][0] != "word" else "int"
+        r = self._tampered(retype)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("representations", r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_an_untampered_copy_links(self) -> None:
+        """Control: rewriting the JAR without an edit still runs."""
+        r = self._tampered(lambda manifest: None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.encode(), (EXPECTED / "S08Xmod-O1.out").read_bytes())
+
+
+class NoHiddenStateAndPolls(unittest.TestCase):
+    def test_generated_classes_hold_no_mutable_state(self) -> None:
+        for program in POSITIVE:
+            for level in LEVELS:
+                jar = jar_of(program, level, self)
+                for cls in module_classes(jar):
+                    with self.subTest(program=program, level=level, cls=cls):
+                        self.assertEqual(hidden_state(javap(jar, cls)), [])
+
+    def test_the_state_scan_sees_a_planted_write(self) -> None:
+        """Control: a static write, and a generated-class field write outside a constructor.
+
+        The same field write inside the constructor, and a write to the fiber,
+        are not reported.
+        """
+        planted = ("  public hs.main.X(ghcjvm.rts.Info[], java.lang.Object[], ghcjvm.rts.Info[]);\n    Code:\n"
+                   "       0: putfield      #9                  // Field hs/main/X.cache:Ljava/lang/Object;\n"
+                   "  public int b3(ghcjvm.rts.Fiber);\n    Code:\n"
+                   "       0: putstatic     #7                  // Field hs/main/X.count:I\n"
+                   "       3: putfield      #9                  // Field hs/main/X.cache:Ljava/lang/Object;\n"
+                   "       6: putfield      #11                 // Field ghcjvm/rts/Fiber.next:Lghcjvm/rts/Info;\n")
+        found = hidden_state(planted)
+        self.assertEqual(found, ["b3: 0: putstatic     #7                  // Field hs/main/X.count:I",
+                                 "b3: 3: putfield      #9                  // Field hs/main/X.cache:Ljava/lang/Object;"])
+
+    def test_a_non_allocating_loop_yields_per_fuel_interval(self) -> None:
+        jar = jar_of("S03Loop", "-O1", self)
+        iterations = int(args_of("S03Loop"))
+        for fuel in (65536, 1000):
+            with self.subTest(fuel=fuel):
+                r = run(jar, "S03Loop", str(iterations), "--stats", "--fuel", str(fuel))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                yields = int(re.search(r"yields=(\d+)", r.stderr).group(1))
+                self.assertGreaterEqual(yields, iterations // fuel)
+
+    def test_live_extent_holds_at_every_safe_point(self) -> None:
+        for program in ("S04Deep", "S06Tuple", "S07Data", "S08Xmod"):
+            for level in LEVELS:
+                jar = jar_of(program, level, self)
+                with self.subTest(program=program, level=level):
+                    r = run(jar, program, args_of(program), "--check-live-extent")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class ReproducibleJar(unittest.TestCase):
+    def test_two_builds_give_byte_identical_jars(self) -> None:
+        first = jar_of("S08Xmod", "-O1", self).read_bytes()
+        out = Path(_WORK.name) / "S08Xmod-again"
+        r = subprocess.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", "S08Xmod.entry", "-O1",
+                            *map(str, modules("S08Xmod"))], capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((out / "program.jar").read_bytes(), first)
+
+
+class DriverDiagnostics(unittest.TestCase):
+    """Review of c6d5c74d, A5 and driver plumbing: a usage error is typed, and a
+    validator refusal is reported, maps to exit 3 and leaves no JAR."""
+
+    def test_a_trailing_jvm_flag_is_a_usage_error(self) -> None:
+        r = subprocess.run([sys.executable, str(DRIVER), "run", "--jvm"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("--jvm needs a JVM option", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_a_validator_refusal_is_reported_and_leaves_no_jar(self) -> None:
+        """A stub validator that refuses every document stands in for a real refusal;
+        the real validator's rules are tested in jstg2/.
+
+        The driver runs `python3 -m jstg2` from its repository root, so the stub
+        sits in a copy of that root: the driver script, a `jstg2/` stub, and a
+        link to the real `.build/` tools. The environment is left unchanged.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "scripts").mkdir(parents=True)
+            shutil.copy(DRIVER, root / "scripts" / DRIVER.name)
+            (root / ".build").symlink_to(ROOT / ".build")
+            stub = root / "jstg2"
+            stub.mkdir()
+            (stub / "__init__.py").write_text("")
+            (stub / "__main__.py").write_text(
+                "import sys\nfor d in sys.argv[1:]:\n    print(d + ': V9.9: #: planted refusal')\nsys.exit(3)\n")
+            out = Path(tmp) / "out"
+            r = subprocess.run([sys.executable, str(root / "scripts" / DRIVER.name), "build", "--out", str(out),
+                                "--entry", "S01Lit.entry", "-O0", *map(str, modules("S01Lit"))],
+                               capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn("V9.9: #: planted refusal", r.stderr)
+            self.assertFalse((out / "program.jar").exists())
+            self.assertFalse((out / "program.jar.building").exists())
+
+
+def tearDownModule() -> None:
+    _WORK.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8002,
+  "file_count": 8005,
   "files": [
     {
       "path": ".envrc",
@@ -38,6 +38,11 @@
       "path": "README.md",
       "bytes": 5444,
       "sha256": "123353656ac1c7e8ade28c14fcffe2277ae088453e8d2277036e581d632df94f"
+    },
+    {
+      "path": "USAGE.md",
+      "bytes": 3599,
+      "sha256": "3fc30a6f5d11ed0e8c2f83e1d96c585219d53a4f3a02e44b4d6ab0b6b4703548"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -37885,6 +37890,11 @@
       "sha256": "0da8170d937d10128c7684e35277091f908cb9d32dd140a5eee5a85ce97dbcf3"
     },
     {
+      "path": "scripts/ghc_jvm.py",
+      "bytes": 4835,
+      "sha256": "b248c4bbdfc1dd662764b8ca0885f399afcff591fc900855c3d14ab19cea6ad6"
+    },
+    {
       "path": "scripts/goal0022_expected.py",
       "bytes": 3653,
       "sha256": "51fc3681eb012762fe1c6a787299bfd4b283e6f10fbc602002c7917e3d9248ee"
@@ -38648,6 +38658,11 @@
       "path": "tests/e2e/test_compiler_regressions.py",
       "bytes": 5935,
       "sha256": "933f8725896c95f73291622f18fa1e293b46b963085acad401f44ae6f6d75fa4"
+    },
+    {
+      "path": "tests/e2e/test_execution.py",
+      "bytes": 16788,
+      "sha256": "0528beedac66b5eac985a8bd686dcf5ad2c4d347893dfb1164ae5d9e3313c296"
     },
     {
       "path": "tests/e2e/test_frontend.py",
