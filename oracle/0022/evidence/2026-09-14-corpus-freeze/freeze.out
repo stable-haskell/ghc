@@ -1,0 +1,114 @@
+== inspection
+N01Thunk    -O0 REFUSED  reachable=3 bytes=13857 requires=[]
+    N01Thunk.table#0: top-level closure update=updatable (thunk/CAF); zero-arity top-level closure
+N01Thunk    -O1 REFUSED  reachable=3 bytes=14453 requires=[]
+    N01Thunk.table: top-level closure update=updatable (thunk/CAF); zero-arity top-level closure
+N02Unknown  -O0 REFUSED  reachable=3 bytes=5015 requires=[]
+    N02Unknown.entry: function value N02Unknown.add1#0
+    N02Unknown.apply#0: unknown call of f#0
+N02Unknown  -O1 REFUSED  reachable=3 bytes=5408 requires=[]
+    N02Unknown.entry: function value N02Unknown.add1
+    N02Unknown.apply: unknown call of f#0
+N03Foreign  -O0 REFUSED  reachable=1 bytes=5059 requires=['ffi']
+    N03Foreign.entry: external value GHC.Internal.Prim.realWorld# (ghc-internal); operation foreign
+N03Foreign  -O1 REFUSED  reachable=1 bytes=5484 requires=['ffi']
+    N03Foreign.entry: external value GHC.Internal.Prim.realWorld# (ghc-internal); operation foreign
+N04Base     -O0 REFUSED  reachable=1 bytes=5964 requires=[]
+    N04Base.entry: external call GHC.Internal.Num.+ (ghc-internal); external value GHC.Internal.Num.$fNumInt (ghc-internal)
+N04Base     -O1 INSIDE   reachable=1 bytes=4206 requires=[]
+N05Cycle    -O0 INSIDE   reachable=2 bytes=14096 requires=[]
+N05Cycle    -O1 INSIDE   reachable=2 bytes=14433 requires=[]
+S01Lit      -O0 INSIDE   reachable=1 bytes=3649 requires=[]
+S01Lit      -O1 INSIDE   reachable=1 bytes=4074 requires=[]
+S02Arith    -O0 INSIDE   reachable=1 bytes=17080 requires=[]
+S02Arith    -O1 INSIDE   reachable=1 bytes=16769 requires=[]
+S03Loop     -O0 INSIDE   reachable=2 bytes=6336 requires=[]
+S03Loop     -O1 INSIDE   reachable=2 bytes=6737 requires=[]
+S04Deep     -O0 INSIDE   reachable=1 bytes=4957 requires=[]
+S04Deep     -O1 INSIDE   reachable=1 bytes=5382 requires=[]
+S05Mutual   -O0 INSIDE   reachable=3 bytes=7674 requires=[]
+S05Mutual   -O1 INSIDE   reachable=3 bytes=8075 requires=[]
+S06Tuple    -O0 INSIDE   reachable=2 bytes=6710 requires=[]
+S06Tuple    -O1 INSIDE   reachable=2 bytes=7119 requires=[]
+S07Data     -O0 INSIDE   reachable=4 bytes=23375 requires=[]
+S07Data     -O1 INSIDE   reachable=4 bytes=23627 requires=[]
+S08Xmod     -O0 INSIDE   reachable=2 bytes=19775 requires=[]
+S08Xmod     -O1 INSIDE   reachable=2 bytes=22280 requires=[]
+S09Join     -O0 INSIDE   reachable=2 bytes=6438 requires=[]
+S09Join     -O1 INSIDE   reachable=2 bytes=6577 requires=[]
+S10Unused   -O0 INSIDE   reachable=1 bytes=13350 requires=[]
+S10Unused   -O1 INSIDE   reachable=1 bytes=13962 requires=[]
+== categories
+S01Lit -O0
+  S01Lit.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+S01Lit -O1
+  S01Lit.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+S02Arith -O0
+  S02Arith.entry rec=False joins=1 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+S02Arith -O1
+  S02Arith.entry rec=False joins=1 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+S03Loop -O0
+  S03Loop.go#0 rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[]
+  S03Loop.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S03Loop', 'go')]
+S03Loop -O1
+  S03Loop.go rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[]
+  S03Loop.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S03Loop', 'go')]
+S04Deep -O0
+  S04Deep.entry rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[]
+S04Deep -O1
+  S04Deep.entry rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[]
+S05Mutual -O0
+  S05Mutual.isOdd#0 rec=True joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isEven')]
+  S05Mutual.isEven#0 rec=True joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isOdd')]
+  S05Mutual.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isEven')]
+S05Mutual -O1
+  S05Mutual.isOdd#0 rec=True joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isEven')]
+  S05Mutual.isEven rec=True joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isOdd')]
+  S05Mutual.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S05Mutual', 'isEven')]
+S06Tuple -O0
+  S06Tuple.divMod7#0 rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S06Tuple.entry rec=False joins=0 multi_cases=1 con_apps=0 self_calls=0 calls=[('S06Tuple', 'divMod7')]
+S06Tuple -O1
+  S06Tuple.divMod7 rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S06Tuple.entry rec=False joins=0 multi_cases=1 con_apps=0 self_calls=0 calls=[('S06Tuple', 'divMod7')]
+S07Data -O0
+  S07Data.Empty rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S07Data.Single rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S07Data.Pair rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S07Data.mk#0 rec=False joins=0 multi_cases=0 con_apps=3 self_calls=0 calls=[]
+  S07Data.weight#0 rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S07Data.go#0 rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[('S07Data', 'mk'), ('S07Data', 'weight')]
+  S07Data.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S07Data', 'go')]
+S07Data -O1
+  S07Data.Empty rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S07Data.Single rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S07Data.Pair rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S07Data.mk#0 rec=False joins=0 multi_cases=0 con_apps=3 self_calls=0 calls=[]
+  S07Data.weight#0 rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S07Data.go rec=True joins=0 multi_cases=0 con_apps=0 self_calls=1 calls=[('S07Data', 'mk'), ('S07Data', 'weight')]
+  S07Data.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S07Data', 'go')]
+S08Xmod -O0
+  S08Lib.Pt rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S08Lib.scale rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S08Xmod.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S08Lib', 'scale')]
+S08Xmod -O1
+  S08Lib.Pt rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S08Lib.$wscale rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S08Lib.scale rec=False joins=0 multi_cases=1 con_apps=1 self_calls=0 calls=[('S08Lib', '$wscale')]
+  S08Xmod.entry rec=False joins=0 multi_cases=1 con_apps=0 self_calls=0 calls=[('S08Lib', '$wscale')]
+S09Join -O0
+  S09Join.helper#0 rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S09Join.entry rec=False joins=1 multi_cases=0 con_apps=0 self_calls=0 calls=[('S09Join', 'helper')]
+S09Join -O1
+  S09Join.helper rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S09Join.entry rec=False joins=1 multi_cases=0 con_apps=0 self_calls=0 calls=[('S09Join', 'helper')]
+S10Unused -O0
+  S10Unused.Box rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S10Unused.mkBox#0 rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S10Unused.unused rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[('S10Unused', 'mkBox')]
+  S10Unused.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+S10Unused -O1
+  S10Unused.Box rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[]
+  S10Unused.$wmkBox rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]
+  S10Unused.unused rec=False joins=0 multi_cases=0 con_apps=1 self_calls=0 calls=[('S10Unused', '$wmkBox')]
+  S10Unused.entry rec=False joins=0 multi_cases=0 con_apps=0 self_calls=0 calls=[]

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Capture or check the Goal 0022 corpus's expected outputs.
+
+Expected outputs come only from the oracle `ghc` binary bound in
+`artifacts/native-ghc/manifest.json`. For each positive program
+`oracle/0022/corpus/Sxx*/` and each level (-O0, -O1), this copies the
+program's sources to a scratch directory, builds its native harness
+`Main.hs` with `ghc --make <level>` and no other flags, runs it with `ARGS`,
+and takes its standard output.
+
+  --write  record `oracle/0022/expected/<Id><level>.out`; refuses to replace
+           a file that already exists, because expected outputs are
+           protected once frozen.
+  --check  compare fresh outputs with the recorded ones; exit 1 on a
+           difference.
+
+Run inside `nix develop`, which puts the C toolchain the oracle names on PATH.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "oracle" / "0022" / "corpus"
+EXPECTED = ROOT / "oracle" / "0022" / "expected"
+LEVELS = ("-O0", "-O1")
+TIMEOUT = 600
+
+
+def oracle_ghc() -> Path:
+    path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
+    return Path(path) / "bin" / "ghc"
+
+
+def native_output(program: Path, level: str) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for src in program.glob("*.hs"):
+            shutil.copy(src, work / src.name)
+        build = subprocess.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
+                               cwd=work, capture_output=True, text=True, timeout=TIMEOUT)
+        if build.returncode != 0:
+            raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
+        arg = (program / "ARGS").read_text(encoding="utf-8").strip()
+        run = subprocess.run([str(work / "prog"), arg], cwd=work, capture_output=True, timeout=TIMEOUT)
+        if run.returncode != 0:
+            raise RuntimeError(f"{program.name} {level}: native run exited {run.returncode}")
+        return run.stdout
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    programs = sorted(p for p in CORPUS.iterdir() if p.is_dir() and p.name.startswith("S"))
+    if not programs:
+        print("no positive programs found", file=sys.stderr)
+        return 1
+    failed = 0
+    EXPECTED.mkdir(parents=True, exist_ok=True)
+    for program in programs:
+        for level in LEVELS:
+            target = EXPECTED / f"{program.name}{level}.out"
+            out = native_output(program, level)
+            if args.write:
+                if target.exists():
+                    print(f"refusing to replace {target.relative_to(ROOT)}", file=sys.stderr)
+                    return 1
+                target.write_bytes(out)
+                print(f"{target.relative_to(ROOT)}: {out.decode().strip()}")
+            else:
+                recorded = target.read_bytes() if target.exists() else None
+                ok = recorded == out
+                failed += not ok
+                print(f"{program.name} {level}: {'same' if ok else 'DIFFERENT'} ({out.decode().strip()})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

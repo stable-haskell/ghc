@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7721,
+  "file_count": 7789,
   "files": [
     {
       "path": ".envrc",
@@ -35300,6 +35300,241 @@
       "sha256": "5c083cf49b3a97aa25af44dfcb8a535ca47f89210aec237074866b6855180e29"
     },
     {
+      "path": "oracle/0022/corpus/N01Thunk/N01Thunk.hs",
+      "bytes": 385,
+      "sha256": "f071d5118466fed7900023078eb095702dcbe570dd5781a66a07035830dd401e"
+    },
+    {
+      "path": "oracle/0022/corpus/N01Thunk/OPT",
+      "bytes": 8,
+      "sha256": "3570424283a0b1ad755596f22baaf6fd7cc89cf801dfa2e0721fea8672a9ea94"
+    },
+    {
+      "path": "oracle/0022/corpus/N02Unknown/N02Unknown.hs",
+      "bytes": 389,
+      "sha256": "271d05ec989a12048e24201b0efb9be0c3b4b82bd61afcf77609444d48ab6f5a"
+    },
+    {
+      "path": "oracle/0022/corpus/N02Unknown/OPT",
+      "bytes": 8,
+      "sha256": "3570424283a0b1ad755596f22baaf6fd7cc89cf801dfa2e0721fea8672a9ea94"
+    },
+    {
+      "path": "oracle/0022/corpus/N03Foreign/N03Foreign.hs",
+      "bytes": 289,
+      "sha256": "ff1db1c4e2e9abee1269ed754e6495face390fa9513c208652f518fa048eb4eb"
+    },
+    {
+      "path": "oracle/0022/corpus/N03Foreign/OPT",
+      "bytes": 8,
+      "sha256": "3570424283a0b1ad755596f22baaf6fd7cc89cf801dfa2e0721fea8672a9ea94"
+    },
+    {
+      "path": "oracle/0022/corpus/N04Base/N04Base.hs",
+      "bytes": 385,
+      "sha256": "350265b17443315e6cace6a5320a25056c9c87cb1f47431abe5b169af993d4e9"
+    },
+    {
+      "path": "oracle/0022/corpus/N04Base/OPT",
+      "bytes": 4,
+      "sha256": "82beb2b39d14fe7c931fd2ac9a816f9230200588827a6cb4811ac31e4b218a66"
+    },
+    {
+      "path": "oracle/0022/corpus/N05Cycle/N05Cycle.hs",
+      "bytes": 312,
+      "sha256": "81d26bdfe53789c7b9e8fee53b9a53ff085d317d38bd0ce4d3965f2da1c1ec95"
+    },
+    {
+      "path": "oracle/0022/corpus/N05Cycle/OPT",
+      "bytes": 8,
+      "sha256": "3570424283a0b1ad755596f22baaf6fd7cc89cf801dfa2e0721fea8672a9ea94"
+    },
+    {
+      "path": "oracle/0022/corpus/README.md",
+      "bytes": 1228,
+      "sha256": "e2a74952a0336aaa825cb3af80fe00b277188c3cdf5c183255ae26f47bb50762"
+    },
+    {
+      "path": "oracle/0022/corpus/S01Lit/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0022/corpus/S01Lit/Main.hs",
+      "bytes": 331,
+      "sha256": "07eaae4478d392c854751a50bee7d6c2fde3228899e28981301c4a5287f40d86"
+    },
+    {
+      "path": "oracle/0022/corpus/S01Lit/S01Lit.hs",
+      "bytes": 202,
+      "sha256": "cc2b7e53123d0161a59cf10533b27381c9eec99335e28625b8210772f194b4dd"
+    },
+    {
+      "path": "oracle/0022/corpus/S02Arith/ARGS",
+      "bytes": 6,
+      "sha256": "f33ae3bc9a22cd7564990a794789954409977013966fb1a8f43c35776b833a95"
+    },
+    {
+      "path": "oracle/0022/corpus/S02Arith/Main.hs",
+      "bytes": 335,
+      "sha256": "44763cb6a9f1b865e170558ba6e551a3004a80ea3195b874b9c269d16ef7848f"
+    },
+    {
+      "path": "oracle/0022/corpus/S02Arith/S02Arith.hs",
+      "bytes": 850,
+      "sha256": "3315988c60c71efb9a10a45e7ef7c10845cbadcd9d39fd9297908aa9e2105052"
+    },
+    {
+      "path": "oracle/0022/corpus/S03Loop/ARGS",
+      "bytes": 9,
+      "sha256": "de6aeb89b0d91519a443ac503ea9e652f130752e5ecc78cbcffc3e0f04e4bbf0"
+    },
+    {
+      "path": "oracle/0022/corpus/S03Loop/Main.hs",
+      "bytes": 333,
+      "sha256": "3bd4afc8f407900dd9ef0588b65f62c793c044c91edef209d337fb2444ac8328"
+    },
+    {
+      "path": "oracle/0022/corpus/S03Loop/S03Loop.hs",
+      "bytes": 426,
+      "sha256": "944f6dbf1e6a14fc047bf2f9258275c4e5fc8565a4a12ce8971324bd62f57458"
+    },
+    {
+      "path": "oracle/0022/corpus/S04Deep/ARGS",
+      "bytes": 8,
+      "sha256": "085c348f64a3b543e973a33749e90ba20847b99016a87e5228847597d61ce582"
+    },
+    {
+      "path": "oracle/0022/corpus/S04Deep/Main.hs",
+      "bytes": 333,
+      "sha256": "b4a868f8c5e7a497d455b7219aa762de2d92a3056c41722ffefefb5a87d63411"
+    },
+    {
+      "path": "oracle/0022/corpus/S04Deep/S04Deep.hs",
+      "bytes": 289,
+      "sha256": "83a6680c4f2ed29a5ba7436c3d98663d71c072e105ac54e8b4666f09d1fed699"
+    },
+    {
+      "path": "oracle/0022/corpus/S05Mutual/ARGS",
+      "bytes": 8,
+      "sha256": "085c348f64a3b543e973a33749e90ba20847b99016a87e5228847597d61ce582"
+    },
+    {
+      "path": "oracle/0022/corpus/S05Mutual/Main.hs",
+      "bytes": 337,
+      "sha256": "f5b2f9f65dc515467cf798ee6d82ad8694a10acd897d19cc99776be901cb181b"
+    },
+    {
+      "path": "oracle/0022/corpus/S05Mutual/S05Mutual.hs",
+      "bytes": 482,
+      "sha256": "77a6935bd74fdba4fd07cab40b1a7d0d37cacd3a3e742bbccdd2f62d1753c859"
+    },
+    {
+      "path": "oracle/0022/corpus/S06Tuple/ARGS",
+      "bytes": 8,
+      "sha256": "349abe1272178917136372f667b13753e2c775bbe39112118420b7697749c97b"
+    },
+    {
+      "path": "oracle/0022/corpus/S06Tuple/Main.hs",
+      "bytes": 335,
+      "sha256": "c55ce271c3cc0a79bacd49d102d7074301b98d5dce3eb87e84fc1e8460ed2d35"
+    },
+    {
+      "path": "oracle/0022/corpus/S06Tuple/S06Tuple.hs",
+      "bytes": 388,
+      "sha256": "005f789ebc566a48f01bbfe2f4d5fd38245703c75ca8f5ff06337c2a1ac0ae1d"
+    },
+    {
+      "path": "oracle/0022/corpus/S07Data/ARGS",
+      "bytes": 7,
+      "sha256": "b80500a01f984c764f1a3b486622d0ef7cc5b13fa9bd57ec9015113eaf875597"
+    },
+    {
+      "path": "oracle/0022/corpus/S07Data/Main.hs",
+      "bytes": 333,
+      "sha256": "49b71b83b76873cf6ca28aa36fda80c54a24082000d0d2a25860ebcb61c13168"
+    },
+    {
+      "path": "oracle/0022/corpus/S07Data/S07Data.hs",
+      "bytes": 898,
+      "sha256": "9087444658eabf5b5bb5212ee0ac829a5c668f85a6ad2d511557f2e414d56700"
+    },
+    {
+      "path": "oracle/0022/corpus/S08Xmod/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0022/corpus/S08Xmod/Main.hs",
+      "bytes": 333,
+      "sha256": "169f1e7a559ab625dd47035ff2383e876baf17c4451f7c3eaddb76e9e95e6987"
+    },
+    {
+      "path": "oracle/0022/corpus/S08Xmod/S08Lib.hs",
+      "bytes": 347,
+      "sha256": "006c62225ccf3d8095497375f5f249035f804a456a6c2722c4b8860226e3519b"
+    },
+    {
+      "path": "oracle/0022/corpus/S08Xmod/S08Xmod.hs",
+      "bytes": 303,
+      "sha256": "e6f0c2ddaedd7ffedfed645fc376f87ced30dfe86885649f102ac83124e90bf4"
+    },
+    {
+      "path": "oracle/0022/corpus/S09Join/ARGS",
+      "bytes": 3,
+      "sha256": "076320a2a08267b4c026d06573bba408ea68841e73cdc20e62cce59de165ece3"
+    },
+    {
+      "path": "oracle/0022/corpus/S09Join/Main.hs",
+      "bytes": 333,
+      "sha256": "4cb105a74e766e4719d4c393575bcfc54aaa6d621f2556de7960bb21a8ad2fc4"
+    },
+    {
+      "path": "oracle/0022/corpus/S09Join/S09Join.hs",
+      "bytes": 432,
+      "sha256": "1b3b3f49f2c9699726cc03ed3129d178981bac66b8236fd73f857261bbe45d63"
+    },
+    {
+      "path": "oracle/0022/corpus/S10Unused/ARGS",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "oracle/0022/corpus/S10Unused/Main.hs",
+      "bytes": 337,
+      "sha256": "51175d8f140f3f800da9edc4cb893602478dc3f0405db778bb5ee93225a2d7df"
+    },
+    {
+      "path": "oracle/0022/corpus/S10Unused/S10Unused.hs",
+      "bytes": 512,
+      "sha256": "897cdc3c741b7e215aa9ef5b6d874be0c94b90388d23af720c7a3f654ca55c4a"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/README.md",
+      "bytes": 2968,
+      "sha256": "84aa356a0672287bebf4f940772bad59fee7919bce3016945f0099f3caa814b7"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/categories.py",
+      "bytes": 2098,
+      "sha256": "d2f4cbae03b5b84c4d7138071206f23d8e3ccd5c47e0e83d8b6b3ba91bbc5439"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/freeze.out",
+      "bytes": 7615,
+      "sha256": "e0772cbd468cccee93ce5ec4e5559d02896c20e64120244d85807ad61470505d"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/freeze.sh",
+      "bytes": 1312,
+      "sha256": "f5843c2f6dda8228a3e93c1ad261b428b98324c6d0ecda4b3b4d41d8183e6d28"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/inspect.py",
+      "bytes": 8305,
+      "sha256": "a672b4727ec2fcea264c85e44060cbc90a5554e1e4633d1d7ac62492c531dc12"
+    },
+    {
       "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/Probe.hs",
       "bytes": 4261,
       "sha256": "3643a7766ae157006941d6b2f70ac5637605737c109aab86e7d0424ce7c79a2f"
@@ -35353,6 +35588,106 @@
       "path": "oracle/0022/evidence/2026-09-14-unique-perturbation/perturb.sh",
       "bytes": 3498,
       "sha256": "370428fe2d1e13eb1f5900d4be6eafbde66a9ed93b038c4feb5f993c68976d44"
+    },
+    {
+      "path": "oracle/0022/expected/S01Lit-O0.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "oracle/0022/expected/S01Lit-O1.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "oracle/0022/expected/S02Arith-O0.out",
+      "bytes": 12,
+      "sha256": "4daa21c6e5c03fd0aecccb5dccd998e61e9551a4bc876e37aced476a9a4ce9a9"
+    },
+    {
+      "path": "oracle/0022/expected/S02Arith-O1.out",
+      "bytes": 12,
+      "sha256": "4daa21c6e5c03fd0aecccb5dccd998e61e9551a4bc876e37aced476a9a4ce9a9"
+    },
+    {
+      "path": "oracle/0022/expected/S03Loop-O0.out",
+      "bytes": 9,
+      "sha256": "5d50de44dfcd9eae5eb139da5525e4aaa6644c3781a9730da304e9ee9a2dab98"
+    },
+    {
+      "path": "oracle/0022/expected/S03Loop-O1.out",
+      "bytes": 9,
+      "sha256": "5d50de44dfcd9eae5eb139da5525e4aaa6644c3781a9730da304e9ee9a2dab98"
+    },
+    {
+      "path": "oracle/0022/expected/S04Deep-O0.out",
+      "bytes": 13,
+      "sha256": "5686e0c7e4dc13fd1094468bd05fec6364410fc61f519c0b8310911c822a7374"
+    },
+    {
+      "path": "oracle/0022/expected/S04Deep-O1.out",
+      "bytes": 13,
+      "sha256": "5686e0c7e4dc13fd1094468bd05fec6364410fc61f519c0b8310911c822a7374"
+    },
+    {
+      "path": "oracle/0022/expected/S05Mutual-O0.out",
+      "bytes": 7,
+      "sha256": "33dc7762dc6086c7dfe889f702e29e0a0658429450ba21e373eed38929fcd970"
+    },
+    {
+      "path": "oracle/0022/expected/S05Mutual-O1.out",
+      "bytes": 7,
+      "sha256": "33dc7762dc6086c7dfe889f702e29e0a0658429450ba21e373eed38929fcd970"
+    },
+    {
+      "path": "oracle/0022/expected/S06Tuple-O0.out",
+      "bytes": 8,
+      "sha256": "aeb5c1b4567adf681e433ff59bb4c38cc262c03d8c938b524eef7559e725c0b4"
+    },
+    {
+      "path": "oracle/0022/expected/S06Tuple-O1.out",
+      "bytes": 8,
+      "sha256": "aeb5c1b4567adf681e433ff59bb4c38cc262c03d8c938b524eef7559e725c0b4"
+    },
+    {
+      "path": "oracle/0022/expected/S07Data-O0.out",
+      "bytes": 11,
+      "sha256": "89873a6c6fdea4792b04eb414bba5879402886d2080b46045c1dbb126b49edf4"
+    },
+    {
+      "path": "oracle/0022/expected/S07Data-O1.out",
+      "bytes": 11,
+      "sha256": "89873a6c6fdea4792b04eb414bba5879402886d2080b46045c1dbb126b49edf4"
+    },
+    {
+      "path": "oracle/0022/expected/S08Xmod-O0.out",
+      "bytes": 3,
+      "sha256": "6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362"
+    },
+    {
+      "path": "oracle/0022/expected/S08Xmod-O1.out",
+      "bytes": 3,
+      "sha256": "6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362"
+    },
+    {
+      "path": "oracle/0022/expected/S09Join-O0.out",
+      "bytes": 3,
+      "sha256": "606b7d0891b4db74edb21c241c302f298bf6ca4a6158deca6b58c15c950ab5f2"
+    },
+    {
+      "path": "oracle/0022/expected/S09Join-O1.out",
+      "bytes": 3,
+      "sha256": "606b7d0891b4db74edb21c241c302f298bf6ca4a6158deca6b58c15c950ab5f2"
+    },
+    {
+      "path": "oracle/0022/expected/S10Unused-O0.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "oracle/0022/expected/S10Unused-O1.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
     },
     {
       "path": "oracle/README.md",
@@ -36518,6 +36853,11 @@
       "path": "scripts/filter_cabal_bootstrap_plan.py",
       "bytes": 1995,
       "sha256": "0da8170d937d10128c7684e35277091f908cb9d32dd140a5eee5a85ce97dbcf3"
+    },
+    {
+      "path": "scripts/goal0022_expected.py",
+      "bytes": 3653,
+      "sha256": "51fc3681eb012762fe1c6a787299bfd4b283e6f10fbc602002c7917e3d9248ee"
     },
     {
       "path": "scripts/next_goal.py",
