@@ -1,6 +1,6 @@
 # Goal 0005 — Compile a Strict, Prelude-Light Haskell Subset End to End
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** vertical-slice implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

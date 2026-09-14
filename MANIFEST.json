@@ -866,8 +866,8 @@
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
-      "bytes": 10314,
-      "sha256": "f11627d9130465d304fc4d0254f487c52997d4d1891351d92493211ad7d0ddf8"
+      "bytes": 10315,
+      "sha256": "93849dda7aedd25f807728d6e833bffb2f81ca9823ac816a18e48b9e8ef81947"
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
@@ -951,13 +951,13 @@
     },
     {
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
-      "bytes": 25321,
-      "sha256": "3acd81ac01dbf3001f42a46eaf61a38ea3255bc17f204ac91d45773c4d0a996f"
+      "bytes": 25501,
+      "sha256": "9a5d88f87a95647941e753c11e6541ecacafa939d7bc3b492c05d5593eb3ae2a"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3435,
-      "sha256": "742c11162af07eb22e17141ec9007da1a6c10f3cfbf1f5ead6e0a714c0ced899"
+      "bytes": 3436,
+      "sha256": "8020dface8fbd6088412d3a18434bbcc30493c9a2a131c1459731d5dca82759b"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -38701,8 +38701,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12088,
-      "sha256": "3813629687f45d180faeb3de255150f3aa424bb4d4fc68328f754f83e85820d5"
+      "bytes": 12091,
+      "sha256": "222208e7e785967f6e6aad1d440e318d5a194443a9a81ab2d1b619894f8c821e"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -38906,8 +38906,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 17401,
-      "sha256": "2727d0ad9e775590b044020ebd38bcb7191f939b878a6e691a44212f5b106f61"
+      "bytes": 17580,
+      "sha256": "ecdd1dd2714f7dc4a0a10709f85cece7818b252b2d0ee6ccdeb6fe75c2d888ff"
     },
     {
       "path": "tests/foundation/test_oracle.py",

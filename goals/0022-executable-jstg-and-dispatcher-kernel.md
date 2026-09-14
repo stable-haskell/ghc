@@ -347,6 +347,8 @@ after adding files, then add the manifest. Author:
 `7751e09d`. Two medium review findings (AC13 F2 and F4) remain open and are
 named below; none is critical or high. The periodic review's R2 moved to Goal
 0005 by operator decision (2026-09-14). Goal 0005 is `ready`, not `active`.
+STALE AS OF 2026-09-14: Goal 0005 was activated in its own commit after its
+reconciliation gate, freeze and interface map.
 
 - **Outcome:** Haskell source compiles through the Goal 0020 oracle's own GHC
   library to canonical JSTG v2 documents, is validated by an independently
@@ -458,7 +460,8 @@ named below; none is critical or high. The periodic review's R2 moved to Goal
     operator-approved test-ordering repair is not applied, so any `make check`
     in this record is a sample from a gate that fails about one run in four
     for that reason alone.
-- **Next permitted goal:** Goal 0005 is `ready`, not `active`. Its activation
+- **Next permitted goal:** STALE AS OF 2026-09-14, Goal 0005's activation
+  commit: Goal 0005 is `ready`, not `active`. Its activation
   needs its own commit and its "Pre-execution reconciliation gate", which now
   reconciles against this goal's frontend, validator, compiler and kernel. The
   Python backend retirement is a proposal

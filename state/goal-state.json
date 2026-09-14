@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0005",
   "goals": [
     {
       "id": "0000",
@@ -78,7 +78,7 @@
       "id": "0005",
       "slug": "strict-end-to-end-subset",
       "title": "Compile a Strict, Prelude-Light Haskell Subset End to End",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0002",
         "0003",

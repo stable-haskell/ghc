@@ -167,7 +167,10 @@ NORMATIVE_DOCS = {
     # `ready`, acceptance criteria as written on 2026-08-20. Re-pinned at
     # activation and completion with the criteria byte-identical.
     "docs/testing/GOAL-0005-FREEZE.md": "06128cc8d7592d9f",
-    "goals/0005-strict-end-to-end-subset.md": "b565544293551576",
+    # 2026-09-14: activation. Only "Status: ready"->"active" changed; the
+    # acceptance criteria are byte-identical to the text pinned at dbb310ba.
+    # Was b565544293551576.
+    "goals/0005-strict-end-to-end-subset.md": "36fb1f2b9064802b",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
