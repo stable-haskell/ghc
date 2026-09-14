@@ -53,9 +53,28 @@ before the freeze, each before any compiler result existed for it:
 - **S02Arith** was strengthened so that its result depends on `n`; the first
   version returned `2` for every large `n`.
 
-No program changed after the compiler had produced a result for it. The
-expected outputs above equal the draft native outputs captured before any
-compiler run.
+No program changed after the compiler had produced a result for it: no corpus
+`.hs` file changed after 13:20, and the first compiler JARs date from 13:44.
+
+The expected outputs come from the oracle `ghc` binary alone, so no compiler
+result can change them. They were **not** captured before every compiler run,
+as an earlier version of this paragraph said. See the erratum below.
+
+## Erratum (periodic review at c6d5c74d, 2026-09-14)
+
+File modification times, read by the review, show this order:
+
+- `.build/e2e-dev/S01Lit.jar` and `S04Deep.jar`: 13:44:48;
+- `.build/expected-draft/S02Arith-O*.out`, the draft recaptured after S02Arith
+  was strengthened: 13:46:19;
+- JARs in `.build/e2e-dev/`: 13:53 to 13:57;
+- committed `oracle/0022/expected/*`: 13:59.
+
+The committed values equal the drafts. The goal's sequence was also not kept:
+`jvm/compiler/` files were last changed at 13:28 (`Reader.java`) and 13:52
+(`Codegen.java`), before the spec commit `404f42a0` (13:59), although the goal
+puts the freeze (step 3) before the runtime and compiler (steps 5 and 6). The
+Goal 0022 completion record states this deviation.
 
 ## Limits
 

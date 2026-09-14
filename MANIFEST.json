@@ -35446,8 +35446,8 @@
     },
     {
       "path": "oracle/0022/corpus/README.md",
-      "bytes": 1228,
-      "sha256": "e2a74952a0336aaa825cb3af80fe00b277188c3cdf5c183255ae26f47bb50762"
+      "bytes": 1436,
+      "sha256": "49742ea82f204ac0897e1688a333f270579b04bc62b38393df44eff16dd7270c"
     },
     {
       "path": "oracle/0022/corpus/S01Lit/ARGS",
@@ -35606,8 +35606,8 @@
     },
     {
       "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/README.md",
-      "bytes": 2968,
-      "sha256": "84aa356a0672287bebf4f940772bad59fee7919bce3016945f0099f3caa814b7"
+      "bytes": 3926,
+      "sha256": "750f0493da2f3ee3155d83e50ff9b246dbce0588c843cc913ee01707f054a78a"
     },
     {
       "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/categories.py",

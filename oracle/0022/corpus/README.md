@@ -20,6 +20,9 @@ changes only by an explicit goal revision, never after compiler results.
 - The JVM path compiles only the program module(s), never `Main.hs`.
 - Expected outputs live in `oracle/0022/expected/<Id>-O0.out` and
   `<Id>-O1.out`, captured from the oracle before any compiler result exists.
+  The initial freeze did not keep this order: the outputs were captured after
+  the first compiler runs, from the oracle alone. See the erratum in
+  `oracle/0022/evidence/2026-09-14-corpus-freeze/README.md`.
 - A program is frozen only after the frontend shows its reachable STG is inside
   the Goal 0022 subset at the levels it runs at. A program that needs a refused
   form is narrowed before the freeze, never after.
