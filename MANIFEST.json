@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7695,
+  "file_count": 7706,
   "files": [
     {
       "path": ".envrc",
@@ -448,6 +448,21 @@
       "path": "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md",
       "bytes": 4424,
       "sha256": "2f6c398445486237092f0df86aafbf416e447b88a0905da8a0e0da9ceedfc4fc"
+    },
+    {
+      "path": "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md",
+      "bytes": 12178,
+      "sha256": "e114e625352dc6eed11e3eeb82df18c2995ffdca2c3f267dca4b68b3645c0fb7"
+    },
+    {
+      "path": "docs/adr/0011-java-jstg-to-classfile-compiler.md",
+      "bytes": 4571,
+      "sha256": "886d128b2142ab95c2ecdb2ca7d79240a8e7e100f7214ff4fd6ef501920d5e24"
+    },
+    {
+      "path": "docs/adr/0012-dispatcher-execution-abi.md",
+      "bytes": 13050,
+      "sha256": "8fbf1fa0fe42d5f062fbad2ebd7ea250b23e1650927e9d342f8ac02c37c66927"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -35240,6 +35255,46 @@
       "sha256": "5c083cf49b3a97aa25af44dfcb8a535ca47f89210aec237074866b6855180e29"
     },
     {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/Probe.hs",
+      "bytes": 4261,
+      "sha256": "3643a7766ae157006941d6b2f70ac5637605737c109aab86e7d0424ce7c79a2f"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/README.md",
+      "bytes": 3589,
+      "sha256": "2ce6433d67fbd4261ac2677d8ef460b7a0e134aebf1efffac23aa5be6fb3edc9"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe.out",
+      "bytes": 3986,
+      "sha256": "e52663f5c0eb87c5cf8b200590b554aef613c677bf57ab739305ac3dd3a63519"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe.sh",
+      "bytes": 1786,
+      "sha256": "7edefbfb539a15190c95975560b1d31eda0c70c6bf7fa3d34cfef018039f6f1d"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe2.out",
+      "bytes": 2535,
+      "sha256": "535e162b49ded24e2c27d169b73610b88f8bf5629e2aa685a15761202bd45d7c"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe2.sh",
+      "bytes": 1908,
+      "sha256": "223616d5dd2632c387633039a61d789e1ffb38b33f56b9a74bcbaf18412b4c27"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe3.out",
+      "bytes": 913,
+      "sha256": "2d370a309c6be13193a1bb66a5ca42a3310aff22bb77dc66b487a58a033b9a14"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-stg-hook-probe/probe3.sh",
+      "bytes": 1472,
+      "sha256": "b3cb5eaff14dbd6b0052e3103e3a5206978bb6581ea35a0249cc906af2800713"
+    },
+    {
       "path": "oracle/README.md",
       "bytes": 321,
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
@@ -37256,8 +37311,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 15576,
-      "sha256": "c1a6128ec242b0ca5d057598c5e6539c1cc954245e4b395d737bcb3ea1f9e5e9"
+      "bytes": 16044,
+      "sha256": "2de7069d3edc70ab5c12a83b222c58d228ed576cbe8133a5eff059f055053d8b"
     },
     {
       "path": "tests/foundation/test_oracle.py",

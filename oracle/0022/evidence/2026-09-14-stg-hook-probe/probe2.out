@@ -1,0 +1,31 @@
+hookd-O0 rc=0
+ghcd-O0 rc=0
+-O0 C1Prim stg-final driver/ghc=DIFF(out/hookd-O0/C1Prim.dump-stg-final|out/ghcd-O0/C1Prim.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O0 C2Data stg-final driver/ghc=DIFF(out/hookd-O0/C2Data.dump-stg-final|out/ghcd-O0/C2Data.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O0 C3Clos stg-final driver/ghc=DIFF(out/hookd-O0/C3Clos.dump-stg-final|out/ghcd-O0/C3Clos.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O0 C4Rec stg-final driver/ghc=DIFF(out/hookd-O0/C4Rec.dump-stg-final|out/ghcd-O0/C4Rec.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O0 C5Unar stg-final driver/ghc=DIFF(out/hookd-O0/C5Unar.dump-stg-final|out/ghcd-O0/C5Unar.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O0 C6Xmod stg-final driver/ghc=DIFF(out/hookd-O0/C6Xmod.dump-stg-final|out/ghcd-O0/C6Xmod.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+hookd-O1 rc=0
+ghcd-O1 rc=0
+-O1 C1Prim stg-final driver/ghc=DIFF(out/hookd-O1/C1Prim.dump-stg-final|out/ghcd-O1/C1Prim.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O1 C2Data stg-final driver/ghc=DIFF(out/hookd-O1/C2Data.dump-stg-final|out/ghcd-O1/C2Data.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O1 C3Clos stg-final driver/ghc=DIFF(out/hookd-O1/C3Clos.dump-stg-final|out/ghcd-O1/C3Clos.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O1 C4Rec stg-final driver/ghc=DIFF(out/hookd-O1/C4Rec.dump-stg-final|out/ghcd-O1/C4Rec.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O1 C5Unar stg-final driver/ghc=DIFF(out/hookd-O1/C5Unar.dump-stg-final|out/ghcd-O1/C5Unar.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+-O1 C6Xmod stg-final driver/ghc=DIFF(out/hookd-O1/C6Xmod.dump-stg-final|out/ghcd-O1/C6Xmod.dump-stg-final) iface-text-lines hook/nohook=4 hook/hook2=4 hook/ghc=4
+same-outputdir rerun C1Prim hi-bytes=same
+same-outputdir rerun C2Data hi-bytes=same
+same-outputdir rerun C3Clos hi-bytes=same
+same-outputdir rerun C4Rec hi-bytes=same
+same-outputdir rerun C5Unar hi-bytes=same
+same-outputdir rerun C6Xmod hi-bytes=same
+--- iface text diff sample hook-O1 vs hook2-O1 C1Prim
+9c9
+<   interface hash: 6a1e0934eec24acf28a5e1fd9ce5cdde
+---
+>   interface hash: 59eaa9a1808d05c55169826a25b5a404
+14c14
+<   flags: fingerprint: cb2595330af0decd44306e5c47ad8ded
+---
+>   flags: fingerprint: be56a8b2e32888ba3620b2f9aab4877e

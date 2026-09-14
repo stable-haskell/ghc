@@ -125,6 +125,13 @@ NORMATIVE_DOCS = {
     "docs/adr/0007-stable-haskell-ghc-9.14-origin.md": "5b900109824c3946",
     "docs/adr/0008-clojure-stm-prior-art.md": "a62fbf2f99c7594c",
     "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md": "978787aef8fb6c75",
+    # 2026-09-14: three PROPOSED ADRs for Goal 0022, pinned the day they land
+    # because every tracked document under docs/adr/ is normative here. The
+    # operator's acceptance edits their Status lines and re-pins them in the
+    # same commit.
+    "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md": "6ee98452c2182285",
+    "docs/adr/0011-java-jstg-to-classfile-compiler.md": "7f5e350f79fdaac5",
+    "docs/adr/0012-dispatcher-execution-abi.md": "f4fde28a65b9b897",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",

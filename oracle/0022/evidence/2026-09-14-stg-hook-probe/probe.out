@@ -1,0 +1,111 @@
+== build driver
+build rc=0 5s
+hook-O0 rc=0
+nohook-O0 rc=0
+hook2-O0 rc=0
+ghc-O0 rc=0
+-O0 C1Prim hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O0 C2Data hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O0 C3Clos hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O0 C4Rec hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O0 C5Unar hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O0 C6Xmod hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+summary determinism -O0: same
+hook-O1 rc=0
+nohook-O1 rc=0
+hook2-O1 rc=0
+ghc-O1 rc=0
+-O1 C1Prim hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O1 C2Data hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O1 C3Clos hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O1 C4Rec hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O1 C5Unar hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+-O1 C6Xmod hi hook/nohook=DIFF hi hook/ghc=DIFF hi hook/hook2=DIFF o hook/nohook=same
+summary determinism -O1: same
+== summaries -O1
+MODULE C1Prim top=6 external=6 topOccNamesShared=0 localBinders=12 localOccNamesShared=1
+  $trModule2 string
+  $trModule4 string
+  addPrim closure upd=ReEntrant arity=4
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+MODULE C2Data top=28 external=26 topOccNamesShared=0 localBinders=16 localOccNamesShared=5
+  $tc'One3 string
+  $tc'Cons3 string
+  $tc'Nil3 string
+  $tcT2 string
+  $trModule2 string
+  $trModule4 string
+  Nil con
+  $WOne closure upd=ReEntrant arity=1
+  One closure upd=ReEntrant arity=1
+  Cons closure upd=ReEntrant arity=2
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+  $krep con
+  $tcT1 con
+  $tcT con
+  $tc'Nil1 con
+  $tc'Nil2 con
+  $tc'Nil con
+  $krep1 con
+  $tc'Cons1 con
+  $tc'Cons2 con
+  $tc'Cons con
+  $tc'One1 con
+  $tc'One2 con
+  $tc'One con
+  $wsize closure upd=ReEntrant arity=1
+  size closure upd=ReEntrant arity=1
+MODULE C3Clos top=14 external=14 topOccNamesShared=0 localBinders=34 localOccNamesShared=11
+  $trModule2 string
+  $trModule4 string
+  keep closure upd=ReEntrant arity=1
+  apply2 closure upd=ReEntrant arity=4
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+  $wadd3 closure upd=ReEntrant arity=3
+  add3 closure upd=ReEntrant arity=3
+  usePap3 con
+  usePap2 con
+  usePap1 con
+  usePap closure upd=Updatable arity=0
+  capture closure upd=ReEntrant arity=2
+MODULE C4Rec top=12 external=11 topOccNamesShared=0 localBinders=16 localOccNamesShared=5
+  $trModule2 string
+  $trModule4 string
+  ones1 con
+  ones con
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+  $weven closure upd=ReEntrant arity=1
+  parity_even closure upd=ReEntrant arity=1
+  parity closure upd=ReEntrant arity=1
+  $wfac closure upd=ReEntrant arity=1
+  fac closure upd=ReEntrant arity=1
+MODULE C5Unar top=7 external=7 topOccNamesShared=0 localBinders=5 localOccNamesShared=1
+  $trModule2 string
+  $trModule4 string
+  swapTup closure upd=ReEntrant arity=2
+  pickSum closure upd=ReEntrant arity=2
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+MODULE C6Xmod top=6 external=6 topOccNamesShared=0 localBinders=6 localOccNamesShared=2
+  $trModule2 string
+  $trModule4 string
+  mix closure upd=ReEntrant arity=1
+  $trModule3 con
+  $trModule1 con
+  $trModule con
+== summaries -O0 (MODULE lines)
+MODULE C1Prim top=6 external=2 topOccNamesShared=0 localBinders=12 localOccNamesShared=1
+MODULE C2Data top=26 external=9 topOccNamesShared=0 localBinders=11 localOccNamesShared=3
+MODULE C3Clos top=13 external=3 topOccNamesShared=1 localBinders=13 localOccNamesShared=4
+MODULE C4Rec top=9 external=4 topOccNamesShared=0 localBinders=24 localOccNamesShared=4
+MODULE C5Unar top=7 external=3 topOccNamesShared=0 localBinders=6 localOccNamesShared=1
+MODULE C6Xmod top=6 external=2 topOccNamesShared=0 localBinders=5 localOccNamesShared=1
