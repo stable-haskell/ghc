@@ -159,10 +159,10 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   distinctness, and audits the manifests. A failing program is a failing
   subtest. Not yet covered: the sandbox (§8), recorded standard error, and the
   stack runs (§9).
-- **Negative corpus** (freeze §7.3): `make goal0005-negative` runs
-  `tests/goal0005/corpus_negative.py` over every case whose `CATEGORY` starts
-  with `N`, outside `make check` until every case is refused as its `EXPECT`
-  states. `EXPECT` is JSON: `mutation` (null, or `{"name", "args"}`) and, for
+- **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
+  runs over every case whose `CATEGORY` starts with `N`, in `make
+  goal0005-tests` and so in `make check`; `make goal0005-negative` runs it
+  alone. `EXPECT` is JSON: `mutation` (null, or `{"name", "args"}`) and, for
   `-O0` and `-O1`, `tool`, `argv`, `status`, `phase` and `diagnostic`, a
   substring of the tool's output. `scripts/goal0005_negative.py` holds the
   mutations and the comparison; `tests/goal0005/test_negative_tooling.py`, in

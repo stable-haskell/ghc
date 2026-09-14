@@ -176,9 +176,9 @@ goal0005-corpus: ## Goal 0005 differential runner alone, over oracle/0005/corpus
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/goal0005 -p 'test_corpus_*.py' -v
 
-goal0005-negative: ## Goal 0005 negative corpus runner over oracle/0005/corpus N cases at -O0 and -O1 (outside check until every case is refused as its EXPECT states; run inside nix develop)
+goal0005-negative: ## Goal 0005 negative corpus runner alone, over oracle/0005/corpus N cases at -O0 and -O1 (also part of goal0005-tests; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm
-	@$(PYTHON) -m unittest discover -s tests/goal0005 -p 'corpus_negative.py' -v
+	@$(PYTHON) -m unittest discover -s tests/goal0005 -p 'test_corpus_negative.py' -v
 
 e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; run inside nix develop)
 	@# The tools are built by the recipe, not as prerequisites, so every

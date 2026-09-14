@@ -11,9 +11,8 @@ has an oracle exit status per level in `oracle/0005/expected/<N><level>.status`.
 
 The comparison, the placeholders and the mutations are in
 `scripts/goal0005_negative.py`; their controls run in `make check`
-(`test_negative_tooling.py`). This file runs through `make goal0005-negative`,
-inside `nix develop`; its name keeps it out of `make check` until every case is
-refused as its EXPECT states.
+(`test_negative_tooling.py`). This file runs in `make goal0005-tests`, and so
+in `make check`; `make goal0005-negative` runs it alone. Inside `nix develop`.
 """
 from __future__ import annotations
 
