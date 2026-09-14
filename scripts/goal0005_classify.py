@@ -482,6 +482,30 @@ class Walk:
         return bool(self.cons_built["module"] & self.cons_matched["module"])
 
 
+# §7.5: the feature-vector components each category's predicate names. P04's
+# default, literal and algebraic alternatives appear in the vector as
+# `alt_types`; P11's multi-value alternative as `alt_types` too.
+NAMED_COMPONENTS = {
+    "P01": ("primops",), "P02": ("primops",), "P03": ("reps",), "P04": ("alt_types",),
+    "P05": ("constructors_same_module",), "P06": ("constructors_other_unit",),
+    "P07": ("known_tail_calls", "known_nontail_calls"), "P08": ("known_tail_calls", "known_nontail_calls"),
+    "P09": ("recursive_join_points",), "P10": ("local_known_functions",),
+    "P11": ("multi_value_returns", "alt_types"), "P12": ("modules",),
+}
+
+
+def within_category(category: str, a: dict, b: dict) -> str:
+    """How two programs of one category differ at one level (freeze §7.5).
+
+    `named`: in a component the category's predicate names. `primops`: only in
+    the primop set, the declared bound of freeze review round 3. `same`:
+    neither, so the pair does not meet §7.5.
+    """
+    if any(a[k] != b[k] for k in NAMED_COMPONENTS[category]):
+        return "named"
+    return "primops" if a["primops"] != b["primops"] else "same"
+
+
 def classify(entry: str, docs_by_level: dict[str, list[dict]], reference: dict[str, list[str]]) -> dict:
     module, _, name = entry.rpartition(".")
     verdict: dict = {"entry": entry, "levels": {}}

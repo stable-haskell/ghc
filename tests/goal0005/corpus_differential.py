@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0005 freeze §7.1, §7.2, §7.5, §7.8: the positive corpus, differentially.
+
+The runner first refuses if any corpus file or expected output is untracked or
+modified at `HEAD` (freeze §7.4). Then, for every program under
+`oracle/0005/corpus/` whose `CATEGORY` names a §7.2 row, at `-O0` and `-O1`:
+
+* no program module carries an `OPTIONS` pragma;
+* the program builds through `scripts/ghc_jvm.py build` (frontend, validator,
+  compiler, link check), runs, exits 0, and prints output byte-identical to
+  `oracle/0005/expected/<P><level>.out`; it also exits 0 under `-Xverify:all`;
+* the classifier confirms the primary category with no well-formedness error,
+  and refuses documents whose `opt`/`opt_flags` differ from a pragma-free
+  reference module built by the same frontend at that level;
+* no two programs share a feature vector at either level, and two programs in
+  one category differ at both levels in a component the category's predicate
+  names or in their primop sets (the §7.5 declared bound);
+* the audit finds no unrefused out-of-scope form.
+
+Control: the expected outputs distinguish programs, so a JAR that printed
+another program's output would fail the comparison.
+
+Run through `make goal0005-corpus`, inside `nix develop`. The file name keeps it
+out of `make goal0005-tests` (and so out of `make check`) until every positive
+program passes.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import itertools
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import procgroup  # noqa: E402  -- a timeout ends the whole process group
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+classify = _load("goal0005_classify")
+audit = _load("goal0005_audit")
+
+DRIVER = ROOT / "scripts" / "ghc_jvm.py"
+FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+CORPUS = ROOT / "oracle" / "0005" / "corpus"
+EXPECTED = ROOT / "oracle" / "0005" / "expected"
+TIMEOUT = 900
+REF_SOURCE = ("-- SPDX-License-Identifier: Apache-2.0\n{-# LANGUAGE MagicHash, NoImplicitPrelude #-}\n"
+              "module Ref (entry) where\nimport GHC.Exts\nentry :: Int# -> Int#\nentry n = n +# 1#\n")
+_WORK = tempfile.TemporaryDirectory()
+
+
+def positives() -> list[Path]:
+    return sorted(p for p in CORPUS.iterdir() if p.is_dir() and (p / "CATEGORY").read_text().strip().startswith("P"))
+
+
+def modules(program: Path) -> list[Path]:
+    return sorted(p for p in program.glob("*.hs") if p.name != "Main.hs")
+
+
+def unclean() -> str:
+    return subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", str(CORPUS), str(EXPECTED)],
+                          cwd=ROOT, capture_output=True, text=True, check=True, timeout=120).stdout
+
+
+def reference() -> dict[str, list[str]]:
+    """`opt_flags` of a pragma-free module built at each level (freeze §7.5)."""
+    ref = {}
+    for level in classify.LEVELS:
+        work = Path(_WORK.name) / f"reference{level}"
+        (work / "src").mkdir(parents=True)
+        (work / "src" / "Ref.hs").write_text(REF_SOURCE, encoding="utf-8")
+        r = procgroup.run([str(FRONTEND), "--jstg-out", str(work / "jstg"), level, "-no-link",
+                           "-outputdir", str(work / "ghc"), "Ref.hs"], cwd=work / "src", timeout=TIMEOUT)
+        if r.returncode != 0:
+            raise AssertionError(f"reference module failed at {level}:\n{r.stderr[-3000:]}")
+        [doc] = sorted((work / "jstg").glob("*.jstg.json"))
+        ref[level] = json.loads(doc.read_bytes())["opt_flags"]
+    return ref
+
+
+def build(program: Path, level: str) -> tuple[subprocess.CompletedProcess, Path]:
+    out = Path(_WORK.name) / f"{program.name}{level}"
+    r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", f"{program.name}.entry",
+                       level, *map(str, modules(program))], timeout=TIMEOUT)
+    return r, out
+
+
+def launch(jar: Path, program: Path, *jvm: str) -> subprocess.CompletedProcess:
+    args = (program / "ARGS").read_text().strip()
+    extra = [x for opt in jvm for x in ("--jvm", opt)]
+    return procgroup.run([sys.executable, str(DRIVER), "run", "--jvm", "-Xmx1g", *extra, str(jar),
+                          f"{program.name}.entry", args], timeout=TIMEOUT)
+
+
+def documents(out: Path) -> list[dict]:
+    return [json.loads(p.read_bytes()) for p in sorted((out / "jstg").glob("*.jstg.json"))]
+
+
+def manifests(jar: Path) -> list[dict]:
+    with zipfile.ZipFile(jar) as z:
+        return [json.loads(z.read(n)) for n in sorted(z.namelist()) if n.endswith(".link.json")]
+
+
+class Corpus(unittest.TestCase):
+    def test_every_positive_program_passes_at_both_levels(self) -> None:
+        self.assertEqual(unclean(), "", "oracle/0005 corpus or expected outputs are untracked or modified at HEAD")
+        ref = reference()
+        vectors: dict = {}
+        seen: dict = {}
+        for program in positives():
+            primary = (program / "CATEGORY").read_text().strip()
+            with self.subTest(program=program.name):
+                self.assertEqual(classify.scan_pragmas(modules(program)), [])
+                docs, mans = {}, {}
+                for level in classify.LEVELS:
+                    r, out = build(program, level)
+                    self.assertEqual(r.returncode, 0, f"{level} build:\n{r.stderr[-3000:]}")
+                    jar = out / "program.jar"
+                    run = launch(jar, program)
+                    self.assertEqual(run.returncode, 0, f"{level} run:\n{run.stderr[-3000:]}")
+                    self.assertEqual(run.stdout.encode(), (EXPECTED / f"{program.name}{level}.out").read_bytes(), level)
+                    verify = launch(jar, program, "-Xverify:all")
+                    self.assertEqual(verify.returncode, 0, f"{level} -Xverify:all:\n{verify.stderr[-3000:]}")
+                    docs[level], mans[level] = documents(out), manifests(jar)
+                verdict = classify.classify(f"{program.name}.entry", docs, ref)
+                self.assertIn(primary, verdict["categories_at_both_levels"], json.dumps(verdict["levels"])[:2000])
+                for level in classify.LEVELS:
+                    self.assertEqual(verdict["levels"][level]["wellformed_errors"], [], level)
+                    key = hashlib.sha256(classify.canonical(verdict["levels"][level]["vector"]).encode()).hexdigest()
+                    self.assertNotIn((level, key), vectors, f"shares a vector with {vectors.get((level, key))}")
+                    vectors[(level, key)] = program.name
+                seen[program.name] = (primary, {lv: verdict["levels"][lv]["vector"] for lv in classify.LEVELS})
+                self.assertEqual(audit.audit(f"{program.name}.entry", docs, mans), [])
+        same = [f"{a} {b} {lv}" for (a, (ca, va)), (b, (cb, vb)) in itertools.combinations(sorted(seen.items()), 2)
+                if ca == cb for lv in classify.LEVELS if classify.within_category(ca, va[lv], vb[lv]) == "same"]
+        self.assertEqual(same, [], "programs in one category that differ in no named component and no primop")
+
+    def test_expected_outputs_distinguish_programs(self) -> None:
+        """Control: a JAR that printed another program's output would fail the comparison."""
+        outputs = {(EXPECTED / f"{p.name}-O0.out").read_bytes() for p in positives()}
+        self.assertGreater(len(outputs), 1, "every program has the same expected output")
+
+
+def tearDownModule() -> None:
+    _WORK.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

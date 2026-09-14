@@ -163,6 +163,34 @@ class LiteralMagnitude(unittest.TestCase):
                 self.assertEqual(classify.literal_bounded(lit), want)
 
 
+class WithinCategory(unittest.TestCase):
+    """freeze §7.5: programs of one category differ in a named component, or in primops (declared bound)."""
+
+    BASE = {"primops": ["+#"], "reps": ["int"], "alt_types": ["prim"], "known_tail_calls": "0",
+            "known_nontail_calls": "1", "join_points": "0", "recursive_join_points": "0",
+            "local_known_functions": "0", "largest_local_group": "0", "multi_value_returns": "0",
+            "constructors_same_module": "1", "constructors_other_module": "0",
+            "constructors_other_unit": "0", "modules": "1"}
+
+    def test_every_category_names_vector_components(self) -> None:
+        self.assertEqual(sorted(classify.NAMED_COMPONENTS), [f"P{i:02}" for i in range(1, 13)])
+        for category, keys in classify.NAMED_COMPONENTS.items():
+            self.assertLessEqual(set(keys), set(self.BASE), category)
+
+    def test_a_named_component_difference_counts(self) -> None:
+        other = dict(self.BASE, constructors_same_module="many")
+        self.assertEqual(classify.within_category("P05", self.BASE, other), "named")
+
+    def test_a_primop_only_difference_is_the_declared_bound(self) -> None:
+        other = dict(self.BASE, primops=["+#", "-#"])
+        self.assertEqual(classify.within_category("P05", self.BASE, other), "primops")
+
+    def test_a_difference_elsewhere_does_not_count(self) -> None:
+        """Control: a component P05's predicate does not name leaves the pair not distinct."""
+        other = dict(self.BASE, modules="many", known_nontail_calls="many")
+        self.assertEqual(classify.within_category("P05", self.BASE, other), "same")
+
+
 class Refusals(Classified):
     def test_a_document_whose_flags_differ_from_the_reference_is_refused(self) -> None:
         sources = {"Prag": "-- SPDX-License-Identifier: Apache-2.0\n{-# OPTIONS_GHC -O1 #-}\n" + HEADER +
