@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7810,
+  "file_count": 7814,
   "files": [
     {
       "path": ".envrc",
@@ -991,8 +991,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 47888,
-      "sha256": "4376188d8d3d500fc9c54adb0143795bde1cc433e61917ddcedc7cee91027588"
+      "bytes": 49971,
+      "sha256": "b1c76e43baf0ecf6ab3726d95b36985311a9ad566486b4e18b9cbcbc53d19af4"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -37688,6 +37688,26 @@
       "path": "tests/docs/test_progress_report.py",
       "bytes": 10619,
       "sha256": "31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14"
+    },
+    {
+      "path": "tests/e2e/fixtures/review-1215/R1Refused/R1Refused.hs",
+      "bytes": 531,
+      "sha256": "b216d2382bc8ba7686bb11eb4d686d7c940f0325cb60c61d10db0c594a6b5136"
+    },
+    {
+      "path": "tests/e2e/fixtures/review-1215/R1Unreached/R1Unreached.hs",
+      "bytes": 615,
+      "sha256": "1b80d890005eabcc5603c0df3df71470e2f1faf08d332ccdf145b921e7c2bb93"
+    },
+    {
+      "path": "tests/e2e/fixtures/review-1215/R2JoinLoop/R2JoinLoop.hs",
+      "bytes": 446,
+      "sha256": "55335e393870ba3ba30e11aae65d489c63a97fe7e760e53fbc5e410aabe3c78a"
+    },
+    {
+      "path": "tests/e2e/test_compiler_regressions.py",
+      "bytes": 5935,
+      "sha256": "933f8725896c95f73291622f18fa1e293b46b963085acad401f44ae6f6d75fa4"
     },
     {
       "path": "tests/e2e/test_frontend.py",

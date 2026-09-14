@@ -146,8 +146,11 @@ final class Codegen {
   /** Deliver values to join block {@code label}, followed by {@code free}. */
   record ToBlock(int label, List<Ident> free, List<Rep> valueReps) implements Cont {}
 
-  /** A join point in scope: its block, arguments and free variables. */
-  record Join(int label, List<Binder> args, List<Ident> free) {}
+  /**
+   * A join point in scope: its block, arguments and free variables. A jump to
+   * a join of a recursive group is a backedge.
+   */
+  record Join(int label, List<Binder> args, List<Ident> free, boolean rec) {}
 
   /** Per-method state. */
   final class Method {
@@ -201,12 +204,18 @@ final class Codegen {
 
   // ================================================================ compile
 
+  /** Binding keys of the module's recursive top-level groups. */
+  private final Set<String> recursiveTop = new LinkedHashSet<>();
+
   /** Emit the class. Returns its bytes; failures are thrown. */
   byte[] compile() throws Failure {
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
+          if (g.rec()) {
+            recursiveTop.add(b.binder().id().key());
+          }
           Verdict v = verdicts.get(b.binder().id().key());
           if (v.refusal() == null && b.rhs() instanceof Closure) {
             BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
@@ -432,7 +441,7 @@ final class Codegen {
     for (Bind b : let.binds()) {
       BlockSpec spec = newBlock(Abi.JOIN, b.binder().id().pretty());
       specs.add(spec);
-      scope.put(b.binder().id().key(), new Join(spec.label, ((Closure) b.rhs()).args(), freeList));
+      scope.put(b.binder().id().key(), new Join(spec.label, ((Closure) b.rhs()).args(), freeList, let.rec()));
     }
     m.joins.putAll(scope);
     for (int i = 0; i < let.binds().size(); i++) {
@@ -486,7 +495,11 @@ final class Codegen {
           vals.add(argVal(args.get(i), m));
           reps.add(j.args().get(i).reps().get(0));
         }
-        transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
+        if (j.rec()) {
+          backedge(j.label(), vals, j.free(), m);
+        } else {
+          transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
+        }
         return;
       }
       if (!args.isEmpty()) {
@@ -512,6 +525,16 @@ final class Codegen {
       vals.add(argVal(args.get(i), m));
     }
     boolean own = f.module().equals(doc.module());
+    if (own && !entryLabel.containsKey(f.key())) {
+      // The callee is refused and has no block. This binding's refs name the
+      // callee, so the linker refuses the call if it is reachable (ADR 0012
+      // section 8); if it is not, the block is never run.
+      m.cb.aload(1);
+      m.cb.ldc("call of refused binding " + f.pretty());
+      m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      m.cb.ireturn();
+      return;
+    }
     if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
       selfTailCall(vals, m);
       return;
@@ -519,8 +542,13 @@ final class Codegen {
     if (k instanceof Tail) {
       writeArgs(vals, m);
       setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
-      m.cb.ldc(Abi.CONTINUE);
-      m.cb.ireturn();
+      if (own && recursiveTop.contains(f.key())) {
+        // A tail call within a recursive group is a backedge (ADR 0012 section 5).
+        continueOrYield(m);
+      } else {
+        m.cb.ldc(Abi.CONTINUE);
+        m.cb.ireturn();
+      }
       return;
     }
     // A non-tail call: save the continuation's live variables in a frame.
@@ -578,15 +606,7 @@ final class Codegen {
       temps.add(t);
     }
     // The backedge poll: at zero fuel, yield with the arguments in registers.
-    cb.aload(1);
-    cb.dup();
-    cb.getfield(CD_FIBER, "fuel", CD_long);
-    cb.lconst_1();
-    cb.lsub();
-    cb.dup2_x1();
-    cb.putfield(CD_FIBER, "fuel", CD_long);
-    cb.lconst_0();
-    cb.lcmp();
+    tickFuel(cb);
     Label go = cb.newLabel();
     cb.ifgt(go);
     List<Val> tempVals = new ArrayList<>();
@@ -614,8 +634,8 @@ final class Codegen {
     Constructor con = doc.constructors().get(c.con().key());
     if ("tuple".equals(con.unboxed())) {
       // After unarisation a tuple application carries no zero-width argument,
-      // and GHC leaves arg_reps empty for tuples (it fills it only for
-      // rewritten sums), so each argument's own lane decides.
+      // and arg_reps is always empty in codegen-input STG (spec V6.2), so each
+      // argument's own lane decides.
       List<Val> vals = new ArrayList<>();
       for (Arg a : c.args()) {
         vals.add(argVal(a, m));
@@ -677,14 +697,54 @@ final class Codegen {
 
   /** Write values then free variables to registers, set next, return status. */
   private void transfer(int label, List<Val> vals, List<Ident> free, Method m, int status) throws Failure {
+    writeTransfer(label, vals, free, m);
+    m.cb.ldc(status);
+    m.cb.ireturn();
+  }
+
+  /** A transfer inside a recursive group: a backedge (ADR 0012 section 5). */
+  private void backedge(int label, List<Val> vals, List<Ident> free, Method m) throws Failure {
+    writeTransfer(label, vals, free, m);
+    continueOrYield(m);
+  }
+
+  private void writeTransfer(int label, List<Val> vals, List<Ident> free, Method m) throws Failure {
     List<Val> all = new ArrayList<>(vals);
     for (Ident v : free) {
       all.add(new Val(m.local(v), null));
     }
     writeArgs(all, m);
     setNext(infoLoad(label), m);
-    m.cb.ldc(status);
-    m.cb.ireturn();
+  }
+
+  /**
+   * Return CONTINUE after decrementing the fuel, or YIELD when it reaches
+   * zero. The registers and {@code f.next} are already written, so the
+   * dispatcher resumes at the target either way.
+   */
+  private static void continueOrYield(Method m) {
+    CodeBuilder cb = m.cb;
+    tickFuel(cb);
+    Label go = cb.newLabel();
+    cb.ifgt(go);
+    cb.ldc(Abi.YIELD);
+    cb.ireturn();
+    cb.labelBinding(go);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
+  /** Decrement {@code f.fuel}; leave the comparison of the new value with zero on the stack. */
+  private static void tickFuel(CodeBuilder cb) {
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.lconst_1();
+    cb.lsub();
+    cb.dup2_x1();
+    cb.putfield(CD_FIBER, "fuel", CD_long);
+    cb.lconst_0();
+    cb.lcmp();
   }
 
   private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m) throws Failure {
