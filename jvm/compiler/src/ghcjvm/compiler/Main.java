@@ -75,6 +75,10 @@ public final class Main {
     } catch (IOException e) {
       System.err.println("ghc-jvm-compiler: " + e);
       return 4;
+    } catch (StackOverflowError e) {
+      // The reader and the passes recurse on expression depth (review AC13, F5).
+      System.err.println("ghc-jvm-compiler: a document nests too deeply to compile");
+      return 3;
     }
   }
 

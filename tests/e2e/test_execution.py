@@ -335,6 +335,29 @@ class EntryContract(unittest.TestCase):
                 self.assertFalse((out / "program.jar").exists())
 
 
+class DeepNesting(unittest.TestCase):
+    """AC13 review F5: a deeply nested source passed the frontend and the
+    validator, and the compiler died with StackOverflowError (exit 1). It must
+    refuse the document with a diagnostic."""
+
+    def test_a_too_deep_document_is_refused_not_crashed(self) -> None:
+        depth = 4000
+        # Explicit braces, so layout does not constrain the nesting.
+        body = "".join(f"case x{i} +# 1# of {{ x{i + 1} -> " for i in range(depth)) + f"x{depth}" + " }" * depth
+        source = ("{-# LANGUAGE MagicHash, NoImplicitPrelude #-}\nmodule DeepSrc (entry) where\nimport GHC.Exts\n"
+                  "entry :: Int# -> Int#\nentry x0 = " + body + "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "DeepSrc.hs"
+            src.write_text(source)
+            out = Path(tmp) / "out"
+            r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", "DeepSrc.entry", "-O0",
+                               str(src)], timeout=TIMEOUT)
+            self.assertEqual(r.returncode, 4, r.stderr[-2000:])
+            self.assertIn("nests too deeply", r.stderr)
+            self.assertNotIn("StackOverflowError", r.stderr)
+            self.assertFalse((out / "program.jar").exists())
+
+
 class DriverDiagnostics(unittest.TestCase):
     """Review of c6d5c74d, A5 and driver plumbing: a usage error is typed, and a
     validator refusal is reported, maps to exit 3 and leaves no JAR."""

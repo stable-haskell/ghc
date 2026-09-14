@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 3710,
-      "sha256": "a7a820cfd247a4c3ba87c2dba933deaa8e32188b9e345eb01d80b4df0f478940"
+      "bytes": 3782,
+      "sha256": "ade82347d4ea9a6dc03c84855a3c987e1d27265cd637761d8a2c61bdde8db0fc"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -1941,8 +1941,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-      "bytes": 5577,
-      "sha256": "a69cfb4a2f11af1193a12e7bae10a9868f456af0ff6f2aabf6749c4c8d865807"
+      "bytes": 5798,
+      "sha256": "ee542716f8e5eab1534572f5401950a821bfdc2c7d87b57d7363160af32bdd18"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
@@ -38676,8 +38676,8 @@
     },
     {
       "path": "tests/e2e/test_execution.py",
-      "bytes": 18101,
-      "sha256": "f09ed2eff38bdbf502f3a94dfeeb84b29766c99754ff581244932477aa25f5ab"
+      "bytes": 19389,
+      "sha256": "c6abd3bed35c8ba79092463effef54307d7199f6d950aa6c49a2dae78547c705"
     },
     {
       "path": "tests/e2e/test_frontend.py",

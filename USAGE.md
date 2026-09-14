@@ -34,7 +34,7 @@ result in decimal.
 | 1 | the frontend failed |
 | 2 | usage error, or a tool is missing |
 | 3 | the validator refused a document |
-| 4 | the compiler failed |
+| 4 | the compiler failed or refused a document, for example one that nests too deeply to compile |
 | 5 | the link was refused or a class failed its load checks |
 
 ### Launcher exit status (`run`)
