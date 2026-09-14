@@ -1,0 +1,784 @@
+{
+  "V1.1": {
+    "negative": [
+      "V1.1.neg.byte-order-mark.bin",
+      "V1.1.neg.duplicate-key.json",
+      "V1.1.neg.escaped-letter.json",
+      "V1.1.neg.fraction.json",
+      "V1.1.neg.indented.json",
+      "V1.1.neg.invalid-utf8.bin",
+      "V1.1.neg.null.json",
+      "V1.1.neg.short-escape.json",
+      "V1.1.neg.trailing-newline.json",
+      "V1.1.neg.unsorted-keys.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V1.2": {
+    "negative": [
+      "V1.2.neg.format-not-jstg.json",
+      "V1.2.neg.missing-version.json",
+      "V1.2.neg.unknown-top-level-key.json",
+      "V1.2.neg.version-2.0.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V1.3": {
+    "negative": [
+      "V1.3.neg.array.json",
+      "V1.3.neg.string.json",
+      "V1.3.neg.v1-bundle.txt"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.1": {
+    "negative": [
+      "V2.1.neg.producer-ghc-not-string.json",
+      "V2.1.neg.producer-missing-ghc.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.2": {
+    "negative": [
+      "V2.2.neg.empty-module-name.json",
+      "V2.2.neg.module-extra-key.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.3": {
+    "negative": [
+      "V2.3.neg.opt-flags-duplicate.json",
+      "V2.3.neg.opt-flags-unsorted.json",
+      "V2.3.neg.opt-not-string.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.4": {
+    "negative": [
+      "V2.4.neg.requires-unsorted.json",
+      "V2.4.neg.unknown-feature.json"
+    ],
+    "positive": [
+      "pos.F1Ffi-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.5": {
+    "negative": [
+      "V2.5.neg.extra-feature.json",
+      "V2.5.neg.undeclared-bignat.json",
+      "V2.5.neg.undeclared-ffi-label.json",
+      "V2.5.neg.undeclared-ffi.json",
+      "V2.5.neg.undeclared-prim-call.json",
+      "V2.5.neg.undeclared-profiling.json",
+      "V2.5.neg.undeclared-rubbish.json",
+      "V2.5.neg.undeclared-ticks-expression.json",
+      "V2.5.neg.undeclared-ticks-on-con.json",
+      "V2.5.neg.undeclared-vec.json"
+    ],
+    "positive": [
+      "V2.5.pos.synthetic-label-only-ffi.json",
+      "V2.5.pos.synthetic-ticks-profiling-rubbish-bignat.json",
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V2.6": {
+    "negative": [
+      "V2.6.neg.jstg-abi-not-version.json",
+      "V2.6.neg.machine-model-not-jvm64.json",
+      "V2.6.neg.missing-profile.json",
+      "V2.6.neg.profile-extra-key.json",
+      "V2.6.neg.profile-id-not-string.json",
+      "V2.6.neg.profile-missing-source-profile.json",
+      "V2.6.neg.profile-not-object.json",
+      "V2.6.neg.word-bits-not-64.json",
+      "V2.6.neg.word-bits-not-number.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V3.1": {
+    "negative": [
+      "V3.1.neg.field-without-parent.json",
+      "V3.1.neg.ordinal-not-number.json",
+      "V3.1.neg.parent-on-value.json",
+      "V3.1.neg.unknown-namespace.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V3.2": {
+    "negative": [
+      "V3.2.neg.binder-in-other-module.json",
+      "V3.2.neg.binders-equal.json",
+      "V3.2.neg.local-identity-at-top-level.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V3.3": {
+    "negative": [
+      "V3.3.neg.internal-ordinal-gap.json",
+      "V3.3.neg.internal-ordinals-against-document-order.json"
+    ],
+    "positive": [
+      "V3.3.pos.synthetic-shared-internal-name.json",
+      "pos.C1Prim-O0.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C6Xmod-O0.json",
+      "pos.F2Lits-O1.json"
+    ]
+  },
+  "V3.4": {
+    "negative": [
+      "V3.4.neg.global-identity-as-local-binder.json",
+      "V3.4.neg.merged-local-binders.json",
+      "V3.4.neg.ordinal-gap.json",
+      "V3.4.neg.pre-order-swapped.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V4.1": {
+    "negative": [
+      "V4.1.neg.binder-of-another-alternative.json",
+      "V4.1.neg.case-binder-in-scrutinee.json",
+      "V4.1.neg.constructor-identity-as-argument.json",
+      "V4.1.neg.local-out-of-scope.json",
+      "V4.1.neg.non-recursive-let-self-reference.json",
+      "V4.1.neg.own-module-not-a-binder.json",
+      "V4.1.neg.unlisted-external.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V4.2": {
+    "negative": [
+      "V4.2.neg.constructor-in-free.json",
+      "V4.2.neg.free-duplicate.json",
+      "V4.2.neg.global-in-free.json",
+      "V4.2.neg.top-level-closure-free.json"
+    ],
+    "positive": [
+      "pos.C2Data-O0.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json"
+    ]
+  },
+  "V4.3": {
+    "negative": [
+      "V4.3.neg.external-in-own-module.json",
+      "V4.3.neg.external-twice.json",
+      "V4.3.neg.externals-unsorted.json",
+      "V4.3.neg.local-identity-in-externals.json",
+      "V4.3.neg.unused-external.json"
+    ],
+    "positive": [
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C4Rec-O0.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json"
+    ]
+  },
+  "V5.1": {
+    "negative": [
+      "V5.1.neg.non-recursive-group-with-two-binds.json",
+      "V5.1.neg.string-bytes-odd-length.json",
+      "V5.1.neg.string-bytes-uppercase.json",
+      "V5.1.neg.unknown-item-kind.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V5.2": {
+    "negative": [
+      "V5.2.neg.local-binder-extra-key.json",
+      "V5.2.neg.local-binder-missing-reps.json",
+      "V5.2.neg.top-binder-missing-exported.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V5.3": {
+    "negative": [
+      "V5.3.neg.closure-missing-free.json",
+      "V5.3.neg.unknown-cost-centre-stack.json",
+      "V5.3.neg.unknown-right-hand-side-kind.json",
+      "V5.3.neg.unknown-update-flag.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V5.4": {
+    "negative": [
+      "V5.4.neg.con-is-a-binding-identity.json",
+      "V5.4.neg.con-missing-ccs.json",
+      "V5.4.neg.empty-ticks.json",
+      "V5.4.neg.unknown-tick-kind.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V6.1": {
+    "negative": [
+      "V6.1.neg.app-with-extra-key.json",
+      "V6.1.neg.con-expression-missing-arg-reps.json",
+      "V6.1.neg.con-expression-with-binding-identity.json",
+      "V6.1.neg.unknown-expression.json",
+      "V6.1.neg.unknown-tick-kind.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V6.2": {
+    "negative": [
+      "V6.2.neg.arg-reps-not-array.json",
+      "V6.2.neg.arg-reps-one-per-argument.json",
+      "V6.2.neg.arg-reps-single.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json"
+    ]
+  },
+  "V6.3": {
+    "negative": [
+      "V6.3.neg.dynamic-foreign-with-label.json",
+      "V6.3.neg.foreign-unknown-convention.json",
+      "V6.3.neg.primcall-missing-unit.json",
+      "V6.3.neg.primop-empty-name.json",
+      "V6.3.neg.static-foreign-missing-label.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json"
+    ]
+  },
+  "V6.4": {
+    "negative": [
+      "V6.4.neg.binders-on-default-alternative.json",
+      "V6.4.neg.binders-on-literal-alternative.json",
+      "V6.4.neg.constructor-of-another-tycon.json",
+      "V6.4.neg.data-alternative-under-prim.json",
+      "V6.4.neg.default-not-first.json",
+      "V6.4.neg.empty-alternatives.json",
+      "V6.4.neg.two-defaults.json",
+      "V6.4.neg.unknown-alternative-type.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json"
+    ]
+  },
+  "V6.5": {
+    "negative": [
+      "V6.5.neg.let-with-no-binds.json",
+      "V6.5.neg.non-recursive-let-with-two-binds.json"
+    ],
+    "positive": [
+      "pos.C2Data-O0.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C6Xmod-O0.json"
+    ]
+  },
+  "V7.1": {
+    "negative": [
+      "V7.1.neg.argument-empty.json",
+      "V7.1.neg.argument-unknown-key.json",
+      "V7.1.neg.argument-with-var-and-lit.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V7.2": {
+    "negative": [
+      "V7.2.neg.char-not-a-code-point.json",
+      "V7.2.neg.float-bits-length.json",
+      "V7.2.neg.int-overflow.json",
+      "V7.2.neg.int-underflow.json",
+      "V7.2.neg.int8-out-of-range.json",
+      "V7.2.neg.number-leading-zero.json",
+      "V7.2.neg.unknown-literal-kind.json",
+      "V7.2.neg.word-negative.json",
+      "V7.2.neg.word8-out-of-range.json"
+    ],
+    "positive": [
+      "V7.2.pos.synthetic-boundaries.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json"
+    ]
+  },
+  "V8.1": {
+    "negative": [
+      "V8.1.neg.prim-alternative-rep.json",
+      "V8.1.neg.reps-not-array.json",
+      "V8.1.neg.unknown-rep.json",
+      "V8.1.neg.vec-count-leading-zero.json",
+      "V8.1.neg.vec-unknown-element.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V9.1": {
+    "negative": [
+      "V9.1.neg.constructor-twice.json",
+      "V9.1.neg.constructors-unsorted.json",
+      "V9.1.neg.field-reps-and-unboxed.json",
+      "V9.1.neg.tag-zero.json",
+      "V9.1.neg.tycon-listing-binding-identity.json",
+      "V9.1.neg.used-constructor-missing.json",
+      "V9.1.neg.used-local-con-constructor-missing.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V9.2": {
+    "negative": [
+      "V9.2.neg.listing-tag-zero.json",
+      "V9.2.neg.tags-not-one-to-n.json",
+      "V9.2.neg.tycon-of-alternative-missing.json",
+      "V9.2.neg.tycon-of-constructor-entry-missing.json",
+      "V9.2.neg.tycon-twice.json",
+      "V9.2.neg.tycons-unsorted.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V9.3": {
+    "negative": [
+      "V9.3.neg.tag-disagrees.json",
+      "V9.3.neg.tycon-does-not-list-constructor.json"
+    ],
+    "positive": [
+      "pos.C1Prim-O0.json",
+      "pos.C1Prim-O1.json",
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C3Clos-O1.json",
+      "pos.C4Rec-O0.json",
+      "pos.C4Rec-O1.json",
+      "pos.C5Unar-O0.json",
+      "pos.C5Unar-O1.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json",
+      "pos.F3PrimCall-O1.json",
+      "pos.F4Vec-O1.json"
+    ]
+  },
+  "V9.4": {
+    "negative": [
+      "V9.4.neg.arity-not-number.json",
+      "V9.4.neg.extra-key.json",
+      "V9.4.neg.missing-arity.json",
+      "V9.4.neg.unknown-details.json",
+      "V9.4.neg.unknown-lf.json"
+    ],
+    "positive": [
+      "pos.C2Data-O0.json",
+      "pos.C2Data-O1.json",
+      "pos.C3Clos-O0.json",
+      "pos.C4Rec-O0.json",
+      "pos.C6Xmod-O0.json",
+      "pos.C6Xmod-O1.json",
+      "pos.F1Ffi-O1.json",
+      "pos.F2Lits-O1.json"
+    ]
+  }
+}

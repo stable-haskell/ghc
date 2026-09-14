@@ -1,0 +1,1303 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build the derived fixtures of jstg2/fixtures/ from its real documents.
+
+    python3 -m jstg2.make_fixtures          write the derived fixtures
+    python3 -m jstg2.make_fixtures --check  exit 1 if a file on disk differs
+
+The real documents pos.*.json are frontend output plus one `profile` object
+(V2.6): the frontend binary that made them wrote no profile. Each file is
+checked to be exactly its capture, whose sha256 CAPTURES records, plus PROFILE.
+This program never runs the frontend and never changes them. PROVENANCE.json
+says how they were made. Every other fixture is built here, so each mutation
+can be reviewed in one place:
+
+- RULE.neg.WHAT.EXT: a minimal mutation of one real document. It must give
+  findings, all of rule RULE, except that removing a header key is also a V1.2
+  finding at that key (refused_only_for). It stays canonical JSON unless RULE
+  is V1.1, or V1.3 needs a non-object.
+- RULE.pos.synthetic-WHAT.json: a valid mutation, for constructs the frontend
+  does not produce here (ticks, profiling, rubbish, bignat, arg_reps) or
+  boundaries. It must give no finding.
+- INDEX.json: {rule: {"negative": [...], "positive": [...]}}. A real document is
+  a positive for every rule whose construct it contains.
+
+Generation stops with an error if any of these conditions fails.
+"""
+
+import copy
+import hashlib
+import json
+import pathlib
+import sys
+
+from . import canonical, header
+from .validate import validate
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+FIXTURES = HERE / "fixtures"
+V1_BUNDLE = ROOT / "patches" / "ghc" / "corpus" / "observed" / "bundle.txt"
+R = canonical.rendering
+
+C2 = "pos.C2Data-O1.json"
+C4 = "pos.C4Rec-O0.json"
+C5 = "pos.C5Unar-O1.json"
+C6 = "pos.C6Xmod-O0.json"
+F1 = "pos.F1Ffi-O1.json"
+F2 = "pos.F2Lits-O1.json"
+F3 = "pos.F3PrimCall-O1.json"
+F4 = "pos.F4Vec-O1.json"
+
+CORPUS = ["C1Prim", "C2Data", "C3Clos", "C4Rec", "C5Unar", "C6Xmod"]
+FEATURES = ["F1Ffi", "F2Lits", "F3PrimCall", "F4Vec"]
+RUNS = [
+    {"flags": ["-O0", "-no-link"], "sources": [f"oracle/0002/corpus/{m}.hs" for m in CORPUS], "documents": [f"pos.{m}-O0.json" for m in CORPUS]},
+    {"flags": ["-O1", "-no-link"], "sources": [f"oracle/0002/corpus/{m}.hs" for m in CORPUS], "documents": [f"pos.{m}-O1.json" for m in CORPUS]},
+    {"flags": ["-O1", "-no-link"], "sources": [f"jstg2/fixtures/src/{m}.hs" for m in FEATURES], "documents": [f"pos.{m}-O1.json" for m in FEATURES]},
+]
+FRONTEND = {
+    "binary": ".build/frontend/bin/ghc-jvm-frontend",
+    "binary_sha256": "1b7eefd698863757103bcb1d7cf2f587bd6e886528c2548fec8921dc774f3770",
+    "store_path": "/nix/store/vbg35nkxxyaw7hrwpnn59lpbivkyiahr-ghc-jvm-frontend-0.1",
+}
+COMMAND = (
+    "nix develop <repo> -c ghc-jvm-frontend --jstg-out OUT FLAGS... -outputdir OBJ SOURCES..., "
+    "with SOURCES copied to a scratch directory; two runs per flag set gave identical bytes"
+)
+# V2.6 (governor text of 2026-09-14). Values from profiles/initial-profile.json.
+PROFILE = {
+    "jstg_abi": "jstg-2.0-draft",
+    "machine_model": "jvm64",
+    "profile_id": "stable-ghc-9.14",
+    "source_profile": "stable-ghc-9.14",
+    "word_bits": 64,
+}
+# sha256 of each document as the frontend wrote it, before PROFILE was added.
+CAPTURES = {
+    "pos.C1Prim-O0.json": "21973c0433dc1cbeb238912fa702d6a19dc9a1bb75986e7f0d7878e2621dcbe1",
+    "pos.C1Prim-O1.json": "e988a18a60a08e4060f483ce7c009b6f51588d5fdecf3d995e5c4ed28c4234d8",
+    "pos.C2Data-O0.json": "906342c77beb225967b1c97db844445922b622e7de952fb49a6f362f5334d91f",
+    "pos.C2Data-O1.json": "a489e8a3f308e4aa649a135c382fa9ea318c13bd902ba82c0bfaa9b8cb31c64a",
+    "pos.C3Clos-O0.json": "ff84e351f9375672aa779dcddbe585e4a219a9b433dd61c7859e9891cec561c1",
+    "pos.C3Clos-O1.json": "c4abaed51831998b4476bb3936b3c198c5a979a27ac111feb98743bc17f20ccc",
+    "pos.C4Rec-O0.json": "487dba6a9870617c586563119ebc8f487d132ca28703b9bfddf74a3f21570dda",
+    "pos.C4Rec-O1.json": "7424ca66bd32e342a423c601c6a7e67c7674fe3fedaababe45cdb6f50721adde",
+    "pos.C5Unar-O0.json": "828f3e6958f84ac8ce711284ca50715a23729c83eb425b4c3c1e59b917ac54cc",
+    "pos.C5Unar-O1.json": "6b28e7b2e8fb06bea4d7b6cc94d1a8e31154a316e1c3a2ba50098b0b8b3d6ffe",
+    "pos.C6Xmod-O0.json": "6ce91c678283612c87d83b041ec80687ab75ff90b4c783c37e88839a61f28bb9",
+    "pos.C6Xmod-O1.json": "5262acd3d6a766cd0e086960b29888525bd074f54f09fd7ba67bcb449c250e50",
+    "pos.F1Ffi-O1.json": "b5271038e9a3d64606725cde43e3052ce3fc0580f1f897d8914831189506d0af",
+    "pos.F2Lits-O1.json": "ad52e353fccf930c7c142ad4e391f4f494df9de26a06f8e691e2d32ef7d295fc",
+    "pos.F3PrimCall-O1.json": "5dec0d0a34ae77f12cb76ccb5c7bfabc4f159cd87fda6a191af1f1cb63cae732",
+    "pos.F4Vec-O1.json": "1070a8a888df69b9d0d33b9e0e1d0ca7e304b0cf1aa8c059ba7743ad80c3938d",
+}
+
+
+def refused_only_for(rule, findings):
+    """A negative is refused for its rule and no other. Removing a header key
+    is also a V1.2 finding at that key (header.top_level), which is allowed."""
+    if rule not in {f.rule for f in findings}:
+        return False
+    for finding in findings:
+        if finding.rule == rule:
+            continue
+        key = finding.path[len("#/") :]
+        if not (finding.rule == "V1.2" and finding.path.startswith("#/") and header.HEADER_RULES.get(key) == rule):
+            return False
+    return True
+
+
+# --------------------------------------------------------------------------
+# Tree helpers
+
+
+def walk(value, path=()):
+    """Every value with its path, parents before children, keys in canonical order."""
+    yield path, value
+    if isinstance(value, dict):
+        for key in sorted(value):
+            yield from walk(value[key], path + (key,))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from walk(item, path + (index,))
+
+
+def first(tree, predicate):
+    for _, node in walk(tree):
+        if isinstance(node, dict) and predicate(node):
+            return node
+    raise LookupError("no node matches")
+
+
+def bind(doc, name):
+    """The top-level {binder, rhs} whose binder has this name."""
+    for item in doc["bindings"]:
+        for entry in item.get("binds", []):
+            if entry["binder"]["id"]["name"] == name:
+                return entry
+    raise KeyError(name)
+
+
+def item_index(doc, name):
+    for index, item in enumerate(doc["bindings"]):
+        binders = [item["binder"]] if item["kind"] == "string" else [b["binder"] for b in item["binds"]]
+        if any(b["id"]["name"] == name for b in binders):
+            return index
+    raise KeyError(name)
+
+
+def local(name, ordinal):
+    return {"entity": "binding", "name": name, "ns": "v", "ord": ordinal}
+
+
+def global_(unit, module, name):
+    return {"entity": "binding", "module": module, "name": name, "ns": "v", "unit": unit}
+
+
+def internal(unit, module, name, ordinal):
+    return {"entity": "binding", "module": module, "name": name, "ns": "v", "ord": ordinal, "unit": unit}
+
+
+def constructor(unit, module, name):
+    return {"entity": "constructor", "module": module, "name": name, "ns": "d", "unit": unit}
+
+
+def rename(tree, old, new):
+    """Replace every occurrence of identity old inside tree by new."""
+    wanted = R(old)
+    count = 0
+
+    def visit(container, key):
+        nonlocal count
+        value = container[key]
+        if isinstance(value, dict):
+            if "entity" in value and R(value) == wanted:
+                container[key] = copy.deepcopy(new)
+                count += 1
+                return
+            for k in list(value):
+                visit(value, k)
+        elif isinstance(value, list):
+            for k in range(len(value)):
+                visit(value, k)
+
+    for key in list(tree) if isinstance(tree, dict) else range(len(tree)):
+        visit(tree, key)
+    if not count:
+        raise LookupError(f"identity {wanted} does not occur")
+
+
+def replace_once(data, old, new):
+    if old not in data:
+        raise LookupError(f"{old!r} does not occur")
+    return data.replace(old, new, 1)
+
+
+def by_id(entries):
+    entries.sort(key=lambda entry: R(entry["id"]))
+
+
+def swap_tup(doc):
+    return bind(doc, "swapTup")["rhs"]
+
+
+def pick_case(doc):
+    return bind(doc, "pickSum")["rhs"]["body"]
+
+
+def mix_lets(doc):
+    """C6Xmod: the outer and inner non-recursive let of mix."""
+    outer = bind(doc, "mix")["rhs"]["body"]["alts"][0]["rhs"]
+    assert outer["e"] == "let" and outer["body"]["e"] == "let"
+    return outer, outer["body"]
+
+
+def vec_list(doc):
+    for _, node in walk(doc["bindings"]):
+        if isinstance(node, list):
+            for index, item in enumerate(node):
+                if isinstance(item, str) and item.startswith("vec:"):
+                    return node, index
+    raise LookupError("no vec representation")
+
+
+# --------------------------------------------------------------------------
+# Registry
+
+NEGATIVES = []  # (name, rule, base, build(doc, data))
+SYNTHETIC = []  # (name, rule, base, build(doc))
+
+
+def negative(rule, what, base, ext="json"):
+    def register(build):
+        NEGATIVES.append((f"{rule}.neg.{what}.{ext}", rule, base, build))
+        return build
+
+    return register
+
+
+def synthetic(rule, what, base):
+    def register(build):
+        SYNTHETIC.append((f"{rule}.pos.synthetic-{what}.json", rule, base, build))
+        return build
+
+    return register
+
+
+# -- V1: document and encoding ---------------------------------------------
+
+
+@negative("V1.1", "trailing-newline", C5)
+def _(doc, data):
+    return data + b"\n"
+
+
+# Not JSON at all: `.bin`, so the repository's JSON check (make validate) does
+# not read it as a broken JSON file.
+@negative("V1.1", "byte-order-mark", C5, ext="bin")
+def _(doc, data):
+    return canonical.BOM + data
+
+
+@negative("V1.1", "indented", C5)
+def _(doc, data):
+    return json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=False).encode("utf-8")
+
+
+@negative("V1.1", "unsorted-keys", C5)
+def _(doc, data):
+    return replace_once(data, b'"module":{"name":"C5Unar","unit":"main"}', b'"module":{"unit":"main","name":"C5Unar"}')
+
+
+@negative("V1.1", "duplicate-key", C5)
+def _(doc, data):
+    return replace_once(data, b'"module":{"name":"C5Unar","unit":"main"}', b'"module":{"name":"C5Unar","name":"C5Unar","unit":"main"}')
+
+
+@negative("V1.1", "escaped-letter", C5)
+def _(doc, data):
+    return replace_once(data, b'"name":"swapTup"', b'"name":"\\u0073wapTup"')
+
+
+@negative("V1.1", "short-escape", C5)
+def _(doc, data):
+    return replace_once(data, b'"frontend":"ghc-jvm-frontend 0.1"', b'"frontend":"ghc-jvm-frontend\\/0.1"')
+
+
+@negative("V1.1", "fraction", C5)
+def _(doc, data):
+    return replace_once(data, b'"rep_arity":2', b'"rep_arity":2.0')
+
+
+@negative("V1.1", "null", C5)
+def _(doc, data):
+    return replace_once(data, b'"opt":"-O1"', b'"opt":null')
+
+
+# Not UTF-8, so not JSON: `.bin`, as for byte-order-mark above.
+@negative("V1.1", "invalid-utf8", C5, ext="bin")
+def _(doc, data):
+    return replace_once(data, b'"name":"swapTup"', b'"name":"swap\xffTup"')
+
+
+@negative("V1.2", "version-2.0", C5)
+def _(doc, data):
+    doc["version"] = "2.0"
+
+
+@negative("V1.2", "format-not-jstg", C5)
+def _(doc, data):
+    doc["format"] = "jstg-v1"
+
+
+@negative("V1.2", "missing-version", C5)
+def _(doc, data):
+    del doc["version"]
+
+
+@negative("V1.2", "unknown-top-level-key", C5)
+def _(doc, data):
+    doc["comment"] = "not a v2 key"
+
+
+@negative("V1.3", "array", C5)
+def _(doc, data):
+    return [doc]
+
+
+@negative("V1.3", "string", C5)
+def _(doc, data):
+    return "GHC-JVM-ADAPTER-BUNDLE-v0"
+
+
+@negative("V1.3", "v1-bundle", C5, ext="txt")
+def _(doc, data):
+    return V1_BUNDLE.read_bytes()
+
+
+# -- V2: header ------------------------------------------------------------
+
+
+@negative("V2.1", "producer-missing-ghc", C5)
+def _(doc, data):
+    del doc["producer"]["ghc"]
+
+
+@negative("V2.1", "producer-ghc-not-string", C5)
+def _(doc, data):
+    doc["producer"]["ghc"] = 914
+
+
+@negative("V2.2", "empty-module-name", C5)
+def _(doc, data):
+    doc["module"]["name"] = ""
+
+
+@negative("V2.2", "module-extra-key", C5)
+def _(doc, data):
+    doc["module"]["package"] = "main"
+
+
+@negative("V2.3", "opt-flags-unsorted", C5)
+def _(doc, data):
+    flags = doc["opt_flags"]
+    flags[0], flags[1] = flags[1], flags[0]
+
+
+@negative("V2.3", "opt-flags-duplicate", C5)
+def _(doc, data):
+    doc["opt_flags"].insert(1, doc["opt_flags"][0])
+
+
+@negative("V2.3", "opt-not-string", C5)
+def _(doc, data):
+    doc["opt"] = 1
+
+
+@negative("V2.4", "unknown-feature", C5)
+def _(doc, data):
+    doc["requires"] = ["threads"]
+
+
+@negative("V2.4", "requires-unsorted", F1)
+def _(doc, data):
+    label = first(doc["bindings"], lambda n: n.get("l") == "label")
+    label.clear()
+    label.update({"l": "rubbish", "reps": ["addr"]})
+    doc["requires"] = ["rubbish", "ffi"]
+
+
+@negative("V2.6", "missing-profile", C5)
+def _(doc, data):
+    del doc["profile"]
+
+
+@negative("V2.6", "profile-extra-key", C5)
+def _(doc, data):
+    doc["profile"]["rts_abi"] = "ghc-jvm-rts-0.1-draft"
+
+
+@negative("V2.6", "profile-missing-source-profile", C5)
+def _(doc, data):
+    del doc["profile"]["source_profile"]
+
+
+@negative("V2.6", "jstg-abi-not-version", C5)
+def _(doc, data):
+    doc["profile"]["jstg_abi"] = "jstg-0.1-draft"
+
+
+@negative("V2.6", "machine-model-not-jvm64", C5)
+def _(doc, data):
+    doc["profile"]["machine_model"] = "jvm32"
+
+
+@negative("V2.6", "word-bits-not-64", C5)
+def _(doc, data):
+    doc["profile"]["word_bits"] = 32
+
+
+@negative("V2.6", "word-bits-not-number", C5)
+def _(doc, data):
+    doc["profile"]["word_bits"] = "64"
+
+
+@negative("V2.6", "profile-id-not-string", C5)
+def _(doc, data):
+    doc["profile"]["profile_id"] = 1
+
+
+@negative("V2.6", "profile-not-object", C5)
+def _(doc, data):
+    doc["profile"] = ["jstg-2.0-draft"]
+
+
+def wrap_tick(doc, kind="source"):
+    rhs = swap_tup(doc)
+    rhs["body"] = {"body": rhs["body"], "e": "tick", "tick": kind}
+
+
+def default_op_arg(doc):
+    op = pick_case(doc)["alts"][0]["rhs"]
+    assert op["e"] == "op" and op["args"][0]["var"] == local("us", 1)
+    return op["args"][0]
+
+
+def literal_alt_rhs(doc):
+    alt = pick_case(doc)["alts"][1]
+    assert alt["con"]["c"] == "lit" and alt["rhs"]["e"] == "lit"
+    return alt["rhs"]["lit"]
+
+
+@negative("V2.5", "undeclared-ffi", F1)
+def _(doc, data):
+    doc["requires"] = []
+
+
+@negative("V2.5", "undeclared-prim-call", F3)
+def _(doc, data):
+    doc["requires"] = []
+
+
+@negative("V2.5", "undeclared-vec", F4)
+def _(doc, data):
+    doc["requires"] = []
+
+
+@negative("V2.5", "undeclared-ticks-expression", C5)
+def _(doc, data):
+    wrap_tick(doc)
+
+
+@negative("V2.5", "undeclared-ticks-on-con", C5)
+def _(doc, data):
+    bind(doc, "$trModule3")["rhs"]["ticks"] = ["prof"]
+
+
+@negative("V2.5", "undeclared-profiling", C5)
+def _(doc, data):
+    bind(doc, "$trModule3")["rhs"]["ccs"] = "singleton"
+
+
+@negative("V2.5", "undeclared-rubbish", C5)
+def _(doc, data):
+    set_default_op_arg(doc, {"lit": {"l": "rubbish", "reps": ["word"]}})
+
+
+@negative("V2.5", "undeclared-bignat", C5)
+def _(doc, data):
+    literal_alt_rhs(doc)["type"] = "bignat"
+
+
+@negative("V2.5", "undeclared-ffi-label", C5)
+def _(doc, data):
+    set_default_op_arg(doc, {"lit": {"l": "label", "name": "getpid", "what": "function"}})
+
+
+@negative("V2.5", "extra-feature", C5)
+def _(doc, data):
+    doc["requires"] = ["ticks"]
+
+
+def set_default_op_arg(doc, arg):
+    default_op_arg(doc)
+    pick_case(doc)["alts"][0]["rhs"]["args"][0] = arg
+
+
+@synthetic("V2.5", "ticks-profiling-rubbish-bignat", C5)
+def _(doc):
+    wrap_tick(doc)
+    con = bind(doc, "$trModule3")["rhs"]
+    con["ticks"] = ["prof"]
+    con["ccs"] = "singleton"
+    set_default_op_arg(doc, {"lit": {"l": "rubbish", "reps": ["word"]}})
+    literal_alt_rhs(doc)["type"] = "bignat"
+    doc["requires"] = ["bignat", "profiling", "rubbish", "ticks"]
+
+
+@synthetic("V2.5", "label-only-ffi", C5)
+def _(doc):
+    set_default_op_arg(doc, {"lit": {"l": "label", "name": "getpid", "what": "function"}})
+    doc["requires"] = ["ffi"]
+
+
+# -- V3: identities ----------------------------------------------------------
+
+
+@negative("V3.1", "parent-on-value", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["args"][0]["var"]["parent"] = "T"
+
+
+@negative("V3.1", "unknown-namespace", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["con"]["ns"] = "x"
+
+
+@negative("V3.1", "ordinal-not-number", C5)
+def _(doc, data):
+    swap_tup(doc)["args"][0]["id"]["ord"] = "0"
+
+
+@negative("V3.1", "field-without-parent", F2)
+def _(doc, data):
+    ident = first(doc["bindings"], lambda n: "binder" in n and n["binder"]["id"]["ns"] == "f")["binder"]["id"]
+    del ident["parent"]
+
+
+@negative("V3.2", "binder-in-other-module", C5)
+def _(doc, data):
+    bind(doc, "pickSum")["binder"]["id"]["module"] = "C5Other"
+
+
+@negative("V3.2", "binders-equal", C5)
+def _(doc, data):
+    bind(doc, "pickSum")["binder"]["id"]["name"] = "swapTup"
+
+
+@negative("V3.2", "local-identity-at-top-level", C5)
+def _(doc, data):
+    bind(doc, "pickSum")["binder"]["id"] = local("pickSum", 0)
+
+
+@synthetic("V3.3", "shared-internal-name", C6)
+def _(doc):
+    rename(doc, internal("main", "C6Xmod", "$trModule1", 0), internal("main", "C6Xmod", "$trModule3", 1))
+
+
+@negative("V3.3", "internal-ordinal-gap", C6)
+def _(doc, data):
+    rename(doc, internal("main", "C6Xmod", "$trModule2", 0), internal("main", "C6Xmod", "$trModule2", 1))
+
+
+@negative("V3.3", "internal-ordinals-against-document-order", C6)
+def _(doc, data):
+    rename(doc, internal("main", "C6Xmod", "$trModule3", 0), internal("main", "C6Xmod", "$trModule3", 1))
+    rename(doc, internal("main", "C6Xmod", "$trModule1", 0), internal("main", "C6Xmod", "$trModule3", 0))
+
+
+@negative("V3.4", "merged-local-binders", C4)
+def _(doc, data):
+    """Goal 0022 N8: odd's k#0 and even's k#1 in parity become one identity."""
+    group = bind(doc, "parity")["rhs"]["body"]
+    assert group["e"] == "let-no-escape"
+    even = next(b for b in group["binds"] if b["binder"]["id"]["name"] == "even")
+    rename(even["rhs"], local("k", 1), local("k", 0))
+
+
+@negative("V3.4", "ordinal-gap", C5)
+def _(doc, data):
+    binder = pick_case(doc)["binder"]["id"]
+    assert binder == local("tag", 0)
+    binder["ord"] = 1
+
+
+@negative("V3.4", "pre-order-swapped", C4)
+def _(doc, data):
+    group = bind(doc, "parity")["rhs"]["body"]
+    odd = next(b for b in group["binds"] if b["binder"]["id"]["name"] == "odd")
+    rename(odd["rhs"], local("parity_sat", 0), local("parity_sat", 99))
+    rename(odd["rhs"], local("parity_sat", 1), local("parity_sat", 0))
+    rename(odd["rhs"], local("parity_sat", 99), local("parity_sat", 1))
+
+
+@negative("V3.4", "global-identity-as-local-binder", C5)
+def _(doc, data):
+    swap_tup(doc)["args"][0]["id"] = global_("main", "C5Unar", "us")
+
+
+# -- V4: resolution ----------------------------------------------------------
+
+
+@negative("V4.1", "local-out-of-scope", C4)
+def _(doc, data):
+    app = first(bind(doc, "fac")["rhs"], lambda n: n.get("e") == "app" and n["fun"].get("name") == "*")
+    assert app["args"][2]["var"] == local("fac_sat", 0)
+    app["args"][2]["var"] = local("fac_sat", 1)
+
+
+@negative("V4.1", "binder-of-another-alternative", C2)
+def _(doc, data):
+    case = bind(doc, "$wsize")["rhs"]["body"]
+    assert case["alts"][1]["binders"][0]["id"] == local("bx", 0) and case["alts"][0]["rhs"]["e"] == "lit"
+    case["alts"][0]["rhs"] = {"args": [], "e": "app", "fun": local("bx", 0)}
+
+
+@negative("V4.1", "case-binder-in-scrutinee", C5)
+def _(doc, data):
+    pick_case(doc)["scrut"]["fun"] = local("tag", 0)
+
+
+@negative("V4.1", "non-recursive-let-self-reference", C6)
+def _(doc, data):
+    _, inner = mix_lets(doc)
+    inner["binds"][0]["rhs"]["args"][0]["var"] = local("mix_sat", 1)
+
+
+@negative("V4.1", "unlisted-external", C6)
+def _(doc, data):
+    _, inner = mix_lets(doc)
+    inner["body"]["args"].append({"var": global_("ghc-internal", "GHC.Internal.Num", "$fNumInt")})
+
+
+@negative("V4.1", "own-module-not-a-binder", C6)
+def _(doc, data):
+    _, inner = mix_lets(doc)
+    inner["body"]["args"].append({"var": global_("main", "C6Xmod", "nothing")})
+
+
+@negative("V4.1", "constructor-identity-as-argument", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["args"][0]["var"] = constructor("ghc-internal", "GHC.Internal.Types", "(#,#)")
+
+
+def nested_closure_with_free(doc):
+    return first(bind(doc, "parity")["rhs"]["body"], lambda n: n.get("kind") == "closure" and n["free"])
+
+
+@negative("V4.2", "free-duplicate", C4)
+def _(doc, data):
+    closure = nested_closure_with_free(doc)
+    closure["free"].append(copy.deepcopy(closure["free"][0]))
+
+
+@negative("V4.2", "global-in-free", C4)
+def _(doc, data):
+    nested_closure_with_free(doc)["free"].append(global_("main", "C4Rec", "fac"))
+
+
+@negative("V4.2", "top-level-closure-free", C5)
+def _(doc, data):
+    swap_tup(doc)["free"] = [global_("main", "C5Unar", "swapTup")]
+
+
+@negative("V4.2", "constructor-in-free", C5)
+def _(doc, data):
+    swap_tup(doc)["free"] = [constructor("ghc-internal", "GHC.Internal.Types", "(#,#)")]
+
+
+def external(ident):
+    return {"arity": 0, "details": "other", "id": ident, "lf": "absent", "reps": ["lifted"]}
+
+
+@negative("V4.3", "externals-unsorted", C6)
+def _(doc, data):
+    doc["externals"].reverse()
+
+
+@negative("V4.3", "external-twice", C6)
+def _(doc, data):
+    doc["externals"].insert(1, copy.deepcopy(doc["externals"][0]))
+
+
+@negative("V4.3", "unused-external", C6)
+def _(doc, data):
+    doc["externals"].append(external(global_("ghc-internal", "GHC.Internal.Num", "negate")))
+    by_id(doc["externals"])
+
+
+@negative("V4.3", "external-in-own-module", C6)
+def _(doc, data):
+    doc["externals"].append(external(global_("main", "C6Xmod", "mix")))
+    by_id(doc["externals"])
+
+
+@negative("V4.3", "local-identity-in-externals", C6)
+def _(doc, data):
+    doc["externals"].append(external(local("n", 0)))
+
+
+# -- V5: bindings ------------------------------------------------------------
+
+
+@negative("V5.1", "non-recursive-group-with-two-binds", C5)
+def _(doc, data):
+    i, j = item_index(doc, "swapTup"), item_index(doc, "pickSum")
+    assert j == i + 1
+    doc["bindings"][i]["binds"] += doc["bindings"][j]["binds"]
+    del doc["bindings"][j]
+
+
+@negative("V5.1", "string-bytes-uppercase", C5)
+def _(doc, data):
+    item = doc["bindings"][item_index(doc, "$trModule2")]
+    item["bytes"] = item["bytes"].upper()
+
+
+@negative("V5.1", "string-bytes-odd-length", C5)
+def _(doc, data):
+    item = doc["bindings"][item_index(doc, "$trModule2")]
+    item["bytes"] = item["bytes"][:-1]
+
+
+@negative("V5.1", "unknown-item-kind", C5)
+def _(doc, data):
+    doc["bindings"][item_index(doc, "swapTup")]["kind"] = "data"
+
+
+@negative("V5.2", "top-binder-missing-exported", C5)
+def _(doc, data):
+    del bind(doc, "pickSum")["binder"]["exported"]
+
+
+@negative("V5.2", "local-binder-extra-key", C5)
+def _(doc, data):
+    swap_tup(doc)["args"][0]["exported"] = False
+
+
+@negative("V5.2", "local-binder-missing-reps", C5)
+def _(doc, data):
+    del swap_tup(doc)["args"][0]["reps"]
+
+
+@negative("V5.3", "unknown-update-flag", C5)
+def _(doc, data):
+    swap_tup(doc)["update"] = "lazy"
+
+
+@negative("V5.3", "closure-missing-free", C5)
+def _(doc, data):
+    del swap_tup(doc)["free"]
+
+
+@negative("V5.3", "unknown-cost-centre-stack", C5)
+def _(doc, data):
+    swap_tup(doc)["ccs"] = "overhead"
+
+
+@negative("V5.3", "unknown-right-hand-side-kind", C5)
+def _(doc, data):
+    swap_tup(doc)["kind"] = "thunk"
+
+
+@negative("V5.4", "empty-ticks", C5)
+def _(doc, data):
+    bind(doc, "$trModule3")["rhs"]["ticks"] = []
+
+
+@negative("V5.4", "unknown-tick-kind", C5)
+def _(doc, data):
+    bind(doc, "$trModule3")["rhs"]["ticks"] = ["cost-centre"]
+
+
+@negative("V5.4", "con-missing-ccs", C5)
+def _(doc, data):
+    del bind(doc, "$trModule3")["rhs"]["ccs"]
+
+
+@negative("V5.4", "con-is-a-binding-identity", C5)
+def _(doc, data):
+    bind(doc, "$trModule3")["rhs"]["con"] = global_("main", "C5Unar", "swapTup")
+
+
+# -- V6: expressions ---------------------------------------------------------
+
+
+@negative("V6.1", "app-with-extra-key", C5)
+def _(doc, data):
+    pick_case(doc)["scrut"]["arg_reps"] = []
+
+
+@negative("V6.1", "unknown-expression", C5)
+def _(doc, data):
+    pick_case(doc)["scrut"] = {"e": "var", "var": local("us", 0)}
+
+
+@negative("V6.1", "unknown-tick-kind", C5)
+def _(doc, data):
+    wrap_tick(doc, "cost-centre")
+
+
+@negative("V6.1", "con-expression-missing-arg-reps", C5)
+def _(doc, data):
+    del swap_tup(doc)["body"]["arg_reps"]
+
+
+@negative("V6.1", "con-expression-with-binding-identity", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["con"] = global_("main", "C5Unar", "pickSum")
+
+
+@negative("V6.2", "arg-reps-one-per-argument", C5)
+def _(doc, data):
+    """Governor correction: arg_reps is always empty, even with one element per argument."""
+    swap_tup(doc)["body"]["arg_reps"] = [["int"], ["int"]]
+
+
+@negative("V6.2", "arg-reps-single", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["arg_reps"] = [["int"]]
+
+
+@negative("V6.2", "arg-reps-not-array", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["arg_reps"] = "int"
+
+
+def foreign(doc, target):
+    return first(doc["bindings"], lambda n: n.get("k") == "foreign" and n["target"] == target)
+
+
+@negative("V6.3", "foreign-unknown-convention", F1)
+def _(doc, data):
+    foreign(doc, "static")["conv"] = "cdecl"
+
+
+@negative("V6.3", "static-foreign-missing-label", F1)
+def _(doc, data):
+    del foreign(doc, "static")["label"]
+
+
+@negative("V6.3", "dynamic-foreign-with-label", F1)
+def _(doc, data):
+    foreign(doc, "dynamic")["label"] = "abs"
+
+
+@negative("V6.3", "primop-empty-name", C5)
+def _(doc, data):
+    pick_case(doc)["alts"][0]["rhs"]["op"]["name"] = ""
+
+
+@negative("V6.3", "primcall-missing-unit", F3)
+def _(doc, data):
+    del first(doc["bindings"], lambda n: n.get("k") == "primcall")["unit"]
+
+
+@negative("V6.4", "default-not-first", C5)
+def _(doc, data):
+    pick_case(doc)["alts"].reverse()
+
+
+@negative("V6.4", "two-defaults", C5)
+def _(doc, data):
+    pick_case(doc)["alts"][1]["con"] = {"c": "default"}
+
+
+@negative("V6.4", "binders-on-literal-alternative", C5)
+def _(doc, data):
+    pick_case(doc)["alts"][1]["binders"] = [{"id": local("junk", 0), "reps": ["int"]}]
+
+
+@negative("V6.4", "binders-on-default-alternative", C5)
+def _(doc, data):
+    pick_case(doc)["alts"][0]["binders"] = [{"id": local("junk", 0), "reps": ["int"]}]
+
+
+@negative("V6.4", "data-alternative-under-prim", C5)
+def _(doc, data):
+    pick_case(doc)["alts"][1]["con"] = {"c": "data", "con": constructor("ghc-internal", "GHC.Internal.Types", "(#,#)")}
+
+
+@negative("V6.4", "constructor-of-another-tycon", C6)
+def _(doc, data):
+    alt = bind(doc, "mix")["rhs"]["body"]["alts"][0]
+    assert alt["con"]["con"]["name"] == "I#"
+    alt["con"]["con"] = constructor("ghc-internal", "GHC.Internal.Types", "D#")
+
+
+@negative("V6.4", "empty-alternatives", C5)
+def _(doc, data):
+    pick_case(doc)["alts"] = []
+
+
+@negative("V6.4", "unknown-alternative-type", C5)
+def _(doc, data):
+    pick_case(doc)["alt_type"] = {"t": "unboxed"}
+
+
+@negative("V6.5", "non-recursive-let-with-two-binds", C6)
+def _(doc, data):
+    outer, inner = mix_lets(doc)
+    outer["binds"] += inner["binds"]
+    outer["body"] = inner["body"]
+
+
+@negative("V6.5", "let-with-no-binds", C6)
+def _(doc, data):
+    outer, _ = mix_lets(doc)
+    outer["binds"] = []
+
+
+# -- V7: arguments and literals ----------------------------------------------
+
+
+@negative("V7.1", "argument-with-var-and-lit", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["args"][0]["lit"] = {"l": "null-addr"}
+
+
+@negative("V7.1", "argument-unknown-key", C5)
+def _(doc, data):
+    args = swap_tup(doc)["body"]["args"]
+    args[0] = {"val": args[0]["var"]}
+
+
+@negative("V7.1", "argument-empty", C5)
+def _(doc, data):
+    swap_tup(doc)["body"]["args"][0] = {}
+
+
+def number(doc, kind):
+    return first(doc["bindings"], lambda n: n.get("l") == "number" and n["type"] == kind)
+
+
+@synthetic("V7.2", "boundaries", F2)
+def _(doc):
+    number(doc, "int")["value"] = "-9223372036854775808"
+    number(doc, "int8")["value"] = "-128"
+    number(doc, "word8")["value"] = "255"
+    number(doc, "word")["value"] = "18446744073709551615"
+    number(doc, "word64")["value"] = "18446744073709551615"
+    first(doc["bindings"], lambda n: n.get("l") == "char")["value"] = "1114111"
+
+
+@negative("V7.2", "int8-out-of-range", F2)
+def _(doc, data):
+    number(doc, "int8")["value"] = "128"
+
+
+@negative("V7.2", "word8-out-of-range", F2)
+def _(doc, data):
+    number(doc, "word8")["value"] = "256"
+
+
+@negative("V7.2", "word-negative", F2)
+def _(doc, data):
+    number(doc, "word")["value"] = "-1"
+
+
+@negative("V7.2", "int-overflow", C5)
+def _(doc, data):
+    literal_alt_rhs(doc)["value"] = "9223372036854775808"
+
+
+@negative("V7.2", "int-underflow", C5)
+def _(doc, data):
+    literal_alt_rhs(doc)["value"] = "-9223372036854775809"
+
+
+@negative("V7.2", "char-not-a-code-point", F2)
+def _(doc, data):
+    first(doc["bindings"], lambda n: n.get("l") == "char")["value"] = "1114112"
+
+
+@negative("V7.2", "number-leading-zero", C5)
+def _(doc, data):
+    literal_alt_rhs(doc)["value"] = "02"
+
+
+@negative("V7.2", "float-bits-length", F2)
+def _(doc, data):
+    lit = first(doc["bindings"], lambda n: n.get("l") == "float")
+    lit["bits"] = lit["bits"][:7]
+
+
+@negative("V7.2", "unknown-literal-kind", C5)
+def _(doc, data):
+    literal_alt_rhs(doc)["l"] = "integer"
+
+
+# -- V8: representations -----------------------------------------------------
+
+
+@negative("V8.1", "unknown-rep", C5)
+def _(doc, data):
+    swap_tup(doc)["args"][0]["reps"] = ["int128"]
+
+
+@negative("V8.1", "reps-not-array", C5)
+def _(doc, data):
+    swap_tup(doc)["type_reps"] = "int"
+
+
+@negative("V8.1", "prim-alternative-rep", C5)
+def _(doc, data):
+    pick_case(doc)["alt_type"]["rep"] = "ptr"
+
+
+@negative("V8.1", "vec-count-leading-zero", F4)
+def _(doc, data):
+    node, index = vec_list(doc)
+    node[index] = "vec:02:double"
+
+
+@negative("V8.1", "vec-unknown-element", F4)
+def _(doc, data):
+    node, index = vec_list(doc)
+    node[index] = "vec:2:bool"
+
+
+# -- V9: tables ---------------------------------------------------------------
+
+
+def table_entry(entries, name):
+    return next(entry for entry in entries if entry["id"]["name"] == name)
+
+
+@negative("V9.1", "constructors-unsorted", C5)
+def _(doc, data):
+    table = doc["constructors"]
+    table[0], table[1] = table[1], table[0]
+
+
+@negative("V9.1", "constructor-twice", C5)
+def _(doc, data):
+    doc["constructors"].insert(1, copy.deepcopy(doc["constructors"][1]))
+
+
+@negative("V9.1", "used-constructor-missing", C5)
+def _(doc, data):
+    doc["constructors"].remove(table_entry(doc["constructors"], "TrNameS"))
+
+
+@negative("V9.1", "tag-zero", C5)
+def _(doc, data):
+    table_entry(doc["constructors"], "Module")["tag"] = 0
+
+
+@negative("V9.1", "field-reps-and-unboxed", C5)
+def _(doc, data):
+    table_entry(doc["constructors"], "Module")["unboxed"] = "tuple"
+
+
+@negative("V9.1", "used-local-con-constructor-missing", C4)
+def _(doc, data):
+    """IS occurs only in let-bound con right-hand sides of parity and fac."""
+    doc["constructors"].remove(table_entry(doc["constructors"], "IS"))
+
+
+@negative("V9.1", "tycon-listing-binding-identity", C5)
+def _(doc, data):
+    """Governor correction: a tycons listing needs no entry, but its id is a constructor identity."""
+    listing = table_entry(doc["tycons"], "TrName")["constructors"][1]
+    listing["id"] = global_("ghc-internal", "GHC.Internal.Types", "TrNameD")
+
+
+@negative("V9.2", "tycons-unsorted", C5)
+def _(doc, data):
+    table = doc["tycons"]
+    table[0], table[1] = table[1], table[0]
+
+
+@negative("V9.2", "tycon-twice", C5)
+def _(doc, data):
+    doc["tycons"].insert(1, copy.deepcopy(doc["tycons"][1]))
+
+
+@negative("V9.2", "tags-not-one-to-n", C5)
+def _(doc, data):
+    listing = table_entry(doc["tycons"], "TrName")["constructors"]
+    assert listing[1]["id"]["name"] == "TrNameD"
+    listing[1]["tag"] = 3
+
+
+@negative("V9.2", "tycon-of-constructor-entry-missing", C5)
+def _(doc, data):
+    doc["tycons"].remove(table_entry(doc["tycons"], "Tuple2#"))
+
+
+@negative("V9.2", "tycon-of-alternative-missing", C6)
+def _(doc, data):
+    doc["tycons"].remove(table_entry(doc["tycons"], "Int"))
+
+
+@negative("V9.2", "listing-tag-zero", C5)
+def _(doc, data):
+    table_entry(doc["tycons"], "Module")["constructors"][0]["tag"] = 0
+
+
+@negative("V9.3", "tag-disagrees", C5)
+def _(doc, data):
+    table_entry(doc["constructors"], "TrNameS")["tag"] = 2
+
+
+@negative("V9.3", "tycon-does-not-list-constructor", C6)
+def _(doc, data):
+    table_entry(doc["constructors"], "I#")["tycon"] = copy.deepcopy(table_entry(doc["constructors"], "D#")["tycon"])
+
+
+@negative("V9.4", "unknown-lf", C6)
+def _(doc, data):
+    doc["externals"][0]["lf"] = "strict"
+
+
+@negative("V9.4", "unknown-details", C6)
+def _(doc, data):
+    doc["externals"][0]["details"] = "wrapper"
+
+
+@negative("V9.4", "missing-arity", C6)
+def _(doc, data):
+    del doc["externals"][0]["arity"]
+
+
+@negative("V9.4", "arity-not-number", C6)
+def _(doc, data):
+    doc["externals"][0]["arity"] = "0"
+
+
+@negative("V9.4", "extra-key", C6)
+def _(doc, data):
+    doc["externals"][0]["unfolding"] = "none"
+
+
+# --------------------------------------------------------------------------
+# Positive coverage of real documents
+
+ALWAYS = ["V1.1", "V1.2", "V1.3", "V2.1", "V2.2", "V2.3", "V2.5", "V2.6", "V3.1", "V3.2", "V4.1", "V5.1", "V5.2", "V8.1"]
+EXPR_RULES = {"con": "V6.2", "op": "V6.3", "case": "V6.4", "let": "V6.5", "let-no-escape": "V6.5"}
+
+
+def exercises(doc):
+    """The rules whose constructs occur in a valid document."""
+    rules = set(ALWAYS)
+    for _, node in walk(doc["bindings"]):
+        if not isinstance(node, dict):
+            continue
+        if node.get("kind") == "closure":
+            rules.add("V5.3")
+            if node["free"]:
+                rules.add("V4.2")
+        elif node.get("kind") == "con":
+            rules.add("V5.4")
+        if isinstance(node.get("e"), str):
+            rules.add("V6.1")
+            if node["e"] in EXPR_RULES:
+                rules.add(EXPR_RULES[node["e"]])
+        if set(node) in ({"var"}, {"lit"}):
+            rules.add("V7.1")
+        if "l" in node:
+            rules.add("V7.2")
+        if node.get("entity") == "binding" and "ord" in node:
+            rules.add("V3.4" if "unit" not in node else "V3.3")
+    if doc["requires"]:
+        rules.add("V2.4")
+    if doc["externals"]:
+        rules.update(["V4.3", "V9.4"])
+    if doc["constructors"]:
+        rules.update(["V9.1", "V9.3"])
+    if doc["tycons"]:
+        rules.add("V9.2")
+    return rules
+
+
+# --------------------------------------------------------------------------
+# Build
+
+
+def _sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def real_documents():
+    names = sorted(path.name for path in FIXTURES.glob("pos.*.json"))
+    expected = sorted(doc for run in RUNS for doc in run["documents"])
+    if names != expected or sorted(CAPTURES) != expected:
+        raise SystemExit(f"real documents on disk {names} differ from PROVENANCE runs {expected}")
+    real = {name: (FIXTURES / name).read_bytes() for name in names}
+    for name, data in real.items():
+        doc = canonical.parse(data)
+        capture = {key: value for key, value in doc.items() if key != "profile"}
+        if doc.get("profile") != PROFILE or _sha256(canonical.render(capture)) != CAPTURES[name]:
+            raise SystemExit(f"{name} is not its frontend capture plus PROFILE")
+    return real
+
+
+def _render(result, doc):
+    if isinstance(result, bytes):
+        return result
+    return canonical.render(doc if result is None else result)
+
+
+def build():
+    """Return {file name: bytes} for every derived fixture, INDEX.json and PROVENANCE.json."""
+    real = real_documents()
+    out = {}
+    index = {}
+
+    def entry(rule):
+        return index.setdefault(rule, {"negative": [], "positive": []})
+
+    for name, data in real.items():
+        findings = validate(data)
+        if findings:
+            raise SystemExit(f"real document {name} is refused: {findings[0]}")
+        for rule in exercises(canonical.parse(data)):
+            entry(rule)["positive"].append(name)
+
+    for name, rule, base, make in SYNTHETIC:
+        doc = canonical.parse(real[base])
+        make(doc)
+        data = canonical.render(doc)
+        findings = validate(data)
+        if data == real[base] or findings:
+            raise SystemExit(f"synthetic positive {name} is not a valid change of {base}: {findings[:1]}")
+        out[name] = data
+        entry(rule)["positive"].append(name)
+
+    for name, rule, base, make in NEGATIVES:
+        doc = canonical.parse(real[base])
+        data = _render(make(doc, real[base]), doc)
+        findings = validate(data)
+        if data == real[base] or not refused_only_for(rule, findings):
+            rules = sorted({f.rule for f in findings})
+            raise SystemExit(f"negative {name} gives rules {rules}, not [{rule}]: {findings[:3]}")
+        if rule not in ("V1.1", "V1.3"):
+            canonical.parse(data)
+        if name in out:
+            raise SystemExit(f"duplicate fixture name {name}")
+        out[name] = data
+        entry(rule)["negative"].append(name)
+
+    for rule in index.values():
+        rule["negative"].sort()
+        rule["positive"].sort()
+    out["INDEX.json"] = (json.dumps(index, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+    provenance = {
+        "command": COMMAND,
+        "derived": "every other fixture is built by python3 -m jstg2.make_fixtures from these documents",
+        "frontend": FRONTEND,
+        "profile_added": {
+            "profile": PROFILE,
+            "why": "the frontend binary above wrote no profile; V1.2 and V2.6 (governor text of 2026-09-14) require one",
+        },
+        "runs": [
+            {
+                "documents": {doc: {"capture_sha256": CAPTURES[doc], "fixture_sha256": _sha256(real[doc])} for doc in run["documents"]},
+                "flags": run["flags"],
+                "sources": {src: _sha256((ROOT / src).read_bytes()) for src in run["sources"]},
+            }
+            for run in RUNS
+        ],
+    }
+    out["PROVENANCE.json"] = (json.dumps(provenance, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    return out
+
+
+def _derived_on_disk():
+    return {path.name for path in FIXTURES.iterdir() if path.is_file() and not path.name.startswith("pos.")}
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args not in ([], ["--check"]):
+        print("usage: python3 -m jstg2.make_fixtures [--check]", file=sys.stderr)
+        return 2
+    out = build()
+    stale = sorted(_derived_on_disk() - out.keys())
+    if args == ["--check"]:
+        differ = sorted(name for name, data in out.items() if not (FIXTURES / name).is_file() or (FIXTURES / name).read_bytes() != data)
+        for name in differ + stale:
+            print(f"fixture out of date: {name}", file=sys.stderr)
+        return 1 if differ or stale else 0
+    for name in stale:
+        (FIXTURES / name).unlink()
+    for name, data in out.items():
+        (FIXTURES / name).write_bytes(data)
+    print(f"wrote {len(out)} files ({len(NEGATIVES)} negative, {len(SYNTHETIC)} synthetic positive) to {FIXTURES}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

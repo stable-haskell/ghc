@@ -1,0 +1,38 @@
+GHC-JVM-ADAPTER-BUNDLE-v0
+kind=goal0002-adapter-output
+not=jstg-v1
+scheme=module.occ
+unit=main
+modules=C1Prim,C2Data,C3Clos,C4Rec,C5Unar,C6Xmod,C7Reject
+stg	C1Prim	5da0af85d487a43c08672125177f69137162916d012afbf6f734cc2937bd4f44
+stg	C2Data	9d6f7e2f632a68b5b3aced62e4f0b64ab14e7598dae0547708071e6380ad8bfa
+stg	C3Clos	8b63ae6f9ecf5107dfe12dc5824b7519c499b7c0018f814990212dea525bec95
+stg	C4Rec	3753866a590db9d63a04b4b7ab06cf7579a982afbc002ae0712cfecf0548f986
+stg	C5Unar	f0186fea3a4394ef0b3564bdc5530ba56833b56a3fd774144ef886b45bcc997c
+stg	C6Xmod	04185b05478e87680e057a71a5b0a042cc512fab0eec0b0638e1ff31120b5ccc
+stg	C7Reject	901035d29ac31e731add22647102a80cebccc4c76ec2975385e02d04135b051a
+export	C1Prim.addPrim
+export	C2Data.Cons
+export	C2Data.Nil
+export	C2Data.One
+export	C2Data.T
+export	C2Data.size
+export	C3Clos.capture
+export	C3Clos.usePap
+export	C4Rec.fac
+export	C4Rec.ones
+export	C4Rec.parity
+export	C5Unar.pickSum
+export	C5Unar.swapTup
+export	C6Xmod.mix
+export	C7Reject.inspect
+ref	C6Xmod	C1Prim.addPrim
+ref	C6Xmod	C2Data.T
+ref	C6Xmod	C2Data.size
+status	C1Prim	ACCEPT
+status	C2Data	ACCEPT
+status	C3Clos	ACCEPT
+status	C4Rec	ACCEPT
+status	C5Unar	ACCEPT
+status	C6Xmod	ACCEPT
+status	C7Reject	REFUSE	form=unpackClosure#	reason=info-table-pointer-and-raw-closure-payload	source=C7Reject.hs:15
