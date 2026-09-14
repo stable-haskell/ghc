@@ -67,14 +67,20 @@ def main() -> int:
         return 1
     failed = 0
     EXPECTED.mkdir(parents=True, exist_ok=True)
+    if args.write:
+        # Refuse before writing anything: a partial capture would leave some
+        # new outputs beside the frozen ones (review of c6d5c74d, L7).
+        frozen = [EXPECTED / f"{p.name}{level}.out" for p in programs for level in LEVELS]
+        frozen = [t for t in frozen if t.exists()]
+        for target in frozen:
+            print(f"refusing to replace {target.relative_to(ROOT)}", file=sys.stderr)
+        if frozen:
+            return 1
     for program in programs:
         for level in LEVELS:
             target = EXPECTED / f"{program.name}{level}.out"
             out = native_output(program, level)
             if args.write:
-                if target.exists():
-                    print(f"refusing to replace {target.relative_to(ROOT)}", file=sys.stderr)
-                    return 1
                 target.write_bytes(out)
                 print(f"{target.relative_to(ROOT)}: {out.decode().strip()}")
             else:

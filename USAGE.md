@@ -98,5 +98,5 @@ python3 scripts/goal0022_expected.py --check
 ```
 
 Rebuilds each positive corpus program with the oracle `ghc` binary and compares
-its output with `oracle/0022/expected/`. `--write` records missing files and
-refuses to replace existing ones.
+its output with `oracle/0022/expected/`. `--write` records every output, and
+refuses before writing anything if any of them already exists.
