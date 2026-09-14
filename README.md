@@ -59,6 +59,8 @@ The implementation is decomposed into Goals 0000–0019 plus inserted remediatio
   ├── 0003 JSTG v1 specification and validator
   └── 0004 JVM backend kernel
           ↓
+0022 executable JSTG v2 and dispatcher kernel (inserted before 0005)
+  ↓
 0005 strict end-to-end subset
   ↓
 0006 laziness, closures, PAPs, black holes, CAFs

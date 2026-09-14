@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7706,
+  "file_count": 7708,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 5369,
-      "sha256": "471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03"
+      "bytes": 5444,
+      "sha256": "123353656ac1c7e8ade28c14fcffe2277ae088453e8d2277036e581d632df94f"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -586,8 +586,8 @@
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",
-      "bytes": 2771,
-      "sha256": "ab63f071438d02cce0bead9ca6e30c8a6e487bfad0799f5484409056747e71bd"
+      "bytes": 2916,
+      "sha256": "5fbc43bc1d5222884e12120cd33dbb73a6f36266d9eeecc33916c8bf348edf12"
     },
     {
       "path": "docs/spec/JSTG-V1.md",
@@ -755,6 +755,11 @@
       "sha256": "eba895a725b2096548c2bd58759c08e80afea01bdfe8cbdbc90e337cfec733dc"
     },
     {
+      "path": "goal-prompts/0022-executable-jstg-and-dispatcher-kernel.goal",
+      "bytes": 3609,
+      "sha256": "cbbbd6e5cbd25dd4a57530af38e94f7676ee939905c35a2a779711cc69b2f93d"
+    },
+    {
       "path": "goal-prompts/ORCHESTRATOR.goal",
       "bytes": 6462,
       "sha256": "489e96f63c57e8548f1d4267080cc2b5648a7fe0dc94ede9d69f7fe663af2b7d"
@@ -811,8 +816,8 @@
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
-      "bytes": 9360,
-      "sha256": "f34821f874255019805c9aee6fca3ecab7b1bc0631aad237936fe4eb95eb1b7b"
+      "bytes": 9692,
+      "sha256": "a46f6580ce49e0a2878333210b3208eec4c24bde49312f01b282a5955fe17c0c"
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
@@ -891,13 +896,18 @@
     },
     {
       "path": "goals/0021-stranded-defect-repair.md",
-      "bytes": 22508,
-      "sha256": "70c001d32a7fbb468a862d7de37e749b1518b8110a25cef50662a39eb47db0d0"
+      "bytes": 22711,
+      "sha256": "e9c6909fd48999cf57489c32bddabce79e44dcbb788a4b37fac1583cb34a0bce"
+    },
+    {
+      "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
+      "bytes": 17944,
+      "sha256": "7f77d96a609aff258053e81c22e5570ceb686a89918009eae0b379c70d982045"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3271,
-      "sha256": "21be4f907d222940a70300fc70074840711fee1e3228f184097d08ef6bf4ee10"
+      "bytes": 3434,
+      "sha256": "bb2bb89176c8228b4867b8771735504662ed8c8e911a86502febdec25355050d"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -37176,8 +37186,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 11471,
-      "sha256": "3bb15eaac187e1bdc25ae817c41b35bb6e0a3622c9892a9217be3d1d3d51fdf2"
+      "bytes": 12032,
+      "sha256": "8986d09f2dec42f42332a9799f1efee5cfbec4b920eb109f509100c50c3d2c36"
     },
     {
       "path": "tests/docs/__init__.py",

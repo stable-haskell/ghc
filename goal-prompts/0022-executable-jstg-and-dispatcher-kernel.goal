@@ -1,0 +1,23 @@
+/goal Execute Goal 0022 in goals/0022-executable-jstg-and-dispatcher-kernel.md to verifiable completion.
+
+You are the top-level governor for this goal, not a delegated subagent. Begin from canonical master. Before changing code, read AGENTS.md, state/goal-state.json, ADRs 0001, 0002, 0006, 0009, 0010, 0011 and 0012, sections 5 to 8 of docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md, docs/architecture/RTS-SEMANTICS.md, docs/architecture/REACHABILITY-AND-GC.md, and this entire goal file.
+
+This goal exists because Goal 0005 cannot pass on the current tree. JSTG v1 carries no program bodies, the adapter parses pretty-printed STG in which distinct binders print alike, and the Goal 0004 backend has no call, frame or status. Do not work around any of these inside Goal 0005. Build the path here.
+
+Do not start while the goal is draft. It becomes ready only in the commit where the operator accepts ADRs 0010, 0011 and 0012. If they are still proposed, stop and say so.
+
+Treat the goal file as binding: context, objective, hypotheses, reconciliation gate, non-goals, protected surfaces, deliverables, sequence, acceptance criteria, evidence matrix, budget, stop conditions and commit plan. Do not weaken or reinterpret a criterion after seeing results.
+
+Start from the probe in oracle/0022/evidence/2026-09-14-stg-hook-probe/. It shows that a GHC API driver against the oracle's ghc library captures codegen-input STG and, chained to codegen, leaves .hi and .o byte-identical. Byte comparisons of .hi are valid only within one output directory, and the dump comparison used -dsuppress-uniques. GHC skips codegen for up-to-date modules, so the frontend must always recompile and must fail when a module produced no document. Never rebuild GHC: if Nix wants to build any GHC, abort.
+
+Identities are structured records with ordinals for internal names, and top-level order comes from GHC's non-deterministic dependency analysis. Measure how identities move under -dinitial-unique and -dunique-increment and record it; never paper over a difference between identical runs.
+
+Freeze the skeleton corpus only after the frontend shows each positive program's reachable STG is inside the subset at -O0 and -O1. Expected outputs come only from the oracle ghc binary. Never change the corpus or expected outputs after compiler results are visible.
+
+Follow ADR 0012 exactly: every transfer returns to the dispatcher, a goto stays inside one block method, a frame's Info sits on top of its slots, reference slots outside the live extent are null at every safe point, and no generated class holds mutable state outside its constructor. If correctness would need Java-stack state across a transfer, stop: that is an ADR revision, not an implementation choice.
+
+A normative document and its pin in tests/foundation/test_normative_documents_frozen.py change in the same commit, with the reason stated. Every defect gets a failing-first regression test plus adjacent positive and negative coverage. Never weaken a test; test changes need explicit operator approval. A null result is UNRESOLVED, not PASS. N runs bound a rate at about 3/N and never establish zero.
+
+Add files, then run make hashes, then add the manifest. The author is exactly Moritz Angermann <moritz@zw3rk.com>. No commit carries LLM or tool attribution. Never push or force-push.
+
+Stop when every acceptance criterion is demonstrably met and the completion record is committed, or when a stop condition fires and is recorded with exact evidence and the smallest remediation. Leave no agent, worktree, process or temporary server running.

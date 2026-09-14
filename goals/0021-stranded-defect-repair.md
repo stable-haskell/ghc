@@ -295,7 +295,8 @@ no push, no force-push.
 **Status: complete.** Eleven of eleven criteria met. Round 3 found no HIGH
 in this goal's own repairs. `make ready` rc=0 at the signing pin. Goal 0005
 is `ready`, not `active`: its reconciliation and a dedicated activation
-commit are still owed.
+commit are still owed. STALE AS OF 2026-09-14: Goal 0022 was inserted before
+Goal 0005, and `state/goal-state.json` now records 0005 as blocked on it.
 Every other field is filled from the tree; a field with no artifact behind
 it says so rather than a plausible sentence.
 
@@ -391,7 +392,8 @@ it says so rather than a plausible sentence.
   `goals/0005:37` is unblocked. Status is `ready`, not `active`. Reconciliation
   (`make doctor`, `make review-status`, `make resources`, `make check`,
   `make ready`, interface map, freeze) and a dedicated activation commit are
-  still owed. `0021` is on 0005's `depends_on`.
+  still owed. `0021` is on 0005's `depends_on`. STALE AS OF 2026-09-14: 0005
+  now also depends on the inserted Goal 0022.
 - **Operator decisions outstanding:** (1) how the `oracle/0001/evidence` edit
   should have been authorised — see Decisions; (2) renaming
   `test_wait_process_group_gone_is_leader_only`, which states the R01 defect as

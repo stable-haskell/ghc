@@ -1,16 +1,18 @@
 # Goal 0005 — Compile a Strict, Prelude-Light Haskell Subset End to End
 
-- **Status:** ready
+- **Status:** blocked
 - **Mode:** vertical-slice implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0002, Goal 0003, Goal 0004, Goal 0021
+- **Depends on:** Goal 0002, Goal 0003, Goal 0004, Goal 0021, Goal 0022
 - **Phase:** Phase B — compiler spine
 - **Created:** 2026-08-20
 
 ## Context
 
 The pipeline pieces must be joined before the runtime grows. A deliberately strict, prelude-light corpus can validate source→GHC→JSTG→JVM lowering, linking, primitive results, and diagnostics without hiding failures behind a full lazy runtime or boot-library port.
+
+Dependency revision, 2026-09-14: Goal 0022 was inserted before this goal. JSTG v1 carries no program bodies and the Goal 0004 backend has no call, frame or status, so Goal 0022 builds the JSTG v2 frontend and the dispatcher kernel (ADRs 0010–0012) that this goal widens. The acceptance criteria below are unchanged.
 
 ## Objective
 

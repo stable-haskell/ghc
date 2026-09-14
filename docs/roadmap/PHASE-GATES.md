@@ -30,13 +30,14 @@ Required evidence:
 
 If hybrid reachability or explicit stack invariants fail, create remediation/alternative goals. Do not start the general runtime.
 
-## Gate C — Compiler spine (Goals 0002–0005)
+## Gate C — Compiler spine (Goals 0002–0005, 0022)
 
 Required:
 
 - deterministic GHC→JSTG corpus;
 - JSTG v1 validator and compatibility rules;
 - verifier-safe bytecode kernel;
+- JSTG v2 with program bodies from the oracle GHC, and a dispatcher kernel that runs it (Goal 0022, inserted 2026-09-14 before Goal 0005);
 - strict end-to-end programs compiled from Haskell source through GHC/JSTG to JVM and differentially passing.
 
 ## Gate D — Sequential semantics (Goals 0006–0008)
