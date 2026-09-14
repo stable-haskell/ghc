@@ -105,7 +105,7 @@ python3 scripts/goal0005_classify.py --entry M.entry --reference REF.json \
     --level -O0 DOC.jstg.json... --level -O1 DOC.jstg.json...
 python3 scripts/goal0005_audit.py --entry M.entry \
     --level -O0 DOC.jstg.json... MANIFEST.link.json... --level -O1 DOC.jstg.json... MANIFEST.link.json...
-python3 scripts/goal0005_expected.py --write | --check
+python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
 ```
 
 - **Classifier** (freeze §7.1, §7.5, §7.6): prints one JSON verdict. For each
@@ -118,10 +118,12 @@ python3 scripts/goal0005_expected.py --write | --check
   binding that its link manifest does not record as refused. Exit status: 0
   none; 1 a violation; 2 usage.
 - **Capture** (freeze §7.4): the oracle `ghc` builds each positive program in
-  `oracle/0005/corpus/` at both levels and runs it. `--write` refuses before
-  writing anything if an output exists, an `ARGS` is not a signed 64-bit
-  integer, or a module carries an `OPTIONS` pragma. `--check` compares. Exit
-  status: 0 success; 1 refused or different.
+  `oracle/0005/corpus/` at both levels, or only the named programs, and runs
+  it. `--write` refuses before writing anything if an output it would write
+  exists, a name is not a positive program, an `ARGS` is not a signed 64-bit
+  integer, or a module carries an `OPTIONS` pragma. A later commit adds
+  programs with `--write NAME...`; frozen outputs are never replaced.
+  `--check` compares. Exit status: 0 success; 1 refused or different.
 - **Differential runner** (freeze §7.1, §7.4, §7.5, §7.8):
   `make goal0005-corpus` runs `tests/goal0005/corpus_differential.py`. It
   refuses first if a corpus file or expected output is untracked or modified.

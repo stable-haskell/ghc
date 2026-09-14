@@ -10,14 +10,17 @@ scratch directory, builds its native harness `Main.hs` with `ghc --make
 <level>` and no other flag, runs it with `ARGS`, and takes its standard
 output.
 
-  --write  record `oracle/0005/expected/<P><level>.out` for every positive
-           program; refuses before building or writing anything if any of
-           those files already exists, because expected outputs are protected
-           once frozen.
-  --check  rebuild and compare with the recorded outputs; exit 1 on a
-           difference or a missing file.
+  --write [PROGRAM...]  record `oracle/0005/expected/<P><level>.out` for
+           every positive program, or only for the named ones; refuses before
+           building or writing anything if any file it would write already
+           exists, because expected outputs are protected once frozen. Naming
+           programs is how a later commit adds programs beside frozen outputs.
+  --check [PROGRAM...]  rebuild and compare with the recorded outputs; exit 1
+           on a difference or a missing file.
 
-Before any build it checks, for every positive program: `ARGS` is a decimal
+A named program that is not a positive program in the corpus is refused.
+
+Before any build it checks, for every positive program, named or not: `ARGS` is a decimal
 integer in the signed 64-bit range, and no module carries an `OPTIONS` or
 `OPTIONS_GHC` pragma (case-insensitive). A native run that does not exit 0
 fails the capture.
@@ -94,10 +97,17 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("programs", nargs="*", metavar="PROGRAM", help="only these positive programs")
     args = parser.parse_args()
     programs = positive_programs()
     if not programs:
         print("no positive programs found", file=sys.stderr)
+        return 1
+    by_name = {p.name: p for p in programs}
+    unknown = [n for n in args.programs if n not in by_name]
+    for n in unknown:
+        print(f"{n} is not a positive program in {CORPUS.relative_to(ROOT)}", file=sys.stderr)
+    if unknown:
         return 1
     errors = [e for p in programs for e in admission_errors(p)]
     for e in errors:
@@ -105,7 +115,8 @@ def main() -> int:
     if errors:
         return 1
     EXPECTED.mkdir(parents=True, exist_ok=True)
-    targets = [(p, level, EXPECTED / f"{p.name}{level}.out") for p in programs for level in LEVELS]
+    selected = [by_name[n] for n in dict.fromkeys(args.programs)] or programs
+    targets = [(p, level, EXPECTED / f"{p.name}{level}.out") for p in selected for level in LEVELS]
     if args.write:
         frozen = [t for _, _, t in targets if t.exists()]
         for t in frozen:
