@@ -76,6 +76,24 @@ a valid document. `build` shows these lines on standard error.
 | 2 | usage error, an unreadable document, or one nested too deeply to validate |
 | 3 | at least one document is refused |
 
+## Compiler
+
+```sh
+java -cp .build/jvm/ghc-jvm-compiler.jar:.build/jvm/ghc-jvm-rts.jar \
+    ghcjvm.compiler.Main --jar OUT.jar DOC.jstg.json...
+```
+
+`build` runs it; a negative case whose mutation alters a document runs it
+directly. All documents form one program; a refused binding is recorded in its
+module's link manifest.
+
+| Status | Meaning |
+|---|---|
+| 0 | every module was emitted |
+| 2 | usage error |
+| 3 | a document was refused or a module could not be emitted, including a document that nests too deeply to compile |
+| 4 | an I/O error |
+
 ## Frontend
 
 ```sh
@@ -106,6 +124,7 @@ python3 scripts/goal0005_classify.py --entry M.entry --reference REF.json \
 python3 scripts/goal0005_audit.py --entry M.entry \
     --level -O0 DOC.jstg.json... MANIFEST.link.json... --level -O1 DOC.jstg.json... MANIFEST.link.json...
 python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
+python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [CASE...]
 ```
 
 - **Classifier** (freeze §7.1, §7.5, §7.6): prints one JSON verdict. For each
@@ -123,7 +142,10 @@ python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
   exists, a name is not a positive program, an `ARGS` is not a signed 64-bit
   integer, or a module carries an `OPTIONS` pragma. A later commit adds
   programs with `--write NAME...`; frozen outputs are never replaced.
-  `--check` compares. Exit status: 0 success; 1 refused or different.
+  `--check` compares. `--write-status` and `--check-status` do the same for
+  negative cases outside N11, recording each native run's exit status in
+  `oracle/0005/expected/<N><level>.status`. Exit status: 0 success; 1 refused
+  or different.
 - **Differential runner** (freeze §7.1, §7.4, §7.5, §7.8):
   `tests/goal0005/test_corpus_differential.py` runs in `make goal0005-tests`
   and so in `make check`; `make goal0005-corpus` runs it alone. It
@@ -136,6 +158,27 @@ python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
   distinctness, and audits the manifests. A failing program is a failing
   subtest. Not yet covered: the sandbox (§8), recorded standard error, and the
   stack runs (§9).
+- **Negative corpus** (freeze §7.3): `make goal0005-negative` runs
+  `tests/goal0005/corpus_negative.py` over every case whose `CATEGORY` starts
+  with `N`, outside `make check` until every case is refused as its `EXPECT`
+  states. `EXPECT` is JSON: `mutation` (null, or `{"name", "args"}`) and, for
+  `-O0` and `-O1`, `tool`, `argv`, `status`, `phase` and `diagnostic`, a
+  substring of the tool's output. `scripts/goal0005_negative.py` holds the
+  mutations and the comparison; `tests/goal0005/test_negative_tooling.py`, in
+  `make check`, holds their controls.
+  - Tools and phases: `build` frontend 1, validator 3, compiler 4, link 5,
+    timeout 6; launcher (`ghc_jvm.py run`) link 3, fault 4, load 5; compiler
+    refused 3; validator refused 3. After a build-phase failure the output
+    directory holds only `src/`, `jstg/` and `ghc/`.
+  - Argv placeholders, each a whole argument: `{driver}` (python3 and
+    `scripts/ghc_jvm.py`), `{java}`, `{out}`, `{modules}`, `{level}`, `{jar}`
+    (a clean build of the case, mutated if a mutation is named), `{rts}`,
+    `{compiler_cp}`, `{docs}` (documents a document mutation produced),
+    `{out_jar}`.
+  - Mutations: `manifest-drop-identity` (`module`, `names`),
+    `manifest-other-rts-abi` (`rts_abi`), `stale-document` (`take`: modules
+    whose documents come from the case's `stale/` sources),
+    `deepen-document` (`module`, `binding`, `depth`).
 
 ## Corpus expected outputs
 

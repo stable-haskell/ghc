@@ -17,8 +17,16 @@ output.
            programs is how a later commit adds programs beside frozen outputs.
   --check [PROGRAM...]  rebuild and compare with the recorded outputs; exit 1
            on a difference or a missing file.
+  --write-status [CASE...]  for every negative case outside N11, or only the
+           named ones, build the harness the same way, run it with `ARGS`, and
+           record its exit status, which may be non-zero (for example `raise#`),
+           as `oracle/0005/expected/<N><level>.status`, one decimal line; refuses
+           before building or writing if any file it would write exists. The
+           oracle does not build N11 cases (freeze §7.3).
+  --check-status [CASE...]  rebuild and compare with the recorded statuses.
 
-A named program that is not a positive program in the corpus is refused.
+A name that is not a positive program (for --write, --check) or a negative
+case outside N11 (for --write-status, --check-status) is refused.
 
 Before any build it checks, for every positive program, named or not: `ARGS` is a decimal
 integer in the signed 64-bit range, and no module carries an `OPTIONS` or
@@ -55,13 +63,21 @@ def oracle_ghc() -> Path:
     return Path(path) / "bin" / "ghc"
 
 
+def category(p: Path) -> str:
+    return (p / "CATEGORY").read_text(encoding="utf-8").strip() if (p / "CATEGORY").is_file() else ""
+
+
+def corpus_dirs() -> list[Path]:
+    return sorted(q for q in CORPUS.iterdir() if q.is_dir()) if CORPUS.is_dir() else []
+
+
 def positive_programs() -> list[Path]:
-    out = []
-    for p in sorted(q for q in CORPUS.iterdir() if q.is_dir()) if CORPUS.is_dir() else []:
-        category = (p / "CATEGORY").read_text(encoding="utf-8").strip() if (p / "CATEGORY").is_file() else ""
-        if category.startswith("P"):
-            out.append(p)
-    return out
+    return [p for p in corpus_dirs() if category(p).startswith("P")]
+
+
+def oracle_negatives() -> list[Path]:
+    """The negative cases the oracle builds: every N case outside N11 (freeze §7.3)."""
+    return [p for p in corpus_dirs() if category(p).startswith("N") and category(p) != "N11"]
 
 
 def admission_errors(program: Path) -> list[str]:
@@ -76,7 +92,8 @@ def admission_errors(program: Path) -> list[str]:
     return errors
 
 
-def native_output(program: Path, level: str) -> bytes:
+def native_run(program: Path, level: str):
+    """Build the harness with the oracle and run it once with `ARGS`."""
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         for src in program.glob("*.hs"):
@@ -86,10 +103,18 @@ def native_output(program: Path, level: str) -> bytes:
         if build.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
         arg = (program / "ARGS").read_text(encoding="utf-8").strip()
-        run = procgroup.run([str(work / "prog"), arg], cwd=work, timeout=TIMEOUT, text=False)
-        if run.returncode != 0:
-            raise RuntimeError(f"{program.name} {level}: native run exited {run.returncode}")
-        return run.stdout
+        return procgroup.run([str(work / "prog"), arg], cwd=work, timeout=TIMEOUT, text=False)
+
+
+def native_output(program: Path, level: str) -> bytes:
+    run = native_run(program, level)
+    if run.returncode != 0:
+        raise RuntimeError(f"{program.name} {level}: native run exited {run.returncode}")
+    return run.stdout
+
+
+def native_status(program: Path, level: str) -> bytes:
+    return f"{native_run(program, level).returncode}\n".encode()
 
 
 def main() -> int:
@@ -97,16 +122,20 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write-status", action="store_true")
+    mode.add_argument("--check-status", action="store_true")
     parser.add_argument("programs", nargs="*", metavar="PROGRAM", help="only these positive programs")
     args = parser.parse_args()
-    programs = positive_programs()
+    status = args.write_status or args.check_status
+    programs = oracle_negatives() if status else positive_programs()
+    kind = "a negative case outside N11" if status else "a positive program"
     if not programs:
-        print("no positive programs found", file=sys.stderr)
+        print(f"no {'negative cases' if status else 'positive programs'} found", file=sys.stderr)
         return 1
     by_name = {p.name: p for p in programs}
     unknown = [n for n in args.programs if n not in by_name]
     for n in unknown:
-        print(f"{n} is not a positive program in {CORPUS.relative_to(ROOT)}", file=sys.stderr)
+        print(f"{n} is not {kind} in {CORPUS.relative_to(ROOT)}", file=sys.stderr)
     if unknown:
         return 1
     errors = [e for p in programs for e in admission_errors(p)]
@@ -116,8 +145,10 @@ def main() -> int:
         return 1
     EXPECTED.mkdir(parents=True, exist_ok=True)
     selected = [by_name[n] for n in dict.fromkeys(args.programs)] or programs
-    targets = [(p, level, EXPECTED / f"{p.name}{level}.out") for p in selected for level in LEVELS]
-    if args.write:
+    suffix = ".status" if status else ".out"
+    targets = [(p, level, EXPECTED / f"{p.name}{level}{suffix}") for p in selected for level in LEVELS]
+    writing = args.write or args.write_status
+    if writing:
         frozen = [t for _, _, t in targets if t.exists()]
         for t in frozen:
             print(f"refusing to replace {t.relative_to(ROOT)}", file=sys.stderr)
@@ -125,8 +156,8 @@ def main() -> int:
             return 1
     failed = 0
     for program, level, target in targets:
-        out = native_output(program, level)
-        if args.write:
+        out = native_status(program, level) if status else native_output(program, level)
+        if writing:
             target.write_bytes(out)
             print(f"{target.relative_to(ROOT)}: {out.decode().strip()}")
         else:

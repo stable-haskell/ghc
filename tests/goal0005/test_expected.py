@@ -10,9 +10,14 @@ leaving frozen outputs untouched. The oracle is not run: `native_output` is
 replaced by a stub, and the script's paths point at a synthetic corpus.
 Controls: a clean corpus is written completely, a negative program (`CATEGORY`
 N…) is not captured, and a named program is written beside frozen outputs.
+
+`--write-status CASE...` records a negative case's oracle exit status beside
+frozen outputs; a frozen status, an N11 case and a positive program's name each
+prevent every status write.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import sys
 import tempfile
@@ -40,7 +45,7 @@ class CaptureRefusesBeforeWriting(unittest.TestCase):
                 (d / fname).write_text(text)
 
     def run_write(self, programs: dict[str, dict[str, str]], existing: list[str] = (),
-                  named: list[str] = ()) -> tuple[int, set[str]]:
+                  named: list[str] = (), mode: str = "--write") -> tuple[int, set[str]]:
         script = load_script()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -53,7 +58,10 @@ class CaptureRefusesBeforeWriting(unittest.TestCase):
         with mock.patch.object(script, "ROOT", root), mock.patch.object(script, "CORPUS", root / "corpus"), \
                 mock.patch.object(script, "EXPECTED", expected), \
                 mock.patch.object(script, "native_output", lambda program, level: b"42\n"), \
-                mock.patch.object(sys, "argv", ["goal0005_expected.py", "--write", *named]):
+                mock.patch.object(sys, "argv", ["goal0005_expected.py", mode, *named]), \
+                contextlib.ExitStack() as stack:
+            if mode.endswith("-status"):
+                stack.enter_context(mock.patch.object(script, "native_status", lambda program, level: b"1\n"))
             rc = script.main()
         for name in existing:
             self.assertEqual((expected / name).read_bytes(), b"frozen\n", f"{name} was replaced")
@@ -92,6 +100,30 @@ class CaptureRefusesBeforeWriting(unittest.TestCase):
         rc, names = self.run_write({"P1": self.positive(), "P2": self.positive()}, existing=["P2-O0.out"],
                                    named=["P1", "P2"])
         self.assertEqual((rc, names), (1, {"P2-O0.out"}))
+
+    @staticmethod
+    def negative(category: str = "N01") -> dict[str, str]:
+        return {"CATEGORY": category + "\n", "ARGS": "7\n", "A.hs": "module A where\n", "Main.hs": "main = pure ()\n",
+                "EXPECT": "{}\n"}
+
+    def test_a_negative_status_is_written_beside_frozen_outputs(self) -> None:
+        """Control: N1's status is captured; P1's outputs stay as frozen."""
+        frozen = ["P1-O0.out", "P1-O1.out"]
+        rc, names = self.run_write({"P1": self.positive(), "N1": self.negative()}, existing=frozen, named=["N1"],
+                                   mode="--write-status")
+        self.assertEqual((rc, names), (0, {*frozen, "N1-O0.status", "N1-O1.status"}))
+
+    def test_a_frozen_status_prevents_every_status_write(self) -> None:
+        rc, names = self.run_write({"N1": self.negative(), "N2": self.negative()}, existing=["N2-O1.status"],
+                                   mode="--write-status")
+        self.assertEqual((rc, names), (1, {"N2-O1.status"}))
+
+    def test_an_n11_case_or_a_positive_name_prevents_every_status_write(self) -> None:
+        corpus = {"P1": self.positive(), "N1": self.negative(), "N9": self.negative("N11")}
+        for name in ("N9", "P1"):
+            with self.subTest(name=name):
+                rc, names = self.run_write(corpus, named=["N1", name], mode="--write-status")
+                self.assertEqual((rc, names), (1, set()))
 
     def test_a_name_that_is_not_a_positive_program_prevents_every_write(self) -> None:
         negative = {"CATEGORY": "N01\n", "EXPECT": "{}\n", "A.hs": "module A where\n"}

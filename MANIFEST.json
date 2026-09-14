@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8432,
+  "file_count": 8435,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19022,
-      "sha256": "82ad70fd14f33678c10b40730376884ef9fce43c0d3bfb4b0680c596ac4ddb65"
+      "bytes": 19354,
+      "sha256": "ea6b4a65893926ea286b6c64b03709ee0102281570b774a3509859128a458cc0"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 6484,
-      "sha256": "1d1e4b83a16f48fadb4974657ff8905c7dad2ed52ef166496150019535d89e8b"
+      "bytes": 8706,
+      "sha256": "f1fb35ebbac748e195591184023e98624ad215521bb881ddf642c26938d569f4"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -39971,8 +39971,13 @@
     },
     {
       "path": "scripts/goal0005_expected.py",
-      "bytes": 6051,
-      "sha256": "b40c7c6d19a06e3a424aef898a3f3b80fcc93d4cd030975816bd70f4cabe2a3f"
+      "bytes": 7617,
+      "sha256": "a0be130da0a26358b8df48322440dcfe4023a87c49d7a5f572783307904c4fc8"
+    },
+    {
+      "path": "scripts/goal0005_negative.py",
+      "bytes": 10343,
+      "sha256": "6d8d705d61b6fb925581704893a866073a750a593b0e0b87dc9c0758a5e078fd"
     },
     {
       "path": "scripts/goal0022_expected.py",
@@ -40970,6 +40975,11 @@
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
     },
     {
+      "path": "tests/goal0005/corpus_negative.py",
+      "bytes": 3390,
+      "sha256": "66025bc129aaad07dd7c52abd44d09652dd34879ed2a4e8b3691371203f25b48"
+    },
+    {
       "path": "tests/goal0005/test_audit.py",
       "bytes": 4313,
       "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
@@ -40986,8 +40996,13 @@
     },
     {
       "path": "tests/goal0005/test_expected.py",
-      "bytes": 5155,
-      "sha256": "42a0c85ea595591ee3d897b3951b78a4b473a6766f6cf62b6095bd5e0995939f"
+      "bytes": 6980,
+      "sha256": "e3c9b84c224dc9c531b53f1ea12eb3eee634f2c8945650d6233de84e7194cdbd"
+    },
+    {
+      "path": "tests/goal0005/test_negative_tooling.py",
+      "bytes": 5544,
+      "sha256": "4060653c8a3f77809e436ae58d41e6eac800d54c1257009e22e184e1d21f843a"
     },
     {
       "path": "tests/goal0005/test_order.py",
