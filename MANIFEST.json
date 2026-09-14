@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8011,
+  "file_count": 8013,
   "files": [
     {
       "path": ".envrc",
@@ -580,6 +580,11 @@
       "sha256": "4f3a87ecd4b2d7f112ddf6c183f822af70b6bed1582a98d9bec1ff10758166f0"
     },
     {
+      "path": "docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md",
+      "bytes": 4776,
+      "sha256": "360a68ec7ce3bd3ea6d7aacc0d99a46581af1294a54a99d5cd9d992d79814a51"
+    },
+    {
       "path": "docs/research/SOURCE-REGISTER.md",
       "bytes": 3026,
       "sha256": "c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1"
@@ -851,8 +856,8 @@
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
-      "bytes": 9692,
-      "sha256": "a46f6580ce49e0a2878333210b3208eec4c24bde49312f01b282a5955fe17c0c"
+      "bytes": 9690,
+      "sha256": "083877414dfb40121508806f3c2063018ab92e34a0ddb27eab36b0f3187d0c87"
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
@@ -936,13 +941,13 @@
     },
     {
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
-      "bytes": 17930,
-      "sha256": "96ce8cf476291a58bf0960ff966c8b4378523898920be4ea7f5e1104043eaada"
+      "bytes": 25185,
+      "sha256": "fc8a9bf0c6fa03a7ddb68dbf13189b4c05a923cfb1e43ab42287f96c9e2fd312"
     },
     {
       "path": "goals/INDEX.md",
       "bytes": 3435,
-      "sha256": "e8d79e32dd53ff000b3eaedf8f99d02d7a7cee4c18e99f3a03aff5ae3ce2d95c"
+      "sha256": "742c11162af07eb22e17141ec9007da1a6c10f3cfbf1f5ead6e0a714c0ced899"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -36545,6 +36550,11 @@
       "sha256": "897cdc3c741b7e215aa9ef5b6d874be0c94b90388d23af720c7a3f654ca55c4a"
     },
     {
+      "path": "oracle/0022/evidence/2026-09-14-ac11-fresh-clone/README.md",
+      "bytes": 1984,
+      "sha256": "6a23db4535ac1b38774a55a3e06d53c13fe408c93c3a54357e15485cd09fbc46"
+    },
+    {
       "path": "oracle/0022/evidence/2026-09-14-corpus-freeze/README.md",
       "bytes": 3926,
       "sha256": "750f0493da2f3ee3155d83e50ff9b246dbce0588c843cc913ee01707f054a78a"
@@ -38626,8 +38636,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12035,
-      "sha256": "a51830986f4216cae9612110ee29853d3c1d863e8e7e1e29ed3c255d32955d45"
+      "bytes": 12088,
+      "sha256": "3813629687f45d180faeb3de255150f3aa424bb4d4fc68328f754f83e85820d5"
     },
     {
       "path": "tests/docs/__init__.py",

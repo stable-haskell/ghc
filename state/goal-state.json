@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0022",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -78,7 +78,7 @@
       "id": "0005",
       "slug": "strict-end-to-end-subset",
       "title": "Compile a Strict, Prelude-Light Haskell Subset End to End",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0002",
         "0003",
@@ -322,7 +322,7 @@
       "id": "0022",
       "slug": "executable-jstg-and-dispatcher-kernel",
       "title": "Export Executable JSTG v2 and Run It on a Dispatcher Kernel",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0002",
         "0003",
@@ -331,8 +331,8 @@
       ],
       "goal_file": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
       "prompt_file": "goal-prompts/0022-executable-jstg-and-dispatcher-kernel.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
+      "completion_commit": "7751e09d",
+      "artifact_manifest": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
       "updated_at": "2026-09-14"
     }
   ]

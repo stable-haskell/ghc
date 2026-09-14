@@ -1,6 +1,6 @@
 # Goal 0022 — Export Executable JSTG v2 and Run It on a Dispatcher Kernel
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** vertical-slice implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -127,23 +127,23 @@ Proposed layout, fixed by the interface map:
 
 ## Deliverables
 
-- [ ] `ghc-jvm-frontend`, built by Nix against the oracle's `ghc` library.
-- [ ] `docs/spec/JSTG-V2.md`, meeting ADR 0010 §3's completeness rule.
-- [ ] The `jstg2` validator.
-- [ ] `ghcjvm.rts`: fiber machine, dispatcher, explicit stack with limit and
+- [x] `ghc-jvm-frontend`, built by Nix against the oracle's `ghc` library.
+- [x] `docs/spec/JSTG-V2.md`, meeting ADR 0010 §3's completeness rule.
+- [x] The `jstg2` validator.
+- [x] `ghcjvm.rts`: fiber machine, dispatcher, explicit stack with limit and
       live extent, `Info`/`Code`, constructor shapes, linker with reachability,
       confined checked loader, launcher.
-- [ ] `ghcjvm.compiler`: canonical JSON reader, per-binding admission and
+- [x] `ghcjvm.compiler`: canonical JSON reader, per-binding admission and
       refusal, lowering, emission with verification, link manifests,
       reproducible JAR.
-- [ ] The skeleton corpus and frozen native expected outputs.
-- [ ] Make targets `frontend`, `jvm`, `jstg2-tests` and `e2e`, with
+- [x] The skeleton corpus and frozen native expected outputs.
+- [x] Make targets `frontend`, `jvm`, `jstg2-tests` and `e2e`, with
       `jstg2-tests` and `e2e` as prerequisites of `check`.
-- [ ] A new `USAGE.md` covering the frontend, driver and launcher: flags, exit
+- [x] A new `USAGE.md` covering the frontend, driver and launcher: flags, exit
       statuses and runtime paths.
-- [ ] Profile update: frontend route, JSTG v2 ABI id, RTS ABI id, register
+- [x] Profile update: frontend route, JSTG v2 ABI id, RTS ABI id, register
       capacity, poll fuel, default stack limit, `java.lang` allowlist.
-- [ ] Python-backend retirement proposal.
+- [x] Python-backend retirement proposal.
 
 ### Skeleton corpus
 
@@ -215,61 +215,61 @@ goals, ADRs or expected outputs, or spawn agents.
 
 ## Acceptance criteria
 
-- [ ] **AC1 — frontend build.** `make frontend` builds `ghc-jvm-frontend`
+- [x] **AC1 — frontend build.** `make frontend` builds `ghc-jvm-frontend`
       offline with `--max-jobs 1`, linked against the oracle store path
       recorded in `artifacts/native-ghc/manifest.json`, without realizing any
       other GHC.
-- [ ] **AC2 — hook transparency.** For every corpus module at `-O0` and `-O1`:
+- [x] **AC2 — hook transparency.** For every corpus module at `-O0` and `-O1`:
       `.hi` and `.o` from the frontend are byte-identical to the same driver
       with the hook disabled, in the same output directory; and, with
       `-dsuppress-uniques`, the frontend's `-ddump-stg-final` equals the oracle
       `ghc` binary's, except the timestamp line.
-- [ ] **AC3 — JSTG v2 export.** Each run writes one canonical document for every
+- [x] **AC3 — JSTG v2 export.** Each run writes one canonical document for every
       module it compiles, and fails if one is missing. Three runs at fixed paths
       are byte-identical. No document contains a GHC unique. Every corpus
       document passes the scope and identity-uniqueness rules, and a fixture
       with two binders merged is refused. Runs with changed `-dinitial-unique`
       and `-dunique-increment` are measured, and the identities that change are
       recorded.
-- [ ] **AC4 — independent validator.** `jstg2` imports nothing from
+- [x] **AC4 — independent validator.** `jstg2` imports nothing from
       `frontend/` or `jvm/`. Every rule in `JSTG-V2.md` has at least one
       positive and one negative fixture. The v1 reader refuses a v2 document,
       and the v2 reader refuses the v1 bundle.
-- [ ] **AC5 — execution.** Every S program at `-O0` and `-O1` runs the whole
+- [x] **AC5 — execution.** Every S program at `-O0` and `-O1` runs the whole
       path (frontend, validator, compiler, verified classes, JAR, launcher),
       exits 0, and prints output byte-identical to its frozen native output.
-- [ ] **AC6 — Java-stack independence.** S4 and S5 at depth 1,000,000 pass
+- [x] **AC6 — Java-stack independence.** S4 and S5 at depth 1,000,000 pass
       under `-Xss256k` and under `-Xint`. No run raises `StackOverflowError`.
       N6 ends with the typed stack-limit diagnostic and its documented exit
       status.
-- [ ] **AC7 — no ABI tuple.** In S6, the emitted return and consume paths
+- [x] **AC7 — no ABI tuple.** In S6, the emitted return and consume paths
       contain no allocation instruction. A control fixture that does allocate
       is detected.
-- [ ] **AC8 — refusals.** N1–N5 fail at link with a stable diagnostic naming
+- [x] **AC8 — refusals.** N1–N5 fail at link with a stable diagnostic naming
       the binding and the reason. No JAR and no partial artifact remains. S10
       links and runs.
-- [ ] **AC9 — verification, loading, linking.** Every generated class passes
+- [x] **AC9 — verification, loading, linking.** Every generated class passes
       `ClassFile.verify` and runs under `-Xverify:all`. N7 is refused before any
       block runs. A generated class that references a class outside its own
       module, `ghcjvm.rts` and the profile's `java.lang` allowlist is refused by
       the loader.
-- [ ] **AC10 — no hidden state; polls; live extent.** No generated method
+- [x] **AC10 — no hidden state; polls; live extent.** No generated method
       writes a field declared by a generated class, outside that class's
       constructor, and no generated method uses `putstatic`; a planted
       violation is detected. S3 yields to the dispatcher at least once per fuel
       interval, counted by the runtime. In a checking mode, S4 and S6 show no
       non-null reference slot outside the live extent at any safe point; a
       planted stale slot is detected.
-- [ ] **AC11 — gate.** `make e2e` passes on a fresh clone whose only outside
+- [x] **AC11 — gate.** `make e2e` passes on a fresh clone whose only outside
       state is the Nix store. `jstg2-tests` and `e2e` are prerequisites of
       `make check`.
-- [ ] **AC12 — profile.** `profiles/initial-profile.json` records the frontend
+- [x] **AC12 — profile.** `profiles/initial-profile.json` records the frontend
       route, JSTG v2 ABI id, RTS ABI id, register capacity, poll fuel, default
       stack limit and `java.lang` allowlist, and validates against
       `schemas/profile.schema.json`. The schema sets
       `additionalProperties: false` and enumerates `integration_route`, so this
       goal revises it.
-- [ ] **AC13 — review.** An independent read-only adversarial review of binder
+- [x] **AC13 — review.** An independent read-only adversarial review of binder
       identity, the ABI and the linker, at a stated pin, leaves no unresolved
       critical or high finding.
 
@@ -343,18 +343,122 @@ after adding files, then add the manifest. Author:
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Next permitted goal:** pending
+**Status: complete.** Thirteen of thirteen criteria met, at signing pin
+`7751e09d`. Two medium review findings (AC13 F2 and F4) and the periodic
+review's R2 remain open and are named below; none is critical or high. Goal
+0005 is `ready`, not `active`.
+
+- **Outcome:** Haskell source compiles through the Goal 0020 oracle's own GHC
+  library to canonical JSTG v2 documents, is validated by an independently
+  written validator, compiled by a Java compiler to verified dispatcher
+  classes, linked with per-binding refusal, and run on a kernel whose Java
+  stack depth does not grow with Haskell recursion. All ten skeleton programs
+  print their frozen native outputs at -O0 and -O1.
+- **Prerequisite commits/artifacts verified:** Goal 0020 oracle
+  `/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14`
+  (artifacts/native-ghc/manifest.json), realized and rooted; ADRs 0010-0012
+  accepted at `5e529ccd`.
+- **Initial commit:** `b4793f6a` (ADR proposals); activation `a1e3f28a`.
+- **Final commit:** `7751e09d`, the last change before this record; the last
+  code change is `2479aa08`.
+- **Commits:**
+  - `b4793f6a`, `3f24c513`, `5e529ccd`, `daf19111`, `a1e3f28a`: ADRs, goal,
+    acceptance, interface map, activation.
+  - `5db2174b`, `a4ba3005`: frontend (AC1, AC2); unique-supply regression.
+  - `404f42a0`: JSTG v2 spec, serializer, export tests (AC3).
+  - `c6d5c74d`: corpus and expected-output freeze.
+  - `8702d21b`: runtime kernel and compiler; `f5f3725c`: profile (AC12).
+  - `3e4036f3`, `45764c97`, `3cf2adc4`, `8964ffe6`, `87b465f8`: periodic
+    review repairs, tag `review-1222`.
+  - `4eb12f62`: validator (AC4).
+  - `329f8d65`: driver, USAGE.md, execution suite (AC5-AC10).
+  - `aef8554d`, `95b3a743`, `8da04a99`: review LOW repairs L7 (two parts), L6.
+  - `dc38f13a`, `649097f7`, `2479aa08`: AC13 repairs F3, F1, F5.
+  - `7751e09d`: AC4 cross-version reader tests (the v1 direction had no test).
+- **Delegated runs and review status:**
+  - validator writer, isolated worktree, branch
+    `worktree-agent-ad819035872a6969a`, five commits squashed into `4eb12f62`
+    (383k tokens, 132 tool uses, 49.5 min);
+  - periodic review at `c6d5c74d`, read-only, fresh context (362k tokens, 74
+    tool uses, 20.3 min): 0 critical; 1 high (A1, repaired); 8 medium (7
+    repaired; R2 open for the operator); 11 low (L1-L4, L6, L7 repaired; A5
+    first part repaired; L5, A3, A4, A6 open);
+  - AC13 review at `329f8d65`, read-only, fresh context (291k tokens, 41 tool
+    uses, 28.2 min): 0 critical, 0 high; medium F1 and F3 repaired, F2 and F4
+    open; low F5 repaired, F6-F8 open.
+- **Deviations from the goal text, stated:**
+  - authorship: the governor wrote the frontend, runtime and compiler
+    (GOAL-0022-INTERFACE-MAP.md); only the validator was delegated;
+  - sequence: compiler and runtime code predates the spec commit and the
+    freeze, and expected outputs were captured after the first compiler runs,
+    from the oracle alone (erratum `87b465f8`);
+  - commit plan: the compiler landed as one commit, not one per category; the
+    validator's five commits were squashed at integration;
+  - two non-JSON negative fixtures use `.bin` (`4eb12f62`).
+- **Exact commands/results:**
+  - every commit from `8702d21b` on was made only after
+    `nix develop -c make check` passed (rc=0); at `329f8d65`: 479.23 s wall.
+    Three first attempts failed and are recorded: `make validate` walked an
+    agent worktree (fixed by `3e4036f3`), `make validate` parsed two non-JSON
+    fixtures (fixed before `4eb12f62`), and Goal 0021's mode-1 failure before
+    `2479aa08` (rerun unchanged, disclosed in that commit);
+  - fresh clone (AC11, oracle/0022/evidence/2026-09-14-ac11-fresh-clone/): at
+    `329f8d65` `make jstg2-tests` rc=0 (64 tests) and `make e2e` rc=0 (48
+    tests); at `2479aa08` `make jstg2-tests` rc=0 (64 tests, 18.41 s) and
+    `make e2e` rc=0 (50 tests, 286.52 s, 268,222,464 B peak RSS);
+  - at `7751e09d`: `make check` rc=0; the commit that adds this record is
+    gated the same way.
+- **Positive/negative/regression/differential tests:** tests/e2e/
+  test_frontend.py (AC1, AC2 over C1-C6 and the Goal 0022 corpus),
+  test_jstg_export.py (AC3; header flags and profile), test_runtime.py
+  (SelfCheck, 24 checks), test_profile.py (AC12), test_compiler_regressions.py
+  (A1, A2), test_execution.py (AC5-AC10, F1, F5, driver diagnostics); jstg2/
+  (AC4: 64 tests, 169 fixtures); tests/foundation/test_goal0022_expected.py
+  (L7), test_goal0022_make_recipes.py (L7), test_procgroup.py (L6),
+  test_validate_handoff_walk.py (agent worktree walk).
+- **Artifact/source/profile hashes:** spec pin `e26a485492b80030`; profile
+  schema v2 (`f5f3725c`); frontend `/nix/store/s430i1xav59dy1w30ps5sjnmcz9rcf3x-ghc-jvm-frontend-0.1`;
+  JAR hashes at `2479aa08`: runtime `31dc402531510815c591cac906ad5974bf240374907225bd64758900f10e10e0`, compiler `aea3a108373e14bfe7737597384f3930d4a0495f6e0400a62d6f5f37473d4370`.
+- **CPU/RSS/disk/process/model use:** `make check` at `329f8d65`: 479.23 s
+  wall, 458.06 s user, 296,370,176 B peak RSS. Fresh clone at `329f8d65`:
+  `jstg2-tests` 17.26 s, 167,526,400 B; `e2e` 262.58 s, 176,865,280 B. Fresh
+  clone at `2479aa08`: `jstg2-tests` 18.41 s, 167,329,792 B; `e2e` 286.52 s,
+  268,222,464 B. Frontend output 150 M; at `2479aa08` compiler JAR 96 K,
+  runtime JAR 36 K. Agent use as listed above.
+- **Defects and permanent regressions:** -dinitial-unique ignored
+  (`a4ba3005`); CAF cost-centre stacks flagged as profiling; compiler NPE on a
+  refused same-module callee (A1); unpolled recursive joins and mutual tail
+  calls (A2); header flags (R3); spec V6.2, V9.1 (R4, R5); make validate
+  walking agent worktrees; validator recursion at depth; tampered class code
+  before link refusal (F3); unchecked entry result (F1); compiler stack
+  overflow at depth (F5); partial expected-output capture (L7); orphaned
+  grandchildren on timeout (L6). Each has a test that failed first.
+- **Architecture/security review:** two independent read-only reviews, above.
+  The loader allows only Code, Con and its shapes, Fiber, Info and seven
+  java.lang classes; every link check precedes every class construction.
+- **Target-defined behavior introduced:** none beyond ADR 0012's constants,
+  recorded in profiles/initial-profile.json: register capacity 32 per lane,
+  poll fuel 65,536, stack limit 64,000,000 slots per lane.
+- **Remaining uncertainty:**
+  - R2 (MEDIUM): at -O1 GHC removes S08's cross-module constructor, so S8
+    tests it only at -O0; changing the frozen corpus needs a goal revision
+    (operator decision; recommendation: add a program);
+  - F2 (MEDIUM): documents from different frontend runs can disagree on a
+    cross-module call's representations undetected; the driver always
+    regenerates every document, and ADR 0010 section 5's call checks are not
+    yet spec rules;
+  - F4 (MEDIUM): register overflow in a join or continuation refuses the
+    whole module rather than the binding;
+  - F6-F8, L5, A3, A4, A6 (LOW), as listed in their reviews;
+  - one host; -O0 and -O1 only; depth limited by the compiler's Java stack;
+  - the gate itself: Goal 0021's declared mode-1 failure
+    (test_identity_verification_failure_enriches_exact_proc) reddened the first
+    `make check` of `2479aa08`; the rerun was disclosed in that commit. The
+    operator-approved test-ordering repair is not applied, so any `make check`
+    in this record is a sample from a gate that fails about one run in four
+    for that reason alone.
+- **Next permitted goal:** Goal 0005 is `ready`, not `active`. Its activation
+  needs its own commit and its "Pre-execution reconciliation gate", which now
+  reconciles against this goal's frontend, validator, compiler and kernel. The
+  Python backend retirement is a proposal
+  (docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md) awaiting the operator.
