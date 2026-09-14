@@ -260,7 +260,7 @@ public final class SelfCheck {
     jar.put("hs/main/B.class", module("hs/main/B", true));
     jar.put("hs/main/B.link.json", manifest("B", List.of(function("B", "f", 0, List.of()), function("B", "g", 1, List.of())), List.of()));
     try {
-      new Linker(jar).link("A", "entry", 1, List.of("int"));  // F1 adds the result representations
+      new Linker(jar).link("A", "entry", 1, List.of("int"), List.of("int"));
       return "linked";
     } catch (Linker.Refused e) {
       return "refused: " + e.getMessage();

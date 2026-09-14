@@ -23,7 +23,8 @@ python3 scripts/ghc_jvm.py run [--stack-limit SLOTS] [--fuel N] [--check-live-ex
 
 `build` runs the frontend, the validator, the compiler and a link check, and
 leaves `OUT/program.jar` only when all four succeed. The program's `entry` must
-take one `Int#` and return one; `run` prints the result in decimal.
+take one `Int#` and return one, which the link check enforces; `run` prints the
+result in decimal.
 
 ### `build` exit status
 
@@ -42,7 +43,7 @@ take one `Int#` and return one; `run` prints the result in decimal.
 |---|---|
 | 0 | the program ran to completion |
 | 2 | usage error |
-| 3 | link refused: a reachable refused binding, a missing identity, an import mismatch, a module cycle, or cyclic top-level constructors |
+| 3 | link refused: a reachable refused binding, a missing identity, an import mismatch, a module cycle, cyclic top-level constructors, or an entry that does not take and return one `Int#` |
 | 4 | runtime fault, including `stack limit exceeded` |
 | 5 | a class or manifest failed its checks |
 

@@ -75,7 +75,7 @@ public final class Main {
     Info entryInfo;
     try {
       Linker linker = new Linker(readJar(jar));
-      entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"));
+      entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"), List.of("int"));
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return Abi.EXIT_LINK;

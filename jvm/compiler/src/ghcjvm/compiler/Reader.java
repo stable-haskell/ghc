@@ -210,7 +210,8 @@ public final class Reader {
         for (Object a : arr(get(m, "args", "closure"), "args")) {
           args.add(binder(a));
         }
-        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure")));
+        yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure")),
+            m.containsKey("type_reps") ? reps(m.get("type_reps")) : null);
       }
       case "con" -> new ConRhs(ccs, ident(get(m, "con", "con rhs")), args(get(m, "args", "con rhs")), m.containsKey("ticks"));
       default -> throw new Refused("V5.3: unknown rhs kind " + kind);

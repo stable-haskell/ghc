@@ -315,6 +315,26 @@ class ReproducibleJar(unittest.TestCase):
         self.assertEqual((out / "program.jar").read_bytes(), first)
 
 
+AC13 = ROOT / "tests" / "e2e" / "fixtures" / "ac13"
+
+
+class EntryContract(unittest.TestCase):
+    """AC13 review F1: the launcher printed whatever an entry left in the first
+    word register, so an entry returning a boxed Int or a Double# ran with exit
+    0. Its result representation must be Int#, checked at link."""
+
+    def test_an_entry_with_another_result_representation_is_refused_at_link(self) -> None:
+        for name, rep in (("E1Boxed", "lifted"), ("E1Double", "double")):
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / name
+                r = procgroup.run([sys.executable, str(DRIVER), "build", "--out", str(out), "--entry", f"{name}.entry", "-O1",
+                                   str(AC13 / name / f"{name}.hs")], timeout=TIMEOUT)
+                self.assertEqual(r.returncode, 5, r.stderr)
+                self.assertIn("link refused", r.stderr)
+                self.assertIn(f"must return [int], it returns [{rep}]", r.stderr)
+                self.assertFalse((out / "program.jar").exists())
+
+
 class DriverDiagnostics(unittest.TestCase):
     """Review of c6d5c74d, A5 and driver plumbing: a usage error is typed, and a
     validator refusal is reported, maps to exit 3 and leaves no JAR."""

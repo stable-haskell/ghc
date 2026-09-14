@@ -58,7 +58,8 @@ public final class Jstg {
 
   public sealed interface Rhs permits Closure, ConRhs {}
 
-  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body) implements Rhs {}
+  /** {@code typeReps} is the result type's representation (spec V5.3), or null when the document gives none. */
+  public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps) implements Rhs {}
 
   public record ConRhs(String ccs, Ident con, List<Arg> args, boolean ticks) implements Rhs {}
 

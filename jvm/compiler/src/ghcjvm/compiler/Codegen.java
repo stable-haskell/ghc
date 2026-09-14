@@ -1454,6 +1454,9 @@ final class Codegen {
         Closure cl = (Closure) top.bind().rhs();
         b.put("arity", cl.args().size());
         b.put("arg_reps", repNames(cl.args()));
+        if (cl.typeReps() != null) {
+          b.put("result_reps", cl.typeReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+        }
       } else {
         b.put("kind", "static");
       }

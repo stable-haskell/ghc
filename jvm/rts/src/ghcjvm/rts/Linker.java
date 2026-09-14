@@ -101,7 +101,8 @@ public final class Linker {
   }
 
   /** Link the program whose entry is {@code module.name} and return the entry Info. */
-  public Info link(String module, String name, int arity, List<String> argReps) throws Refused, Loader.Rejected, Json.Refused {
+  public Info link(String module, String name, int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
     Binding entry = null;
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
@@ -120,6 +121,11 @@ public final class Linker {
     }
     if (Json.num(e.get("arity"), "arity") != arity || !Json.arr(e.get("arg_reps"), "arg_reps").equals(List.copyOf(argReps))) {
       throw new Refused("entry " + module + "." + name + " must take " + arity + " argument(s) of " + argReps + ", it takes " + e.get("arg_reps"));
+    }
+    Object result = e.get("result_reps");
+    if (result == null || !Json.arr(result, "result_reps").equals(List.copyOf(resultReps))) {
+      throw new Refused("entry " + module + "." + name + " must return " + resultReps + ", it returns "
+          + (result == null ? "an unrecorded representation" : result));
     }
     plan(module);
     return instance(module).info(Json.num(e.get("label"), "label"));
