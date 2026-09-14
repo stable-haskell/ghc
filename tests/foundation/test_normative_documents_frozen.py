@@ -78,6 +78,10 @@ NORMATIVE_FILES = (
     # `make hashes`, so it is not the conscious line this table exists to be.
     "docs/testing/GOAL-0004-FREEZE.md",
     "goals/0004-jvm-bytecode-backend-kernel.md",
+    # 2026-09-14: Goal 0005's freeze and the goal itself, added with the freeze
+    # before activation (GOAL-0005-FREEZE.md section 13), following 0004.
+    "docs/testing/GOAL-0005-FREEZE.md",
+    "goals/0005-strict-end-to-end-subset.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -148,6 +152,8 @@ NORMATIVE_DOCS = {
     # 2026-09-14: Goal 0022's interface and path map (reconciliation gate
     # step 5), pinned the day it lands.
     "docs/architecture/GOAL-0022-INTERFACE-MAP.md": "15de3dfe513b68dd",
+    # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
+    "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     # 2026-09-14: JSTG v2, the Goal 0022 draft (ADR 0010), pinned the day it
@@ -156,6 +162,12 @@ NORMATIVE_DOCS = {
     # V9.1, V9.2, V9.4, section 10).
     "docs/spec/JSTG-V2.md": "e26a485492b80030",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
+    # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
+    # no critical or high), and the goal as it stands before activation: status
+    # `ready`, acceptance criteria as written on 2026-08-20. Re-pinned at
+    # activation and completion with the criteria byte-identical.
+    "docs/testing/GOAL-0005-FREEZE.md": "06128cc8d7592d9f",
+    "goals/0005-strict-end-to-end-subset.md": "b565544293551576",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8021,
+  "file_count": 8026,
   "files": [
     {
       "path": ".envrc",
@@ -505,6 +505,11 @@
       "sha256": "a8f37af07f4dd5992ecc5b5eab29fe41861ac592ab754dac10bb6988eacbc559"
     },
     {
+      "path": "docs/architecture/GOAL-0005-INTERFACE-MAP.md",
+      "bytes": 6851,
+      "sha256": "4c16ea6e53f44c0c5697052317caa1bfcc84cdf210b8c985db154a5928d40ffe"
+    },
+    {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
       "bytes": 5495,
       "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
@@ -643,6 +648,11 @@
       "path": "docs/testing/GOAL-0004-FREEZE.md",
       "bytes": 10656,
       "sha256": "95c968f210d54adf940192de92d72390e6b1ede82dce6dbe7e728ea1e0375476"
+    },
+    {
+      "path": "docs/testing/GOAL-0005-FREEZE.md",
+      "bytes": 23665,
+      "sha256": "22c6a29a18e70dba9baab00d0426d8b6b497b008bedc67b6569c6508360bdc86"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -36115,6 +36125,21 @@
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
     },
     {
+      "path": "oracle/0005/evidence/2026-09-14-freeze-review/README.md",
+      "bytes": 3216,
+      "sha256": "8a5365059f4b6d2b1891efaed3fef0078b00d7e34b859f2f196cc5fb895afdb6"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-freeze-review/round2.md",
+      "bytes": 4093,
+      "sha256": "37ea7e8d1950292fc34a27c1b4c408e38a8b03093efe15b6b975e70eaca2f2db"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-freeze-review/round3.md",
+      "bytes": 3634,
+      "sha256": "af48a9441dbbe6a4c0d96fd953264c09c3872783b598489e89e1a2144ab4f989"
+    },
+    {
       "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/README.md",
       "bytes": 2932,
       "sha256": "87b2c28fa7f2bdcf34866ce3310d46cc371ca37591b9725c4c824c9024664b55"
@@ -38881,8 +38906,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 16593,
-      "sha256": "bc7a78416b1b1dd6c0dff87bb8f6b93e9cd80a1acdeed3d6d96f2816c979af70"
+      "bytes": 17401,
+      "sha256": "2727d0ad9e775590b044020ebd38bcb7191f939b878a6e691a44212f5b106f61"
     },
     {
       "path": "tests/foundation/test_oracle.py",
