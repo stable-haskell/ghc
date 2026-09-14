@@ -1,6 +1,6 @@
 # ADR 0010 — Export JSTG v2, with program bodies, from the oracle GHC's codegen hook
 
-- **Status:** proposed (2026-09-14)
+- **Status:** accepted (2026-09-14, by the operator)
 - **Date:** 2026-09-14
 - **Goal:** 0022
 - **Relates to:** ADR 0001 (the seam), ADR 0006 (profiles), ADR 0009 (v1 scope)

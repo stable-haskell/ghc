@@ -1,6 +1,6 @@
 # ADR 0012 — Run generated code through a dispatcher with explicit frames, before any direct call
 
-- **Status:** proposed (2026-09-14)
+- **Status:** accepted (2026-09-14, by the operator)
 - **Date:** 2026-09-14
 - **Goal:** 0022
 - **Refines:** ADR 0002. For executable code it replaces the bank ABI of

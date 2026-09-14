@@ -125,13 +125,13 @@ NORMATIVE_DOCS = {
     "docs/adr/0007-stable-haskell-ghc-9.14-origin.md": "5b900109824c3946",
     "docs/adr/0008-clojure-stm-prior-art.md": "a62fbf2f99c7594c",
     "docs/adr/0009-jstg-v1-scope-is-corpus-bounded.md": "978787aef8fb6c75",
-    # 2026-09-14: three PROPOSED ADRs for Goal 0022, pinned the day they land
-    # because every tracked document under docs/adr/ is normative here. The
-    # operator's acceptance edits their Status lines and re-pins them in the
-    # same commit.
-    "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md": "6ee98452c2182285",
-    "docs/adr/0011-java-jstg-to-classfile-compiler.md": "7f5e350f79fdaac5",
-    "docs/adr/0012-dispatcher-execution-abi.md": "f4fde28a65b9b897",
+    # 2026-09-14: three ADRs for Goal 0022, pinned the day they landed
+    # (b4793f6a, proposed at 6ee98452/7f5e350f/f4fde28a). Re-pinned on the
+    # operator's acceptance: only each Status line changed, from "proposed"
+    # to "accepted (2026-09-14, by the operator)". No decision text moved.
+    "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md": "eb20d702786f3c9a",
+    "docs/adr/0011-java-jstg-to-classfile-compiler.md": "8a51d847308f20d4",
+    "docs/adr/0012-dispatcher-execution-abi.md": "c898a546cd7159e8",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",

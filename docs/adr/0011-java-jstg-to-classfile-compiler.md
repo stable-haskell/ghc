@@ -1,6 +1,6 @@
 # ADR 0011 — Write the JSTG-to-classfile compiler in Java
 
-- **Status:** proposed (2026-09-14)
+- **Status:** accepted (2026-09-14, by the operator)
 - **Date:** 2026-09-14
 - **Goal:** 0022
 - **Depends on:** ADR 0010 (JSTG v2 carries program bodies)

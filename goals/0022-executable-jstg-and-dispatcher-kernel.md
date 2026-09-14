@@ -1,6 +1,6 @@
 # Goal 0022 — Export Executable JSTG v2 and Run It on a Dispatcher Kernel
 
-- **Status:** draft
+- **Status:** ready
 - **Mode:** vertical-slice implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -35,7 +35,7 @@ proposed ADRs set its architecture:
 - [ADR 0012](../docs/adr/0012-dispatcher-execution-abi.md): a dispatcher
   execution ABI with explicit frames and no direct calls.
 
-This goal stays `draft` until the operator accepts the three ADRs.
+The operator accepted the three ADRs on 2026-09-14.
 
 ## Objective
 

@@ -322,7 +322,7 @@
       "id": "0022",
       "slug": "executable-jstg-and-dispatcher-kernel",
       "title": "Export Executable JSTG v2 and Run It on a Dispatcher Kernel",
-      "status": "draft",
+      "status": "ready",
       "depends_on": [
         "0002",
         "0003",

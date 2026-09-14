@@ -24,4 +24,4 @@
 | [0019](./0019-release-upstreaming-and-version-adapters.md) | blocked | 0018 | Produce a Reproducible Release and Prove the Version-Adapter Maintenance Model |
 | [0020](./0020-native-ghc-reproducible-oracle-provenance.md) | complete | 0000 | Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain |
 | [0021](./0021-stranded-defect-repair.md) | complete | 0000 | Repair the Stranded Defects That Deadlock the Goal Chain |
-| [0022](./0022-executable-jstg-and-dispatcher-kernel.md) | draft | 0002, 0003, 0004, 0021 | Export Executable JSTG v2 and Run It on a Dispatcher Kernel |
+| [0022](./0022-executable-jstg-and-dispatcher-kernel.md) | ready | 0002, 0003, 0004, 0021 | Export Executable JSTG v2 and Run It on a Dispatcher Kernel |

@@ -451,18 +451,18 @@
     },
     {
       "path": "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md",
-      "bytes": 12178,
-      "sha256": "e114e625352dc6eed11e3eeb82df18c2995ffdca2c3f267dca4b68b3645c0fb7"
+      "bytes": 12195,
+      "sha256": "cbd15f7f021979370f8419700ee269c38a8324c21762de88c646ad97c49f9d43"
     },
     {
       "path": "docs/adr/0011-java-jstg-to-classfile-compiler.md",
-      "bytes": 4571,
-      "sha256": "886d128b2142ab95c2ecdb2ca7d79240a8e7e100f7214ff4fd6ef501920d5e24"
+      "bytes": 4588,
+      "sha256": "ac5c5fdb5a3fc353d10f74739c838fd5b5d9da05b336a2878d8e191b9a0df3b9"
     },
     {
       "path": "docs/adr/0012-dispatcher-execution-abi.md",
-      "bytes": 13050,
-      "sha256": "8fbf1fa0fe42d5f062fbad2ebd7ea250b23e1650927e9d342f8ac02c37c66927"
+      "bytes": 13067,
+      "sha256": "824ba26f44c21e73efefa6d2bd09914df846f69643fc5e448f40d00032ba83c3"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -901,13 +901,13 @@
     },
     {
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
-      "bytes": 17944,
-      "sha256": "7f77d96a609aff258053e81c22e5570ceb686a89918009eae0b379c70d982045"
+      "bytes": 17929,
+      "sha256": "3b0f157ea8258eb733fd32878496ec950d4ef0f4002928e98938ee7af73a7c58"
     },
     {
       "path": "goals/INDEX.md",
       "bytes": 3434,
-      "sha256": "bb2bb89176c8228b4867b8771735504662ed8c8e911a86502febdec25355050d"
+      "sha256": "688ebb46e628c0153237ac6841e45dcc7edfa6bf5896228661d3c6747ccc0a8e"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -37187,7 +37187,7 @@
     {
       "path": "state/goal-state.json",
       "bytes": 12032,
-      "sha256": "8986d09f2dec42f42332a9799f1efee5cfbec4b920eb109f509100c50c3d2c36"
+      "sha256": "75705a65b77f66ca6e0d1b2c7c3c9fdd22a263cb8ba53834177833c4b01e813b"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -37321,8 +37321,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 16044,
-      "sha256": "2de7069d3edc70ab5c12a83b222c58d228ed576cbe8133a5eff059f055053d8b"
+      "bytes": 16091,
+      "sha256": "5c5b1be663543a7ee97d75e4863a4e789928da585716aa982f6f91d36a0457a5"
     },
     {
       "path": "tests/foundation/test_oracle.py",
