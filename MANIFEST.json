@@ -38686,8 +38686,8 @@
     },
     {
       "path": "tests/e2e/test_jstg_export.py",
-      "bytes": 8983,
-      "sha256": "3cb38eab880c220fe30bf7aea6706853aa2e3b0d4f12d77ba226c11180a4afa6"
+      "bytes": 11447,
+      "sha256": "870240e0cb275344c0e0f8cd8dff31f5e050b8ab3dba66dc015b3e4c0a28de6a"
     },
     {
       "path": "tests/e2e/test_profile.py",

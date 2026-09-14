@@ -142,6 +142,51 @@ def export_one(work: Path, source: Path, *flags: str) -> dict:
     return json.loads((jstg / f"{source.stem}.jstg.json").read_bytes())
 
 
+V1_READER = ROOT / "patches" / "ghc" / "jstg"
+V1_BUNDLE = ROOT / "patches" / "ghc" / "corpus" / "observed" / "bundle.txt"
+
+
+def v1_validate(path: Path) -> subprocess.CompletedProcess:
+    """The Goal 0003 JSTG v1 reader, `jstg validate FILE`, in its own process."""
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import cli; sys.exit(cli.main(['validate', sys.argv[2]]))"
+    return procgroup.run([sys.executable, "-c", code, str(V1_READER), str(path)], timeout=TIMEOUT)
+
+
+class ReadersRefuseTheOtherVersion(unittest.TestCase):
+    """Goal 0022 AC4, both directions. The v1 reader (patches/ghc/jstg) refuses
+    a v2 document, and refuses it by its first line (JSTG-V1 R1.2) once the
+    document's missing trailing newline (R1.1) is supplied; the v2 reader
+    (jstg2) refuses the v1 bundle (V1.3). Controls: each reader accepts a
+    document of its own version."""
+
+    def test_the_v1_reader_refuses_a_v2_document_by_its_first_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            export_one(Path(tmp), CORPUS_0022 / "S01Lit" / "S01Lit.hs", "-O0")
+            doc = Path(tmp) / "jstg" / "S01Lit.jstg.json"
+            as_is = v1_validate(doc)
+            self.assertNotEqual(as_is.returncode, 0, as_is.stdout + as_is.stderr)
+            with_newline = Path(tmp) / "with-newline.json"
+            with_newline.write_bytes(doc.read_bytes() + b"\n")
+            by_magic = v1_validate(with_newline)
+            self.assertNotEqual(by_magic.returncode, 0, by_magic.stdout + by_magic.stderr)
+            self.assertIn("R1.2", by_magic.stdout + by_magic.stderr)
+
+    def test_the_v2_reader_refuses_the_v1_bundle(self) -> None:
+        r = procgroup.run([sys.executable, "-m", "jstg2", str(V1_BUNDLE)], cwd=ROOT, timeout=TIMEOUT)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("V1.3", r.stdout)
+
+    def test_each_reader_accepts_its_own_version(self) -> None:
+        """Control: the invocations above can succeed."""
+        v1 = v1_validate(V1_BUNDLE)
+        self.assertEqual(v1.returncode, 0, v1.stdout + v1.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            export_one(Path(tmp), CORPUS_0022 / "S01Lit" / "S01Lit.hs", "-O0")
+            v2 = procgroup.run([sys.executable, "-m", "jstg2", str(Path(tmp) / "jstg" / "S01Lit.jstg.json")], cwd=ROOT,
+                               timeout=TIMEOUT)
+            self.assertEqual(v2.returncode, 0, v2.stdout + v2.stderr)
+
+
 class HeaderRecordsTheEffectiveFlagsAndProfile(unittest.TestCase):
     """Regression, periodic review of c6d5c74d (R3): `opt_flags` came from the
     command line, so a module's `OPTIONS_GHC` and general flags outside the
