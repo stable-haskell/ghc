@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.StringItem;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Per-binding admission for the Goal 0022 subset (ADR 0012).
+ *
+ * <p>Admitted: top-level re-entrant functions with arguments, top-level
+ * constructor bindings, known saturated calls within the program, join
+ * points, constructor allocation, case on literals, constructors and unboxed
+ * tuples, and the primops in {@link Primops}. Refused: thunks, function
+ * values, unknown and unsaturated calls, calls into other units, foreign and
+ * primitive calls, ticks, profiling cost centres, string and address values,
+ * and representations other than words, doubles and references.
+ *
+ * <p>A verdict carries the identities the binding refers to, so that the
+ * linker refuses a program only when a refused binding is reachable.
+ */
+public final class Admission {
+  /** The program: module name to document, all in one unit. */
+  private final Map<String, Doc> program;
+
+  public Admission(Map<String, Doc> program) {
+    this.program = Map.copyOf(program);
+  }
+
+  /** A binding's verdict. {@code refusal} is null when admitted. */
+  public record Verdict(Ident id, String refusal, Set<String> refs) {}
+
+  /** What a top-level identity of the program is. */
+  enum TopKind { FUNCTION, STATIC_CON, OTHER }
+
+  record Top(TopKind kind, int arity, Doc doc, Bind bind) {}
+
+  /** Look up a top-level binding of the program by identity. */
+  Top top(Ident id) {
+    if (id.module() == null) {
+      return null;
+    }
+    Doc d = program.get(id.module());
+    if (d == null || !d.unit().equals(id.unit())) {
+      return null;
+    }
+    for (Item item : d.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          if (b.binder().id().key().equals(id.key())) {
+            if (b.rhs() instanceof Closure c && c.update().equals("reentrant") && !c.args().isEmpty()) {
+              return new Top(TopKind.FUNCTION, c.args().size(), d, b);
+            }
+            if (b.rhs() instanceof ConRhs) {
+              return new Top(TopKind.STATIC_CON, 0, d, b);
+            }
+            return new Top(TopKind.OTHER, 0, d, b);
+          }
+        }
+      } else if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
+        return new Top(TopKind.OTHER, 0, d, null);
+      }
+    }
+    return null;
+  }
+
+  public Verdict admit(Doc doc, Item item) {
+    if (item instanceof StringItem s) {
+      return new Verdict(s.binder().id(), "top-level string literal (Addr#) is not supported", Set.of());
+    }
+    throw new IllegalArgumentException("admit a BindGroup through admitBind");
+  }
+
+  public Verdict admitBind(Doc doc, Bind bind) {
+    Check c = new Check(doc);
+    try {
+      c.reps(bind.binder().reps(), "binder");
+      switch (bind.rhs()) {
+        case Closure cl -> {
+          if (!cl.update().equals("reentrant")) {
+            c.refuse("top-level closure is " + cl.update() + " (a thunk or CAF)");
+          }
+          if (cl.args().isEmpty()) {
+            c.refuse("top-level closure has no arguments (a function value or CAF)");
+          }
+          c.ccs(cl.ccs());
+          Map<String, Local> env = new HashMap<>();
+          int words = 0;
+          int refs = 0;
+          for (Binder a : cl.args()) {
+            c.reps(a.reps(), "argument");
+            env.put(a.id().key(), Local.VALUE);
+            for (Rep r : a.reps()) {
+              if (r.isRef()) {
+                refs++;
+              } else {
+                words++;
+              }
+            }
+          }
+          if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
+            c.refuse("more arguments than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
+          }
+          c.expr(cl.body(), env);
+        }
+        case ConRhs con -> {
+          c.ccs(con.ccs());
+          if (con.ticks()) {
+            c.refuse("ticks");
+          }
+          c.con(con.con());
+          for (Arg a : con.args()) {
+            c.staticArg(a);
+          }
+        }
+      }
+    } catch (Refusal r) {
+      return new Verdict(bind.binder().id(), r.getMessage(), Set.copyOf(c.refs));
+    }
+    return new Verdict(bind.binder().id(), null, Set.copyOf(c.refs));
+  }
+
+  enum Local { VALUE, CON_VALUE, JOIN }
+
+  private static final class Refusal extends Exception {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    Refusal(String message) {
+      super(message, null, false, false);
+    }
+  }
+
+  private final class Check {
+    final Doc doc;
+    final Set<String> refs = new LinkedHashSet<>();
+    final Map<String, Integer> joinArity = new HashMap<>();
+
+    Check(Doc doc) {
+      this.doc = doc;
+    }
+
+    void refuse(String why) throws Refusal {
+      throw new Refusal(why);
+    }
+
+    void ccs(String ccs) throws Refusal {
+      if (ccs.equals("singleton")) {
+        refuse("profiling cost-centre stack");
+      }
+    }
+
+    void reps(List<Rep> reps, String what) throws Refusal {
+      for (Rep r : reps) {
+        switch (r) {
+          case LIFTED, UNLIFTED, BOXED, INT, INT64, WORD, WORD64, DOUBLE -> {}
+          default -> refuse(what + " representation " + r.name().toLowerCase() + " is not supported");
+        }
+      }
+    }
+
+    Constructor con(Ident id) throws Refusal {
+      Constructor c = doc.constructors().get(id.key());
+      if (c == null) {
+        refuse("constructor " + id + " has no descriptor");
+      }
+      if ("sum".equals(c.unboxed())) {
+        refuse("unboxed sum constructor " + id);
+      }
+      if ("tuple".equals(c.unboxed())) {
+        // No tuple object exists at run time (ADR 0012 section 3), so there
+        // is nothing for the linker to resolve.
+        return c;
+      }
+      if (c.fieldReps() != null) {
+        reps(c.fieldReps(), "field of " + id);
+      }
+      refs.add(id.key());
+      return c;
+    }
+
+    void lit(Lit l) throws Refusal {
+      switch (l.kind()) {
+        case "number" -> {
+          switch (l.type()) {
+            case "int", "int64", "word", "word64" -> {}
+            default -> refuse("literal of type " + l.type() + " is not supported");
+          }
+        }
+        case "char", "double" -> {}
+        default -> refuse("literal " + l.kind() + " is not supported");
+      }
+    }
+
+    /** A static constructor's field: a literal or another static value. */
+    void staticArg(Arg a) throws Refusal {
+      switch (a) {
+        case LitArg la -> lit(la.lit());
+        case VarArg va -> valueVar(va.id(), Map.of());
+      }
+    }
+
+    /** A variable used as a value (an argument, or an app with no arguments). */
+    void valueVar(Ident id, Map<String, Local> env) throws Refusal {
+      if (id.isLocal()) {
+        Local k = env.get(id.key());
+        if (k == null) {
+          refuse("unbound local " + id);
+        }
+        if (k == Local.JOIN) {
+          refuse("join point " + id + " used as a value");
+        }
+        return;
+      }
+      if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
+        External e = doc.externals().get(id.key());
+        if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
+          refs.add(conKeyOfWorker(id));
+          return;
+        }
+        refuse("value " + id + " from unit " + id.unit() + " is not in the program");
+      }
+      Top t = top(id);
+      if (t == null) {
+        refuse("program binding " + id + " not found");
+      }
+      refs.add(id.key());
+      switch (t.kind()) {
+        case STATIC_CON -> {}
+        case FUNCTION -> refuse("function " + id + " used as a value");
+        case OTHER -> {} // refused on its own; reachability carries the refusal
+      }
+    }
+
+    void expr(Expr e, Map<String, Local> env) throws Refusal {
+      switch (e) {
+        case App app -> app(app, env);
+        case LitE l -> lit(l.lit());
+        case ConE c -> {
+          con(c.con());
+          for (Arg a : c.args()) {
+            arg(a, env);
+          }
+        }
+        case OpE op -> {
+          if (!op.op().k().equals("primop")) {
+            refuse(op.op().k() + " operation " + op.op().name());
+          }
+          if (!Primops.supported(op.op().name())) {
+            refuse("primop " + op.op().name() + " is not supported");
+          }
+          reps(op.resultReps(), "result");
+          for (Arg a : op.args()) {
+            arg(a, env);
+          }
+        }
+        case CaseE c -> {
+          expr(c.scrut(), env);
+          reps(c.binder().reps(), "case binder");
+          switch (c.altType().t()) {
+            case "prim" -> reps(List.of(c.altType().rep()), "case");
+            case "alg", "multi", "poly" -> {}
+            default -> refuse("alternative type " + c.altType().t());
+          }
+          Map<String, Local> inner = new HashMap<>(env);
+          inner.put(c.binder().id().key(), Local.VALUE);
+          for (Alt alt : c.alts()) {
+            Map<String, Local> altEnv = new HashMap<>(inner);
+            if (alt.c().equals("data")) {
+              con(alt.con());
+            } else if (alt.c().equals("lit")) {
+              lit(alt.lit());
+            }
+            for (Binder b : alt.binders()) {
+              reps(b.reps(), "alternative binder");
+              altEnv.put(b.id().key(), Local.VALUE);
+            }
+            expr(alt.rhs(), altEnv);
+          }
+        }
+        case LetE let -> {
+          Map<String, Local> inner = new HashMap<>(env);
+          for (Bind b : let.binds()) {
+            reps(b.binder().reps(), "let binder");
+            if (let.noEscape() && b.rhs() instanceof Closure cl) {
+              inner.put(b.binder().id().key(), Local.JOIN);
+              joinArity.put(b.binder().id().key(), cl.args().size());
+            } else if (b.rhs() instanceof ConRhs) {
+              if (let.rec()) {
+                refuse("recursive let-bound constructors");
+              }
+              inner.put(b.binder().id().key(), Local.CON_VALUE);
+            } else {
+              Closure cl = (Closure) b.rhs();
+              refuse("let-bound closure " + b.binder().id() + " is " + cl.update() + " (a thunk or function value)");
+            }
+          }
+          for (Bind b : let.binds()) {
+            Map<String, Local> rhsEnv = let.rec() || let.noEscape() ? inner : env;
+            switch (b.rhs()) {
+              case Closure cl -> {
+                ccs(cl.ccs());
+                Map<String, Local> bodyEnv = new HashMap<>(rhsEnv);
+                for (Binder a : cl.args()) {
+                  reps(a.reps(), "join argument");
+                  bodyEnv.put(a.id().key(), Local.VALUE);
+                }
+                expr(cl.body(), bodyEnv);
+              }
+              case ConRhs con -> {
+                ccs(con.ccs());
+                if (con.ticks()) {
+                  refuse("ticks");
+                }
+                con(con.con());
+                for (Arg a : con.args()) {
+                  arg(a, rhsEnv);
+                }
+              }
+            }
+          }
+          expr(let.body(), inner);
+        }
+        case TickE t -> refuse("tick " + t.tick());
+      }
+    }
+
+    void arg(Arg a, Map<String, Local> env) throws Refusal {
+      switch (a) {
+        case LitArg la -> lit(la.lit());
+        case VarArg va -> valueVar(va.id(), env);
+      }
+    }
+
+    void app(App app, Map<String, Local> env) throws Refusal {
+      Ident f = app.fun();
+      int n = app.args().size();
+      for (Arg a : app.args()) {
+        arg(a, env);
+      }
+      if (f.isLocal()) {
+        Local k = env.get(f.key());
+        if (k == null) {
+          refuse("unbound local " + f);
+        }
+        if (k == Local.JOIN) {
+          int arity = joinArity.get(f.key());
+          if (n != arity) {
+            refuse("jump to " + f + " with " + n + " arguments, arity " + arity);
+          }
+        } else if (n > 0) {
+          refuse("unknown call of " + f);
+        }
+        return;
+      }
+      if (!f.unit().equals(doc.unit()) || !program.containsKey(f.module())) {
+        if (n == 0) {
+          valueVar(f, env);
+          return;
+        }
+        refuse("call of " + f + " from unit " + f.unit() + ", which is not in the program");
+      }
+      Top t = top(f);
+      if (t == null) {
+        refuse("program binding " + f + " not found");
+      }
+      refs.add(f.key());
+      switch (t.kind()) {
+        case FUNCTION -> {
+          if (n == 0) {
+            refuse("function " + f + " used as a value");
+          }
+          if (n != t.arity()) {
+            refuse("call of " + f + " with " + n + " arguments, arity " + t.arity());
+          }
+        }
+        case STATIC_CON -> {
+          if (n > 0) {
+            refuse("call of constructor value " + f);
+          }
+        }
+        case OTHER -> {
+          if (n > 0) {
+            refuse("call of " + f + ", which is not a function");
+          }
+        }
+      }
+    }
+  }
+
+  /** The constructor identity of a constructor worker's binding identity. */
+  static String conKeyOfWorker(Ident worker) {
+    return ghcjvm.rts.Json.render(
+        Map.of("entity", "constructor", "module", worker.module(), "name", worker.name(), "ns", "d", "unit", worker.unit()));
+  }
+}

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Every constant of the execution ABI (ADR 0012), in one place.
+ *
+ * <p>The compiler and the runtime both use this class; nothing is copied
+ * (ADR 0011 item 2).
+ */
+public final class Abi {
+  private Abi() {}
+
+  public static final String JSTG_ABI = "jstg-2.0-draft";
+  public static final String RTS_ABI = "ghc-jvm-rts-0.2-draft";
+
+  // Block statuses: the set of the architecture plan section 6.1. This ABI
+  // version uses CONTINUE, RETURN, YIELD, DONE and FAULT; the dispatcher
+  // treats every other status as a fault.
+  public static final int CONTINUE = 0;
+  public static final int ENTER = 1;
+  public static final int RETURN = 2;
+  public static final int BLOCK = 3;
+  public static final int YIELD = 4;
+  public static final int RAISE = 5;
+  public static final int FOREIGN = 6;
+  public static final int TRACE = 7;
+  public static final int DONE = 8;
+  public static final int FAULT = 9;
+
+  // Info kinds. THUNK and later are reserved for Goal 0006.
+  public static final int FUNCTION = 1;
+  public static final int RETURN_POINT = 2;
+  public static final int JOIN = 3;
+  public static final int CONSTRUCTOR = 4;
+  public static final int STOP = 5;
+  public static final int THUNK = 6;
+  public static final int PAP = 7;
+  public static final int BLACKHOLE = 8;
+  public static final int INDIRECTION = 9;
+
+  // Representations of values in the fiber's lanes.
+  public static final byte REP_REF = 0;
+  public static final byte REP_INT = 1;
+  public static final byte REP_WORD = 2;
+  public static final byte REP_INT8 = 3;
+  public static final byte REP_INT16 = 4;
+  public static final byte REP_INT32 = 5;
+  public static final byte REP_WORD8 = 6;
+  public static final byte REP_WORD16 = 7;
+  public static final byte REP_WORD32 = 8;
+  public static final byte REP_FLOAT = 9;
+  public static final byte REP_DOUBLE = 10;
+
+  /** True for a representation carried in the word lane. */
+  public static boolean isWord(byte rep) {
+    return rep != REP_REF;
+  }
+
+  // Launcher exit statuses (USAGE.md).
+  public static final int EXIT_OK = 0;
+  public static final int EXIT_USAGE = 2;
+  public static final int EXIT_LINK = 3;
+  public static final int EXIT_FAULT = 4;
+  public static final int EXIT_LOAD = 5;
+
+  /** Registers per lane. A call that needs more is refused by the compiler. */
+  public static final int REGISTER_CAPACITY = 32;
+
+  /** Backedge polls between two yields. */
+  public static final long DEFAULT_FUEL = 1L << 16;
+
+  /**
+   * Default explicit-stack limit, in slots per lane. The Goal 0022 corpus's
+   * deepest program (S04Deep, depth 1,000,000) uses two slots per frame; the
+   * default must not refuse a program native GHC runs by default (ADR 0012
+   * section 6).
+   */
+  public static final int DEFAULT_STACK_LIMIT = 64_000_000;
+
+  /** Initial explicit-stack capacity, in slots per lane. */
+  public static final int INITIAL_STACK = 1024;
+}

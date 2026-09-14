@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7789,
+  "file_count": 7808,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 16973,
-      "sha256": "548d95080fa9e5d7fd785010ca4393bf7e72ff0cbce7f19f7a3fda207704da1a"
+      "bytes": 18049,
+      "sha256": "f34cec27ede257e617b072b615d76cc6f54c9512f9104fe3ff1b72388442f037"
     },
     {
       "path": "README.md",
@@ -983,6 +983,96 @@
       "path": "inputs/02-integrated-architecture-baseline.md",
       "bytes": 3390,
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
+      "bytes": 14101,
+      "sha256": "895102fd5fd8a9de83591b45550591e4ef8682554bea7feede200aff356b7721"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+      "bytes": 47888,
+      "sha256": "4376188d8d3d500fc9c54adb0143795bde1cc433e61917ddcedc7cee91027588"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
+      "bytes": 4357,
+      "sha256": "5e68753357347e5a82315695cfc22963a98d5ad961c9d3d965b61ef6e24758bd"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",
+      "bytes": 5577,
+      "sha256": "a69cfb4a2f11af1193a12e7bae10a9868f456af0ff6f2aabf6749c4c8d865807"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
+      "bytes": 8707,
+      "sha256": "dedfc82e7ccb3a0e11b2e18428fa635544b7c88df94bc6798996edd2c944db1f"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
+      "bytes": 13245,
+      "sha256": "5f879fb19cf944ade12a33dfa53ff8aa085572e31ebc9750c41ab069433a3c39"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
+      "bytes": 2942,
+      "sha256": "06031085a5e49ed9807682232eed9aedbd3d066962eeb06df7e607cac8f2989f"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Code.java",
+      "bytes": 924,
+      "sha256": "999bdc55ed0903bed4cd856756050287e32ba8171190ed1221ccff06986ab462"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Con.java",
+      "bytes": 3314,
+      "sha256": "c7f06593ddf5faff8ab6a1ad81b904b4d3562c376060c8ebf98c34365b397d19"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
+      "bytes": 1455,
+      "sha256": "bc0a658e884952cdd7d1b1e4f4fea35cc50a2eb49998552b0b857e30e6c054f2"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
+      "bytes": 4596,
+      "sha256": "7978f0ed07be9e69c8b8b76c5b147f72fb49f0692261bc13ae1ee7d91b372182"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Info.java",
+      "bytes": 2340,
+      "sha256": "f5cd2c6d0b5403ec05b7b30b3c7fe9eb300cb86291cbcbc863162f741b5de4ad"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Json.java",
+      "bytes": 10449,
+      "sha256": "b72a84ca1db092452bff319d1c3bb6b684dbd6bcc2022390e24397862efb63ff"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
+      "bytes": 11968,
+      "sha256": "46dcfc74cf9c72af3811eddda379f84ee16086cb1a839ef2526998d7f95028e0"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
+      "bytes": 6014,
+      "sha256": "e2ee3106376520e1c9078db653355385f48a8c337fcce5f2635f33a7b60f5fca"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Main.java",
+      "bytes": 4723,
+      "sha256": "bcf2dffd298b0777e3496ade9a7af17a6f7caca1a833a53de3815b21d009f155"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Stop.java",
+      "bytes": 808,
+      "sha256": "8e2af751114e5d272b9ad2cc2250afece19dad33844b7eeef47db358553ae34b"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
+      "bytes": 7673,
+      "sha256": "a78df0bfe043cc7c97b95c83f6fe7897c54d0a1d02946397c87ac861e020be7d"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -37603,6 +37693,11 @@
       "path": "tests/e2e/test_jstg_export.py",
       "bytes": 5554,
       "sha256": "19054533d043e380f384509010424b03e5f8aa8971c8bb581d83e610d0f036fb"
+    },
+    {
+      "path": "tests/e2e/test_runtime.py",
+      "bytes": 2135,
+      "sha256": "21432b708fd83ee13a9c13e4d478e996ee61fdc41a805881c4f131939bf2479a"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

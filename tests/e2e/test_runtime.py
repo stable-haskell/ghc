@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0022: the runtime kernel's in-process checks (ADR 0011, ADR 0012).
+
+`ghcjvm.rts.SelfCheck` runs from a plain main. Each of its checks pairs a
+planted violation that must be detected with a control that must pass:
+- a stale reference register and a stale stack slot fault the live-extent
+  check; a clean fiber runs (AC10);
+- a generated class that names a class outside its module, `ghcjvm.rts` and
+  the `java.lang` allowlist, or that has a `<clinit>`, is rejected by the
+  loader; an allowed class passes (AC9);
+- the stack limit refuses a reservation past it and allows one up to it;
+- the canonical JSON reader refuses each non-canonical form.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
+TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
+EXPECTED_CHECKS = 20
+
+
+def java() -> str:
+    home = os.environ.get("JAVA_HOME")
+    return str(Path(home) / "bin" / "java") if home else "java"
+
+
+class RuntimeSelfCheck(unittest.TestCase):
+    def test_every_self_check_passes(self) -> None:
+        self.assertTrue(RTS_CLASSES.is_dir() and TEST_CLASSES.is_dir(), "run `make jvm` first")
+        r = subprocess.run([java(), "-cp", os.pathsep.join([str(RTS_CLASSES), str(TEST_CLASSES)]), "ghcjvm.rts.SelfCheck"],
+                           capture_output=True, text=True, timeout=300)
+        lines = [line for line in r.stdout.splitlines() if line]
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(lines), EXPECTED_CHECKS, "the number of checks changed; update EXPECTED_CHECKS deliberately")
+        self.assertTrue(all(line.startswith("ok ") for line in lines), r.stdout)
+        for needed in ("stale reference register is detected", "stale stack slot is detected",
+                       "outside the allowlist is rejected", "<clinit> is rejected"):
+            self.assertTrue(any(needed in line for line in lines), f"missing check: {needed}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: oracle-gcroot frontend e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
+.PHONY: oracle-gcroot frontend jvm e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -152,10 +152,21 @@ frontend: ## Build the JSTG v2 frontend against the bound oracle (Goal 0022; --i
 	@mkdir -p .build
 	timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
 
-e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend first; run inside nix develop)
-	@# The frontend is built by the recipe, not as a prerequisite, so every
+jvm: ## Build the Goal 0022 runtime and compiler JARs under .build/jvm/ (javac --release 25 -Werror, deterministic)
+	@rm -rf .build/jvm && mkdir -p .build/jvm/rts .build/jvm/compiler .build/jvm/rts-test
+	@javac --release 25 -Xlint:all -Werror -d .build/jvm/rts $$(find jvm/rts/src -name '*.java' | LC_ALL=C sort)
+	@javac --release 25 -Xlint:all -Werror -cp .build/jvm/rts -d .build/jvm/compiler $$(find jvm/compiler/src -name '*.java' | LC_ALL=C sort)
+	@javac --release 25 -Xlint:all -Werror -cp .build/jvm/rts -d .build/jvm/rts-test $$(find jvm/rts/test -name '*.java' | LC_ALL=C sort)
+	@# Sorted entries, a fixed date and no manifest: the same sources give
+	@# byte-identical JARs.
+	@cd .build/jvm/rts && jar --create --no-manifest --date=2000-01-01T00:00:00Z --file ../ghc-jvm-rts.jar $$(find . -name '*.class' | LC_ALL=C sort)
+	@cd .build/jvm/compiler && jar --create --no-manifest --date=2000-01-01T00:00:00Z --file ../ghc-jvm-compiler.jar $$(find . -name '*.class' | LC_ALL=C sort)
+	@echo "jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar"
+
+e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; run inside nix develop)
+	@# The tools are built by the recipe, not as prerequisites, so every
 	@# target in CHECKS keeps no prerequisites of its own (see check-report).
-	@$(MAKE) --no-print-directory frontend
+	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/e2e -v
 
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)

@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.constantpool.MethodTypeEntry;
+import java.lang.classfile.constantpool.NameAndTypeEntry;
+import java.lang.classfile.constantpool.PoolEntry;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The checked loader for generated classes (ADR 0012 sections 1 and 8).
+ *
+ * <p>Before a class is defined it must parse, pass the Class-File API
+ * verifier, have no {@code <clinit>}, and reference only its own module's
+ * classes, {@code ghcjvm.rts} classes and an allowlist of {@code java.lang}
+ * classes. Generated classes never name another module's classes, so the only
+ * classes resolved through the parent are the runtime's.
+ */
+public final class Loader extends ClassLoader {
+  /** The java.lang classes generated code may reference. */
+  public static final Set<String> JAVA_ALLOWLIST =
+      Set.of("java/lang/Object", "java/lang/String", "java/lang/Long", "java/lang/Integer", "java/lang/Double", "java/lang/Float", "java/lang/Math");
+
+  /** A generated class that failed a check. */
+  public static final class Rejected extends Exception {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    public Rejected(String message) {
+      super(message);
+    }
+  }
+
+  private final Map<String, byte[]> classes;
+
+  /** {@code classes} maps internal names ({@code hs/main/M}) to bytes. */
+  public Loader(Map<String, byte[]> classes) {
+    super(Loader.class.getClassLoader());
+    this.classes = Map.copyOf(classes);
+  }
+
+  /** Check and define one module class (and nothing it names but itself). */
+  public Class<?> load(String internalName, String modulePrefix) throws Rejected {
+    byte[] bytes = classes.get(internalName);
+    if (bytes == null) {
+      throw new Rejected("no class " + internalName);
+    }
+    check(internalName, modulePrefix, bytes);
+    String binary = internalName.replace('/', '.');
+    Class<?> c = findLoadedClass(binary);
+    if (c != null) {
+      return c;
+    }
+    return defineClass(binary, bytes, 0, bytes.length);
+  }
+
+  @Override
+  protected Class<?> findClass(String name) throws ClassNotFoundException {
+    // Never define a class on demand: every generated class is checked first.
+    throw new ClassNotFoundException(name);
+  }
+
+  /** The checks, separated so tests can run them on planted bytes. */
+  public static void check(String internalName, String modulePrefix, byte[] bytes) throws Rejected {
+    ClassModel model;
+    try {
+      model = ClassFile.of().parse(bytes);
+    } catch (IllegalArgumentException e) {
+      throw new Rejected(internalName + ": does not parse: " + e.getMessage());
+    }
+    if (!model.thisClass().asInternalName().equals(internalName)) {
+      throw new Rejected(internalName + ": class file names " + model.thisClass().asInternalName());
+    }
+    // The verifier must know the class under check, which no class loader can
+    // find yet; everything else it resolves from the runtime's own classes.
+    ClassDesc self = model.thisClass().asSymbol();
+    ClassDesc superclass = model.superclass()
+        .map(ClassEntry::asSymbol)
+        .orElseThrow(() -> new IllegalStateException("no superclass"));
+    ClassHierarchyResolver resolver =
+        ClassHierarchyResolver.of(List.of(), Map.of(self, superclass)).orElse(ClassHierarchyResolver.defaultResolver());
+    List<VerifyError> errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);
+    if (!errors.isEmpty()) {
+      throw new Rejected(internalName + ": fails verification: " + errors.get(0).getMessage());
+    }
+    for (MethodModel m : model.methods()) {
+      if (m.methodName().equalsString("<clinit>")) {
+        throw new Rejected(internalName + ": has a <clinit>");
+      }
+    }
+    for (PoolEntry e : model.constantPool()) {
+      if (e instanceof ClassEntry ce) {
+        allowed(internalName, modulePrefix, ce.asInternalName());
+      } else if (e instanceof NameAndTypeEntry nt) {
+        descriptor(internalName, modulePrefix, nt.type().stringValue());
+      } else if (e instanceof MethodTypeEntry mt) {
+        descriptor(internalName, modulePrefix, mt.descriptor().stringValue());
+      }
+    }
+  }
+
+  private static void descriptor(String owner, String prefix, String desc) throws Rejected {
+    try {
+      if (desc.startsWith("(")) {
+        MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(desc);
+        classDesc(owner, prefix, mt.returnType());
+        for (ClassDesc p : mt.parameterList()) {
+          classDesc(owner, prefix, p);
+        }
+      } else {
+        classDesc(owner, prefix, ClassDesc.ofDescriptor(desc));
+      }
+    } catch (IllegalArgumentException e) {
+      throw new Rejected(owner + ": malformed descriptor " + desc);
+    }
+  }
+
+  private static void classDesc(String owner, String prefix, ClassDesc d) throws Rejected {
+    while (d.isArray()) {
+      d = d.componentType();
+    }
+    if (d.isClassOrInterface()) {
+      String name = d.descriptorString();
+      allowed(owner, prefix, name.substring(1, name.length() - 1));
+    }
+  }
+
+  private static void allowed(String owner, String prefix, String name) throws Rejected {
+    while (name.startsWith("[")) {
+      name = name.substring(1);
+    }
+    if (name.length() == 1) {
+      return; // primitive array component
+    }
+    if (name.startsWith("L") && name.endsWith(";")) {
+      name = name.substring(1, name.length() - 1);
+    }
+    if (name.equals(prefix) || name.startsWith(prefix + "$") || name.startsWith("ghcjvm/rts/") || JAVA_ALLOWLIST.contains(name)) {
+      return;
+    }
+    throw new Rejected(owner + ": references " + name + ", outside its module, ghcjvm.rts and the java.lang allowlist");
+  }
+}

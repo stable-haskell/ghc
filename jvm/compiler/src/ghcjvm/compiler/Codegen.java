@@ -1,0 +1,1475 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_String;
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_void;
+
+import ghcjvm.compiler.Admission.Verdict;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.External;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Con;
+import ghcjvm.rts.Json;
+import java.lang.classfile.ClassBuilder;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Lowers one module to a class and a link manifest (ADR 0012).
+ *
+ * <p>Every top-level function becomes an entry block. Every non-tail call
+ * pushes an explicit frame and returns to the dispatcher; the rest of the
+ * computation runs in a return block. Join points, and continuations shared
+ * by several alternatives, become join blocks. A self tail call inside a
+ * function's entry block is a {@code goto} to its loop head, with a fuel
+ * check. No block calls another block's method.
+ *
+ * <p>Continuations are data: {@link Tail} returns to the caller, {@link Scrut}
+ * delivers values to a case and dispatches on its alternatives, and
+ * {@link ToBlock} delivers values to a join block. That makes the live
+ * variables of a continuation computable, which is what a frame saves.
+ */
+final class Codegen {
+  static final ClassDesc CD_CODE = ClassDesc.of("ghcjvm.rts.Code");
+  static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
+  static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
+  static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
+  static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
+  static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
+  static final MethodTypeDesc MT_INFO_BLOCK =
+      MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
+
+  /** A compile-time failure: the module cannot be emitted at all. */
+  static final class Failure extends Exception {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    Failure(String message) {
+      super(message);
+    }
+  }
+
+  private final Admission admission;
+  private final Doc doc;
+  private final Map<String, Verdict> verdicts;
+  final String className;
+  private final ClassDesc thisClass;
+
+  // Tables the class and the manifest share, in index order.
+  private final List<BlockSpec> blocks = new ArrayList<>();
+  private final Map<String, Integer> entryLabel = new HashMap<>();
+  final LinkedHashMap<String, Import> imports = new LinkedHashMap<>();
+  final LinkedHashMap<String, Integer> statics = new LinkedHashMap<>();
+  final Map<String, String> staticKinds = new HashMap<>();
+  final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
+  private final List<Failure> failures = new ArrayList<>();
+
+  record Import(Ident id, int arity, List<Rep> argReps) {}
+
+  /** A block: its descriptor fields and the code that fills its method. */
+  static final class BlockSpec {
+    final int label;
+    final int kind;
+    final String name;
+    int wordArgs;
+    int refArgs;
+    int wordSlots;
+    int refSlots;
+    java.util.function.Consumer<CodeBuilder> body;
+
+    BlockSpec(int label, int kind, String name) {
+      this.label = label;
+      this.kind = kind;
+      this.name = name;
+    }
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts) {
+    this.admission = admission;
+    this.doc = doc;
+    this.verdicts = verdicts;
+    this.className = classNameOf(doc.unit(), doc.module());
+    this.thisClass = ClassDesc.ofInternalName(className);
+  }
+
+  static String classNameOf(String unit, String module) {
+    return "hs/" + unit + "/" + module.replace('.', '/');
+  }
+
+  // =================================================================== model
+
+  /** Where a local lives: a long slot (word lane) or an Object slot. */
+  record Local(int slot, boolean ref) {}
+
+  sealed interface Cont permits Tail, Scrut, ToBlock {}
+
+  record Tail() implements Cont {}
+
+  record Scrut(CaseE caseE, Cont outer) implements Cont {}
+
+  /** Deliver values to join block {@code label}, followed by {@code free}. */
+  record ToBlock(int label, List<Ident> free, List<Rep> valueReps) implements Cont {}
+
+  /** A join point in scope: its block, arguments and free variables. */
+  record Join(int label, List<Binder> args, List<Ident> free) {}
+
+  /** Per-method state. */
+  final class Method {
+    final CodeBuilder cb;
+    final Map<String, Local> locals = new HashMap<>();
+    final Map<String, Join> joins;
+    int next = 2; // 0 = this, 1 = the fiber
+    Label loopHead;
+    Ident loopFunction;
+    List<Local> loopParams;
+    int loopLabel;
+
+    Method(CodeBuilder cb, Map<String, Join> joins) {
+      this.cb = cb;
+      this.joins = new HashMap<>(joins);
+    }
+
+    Local alloc(boolean ref) {
+      Local l = new Local(next, ref);
+      next += ref ? 1 : 2;
+      return l;
+    }
+
+    Local bind(Binder b) throws Failure {
+      if (b.reps().isEmpty()) {
+        return null; // zero-width
+      }
+      if (b.reps().size() > 1) {
+        throw new Failure("binder " + b.id() + " has several representations");
+      }
+      Local l = alloc(b.reps().get(0).isRef());
+      locals.put(b.id().key(), l);
+      return l;
+    }
+
+    Local local(Ident id) throws Failure {
+      Local l = locals.get(id.key());
+      if (l == null) {
+        throw new Failure("local " + id + " is not in scope in this block");
+      }
+      return l;
+    }
+  }
+
+  /** A value to deliver: a local slot, or a constant word. */
+  record Val(Local local, Long word) {
+    boolean ref() {
+      return local != null && local.ref();
+    }
+  }
+
+  // ================================================================ compile
+
+  /** Emit the class. Returns its bytes; failures are thrown. */
+  byte[] compile() throws Failure {
+    // Entry labels first, so calls between functions resolve in any order.
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Verdict v = verdicts.get(b.binder().id().key());
+          if (v.refusal() == null && b.rhs() instanceof Closure) {
+            BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+            entryLabel.put(b.binder().id().key(), spec.label);
+          }
+        }
+      }
+    }
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Verdict v = verdicts.get(b.binder().id().key());
+          if (v.refusal() == null && b.rhs() instanceof Closure cl) {
+            entryBlock(b.binder().id(), cl);
+          }
+          if (v.refusal() == null && b.rhs() instanceof ConRhs con) {
+            staticDef(b.binder().id(), con);
+          }
+        }
+      }
+    }
+    try {
+      return ClassFile.of().build(thisClass, this::buildClass);
+    } catch (IllegalArgumentException | IllegalStateException e) {
+      throw new Failure(className + ": class emission failed: " + e.getMessage());
+    } catch (RuntimeException e) {
+      if (e.getCause() instanceof Failure f) {
+        throw f;
+      }
+      throw e;
+    }
+  }
+
+  private void buildClass(ClassBuilder clb) {
+    clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+    clb.withSuperclass(CD_CODE);
+    clb.withField("infos", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    clb.withField("imports", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    clb.withField("statics", CD_OBJECT_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    clb.withField("cons", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    // Emitting a block's body can create further blocks, which append to the
+    // list; the index loop reaches them too.
+    for (int i = 0; i < blocks.size(); i++) {
+      BlockSpec b = blocks.get(i);
+      if (b.body == null) {
+        throw new RuntimeException(new Failure("block " + b.label + " (" + b.name + ") has no body"));
+      }
+      clb.withMethodBody("b" + b.label, MT_BLOCK, ClassFile.ACC_PRIVATE, b.body);
+    }
+    if (!failures.isEmpty()) {
+      throw new RuntimeException(failures.get(0));
+    }
+    constructor(clb);
+    run(clb);
+    clb.withMethodBody("info", MethodTypeDesc.of(CD_INFO, CD_int), ClassFile.ACC_PUBLIC, cb -> {
+      cb.aload(0);
+      cb.getfield(thisClass, "infos", CD_INFO_ARR);
+      cb.iload(1);
+      cb.aaload();
+      cb.areturn();
+    });
+  }
+
+  private void constructor(ClassBuilder clb) {
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
+    clb.withMethodBody("<init>", mt, ClassFile.ACC_PUBLIC, cb -> {
+      cb.aload(0);
+      cb.invokespecial(CD_CODE, "<init>", MethodTypeDesc.of(CD_void));
+      cb.aload(0);
+      cb.aload(1);
+      cb.putfield(thisClass, "imports", CD_INFO_ARR);
+      cb.aload(0);
+      cb.aload(2);
+      cb.putfield(thisClass, "statics", CD_OBJECT_ARR);
+      cb.aload(0);
+      cb.aload(3);
+      cb.putfield(thisClass, "cons", CD_INFO_ARR);
+      cb.aload(0);
+      cb.ldc(blocks.size());
+      cb.anewarray(CD_INFO);
+      for (BlockSpec b : blocks) {
+        cb.dup();
+        cb.ldc(b.label);
+        cb.aload(0);
+        cb.ldc(b.label);
+        cb.ldc(b.kind);
+        cb.ldc(b.name);
+        cb.ldc(b.wordArgs);
+        cb.ldc(b.refArgs);
+        cb.ldc(b.wordSlots);
+        cb.ldc(b.refSlots);
+        cb.invokestatic(CD_INFO, "block", MT_INFO_BLOCK);
+        cb.aastore();
+      }
+      cb.putfield(thisClass, "infos", CD_INFO_ARR);
+      cb.return_();
+    });
+  }
+
+  private void run(ClassBuilder clb) {
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
+      Label bad = cb.newLabel();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (BlockSpec b : blocks) {
+        Label l = cb.newLabel();
+        targets.add(l);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(b.label, l));
+      }
+      cb.iload(1);
+      if (blocks.isEmpty()) {
+        cb.pop();
+        cb.goto_(bad);
+      } else {
+        cb.tableswitch(0, blocks.size() - 1, bad, cases);
+      }
+      for (int i = 0; i < blocks.size(); i++) {
+        cb.labelBinding(targets.get(i));
+        cb.aload(0);
+        cb.aload(2);
+        cb.invokevirtual(thisClass, "b" + blocks.get(i).label, MT_BLOCK);
+        cb.ireturn();
+      }
+      cb.labelBinding(bad);
+      cb.aload(2);
+      cb.ldc("no block with this label");
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.ireturn();
+    });
+  }
+
+  private BlockSpec newBlock(int kind, String name) {
+    BlockSpec b = new BlockSpec(blocks.size(), kind, name);
+    blocks.add(b);
+    return b;
+  }
+
+  // =========================================================== entry blocks
+
+  private void entryBlock(Ident fn, Closure cl) {
+    BlockSpec spec = blocks.get(entryLabel.get(fn.key()));
+    int[] lanes = laneCounts(cl.args());
+    spec.wordArgs = lanes[0];
+    spec.refArgs = lanes[1];
+    spec.body = cb -> guarded(() -> {
+      Method m = new Method(cb, Map.of());
+      List<Local> params = new ArrayList<>();
+      int wi = 0;
+      int ri = 0;
+      for (Binder a : cl.args()) {
+        Local l = m.bind(a);
+        params.add(l);
+        if (l == null) {
+          continue;
+        }
+        if (l.ref()) {
+          loadTakeR(cb, ri++);
+          cb.astore(l.slot());
+        } else {
+          loadW(cb, wi++);
+          cb.lstore(l.slot());
+        }
+      }
+      m.loopHead = cb.newLabel();
+      m.loopFunction = fn;
+      m.loopParams = params;
+      m.loopLabel = spec.label;
+      cb.labelBinding(m.loopHead);
+      expr(cl.body(), new Tail(), m);
+    });
+  }
+
+  // ================================================================ expressions
+
+  private void expr(Expr e, Cont k, Method m) throws Failure {
+    switch (e) {
+      case CaseE c -> expr(c.scrut(), new Scrut(c, k), m);
+      case LetE let -> let(let, k, m);
+      case App app -> app(app, k, m);
+      case LitE l -> deliver(List.of(literal(l.lit())), k, m);
+      case ConE c -> conApp(c, k, m);
+      case OpE op -> primop(op, k, m);
+      case TickE t -> throw new Failure("tick reached code generation");
+    }
+  }
+
+  private void let(LetE let, Cont k, Method m) throws Failure {
+    if (!let.noEscape()) {
+      for (Bind b : let.binds()) {
+        ConRhs con = (ConRhs) b.rhs();
+        Local l = m.bind(b.binder());
+        allocate(con.con(), con.args(), m);
+        m.cb.astore(l.slot());
+      }
+      expr(let.body(), k, m);
+      return;
+    }
+    // Join points: one block each. Their free variables are those of their
+    // bodies and of the continuation they share, minus the group itself.
+    Set<String> group = new LinkedHashSet<>();
+    for (Bind b : let.binds()) {
+      group.add(b.binder().id().key());
+    }
+    TreeSet<Ident> free = new TreeSet<>((a, b) -> a.key().compareTo(b.key()));
+    for (Bind b : let.binds()) {
+      Closure cl = (Closure) b.rhs();
+      Set<String> bound = new LinkedHashSet<>();
+      for (Binder a : cl.args()) {
+        bound.add(a.id().key());
+      }
+      for (Ident v : freeExpr(cl.body(), m, group)) {
+        if (!bound.contains(v.key())) {
+          free.add(v);
+        }
+      }
+    }
+    free.addAll(freeCont(k, m));
+    free.removeIf(v -> group.contains(v.key()));
+    List<Ident> freeList = List.copyOf(free);
+    Map<String, Join> scope = new HashMap<>(m.joins);
+    List<BlockSpec> specs = new ArrayList<>();
+    for (Bind b : let.binds()) {
+      BlockSpec spec = newBlock(Abi.JOIN, b.binder().id().pretty());
+      specs.add(spec);
+      scope.put(b.binder().id().key(), new Join(spec.label, ((Closure) b.rhs()).args(), freeList));
+    }
+    m.joins.putAll(scope);
+    for (int i = 0; i < let.binds().size(); i++) {
+      Bind b = let.binds().get(i);
+      Closure cl = (Closure) b.rhs();
+      BlockSpec spec = specs.get(i);
+      List<Rep> paramReps = new ArrayList<>();
+      for (Binder a : cl.args()) {
+        paramReps.addAll(a.reps());
+      }
+      Map<String, Local> outerLocals = new HashMap<>(m.locals);
+      for (Ident v : freeList) {
+        paramReps.add(repOf(v, outerLocals));
+      }
+      int[] lanes = laneCountsOfReps(paramReps);
+      spec.wordArgs = lanes[0];
+      spec.refArgs = lanes[1];
+      Map<String, Join> joinsForBody = new HashMap<>(scope);
+      spec.body = cb -> guarded(() -> {
+        Method jm = new Method(cb, joinsForBody);
+        Counter c = new Counter();
+        for (Binder a : cl.args()) {
+          Local l = jm.bind(a);
+          if (l != null) {
+            loadParam(cb, l, c);
+          }
+        }
+        for (Ident v : freeList) {
+          Local l = jm.alloc(outerLocals.get(v.key()).ref());
+          jm.locals.put(v.key(), l);
+          loadParam(cb, l, c);
+        }
+        expr(cl.body(), k, jm);
+      });
+    }
+    expr(let.body(), k, m);
+  }
+
+  private void app(App app, Cont k, Method m) throws Failure {
+    Ident f = app.fun();
+    List<Arg> args = app.args();
+    if (f.isLocal()) {
+      Join j = m.joins.get(f.key());
+      if (j != null) {
+        List<Val> vals = new ArrayList<>();
+        List<Rep> reps = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+          if (j.args().get(i).reps().isEmpty()) {
+            continue;
+          }
+          vals.add(argVal(args.get(i), m));
+          reps.add(j.args().get(i).reps().get(0));
+        }
+        transfer(j.label(), vals, j.free(), m, Abi.CONTINUE);
+        return;
+      }
+      if (!args.isEmpty()) {
+        throw new Failure("unknown call of " + f + " reached code generation");
+      }
+      deliver(List.of(new Val(m.local(f), null)), k, m);
+      return;
+    }
+    Admission.Top top = admission.top(f);
+    if (top == null || top.kind() != Admission.TopKind.FUNCTION) {
+      if (!args.isEmpty()) {
+        throw new Failure("call of " + f + " reached code generation");
+      }
+      deliver(List.of(staticVal(f, m)), k, m);
+      return;
+    }
+    Closure callee = (Closure) top.bind().rhs();
+    List<Val> vals = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      if (callee.args().get(i).reps().isEmpty()) {
+        continue;
+      }
+      vals.add(argVal(args.get(i), m));
+    }
+    boolean own = f.module().equals(doc.module());
+    if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
+      selfTailCall(vals, m);
+      return;
+    }
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
+      m.cb.ldc(Abi.CONTINUE);
+      m.cb.ireturn();
+      return;
+    }
+    // A non-tail call: save the continuation's live variables in a frame.
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.ldc(Abi.FAULT);
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    writeArgs(vals, m);
+    setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
+  private static ClassDesc ghcjvm_boolean() {
+    return java.lang.constant.ConstantDescs.CD_boolean;
+  }
+
+  private void selfTailCall(List<Val> vals, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    // Compute the new arguments first: a parallel assignment.
+    List<Local> temps = new ArrayList<>();
+    for (Val v : vals) {
+      Local t = m.alloc(v.ref());
+      load(v, cb);
+      store(t, cb);
+      temps.add(t);
+    }
+    // The backedge poll: at zero fuel, yield with the arguments in registers.
+    cb.aload(1);
+    cb.dup();
+    cb.getfield(CD_FIBER, "fuel", CD_long);
+    cb.lconst_1();
+    cb.lsub();
+    cb.dup2_x1();
+    cb.putfield(CD_FIBER, "fuel", CD_long);
+    cb.lconst_0();
+    cb.lcmp();
+    Label go = cb.newLabel();
+    cb.ifgt(go);
+    List<Val> tempVals = new ArrayList<>();
+    for (Local t : temps) {
+      tempVals.add(new Val(t, null));
+    }
+    writeArgs(tempVals, m);
+    setNext(infoLoad(m.loopLabel), m);
+    cb.ldc(Abi.YIELD);
+    cb.ireturn();
+    cb.labelBinding(go);
+    int ti = 0;
+    for (Local p : m.loopParams) {
+      if (p == null) {
+        continue;
+      }
+      Local t = temps.get(ti++);
+      load(new Val(t, null), cb);
+      store(p, cb);
+    }
+    cb.goto_(m.loopHead);
+  }
+
+  private void conApp(ConE c, Cont k, Method m) throws Failure {
+    Constructor con = doc.constructors().get(c.con().key());
+    if ("tuple".equals(con.unboxed())) {
+      // After unarisation a tuple application carries no zero-width argument,
+      // and GHC leaves arg_reps empty for tuples (it fills it only for
+      // rewritten sums), so each argument's own lane decides.
+      List<Val> vals = new ArrayList<>();
+      for (Arg a : c.args()) {
+        vals.add(argVal(a, m));
+      }
+      deliver(vals, k, m);
+      return;
+    }
+    Local l = m.alloc(true);
+    allocate(c.con(), c.args(), m);
+    m.cb.astore(l.slot());
+    deliver(List.of(new Val(l, null)), k, m);
+  }
+
+  private void primop(OpE op, Cont k, Method m) throws Failure {
+    Primops.Spec spec = Primops.spec(op.op().name());
+    List<Arg> args = op.args();
+    if (args.size() != spec.arity()) {
+      throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
+    }
+    int[] argSlots = new int[args.size()];
+    for (int i = 0; i < args.size(); i++) {
+      Val v = argVal(args.get(i), m);
+      if (v.ref()) {
+        throw new Failure("primop " + op.op().name() + " given a reference");
+      }
+      if (v.local() != null) {
+        argSlots[i] = v.local().slot();
+      } else {
+        Local t = m.alloc(false);
+        m.cb.ldc(v.word());
+        m.cb.lstore(t.slot());
+        argSlots[i] = t.slot();
+      }
+    }
+    int[] resultSlots = new int[spec.results()];
+    List<Val> results = new ArrayList<>();
+    for (int i = 0; i < spec.results(); i++) {
+      Local r = m.alloc(false);
+      resultSlots[i] = r.slot();
+      results.add(new Val(r, null));
+    }
+    spec.emitter().emit(m.cb, argSlots, resultSlots);
+    deliver(results, k, m);
+  }
+
+  // ============================================================= delivery
+
+  private void deliver(List<Val> vals, Cont k, Method m) throws Failure {
+    switch (k) {
+      case Tail t -> {
+        writeResults(vals, m);
+        m.cb.ldc(Abi.RETURN);
+        m.cb.ireturn();
+      }
+      case ToBlock tb -> transfer(tb.label(), vals, tb.free(), m, Abi.CONTINUE);
+      case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), m);
+    }
+  }
+
+  /** Write values then free variables to registers, set next, return status. */
+  private void transfer(int label, List<Val> vals, List<Ident> free, Method m, int status) throws Failure {
+    List<Val> all = new ArrayList<>(vals);
+    for (Ident v : free) {
+      all.add(new Val(m.local(v), null));
+    }
+    writeArgs(all, m);
+    setNext(infoLoad(label), m);
+    m.cb.ldc(status);
+    m.cb.ireturn();
+  }
+
+  private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    // A continuation shared by several alternatives becomes a join block, so
+    // it is emitted once rather than once per alternative.
+    if (c.alts().size() > 1 && outer instanceof Scrut s) {
+      outer = materialize(s, m, c);
+    }
+    String t = c.altType().t();
+    if (t.equals("multi")) {
+      Alt alt = c.alts().get(c.alts().size() - 1);
+      int vi = 0;
+      for (Binder b : alt.binders()) {
+        Local l = m.bind(b);
+        if (l != null) {
+          load(vals.get(vi++), cb);
+          store(l, cb);
+        }
+      }
+      expr(alt.rhs(), outer, m);
+      return;
+    }
+    Local scrut = null;
+    if (!vals.isEmpty()) {
+      scrut = m.bind(c.binder());
+      if (scrut == null) {
+        scrut = m.alloc(vals.get(0).ref());
+      }
+      load(vals.get(0), cb);
+      store(scrut, cb);
+    }
+    Alt deflt = null;
+    List<Alt> alts = new ArrayList<>();
+    for (Alt a : c.alts()) {
+      if (a.c().equals("default")) {
+        deflt = a;
+      } else {
+        alts.add(a);
+      }
+    }
+    switch (t) {
+      case "poly" -> {
+        if (deflt == null) {
+          throw new Failure("polymorphic case without a default");
+        }
+        expr(deflt.rhs(), outer, m);
+      }
+      case "prim" -> {
+        for (Alt a : alts) {
+          Label next = cb.newLabel();
+          cb.lload(scrut.slot());
+          cb.ldc(literal(a.lit()).word());
+          cb.lcmp();
+          cb.ifne(next);
+          expr(a.rhs(), outer, m);
+          cb.labelBinding(next);
+        }
+        otherwise(deflt, outer, m);
+      }
+      case "alg" -> {
+        Local tag = m.alloc(false);
+        cb.aload(scrut.slot());
+        cb.checkcast(CD_CON);
+        cb.getfield(CD_CON, "info", CD_INFO);
+        cb.getfield(CD_INFO, "tag", CD_int);
+        cb.i2l();
+        cb.lstore(tag.slot());
+        for (Alt a : alts) {
+          Constructor con = doc.constructors().get(a.con().key());
+          // Describe every constructor matched here, so the linker knows it
+          // even when this module never allocates one.
+          cons.computeIfAbsent(a.con().key(), x -> cons.size());
+          Label next = cb.newLabel();
+          cb.lload(tag.slot());
+          cb.ldc((long) con.tag());
+          cb.lcmp();
+          cb.ifne(next);
+          readFields(scrut, con, a.binders(), m);
+          expr(a.rhs(), outer, m);
+          cb.labelBinding(next);
+        }
+        otherwise(deflt, outer, m);
+      }
+      default -> throw new Failure("alternative type " + t);
+    }
+  }
+
+  private void otherwise(Alt deflt, Cont outer, Method m) throws Failure {
+    if (deflt != null) {
+      expr(deflt.rhs(), outer, m);
+      return;
+    }
+    m.cb.aload(1);
+    m.cb.ldc("no case alternative matched");
+    m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    m.cb.ireturn();
+  }
+
+  /** Turn a Scrut continuation into a join block and return a ToBlock to it. */
+  private Cont materialize(Scrut s, Method m, CaseE inner) throws Failure {
+    List<Ident> free = List.copyOf(freeCont(s, m));
+    List<Rep> valueReps = valueReps(s);
+    BlockSpec spec = newBlock(Abi.JOIN, "<continuation of " + inner.binder().id().pretty() + ">");
+    List<Rep> paramReps = new ArrayList<>(valueReps);
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    for (Ident v : free) {
+      paramReps.add(repOf(v, outerLocals));
+    }
+    int[] lanes = laneCountsOfReps(paramReps);
+    spec.wordArgs = lanes[0];
+    spec.refArgs = lanes[1];
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    spec.body = cb -> guarded(() -> {
+      Method jm = new Method(cb, joins);
+      Counter c = new Counter();
+      List<Val> vals = new ArrayList<>();
+      for (Rep r : valueReps) {
+        Local l = jm.alloc(r.isRef());
+        loadParam(cb, l, c);
+        vals.add(new Val(l, null));
+      }
+      for (Ident v : free) {
+        Local l = jm.alloc(outerLocals.get(v.key()).ref());
+        jm.locals.put(v.key(), l);
+        loadParam(cb, l, c);
+      }
+      bindAndDispatch(s.caseE(), vals, s.outer(), jm);
+    });
+    return new ToBlock(spec.label, free, valueReps);
+  }
+
+  /** A return block for a non-tail call continuing with {@code k}. */
+  private int returnBlock(Cont k, List<Ident> saved, List<Rep> results, Method m) throws Failure {
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<return to " + describe(k) + ">");
+    int[] resultLanes = laneCountsOfReps(results);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    spec.wordArgs = resultLanes[0];
+    spec.refArgs = resultLanes[1];
+    spec.wordSlots = savedLanes[0];
+    spec.refSlots = savedLanes[1];
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    spec.body = cb -> guarded(() -> {
+      Method rm = new Method(cb, joins);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // the return Info itself
+      List<Ident> refs = new ArrayList<>();
+      List<Ident> words = new ArrayList<>();
+      for (Ident v : saved) {
+        (outerLocals.get(v.key()).ref() ? refs : words).add(v);
+      }
+      for (int i = refs.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(true);
+        rm.locals.put(refs.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.astore(l.slot());
+      }
+      for (int i = words.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(false);
+        rm.locals.put(words.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.lstore(l.slot());
+      }
+      Counter c = new Counter();
+      List<Val> vals = new ArrayList<>();
+      for (Rep r : results) {
+        Local l = rm.alloc(r.isRef());
+        loadParam(cb, l, c);
+        vals.add(new Val(l, null));
+      }
+      switch (k) {
+        case Scrut s -> bindAndDispatch(s.caseE(), vals, s.outer(), rm);
+        case ToBlock tb -> transfer(tb.label(), vals, tb.free(), rm, Abi.CONTINUE);
+        case Tail t -> throw new Failure("a return block for a tail call");
+      }
+    });
+    return spec.label;
+  }
+
+  // ======================================================= free variables
+
+  /** Local variables a continuation needs, sorted by identity key. */
+  private Set<Ident> freeCont(Cont k, Method m) throws Failure {
+    TreeSet<Ident> out = new TreeSet<>((a, b) -> a.key().compareTo(b.key()));
+    switch (k) {
+      case Tail t -> {}
+      case ToBlock tb -> out.addAll(tb.free());
+      case Scrut s -> {
+        Set<String> bound = new LinkedHashSet<>();
+        bound.add(s.caseE().binder().id().key());
+        for (Alt a : s.caseE().alts()) {
+          Set<String> altBound = new LinkedHashSet<>(bound);
+          for (Binder b : a.binders()) {
+            altBound.add(b.id().key());
+          }
+          for (Ident v : freeExpr(a.rhs(), m, Set.of())) {
+            if (!altBound.contains(v.key())) {
+              out.add(v);
+            }
+          }
+        }
+        out.addAll(freeCont(s.outer(), m));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Local variables an expression uses and does not bind. A jump to a join
+   * point bound outside the expression uses that join point's free variables;
+   * one bound inside it ({@code innerJoins}) adds nothing, because its
+   * definition is part of the expression.
+   */
+  private Set<Ident> freeExpr(Expr e, Method m, Set<String> innerJoins) throws Failure {
+    Set<Ident> out = new LinkedHashSet<>();
+    freeInto(e, m, innerJoins, new LinkedHashSet<>(), out);
+    return out;
+  }
+
+  private void freeInto(Expr e, Method m, Set<String> innerJoins, Set<String> bound, Set<Ident> out) throws Failure {
+    switch (e) {
+      case App app -> {
+        Ident f = app.fun();
+        if (f.isLocal()) {
+          Join j = m.joins.get(f.key());
+          if (innerJoins.contains(f.key())) {
+            // defined inside: accounted for by its let
+          } else if (j != null) {
+            for (Ident v : j.free()) {
+              use(v, bound, out);
+            }
+          } else {
+            use(f, bound, out);
+          }
+        }
+        for (Arg a : app.args()) {
+          argInto(a, bound, out);
+        }
+      }
+      case LitE l -> {}
+      case ConE c -> {
+        for (Arg a : c.args()) {
+          argInto(a, bound, out);
+        }
+      }
+      case OpE op -> {
+        for (Arg a : op.args()) {
+          argInto(a, bound, out);
+        }
+      }
+      case CaseE c -> {
+        freeInto(c.scrut(), m, innerJoins, bound, out);
+        Set<String> b2 = new LinkedHashSet<>(bound);
+        b2.add(c.binder().id().key());
+        for (Alt a : c.alts()) {
+          Set<String> b3 = new LinkedHashSet<>(b2);
+          for (Binder b : a.binders()) {
+            b3.add(b.id().key());
+          }
+          freeInto(a.rhs(), m, innerJoins, b3, out);
+        }
+      }
+      case LetE let -> {
+        Set<String> b2 = new LinkedHashSet<>(bound);
+        Set<String> joins2 = new LinkedHashSet<>(innerJoins);
+        for (Bind b : let.binds()) {
+          b2.add(b.binder().id().key());
+          if (let.noEscape()) {
+            joins2.add(b.binder().id().key());
+          }
+        }
+        for (Bind b : let.binds()) {
+          Set<String> rhsBound = let.rec() || let.noEscape() ? b2 : bound;
+          switch (b.rhs()) {
+            case Closure cl -> {
+              Set<String> b3 = new LinkedHashSet<>(rhsBound);
+              for (Binder a : cl.args()) {
+                b3.add(a.id().key());
+              }
+              freeInto(cl.body(), m, joins2, b3, out);
+            }
+            case ConRhs con -> {
+              for (Arg a : con.args()) {
+                argInto(a, rhsBound, out);
+              }
+            }
+          }
+        }
+        freeInto(let.body(), m, joins2, b2, out);
+      }
+      case TickE t -> freeInto(t.body(), m, innerJoins, bound, out);
+    }
+  }
+
+  private static void argInto(Arg a, Set<String> bound, Set<Ident> out) {
+    if (a instanceof VarArg va && va.id().isLocal()) {
+      use(va.id(), bound, out);
+    }
+  }
+
+  private static void use(Ident v, Set<String> bound, Set<Ident> out) {
+    if (!bound.contains(v.key())) {
+      out.add(v);
+    }
+  }
+
+  // ============================================================= helpers
+
+  private interface Body {
+    void run() throws Failure;
+  }
+
+  private void guarded(Body body) {
+    try {
+      body.run();
+    } catch (Failure f) {
+      failures.add(f);
+      throw new RuntimeException(f);
+    }
+  }
+
+  private static final class Counter {
+    int words;
+    int refs;
+  }
+
+  private void loadParam(CodeBuilder cb, Local l, Counter c) {
+    if (l.ref()) {
+      loadTakeR(cb, c.refs++);
+      cb.astore(l.slot());
+    } else {
+      loadW(cb, c.words++);
+      cb.lstore(l.slot());
+    }
+  }
+
+  private static void loadW(CodeBuilder cb, int i) {
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.ldc(i);
+    cb.laload();
+  }
+
+  private static void loadTakeR(CodeBuilder cb, int i) {
+    cb.aload(1);
+    cb.ldc(i);
+    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+  }
+
+  private void writeArgs(List<Val> vals, Method m) throws Failure {
+    int wi = 0;
+    int ri = 0;
+    for (Val v : vals) {
+      if (v.ref()) {
+        if (ri >= Abi.REGISTER_CAPACITY) {
+          throw new Failure("more reference values than registers");
+        }
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+        m.cb.ldc(ri++);
+        load(v, m.cb);
+        m.cb.aastore();
+      } else {
+        if (wi >= Abi.REGISTER_CAPACITY) {
+          throw new Failure("more word values than registers");
+        }
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+        m.cb.ldc(wi++);
+        load(v, m.cb);
+        m.cb.lastore();
+      }
+    }
+  }
+
+  private void writeResults(List<Val> vals, Method m) throws Failure {
+    writeArgs(vals, m);
+  }
+
+  private void setNext(java.util.function.Consumer<CodeBuilder> info, Method m) {
+    m.cb.aload(1);
+    info.accept(m.cb);
+    m.cb.putfield(CD_FIBER, "next", CD_INFO);
+  }
+
+  private java.util.function.Consumer<CodeBuilder> infoLoad(int label) {
+    return cb -> {
+      cb.aload(0);
+      cb.getfield(thisClass, "infos", CD_INFO_ARR);
+      cb.ldc(label);
+      cb.aaload();
+    };
+  }
+
+  private java.util.function.Consumer<CodeBuilder> importLoad(Ident f, Closure callee) {
+    Import imp = imports.computeIfAbsent(f.key(), key -> {
+      List<Rep> reps = new ArrayList<>();
+      for (Binder a : callee.args()) {
+        reps.addAll(a.reps());
+      }
+      return new Import(f, callee.args().size(), List.copyOf(reps));
+    });
+    int index = new ArrayList<>(imports.keySet()).indexOf(f.key());
+    return cb -> {
+      cb.aload(0);
+      cb.getfield(thisClass, "imports", CD_INFO_ARR);
+      cb.ldc(index);
+      cb.aaload();
+    };
+  }
+
+  private void load(Val v, CodeBuilder cb) {
+    if (v.local() == null) {
+      cb.ldc(v.word());
+    } else if (v.local().ref()) {
+      cb.aload(v.local().slot());
+    } else {
+      cb.lload(v.local().slot());
+    }
+  }
+
+  private static void store(Local l, CodeBuilder cb) {
+    if (l.ref()) {
+      cb.astore(l.slot());
+    } else {
+      cb.lstore(l.slot());
+    }
+  }
+
+  private Val argVal(Arg a, Method m) throws Failure {
+    return switch (a) {
+      case LitArg la -> literal(la.lit());
+      case VarArg va -> va.id().isLocal() ? new Val(m.local(va.id()), null) : staticVal(va.id(), m);
+    };
+  }
+
+  /** Load a static value (a static constructor binding or a nullary constructor) into a new local. */
+  private Val staticVal(Ident id, Method m) {
+    String key = id.key();
+    String kind = "binding";
+    if (!id.isLocal() && (!program(id))) {
+      key = Admission.conKeyOfWorker(id);
+      kind = "constructor";
+    }
+    int index = statics.computeIfAbsent(key, x -> statics.size());
+    staticKinds.put(key, kind);
+    if (kind.equals("constructor")) {
+      cons.computeIfAbsent(key, x -> cons.size());
+    }
+    Local l = m.alloc(true);
+    m.cb.aload(0);
+    m.cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+    m.cb.ldc(index);
+    m.cb.aaload();
+    m.cb.astore(l.slot());
+    return new Val(l, null);
+  }
+
+  private boolean program(Ident id) {
+    return admission.top(id) != null;
+  }
+
+  static Val literal(Lit l) throws Failure {
+    return switch (l.kind()) {
+      case "number" -> switch (l.type()) {
+        case "int", "int64" -> new Val(null, Long.parseLong(l.value()));
+        case "word", "word64" -> new Val(null, Long.parseUnsignedLong(l.value()));
+        default -> throw new Failure("literal type " + l.type());
+      };
+      case "char" -> new Val(null, Long.parseLong(l.value()));
+      case "double" -> new Val(null, Long.parseUnsignedLong(l.bits(), 16));
+      default -> throw new Failure("literal " + l.kind());
+    };
+  }
+
+  private void allocate(Ident conId, List<Arg> args, Method m) throws Failure {
+    Constructor con = doc.constructors().get(conId.key());
+    int ci = cons.computeIfAbsent(conId.key(), x -> cons.size());
+    List<Val> words = new ArrayList<>();
+    List<Val> refs = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      Val v = argVal(args.get(i), m);
+      Rep r = con.fieldReps().get(i);
+      (r.isRef() ? refs : words).add(v);
+    }
+    CodeBuilder cb = m.cb;
+    Con.Shape shape = Con.shape(words.size(), refs.size());
+    ClassDesc cls = shapeClass(shape);
+    cb.new_(cls);
+    cb.dup();
+    cb.aload(0);
+    cb.getfield(thisClass, "cons", CD_INFO_ARR);
+    cb.ldc(ci);
+    cb.aaload();
+    if (shape == Con.Shape.N) {
+      cb.ldc(words.size());
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+      for (int i = 0; i < words.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        load(words.get(i), cb);
+        cb.lastore();
+      }
+      cb.ldc(refs.size());
+      cb.anewarray(CD_Object);
+      for (int i = 0; i < refs.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        load(refs.get(i), cb);
+        cb.aastore();
+      }
+      cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR));
+      return;
+    }
+    List<ClassDesc> params = new ArrayList<>();
+    params.add(CD_INFO);
+    for (Val w : words) {
+      load(w, cb);
+      params.add(CD_long);
+    }
+    for (Val r : refs) {
+      load(r, cb);
+      params.add(CD_Object);
+    }
+    cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
+  }
+
+  private void readFields(Local scrut, Constructor con, List<Binder> binders, Method m) throws Failure {
+    CodeBuilder cb = m.cb;
+    List<Rep> reps = con.fieldReps();
+    int words = 0;
+    int refs = 0;
+    for (Rep r : reps) {
+      if (r.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    Con.Shape shape = Con.shape(words, refs);
+    ClassDesc cls = shapeClass(shape);
+    int wi = 0;
+    int ri = 0;
+    for (int i = 0; i < binders.size(); i++) {
+      Binder b = binders.get(i);
+      boolean ref = reps.get(i).isRef();
+      int index = ref ? ri++ : wi++;
+      Local l = m.bind(b);
+      if (l == null) {
+        continue;
+      }
+      cb.aload(scrut.slot());
+      cb.checkcast(cls);
+      if (shape == Con.Shape.N) {
+        cb.ldc(index);
+        cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
+      } else {
+        cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
+      }
+      store(l, cb);
+    }
+  }
+
+  static ClassDesc shapeClass(Con.Shape shape) {
+    return ClassDesc.of("ghcjvm.rts.Con$" + switch (shape) {
+      case C0 -> "C0";
+      case W1 -> "W1";
+      case W2 -> "W2";
+      case R1 -> "R1";
+      case R2 -> "R2";
+      case W1R1 -> "W1R1";
+      case N -> "ConN";
+    });
+  }
+
+  /** The representations of the values a continuation receives. */
+  private List<Rep> valueReps(Cont k) throws Failure {
+    return switch (k) {
+      case Tail t -> throw new Failure("a tail continuation has no fixed values");
+      case ToBlock tb -> tb.valueReps();
+      case Scrut s -> {
+        CaseE c = s.caseE();
+        if (c.altType().t().equals("multi")) {
+          Alt alt = c.alts().get(c.alts().size() - 1);
+          if (!alt.c().equals("data")) {
+            throw new Failure("multi-value case without a data alternative");
+          }
+          List<Rep> reps = new ArrayList<>();
+          for (Binder b : alt.binders()) {
+            reps.addAll(b.reps());
+          }
+          yield reps;
+        }
+        yield c.binder().reps();
+      }
+    };
+  }
+
+  private static Rep repOf(Ident v, Map<String, Local> locals) throws Failure {
+    Local l = locals.get(v.key());
+    if (l == null) {
+      throw new Failure("free variable " + v + " is not in scope");
+    }
+    return l.ref() ? Rep.LIFTED : Rep.INT;
+  }
+
+  private static int[] laneCounts(List<Binder> binders) {
+    List<Rep> reps = new ArrayList<>();
+    for (Binder b : binders) {
+      reps.addAll(b.reps());
+    }
+    return laneCountsOfReps(reps);
+  }
+
+  private static int[] laneCountsOfReps(List<Rep> reps) {
+    int w = 0;
+    int r = 0;
+    for (Rep rep : reps) {
+      if (rep.isRef()) {
+        r++;
+      } else {
+        w++;
+      }
+    }
+    return new int[] {w, r};
+  }
+
+  private static int[] laneCountsOfIdents(List<Ident> ids, Method m) throws Failure {
+    int w = 0;
+    int r = 0;
+    for (Ident v : ids) {
+      if (m.local(v).ref()) {
+        r++;
+      } else {
+        w++;
+      }
+    }
+    return new int[] {w, r};
+  }
+
+  private static String describe(Cont k) {
+    return switch (k) {
+      case Tail t -> "caller";
+      case ToBlock tb -> "block " + tb.label();
+      case Scrut s -> s.caseE().binder().id().pretty();
+    };
+  }
+
+  // ========================================================= static defs
+
+  record StaticDef(Ident id, Ident con, List<Object> args) {}
+
+  final List<StaticDef> staticDefs = new ArrayList<>();
+
+  private void staticDef(Ident id, ConRhs con) {
+    List<Object> args = new ArrayList<>();
+    for (Arg a : con.args()) {
+      switch (a) {
+        case LitArg la -> {
+          try {
+            args.add(literal(la.lit()).word());
+          } catch (Failure f) {
+            failures.add(f);
+          }
+        }
+        case VarArg va -> {
+          String key = program(va.id()) ? va.id().key() : Admission.conKeyOfWorker(va.id());
+          args.add(Map.of("static", key, "kind", program(va.id()) ? "binding" : "constructor"));
+        }
+      }
+    }
+    cons.computeIfAbsent(con.con().key(), x -> cons.size());
+    staticDefs.add(new StaticDef(id, con.con(), List.copyOf(args)));
+  }
+
+  // ============================================================ manifest
+
+  /** The link manifest (canonical JSON). */
+  String manifest(List<Verdict> order) throws Failure {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("format", "ghc-jvm-link");
+    m.put("version", 1);
+    m.put("rts_abi", Abi.RTS_ABI);
+    m.put("unit", doc.unit());
+    m.put("module", doc.module());
+    m.put("class", className);
+    List<Object> bindings = new ArrayList<>();
+    for (Verdict v : order) {
+      Map<String, Object> b = new LinkedHashMap<>();
+      b.put("id", parse(v.id().key()));
+      List<Object> refs = new ArrayList<>();
+      for (String r : new TreeSet<>(v.refs())) {
+        refs.add(parse(r));
+      }
+      b.put("refs", refs);
+      Admission.Top top = admission.top(v.id());
+      if (v.refusal() != null) {
+        b.put("kind", "refused");
+        b.put("refusal", v.refusal());
+      } else if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
+        b.put("kind", "function");
+        b.put("label", entryLabel.get(v.id().key()));
+        Closure cl = (Closure) top.bind().rhs();
+        b.put("arity", cl.args().size());
+        b.put("arg_reps", repNames(cl.args()));
+      } else {
+        b.put("kind", "static");
+      }
+      bindings.add(b);
+    }
+    m.put("bindings", bindings);
+    List<Object> imp = new ArrayList<>();
+    for (Import i : imports.values()) {
+      Map<String, Object> e = new LinkedHashMap<>();
+      e.put("id", parse(i.id().key()));
+      e.put("arity", i.arity());
+      e.put("arg_reps", i.argReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+      imp.add(e);
+    }
+    m.put("imports", imp);
+    List<Object> st = new ArrayList<>();
+    for (String key : statics.keySet()) {
+      st.add(Map.of("id", parse(key), "kind", staticKinds.get(key)));
+    }
+    m.put("statics", st);
+    List<Object> cs = new ArrayList<>();
+    for (String key : cons.keySet()) {
+      Constructor c = doc.constructors().get(key);
+      if (c == null) {
+        throw new Failure("constructor " + key + " has no descriptor");
+      }
+      Map<String, Object> e = new LinkedHashMap<>();
+      e.put("id", parse(key));
+      e.put("tag", c.tag());
+      e.put("field_reps", c.fieldReps() == null ? List.of() : c.fieldReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+      cs.add(e);
+    }
+    m.put("constructors", cs);
+    List<Object> defs = new ArrayList<>();
+    for (StaticDef d : staticDefs) {
+      Map<String, Object> e = new LinkedHashMap<>();
+      e.put("id", parse(d.id().key()));
+      e.put("con", parse(d.con().key()));
+      List<Object> args = new ArrayList<>();
+      for (Object a : d.args()) {
+        if (a instanceof Long w) {
+          args.add(Map.of("word", Long.toString(w)));
+        } else {
+          @SuppressWarnings("unchecked")
+          Map<String, String> ref = (Map<String, String>) a;
+          args.add(Map.of("static", parse(ref.get("static")), "kind", ref.get("kind")));
+        }
+      }
+      e.put("args", args);
+      defs.add(e);
+    }
+    m.put("static_defs", defs);
+    return Json.render(m);
+  }
+
+  private static List<Object> repNames(List<Binder> args) {
+    List<Object> out = new ArrayList<>();
+    for (Binder b : args) {
+      for (Rep r : b.reps()) {
+        out.add(r.name().toLowerCase());
+      }
+    }
+    return out;
+  }
+
+  private static Object parse(String canonical) throws Failure {
+    try {
+      return Json.parse(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    } catch (Json.Refused e) {
+      throw new Failure("identity key is not canonical: " + canonical);
+    }
+  }
+
+  /** Externals are read only to recognise constructor workers. */
+  static boolean isConWorker(Doc doc, Ident id) {
+    External e = doc.externals().get(id.key());
+    return e != null && e.details().equals("con-worker");
+  }
+}

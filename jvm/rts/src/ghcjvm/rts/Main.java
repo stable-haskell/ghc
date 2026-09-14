@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+
+/**
+ * The launcher for the Goal 0022 corpus protocol.
+ *
+ * <pre>
+ * java -cp ghc-jvm-rts.jar ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N]
+ *     [--check-live-extent] [--stats] [--link-only] PROGRAM.jar Module.entry N
+ * </pre>
+ *
+ * <p>{@code --link-only} links and loads the program, then exits without
+ * running it; the driver uses it to refuse a program at build time.
+ *
+ * <p>{@code entry} must take one {@code Int#} and return one. The launcher
+ * links the program, pushes a stop frame, passes {@code N} in the first word
+ * register, runs the dispatcher, and prints the result in decimal.
+ *
+ * <p>Exit status (Abi): 0 success; 2 usage; 3 link refused; 4 runtime fault,
+ * including the stack limit; 5 a class or manifest failed its checks.
+ */
+public final class Main {
+  private Main() {}
+
+  public static void main(String[] argv) {
+    System.exit(run(argv));
+  }
+
+  static int run(String[] argv) {
+    int stackLimit = Abi.DEFAULT_STACK_LIMIT;
+    long fuel = Abi.DEFAULT_FUEL;
+    boolean checking = false;
+    boolean stats = false;
+    boolean linkOnly = false;
+    int i = 0;
+    try {
+      for (; i < argv.length && argv[i].startsWith("--"); i++) {
+        switch (argv[i]) {
+          case "--stack-limit" -> stackLimit = Integer.parseInt(argv[++i]);
+          case "--fuel" -> fuel = Long.parseLong(argv[++i]);
+          case "--check-live-extent" -> checking = true;
+          case "--stats" -> stats = true;
+          case "--link-only" -> linkOnly = true;
+          default -> {
+            return usage("unknown option " + argv[i]);
+          }
+        }
+      }
+    } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
+      return usage("bad option value");
+    }
+    if (argv.length - i != 3) {
+      return usage("expected PROGRAM.jar Module.entry N");
+    }
+    String jar = argv[i];
+    String entry = argv[i + 1];
+    long n;
+    try {
+      n = Long.parseLong(argv[i + 2]);
+    } catch (NumberFormatException e) {
+      return usage("N must be a decimal Int#");
+    }
+    int dot = entry.lastIndexOf('.');
+    if (dot <= 0 || dot == entry.length() - 1) {
+      return usage("entry must be Module.name");
+    }
+    Info entryInfo;
+    try {
+      Linker linker = new Linker(readJar(jar));
+      entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"));
+    } catch (Linker.Refused e) {
+      System.err.println("ghc-jvm: link refused: " + e.getMessage());
+      return Abi.EXIT_LINK;
+    } catch (Loader.Rejected | Json.Refused | IOException e) {
+      System.err.println("ghc-jvm: load failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    if (linkOnly) {
+      return Abi.EXIT_OK;
+    }
+    Fiber f;
+    try {
+      f = new Fiber(fuel, stackLimit, checking);
+    } catch (IllegalArgumentException e) {
+      return usage(e.getMessage());
+    }
+    if (!f.reserve(0, 1)) {
+      System.err.println("ghc-jvm: fault: " + f.faultMessage());
+      return Abi.EXIT_FAULT;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.w[0] = n;
+    f.next = entryInfo;
+    int status;
+    try {
+      status = Dispatcher.run(f);
+    } catch (StackOverflowError e) {
+      System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
+      return Abi.EXIT_FAULT;
+    } catch (RuntimeException | Error e) {
+      System.err.println("ghc-jvm: fault: " + e);
+      return Abi.EXIT_FAULT;
+    }
+    if (stats) {
+      System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
+    }
+    if (status != Abi.DONE) {
+      System.err.println("ghc-jvm: fault: " + f.faultMessage());
+      return Abi.EXIT_FAULT;
+    }
+    System.out.println(f.w[0]);
+    return Abi.EXIT_OK;
+  }
+
+  private static int usage(String message) {
+    System.err.println("ghc-jvm: " + message);
+    System.err.println(
+        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] PROGRAM.jar Module.entry N");
+    return Abi.EXIT_USAGE;
+  }
+
+  static Map<String, byte[]> readJar(String path) throws IOException {
+    Map<String, byte[]> files = new HashMap<>();
+    try (JarFile jf = new JarFile(path)) {
+      Enumeration<JarEntry> entries = jf.entries();
+      while (entries.hasMoreElements()) {
+        JarEntry e = entries.nextElement();
+        if (!e.isDirectory()) {
+          try (var in = jf.getInputStream(e)) {
+            files.put(e.getName(), in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
+  }
+}
