@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: oracle-gcroot adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
+.PHONY: oracle-gcroot frontend e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -100,9 +100,10 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   d9c-attribution-probe-check phase0-ac6-check-unsoundness-check \
   host-link-serial-jobs-check no-live-authorized-check \
   goal-status-consistency-check manifest-inputs-check \
-  no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe
+  no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
+  e2e
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe e2e ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -146,6 +147,16 @@ agent-status: ## Show active leases and agent run directories
 oracle-gcroot: ## Root the Goal 0020 oracle store path under .gcroots/ (path from artifacts/native-ghc/manifest.json)
 	@o=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); \
 	  mkdir -p .gcroots && nix-store --add-root .gcroots/native-ghc-oracle --indirect --realise "$$o"
+
+frontend: ## Build the JSTG v2 frontend against the bound oracle (Goal 0022; --impure only for builtins.storePath)
+	@mkdir -p .build
+	timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+
+e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend first; run inside nix develop)
+	@# The frontend is built by the recipe, not as a prerequisite, so every
+	@# target in CHECKS keeps no prerequisites of its own (see check-report).
+	@$(MAKE) --no-print-directory frontend
+	@$(PYTHON) -m unittest discover -s tests/e2e -v
 
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 	@bash scripts/build_native_ghc.sh

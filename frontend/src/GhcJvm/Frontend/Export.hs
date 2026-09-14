@@ -1,0 +1,612 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+
+-- | The JSTG v2 serializer (ADR 0010; docs/spec/JSTG-V2.md).
+--
+-- It reads the codegen-input STG that 'GHC.Driver.Main.doCodeGen' passes to
+-- @stgToCmmHook@ and renders one module document. It decides no support:
+-- every construct is serialized, or the module fails with a message.
+--
+-- Identity (ADR 0010 §4): an external name is its unit, module, namespace and
+-- name. An internal top-level binder adds an ordinal counted over earlier
+-- internal top-level binders with the same namespace and name, in document
+-- order. A local binder has no unit or module, and an ordinal counted within
+-- its top-level binding in pre-order. No GHC unique reaches the document.
+module GhcJvm.Frontend.Export
+  ( ExportInput (..)
+  , exportModule
+  ) where
+
+import Control.Monad (forM, when)
+import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import Data.Word (Word64)
+import GHC.Float (castDoubleToWord64, castFloatToWord32)
+import Numeric (showHex)
+
+import GHC.Builtin.PrimOps (PrimCall (..), primOpOcc)
+import GHC.Core (AltCon (..))
+import GHC.Core.DataCon
+  ( DataCon
+  , dataConName
+  , dataConRepArgTys
+  , dataConRepArity
+  , dataConTag
+  , dataConTyCon
+  , isUnboxedSumDataCon
+  , isUnboxedTupleDataCon
+  )
+import GHC.Core.TyCo.Rep (Type, scaledThing)
+import GHC.Core.TyCon
+  ( PrimElemRep (..)
+  , PrimRep (..)
+  , TyCon
+  , isAlgTyCon
+  , isClassTyCon
+  , isNewTyCon
+  , tyConDataCons
+  , tyConName
+  )
+import GHC.Data.FastString (unpackFS)
+import GHC.Stg.Syntax
+import GHC.StgToCmm.Types (LambdaFormInfo (..))
+import GHC.Types.Basic (FunctionOrData (..), Levity (..))
+import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
+import GHC.Types.ForeignCall
+  ( CCallConv (..)
+  , CCallSpec (..)
+  , CCallTarget (..)
+  , ForeignCall (..)
+  , Safety (..)
+  )
+import GHC.Types.Id (Id, idArity, idDetails, idLFInfo_maybe, idName, idType, isExportedId)
+import GHC.Types.Id.Info (IdDetails (..))
+import GHC.Types.Literal (LitNumType (..), Literal (..))
+import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
+import GHC.Types.Name.Occurrence
+  ( OccName
+  , fieldOcc_maybe
+  , isDataConNameSpace
+  , isTcClsNameSpace
+  , isTvNameSpace
+  , isVarNameSpace
+  , occNameSpace
+  , occNameString
+  )
+import GHC.Types.RepType (runtimeRepPrimRep_maybe, typePrimRep_maybe)
+import GHC.Types.Tickish (GenTickish (..), StgTickish)
+import GHC.Types.Unique (getKey, getUnique)
+import GHC.Types.Var.Set (dVarSetElems)
+import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Types (unitString)
+
+import GhcJvm.Frontend.Json
+
+data ExportInput = ExportInput
+  { eiModule :: Module
+  , eiOpt :: String
+  -- ^ The last @-O@ argument as given, or @-O0@ when none was.
+  , eiOptFlags :: [String]
+  -- ^ The optimisation switches from 'optLevelFlags' that are on, sorted.
+  -- The pinned GHC keeps no level in DynFlags; these switches are what
+  -- change STG.
+  , eiGhcVersion :: String
+  , eiFrontendVersion :: String
+  , eiTyCons :: [TyCon]
+  , eiBinds :: [CgStgTopBinding]
+  }
+
+-- ---------------------------------------------------------------------------
+-- A small state monad. The ghc package exposes no mtl to a -package ghc build.
+
+data St = St
+  { stTop :: !(M.Map Word64 J)
+  , stLocal :: !(M.Map Word64 J)
+  , stLocalOrd :: !(M.Map String Int)
+  , stExt :: !(M.Map String J)
+  , stCons :: !(M.Map String J)
+  , stTyCons :: !(M.Map String J)
+  , stFeat :: !(S.Set String)
+  , stErr :: ![String]
+  }
+
+newtype Ex a = Ex {runEx :: St -> (a, St)}
+
+instance Functor Ex where
+  fmap f (Ex g) = Ex $ \s -> let (a, s') = g s in (f a, s')
+
+instance Applicative Ex where
+  pure a = Ex $ \s -> (a, s)
+  Ex f <*> Ex g = Ex $ \s -> let (h, s1) = f s; (a, s2) = g s1 in (h a, s2)
+
+instance Monad Ex where
+  Ex g >>= k = Ex $ \s -> let (a, s1) = g s in runEx (k a) s1
+
+getsSt :: (St -> a) -> Ex a
+getsSt f = Ex $ \s -> (f s, s)
+
+modifySt :: (St -> St) -> Ex ()
+modifySt f = Ex $ \s -> ((), f s)
+
+feature :: String -> Ex ()
+feature x = modifySt $ \s -> s {stFeat = S.insert x (stFeat s)}
+
+failWith :: String -> Ex J
+failWith msg = do
+  modifySt $ \s -> s {stErr = msg : stErr s}
+  pure (JStr "<error>")
+
+-- ---------------------------------------------------------------------------
+
+exportModule :: ExportInput -> Either [String] J
+exportModule ei = case reverse (stErr final) of
+  [] -> Right doc
+  errs -> Left errs
+  where
+    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [])
+    unit = unitString (moduleUnit (eiModule ei))
+    modName = moduleNameString (moduleName (eiModule ei))
+
+    build = do
+      assignTop M.empty (concatMap topIds (eiBinds ei))
+      mapM_ localTyCon (eiTyCons ei)
+      items <- mapM topItem (eiBinds ei)
+      s <- getsSt id
+      pure $
+        obj
+          [ ("format", JStr "jstg")
+          , ("version", JStr "2.0-draft")
+          , ("producer", obj [("ghc", JStr (eiGhcVersion ei)), ("frontend", JStr (eiFrontendVersion ei))])
+          , ("module", obj [("unit", JStr unit), ("name", JStr modName)])
+          , ("opt", JStr (eiOpt ei))
+          , ("opt_flags", JArr (map JStr (eiOptFlags ei)))
+          , ("requires", JArr (map JStr (S.toAscList (stFeat s))))
+          , ("bindings", JArr items)
+          , ("constructors", JArr (M.elems (stCons s)))
+          , ("tycons", JArr (M.elems (stTyCons s)))
+          , ("externals", JArr (M.elems (stExt s)))
+          ]
+
+    -- Top-level identities are fixed before any body is read, so a use that
+    -- precedes its definition in document order still resolves.
+    assignTop _ [] = pure ()
+    assignTop counts (i : is) = do
+      let n = idName i
+          occ = nameOccName n
+      if isExternalName n
+        then do
+          j <- globalId "binding" n
+          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          assignTop counts is
+        else do
+          let nk = nsKey occ
+              k = M.findWithDefault 0 nk counts
+              j =
+                obj $
+                  [ ("entity", JStr "binding")
+                  , ("unit", JStr unit)
+                  , ("module", JStr modName)
+                  , ("name", JStr (occNameString occ))
+                  , ("ord", JNum k)
+                  ]
+                    ++ nsFields occ
+          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          assignTop (M.insert nk (k + 1) counts) is
+
+    localTyCon tc
+      | isAlgTyCon tc && not (isClassTyCon tc) && not (isNewTyCon tc) = do
+          _ <- tyConRef tc
+          mapM_ conRef (tyConDataCons tc)
+      | otherwise = pure ()
+
+    topItem = \case
+      StgTopStringLit i bs -> do
+        j <- topRef i
+        reps <- idReps i
+        pure $
+          obj
+            [ ("kind", JStr "string")
+            , ("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))])
+            , ("bytes", JStr (hexBytes bs))
+            ]
+      StgTopLifted b -> do
+        let (isRec, ps) = groupPairs b
+        binds <- forM ps $ \(i, r) -> do
+          resetLocals
+          j <- topRef i
+          reps <- idReps i
+          rj <- rhs r
+          pure (obj [("binder", obj [("id", j), ("reps", reps), ("exported", JBool (isExportedId i))]), ("rhs", rj)])
+        pure (obj [("kind", JStr "bind"), ("rec", JBool isRec), ("binds", JArr binds)])
+
+    topRef i = getsSt (M.lookup (key i) . stTop) >>= maybe (failWith ("top-level binder not assigned: " ++ occOf i)) pure
+
+-- ---------------------------------------------------------------------------
+-- Identity
+
+key :: Id -> Word64
+key = getKey . getUnique
+
+occOf :: Id -> String
+occOf = occNameString . nameOccName . idName
+
+nsFields :: OccName -> [(String, J)]
+nsFields occ = case fieldOcc_maybe occ of
+  Just parent -> [("ns", JStr "f"), ("parent", JStr (unpackFS parent))]
+  Nothing -> [("ns", JStr ns)]
+  where
+    sp = occNameSpace occ
+    ns
+      | isDataConNameSpace sp = "d"
+      | isTcClsNameSpace sp = "t"
+      | isTvNameSpace sp = "tv"
+      | isVarNameSpace sp = "v"
+      | otherwise = "?"
+
+-- | The ordinal counter key: namespace (and field parent) plus name.
+nsKey :: OccName -> String
+nsKey occ = render (obj (("name", JStr (occNameString occ)) : nsFields occ))
+
+globalId :: String -> Name -> Ex J
+globalId entity n = case nameModule_maybe n of
+  Nothing -> failWith ("external name without a module: " ++ occNameString occ)
+  Just m ->
+    pure . obj $
+      [ ("entity", JStr entity)
+      , ("unit", JStr (unitString (moduleUnit m)))
+      , ("module", JStr (moduleNameString (moduleName m)))
+      , ("name", JStr (occNameString occ))
+      ]
+        ++ nsFields occ
+  where
+    occ = nameOccName n
+
+resetLocals :: Ex ()
+resetLocals = modifySt $ \s -> s {stLocal = M.empty, stLocalOrd = M.empty}
+
+-- | Introduce a local binder, in pre-order, and return its binder object.
+introLocal :: Id -> Ex J
+introLocal i = do
+  let occ = nameOccName (idName i)
+      nk = nsKey occ
+  k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
+  let j = obj ([("entity", JStr "binding"), ("name", JStr (occNameString occ)), ("ord", JNum k)] ++ nsFields occ)
+  modifySt $ \s -> s {stLocal = M.insert (key i) j (stLocal s), stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
+  reps <- idReps i
+  pure (obj [("id", j), ("reps", reps)])
+
+-- | Resolve a use: local, then this module's top level, then external.
+useId :: Id -> Ex J
+useId i = do
+  loc <- getsSt (M.lookup (key i) . stLocal)
+  top <- getsSt (M.lookup (key i) . stTop)
+  case (loc, top) of
+    (Just j, _) -> pure j
+    (Nothing, Just j) -> pure j
+    (Nothing, Nothing)
+      | isExternalName (idName i) -> do
+          j <- globalId "binding" (idName i)
+          external i j
+          pure j
+      | otherwise -> failWith ("unbound internal binder: " ++ occOf i)
+
+external :: Id -> J -> Ex ()
+external i j = do
+  let k = render j
+  seen <- getsSt (M.member k . stExt)
+  when (not seen) $ do
+    det <- details (idDetails i)
+    repsField <- case typePrimRep_maybe (idType i) of
+      Just rs -> (\x -> [("reps", JArr x)]) <$> mapM repJ rs
+      Nothing -> pure []
+    let entry =
+          obj $
+            [ ("id", j)
+            , ("arity", JNum (idArity i))
+            , ("lf", JStr (lfName (idLFInfo_maybe i)))
+            , ("details", JStr det)
+            ]
+              ++ repsField
+    modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
+  where
+    details = \case
+      DataConWorkId dc -> conRef dc >> pure "con-worker"
+      DataConWrapId _ -> pure "con-wrapper"
+      RecSelId {} -> pure "record-selector"
+      ClassOpId {} -> pure "class-op"
+      PrimOpId {} -> pure "primop"
+      FCallId {} -> pure "foreign"
+      _ -> pure "other"
+    lfName = \case
+      Nothing -> "absent"
+      Just LFReEntrant {} -> "function"
+      Just LFThunk {} -> "thunk"
+      Just LFCon {} -> "constructor"
+      Just LFUnknown {} -> "unknown"
+      Just LFUnlifted {} -> "unlifted"
+      Just LFLetNoEscape {} -> "let-no-escape"
+
+conRef :: DataCon -> Ex J
+conRef dc = do
+  cid <- globalId "constructor" (dataConName dc)
+  let k = render cid
+  seen <- getsSt (M.member k . stCons)
+  when (not seen) $ do
+    -- Insert first, so a type that refers back to this constructor terminates.
+    modifySt $ \s -> s {stCons = M.insert k (obj [("id", cid)]) (stCons s)}
+    tc <- tyConRef (dataConTyCon dc)
+    shape <-
+      if isUnboxedTupleDataCon dc
+        then pure [("unboxed", JStr "tuple")]
+        else
+          if isUnboxedSumDataCon dc
+            then pure [("unboxed", JStr "sum")]
+            else do
+              fields <- forM (dataConRepArgTys dc) $ \st ->
+                case typePrimRep_maybe (scaledThing st) of
+                  Just rs -> mapM repJ rs
+                  Nothing -> (: []) <$> failWith ("constructor field representation not known: " ++ render cid)
+              pure [("field_reps", JArr (concat fields))]
+    let entry =
+          obj $
+            [ ("id", cid)
+            , ("tycon", tc)
+            , ("tag", JNum (dataConTag dc))
+            , ("rep_arity", JNum (dataConRepArity dc))
+            ]
+              ++ shape
+    modifySt $ \s -> s {stCons = M.insert k entry (stCons s)}
+  pure cid
+
+tyConRef :: TyCon -> Ex J
+tyConRef tc = do
+  tid <- globalId "tycon" (tyConName tc)
+  let k = render tid
+  seen <- getsSt (M.member k . stTyCons)
+  when (not seen) $ do
+    cons <- forM (tyConDataCons tc) $ \dc -> do
+      cid <- globalId "constructor" (dataConName dc)
+      pure (obj [("id", cid), ("tag", JNum (dataConTag dc))])
+    modifySt $ \s -> s {stTyCons = M.insert k (obj [("id", tid), ("constructors", JArr cons)]) (stTyCons s)}
+  pure tid
+
+-- ---------------------------------------------------------------------------
+-- Representations
+
+repJ :: PrimRep -> Ex J
+repJ = \case
+  BoxedRep (Just Lifted) -> s "lifted"
+  BoxedRep (Just Unlifted) -> s "unlifted"
+  BoxedRep Nothing -> s "boxed"
+  Int8Rep -> s "int8"
+  Int16Rep -> s "int16"
+  Int32Rep -> s "int32"
+  Int64Rep -> s "int64"
+  IntRep -> s "int"
+  Word8Rep -> s "word8"
+  Word16Rep -> s "word16"
+  Word32Rep -> s "word32"
+  Word64Rep -> s "word64"
+  WordRep -> s "word"
+  AddrRep -> s "addr"
+  FloatRep -> s "float"
+  DoubleRep -> s "double"
+  VecRep n e -> feature "vec" >> s ("vec:" ++ show n ++ ":" ++ elemName e)
+  where
+    s = pure . JStr
+    elemName = \case
+      Int8ElemRep -> "int8"
+      Int16ElemRep -> "int16"
+      Int32ElemRep -> "int32"
+      Int64ElemRep -> "int64"
+      Word8ElemRep -> "word8"
+      Word16ElemRep -> "word16"
+      Word32ElemRep -> "word32"
+      Word64ElemRep -> "word64"
+      FloatElemRep -> "float"
+      DoubleElemRep -> "double"
+
+repsOf :: String -> Type -> Ex J
+repsOf what t = case typePrimRep_maybe t of
+  Just rs -> JArr <$> mapM repJ rs
+  Nothing -> failWith ("representation not known: " ++ what)
+
+idReps :: Id -> Ex J
+idReps i = repsOf ("binder " ++ occOf i) (idType i)
+
+-- ---------------------------------------------------------------------------
+-- Bindings and expressions
+
+groupPairs :: GenStgBinding pass -> (Bool, [(BinderP pass, GenStgRhs pass)])
+groupPairs (StgNonRec i r) = (False, [(i, r)])
+groupPairs (StgRec ps) = (True, ps)
+
+topIds :: CgStgTopBinding -> [Id]
+topIds (StgTopStringLit i _) = [i]
+topIds (StgTopLifted b) = map fst (snd (groupPairs b))
+
+-- | 'CostCentreStack' is abstract; its forms are told apart by the exported
+-- predicates. GHC gives a CAF a singleton stack of its CAF cost centre even
+-- without profiling (measured on the corpus: N01Thunk, S10Unused), so that
+-- form is "caf" and declares no feature. Any other singleton means profiling.
+ccsJ :: CostCentreStack -> Ex J
+ccsJ ccs
+  | isCurrentCCS ccs = pure (JStr "current")
+  | isCafCCS ccs = pure (JStr "caf")
+  | Just _ <- maybeSingletonCCS ccs = feature "profiling" >> pure (JStr "singleton")
+  | otherwise = pure (JStr "dont-care")
+
+rhs :: CgStgRhs -> Ex J
+rhs = \case
+  StgRhsClosure fvs ccs upd args body ty -> do
+    c <- ccsJ ccs
+    free <- mapM useId (dVarSetElems fvs)
+    as <- mapM introLocal args
+    b <- expr body
+    tyReps <- case typePrimRep_maybe ty of
+      Just rs -> (\x -> [("type_reps", JArr x)]) <$> mapM repJ rs
+      Nothing -> pure []
+    pure . obj $
+      [ ("kind", JStr "closure")
+      , ("update", JStr (updName upd))
+      , ("ccs", c)
+      , ("free", JArr free)
+      , ("args", JArr as)
+      , ("body", b)
+      ]
+        ++ tyReps
+  StgRhsCon ccs dc _conNumber ticks args _ty -> do
+    c <- ccsJ ccs
+    cid <- conRef dc
+    as <- mapM arg args
+    tickField <- if null ticks then pure [] else feature "ticks" >> pure [("ticks", JArr (map (JStr . tickName) ticks))]
+    pure . obj $ [("kind", JStr "con"), ("ccs", c), ("con", cid), ("args", JArr as)] ++ tickField
+  where
+    updName = \case
+      ReEntrant -> "reentrant"
+      Updatable -> "updatable"
+      SingleEntry -> "single-entry"
+      JumpedTo -> "jumped-to"
+
+expr :: CgStgExpr -> Ex J
+expr = \case
+  StgApp f as -> do
+    fj <- useId f
+    aj <- mapM arg as
+    pure (obj [("e", JStr "app"), ("fun", fj), ("args", JArr aj)])
+  StgLit l -> do
+    lj <- lit l
+    pure (obj [("e", JStr "lit"), ("lit", lj)])
+  StgConApp dc _conNumber as reps -> do
+    cj <- conRef dc
+    aj <- mapM arg as
+    rj <- mapM (fmap JArr . mapM repJ) reps
+    pure (obj [("e", JStr "con"), ("con", cj), ("args", JArr aj), ("arg_reps", JArr rj)])
+  StgOpApp op as ty -> do
+    oj <- opJ op
+    aj <- mapM arg as
+    rr <- repsOf "operation result" ty
+    pure (obj [("e", JStr "op"), ("op", oj), ("args", JArr aj), ("result_reps", rr)])
+  StgCase scrut b at alts -> do
+    sj <- expr scrut
+    bj <- introLocal b
+    atj <- altType at
+    aj <- mapM alt alts
+    pure (obj [("e", JStr "case"), ("scrut", sj), ("binder", bj), ("alt_type", atj), ("alts", JArr aj)])
+  StgLet _ b body -> letExpr "let" b body
+  StgLetNoEscape _ b body -> letExpr "let-no-escape" b body
+  StgTick t body -> do
+    feature "ticks"
+    bj <- expr body
+    pure (obj [("e", JStr "tick"), ("tick", JStr (tickName t)), ("body", bj)])
+  where
+    letExpr tag b body = do
+      let (isRec, ps) = groupPairs b
+      binders <- mapM (introLocal . fst) ps
+      rhss <- mapM (rhs . snd) ps
+      bj <- expr body
+      pure . obj $
+        [ ("e", JStr tag)
+        , ("rec", JBool isRec)
+        , ("binds", JArr [obj [("binder", x), ("rhs", r)] | (x, r) <- zip binders rhss])
+        , ("body", bj)
+        ]
+    alt (GenStgAlt con bs r) = do
+      cj <- altCon con
+      bjs <- mapM introLocal bs
+      rj <- expr r
+      pure (obj [("con", cj), ("binders", JArr bjs), ("rhs", rj)])
+
+arg :: StgArg -> Ex J
+arg = \case
+  StgVarArg i -> (\j -> obj [("var", j)]) <$> useId i
+  StgLitArg l -> (\j -> obj [("lit", j)]) <$> lit l
+
+altType :: AltType -> Ex J
+altType = \case
+  PolyAlt -> pure (obj [("t", JStr "poly")])
+  MultiValAlt n -> pure (obj [("t", JStr "multi"), ("arity", JNum n)])
+  AlgAlt tc -> (\j -> obj [("t", JStr "alg"), ("tycon", j)]) <$> tyConRef tc
+  PrimAlt r -> (\j -> obj [("t", JStr "prim"), ("rep", j)]) <$> repJ r
+
+altCon :: AltCon -> Ex J
+altCon = \case
+  DEFAULT -> pure (obj [("c", JStr "default")])
+  DataAlt dc -> (\j -> obj [("c", JStr "data"), ("con", j)]) <$> conRef dc
+  LitAlt l -> (\j -> obj [("c", JStr "lit"), ("lit", j)]) <$> lit l
+
+lit :: Literal -> Ex J
+lit = \case
+  LitChar c -> pure (obj [("l", JStr "char"), ("value", JStr (show (fromEnum c)))])
+  LitNumber nt n -> do
+    when (nt == LitNumBigNat) (feature "bignat")
+    pure (obj [("l", JStr "number"), ("type", JStr (numType nt)), ("value", JStr (show n))])
+  LitString bs -> pure (obj [("l", JStr "string"), ("bytes", JStr (hexBytes bs))])
+  LitNullAddr -> pure (obj [("l", JStr "null-addr")])
+  LitRubbish _ rr -> do
+    feature "rubbish"
+    reps <- case runtimeRepPrimRep_maybe rr of
+      Just rs -> JArr <$> mapM repJ rs
+      Nothing -> failWith "rubbish literal representation not known"
+    pure (obj [("l", JStr "rubbish"), ("reps", reps)])
+  LitFloat r -> pure (obj [("l", JStr "float"), ("bits", JStr (hexN 8 (fromIntegral (castFloatToWord32 (fromRational r)))))])
+  LitDouble r -> pure (obj [("l", JStr "double"), ("bits", JStr (hexN 16 (castDoubleToWord64 (fromRational r))))])
+  LitLabel fs fod -> do
+    feature "ffi"
+    pure (obj [("l", JStr "label"), ("name", JStr (unpackFS fs)), ("what", JStr (case fod of IsFunction -> "function"; IsData -> "data"))])
+  where
+    numType = \case
+      LitNumBigNat -> "bignat"
+      LitNumInt -> "int"
+      LitNumInt8 -> "int8"
+      LitNumInt16 -> "int16"
+      LitNumInt32 -> "int32"
+      LitNumInt64 -> "int64"
+      LitNumWord -> "word"
+      LitNumWord8 -> "word8"
+      LitNumWord16 -> "word16"
+      LitNumWord32 -> "word32"
+      LitNumWord64 -> "word64"
+
+opJ :: StgOp -> Ex J
+opJ = \case
+  StgPrimOp p -> pure (obj [("k", JStr "primop"), ("name", JStr (occNameString (primOpOcc p)))])
+  StgPrimCallOp (PrimCall lbl u) -> do
+    feature "prim-call"
+    pure (obj [("k", JStr "primcall"), ("label", JStr (unpackFS lbl)), ("unit", JStr (unitString u))])
+  StgFCallOp (CCall (CCallSpec target conv safety)) _ -> do
+    feature "ffi"
+    pure . obj $
+      [ ("k", JStr "foreign")
+      , ("conv", JStr (convName conv))
+      , ("safety", JStr (safetyName safety))
+      ]
+        ++ targetFields target
+  where
+    targetFields = \case
+      StaticTarget _ lbl _ isFun -> [("target", JStr "static"), ("label", JStr (unpackFS lbl)), ("is_function", JBool isFun)]
+      DynamicTarget -> [("target", JStr "dynamic")]
+    convName = \case
+      CCallConv -> "ccall"
+      CApiConv -> "capi"
+      StdCallConv -> "stdcall"
+      PrimCallConv -> "prim"
+      JavaScriptCallConv -> "javascript"
+    safetyName = \case
+      PlaySafe -> "safe"
+      PlayInterruptible -> "interruptible"
+      PlayRisky -> "unsafe"
+
+tickName :: StgTickish -> String
+tickName = \case
+  ProfNote {} -> "prof"
+  HpcTick {} -> "hpc"
+  Breakpoint {} -> "breakpoint"
+  SourceNote {} -> "source"
+
+hexBytes :: BS.ByteString -> String
+hexBytes = concatMap (hexN 2 . fromIntegral) . BS.unpack
+
+hexN :: Int -> Word64 -> String
+hexN width w = let h = showHex w "" in replicate (width - length h) '0' ++ h

@@ -70,6 +70,15 @@
           cabal-install-317 = cabalInstall317;
           cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
           d9c-attribution-probe-stimulus = pkgs.callPackage ./nix/d9c-attribution-probe-stimulus.nix { };
+        } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+          # Goal 0022 / ADR 0010. The oracle is the store path bound in
+          # artifacts/native-ghc/manifest.json, NOT `native-ghc` above, which
+          # no longer evaluates to that path. builtins.storePath is the one
+          # reason this output needs `nix build --impure`.
+          ghc-jvm-frontend = pkgs.callPackage ./nix/ghc-jvm-frontend.nix {
+            oracle = builtins.storePath
+              (builtins.fromJSON (builtins.readFile ./artifacts/native-ghc/manifest.json)).nix_output_path;
+          };
         });
 
       devShells = forAllSystems (system:

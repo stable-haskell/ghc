@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7709,
+  "file_count": 7715,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 16385,
-      "sha256": "83fefa30b16d83304d66a1b0a767f8c7f18eb305651416310b26c3ec3f32757d"
+      "bytes": 16973,
+      "sha256": "548d95080fa9e5d7fd785010ca4393bf7e72ff0cbce7f19f7a3fda207704da1a"
     },
     {
       "path": "README.md",
@@ -646,8 +646,28 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3668,
-      "sha256": "a81f91f990507e5077ff3e378d38fcfd208ff09b8d5fac7ea712c6095df31bd4"
+      "bytes": 4256,
+      "sha256": "4ee06c9c11410d490ab12ca79ee68dc2f3c9e79752a31b3619e00911da51f348"
+    },
+    {
+      "path": "frontend/app/Main.hs",
+      "bytes": 6828,
+      "sha256": "a8ac17d3751fab3df3d9bda25eb59af0dd0f75ae55cfced31afe7172fa79282a"
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Export.hs",
+      "bytes": 21109,
+      "sha256": "1d60c75d107d7536c4fe5d905421a46fba6bb84b87a894b13326b4d98706dccc"
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Json.hs",
+      "bytes": 2130,
+      "sha256": "f783d4858f372b7bfe4c158686cb1aad7af850602e813c5f71b10141ec3f3082"
+    },
+    {
+      "path": "frontend/src/GhcJvm/Frontend/Paths.hs",
+      "bytes": 405,
+      "sha256": "31b13474ecb875c9467c60c1e57981bdc8d5669757c8583a6f1cefcfd29f5c73"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -983,6 +1003,11 @@
       "path": "nix/d9c-attribution-probe-stimulus.nix",
       "bytes": 356,
       "sha256": "1dcb32ec778ab41cab595072380ae6788ff6424fa54c3723077645698d0ec8a2"
+    },
+    {
+      "path": "nix/ghc-jvm-frontend.nix",
+      "bytes": 1495,
+      "sha256": "5864608d4952baf19e4572aea0983a8a9f91a87e4e2e32dbd42f8f81b91cd840"
     },
     {
       "path": "nix/hackage-tarballs.nix",
@@ -37203,6 +37228,11 @@
       "path": "tests/docs/test_progress_report.py",
       "bytes": 10619,
       "sha256": "31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14"
+    },
+    {
+      "path": "tests/e2e/test_frontend.py",
+      "bytes": 10681,
+      "sha256": "9657b36d666e7afbafa42b7d7ee7fe5d21302fc2d10093a0c5408f12e54a752b"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
