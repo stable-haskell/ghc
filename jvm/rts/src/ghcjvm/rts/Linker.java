@@ -302,6 +302,12 @@ public final class Linker {
       case "lifted", "unlifted", "boxed" -> Abi.REP_REF;
       case "int", "int64" -> Abi.REP_INT;
       case "word", "word64" -> Abi.REP_WORD;
+      case "int8" -> Abi.REP_INT8;
+      case "int16" -> Abi.REP_INT16;
+      case "int32" -> Abi.REP_INT32;
+      case "word8" -> Abi.REP_WORD8;
+      case "word16" -> Abi.REP_WORD16;
+      case "word32" -> Abi.REP_WORD32;
       case "double" -> Abi.REP_DOUBLE;
       case "float" -> Abi.REP_FLOAT;
       default -> throw new IllegalArgumentException("representation " + rep);

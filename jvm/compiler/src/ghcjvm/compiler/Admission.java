@@ -180,7 +180,8 @@ public final class Admission {
     void reps(List<Rep> reps, String what) throws Refusal {
       for (Rep r : reps) {
         switch (r) {
-          case LIFTED, UNLIFTED, BOXED, INT, INT64, WORD, WORD64, DOUBLE -> {}
+          case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
+              FLOAT, DOUBLE -> {}
           default -> refuse(what + " representation " + r.name().toLowerCase() + " is not supported");
         }
       }
@@ -210,11 +211,11 @@ public final class Admission {
       switch (l.kind()) {
         case "number" -> {
           switch (l.type()) {
-            case "int", "int64", "word", "word64" -> {}
+            case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64" -> {}
             default -> refuse("literal of type " + l.type() + " is not supported");
           }
         }
-        case "char", "double" -> {}
+        case "char", "float", "double" -> {}
         default -> refuse("literal " + l.kind() + " is not supported");
       }
     }

@@ -1941,13 +1941,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 14101,
-      "sha256": "895102fd5fd8a9de83591b45550591e4ef8682554bea7feede200aff356b7721"
+      "bytes": 14229,
+      "sha256": "5a173a8b8b6c6af8b286dcec19198b36c1bed0656dbe76258f4fe4b8b92a9121"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 50125,
-      "sha256": "25fe4285da2378693709be66cbb1743bd55e13b13081ff29012b49abaa760db9"
+      "bytes": 50341,
+      "sha256": "14ae8d2e50832df5268473b497bd950c014b9f3697c8f9a0fe2cba06e26933e6"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -1961,8 +1961,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 8707,
-      "sha256": "dedfc82e7ccb3a0e11b2e18428fa635544b7c88df94bc6798996edd2c944db1f"
+      "bytes": 17900,
+      "sha256": "ee21bbbbfba8782e09eaf3960095043d4a7a1a71b85e372abcb99ad9e68542d2"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
@@ -2006,8 +2006,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 13717,
-      "sha256": "0c7f4e12327bd387f77437b10965ca53218f16fffd60a1b817c67178487dea01"
+      "bytes": 13941,
+      "sha256": "94611d36de238c474e703d0aabf9544e2644e13adf4b809fa7013141f526cd9a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",

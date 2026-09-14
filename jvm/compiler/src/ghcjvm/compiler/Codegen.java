@@ -1214,11 +1214,13 @@ final class Codegen {
   static Val literal(Lit l) throws Failure {
     return switch (l.kind()) {
       case "number" -> switch (l.type()) {
-        case "int", "int64" -> new Val(null, Long.parseLong(l.value()));
-        case "word", "word64" -> new Val(null, Long.parseUnsignedLong(l.value()));
+        // Sized values are canonical (Primops); a document's value is in range for its type.
+        case "int", "int8", "int16", "int32", "int64" -> new Val(null, Long.parseLong(l.value()));
+        case "word", "word8", "word16", "word32", "word64" -> new Val(null, Long.parseUnsignedLong(l.value()));
         default -> throw new Failure("literal type " + l.type());
       };
       case "char" -> new Val(null, Long.parseLong(l.value()));
+      case "float" -> new Val(null, Long.parseLong(l.bits(), 16));
       case "double" -> new Val(null, Long.parseUnsignedLong(l.bits(), 16));
       default -> throw new Failure("literal " + l.kind());
     };
