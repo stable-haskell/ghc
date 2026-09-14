@@ -37011,13 +37011,13 @@
     },
     {
       "path": "scripts/update_hashes.py",
-      "bytes": 2999,
-      "sha256": "9ddebb0f9301dbb816177ee879a385f1e8eb2b45db105bc4b64bf99c11d1cc14"
+      "bytes": 3184,
+      "sha256": "654380dd53779f395020dcfaf8c4cdab3d248bcfb1baf4fccd3255c3d013ab5f"
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 16198,
-      "sha256": "7b2074df0d81a4e72f677ee2c305a4e5b1e41087d0f9c3e05f9f754cdb955fbc"
+      "bytes": 16380,
+      "sha256": "03eee2cedc81ff5082765b1ec9db4e7bbec08d8c90272887a829734d03c375f6"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
@@ -37881,8 +37881,8 @@
     },
     {
       "path": "tests/foundation/test_validate_handoff_walk.py",
-      "bytes": 7497,
-      "sha256": "3807eb7f51c836522c1420730125a9de83b67288b75524c31467b9a6211133bd"
+      "bytes": 9362,
+      "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

@@ -27,6 +27,10 @@ SKIP_DIR_NAMES = {
     ".git",
     ".worktrees",
     ".agent-runs",
+    # Agent-tool state, including isolated agents' worktrees under
+    # .claude/worktrees/; ignored by git and never tracked. Mirrors
+    # scripts/update_hashes.py.
+    ".claude",
     ".direnv",
     ".cache",
     ".idea",

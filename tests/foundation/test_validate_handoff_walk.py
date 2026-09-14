@@ -123,6 +123,43 @@ class WalkPrunesTests(unittest.TestCase):
                 "outside skip names: it is descending into .cache or "
                 ".worktrees")
 
+    def test_an_agent_tool_worktree_is_not_walked(self) -> None:
+        """Regression, 2026-09-14, periodic review at c6d5c74d. An isolated
+        agent's worktree lives at `.claude/worktrees/<id>/`, inside the
+        repository directory and ignored by git. `make validate` walked it and
+        failed on that agent's deliberately invalid negative fixture
+        (`jstg2/fixtures/V1.1.neg.byte-order-mark.json`), so the gate depended
+        on another session's untracked files. Same synthetic-tree method as
+        the test above.
+        """
+        import os
+        import re
+        import subprocess
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "keep").mkdir()
+            for i in range(3):
+                (root / "keep" / f"f{i}.txt").write_text("x\n")
+            agent = root / ".claude" / "worktrees" / "agent-x" / "fixtures"
+            agent.mkdir(parents=True)
+            for i in range(7):
+                (agent / f"neg{i}.json").write_bytes(b"\xef\xbb\xbf{}")
+            env = dict(os.environ, VALIDATE_HANDOFF_TIMING="1",
+                       VALIDATE_HANDOFF_ROOT=str(root),
+                       PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, str(SRC)], cwd=str(ROOT),
+                               capture_output=True, text=True, env=env)
+            m = re.search(r"iter_repo_files-walk:.*?yielded=(\d+)",
+                          r.stdout + r.stderr)
+            self.assertIsNotNone(
+                m, f"the walk no longer reports its yield:\n{(r.stdout + r.stderr)[-400:]}")
+            self.assertEqual(
+                int(m.group(1)), 3,
+                f"the walk yielded {m.group(1)} of 10 files in a tree with 3 "
+                "outside .claude: it is descending into an agent worktree")
+
 
 class HandoffPathSetTests(unittest.TestCase):
     """Periodic review 928, M6. The two branches of iter_handoff_paths
