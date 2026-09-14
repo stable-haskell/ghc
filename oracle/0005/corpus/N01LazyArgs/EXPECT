@@ -1,0 +1,37 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N01LazyArgs.entry",
+        "-O0",
+        "{modules}"
+      ],
+      "diagnostic": "N01LazyArgs.entry is refused: let-bound closure entry_sat#0 is updatable",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N01LazyArgs.entry",
+        "-O1",
+        "{modules}"
+      ],
+      "diagnostic": "N01LazyArgs.entry is refused: let-bound closure entry_sat#0 is single-entry",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    }
+  },
+  "mutation": null
+}

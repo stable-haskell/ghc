@@ -1,0 +1,36 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "run",
+        "{jar}",
+        "N09OtherAbi.entry",
+        "7"
+      ],
+      "diagnostic": "N09OtherAbi.link.json: built for RTS ABI ghc-jvm-rts-0.1-other",
+      "phase": "link",
+      "status": 3,
+      "tool": "launcher"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "run",
+        "{jar}",
+        "N09OtherAbi.entry",
+        "7"
+      ],
+      "diagnostic": "N09OtherAbi.link.json: built for RTS ABI ghc-jvm-rts-0.1-other",
+      "phase": "link",
+      "status": 3,
+      "tool": "launcher"
+    }
+  },
+  "mutation": {
+    "args": {
+      "rts_abi": "ghc-jvm-rts-0.1-other"
+    },
+    "name": "manifest-other-rts-abi"
+  }
+}

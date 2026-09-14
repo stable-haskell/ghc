@@ -1,0 +1,40 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "run",
+        "{jar}",
+        "N09DropIdentity.entry",
+        "7"
+      ],
+      "diagnostic": "link refused: missing identity N09DropIdentityLib.scale",
+      "phase": "link",
+      "status": 3,
+      "tool": "launcher"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "run",
+        "{jar}",
+        "N09DropIdentity.entry",
+        "7"
+      ],
+      "diagnostic": "link refused: missing identity N09DropIdentityLib.scale",
+      "phase": "link",
+      "status": 3,
+      "tool": "launcher"
+    }
+  },
+  "mutation": {
+    "args": {
+      "module": "N09DropIdentityLib",
+      "names": [
+        "scale",
+        "$wscale"
+      ]
+    },
+    "name": "manifest-drop-identity"
+  }
+}

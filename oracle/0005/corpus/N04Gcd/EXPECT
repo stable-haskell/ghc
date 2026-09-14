@@ -1,0 +1,37 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N04Gcd.entry",
+        "-O0",
+        "{modules}"
+      ],
+      "diagnostic": "N04Gcd.entry is refused: value GHC.Internal.Real.$fIntegralInt from unit ghc-internal is not in the program",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N04Gcd.entry",
+        "-O1",
+        "{modules}"
+      ],
+      "diagnostic": "N04Gcd.entry is refused: call of GHC.Internal.Bignum.Backend.Native.bignat_gcd_word_word from unit ghc-internal",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    }
+  },
+  "mutation": null
+}

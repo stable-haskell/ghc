@@ -1,0 +1,42 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "a document nests too deeply to compile",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    },
+    "-O1": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "a document nests too deeply to compile",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    }
+  },
+  "mutation": {
+    "args": {
+      "binding": "entry",
+      "depth": 50000,
+      "module": "N11DeepDocument"
+    },
+    "name": "deepen-document"
+  }
+}

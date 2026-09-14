@@ -1,0 +1,37 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N08WideBinding.entry",
+        "-O0",
+        "{modules}"
+      ],
+      "diagnostic": "N08WideBinding.wide#0 is refused: more arguments than registers (32 per lane)",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N08WideBinding.entry",
+        "-O1",
+        "{modules}"
+      ],
+      "diagnostic": "N08WideBinding.wide is refused: more arguments than registers (32 per lane)",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    }
+  },
+  "mutation": null
+}

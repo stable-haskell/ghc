@@ -1,0 +1,42 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "call of N10StaleDocumentLib.scale passes representations [word], and the binding takes [int]",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    },
+    "-O1": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "call of N10StaleDocumentLib.scale passes representations [word], and the binding takes [int]",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    }
+  },
+  "mutation": {
+    "args": {
+      "take": [
+        "N10StaleDocument"
+      ]
+    },
+    "name": "stale-document"
+  }
+}

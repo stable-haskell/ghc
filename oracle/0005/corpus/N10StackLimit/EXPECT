@@ -1,0 +1,35 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "run",
+        "--stack-limit",
+        "1000",
+        "{jar}",
+        "N10StackLimit.entry",
+        "100000"
+      ],
+      "diagnostic": "fault: stack limit exceeded: 1000 slots per lane",
+      "phase": "fault",
+      "status": 4,
+      "tool": "launcher"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "run",
+        "--stack-limit",
+        "1000",
+        "{jar}",
+        "N10StackLimit.entry",
+        "100000"
+      ],
+      "diagnostic": "fault: stack limit exceeded: 1000 slots per lane",
+      "phase": "fault",
+      "status": 4,
+      "tool": "launcher"
+    }
+  },
+  "mutation": null
+}
