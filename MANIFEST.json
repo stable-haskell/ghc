@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8032,
+  "file_count": 8033,
   "files": [
     {
       "path": ".envrc",
@@ -38993,6 +38993,11 @@
       "path": "tests/goal0005/test_expected.py",
       "bytes": 3552,
       "sha256": "c00e619c93ab070095ef10fe4ec9d062468cce08cc8a8d3835d19b75a31926f7"
+    },
+    {
+      "path": "tests/goal0005/test_order.py",
+      "bytes": 7212,
+      "sha256": "b624c63e10f829fd8df22daef04ac5ded9a0af8ca0a0d47d65b1c9f10243c21b"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
