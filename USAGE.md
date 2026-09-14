@@ -92,6 +92,35 @@ without the export hook. It refuses `-fobject-determinism`, `-prof`, `-g`,
 | 2 | usage error or refused flag |
 | 3 | a module failed to serialize or produced no document |
 
+## Goal 0005 tooling
+
+These tools read JSTG v2 documents and never run the compiler.
+`make goal0005-tests` runs their tests. `docs/testing/GOAL-0005-FREEZE.md`
+fixes their rules.
+
+```sh
+python3 scripts/goal0005_classify.py --entry M.entry --reference REF.json \
+    --level -O0 DOC.jstg.json... --level -O1 DOC.jstg.json...
+python3 scripts/goal0005_audit.py --entry M.entry \
+    --level -O0 DOC.jstg.json... MANIFEST.link.json... --level -O1 DOC.jstg.json... MANIFEST.link.json...
+python3 scripts/goal0005_expected.py --write | --check
+```
+
+- **Classifier** (freeze §7.1, §7.5, §7.6): prints one JSON verdict. For each
+  level it gives the feature vector, the categories whose predicates hold, the
+  local known functions and the well-formedness errors. `REF.json` maps each
+  level to a pragma-free reference module's `opt_flags`. Exit status: 0
+  classified; 2 usage; 3 a document refused (wrong `opt`, differing
+  `opt_flags`, no entry).
+- **Audit** (freeze §7.8): prints every out-of-scope form in a reachable
+  binding that its link manifest does not record as refused. Exit status: 0
+  none; 1 a violation; 2 usage.
+- **Capture** (freeze §7.4): the oracle `ghc` builds each positive program in
+  `oracle/0005/corpus/` at both levels and runs it. `--write` refuses before
+  writing anything if an output exists, an `ARGS` is not a signed 64-bit
+  integer, or a module carries an `OPTIONS` pragma. `--check` compares. Exit
+  status: 0 success; 1 refused or different.
+
 ## Corpus expected outputs
 
 ```sh

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8026,
+  "file_count": 8032,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 18336,
-      "sha256": "48172c10b5aeaec5bff3c264b85ba3f1182a38e0aa1810c4432f32235e73b763"
+      "bytes": 18707,
+      "sha256": "88a06ea51f31a230c5e32fe5ed97ba63be925f932e557b0cad3fc05c922cd3e6"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 3782,
-      "sha256": "ade82347d4ea9a6dc03c84855a3c987e1d27265cd637761d8a2c61bdde8db0fc"
+      "bytes": 5261,
+      "sha256": "9745322a72a17b95d0dd270d3e83ec1ce53d373a8fa9621bb0a2bac6135641bc"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -37970,6 +37970,21 @@
       "sha256": "958f0b79f3a82ae383df1e76e5a81b907da0c9a0d18ed22ecfd06ab69c7ee507"
     },
     {
+      "path": "scripts/goal0005_audit.py",
+      "bytes": 8438,
+      "sha256": "20b9fa8d8a8804cf6ecd72cfb5713c3e0780f574cea7937ec8682449d51693c7"
+    },
+    {
+      "path": "scripts/goal0005_classify.py",
+      "bytes": 24183,
+      "sha256": "58a7f0e4faa11a9cf358717a2535c69b7f7a2526cc4ef8a7ac6787d9ddb92246"
+    },
+    {
+      "path": "scripts/goal0005_expected.py",
+      "bytes": 5382,
+      "sha256": "f0debe6dfa4e5a3fbbfb533d44d5ef0b5eb1f2dd644d8883ece1564c75585989"
+    },
+    {
       "path": "scripts/goal0022_expected.py",
       "bytes": 4029,
       "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
@@ -38963,6 +38978,21 @@
       "path": "tests/foundation/test_validate_handoff_walk.py",
       "bytes": 9362,
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
+    },
+    {
+      "path": "tests/goal0005/test_audit.py",
+      "bytes": 4313,
+      "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
+    },
+    {
+      "path": "tests/goal0005/test_classify.py",
+      "bytes": 9272,
+      "sha256": "d2ee5bb6ed630204c9cbbdd1e1ca179e00aa023d31ff1fbe26fca00d6c45596a"
+    },
+    {
+      "path": "tests/goal0005/test_expected.py",
+      "bytes": 3552,
+      "sha256": "c00e619c93ab070095ef10fe4ec9d062468cce08cc8a8d3835d19b75a31926f7"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

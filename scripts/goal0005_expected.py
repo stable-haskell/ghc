@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Capture or check Goal 0005's expected outputs from the oracle alone.
+
+docs/testing/GOAL-0005-FREEZE.md §7.1 and §7.4. Expected outputs come only
+from the oracle `ghc` binary bound in `artifacts/native-ghc/manifest.json`.
+For each positive program `oracle/0005/corpus/<P>/` (one whose `CATEGORY`
+starts with `P`) and each level, this copies the program's sources to a
+scratch directory, builds its native harness `Main.hs` with `ghc --make
+<level>` and no other flag, runs it with `ARGS`, and takes its standard
+output.
+
+  --write  record `oracle/0005/expected/<P><level>.out` for every positive
+           program; refuses before building or writing anything if any of
+           those files already exists, because expected outputs are protected
+           once frozen.
+  --check  rebuild and compare with the recorded outputs; exit 1 on a
+           difference or a missing file.
+
+Before any build it checks, for every positive program: `ARGS` is a decimal
+integer in the signed 64-bit range, and no module carries an `OPTIONS` or
+`OPTIONS_GHC` pragma (case-insensitive). A native run that does not exit 0
+fails the capture.
+
+Run inside `nix develop`, which puts the C toolchain the oracle names on PATH.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import procgroup  # noqa: E402  -- a timeout ends the whole process group
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "oracle" / "0005" / "corpus"
+EXPECTED = ROOT / "oracle" / "0005" / "expected"
+LEVELS = ("-O0", "-O1")
+TIMEOUT = 600
+ARGS_RE = re.compile(r"-?(0|[1-9][0-9]*)")
+PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
+INT64 = (-(2 ** 63), 2 ** 63 - 1)
+
+
+def oracle_ghc() -> Path:
+    path = json.loads((ROOT / "artifacts" / "native-ghc" / "manifest.json").read_text(encoding="utf-8"))["nix_output_path"]
+    return Path(path) / "bin" / "ghc"
+
+
+def positive_programs() -> list[Path]:
+    out = []
+    for p in sorted(q for q in CORPUS.iterdir() if q.is_dir()) if CORPUS.is_dir() else []:
+        category = (p / "CATEGORY").read_text(encoding="utf-8").strip() if (p / "CATEGORY").is_file() else ""
+        if category.startswith("P"):
+            out.append(p)
+    return out
+
+
+def admission_errors(program: Path) -> list[str]:
+    errors = []
+    args_file = program / "ARGS"
+    text = args_file.read_text(encoding="utf-8").strip() if args_file.is_file() else ""
+    if not ARGS_RE.fullmatch(text) or not INT64[0] <= int(text) <= INT64[1]:
+        errors.append(f"{program.name}: ARGS {text!r} is not a signed 64-bit decimal integer")
+    for src in sorted(program.glob("*.hs")):
+        if src.name != "Main.hs" and PRAGMA_RE.search(src.read_text(encoding="utf-8", errors="replace")):
+            errors.append(f"{program.name}: {src.name} carries an OPTIONS pragma")
+    return errors
+
+
+def native_output(program: Path, level: str) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for src in program.glob("*.hs"):
+            shutil.copy(src, work / src.name)
+        build = procgroup.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
+                              cwd=work, timeout=TIMEOUT)
+        if build.returncode != 0:
+            raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
+        arg = (program / "ARGS").read_text(encoding="utf-8").strip()
+        run = procgroup.run([str(work / "prog"), arg], cwd=work, timeout=TIMEOUT, text=False)
+        if run.returncode != 0:
+            raise RuntimeError(f"{program.name} {level}: native run exited {run.returncode}")
+        return run.stdout
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    programs = positive_programs()
+    if not programs:
+        print("no positive programs found", file=sys.stderr)
+        return 1
+    errors = [e for p in programs for e in admission_errors(p)]
+    for e in errors:
+        print(e, file=sys.stderr)
+    if errors:
+        return 1
+    EXPECTED.mkdir(parents=True, exist_ok=True)
+    targets = [(p, level, EXPECTED / f"{p.name}{level}.out") for p in programs for level in LEVELS]
+    if args.write:
+        frozen = [t for _, _, t in targets if t.exists()]
+        for t in frozen:
+            print(f"refusing to replace {t.relative_to(ROOT)}", file=sys.stderr)
+        if frozen:
+            return 1
+    failed = 0
+    for program, level, target in targets:
+        out = native_output(program, level)
+        if args.write:
+            target.write_bytes(out)
+            print(f"{target.relative_to(ROOT)}: {out.decode().strip()}")
+        else:
+            recorded = target.read_bytes() if target.exists() else None
+            ok = recorded == out
+            failed += not ok
+            print(f"{program.name} {level}: {'same' if ok else 'DIFFERENT'} ({out.decode().strip()})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,553 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Goal 0005 classifier: categories, feature vectors and well-formed input.
+
+docs/testing/GOAL-0005-FREEZE.md §7.1, §7.5 and §7.6. It reads only JSTG v2
+documents (docs/spec/JSTG-V2.md), one set per optimisation level, and never
+runs a compiler.
+
+  goal0005_classify.py --entry Module.entry --reference REF.json
+      --level -O0 DOC.jstg.json... --level -O1 DOC.jstg.json...
+
+prints one canonical JSON verdict: for each level the feature vector, the
+§7.2 categories whose predicates hold, the local known functions, and every
+well-formedness error; and the categories that hold at both levels.
+`REF.json` maps each level to the `opt_flags` of a pragma-free reference
+module built at that level.
+
+Exit status: 0 the documents classify (a verdict is printed, even with
+errors in it); 2 usage; 3 a document is refused (wrong `opt`, `opt_flags`
+that differ from the reference, a missing entry).
+
+Uncovered dimensions (freeze §2): the classifier reads documents, not
+sources, so a pragma is found by `scan_pragmas` over the sources, and an
+unboxed sum that unarises into a tuple is recognised only from the source
+(`sum_in_source`). Reachability follows `app` functions, `var` arguments and
+constructor right-hand-side arguments; it does not model evaluation order.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+LEVELS = ("-O0", "-O1")
+
+# --- §7.1 well-formed input ------------------------------------------------
+
+INT_DIVISION = {"quotInt#", "remInt#", "quotRemInt#", "quotWord#", "remWord#", "quotRemWord#",
+                "quotInt8#", "remInt8#", "quotInt16#", "remInt16#", "quotInt32#", "remInt32#",
+                "quotInt64#", "remInt64#", "quotWord8#", "remWord8#", "quotWord16#", "remWord16#",
+                "quotWord32#", "remWord32#", "quotWord64#", "remWord64#"}
+SHIFTS = {"uncheckedIShiftL#": 64, "uncheckedIShiftRA#": 64, "uncheckedIShiftRL#": 64,
+          "uncheckedShiftL#": 64, "uncheckedShiftRL#": 64}
+LITERAL_ONLY_FP = {"/##", "divideFloat#", "sqrtDouble#", "sqrtFloat#",
+                   "double2Int#", "double2Word#", "float2Int#", "float2Word#",
+                   "decodeDouble_Int64#", "decodeFloat_Int#"}
+BOUNDED_FP = {"+##", "-##", "*##", "plusFloat#", "minusFloat#", "timesFloat#"}
+INT_TO_FP = {"int2Double#", "word2Double#", "int2Float#", "word2Float#"}
+
+# --- §7.2 category vocabulary ----------------------------------------------
+
+P01_PRIMOPS = {"+#", "-#", "*#", "==#", "/=#", "<#", "<=#", ">#", ">=#", "negateInt#",
+               "plusWord#", "minusWord#", "timesWord#", "eqWord#", "neWord#", "ltWord#", "leWord#",
+               "gtWord#", "geWord#", "and#", "or#", "xor#", "not#", "andI#", "orI#", "xorI#", "notI#",
+               "eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#", "ord#", "chr#",
+               "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
+               "uncheckedShiftL#", "uncheckedShiftRL#", "int2Word#", "word2Int#",
+               "quotInt#", "remInt#", "quotWord#", "remWord#"}
+P02_PRIMOPS = {"+##", "-##", "*##", "/##", "sqrtDouble#", "negateDouble#", "fabsDouble#",
+               "==##", "/=##", "<##", "<=##", ">##", ">=##",
+               "plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#", "sqrtFloat#", "negateFloat#",
+               "fabsFloat#", "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#",
+               "int2Double#", "word2Double#", "int2Float#", "word2Float#",
+               "castDoubleToWord64#", "castFloatToWord32#", "castWord64ToDouble#", "castWord32ToFloat#"}
+NARROW_REPS = {"int8", "int16", "int32", "int64", "word8", "word16", "word32", "word64"}
+
+
+def literal_bounded(lit: dict) -> bool:
+    """A `double` or `float` literal of magnitude at most 2^53 (freeze §7.1).
+
+    Read from the IEEE 754 bit pattern with integer arithmetic only: a binary
+    serialiser such as `struct` is forbidden in this tree (JSTG-V1 R1.6,
+    patches/ghc/jstg/test_single_model.py). Infinities and NaNs are not bounded.
+    """
+    if lit.get("l") == "double":
+        bits, exp_bits, frac_bits, bias = int(lit["bits"], 16), 11, 52, 1023
+    elif lit.get("l") == "float":
+        bits, exp_bits, frac_bits, bias = int(lit["bits"], 16), 8, 23, 127
+    else:
+        return False
+    exponent = (bits >> frac_bits) & ((1 << exp_bits) - 1)
+    fraction = bits & ((1 << frac_bits) - 1)
+    if exponent == (1 << exp_bits) - 1:
+        return False                      # infinity or NaN
+    if exponent == 0:
+        return True                       # zero or subnormal
+    power = exponent - bias               # magnitude in [2^power, 2^(power+1))
+    return power < 53 or (power == 53 and fraction == 0)
+
+
+def canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def bucket(n: int) -> str:
+    return "0" if n == 0 else "1" if n == 1 else "many"
+
+
+class Refused(Exception):
+    pass
+
+
+# --- documents -------------------------------------------------------------
+
+class Program:
+    """The documents of one level: top-level bindings by identity key."""
+
+    def __init__(self, docs: list[dict], level: str, reference_flags: list[str]):
+        self.docs = docs
+        self.unit = None
+        self.modules: dict[str, dict] = {}
+        self.top: dict[str, tuple[str, dict]] = {}      # key -> (module, BIND or string item)
+        self.constructors: dict[str, dict] = {}
+        self.externals: dict[str, dict] = {}
+        for d in docs:
+            if d.get("opt") != level:
+                raise Refused(f"{d['module']['name']}: opt is {d.get('opt')}, built at {level}")
+            if d.get("opt_flags") != reference_flags:
+                raise Refused(f"{d['module']['name']}: opt_flags differ from the reference at {level}")
+            name = d["module"]["name"]
+            self.unit = d["module"]["unit"]
+            self.modules[name] = d
+            for item in d["bindings"]:
+                if item["kind"] == "bind":
+                    for b in item["binds"]:
+                        self.top[canonical(b["binder"]["id"])] = (name, {"bind": b, "rec": item["rec"]})
+                else:
+                    self.top[canonical(item["binder"]["id"])] = (name, {"string": item})
+            for c in d["constructors"]:
+                self.constructors[canonical(c["id"])] = c
+            for e in d["externals"]:
+                self.externals[canonical(e["id"])] = e
+
+    def is_program(self, ident: dict) -> bool:
+        return ident.get("unit") == self.unit and ident.get("module") in self.modules
+
+    def entry(self, module: str, name: str) -> str:
+        for key, (mod, item) in self.top.items():
+            ident = json.loads(key)
+            if mod == module and ident.get("name") == name and "ord" not in ident:
+                return key
+        raise Refused(f"no binding {module}.{name}")
+
+
+# --- traversal ---------------------------------------------------------------
+
+def arity(rhs: dict) -> int:
+    return len(rhs["args"]) if rhs.get("kind") == "closure" else 0
+
+
+class Walk:
+    """Collects the facts of the bindings reachable from one entry."""
+
+    def __init__(self, prog: Program):
+        self.p = prog
+        self.reachable: list[str] = []
+        self.primops: set[str] = set()
+        self.reps: set[str] = set()
+        self.alt_types: set[str] = set()
+        self.tail_calls = 0
+        self.nontail_calls = 0
+        self.self_tail = 0
+        self.self_nontail = 0
+        self.joins = 0
+        self.rec_joins = 0
+        self.multi_returns = 0
+        self.default_alts = 0
+        self.lit_alts = 0
+        self.data_alts = 0
+        self.cons_built: dict[str, set[str]] = {"same": set(), "module": set(), "unit": set()}
+        self.cons_matched: dict[str, set[str]] = {"same": set(), "module": set(), "unit": set()}
+        self.lkf: set[str] = set()
+        self.largest_local_group = 0
+        self.modules_used: set[str] = set()
+        self.wellformed: list[str] = []
+        self.ops_with_args: list[tuple[str, list, dict]] = []   # (primop, args, local-def-map)
+
+    # owner of a constructor relative to the binding's module
+    def owner(self, con: dict, module: str) -> str:
+        if con.get("module") == module and con.get("unit") == self.p.unit:
+            return "same"
+        if self.p.is_program(con):
+            return "module"
+        return "unit"
+
+    def run(self, entry_key: str) -> None:
+        work = [entry_key]
+        seen = set()
+        while work:
+            key = work.pop()
+            if key in seen:
+                continue
+            seen.add(key)
+            self.reachable.append(key)
+            module, item = self.p.top[key]
+            self.modules_used.add(module)
+            if "string" in item:
+                self.reps.update(item["string"]["binder"]["reps"])
+                continue
+            bind = item["bind"]
+            self.reps.update(bind["binder"]["reps"])
+            rhs = bind["rhs"]
+            refs: list[dict] = []
+            if rhs["kind"] == "closure":
+                for a in rhs["args"]:
+                    self.reps.update(a["reps"])
+                self.local_known_functions(rhs["body"])
+                defs: dict[str, object] = {}
+                self.expr(rhs["body"], True, key, module, refs, defs)
+            else:
+                self.cons_built[self.owner(rhs["con"], module)].add(canonical(rhs["con"]))
+                for a in rhs["args"]:
+                    if "var" in a:
+                        refs.append(a["var"])
+            for r in refs:
+                if self.p.is_program(r) and canonical(r) in self.p.top:
+                    work.append(canonical(r))
+
+    def expr(self, e: dict, tail: bool, self_key: str, module: str, refs: list, defs: dict) -> None:
+        kind = e["e"]
+        if kind == "app":
+            f = e["fun"]
+            for a in e["args"]:
+                self.arg(a, refs)
+            if self.p.is_program(f) and canonical(f) in self.p.top:
+                refs.append(f)
+                callee = self.p.top[canonical(f)][1]
+                if "bind" in callee and arity(callee["bind"]["rhs"]) == len(e["args"]) and e["args"]:
+                    if canonical(f) == self_key:
+                        if tail:
+                            self.self_tail += 1
+                        else:
+                            self.self_nontail += 1
+                    elif tail:
+                        self.tail_calls += 1
+                    else:
+                        self.nontail_calls += 1
+        elif kind == "lit":
+            pass
+        elif kind == "con":
+            con = e["con"]
+            desc = self.p.constructors.get(canonical(con), {})
+            if desc.get("unboxed") == "tuple":
+                if tail:
+                    self.multi_returns += 1
+            else:
+                self.cons_built[self.owner(con, module)].add(canonical(con))
+            for a in e["args"]:
+                self.arg(a, refs)
+        elif kind == "op":
+            op = e["op"]
+            if op["k"] == "primop":
+                self.primops.add(op["name"])
+                self.ops_with_args.append((op["name"], e["args"], dict(defs)))
+            self.reps.update(e.get("result_reps", []))
+            for a in e["args"]:
+                self.arg(a, refs)
+        elif kind == "case":
+            self.expr(e["scrut"], False, self_key, module, refs, defs)
+            self.reps.update(e["binder"]["reps"])
+            at = e["alt_type"]
+            self.alt_types.add(at["t"])
+            if at["t"] == "multi":
+                self.multi_returns += 0  # consumption is counted at the producing return
+            # a case binder of a primop result: remember what defined it
+            if e["scrut"]["e"] == "op" and e["binder"]["reps"]:
+                defs[canonical(e["binder"]["id"])] = e["scrut"]
+            elif e["scrut"]["e"] == "lit":
+                defs[canonical(e["binder"]["id"])] = e["scrut"]
+            for alt in e["alts"]:
+                c = alt["con"]["c"]
+                if c == "default":
+                    self.default_alts += 1
+                elif c == "lit":
+                    self.lit_alts += 1
+                else:
+                    self.data_alts += 1
+                    con = alt["con"]["con"]
+                    if self.p.constructors.get(canonical(con), {}).get("unboxed") != "tuple":
+                        self.cons_matched[self.owner(con, module)].add(canonical(con))
+                for b in alt["binders"]:
+                    self.reps.update(b["reps"])
+                self.expr(alt["rhs"], tail, self_key, module, refs, defs)
+        elif kind in ("let", "let-no-escape"):
+            if kind == "let-no-escape":
+                self.joins += len(e["binds"])
+                if e["rec"]:
+                    self.rec_joins += len(e["binds"])
+            for b in e["binds"]:
+                self.reps.update(b["binder"]["reps"])
+                rhs = b["rhs"]
+                if rhs["kind"] == "closure":
+                    for a in rhs["args"]:
+                        self.reps.update(a["reps"])
+                    # A join body is in the tail position of its let; a local
+                    # function body is the tail of that function. Self-recursion
+                    # (P08) stays about the enclosing top-level binding.
+                    body_tail = tail if kind == "let-no-escape" else True
+                    self.expr(rhs["body"], body_tail, self_key, module, refs, defs)
+                else:
+                    self.cons_built[self.owner(rhs["con"], module)].add(canonical(rhs["con"]))
+                    for a in rhs["args"]:
+                        self.arg(a, refs)
+            self.expr(e["body"], tail, self_key, module, refs, defs)
+        elif kind == "tick":
+            self.expr(e["body"], tail, self_key, module, refs, defs)
+
+    def arg(self, a: dict, refs: list) -> None:
+        if "var" in a:
+            refs.append(a["var"])
+
+    # --- §7.6 local known functions ---------------------------------------
+
+    def local_known_functions(self, body: dict) -> None:
+        """The largest set of `let` closures meeting freeze §7.6, in one top-level body."""
+        candidates: dict[str, dict] = {}     # key -> closure rhs
+        joins: dict[str, dict] = {}
+        groups: list[list[str]] = []
+        uses: dict[str, list[tuple[str, object]]] = {}   # key -> [(kind, detail)]
+
+        def note(key: str, kind: str, detail=None) -> None:
+            uses.setdefault(key, []).append((kind, detail))
+
+        def visit(e: dict, owner_free: None = None) -> None:
+            k = e["e"]
+            if k == "app":
+                note(canonical(e["fun"]), "app", len(e["args"]))
+                for a in e["args"]:
+                    if "var" in a:
+                        note(canonical(a["var"]), "arg")
+            elif k == "con":
+                for a in e["args"]:
+                    if "var" in a:
+                        note(canonical(a["var"]), "field")
+            elif k == "op":
+                for a in e["args"]:
+                    if "var" in a:
+                        note(canonical(a["var"]), "arg")
+            elif k == "case":
+                visit(e["scrut"])
+                for alt in e["alts"]:
+                    visit(alt["rhs"])
+            elif k in ("let", "let-no-escape"):
+                if k == "let" and e["rec"]:
+                    groups.append([canonical(b["binder"]["id"]) for b in e["binds"]])
+                for b in e["binds"]:
+                    key = canonical(b["binder"]["id"])
+                    rhs = b["rhs"]
+                    if rhs["kind"] == "closure":
+                        if k == "let-no-escape":
+                            joins[key] = rhs
+                        elif rhs["update"] == "reentrant" and rhs["args"]:
+                            candidates[key] = rhs
+                        for fv in rhs["free"]:
+                            note(canonical(fv), "free", key)
+                        visit(rhs["body"])
+                    else:
+                        for a in rhs["args"]:
+                            if "var" in a:
+                                note(canonical(a["var"]), "field")
+                visit(e["body"])
+            elif k == "tick":
+                visit(e["body"])
+
+        visit(body)
+        chosen = set(candidates)
+        changed = True
+        while changed:
+            changed = False
+            for key in sorted(chosen):
+                n = len(candidates[key]["args"])
+                ok = True
+                for kind, detail in uses.get(key, []):
+                    if kind == "app" and detail == n:
+                        continue
+                    if kind == "free" and (detail in joins or detail in chosen or detail == key):
+                        continue
+                    ok = False
+                    break
+                if not ok:
+                    chosen.discard(key)
+                    changed = True
+        self.lkf.update(chosen)
+        for g in groups:
+            self.largest_local_group = max(self.largest_local_group, len([k for k in g if k in chosen]))
+
+    # --- §7.1 well-formedness ---------------------------------------------
+
+    def check_wellformed(self) -> None:
+        for name, args, defs in self.ops_with_args:
+            lits = [a.get("lit") for a in args]
+            if name in INT_DIVISION:
+                divisor = lits[1] if len(lits) > 1 else None
+                if not divisor or divisor.get("l") != "number" or divisor.get("value") in ("0", "-1"):
+                    self.wellformed.append(f"{name}: divisor is not a literal other than 0 and -1")
+            if name in SHIFTS:
+                count = args[1] if len(args) > 1 else {}
+                lit = count.get("lit")
+                if lit:
+                    if not (lit.get("l") == "number" and 0 <= int(lit["value"]) < SHIFTS[name]):
+                        self.wellformed.append(f"{name}: literal shift count out of range")
+                elif not self.masked(count, defs, SHIFTS[name] - 1):
+                    self.wellformed.append(f"{name}: shift count is neither a literal nor masked")
+            if name in LITERAL_ONLY_FP and any(l is None for l in lits):
+                self.wellformed.append(f"{name}: takes a non-literal operand")
+            if name in BOUNDED_FP:
+                for a in args:
+                    if not self.bounded(a, defs, 1):
+                        self.wellformed.append(f"{name}: operand is not bounded by freeze §7.1")
+                        break
+
+    def masked(self, arg: dict, defs: dict, mask: int) -> bool:
+        d = defs.get(canonical(arg.get("var", {})))
+        if not d or d.get("e") != "op" or d["op"].get("name") not in ("andI#", "and#"):
+            return False
+        return any(a.get("lit", {}).get("value") == str(mask) for a in d["args"])
+
+    def bounded(self, arg: dict, defs: dict, depth: int) -> bool:
+        lit = arg.get("lit")
+        if lit:
+            return literal_bounded(lit)
+        d = defs.get(canonical(arg.get("var", {})))
+        if not d or d.get("e") != "op":
+            return False
+        name = d["op"].get("name")
+        if name in INT_TO_FP:
+            return True
+        if name in BOUNDED_FP and depth > 0:
+            return all(self.bounded(a, defs, depth - 1) for a in d["args"])
+        return False
+
+    # --- vector and categories -------------------------------------------
+
+    def vector(self) -> dict:
+        return {
+            "primops": sorted(self.primops),
+            "reps": sorted(self.reps),
+            "alt_types": sorted(self.alt_types),
+            "known_tail_calls": bucket(self.tail_calls + self.self_tail),
+            "known_nontail_calls": bucket(self.nontail_calls + self.self_nontail),
+            "join_points": bucket(self.joins),
+            "recursive_join_points": bucket(self.rec_joins),
+            "local_known_functions": bucket(len(self.lkf)),
+            "largest_local_group": bucket(self.largest_local_group),
+            "multi_value_returns": bucket(self.multi_returns),
+            "constructors_same_module": bucket(len(self.cons_built["same"] | self.cons_matched["same"])),
+            "constructors_other_module": bucket(len(self.cons_built["module"] | self.cons_matched["module"])),
+            "constructors_other_unit": bucket(len(self.cons_built["unit"] | self.cons_matched["unit"])),
+            "modules": bucket(len(self.modules_used)),
+        }
+
+    def categories(self) -> list[str]:
+        cats = []
+        if self.primops & P01_PRIMOPS:
+            cats.append("P01")
+        if self.primops & P02_PRIMOPS:
+            cats.append("P02")
+        if self.reps & NARROW_REPS:
+            cats.append("P03")
+        if self.default_alts and (self.lit_alts or self.data_alts >= 2):
+            cats.append("P04")
+        if self.cons_built["same"] and self.cons_matched["same"]:
+            cats.append("P05")
+        if self.cons_built["unit"] and self.cons_matched["unit"]:
+            cats.append("P06")
+        if self.tail_calls + self.nontail_calls:
+            cats.append("P07")
+        if self.self_tail + self.self_nontail:
+            cats.append("P08")
+        if self.rec_joins:
+            cats.append("P09")
+        if self.lkf:
+            cats.append("P10")
+        if self.multi_returns and "multi" in self.alt_types:
+            cats.append("P11")
+        if len(self.modules_used) >= 2:
+            cats.append("P12")
+        return cats
+
+    def r2(self) -> bool:
+        return bool(self.cons_built["module"] & self.cons_matched["module"])
+
+
+def classify(entry: str, docs_by_level: dict[str, list[dict]], reference: dict[str, list[str]]) -> dict:
+    module, _, name = entry.rpartition(".")
+    verdict: dict = {"entry": entry, "levels": {}}
+    confirmed = None
+    for level in LEVELS:
+        prog = Program(docs_by_level[level], level, reference[level])
+        w = Walk(prog)
+        w.run(prog.entry(module, name))
+        w.check_wellformed()
+        cats = w.categories()
+        verdict["levels"][level] = {
+            "categories": cats,
+            "vector": w.vector(),
+            "local_known_functions": sorted(w.lkf),
+            "r2": w.r2(),
+            "wellformed_errors": sorted(set(w.wellformed)),
+        }
+        confirmed = set(cats) if confirmed is None else confirmed & set(cats)
+    verdict["categories_at_both_levels"] = sorted(confirmed or [])
+    verdict["r2_at_both_levels"] = all(verdict["levels"][lv]["r2"] for lv in LEVELS)
+    return verdict
+
+
+PRAGMA = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
+
+
+def scan_pragmas(sources: list[Path]) -> list[str]:
+    """Modules that carry an OPTIONS or OPTIONS_GHC pragma (freeze §7.1)."""
+    return sorted(str(p) for p in sources if PRAGMA.search(p.read_text(encoding="utf-8", errors="replace")))
+
+
+def main(argv: list[str]) -> int:
+    entry = reference_path = None
+    docs: dict[str, list[dict]] = {}
+    level = None
+    it = iter(argv)
+    try:
+        for a in it:
+            if a == "--entry":
+                entry = next(it)
+            elif a == "--reference":
+                reference_path = next(it)
+            elif a == "--level":
+                level = next(it)
+                if level not in LEVELS:
+                    raise ValueError(level)
+                docs[level] = []
+            elif level:
+                docs[level].append(json.loads(Path(a).read_bytes()))
+            else:
+                raise ValueError(a)
+    except (StopIteration, ValueError) as e:
+        print(f"usage error: {e}", file=sys.stderr)
+        return 2
+    if not entry or not reference_path or set(docs) != set(LEVELS):
+        print("usage: goal0005_classify.py --entry M.entry --reference REF.json --level -O0 DOC... --level -O1 DOC...",
+              file=sys.stderr)
+        return 2
+    reference = json.loads(Path(reference_path).read_bytes())
+    try:
+        print(canonical(classify(entry, docs, reference)))
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
