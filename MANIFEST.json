@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8431,
+  "file_count": 8432,
   "files": [
     {
       "path": ".envrc",
@@ -1941,18 +1941,23 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 14229,
-      "sha256": "5a173a8b8b6c6af8b286dcec19198b36c1bed0656dbe76258f4fe4b8b92a9121"
+      "bytes": 16298,
+      "sha256": "fb2be05adf2795588b9998adebbe2281b6d656933971395914ed821e032a02c2"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 50341,
-      "sha256": "14ae8d2e50832df5268473b497bd950c014b9f3697c8f9a0fe2cba06e26933e6"
+      "bytes": 56308,
+      "sha256": "57762a147aec9bcd3056dc497d16043abbb1223b87a8fa4dd652c1b1aff15f72"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
       "bytes": 4490,
       "sha256": "0bb53f7bfbfd9b4f98124475b0857efe95f01bf92538a72df725442b7da13afc"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/LocalFunctions.java",
+      "bytes": 5670,
+      "sha256": "c8e7a35a307b6369c607fe82eea3363fea0964ed41043493fcefbe46b71c54a2"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",

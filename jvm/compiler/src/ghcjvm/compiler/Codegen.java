@@ -43,6 +43,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -152,20 +153,35 @@ final class Codegen {
    */
   record Join(int label, List<Binder> args, List<Ident> free, boolean rec) {}
 
+  /**
+   * A local known function in scope (Goal 0005 freeze §7.6): its block, its
+   * arguments, and its lifted free variables, passed after the arguments. A
+   * tail call within a recursive group is a backedge.
+   */
+  record LocalFn(int label, List<Binder> args, List<Ident> lifted, boolean rec) {}
+
   /** Per-method state. */
   final class Method {
     final CodeBuilder cb;
     final Map<String, Local> locals = new HashMap<>();
     final Map<String, Join> joins;
+    final Map<String, LocalFn> fns;
+    /** The local known functions of the enclosing top-level body. */
+    final LocalFunctions known;
+    final Set<String> zeroWidth = new HashSet<>();
     int next = 2; // 0 = this, 1 = the fiber
     Label loopHead;
     Ident loopFunction;
     List<Local> loopParams;
+    /** A local function's lifted free variables: passed again when its self tail call yields. */
+    List<Local> loopExtra = List.of();
     int loopLabel;
 
-    Method(CodeBuilder cb, Map<String, Join> joins) {
+    Method(CodeBuilder cb, Map<String, Join> joins, Map<String, LocalFn> fns, LocalFunctions known) {
       this.cb = cb;
       this.joins = new HashMap<>(joins);
+      this.fns = new HashMap<>(fns);
+      this.known = known;
     }
 
     Local alloc(boolean ref) {
@@ -176,6 +192,7 @@ final class Codegen {
 
     Local bind(Binder b) throws Failure {
       if (b.reps().isEmpty()) {
+        zeroWidth.add(b.id().key());
         return null; // zero-width
       }
       if (b.reps().size() > 1) {
@@ -362,7 +379,7 @@ final class Codegen {
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     spec.body = cb -> guarded(() -> {
-      Method m = new Method(cb, Map.of());
+      Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
       List<Local> params = new ArrayList<>();
       int wi = 0;
       int ri = 0;
@@ -405,11 +422,13 @@ final class Codegen {
 
   private void let(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
+      localFunctions(let, m);
       for (Bind b : let.binds()) {
-        ConRhs con = (ConRhs) b.rhs();
-        Local l = m.bind(b.binder());
-        allocate(con.con(), con.args(), m);
-        m.cb.astore(l.slot());
+        if (b.rhs() instanceof ConRhs con) {
+          Local l = m.bind(b.binder());
+          allocate(con.con(), con.args(), m);
+          m.cb.astore(l.slot());
+        }
       }
       expr(let.body(), k, m);
       return;
@@ -460,8 +479,10 @@ final class Codegen {
       spec.wordArgs = lanes[0];
       spec.refArgs = lanes[1];
       Map<String, Join> joinsForBody = new HashMap<>(scope);
+      Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
+      LocalFunctions known = m.known;
       spec.body = cb -> guarded(() -> {
-        Method jm = new Method(cb, joinsForBody);
+        Method jm = new Method(cb, joinsForBody, fnsForBody, known);
         Counter c = new Counter();
         for (Binder a : cl.args()) {
           Local l = jm.bind(a);
@@ -480,10 +501,131 @@ final class Codegen {
     expr(let.body(), k, m);
   }
 
+  /**
+   * Blocks for the local known functions a {@code let} binds (freeze §7.6).
+   * Nothing is allocated at run time: each is a block with its own Info, whose
+   * parameters are its arguments and then its lifted free variables.
+   */
+  private void localFunctions(LetE let, Method m) throws Failure {
+    List<Bind> fns = new ArrayList<>();
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure) {
+        if (!m.known.contains(b.binder().id())) {
+          throw new Failure("let-bound closure " + b.binder().id() + " reached code generation");
+        }
+        fns.add(b);
+      }
+    }
+    if (fns.isEmpty()) {
+      return;
+    }
+    Map<String, LocalFn> scope = new HashMap<>(m.fns);
+    List<BlockSpec> specs = new ArrayList<>();
+    for (Bind b : fns) {
+      BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+      specs.add(spec);
+      List<Ident> lifted = liftedLocals(b.binder().id(), m);
+      scope.put(b.binder().id().key(), new LocalFn(spec.label, ((Closure) b.rhs()).args(), lifted, let.rec()));
+    }
+    m.fns.putAll(scope);
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    LocalFunctions known = m.known;
+    for (int i = 0; i < fns.size(); i++) {
+      Bind b = fns.get(i);
+      Closure cl = (Closure) b.rhs();
+      BlockSpec spec = specs.get(i);
+      LocalFn fn = scope.get(b.binder().id().key());
+      List<Rep> paramReps = new ArrayList<>();
+      for (Binder a : cl.args()) {
+        paramReps.addAll(a.reps());
+      }
+      for (Ident v : fn.lifted()) {
+        paramReps.add(repOf(v, outerLocals));
+      }
+      int[] lanes = laneCountsOfReps(paramReps);
+      spec.wordArgs = lanes[0];
+      spec.refArgs = lanes[1];
+      Map<String, LocalFn> fnsForBody = new HashMap<>(scope);
+      spec.body = cb -> guarded(() -> {
+        Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        Counter c = new Counter();
+        List<Local> params = new ArrayList<>();
+        for (Binder a : cl.args()) {
+          Local l = fm.bind(a);
+          params.add(l);
+          if (l != null) {
+            loadParam(cb, l, c);
+          }
+        }
+        List<Local> extra = new ArrayList<>();
+        for (Ident v : fn.lifted()) {
+          Local l = fm.alloc(outerLocals.get(v.key()).ref());
+          fm.locals.put(v.key(), l);
+          loadParam(cb, l, c);
+          extra.add(l);
+        }
+        fm.loopHead = cb.newLabel();
+        fm.loopFunction = b.binder().id();
+        fm.loopParams = params;
+        fm.loopExtra = extra;
+        fm.loopLabel = spec.label;
+        cb.labelBinding(fm.loopHead);
+        expr(cl.body(), new Tail(), fm);
+      });
+    }
+  }
+
+  /** The lifted free variables of {@code fn} that occupy a slot; a zero-width one carries nothing. */
+  private static List<Ident> liftedLocals(Ident fn, Method m) throws Failure {
+    List<Ident> out = new ArrayList<>();
+    for (Ident v : m.known.lifted(fn)) {
+      if (m.locals.containsKey(v.key())) {
+        out.add(v);
+      } else if (!m.zeroWidth.contains(v.key())) {
+        throw new Failure("lifted free variable " + v + " of " + fn + " is not in scope");
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** A call of a local known function: ADR 0012 section 3, lifted free variables after the arguments. */
+  private void localCall(Ident f, LocalFn fn, List<Arg> args, Cont k, Method m) throws Failure {
+    List<Val> vals = new ArrayList<>();
+    for (int i = 0; i < args.size(); i++) {
+      if (!fn.args().get(i).reps().isEmpty()) {
+        vals.add(argVal(args.get(i), m));
+      }
+    }
+    if (k instanceof Tail && m.loopFunction != null && m.loopFunction.key().equals(f.key())) {
+      selfTailCall(vals, m);
+      return;
+    }
+    for (Ident v : fn.lifted()) {
+      vals.add(new Val(m.local(v), null));
+    }
+    if (k instanceof Tail) {
+      writeArgs(vals, m);
+      setNext(infoLoad(fn.label()), m);
+      if (fn.rec()) {
+        continueOrYield(m);
+      } else {
+        m.cb.ldc(Abi.CONTINUE);
+        m.cb.ireturn();
+      }
+      return;
+    }
+    call(vals, infoLoad(fn.label()), k, m);
+  }
+
   private void app(App app, Cont k, Method m) throws Failure {
     Ident f = app.fun();
     List<Arg> args = app.args();
     if (f.isLocal()) {
+      LocalFn fn = m.fns.get(f.key());
+      if (fn != null) {
+        localCall(f, fn, args, k, m);
+        return;
+      }
       Join j = m.joins.get(f.key());
       if (j != null) {
         List<Val> vals = new ArrayList<>();
@@ -551,7 +693,11 @@ final class Codegen {
       }
       return;
     }
-    // A non-tail call: save the continuation's live variables in a frame.
+    call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
+  }
+
+  /** A non-tail call: save the continuation's live variables in a frame, then transfer to {@code target}. */
+  private void call(List<Val> vals, java.util.function.Consumer<CodeBuilder> target, Cont k, Method m) throws Failure {
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
     int returnLabel = returnBlock(k, saved, results, m);
@@ -586,7 +732,7 @@ final class Codegen {
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
     writeArgs(vals, m);
-    setNext(own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), m);
+    setNext(target, m);
     cb.ldc(Abi.CONTINUE);
     cb.ireturn();
   }
@@ -612,6 +758,9 @@ final class Codegen {
     List<Val> tempVals = new ArrayList<>();
     for (Local t : temps) {
       tempVals.add(new Val(t, null));
+    }
+    for (Local x : m.loopExtra) {
+      tempVals.add(new Val(x, null));
     }
     writeArgs(tempVals, m);
     setNext(infoLoad(m.loopLabel), m);
@@ -858,8 +1007,10 @@ final class Codegen {
     spec.wordArgs = lanes[0];
     spec.refArgs = lanes[1];
     Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
     spec.body = cb -> guarded(() -> {
-      Method jm = new Method(cb, joins);
+      Method jm = new Method(cb, joins, fns, known);
       Counter c = new Counter();
       List<Val> vals = new ArrayList<>();
       for (Rep r : valueReps) {
@@ -888,8 +1039,10 @@ final class Codegen {
     spec.refSlots = savedLanes[1];
     Map<String, Local> outerLocals = new HashMap<>(m.locals);
     Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
     spec.body = cb -> guarded(() -> {
-      Method rm = new Method(cb, joins);
+      Method rm = new Method(cb, joins, fns, known);
       cb.aload(1);
       cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
       cb.pop(); // the return Info itself
@@ -958,9 +1111,10 @@ final class Codegen {
 
   /**
    * Local variables an expression uses and does not bind. A jump to a join
-   * point bound outside the expression uses that join point's free variables;
-   * one bound inside it ({@code innerJoins}) adds nothing, because its
-   * definition is part of the expression.
+   * point bound outside the expression uses that join point's free variables,
+   * and a call of a local known function its lifted free variables; one bound
+   * inside it ({@code innerJoins}) adds nothing, because its definition is part
+   * of the expression.
    */
   private Set<Ident> freeExpr(Expr e, Method m, Set<String> innerJoins) throws Failure {
     Set<Ident> out = new LinkedHashSet<>();
@@ -974,10 +1128,15 @@ final class Codegen {
         Ident f = app.fun();
         if (f.isLocal()) {
           Join j = m.joins.get(f.key());
+          LocalFn fn = m.fns.get(f.key());
           if (innerJoins.contains(f.key())) {
             // defined inside: accounted for by its let
           } else if (j != null) {
             for (Ident v : j.free()) {
+              use(v, bound, out);
+            }
+          } else if (fn != null) {
+            for (Ident v : fn.lifted()) {
               use(v, bound, out);
             }
           } else {
@@ -1016,7 +1175,7 @@ final class Codegen {
         Set<String> joins2 = new LinkedHashSet<>(innerJoins);
         for (Bind b : let.binds()) {
           b2.add(b.binder().id().key());
-          if (let.noEscape()) {
+          if (let.noEscape() || b.rhs() instanceof Closure) {
             joins2.add(b.binder().id().key());
           }
         }

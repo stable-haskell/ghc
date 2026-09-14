@@ -27,6 +27,7 @@ import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,8 +39,9 @@ import java.util.Set;
  *
  * <p>Admitted: top-level re-entrant functions with arguments, top-level
  * constructor bindings, known saturated calls within the program, join
- * points, constructor allocation, case on literals, constructors and unboxed
- * tuples, and the primops in {@link Primops}. Refused: thunks, function
+ * points, local known functions ({@link LocalFunctions}), constructor
+ * allocation, case on literals, constructors and unboxed tuples, and the
+ * primops in {@link Primops}. Refused: thunks, function
  * values, unknown and unsaturated calls, calls into other units, foreign and
  * primitive calls, ticks, profiling cost centres, string and address values,
  * and representations other than words, doubles and references.
@@ -118,6 +120,7 @@ public final class Admission {
           for (Binder a : cl.args()) {
             c.reps(a.reps(), "argument");
             env.put(a.id().key(), Local.VALUE);
+            c.localReps.put(a.id().key(), a.reps());
             for (Rep r : a.reps()) {
               if (r.isRef()) {
                 refs++;
@@ -129,6 +132,7 @@ public final class Admission {
           if (words > Abi.REGISTER_CAPACITY || refs > Abi.REGISTER_CAPACITY) {
             c.refuse("more arguments than registers (" + Abi.REGISTER_CAPACITY + " per lane)");
           }
+          c.known = LocalFunctions.of(cl.body());
           c.expr(cl.body(), env);
         }
         case ConRhs con -> {
@@ -148,7 +152,7 @@ public final class Admission {
     return new Verdict(bind.binder().id(), null, Set.copyOf(c.refs));
   }
 
-  enum Local { VALUE, CON_VALUE, JOIN }
+  enum Local { VALUE, CON_VALUE, JOIN, FUNCTION }
 
   private static final class Refusal extends Exception {
     @java.io.Serial private static final long serialVersionUID = 1L;
@@ -162,6 +166,8 @@ public final class Admission {
     final Doc doc;
     final Set<String> refs = new LinkedHashSet<>();
     final Map<String, Integer> joinArity = new HashMap<>();
+    final Map<String, List<Rep>> localReps = new HashMap<>();
+    LocalFunctions known = LocalFunctions.NONE;
 
     Check(Doc doc) {
       this.doc = doc;
@@ -238,6 +244,9 @@ public final class Admission {
         if (k == Local.JOIN) {
           refuse("join point " + id + " used as a value");
         }
+        if (k == Local.FUNCTION) {
+          refuse("local function " + id + " used as a value");
+        }
         return;
       }
       if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
@@ -292,6 +301,7 @@ public final class Admission {
           }
           Map<String, Local> inner = new HashMap<>(env);
           inner.put(c.binder().id().key(), Local.VALUE);
+          localReps.put(c.binder().id().key(), c.binder().reps());
           for (Alt alt : c.alts()) {
             Map<String, Local> altEnv = new HashMap<>(inner);
             if (alt.c().equals("data")) {
@@ -302,6 +312,7 @@ public final class Admission {
             for (Binder b : alt.binders()) {
               reps(b.reps(), "alternative binder");
               altEnv.put(b.id().key(), Local.VALUE);
+              localReps.put(b.id().key(), b.reps());
             }
             expr(alt.rhs(), altEnv);
           }
@@ -310,6 +321,7 @@ public final class Admission {
           Map<String, Local> inner = new HashMap<>(env);
           for (Bind b : let.binds()) {
             reps(b.binder().reps(), "let binder");
+            localReps.put(b.binder().id().key(), b.binder().reps());
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
               inner.put(b.binder().id().key(), Local.JOIN);
               joinArity.put(b.binder().id().key(), cl.args().size());
@@ -318,6 +330,8 @@ public final class Admission {
                 refuse("recursive let-bound constructors");
               }
               inner.put(b.binder().id().key(), Local.CON_VALUE);
+            } else if (known.contains(b.binder().id())) {
+              inner.put(b.binder().id().key(), Local.FUNCTION);
             } else {
               Closure cl = (Closure) b.rhs();
               refuse("let-bound closure " + b.binder().id() + " is " + cl.update() + " (a thunk or function value)");
@@ -330,8 +344,12 @@ public final class Admission {
                 ccs(cl.ccs());
                 Map<String, Local> bodyEnv = new HashMap<>(rhsEnv);
                 for (Binder a : cl.args()) {
-                  reps(a.reps(), "join argument");
+                  reps(a.reps(), let.noEscape() ? "join argument" : "local function argument");
                   bodyEnv.put(a.id().key(), Local.VALUE);
+                  localReps.put(a.id().key(), a.reps());
+                }
+                if (!let.noEscape()) {
+                  capacity(b.binder().id(), cl.args());
                 }
                 expr(cl.body(), bodyEnv);
               }
@@ -350,6 +368,29 @@ public final class Admission {
           expr(let.body(), inner);
         }
         case TickE t -> refuse("tick " + t.tick());
+      }
+    }
+
+    /**
+     * Freeze §7.6 and N08: a local function's arguments and lifted free
+     * variables are passed in registers, so together they fit each lane.
+     */
+    void capacity(Ident fn, List<Binder> args) throws Refusal {
+      List<Rep> reps = new ArrayList<>();
+      for (Binder a : args) {
+        reps.addAll(a.reps());
+      }
+      for (Ident v : known.lifted(fn)) {
+        List<Rep> r = localReps.get(v.key());
+        if (r == null) {
+          refuse("lifted free variable " + v + " of local function " + fn + " is not bound");
+        }
+        reps.addAll(r);
+      }
+      long refs = reps.stream().filter(Rep::isRef).count();
+      if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
+        refuse("local function " + fn + " needs more than " + Abi.REGISTER_CAPACITY
+            + " registers per lane for its arguments and lifted free variables");
       }
     }
 
@@ -375,6 +416,11 @@ public final class Admission {
           int arity = joinArity.get(f.key());
           if (n != arity) {
             refuse("jump to " + f + " with " + n + " arguments, arity " + arity);
+          }
+        } else if (k == Local.FUNCTION) {
+          int arity = known.arity(f);
+          if (n != arity) {
+            refuse("call of local function " + f + " with " + n + " arguments, arity " + arity);
           }
         } else if (n > 0) {
           refuse("unknown call of " + f);
