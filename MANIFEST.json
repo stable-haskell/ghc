@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 6070,
-      "sha256": "4aec5a198e2b2327ab5e634cd5b3d6f4241699c449f37f37a7082fd218be4069"
+      "bytes": 6288,
+      "sha256": "15f0d6b8b9275df6a44c88ea9eacfc09ea6e92ef291642b3b9f0d8f8948752f3"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -39861,8 +39861,8 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 4979,
-      "sha256": "958f0b79f3a82ae383df1e76e5a81b907da0c9a0d18ed22ecfd06ab69c7ee507"
+      "bytes": 6314,
+      "sha256": "a56913df10faf09cb142f1d9630caf3ac249d9d2893720716a4cee35766f3ecc"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -40661,8 +40661,8 @@
     },
     {
       "path": "tests/e2e/test_execution.py",
-      "bytes": 19389,
-      "sha256": "c6abd3bed35c8ba79092463effef54307d7199f6d950aa6c49a2dae78547c705"
+      "bytes": 23363,
+      "sha256": "12e80771cf8937ba3840d6ac22cd089b7ba545d16c722acf6fb651484594925d"
     },
     {
       "path": "tests/e2e/test_frontend.py",

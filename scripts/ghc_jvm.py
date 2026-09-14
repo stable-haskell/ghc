@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """ghc_jvm: the Goal 0022 driver (ADR 0010-0012).
 
-  ghc_jvm.py build --out DIR --entry Module.name [-O0|-O1] MODULE.hs...
+  ghc_jvm.py build --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS] MODULE.hs...
   ghc_jvm.py run [LAUNCHER-OPTIONS] PROGRAM.jar Module.name N [--jvm OPTION]...
 
 `build` runs, in order: the frontend (`.build/frontend`), the JSTG v2
 validator (`jstg2`), the compiler (`.build/jvm/ghc-jvm-compiler.jar`), and a
 link check of the entry (`ghcjvm.rts.Main --link-only`). It writes
-`DIR/program.jar` only when every step succeeds; on any failure no JAR
-remains. There is no way to skip the validator.
+`DIR/program.jar` only when every step succeeds. On any failure, a timeout
+included, no `program.jar`, `program.jar.building` or
+`program.jar.building.tmp` remains. There is no way to skip the validator.
+Each step has a wall-clock limit (`--timeout`, default 1800 seconds); a step
+that exceeds it is killed with its whole process group.
 
 `run` starts the launcher on a built program. LAUNCHER-OPTIONS are passed
 through (`--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
@@ -17,8 +20,8 @@ through (`--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
 
 Exit status of `build`: 0 success; 1 frontend failed; 2 usage; 3 the
 validator refused a document; 4 the compiler failed; 5 the link was refused
-or the program failed its load checks. `run` exits with the launcher's
-status (USAGE.md).
+or the program failed its load checks; 6 a step timed out. `run` exits with
+the launcher's status (USAGE.md), or 6 if the launcher timed out.
 """
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ FRONTEND =ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 TIMEOUT = 1800
+TIMED_OUT = 6
 
 
 def java() -> str:
@@ -44,20 +48,41 @@ def java() -> str:
     return str(Path(home) / "bin" / "java") if home else "java"
 
 
-def step(name: str, argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
+class StepTimedOut(Exception):
+    """A build step exceeded its wall-clock limit; its process group is gone."""
+
+
+def step(name: str, argv: list[str], cwd: Path, timeout: float) -> subprocess.CompletedProcess:
     """Run one build step. Its output goes to standard error: the validator
     prints its findings on standard output, and a refusal must be visible."""
-    r = procgroup.run(argv, cwd=cwd, timeout=TIMEOUT)
+    try:
+        r = procgroup.run(argv, cwd=cwd, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"ghc_jvm: {name} timed out after {timeout:g} s", file=sys.stderr)
+        raise StepTimedOut(name) from None
     sys.stderr.write(r.stdout)
     sys.stderr.write(r.stderr)
     return r
 
 
 def build(args: argparse.Namespace) -> int:
+    """Run the steps; on any failure remove every partial JAR."""
     out = Path(args.out).resolve()
+    partial = [out / "program.jar", out / "program.jar.building", out / "program.jar.building.tmp"]
+    for p in partial:
+        p.unlink(missing_ok=True)
+    try:
+        status = build_steps(args, out)
+    except StepTimedOut:
+        status = TIMED_OUT
+    if status != 0:
+        for p in partial:
+            p.unlink(missing_ok=True)
+    return status
+
+
+def build_steps(args: argparse.Namespace, out: Path) -> int:
     jar = out / "program.jar"
-    if jar.exists():
-        jar.unlink()
     for tool in (FRONTEND, COMPILER_JAR, RTS_JAR):
         if not tool.exists():
             print(f"ghc_jvm: {tool} is missing; run `make frontend jvm`", file=sys.stderr)
@@ -73,22 +98,22 @@ def build(args: argparse.Namespace) -> int:
         shutil.copy(p, src / p.name)
         names.append(p.name)
     fe = step("frontend", [str(FRONTEND), "--jstg-out", str(jstg), args.opt, "-no-link",
-                           "-outputdir", str(out / "ghc"), *names], src)
+                           "-outputdir", str(out / "ghc"), *names], src, args.timeout)
     if fe.returncode != 0:
         return 1
     docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
-    v = step("validator", [sys.executable, "-m", "jstg2", *docs], ROOT)
+    v = step("validator", [sys.executable, "-m", "jstg2", *docs], ROOT, args.timeout)
     if v.returncode != 0:
         return 3
     tmp = out / "program.jar.building"
     classpath = os.pathsep.join([str(COMPILER_JAR), str(RTS_JAR)])
-    c = step("compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp), *docs], ROOT)
+    c = step("compiler", [java(), "-Xmx1g", "-cp", classpath, "ghcjvm.compiler.Main", "--jar", str(tmp), *docs], ROOT,
+             args.timeout)
     if c.returncode != 0:
-        tmp.unlink(missing_ok=True)
         return 4
-    link = step("link", [java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", "--link-only", str(tmp), args.entry, "0"], ROOT)
+    link = step("link", [java(), "-Xmx1g", "-cp", str(RTS_JAR), "ghcjvm.rts.Main", "--link-only", str(tmp), args.entry, "0"], ROOT,
+                args.timeout)
     if link.returncode != 0:
-        tmp.unlink(missing_ok=True)
         return 5
     tmp.rename(jar)
     return 0
@@ -110,8 +135,12 @@ def run(rest: list[str]) -> int:
     if not RTS_JAR.exists():
         print(f"ghc_jvm: {RTS_JAR} is missing; run `make jvm`", file=sys.stderr)
         return 2
-    return procgroup.run([java(), *jvm_opts, "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *launcher], timeout=TIMEOUT,
-                         capture_output=False).returncode
+    try:
+        return procgroup.run([java(), *jvm_opts, "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *launcher], timeout=TIMEOUT,
+                             capture_output=False).returncode
+    except subprocess.TimeoutExpired:
+        print(f"ghc_jvm: the launcher timed out after {TIMEOUT} s", file=sys.stderr)
+        return TIMED_OUT
 
 
 def main() -> int:
@@ -124,6 +153,7 @@ def main() -> int:
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
+    parser.add_argument("--timeout", type=float, default=TIMEOUT, help="wall-clock seconds per step")
     parser.add_argument("modules", nargs="+")
     args = parser.parse_args()
     args.opt = args.opt or "-O0"

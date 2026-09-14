@@ -36,6 +36,7 @@ result in decimal.
 | 3 | the validator refused a document |
 | 4 | the compiler failed or refused a document, for example one that nests too deeply to compile |
 | 5 | the link was refused or a class failed its load checks |
+| 6 | a step ran past `--timeout SECONDS` (default 1800); the step is named, its process group is killed, and no partial JAR remains |
 
 ### Launcher exit status (`run`)
 
@@ -46,6 +47,7 @@ result in decimal.
 | 3 | link refused: a reachable refused binding, a missing identity, an import mismatch, a module cycle, cyclic top-level constructors, or an entry that does not take and return one `Int#` |
 | 4 | runtime fault, including `stack limit exceeded` |
 | 5 | a class or manifest failed its checks |
+| 6 | the driver's own status: the launcher ran past 1800 seconds and was killed |
 
 ### Launcher options
 

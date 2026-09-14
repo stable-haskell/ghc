@@ -396,6 +396,75 @@ class DriverDiagnostics(unittest.TestCase):
             self.assertFalse((out / "program.jar").exists())
             self.assertFalse((out / "program.jar.building").exists())
 
+    @staticmethod
+    def _stub_root(tmp: Path, compiler: str) -> tuple[Path, dict]:
+        """A copy of the repository root whose tools are stubs.
+
+        The frontend writes one document, the validator accepts it, and `java`
+        (reached through JAVA_HOME) runs `compiler`, a shell fragment that sees
+        the `--jar` path as `$jar`. The stub `java` writes its process id to
+        `java.pid` next to the root.
+        """
+        root = tmp / "root"
+        (root / "scripts").mkdir(parents=True)
+        shutil.copy(DRIVER, root / "scripts" / DRIVER.name)
+        shutil.copy(ROOT / "scripts" / "procgroup.py", root / "scripts" / "procgroup.py")
+        (root / "jstg2").mkdir()
+        (root / "jstg2" / "__init__.py").write_text("")
+        (root / "jstg2" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
+        (root / ".build" / "jvm").mkdir(parents=True)
+        for jar in ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar"):
+            (root / ".build" / "jvm" / jar).write_bytes(b"")
+        frontend = root / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+        frontend.parent.mkdir(parents=True)
+        frontend.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = --jstg-out ]; then '
+                            'mkdir -p "$2" && echo {} > "$2/M.jstg.json"; fi\n  shift\ndone\n')
+        java = tmp / "jdk" / "bin" / "java"
+        java.parent.mkdir(parents=True)
+        java.write_text(f'#!/bin/sh\necho $$ > "{tmp}/java.pid"\njar=\n'
+                        'while [ $# -gt 0 ]; do\n  if [ "$1" = --jar ]; then jar="$2"; fi\n  shift\ndone\n'
+                        f"{compiler}\n")
+        for tool in (frontend, java):
+            tool.chmod(0o755)
+        (tmp / "M.hs").write_text("module M where\n")
+        return root, dict(os.environ, JAVA_HOME=str(tmp / "jdk"))
+
+    def _stub_build(self, tmp: Path, compiler: str, *extra: str) -> tuple[subprocess.CompletedProcess, Path]:
+        root, env = self._stub_root(tmp, compiler)
+        out = tmp / "out"
+        r = procgroup.run([sys.executable, str(root / "scripts" / DRIVER.name), "build", "--out", str(out),
+                           "--entry", "M.entry", "-O0", *extra, str(tmp / "M.hs")],
+                          env=env, capture_output=True, text=True, timeout=TIMEOUT)
+        return r, out
+
+    def assertNoPartialJar(self, out: Path) -> None:
+        for name in ("program.jar", "program.jar.building", "program.jar.building.tmp"):
+            self.assertFalse((out / name).exists(), name)
+        self.assertLessEqual({p.name for p in out.iterdir()}, {"src", "jstg", "ghc"})
+
+    def test_a_slow_step_ends_in_the_timeout_phase_with_no_partial_jar(self) -> None:
+        """Freeze §11 and §7.3: a planted slow compiler, which has already written
+        its partial JARs, is killed at the step limit; the build exits 6, names
+        the step, leaves no partial JAR, and leaves no stub process running."""
+        with tempfile.TemporaryDirectory() as tmp:
+            r, out = self._stub_build(Path(tmp), ': > "$jar"; : > "$jar.tmp"; sleep 120', "--timeout", "3")
+            self.assertEqual(r.returncode, 6, r.stderr)
+            self.assertIn("ghc_jvm: compiler timed out after 3 s", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertNoPartialJar(out)
+            pid = int((Path(tmp) / "java.pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_a_failing_step_keeps_its_phase_and_leaves_no_partial_jar(self) -> None:
+        """Control: the same stub compiler failing at once exits 4, not 6, and its
+        partial JARs are removed too."""
+        with tempfile.TemporaryDirectory() as tmp:
+            r, out = self._stub_build(Path(tmp), ': > "$jar"; : > "$jar.tmp"; exit 1', "--timeout", "60")
+            self.assertEqual(r.returncode, 4, r.stderr)
+            self.assertNotIn("timed out", r.stderr)
+            self.assertNoPartialJar(out)
+
 
 def tearDownModule() -> None:
     _WORK.cleanup()
