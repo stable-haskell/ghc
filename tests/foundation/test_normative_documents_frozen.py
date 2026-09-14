@@ -150,6 +150,9 @@ NORMATIVE_DOCS = {
     "docs/architecture/GOAL-0022-INTERFACE-MAP.md": "15de3dfe513b68dd",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
+    # 2026-09-14: JSTG v2, the Goal 0022 draft (ADR 0010), pinned the day it
+    # lands. A later rule change re-pins it in the same commit.
+    "docs/spec/JSTG-V2.md": "b8bc3698d70e0104",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS

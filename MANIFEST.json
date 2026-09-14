@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7715,
+  "file_count": 7721,
   "files": [
     {
       "path": ".envrc",
@@ -598,6 +598,11 @@
       "path": "docs/spec/JSTG-V1.md",
       "bytes": 11625,
       "sha256": "261efbd1f092d3f8eda158a2e2670a4cbefd2a483d20270b5129491188f6accf"
+    },
+    {
+      "path": "docs/spec/JSTG-V2.md",
+      "bytes": 15419,
+      "sha256": "5f8421b61f4b39412a3dba71e1a74ec6401a2eae1ee6d4cf92ec5c401b577818"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -35335,6 +35340,21 @@
       "sha256": "b3cb5eaff14dbd6b0052e3103e3a5206978bb6581ea35a0249cc906af2800713"
     },
     {
+      "path": "oracle/0022/evidence/2026-09-14-unique-perturbation/README.md",
+      "bytes": 1779,
+      "sha256": "ada53517b08adada33c61e1c67e768a3b6e2eb39be7361876304e89215a1341f"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-unique-perturbation/perturb.out",
+      "bytes": 594,
+      "sha256": "f85f2af6e2527593716ef70bb4222a060e9b5a999052a9391d0d83b185e9ed69"
+    },
+    {
+      "path": "oracle/0022/evidence/2026-09-14-unique-perturbation/perturb.sh",
+      "bytes": 3498,
+      "sha256": "370428fe2d1e13eb1f5900d4be6eafbde66a9ed93b038c4feb5f993c68976d44"
+    },
+    {
       "path": "oracle/README.md",
       "bytes": 321,
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
@@ -36351,8 +36371,8 @@
     },
     {
       "path": "schemas/README.md",
-      "bytes": 890,
-      "sha256": "0625fb9018cb9aa6a663722300ca1ff8fa6a39d718dfb480777d5258353a1784"
+      "bytes": 1000,
+      "sha256": "f9c963be7fa09825c76502349c10772182a91756c4e69cc2444fc27ce7322384"
     },
     {
       "path": "schemas/cabal-install-317-artifact.schema.json",
@@ -36373,6 +36393,11 @@
       "path": "schemas/jstg-v1.schema.json",
       "bytes": 1469,
       "sha256": "62cdde05722fa53bd4f88d224eead13e6e1dab05157defbda585c2f93d1b32fd"
+    },
+    {
+      "path": "schemas/jstg-v2.schema.json",
+      "bytes": 17165,
+      "sha256": "a25998245d8141435067132b91805cb17e38503b69e7dee22fdd30fb81d6010c"
     },
     {
       "path": "schemas/leases.schema.json",
@@ -37235,6 +37260,11 @@
       "sha256": "9b3ba9566d3a833a756e0c4b696dfff85452a05735b9fd4373903693cd7f142f"
     },
     {
+      "path": "tests/e2e/test_jstg_export.py",
+      "bytes": 5554,
+      "sha256": "19054533d043e380f384509010424b03e5f8aa8971c8bb581d83e610d0f036fb"
+    },
+    {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
       "bytes": 7756,
       "sha256": "a1c2fe6bea01448cbce1667c249ab346ce692c7cc8618b9227616820fb0cd0b7"
@@ -37356,8 +37386,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 16277,
-      "sha256": "4b7109f44f127fd328b994f50a285a0aa80db536511f25ba6c82ef6810c67dc0"
+      "bytes": 16466,
+      "sha256": "fe4db1685cf0a84580d56f43811ce3fc17d484895adc787e0a2c6fc206c8724d"
     },
     {
       "path": "tests/foundation/test_oracle.py",

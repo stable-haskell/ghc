@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "jstg-v2.schema.json",
+  "title": "JSTG v2 module document, version 2.0-draft",
+  "description": "Structure only (docs/spec/JSTG-V2.md sections 2 and 5-9). The spec is normative where the two differ. Canonical bytes, identities, ordinals, scope, table agreement and exact features are semantic rules checked by jstg2/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "requires", "tycons", "version"],
+  "properties": {
+    "format": {"const": "jstg"},
+    "version": {"const": "2.0-draft"},
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frontend", "ghc"],
+      "properties": {"frontend": {"type": "string"}, "ghc": {"type": "string"}}
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "unit"],
+      "properties": {"name": {"$ref": "#/$defs/name"}, "unit": {"$ref": "#/$defs/name"}}
+    },
+    "opt": {"type": "string"},
+    "opt_flags": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "requires": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec"]}
+    },
+    "bindings": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "constructors": {"type": "array", "items": {"$ref": "#/$defs/constructorEntry"}},
+    "tycons": {"type": "array", "items": {"$ref": "#/$defs/tyconEntry"}},
+    "externals": {"type": "array", "items": {"$ref": "#/$defs/externalEntry"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "nat": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "tag": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "hex": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "ns": {"enum": ["v", "d", "t", "tv", "f"]},
+    "rep": {
+      "type": "string",
+      "pattern": "^(lifted|unlifted|boxed|int|int8|int16|int32|int64|word|word8|word16|word32|word64|addr|float|double|vec:(0|[1-9][0-9]*):(int8|int16|int32|int64|word8|word16|word32|word64|float|double))$"
+    },
+    "reps": {"type": "array", "items": {"$ref": "#/$defs/rep"}},
+
+    "parentRule": {
+      "if": {"required": ["ns"], "properties": {"ns": {"const": "f"}}},
+      "then": {"required": ["parent"]},
+      "else": {"not": {"required": ["parent"]}}
+    },
+    "globalBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "module", "name", "ns", "unit"],
+      "properties": {
+        "entity": {"const": "binding"},
+        "module": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "ns": {"$ref": "#/$defs/ns"},
+        "parent": {"type": "string"},
+        "unit": {"$ref": "#/$defs/name"}
+      },
+      "allOf": [{"$ref": "#/$defs/parentRule"}]
+    },
+    "internalBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "module", "name", "ns", "ord", "unit"],
+      "properties": {
+        "entity": {"const": "binding"},
+        "module": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "ns": {"$ref": "#/$defs/ns"},
+        "ord": {"$ref": "#/$defs/nat"},
+        "parent": {"type": "string"},
+        "unit": {"$ref": "#/$defs/name"}
+      },
+      "allOf": [{"$ref": "#/$defs/parentRule"}]
+    },
+    "localBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "name", "ns", "ord"],
+      "properties": {
+        "entity": {"const": "binding"},
+        "name": {"$ref": "#/$defs/name"},
+        "ns": {"$ref": "#/$defs/ns"},
+        "ord": {"$ref": "#/$defs/nat"},
+        "parent": {"type": "string"}
+      },
+      "allOf": [{"$ref": "#/$defs/parentRule"}]
+    },
+    "bindingIdentity": {
+      "oneOf": [
+        {"$ref": "#/$defs/globalBinding"},
+        {"$ref": "#/$defs/internalBinding"},
+        {"$ref": "#/$defs/localBinding"}
+      ]
+    },
+    "constructorIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "module", "name", "ns", "unit"],
+      "properties": {
+        "entity": {"const": "constructor"},
+        "module": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "ns": {"const": "d"},
+        "unit": {"$ref": "#/$defs/name"}
+      }
+    },
+    "tyconIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "module", "name", "ns", "unit"],
+      "properties": {
+        "entity": {"const": "tycon"},
+        "module": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "ns": {"const": "t"},
+        "unit": {"$ref": "#/$defs/name"}
+      }
+    },
+
+    "topBinder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exported", "id", "reps"],
+      "properties": {
+        "exported": {"type": "boolean"},
+        "id": {"oneOf": [{"$ref": "#/$defs/globalBinding"}, {"$ref": "#/$defs/internalBinding"}]},
+        "reps": {"$ref": "#/$defs/reps"}
+      }
+    },
+    "binder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reps"],
+      "properties": {"id": {"$ref": "#/$defs/localBinding"}, "reps": {"$ref": "#/$defs/reps"}}
+    },
+
+    "item": {"oneOf": [{"$ref": "#/$defs/bindItem"}, {"$ref": "#/$defs/stringItem"}]},
+    "bindItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binds", "kind", "rec"],
+      "properties": {
+        "kind": {"const": "bind"},
+        "rec": {"type": "boolean"},
+        "binds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["binder", "rhs"],
+            "properties": {"binder": {"$ref": "#/$defs/topBinder"}, "rhs": {"$ref": "#/$defs/rhs"}}
+          }
+        }
+      }
+    },
+    "stringItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binder", "bytes", "kind"],
+      "properties": {
+        "kind": {"const": "string"},
+        "binder": {"$ref": "#/$defs/topBinder"},
+        "bytes": {"$ref": "#/$defs/hex"}
+      }
+    },
+
+    "ccs": {"enum": ["current", "dont-care", "caf", "singleton"]},
+    "tickKind": {"enum": ["prof", "hpc", "breakpoint", "source"]},
+    "rhs": {"oneOf": [{"$ref": "#/$defs/closure"}, {"$ref": "#/$defs/conRhs"}]},
+    "closure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["args", "body", "ccs", "free", "kind", "update"],
+      "properties": {
+        "kind": {"const": "closure"},
+        "update": {"enum": ["reentrant", "updatable", "single-entry", "jumped-to"]},
+        "ccs": {"$ref": "#/$defs/ccs"},
+        "free": {"type": "array", "items": {"$ref": "#/$defs/bindingIdentity"}},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/binder"}},
+        "body": {"$ref": "#/$defs/expr"},
+        "type_reps": {"$ref": "#/$defs/reps"}
+      }
+    },
+    "conRhs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["args", "ccs", "con", "kind"],
+      "properties": {
+        "kind": {"const": "con"},
+        "ccs": {"$ref": "#/$defs/ccs"},
+        "con": {"$ref": "#/$defs/constructorIdentity"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/arg"}},
+        "ticks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/tickKind"}}
+      }
+    },
+
+    "expr": {
+      "oneOf": [
+        {"$ref": "#/$defs/appExpr"},
+        {"$ref": "#/$defs/litExpr"},
+        {"$ref": "#/$defs/conExpr"},
+        {"$ref": "#/$defs/opExpr"},
+        {"$ref": "#/$defs/caseExpr"},
+        {"$ref": "#/$defs/letExpr"},
+        {"$ref": "#/$defs/tickExpr"}
+      ]
+    },
+    "appExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["args", "e", "fun"],
+      "properties": {
+        "e": {"const": "app"},
+        "fun": {"$ref": "#/$defs/bindingIdentity"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/arg"}}
+      }
+    },
+    "litExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["e", "lit"],
+      "properties": {"e": {"const": "lit"}, "lit": {"$ref": "#/$defs/lit"}}
+    },
+    "conExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arg_reps", "args", "con", "e"],
+      "properties": {
+        "e": {"const": "con"},
+        "con": {"$ref": "#/$defs/constructorIdentity"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/arg"}},
+        "arg_reps": {"type": "array", "items": {"$ref": "#/$defs/reps"}}
+      }
+    },
+    "opExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["args", "e", "op", "result_reps"],
+      "properties": {
+        "e": {"const": "op"},
+        "op": {"$ref": "#/$defs/op"},
+        "args": {"type": "array", "items": {"$ref": "#/$defs/arg"}},
+        "result_reps": {"$ref": "#/$defs/reps"}
+      }
+    },
+    "caseExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alt_type", "alts", "binder", "e", "scrut"],
+      "properties": {
+        "e": {"const": "case"},
+        "scrut": {"$ref": "#/$defs/expr"},
+        "binder": {"$ref": "#/$defs/binder"},
+        "alt_type": {"$ref": "#/$defs/altType"},
+        "alts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/alt"}}
+      }
+    },
+    "letExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binds", "body", "e", "rec"],
+      "properties": {
+        "e": {"enum": ["let", "let-no-escape"]},
+        "rec": {"type": "boolean"},
+        "binds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["binder", "rhs"],
+            "properties": {"binder": {"$ref": "#/$defs/binder"}, "rhs": {"$ref": "#/$defs/rhs"}}
+          }
+        },
+        "body": {"$ref": "#/$defs/expr"}
+      }
+    },
+    "tickExpr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["body", "e", "tick"],
+      "properties": {"e": {"const": "tick"}, "tick": {"$ref": "#/$defs/tickKind"}, "body": {"$ref": "#/$defs/expr"}}
+    },
+
+    "arg": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["var"], "properties": {"var": {"$ref": "#/$defs/bindingIdentity"}}},
+        {"type": "object", "additionalProperties": false, "required": ["lit"], "properties": {"lit": {"$ref": "#/$defs/lit"}}}
+      ]
+    },
+    "lit": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["l", "type", "value"],
+          "properties": {
+            "l": {"const": "number"},
+            "type": {"enum": ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64", "bignat"]},
+            "value": {"type": "string", "pattern": "^(0|-?[1-9][0-9]*)$"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["l", "value"],
+          "properties": {"l": {"const": "char"}, "value": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["bytes", "l"],
+          "properties": {"l": {"const": "string"}, "bytes": {"$ref": "#/$defs/hex"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["l"],
+          "properties": {"l": {"const": "null-addr"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["bits", "l"],
+          "properties": {"l": {"const": "float"}, "bits": {"type": "string", "pattern": "^[0-9a-f]{8}$"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["bits", "l"],
+          "properties": {"l": {"const": "double"}, "bits": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["l", "reps"],
+          "properties": {"l": {"const": "rubbish"}, "reps": {"$ref": "#/$defs/reps"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["l", "name", "what"],
+          "properties": {"l": {"const": "label"}, "name": {"type": "string"}, "what": {"enum": ["function", "data"]}}
+        }
+      ]
+    },
+    "conv": {"enum": ["ccall", "capi", "stdcall", "prim", "javascript"]},
+    "safety": {"enum": ["safe", "interruptible", "unsafe"]},
+    "op": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["k", "name"],
+          "properties": {"k": {"const": "primop"}, "name": {"$ref": "#/$defs/name"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["k", "label", "unit"],
+          "properties": {"k": {"const": "primcall"}, "label": {"type": "string"}, "unit": {"type": "string"}}
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["conv", "k", "safety", "target"],
+          "properties": {
+            "k": {"const": "foreign"}, "conv": {"$ref": "#/$defs/conv"},
+            "safety": {"$ref": "#/$defs/safety"}, "target": {"const": "dynamic"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["conv", "is_function", "k", "label", "safety", "target"],
+          "properties": {
+            "k": {"const": "foreign"}, "conv": {"$ref": "#/$defs/conv"},
+            "safety": {"$ref": "#/$defs/safety"}, "target": {"const": "static"},
+            "label": {"type": "string"}, "is_function": {"type": "boolean"}
+          }
+        }
+      ]
+    },
+    "altType": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["t"], "properties": {"t": {"const": "poly"}}},
+        {"type": "object", "additionalProperties": false, "required": ["arity", "t"], "properties": {"t": {"const": "multi"}, "arity": {"$ref": "#/$defs/nat"}}},
+        {"type": "object", "additionalProperties": false, "required": ["t", "tycon"], "properties": {"t": {"const": "alg"}, "tycon": {"$ref": "#/$defs/tyconIdentity"}}},
+        {"type": "object", "additionalProperties": false, "required": ["rep", "t"], "properties": {"t": {"const": "prim"}, "rep": {"$ref": "#/$defs/rep"}}}
+      ]
+    },
+    "alt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binders", "con", "rhs"],
+      "properties": {
+        "binders": {"type": "array", "items": {"$ref": "#/$defs/binder"}},
+        "con": {"$ref": "#/$defs/altCon"},
+        "rhs": {"$ref": "#/$defs/expr"}
+      }
+    },
+    "altCon": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["c"], "properties": {"c": {"const": "default"}}},
+        {"type": "object", "additionalProperties": false, "required": ["c", "con"], "properties": {"c": {"const": "data"}, "con": {"$ref": "#/$defs/constructorIdentity"}}},
+        {"type": "object", "additionalProperties": false, "required": ["c", "lit"], "properties": {"c": {"const": "lit"}, "lit": {"$ref": "#/$defs/lit"}}}
+      ]
+    },
+
+    "constructorEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rep_arity", "tag", "tycon"],
+      "properties": {
+        "id": {"$ref": "#/$defs/constructorIdentity"},
+        "rep_arity": {"$ref": "#/$defs/nat"},
+        "tag": {"$ref": "#/$defs/tag"},
+        "tycon": {"$ref": "#/$defs/tyconIdentity"},
+        "field_reps": {"$ref": "#/$defs/reps"},
+        "unboxed": {"enum": ["tuple", "sum"]}
+      },
+      "oneOf": [
+        {"required": ["field_reps"], "not": {"required": ["unboxed"]}},
+        {"required": ["unboxed"], "not": {"required": ["field_reps"]}}
+      ]
+    },
+    "tyconEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["constructors", "id"],
+      "properties": {
+        "id": {"$ref": "#/$defs/tyconIdentity"},
+        "constructors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "tag"],
+            "properties": {"id": {"$ref": "#/$defs/constructorIdentity"}, "tag": {"$ref": "#/$defs/tag"}}
+          }
+        }
+      }
+    },
+    "externalEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arity", "details", "id", "lf"],
+      "properties": {
+        "id": {"$ref": "#/$defs/globalBinding"},
+        "arity": {"$ref": "#/$defs/nat"},
+        "lf": {"enum": ["function", "thunk", "constructor", "unknown", "unlifted", "let-no-escape", "absent"]},
+        "details": {"enum": ["con-worker", "con-wrapper", "record-selector", "class-op", "primop", "foreign", "other"]},
+        "reps": {"$ref": "#/$defs/reps"}
+      }
+    }
+  }
+}
