@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8013,
+  "file_count": 8021,
   "files": [
     {
       "path": ".envrc",
@@ -36113,6 +36113,46 @@
       "path": "oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log",
       "bytes": 154,
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/README.md",
+      "bytes": 2932,
+      "sha256": "87b2c28fa7f2bdcf34866ce3310d46cc371ca37591b9725c4c824c9024664b55"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/doctor.log",
+      "bytes": 437,
+      "sha256": "fea5b9f8e8990f7752212f3c4e0f5fdbcb9d8a274242cca3ea3cbafcb20407b7"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/ready-summary.txt",
+      "bytes": 857,
+      "sha256": "015338ffe086073d5195fb2e9f3f9b273d6a4603a5bea24a05049242a2cb1eee"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/ready.exit",
+      "bytes": 5,
+      "sha256": "93ff7811a209e2a8479230bbb9b6bc19f7f311d3af383ec350c1db2a7e7d5494"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/ready.head",
+      "bytes": 41,
+      "sha256": "df384ba0a368fe54026176e5f28ecb6c040f2d4ef09b18cf0321d1fafaf0fe96"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/ready.log",
+      "bytes": 88422,
+      "sha256": "c30b96d3630ff157b669fd325def85c4167abecd84772643b7edf99aa5337827"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/resources.log",
+      "bytes": 321,
+      "sha256": "6b8e9d60c3fdd479d65a49ff11086acc721f389da271d59679028652e70183e6"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-14-reconciliation-gate/review-status.log",
+      "bytes": 78,
+      "sha256": "1040014f8cf9ef1ecffe4de6665fc8de7e0ede7f70b54196344c6fbdb0b24b65"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",

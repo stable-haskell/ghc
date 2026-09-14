@@ -1,0 +1,8 @@
+git        /nix/store/hiw6ii978dc8s153v60fzy6myzqxymm7-git-2.55.0/bin/git
+make       /nix/store/531m4zdgqpmqnfqi19y3lj4rnkr98yy0-gnumake-4.4.1/bin/make
+python3    /nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3
+nix        /run/current-system/sw/bin/nix
+grok       /etc/profiles/per-user/angerman/bin/grok
+python     3.12.14
+
+Bootstrap command discovery passed; Goal 0000 must still pin and verify exact versions.
