@@ -125,7 +125,8 @@ python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
   programs with `--write NAME...`; frozen outputs are never replaced.
   `--check` compares. Exit status: 0 success; 1 refused or different.
 - **Differential runner** (freeze §7.1, §7.4, §7.5, §7.8):
-  `make goal0005-corpus` runs `tests/goal0005/corpus_differential.py`. It
+  `tests/goal0005/test_corpus_differential.py` runs in `make goal0005-tests`
+  and so in `make check`; `make goal0005-corpus` runs it alone. It
   refuses first if a corpus file or expected output is untracked or modified.
   For each positive program and level it builds with `scripts/ghc_jvm.py
   build`, runs the JAR, compares standard output byte for byte with
@@ -133,8 +134,7 @@ python3 scripts/goal0005_expected.py --write [PROGRAM...] | --check [PROGRAM...]
   `-Xverify:all`. It classifies the documents against a reference module built
   by the same frontend, checks feature-vector and within-category
   distinctness, and audits the manifests. A failing program is a failing
-  subtest. It is not part of `make check` until every positive program
-  passes. Not yet covered: the sandbox (§8), recorded standard error, and the
+  subtest. Not yet covered: the sandbox (§8), recorded standard error, and the
   stack runs (§9).
 
 ## Corpus expected outputs

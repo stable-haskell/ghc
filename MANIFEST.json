@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19004,
-      "sha256": "dac17a5e7d23c71d6ace0874c201537923ec1e1ad8e6115108ddb8c729ab07b0"
+      "bytes": 19022,
+      "sha256": "82ad70fd14f33678c10b40730376884ef9fce43c0d3bfb4b0680c596ac4ddb65"
     },
     {
       "path": "README.md",
@@ -42,7 +42,7 @@
     {
       "path": "USAGE.md",
       "bytes": 6484,
-      "sha256": "1f8fe3034d370f8cb66d1071c0121d55146382a55dd6aeb70b714757774a393d"
+      "sha256": "1d1e4b83a16f48fadb4974657ff8905c7dad2ed52ef166496150019535d89e8b"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -40970,11 +40970,6 @@
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
     },
     {
-      "path": "tests/goal0005/corpus_differential.py",
-      "bytes": 7792,
-      "sha256": "6ce7acdecb3f441f9e91ca8c28446fcf48435de2dfa35ede3489f94d66cf4225"
-    },
-    {
       "path": "tests/goal0005/test_audit.py",
       "bytes": 4313,
       "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
@@ -40983,6 +40978,11 @@
       "path": "tests/goal0005/test_classify.py",
       "bytes": 10902,
       "sha256": "4fc7931f757d795fad9cdd64c9020e7dc4d6fb2d9f64ab7029d4da7318b519e4"
+    },
+    {
+      "path": "tests/goal0005/test_corpus_differential.py",
+      "bytes": 7734,
+      "sha256": "2d03c79d3a92e30d66a6d8bc9bfcfcd42a91e2377419c2c2d324ddcab21b003b"
     },
     {
       "path": "tests/goal0005/test_expected.py",

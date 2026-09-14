@@ -20,9 +20,8 @@ modified at `HEAD` (freeze §7.4). Then, for every program under
 Control: the expected outputs distinguish programs, so a JAR that printed
 another program's output would fail the comparison.
 
-Run through `make goal0005-corpus`, inside `nix develop`. The file name keeps it
-out of `make goal0005-tests` (and so out of `make check`) until every positive
-program passes.
+It runs in `make goal0005-tests`, and so in `make check`; `make goal0005-corpus`
+runs it alone. Inside `nix develop`.
 """
 from __future__ import annotations
 

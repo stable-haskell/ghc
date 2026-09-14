@@ -167,14 +167,14 @@ jstg2-tests: ## Goal 0022 AC4: the independent JSTG v2 validator's tests and rul
 	@$(PYTHON) -m unittest discover -s jstg2 -t . -p "test_*.py" -v
 	@$(PYTHON) -m jstg2.make_fixtures --check
 
-goal0005-tests: ## Goal 0005 suites under tests/goal0005/: classifier, audit, oracle capture (builds the frontend and JARs first; run inside nix develop)
+goal0005-tests: ## Goal 0005 suites under tests/goal0005/: classifier, audit, oracle capture, order, differential corpus (builds the frontend and JARs first; run inside nix develop)
 	@# The tools are built by the recipe, not as prerequisites, as for e2e.
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/goal0005 -v
 
-goal0005-corpus: ## Goal 0005 differential runner over oracle/0005/corpus at -O0 and -O1 (outside check until every positive program passes; run inside nix develop)
+goal0005-corpus: ## Goal 0005 differential runner alone, over oracle/0005/corpus at -O0 and -O1 (also part of goal0005-tests; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm
-	@$(PYTHON) -m unittest discover -s tests/goal0005 -p 'corpus_*.py' -v
+	@$(PYTHON) -m unittest discover -s tests/goal0005 -p 'test_corpus_*.py' -v
 
 e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; run inside nix develop)
 	@# The tools are built by the recipe, not as prerequisites, so every
