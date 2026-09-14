@@ -906,13 +906,13 @@
     },
     {
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
-      "bytes": 17929,
-      "sha256": "3b0f157ea8258eb733fd32878496ec950d4ef0f4002928e98938ee7af73a7c58"
+      "bytes": 17930,
+      "sha256": "96ce8cf476291a58bf0960ff966c8b4378523898920be4ea7f5e1104043eaada"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3434,
-      "sha256": "688ebb46e628c0153237ac6841e45dcc7edfa6bf5896228661d3c6747ccc0a8e"
+      "bytes": 3435,
+      "sha256": "e8d79e32dd53ff000b3eaedf8f99d02d7a7cee4c18e99f3a03aff5ae3ce2d95c"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -37191,8 +37191,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12032,
-      "sha256": "75705a65b77f66ca6e0d1b2c7c3c9fdd22a263cb8ba53834177833c4b01e813b"
+      "bytes": 12035,
+      "sha256": "a51830986f4216cae9612110ee29853d3c1d863e8e7e1e29ed3c255d32955d45"
     },
     {
       "path": "tests/docs/__init__.py",

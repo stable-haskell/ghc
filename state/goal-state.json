@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0022",
   "goals": [
     {
       "id": "0000",
@@ -322,7 +322,7 @@
       "id": "0022",
       "slug": "executable-jstg-and-dispatcher-kernel",
       "title": "Export Executable JSTG v2 and Run It on a Dispatcher Kernel",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0002",
         "0003",

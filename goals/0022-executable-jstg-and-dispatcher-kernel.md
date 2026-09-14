@@ -1,6 +1,6 @@
 # Goal 0022 — Export Executable JSTG v2 and Run It on a Dispatcher Kernel
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** vertical-slice implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
