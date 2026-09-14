@@ -145,6 +145,9 @@ NORMATIVE_DOCS = {
     "docs/architecture/GOAL-0004-NAMING-AND-LINK-MANIFEST.md": "948362c7028bcb34",
     "docs/architecture/GOAL-0004-LAYOUT-DECISIONS.md": "2b3849898c2d7fd6",
     "docs/architecture/GOAL-0004-JVM-IR-AND-BLOCK-ABI.md": "db643e7d5982edc0",
+    # 2026-09-14: Goal 0022's interface and path map (reconciliation gate
+    # step 5), pinned the day it lands.
+    "docs/architecture/GOAL-0022-INTERFACE-MAP.md": "15de3dfe513b68dd",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",

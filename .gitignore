@@ -50,3 +50,8 @@ __pycache__/
 
 # Root spike-gate scratch: fresh artifacts for comparison. Never tracked.
 /.gate-run/
+
+# Goal 0022: every build output (frontend out-link, JARs, test work
+# directories) goes under .build/; .gcroots/ holds the oracle's GC root.
+/.build/
+/.gcroots/

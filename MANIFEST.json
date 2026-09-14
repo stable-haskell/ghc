@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 7708,
+  "file_count": 7709,
   "files": [
     {
       "path": ".envrc",
@@ -11,8 +11,8 @@
     },
     {
       "path": ".gitignore",
-      "bytes": 1367,
-      "sha256": "7c67014229b7d53568220b99ffe8ae5bf4ba56b829df6d93bef38dfe22685364"
+      "bytes": 1529,
+      "sha256": "513cd4513d04ba06796b8b14e2df4c6a3b124ebc6c8eb0484822114381c7c342"
     },
     {
       "path": "AGENTS.md",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 16034,
-      "sha256": "80e1999e36ac9aff618e72a532481764869a18dfe3e7512ca509a7fcbdcf6319"
+      "bytes": 16385,
+      "sha256": "83fefa30b16d83304d66a1b0a767f8c7f18eb305651416310b26c3ec3f32757d"
     },
     {
       "path": "README.md",
@@ -498,6 +498,11 @@
       "path": "docs/architecture/GOAL-0004-NAMING-AND-LINK-MANIFEST.md",
       "bytes": 3913,
       "sha256": "a8f37af07f4dd5992ecc5b5eab29fe41861ac592ab754dac10bb6988eacbc559"
+    },
+    {
+      "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
+      "bytes": 5495,
+      "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -37321,8 +37326,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 16091,
-      "sha256": "5c5b1be663543a7ee97d75e4863a4e789928da585716aa982f6f91d36a0457a5"
+      "bytes": 16277,
+      "sha256": "4b7109f44f127fd328b994f50a285a0aa80db536511f25ba6c82ef6810c67dc0"
     },
     {
       "path": "tests/foundation/test_oracle.py",
