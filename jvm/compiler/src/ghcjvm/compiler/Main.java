@@ -37,8 +37,9 @@ import java.util.zip.ZipOutputStream;
  * {@code .link.json} manifest per module and is byte-identical for identical
  * inputs.
  *
- * <p>Exit status: 0 success; 2 usage; 3 a document was refused or a module
- * could not be emitted; 4 an I/O error.
+ * <p>Exit status: 0 success; 2 usage; 3 a document was refused, documents
+ * contradict each other (a call's argument representations differ from its
+ * callee's), or a module could not be emitted; 4 an I/O error.
  */
 public final class Main {
   private Main() {}
@@ -69,7 +70,7 @@ public final class Main {
       Map<String, byte[]> out = compile(docs);
       writeJar(jar, out);
       return 0;
-    } catch (Json.Refused | Codegen.Failure e) {
+    } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
       System.err.println("ghc-jvm-compiler: " + e.getMessage());
       return 3;
     } catch (IOException e) {

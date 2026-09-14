@@ -102,7 +102,7 @@ public final class Admission {
   }
 
   public Verdict admitBind(Doc doc, Bind bind) {
-    Check c = new Check(doc);
+    Check c = new Check(doc, bind.binder().id());
     try {
       c.reps(bind.binder().reps(), "binder");
       switch (bind.rhs()) {
@@ -154,6 +154,20 @@ public final class Admission {
 
   enum Local { VALUE, CON_VALUE, JOIN, FUNCTION }
 
+  /**
+   * Documents that contradict each other: a known call passes arguments whose
+   * representations differ from the callee's binders, as a caller's document
+   * built against an older version of the callee's module does (Goal 0022
+   * finding F2). Not a binding's refusal: the compiler refuses the program.
+   */
+  public static final class Inconsistent extends RuntimeException {
+    @java.io.Serial private static final long serialVersionUID = 1L;
+
+    Inconsistent(String message) {
+      super(message, null, false, false);
+    }
+  }
+
   private static final class Refusal extends Exception {
     @java.io.Serial private static final long serialVersionUID = 1L;
 
@@ -164,13 +178,16 @@ public final class Admission {
 
   private final class Check {
     final Doc doc;
+    /** The top-level binding being admitted. */
+    final Ident binding;
     final Set<String> refs = new LinkedHashSet<>();
     final Map<String, Integer> joinArity = new HashMap<>();
     final Map<String, List<Rep>> localReps = new HashMap<>();
     LocalFunctions known = LocalFunctions.NONE;
 
-    Check(Doc doc) {
+    Check(Doc doc, Ident binding) {
       this.doc = doc;
+      this.binding = binding;
     }
 
     void refuse(String why) throws Refusal {
@@ -394,6 +411,19 @@ public final class Admission {
       }
     }
 
+    /** An argument's representations, where they are known: a literal's type, or a local binder's. */
+    List<Rep> argReps(Arg a) {
+      return switch (a) {
+        case LitArg la -> switch (la.lit().kind()) {
+          case "number" -> List.of(Rep.valueOf(la.lit().type().toUpperCase(java.util.Locale.ROOT)));
+          case "double" -> List.of(Rep.DOUBLE);
+          case "float" -> List.of(Rep.FLOAT);
+          default -> null;
+        };
+        case VarArg va -> va.id().isLocal() ? localReps.get(va.id().key()) : List.of(Rep.LIFTED);
+      };
+    }
+
     void arg(Arg a, Map<String, Local> env) throws Refusal {
       switch (a) {
         case LitArg la -> lit(la.lit());
@@ -447,6 +477,15 @@ public final class Admission {
           if (n != t.arity()) {
             refuse("call of " + f + " with " + n + " arguments, arity " + t.arity());
           }
+          List<Binder> params = ((Closure) t.bind().rhs()).args();
+          for (int i = 0; i < n; i++) {
+            List<Rep> want = params.get(i).reps();
+            List<Rep> have = argReps(app.args().get(i));
+            if (!want.isEmpty() && have != null && !have.equals(want)) {
+              throw new Inconsistent(binding + ": call of " + f + " passes representations " + names(have)
+                  + ", and the binding takes " + names(want));
+            }
+          }
         }
         case STATIC_CON -> {
           if (n > 0) {
@@ -460,6 +499,10 @@ public final class Admission {
         }
       }
     }
+  }
+
+  private static List<String> names(List<Rep> reps) {
+    return reps.stream().map(r -> r.name().toLowerCase(java.util.Locale.ROOT)).toList();
   }
 
   /** The constructor identity of a constructor worker's binding identity. */
