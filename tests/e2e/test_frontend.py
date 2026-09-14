@@ -4,7 +4,8 @@
 AC1. `make frontend` builds `ghc-jvm-frontend` against the oracle store path
 bound in `artifacts/native-ghc/manifest.json`, and no other GHC.
 
-AC2. With the hook installed and chained to codegen, `.hi` and `.o` are
+AC2. For every module of the Goal 0002 corpus (C1-C6) and of the frozen Goal
+0022 corpus, with the hook installed and chained to codegen, `.hi` and `.o` are
 byte-identical to the same driver without the hook, in the same output
 directory. With `-dsuppress-uniques`, the frontend's `-ddump-stg-final` equals
 the oracle `ghc` binary's, except the timestamp line. Byte comparison of `.hi`
@@ -30,10 +31,15 @@ ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 MANIFEST = ROOT / "artifacts" / "native-ghc" / "manifest.json"
 
-#: The frozen Goal 0002 corpus: protected inputs, read and copied, never
-#: written. C7Reject needs ghc-heap and is not a codegen-transparency case.
+#: The frozen Goal 0002 and Goal 0022 corpora: protected inputs, read and
+#: copied, never written. C7Reject needs ghc-heap and is not a
+#: codegen-transparency case. A Goal 0022 program's native harness Main.hs is
+#: not a program module.
 CORPUS = ROOT / "oracle" / "0002" / "corpus"
-MODULES = ["C1Prim", "C2Data", "C3Clos", "C4Rec", "C5Unar", "C6Xmod"]
+CORPUS_0022 = ROOT / "oracle" / "0022" / "corpus"
+SOURCES = [CORPUS / f"{m}.hs" for m in ["C1Prim", "C2Data", "C3Clos", "C4Rec", "C5Unar", "C6Xmod"]] + sorted(
+    p for p in CORPUS_0022.glob("*/*.hs") if p.name != "Main.hs")
+MODULES = [p.stem for p in SOURCES]
 LEVELS = ["-O0", "-O1"]
 
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ UTC$")
@@ -50,9 +56,9 @@ def run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
 
 def copy_modules(dst: Path) -> list[str]:
     dst.mkdir(parents=True, exist_ok=True)
-    for m in MODULES:
-        shutil.copy(CORPUS / f"{m}.hs", dst / f"{m}.hs")
-    return [f"{m}.hs" for m in MODULES]
+    for p in SOURCES:
+        shutil.copy(p, dst / p.name)
+    return [p.name for p in SOURCES]
 
 
 def products(outdir: Path) -> dict[str, bytes]:
@@ -92,13 +98,22 @@ class FrontendBuild(unittest.TestCase):
         self.assertEqual(added, [], f"the frontend's closure adds a GHC the oracle does not hold: {added}")
 
     def test_frontend_derivation_builds_no_ghc(self) -> None:
+        """No derivation in the frontend derivation's whole closure builds a GHC.
+
+        The oracle enters through `builtins.storePath`, as a source path, so its
+        own derivation is not in this closure. The frontend's derivation is,
+        and its name matches the pattern, so it alone is excluded.
+        """
         out = FRONTEND.parent.parent.resolve()
         deriver = run(["nix-store", "-q", "--deriver", str(out)], ROOT)
         self.assertEqual(deriver.returncode, 0, deriver.stderr)
-        inputs = run(["nix-store", "-q", "--references", deriver.stdout.strip()], ROOT)
-        self.assertEqual(inputs.returncode, 0, inputs.stderr)
-        ghc_drvs = [p for p in inputs.stdout.split() if re.search(r"-ghc[-.].*\.drv$", p)]
-        self.assertEqual(ghc_drvs, [], f"the frontend derivation depends on a GHC derivation: {ghc_drvs}")
+        drv = deriver.stdout.strip()
+        closure = run(["nix-store", "-qR", drv], ROOT)
+        self.assertEqual(closure.returncode, 0, closure.stderr)
+        pattern = re.compile(r"-ghc[-.].*\.drv$")
+        self.assertRegex(drv, pattern)  # control for the matcher
+        ghc_drvs = [p for p in closure.stdout.split() if pattern.search(p) and p != drv]
+        self.assertEqual(ghc_drvs, [], f"the frontend derivation's closure holds a GHC derivation: {ghc_drvs}")
 
 
 class HookTransparency(unittest.TestCase):
