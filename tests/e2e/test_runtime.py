@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
-EXPECTED_CHECKS = 20
+EXPECTED_CHECKS = 24
 
 
 def java() -> str:
@@ -42,7 +42,9 @@ class RuntimeSelfCheck(unittest.TestCase):
         self.assertEqual(len(lines), EXPECTED_CHECKS, "the number of checks changed; update EXPECTED_CHECKS deliberately")
         self.assertTrue(all(line.startswith("ok ") for line in lines), r.stdout)
         for needed in ("stale reference register is detected", "stale stack slot is detected",
-                       "outside the allowlist is rejected", "<clinit> is rejected"):
+                       "outside the allowlist is rejected", "<clinit> is rejected",
+                       "outside the runtime allowlist is rejected",
+                       "every link check finishes before any class is instantiated"):
             self.assertTrue(any(needed in line for line in lines), f"missing check: {needed}")
 
 

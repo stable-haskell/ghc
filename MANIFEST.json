@@ -1991,13 +1991,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 11968,
-      "sha256": "46dcfc74cf9c72af3811eddda379f84ee16086cb1a839ef2526998d7f95028e0"
+      "bytes": 13367,
+      "sha256": "8ffc5bbb2e07128e019d36d04f676b57514923f7de6709e3e752680b77b4f784"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 6014,
-      "sha256": "e2ee3106376520e1c9078db653355385f48a8c337fcce5f2635f33a7b60f5fca"
+      "bytes": 6826,
+      "sha256": "1fc76981c8d3e985e5d08ca72f1c438b35e48fa38c22c45795044c475e6db16e"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
@@ -2016,8 +2016,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 7673,
-      "sha256": "a78df0bfe043cc7c97b95c83f6fe7897c54d0a1d02946397c87ac861e020be7d"
+      "bytes": 12346,
+      "sha256": "02fbdc252877e34877984fc712a9e8539be198a95f050c6be143afc611feda99"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -38686,8 +38686,8 @@
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2293,
-      "sha256": "c802a315fc9d128b8e91d4ddfec0a7ed2e99d4c5cfe8a98797bc7b6b0c701496"
+      "bytes": 2446,
+      "sha256": "512301b1fad92f777b6e714094d253163fedb5853bded345f5d6ba1cc53b66c1"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

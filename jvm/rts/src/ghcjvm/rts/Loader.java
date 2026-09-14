@@ -20,14 +20,20 @@ import java.util.Set;
  *
  * <p>Before a class is defined it must parse, pass the Class-File API
  * verifier, have no {@code <clinit>}, and reference only its own module's
- * classes, {@code ghcjvm.rts} classes and an allowlist of {@code java.lang}
- * classes. Generated classes never name another module's classes, so the only
- * classes resolved through the parent are the runtime's.
+ * classes, the runtime classes generated code uses ({@link #RTS_ALLOWLIST}
+ * and the constructor shapes {@code Con$*}) and an allowlist of
+ * {@code java.lang} classes. Generated classes never name another module's
+ * classes, so the only classes resolved through the parent are the runtime's.
+ * The runtime allowlist keeps the launcher, linker and loader out of reach: a
+ * generated class that names {@code ghcjvm.rts.Main} could exit the JVM.
  */
 public final class Loader extends ClassLoader {
   /** The java.lang classes generated code may reference. */
   public static final Set<String> JAVA_ALLOWLIST =
       Set.of("java/lang/Object", "java/lang/String", "java/lang/Long", "java/lang/Integer", "java/lang/Double", "java/lang/Float", "java/lang/Math");
+
+  /** The runtime classes generated code may reference, besides the {@code Con$} shapes. */
+  public static final Set<String> RTS_ALLOWLIST = Set.of("ghcjvm/rts/Code", "ghcjvm/rts/Con", "ghcjvm/rts/Fiber", "ghcjvm/rts/Info");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
@@ -44,6 +50,15 @@ public final class Loader extends ClassLoader {
   public Loader(Map<String, byte[]> classes) {
     super(Loader.class.getClassLoader());
     this.classes = Map.copyOf(classes);
+  }
+
+  /** Check one module class without defining it. */
+  public void verify(String internalName) throws Rejected {
+    byte[] bytes = classes.get(internalName);
+    if (bytes == null) {
+      throw new Rejected("no class " + internalName);
+    }
+    check(internalName, internalName, bytes);
   }
 
   /** Check and define one module class (and nothing it names but itself). */
@@ -142,9 +157,10 @@ public final class Loader extends ClassLoader {
     if (name.startsWith("L") && name.endsWith(";")) {
       name = name.substring(1, name.length() - 1);
     }
-    if (name.equals(prefix) || name.startsWith(prefix + "$") || name.startsWith("ghcjvm/rts/") || JAVA_ALLOWLIST.contains(name)) {
+    if (name.equals(prefix) || name.startsWith(prefix + "$") || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
+        || JAVA_ALLOWLIST.contains(name)) {
       return;
     }
-    throw new Rejected(owner + ": references " + name + ", outside its module, ghcjvm.rts and the java.lang allowlist");
+    throw new Rejected(owner + ": references " + name + ", outside its module, the runtime allowlist and the java.lang allowlist");
   }
 }

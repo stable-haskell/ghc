@@ -8,6 +8,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * In-process checks of the runtime kernel, run from a plain main (ADR 0011).
@@ -47,6 +48,7 @@ public final class SelfCheck {
     loaderConfinement();
     canonicalJson();
     shapes();
+    linkOrder();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -156,6 +158,11 @@ public final class SelfCheck {
     check("loader: a <clinit> is rejected", clinit != null && clinit.contains("<clinit>"), String.valueOf(clinit));
     String allowed = rejection(name, planted(name, false, ClassDesc.of("java.lang.Long")));
     check("loader: a class within the allowlist passes", allowed == null, String.valueOf(allowed));
+    String launcher = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Main")));
+    check("loader: a runtime class outside the runtime allowlist is rejected",
+        launcher != null && launcher.contains("ghcjvm/rts/Main"), String.valueOf(launcher));
+    String fiber = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Fiber")));
+    check("loader: a runtime class within the runtime allowlist passes", fiber == null, String.valueOf(fiber));
   }
 
   private static boolean refused(String text) {
@@ -189,5 +196,87 @@ public final class SelfCheck {
             && Con.make(info, new long[] {1}, new Object[] {"r"}) instanceof Con.W1R1
             && Con.make(info, new long[] {1, 2, 3}, new Object[0]) instanceof Con.ConN,
         "wrong shape");
+  }
+  /**
+   * A generated class with the linker's constructor shape. {@code throwing}
+   * makes the constructor fail after super(), so instantiation is observable.
+   */
+  private static byte[] module(String name, boolean throwing) {
+    ClassDesc self = ClassDesc.ofInternalName(name);
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(), ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    return ClassFile.of().build(self, clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        if (throwing) {
+          cb.aconst_null();
+          cb.athrow();
+        } else {
+          cb.return_();
+        }
+      });
+      clb.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber")),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int), ClassFile.ACC_PUBLIC, cb -> {
+        cb.aconst_null();
+        cb.areturn();
+      });
+    });
+  }
+
+  private static Map<String, Object> id(String module, String bindingName) {
+    return Map.of("entity", "binding", "module", module, "name", bindingName, "ns", "v", "unit", "main");
+  }
+
+  private static Map<String, Object> function(String module, String bindingName, int label, List<Object> refs) {
+    return Map.of("id", id(module, bindingName), "refs", refs, "kind", "function", "label", label, "arity", 1,
+        "arg_reps", List.of("int"), "result_reps", List.of("int"));
+  }
+
+  private static byte[] manifest(String module, List<Object> bindings, List<Object> imports) {
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module), Map.entry("bindings", bindings),
+        Map.entry("imports", imports), Map.entry("statics", List.of()), Map.entry("constructors", List.of()),
+        Map.entry("static_defs", List.of()))).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static String linkOutcome(boolean mismatch) {
+    Map<String, byte[]> jar = new java.util.HashMap<>();
+    List<Object> imports = new ArrayList<>();
+    imports.add(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int")));
+    if (mismatch) {
+      imports.add(Map.of("id", id("B", "g"), "arity", 2, "arg_reps", List.of("int", "int")));
+    }
+    List<Object> refs = mismatch ? List.of(id("B", "f"), id("B", "g")) : List.of(id("B", "f"));
+    jar.put("hs/main/A.class", module("hs/main/A", false));
+    jar.put("hs/main/A.link.json", manifest("A", List.of(function("A", "entry", 0, refs)), imports));
+    jar.put("hs/main/B.class", module("hs/main/B", true));
+    jar.put("hs/main/B.link.json", manifest("B", List.of(function("B", "f", 0, List.of()), function("B", "g", 1, List.of())), List.of()));
+    try {
+      new Linker(jar).link("A", "entry", 1, List.of("int"));  // F1 adds the result representations
+      return "linked";
+    } catch (Linker.Refused e) {
+      return "refused: " + e.getMessage();
+    } catch (Loader.Rejected e) {
+      return "rejected: " + e.getMessage();
+    } catch (Json.Refused e) {
+      return "json: " + e.getMessage();
+    }
+  }
+
+  private static void linkOrder() {
+    String control = linkOutcome(false);
+    check("linker: a dependency's constructor runs once linking succeeds (control)",
+        control.startsWith("rejected: ") && control.contains("cannot be instantiated"), control);
+    String mismatch = linkOutcome(true);
+    check("linker: every link check finishes before any class is instantiated",
+        mismatch.startsWith("refused: ") && mismatch.contains("B.g") && mismatch.contains("arity"), mismatch);
   }
 }

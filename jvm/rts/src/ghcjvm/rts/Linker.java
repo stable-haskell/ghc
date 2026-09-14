@@ -20,6 +20,11 @@ import java.util.Set;
  * representations disagree, a module import cycle, or a cycle among
  * reachable top-level constructors stops the link before any block runs.
  * Unreachable imports and statics stay null.
+ *
+ * <p>Linking has two phases. {@link #plan} makes every check for every module
+ * the entry needs, including the class checks, and builds the statics; only
+ * then does {@link #instance} define and construct classes. A generated
+ * class's constructor therefore never runs for a program that is refused.
  */
 public final class Linker {
   /** A link refusal. */
@@ -33,14 +38,18 @@ public final class Linker {
 
   private record Binding(String module, Map<String, Object> entry) {}
 
+  /** A checked module: its class, the module and label of each needed import, its statics and constructors. */
+  private record Plan(String className, String[] importModules, int[] importLabels, Object[] statics, Info[] constructors) {}
+
   private final Map<String, Map<String, Object>> manifests = new HashMap<>();
   private final Map<String, Binding> bindings = new HashMap<>();
   private final Map<String, Info> constructors = new HashMap<>();
   private final Map<String, List<Object>> constructorReps = new HashMap<>();
   private final Loader loader;
   private final Set<String> reachable = new HashSet<>();
+  private final Map<String, Plan> plans = new HashMap<>();
+  private final Set<String> planning = new LinkedHashSet<>();
   private final Map<String, Code> instances = new HashMap<>();
-  private final Set<String> instantiating = new LinkedHashSet<>();
   private final Map<String, Object> staticValues = new HashMap<>();
   private final Set<String> building = new LinkedHashSet<>();
   private final Map<String, Con> nullary = new HashMap<>();
@@ -112,6 +121,7 @@ public final class Linker {
     if (Json.num(e.get("arity"), "arity") != arity || !Json.arr(e.get("arg_reps"), "arg_reps").equals(List.copyOf(argReps))) {
       throw new Refused("entry " + module + "." + name + " must take " + arity + " argument(s) of " + argReps + ", it takes " + e.get("arg_reps"));
     }
+    plan(module);
     return instance(module).info(Json.num(e.get("label"), "label"));
   }
 
@@ -144,21 +154,22 @@ public final class Linker {
     }
   }
 
-  private Code instance(String module) throws Refused, Loader.Rejected, Json.Refused {
-    Code done = instances.get(module);
-    if (done != null) {
-      return done;
+  /** Check {@code module} and every module it needs; construct nothing. */
+  private void plan(String module) throws Refused, Loader.Rejected, Json.Refused {
+    if (plans.containsKey(module)) {
+      return;
     }
-    if (!instantiating.add(module)) {
-      throw new Refused("module import cycle through " + instantiating);
+    if (!planning.add(module)) {
+      throw new Refused("module import cycle through " + planning);
     }
     Map<String, Object> m = manifests.get(module);
     if (m == null) {
       throw new Refused("no manifest for module " + module);
     }
     List<Object> imp = Json.arr(m.get("imports"), "imports");
-    Info[] imports = new Info[imp.size()];
-    for (int j = 0; j < imports.length; j++) {
+    String[] importModules = new String[imp.size()];
+    int[] importLabels = new int[imp.size()];
+    for (int j = 0; j < importModules.length; j++) {
       Map<String, Object> im = Json.obj(imp.get(j), "import");
       String k = key(im.get("id"));
       if (!reachable.contains(k)) {
@@ -172,7 +183,9 @@ public final class Linker {
         throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + im.get("arity") + " and representations "
             + im.get("arg_reps") + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
       }
-      imports[j] = instance(target.module()).info(Json.num(target.entry().get("label"), "label"));
+      plan(target.module());
+      importModules[j] = target.module();
+      importLabels[j] = Json.num(target.entry().get("label"), "label");
     }
     List<Object> st = Json.arr(m.get("statics"), "statics");
     Object[] statics = new Object[st.size()];
@@ -187,14 +200,31 @@ public final class Linker {
       cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
     }
     String className = Json.str(m.get("class"), "class");
-    Class<?> cls = loader.load(className, className);
+    loader.verify(className);
+    planning.remove(module);
+    plans.put(module, new Plan(className, importModules, importLabels, statics, cons));
+  }
+
+  /** Define and construct a planned module and the modules it imports. */
+  private Code instance(String module) throws Loader.Rejected {
+    Code done = instances.get(module);
+    if (done != null) {
+      return done;
+    }
+    Plan p = plans.get(module);
+    Info[] imports = new Info[p.importModules().length];
+    for (int j = 0; j < imports.length; j++) {
+      if (p.importModules()[j] != null) {
+        imports[j] = instance(p.importModules()[j]).info(p.importLabels()[j]);
+      }
+    }
+    Class<?> cls = loader.load(p.className(), p.className());
     Code code;
     try {
-      code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(imports, statics, cons);
+      code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(imports, p.statics(), p.constructors());
     } catch (ReflectiveOperationException e) {
-      throw new Loader.Rejected(className + ": cannot be instantiated: " + e);
+      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
     }
-    instantiating.remove(module);
     instances.put(module, code);
     return code;
   }
