@@ -856,8 +856,8 @@
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
-      "bytes": 9690,
-      "sha256": "083877414dfb40121508806f3c2063018ab92e34a0ddb27eab36b0f3187d0c87"
+      "bytes": 10314,
+      "sha256": "f11627d9130465d304fc4d0254f487c52997d4d1891351d92493211ad7d0ddf8"
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
@@ -941,8 +941,8 @@
     },
     {
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
-      "bytes": 25185,
-      "sha256": "fc8a9bf0c6fa03a7ddb68dbf13189b4c05a923cfb1e43ab42287f96c9e2fd312"
+      "bytes": 25321,
+      "sha256": "3acd81ac01dbf3001f42a46eaf61a38ea3255bc17f204ac91d45773c4d0a996f"
     },
     {
       "path": "goals/INDEX.md",

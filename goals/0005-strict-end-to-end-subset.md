@@ -14,6 +14,8 @@ The pipeline pieces must be joined before the runtime grows. A deliberately stri
 
 Dependency revision, 2026-09-14: Goal 0022 was inserted before this goal. JSTG v1 carries no program bodies and the Goal 0004 backend has no call, frame or status, so Goal 0022 builds the JSTG v2 frontend and the dispatcher kernel (ADRs 0010–0012) that this goal widens. The acceptance criteria below are unchanged.
 
+Carried from Goal 0022, operator decision 2026-09-14 (finding R2 of the periodic review at `c6d5c74d`): at `-O1` GHC's worker/wrapper removed the cross-module constructor from Goal 0022's S08, so that corpus exercises a constructor from another module only at `-O0`. This goal's positive corpus must include at least one program whose reachable code, at `-O0` and at `-O1`, builds and matches a constructor defined in another module, shown from the frontend's JSTG v2 documents before the corpus freezes. This adds a corpus requirement under the existing cross-module criterion; it does not change the acceptance criteria.
+
 ## Objective
 
 Compile and execute a bounded source subset from actual Haskell through the pinned GHC frontend and JVM backend, with differential native results, deterministic artifacts, and precise rejection of unsupported lazy/runtime forms.

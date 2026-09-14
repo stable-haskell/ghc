@@ -344,9 +344,9 @@ after adding files, then add the manifest. Author:
 ## Completion record
 
 **Status: complete.** Thirteen of thirteen criteria met, at signing pin
-`7751e09d`. Two medium review findings (AC13 F2 and F4) and the periodic
-review's R2 remain open and are named below; none is critical or high. Goal
-0005 is `ready`, not `active`.
+`7751e09d`. Two medium review findings (AC13 F2 and F4) remain open and are
+named below; none is critical or high. The periodic review's R2 moved to Goal
+0005 by operator decision (2026-09-14). Goal 0005 is `ready`, not `active`.
 
 - **Outcome:** Haskell source compiles through the Goal 0020 oracle's own GHC
   library to canonical JSTG v2 documents, is validated by an independently
@@ -381,7 +381,7 @@ review's R2 remain open and are named below; none is critical or high. Goal
     (383k tokens, 132 tool uses, 49.5 min);
   - periodic review at `c6d5c74d`, read-only, fresh context (362k tokens, 74
     tool uses, 20.3 min): 0 critical; 1 high (A1, repaired); 8 medium (7
-    repaired; R2 open for the operator); 11 low (L1-L4, L6, L7 repaired; A5
+    repaired; R2 moved to Goal 0005); 11 low (L1-L4, L6, L7 repaired; A5
     first part repaired; L5, A3, A4, A6 open);
   - AC13 review at `329f8d65`, read-only, fresh context (291k tokens, 41 tool
     uses, 28.2 min): 0 critical, 0 high; medium F1 and F3 repaired, F2 and F4
@@ -441,8 +441,9 @@ review's R2 remain open and are named below; none is critical or high. Goal
   poll fuel 65,536, stack limit 64,000,000 slots per lane.
 - **Remaining uncertainty:**
   - R2 (MEDIUM): at -O1 GHC removes S08's cross-module constructor, so S8
-    tests it only at -O0; changing the frozen corpus needs a goal revision
-    (operator decision; recommendation: add a program);
+    tests it only at -O0. Operator decision, 2026-09-14: this goal's frozen
+    corpus stays unchanged, and Goal 0005's corpus carries a cross-module
+    constructor that its reachable -O1 code still builds and matches;
   - F2 (MEDIUM): documents from different frontend runs can disagree on a
     cross-module call's representations undetected; the driver always
     regenerates every document, and ADR 0010 section 5's call checks are not
