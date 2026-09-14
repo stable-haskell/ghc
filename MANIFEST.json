@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8413,
+  "file_count": 8431,
   "files": [
     {
       "path": ".envrc",
@@ -36345,6 +36345,26 @@
       "sha256": "a467a4ae0773aa3895945350c1e7b3f4459118399e07f7ca9f0190f71aeec5d9"
     },
     {
+      "path": "oracle/0005/corpus/P02FloatSweep/ARGS",
+      "bytes": 6,
+      "sha256": "f33ae3bc9a22cd7564990a794789954409977013966fb1a8f43c35776b833a95"
+    },
+    {
+      "path": "oracle/0005/corpus/P02FloatSweep/CATEGORY",
+      "bytes": 4,
+      "sha256": "bbd17a8c46dd57fe0c5a15920fbda3862ba5b17b6840977b846b1a48ae4870f8"
+    },
+    {
+      "path": "oracle/0005/corpus/P02FloatSweep/Main.hs",
+      "bytes": 345,
+      "sha256": "9ba096304bd8788006d629d5000e33a6afc899b564c8003cbf61dd97dcecdbf3"
+    },
+    {
+      "path": "oracle/0005/corpus/P02FloatSweep/P02FloatSweep.hs",
+      "bytes": 934,
+      "sha256": "7683cd6a5614691380194c827b820e2fe43b5406a0e5796a293de02b60e778fd"
+    },
+    {
       "path": "oracle/0005/corpus/P02NegateFabs/ARGS",
       "bytes": 5,
       "sha256": "f5a24a9914f7d2999367083d4e2b227557c0512aa893f0a9b2f31f41ffdf4f74"
@@ -36423,6 +36443,46 @@
       "path": "oracle/0005/corpus/P03Int8Wrap/P03Int8Wrap.hs",
       "bytes": 295,
       "sha256": "ed07166b6a5ade429cc88ca633ed768558eea1f7eff3bef08e1743f9ae18f690"
+    },
+    {
+      "path": "oracle/0005/corpus/P03SignedSweep/ARGS",
+      "bytes": 4,
+      "sha256": "c11e3f4837efde2441e23a7b9da02131f53bf59fddeb7147c4ab81afe400460f"
+    },
+    {
+      "path": "oracle/0005/corpus/P03SignedSweep/CATEGORY",
+      "bytes": 4,
+      "sha256": "7c1c979135091e6e52f267ddeecd3f5a5dca9ea6e2a2eca7000d921b29d3c90e"
+    },
+    {
+      "path": "oracle/0005/corpus/P03SignedSweep/Main.hs",
+      "bytes": 347,
+      "sha256": "4c646304212a7c1dbcc6f831551880eb8a6d3b153f89f5f16252301fb0bd60c2"
+    },
+    {
+      "path": "oracle/0005/corpus/P03SignedSweep/P03SignedSweep.hs",
+      "bytes": 1130,
+      "sha256": "87e826b4603acad5ae2619127879695629120efa660633e22731ceba24322ae2"
+    },
+    {
+      "path": "oracle/0005/corpus/P03UnsignedSweep/ARGS",
+      "bytes": 11,
+      "sha256": "667ded43034280645d6ae8b6ea87ba7fc86ffe69184e67f51e79d29485ddc45b"
+    },
+    {
+      "path": "oracle/0005/corpus/P03UnsignedSweep/CATEGORY",
+      "bytes": 4,
+      "sha256": "7c1c979135091e6e52f267ddeecd3f5a5dca9ea6e2a2eca7000d921b29d3c90e"
+    },
+    {
+      "path": "oracle/0005/corpus/P03UnsignedSweep/Main.hs",
+      "bytes": 351,
+      "sha256": "8175175f02d6ef96c71b524438e15366cf62212190c8b544989850483db3be44"
+    },
+    {
+      "path": "oracle/0005/corpus/P03UnsignedSweep/P03UnsignedSweep.hs",
+      "bytes": 1145,
+      "sha256": "3174cf57382890f27756f47e21149e8749d7706a0671208374f18807b273ce62"
     },
     {
       "path": "oracle/0005/corpus/P03Wide64/ARGS",
@@ -37565,6 +37625,16 @@
       "sha256": "73614724166d7f4060db23d2a5c01251a7f67ccd854ea176d763f2616100fde6"
     },
     {
+      "path": "oracle/0005/expected/P02FloatSweep-O0.out",
+      "bytes": 20,
+      "sha256": "e5f250d88422c95373194408fa0a1258f625f8dfbd37e6f2cc52f4314c6911d8"
+    },
+    {
+      "path": "oracle/0005/expected/P02FloatSweep-O1.out",
+      "bytes": 20,
+      "sha256": "e5f250d88422c95373194408fa0a1258f625f8dfbd37e6f2cc52f4314c6911d8"
+    },
+    {
       "path": "oracle/0005/expected/P02NegateFabs-O0.out",
       "bytes": 20,
       "sha256": "00856796b50d5f6e81d1231d2529fab3d422acf1cd00a79ac6b305e283d341d1"
@@ -37603,6 +37673,26 @@
       "path": "oracle/0005/expected/P03Int8Wrap-O1.out",
       "bytes": 4,
       "sha256": "6df9d0a6ea8e120e383e708daf48c33d8f6d0f79b42bfc2a0fefbb2d092cadee"
+    },
+    {
+      "path": "oracle/0005/expected/P03SignedSweep-O0.out",
+      "bytes": 10,
+      "sha256": "11d86832d83aec495c4ba452d1b19c838df1ceb9750013b6ca63027ba493683c"
+    },
+    {
+      "path": "oracle/0005/expected/P03SignedSweep-O1.out",
+      "bytes": 10,
+      "sha256": "11d86832d83aec495c4ba452d1b19c838df1ceb9750013b6ca63027ba493683c"
+    },
+    {
+      "path": "oracle/0005/expected/P03UnsignedSweep-O0.out",
+      "bytes": 20,
+      "sha256": "c9f946eda8200f460d53a624320db1aa7a8b516e537bdd17f61c2e424c292fb8"
+    },
+    {
+      "path": "oracle/0005/expected/P03UnsignedSweep-O1.out",
+      "bytes": 20,
+      "sha256": "c9f946eda8200f460d53a624320db1aa7a8b516e537bdd17f61c2e424c292fb8"
     },
     {
       "path": "oracle/0005/expected/P03Wide64-O0.out",
