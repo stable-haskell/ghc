@@ -969,9 +969,7 @@ final class Codegen {
       case "prim" -> {
         for (Alt a : alts) {
           Label next = cb.newLabel();
-          cb.lload(scrut.slot());
-          cb.ldc(literal(a.lit()).word());
-          cb.lcmp();
+          compareLiteral(cb, scrut, a.lit());
           cb.ifne(next);
           expr(a.rhs(), outer, m);
           cb.labelBinding(next);
@@ -1003,6 +1001,36 @@ final class Codegen {
         otherwise(deflt, outer, m);
       }
       default -> throw new Failure("alternative type " + t);
+    }
+  }
+
+  /**
+   * Compares the scrutinee with a literal alternative, leaving an int that is 0
+   * when they match. A Double# or Float# literal matches by value, as GHC's Cmm
+   * switch compares with MO_F_Ne: -0.0 matches 0.0 and a NaN matches nothing
+   * (Goal 0022 finding A6). Other literals match by their word.
+   */
+  private static void compareLiteral(CodeBuilder cb, Local scrut, Lit lit) throws Failure {
+    long word = literal(lit).word();
+    cb.lload(scrut.slot());
+    switch (lit.kind()) {
+      case "double" -> {
+        cb.invokestatic(java.lang.constant.ConstantDescs.CD_Double, "longBitsToDouble",
+            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_double, CD_long));
+        cb.ldc(Double.longBitsToDouble(word));
+        cb.dcmpl();
+      }
+      case "float" -> {
+        cb.l2i();
+        cb.invokestatic(java.lang.constant.ConstantDescs.CD_Float, "intBitsToFloat",
+            MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_float, CD_int));
+        cb.ldc(Float.intBitsToFloat((int) word));
+        cb.fcmpl();
+      }
+      default -> {
+        cb.ldc(word);
+        cb.lcmp();
+      }
     }
   }
 

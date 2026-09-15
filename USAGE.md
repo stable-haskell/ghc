@@ -187,7 +187,11 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   `make check` while staged. Make that commit first, with no other change;
   then run `make check` on the committed tree. If it fails, `git reset --soft
   HEAD~1` undoes the unpushed commit before anything else lands. The commit
-  message says that its gate ran after the commit.
+  message says that its gate ran after the commit. A program committed ahead
+  of the lowering it needs (freeze §7.4 requires that order) fails the
+  differential runner for exactly that program: its commit message says so,
+  the failure must name nothing else, and the lowering commit follows at once
+  and must pass `make check`.
 
 ## Corpus expected outputs
 

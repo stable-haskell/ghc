@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 9380,
-      "sha256": "feb7525647e37af00755161cf80fa80e0ce66a14184086f0c12a46f54cd224ab"
+      "bytes": 9662,
+      "sha256": "01527a57fcb65bb135419e4163f81b3ce772a1af4147acdfac2211ab00faacb7"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -1946,8 +1946,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 57848,
-      "sha256": "6b3160797a3a3721f4ca08c58937247cf4ae8e439562857582a3385485085dcf"
+      "bytes": 58936,
+      "sha256": "7e19e35b1137cf805b5c8309e908162008aae5e9d489d6764f1fb5cfb49a0b24"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
