@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8698,
+  "file_count": 8700,
   "files": [
     {
       "path": ".envrc",
@@ -1941,8 +1941,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 18176,
-      "sha256": "4123ad93bbcf7dd386acf244a3c12a4ccf60b619f0b46119aefbaa3466016523"
+      "bytes": 20323,
+      "sha256": "23752bc9bdb0f46800ccab0c401a38502d8c1730a32c63c6f8ca4625627da6d4"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
@@ -1961,8 +1961,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",
-      "bytes": 6715,
-      "sha256": "4200a521d7e86f189c137410fa92bcdf9a62b63695bb7e04ca33f07f4f35fca6"
+      "bytes": 7471,
+      "sha256": "4b8a95b05ba2f273e74ebfd5bdc490be0f1276d7d6f0ae65bdaba627d48abd60"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
@@ -42255,6 +42255,11 @@
       "sha256": "50272d16c70e93ac4bcb2520d6b4df5e5382f29b2728d055207783d3bc90c291"
     },
     {
+      "path": "tests/goal0005/test_deep_document_named.py",
+      "bytes": 2688,
+      "sha256": "e73dc4bb48021444fb8477b06e3affb6d0908a492146d84fbe57f5c2f8cb6551"
+    },
+    {
       "path": "tests/goal0005/test_determinism_tooling.py",
       "bytes": 7617,
       "sha256": "a4a4cd1cc94964210eaaa9c5a739f35a679953218c61eb655098514a1cb5843f"
@@ -42318,6 +42323,11 @@
       "path": "tests/goal0005/test_stale_document.py",
       "bytes": 4018,
       "sha256": "e6f39c01bc24e5313386fc3619604577f7148d9d2f1f6827d0eb086b944bb42a"
+    },
+    {
+      "path": "tests/goal0005/test_stale_result.py",
+      "bytes": 6644,
+      "sha256": "317b21f9ce518e478e430710016cf4343fe089d4ecd8d4e0ba7b228b7c9cd027"
     },
     {
       "path": "tests/goal0005/test_state_and_extent.py",

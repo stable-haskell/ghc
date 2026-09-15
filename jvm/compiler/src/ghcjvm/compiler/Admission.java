@@ -134,6 +134,7 @@ public final class Admission {
           }
           c.known = LocalFunctions.of(cl.body());
           c.expr(cl.body(), env);
+          c.results(cl.body(), cl.typeReps());
         }
         case ConRhs con -> {
           c.ccs(con.ccs());
@@ -156,9 +157,11 @@ public final class Admission {
 
   /**
    * Documents that contradict each other: a known call passes arguments whose
-   * representations differ from the callee's binders, as a caller's document
+   * representations differ from the callee's binders, or its callee returns
+   * representations its continuation does not take, as a caller's document
    * built against an older version of the callee's module does (Goal 0022
-   * finding F2). Not a binding's refusal: the compiler refuses the program.
+   * finding F2; Goal 0005 review round A, finding 9). Not a binding's refusal:
+   * the compiler refuses the program.
    */
   public static final class Inconsistent extends RuntimeException {
     @java.io.Serial private static final long serialVersionUID = 1L;
@@ -428,6 +431,67 @@ public final class Admission {
       switch (a) {
         case LitArg la -> lit(la.lit());
         case VarArg va -> valueVar(va.id(), env);
+      }
+    }
+
+    /**
+     * Check result representations below {@code e}, whose value returns where
+     * {@code tail} is taken (null when {@code e} is not in tail position).
+     */
+    void results(Expr e, List<Rep> tail) {
+      switch (e) {
+        case App app -> callResult(app, tail, "its caller returns");
+        case CaseE c -> {
+          if (c.scrut() instanceof App app) {
+            callResult(app, continuationReps(c), "its case continuation takes");
+          } else {
+            results(c.scrut(), null);
+          }
+          for (Alt alt : c.alts()) {
+            results(alt.rhs(), tail);
+          }
+        }
+        case LetE let -> {
+          for (Bind b : let.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              results(cl.body(), let.noEscape() ? tail : cl.typeReps());
+            }
+          }
+          results(let.body(), tail);
+        }
+        case TickE tick -> results(tick.body(), tail);
+        default -> {}
+      }
+    }
+
+    private List<Rep> continuationReps(CaseE c) {
+      if (!c.altType().t().equals("multi")) {
+        return c.binder().reps();
+      }
+      for (Alt alt : c.alts()) {
+        if (alt.c().equals("data")) {
+          List<Rep> reps = new ArrayList<>();
+          for (Binder b : alt.binders()) {
+            reps.addAll(b.reps());
+          }
+          return reps;
+        }
+      }
+      return List.of();
+    }
+
+    private void callResult(App app, List<Rep> want, String what) {
+      if (want == null || want.isEmpty() || app.fun().isLocal()) {
+        return;
+      }
+      Top t = top(app.fun());
+      if (t == null || t.kind() != TopKind.FUNCTION || app.args().size() != t.arity()) {
+        return;
+      }
+      List<Rep> have = ((Closure) t.bind().rhs()).typeReps();
+      if (!have.isEmpty() && !have.equals(want)) {
+        throw new Inconsistent(binding + ": call of " + app.fun() + " returns representations " + names(have)
+            + ", and " + what + " " + names(want));
       }
     }
 

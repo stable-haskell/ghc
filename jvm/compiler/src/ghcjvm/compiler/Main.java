@@ -78,7 +78,7 @@ public final class Main {
       return 4;
     } catch (StackOverflowError e) {
       // The reader and the passes recurse on expression depth (review AC13, F5).
-      System.err.println("ghc-jvm-compiler: a document nests too deeply to compile");
+      System.err.println("ghc-jvm-compiler: " + TOO_DEEP);
       return 3;
     }
   }
@@ -99,6 +99,9 @@ public final class Main {
         d = Reader.read(Files.readAllBytes(p));
       } catch (Json.Refused e) {
         throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
+      } catch (StackOverflowError e) {
+        // The reader recurses on expression depth (review AC13, F5): name the input.
+        throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
       }
       if (unit == null) {
         unit = d.unit();
@@ -112,53 +115,68 @@ public final class Main {
     Admission admission = new Admission(program);
     Map<String, byte[]> entries = new TreeMap<>();
     for (Doc d : program.values()) {
-      Map<String, Verdict> verdicts = new HashMap<>();
-      List<Verdict> order = new ArrayList<>();
-      for (Item item : d.bindings()) {
-        switch (item) {
-          case BindGroup g -> {
-            for (Bind b : g.binds()) {
-              Verdict v = admission.admitBind(d, b);
-              verdicts.put(v.id().key(), v);
-              order.add(v);
-            }
-          }
-          case StringItem s -> {
-            Verdict v = admission.admit(d, s);
+      try {
+        entries.putAll(compileModule(admission, d));
+      } catch (StackOverflowError e) {
+        // Admission and code generation recurse on expression depth: name the module.
+        throw new Json.Refused(d.module() + ": " + TOO_DEEP);
+      }
+    }
+    return entries;
+  }
+
+  /** The refusal for a document too deep to compile; Goal 0005's N11DeepDocument matches it. */
+  static final String TOO_DEEP = "a document nests too deeply to compile";
+
+  /** Admit and emit one module: its class and its link manifest. */
+  private static Map<String, byte[]> compileModule(Admission admission, Doc d) throws Codegen.Failure {
+    Map<String, byte[]> entries = new TreeMap<>();
+    Map<String, Verdict> verdicts = new HashMap<>();
+    List<Verdict> order = new ArrayList<>();
+    for (Item item : d.bindings()) {
+      switch (item) {
+        case BindGroup g -> {
+          for (Bind b : g.binds()) {
+            Verdict v = admission.admitBind(d, b);
             verdicts.put(v.id().key(), v);
             order.add(v);
           }
         }
-      }
-      for (Verdict v : order) {
-        if (v.refusal() != null) {
-          System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + v.refusal());
+        case StringItem s -> {
+          Verdict v = admission.admit(d, s);
+          verdicts.put(v.id().key(), v);
+          order.add(v);
         }
       }
-      // A failure owned by one binding refuses that binding, which is recorded
-      // in the manifest, and the module is emitted again (F4). Each round
-      // refuses one more binding, so this ends.
-      Codegen cg;
-      byte[] cls;
-      while (true) {
-        cg = new Codegen(admission, d, verdicts);
-        try {
-          cls = cg.compile();
-          break;
-        } catch (Codegen.Failure f) {
-          Verdict v = f.owner() == null ? null : verdicts.get(f.owner().key());
-          if (v == null || v.refusal() != null) {
-            throw f;
-          }
-          Verdict refused = new Verdict(v.id(), f.getMessage(), v.refs());
-          verdicts.put(v.id().key(), refused);
-          order.set(order.indexOf(v), refused);
-          System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
-        }
-      }
-      entries.put(cg.className + ".class", cls);
-      entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
     }
+    for (Verdict v : order) {
+      if (v.refusal() != null) {
+        System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + v.refusal());
+      }
+    }
+    // A failure owned by one binding refuses that binding, which is recorded
+    // in the manifest, and the module is emitted again (F4). Each round
+    // refuses one more binding, so this ends.
+    Codegen cg;
+    byte[] cls;
+    while (true) {
+      cg = new Codegen(admission, d, verdicts);
+      try {
+        cls = cg.compile();
+        break;
+      } catch (Codegen.Failure f) {
+        Verdict v = f.owner() == null ? null : verdicts.get(f.owner().key());
+        if (v == null || v.refusal() != null) {
+          throw f;
+        }
+        Verdict refused = new Verdict(v.id(), f.getMessage(), v.refs());
+        verdicts.put(v.id().key(), refused);
+        order.set(order.indexOf(v), refused);
+        System.err.println("ghc-jvm-compiler: " + d.module() + ": refused " + v.id().pretty() + ": " + f.getMessage());
+      }
+    }
+    entries.put(cg.className + ".class", cls);
+    entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
     return entries;
   }
 
