@@ -24,6 +24,12 @@ public final class Fiber {
   private Object[] rs = new Object[Abi.INITIAL_STACK];
   private int wsp;
   private int rsp;
+  /**
+   * Every reference slot at or above it is null: the last live-extent check that
+   * passed saw the slots above the stack pointer null and lowered it there, and
+   * every later push raises it past the slot it writes.
+   */
+  private int rhw;
 
   /** The Info to run next. */
   public Info next;
@@ -93,11 +99,17 @@ public final class Fiber {
 
   public void pushR(Object o) {
     rs[rsp++] = o;
+    if (rsp > rhw) {
+      rhw = rsp;
+    }
   }
 
   /** Push a frame's return Info, which is always on top of its slots. */
   public void pushInfo(Info i) {
     rs[rsp++] = i;
+    if (rsp > rhw) {
+      rhw = rsp;
+    }
     framesPushed++;
   }
 
@@ -153,6 +165,12 @@ public final class Fiber {
    * The live-extent rule at a safe point, for the Info about to run: no
    * reference register at or above its reference arguments, and no reference
    * slot above the stack pointer, holds a value. Returns null when it holds.
+   *
+   * <p>The stack scan stops at {@code rhw}, above which every slot is null, and
+   * a passing check lowers {@code rhw} to the stack pointer. A check so costs
+   * the slots pushed since the previous one, not the stack's capacity, which
+   * made a checked run at recursion depth n cost about n squared slot reads
+   * (Goal 0005, finding F7).
    */
   String liveExtentViolation(Info i) {
     for (int k = i.refArgs; k < r.length; k++) {
@@ -160,11 +178,12 @@ public final class Fiber {
         return "reference register " + k + " is stale before " + i.name;
       }
     }
-    for (int k = rsp; k < rs.length; k++) {
+    for (int k = rsp; k < rhw; k++) {
       if (rs[k] != null) {
         return "reference stack slot " + k + " above " + rsp + " is stale before " + i.name;
       }
     }
+    rhw = rsp;
     return null;
   }
 }

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8667,
+  "file_count": 8669,
   "files": [
     {
       "path": ".envrc",
@@ -1996,8 +1996,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 4596,
-      "sha256": "7978f0ed07be9e69c8b8b76c5b147f72fb49f0692261bc13ae1ee7d91b372182"
+      "bytes": 5294,
+      "sha256": "6c72483f67b5ed18660187298b054dfd8d3de4b002e1875fb50f3ef6846f4fa5"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Info.java",
@@ -2033,6 +2033,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
       "bytes": 940,
       "sha256": "a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/LiveExtentScan.java",
+      "bytes": 4023,
+      "sha256": "6fb72a3f6de7011d03ab1d0248c47845ca306c87c1f2c104a49e9abe1b0a603a"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
@@ -42143,6 +42148,11 @@
       "path": "tests/goal0005/test_frontend_options.py",
       "bytes": 2912,
       "sha256": "a301bc8bc21e7dc4edc920b8ae715030fed04d6df078438bbad456e6d41ce536"
+    },
+    {
+      "path": "tests/goal0005/test_live_extent_scan.py",
+      "bytes": 2709,
+      "sha256": "f5dcce80057ada3afb7d2360b94eb71a2b5bc92b91dfba65c23fef96337abaed"
     },
     {
       "path": "tests/goal0005/test_negative_tooling.py",
