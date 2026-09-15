@@ -191,6 +191,47 @@ class WithinCategory(unittest.TestCase):
         self.assertEqual(classify.within_category("P05", self.BASE, other), "same")
 
 
+class LoopBodies(Classified):
+    """freeze §9: the classifier finds non-tail calls inside loop bodies."""
+
+    BUMP = "bump :: Int# -> Int#\nbump k = k *# 3# +# 1#\n{-# NOINLINE bump #-}\n"
+
+    def loops(self, name: str, body: str) -> dict:
+        sources = {name: module(name, self.BUMP + body)}
+        docs = {level: export(sources, level, Path(self._tmp.name) / f"{name}{level}") for level in classify.LEVELS}
+        return classify.loops(f"{name}.entry", docs)
+
+    def test_a_pure_tail_loop_has_no_non_tail_call_in_its_body(self) -> None:
+        """Control for the next test."""
+        found = self.loops("TailLoop", "loop :: Int# -> Int# -> Int#\nloop 0# acc = acc\n"
+                           "loop k acc = loop (k -# 1#) (acc +# k)\n{-# NOINLINE loop #-}\n"
+                           "entry :: Int# -> Int#\nentry n = loop n 0#\n")
+        for level, facts in found.items():
+            self.assertTrue(facts["functions"], (level, facts))
+            self.assertEqual(set(facts["functions"].values()), {0}, (level, facts))
+
+    def test_a_non_tail_call_inside_a_tail_loop_is_found(self) -> None:
+        found = self.loops("BumpLoop", "loop :: Int# -> Int# -> Int#\nloop 0# acc = acc\n"
+                           "loop k acc = loop (k -# 1#) (bump acc)\n{-# NOINLINE loop #-}\n"
+                           "entry :: Int# -> Int#\nentry n = loop n 0#\n")
+        for level, facts in found.items():
+            self.assertTrue(any(v > 0 for v in facts["functions"].values()), (level, facts))
+
+    def test_a_pure_join_loop_has_no_non_tail_call_in_its_body(self) -> None:
+        """Control for the next test."""
+        found = self.loops("JoinLoop", "entry :: Int# -> Int#\nentry n =\n  let go i acc = case i ==# n of\n"
+                           "        1# -> acc\n        _ -> go (i +# 1#) (acc +# i)\n   in go 0# 0#\n")
+        for level, facts in found.items():
+            self.assertTrue(facts["joins"], (level, facts))
+            self.assertEqual(set(facts["joins"].values()), {0}, (level, facts))
+
+    def test_a_non_tail_call_inside_a_join_loop_is_found(self) -> None:
+        found = self.loops("BumpJoin", "entry :: Int# -> Int#\nentry n =\n  let go i acc = case i ==# n of\n"
+                           "        1# -> acc\n        _ -> go (i +# 1#) (bump acc)\n   in go 0# 0#\n")
+        for level, facts in found.items():
+            self.assertTrue(any(v > 0 for v in facts["joins"].values()), (level, facts))
+
+
 class Refusals(Classified):
     def test_a_document_whose_flags_differ_from_the_reference_is_refused(self) -> None:
         sources = {"Prag": "-- SPDX-License-Identifier: Apache-2.0\n{-# OPTIONS_GHC -O1 #-}\n" + HEADER +

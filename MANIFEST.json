@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8665,
+  "file_count": 8667,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19331,
-      "sha256": "f64195c84da3fe1e8465b4dcf5e8564c6713987c76f842f12006d4886cc5d06a"
+      "bytes": 19360,
+      "sha256": "a092aff82592775165d459624bc58d67c73304b768048d29fcd7f2e047845fce"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 9662,
-      "sha256": "01527a57fcb65bb135419e4163f81b3ce772a1af4147acdfac2211ab00faacb7"
+      "bytes": 10019,
+      "sha256": "a08d64eab6d6dacb94c05153a5f550647d86a1f071874194a3c25350b9e60e05"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -38345,6 +38345,11 @@
       "sha256": "1040014f8cf9ef1ecffe4de6665fc8de7e0ede7f70b54196344c6fbdb0b24b65"
     },
     {
+      "path": "oracle/0005/evidence/2026-09-15-classifier-loops/README.md",
+      "bytes": 1574,
+      "sha256": "cc3d6e6cf671dcdb99efeaa31ecbdca598890d167993c3afa7e5388a09b5ebbf"
+    },
+    {
       "path": "oracle/0005/expected/N01Caf-O0.status",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
@@ -41101,8 +41106,8 @@
     },
     {
       "path": "scripts/goal0005_classify.py",
-      "bytes": 25335,
-      "sha256": "555404d50ae8e349db5c178053067ed3ddd3fc7b9c023134e99046bfcc8b527c"
+      "bytes": 27462,
+      "sha256": "fb96571a75b1613413d628a92828b563630d2c7e9677be7031d62b78be4d74ca"
     },
     {
       "path": "scripts/goal0005_expected.py",
@@ -42116,8 +42121,8 @@
     },
     {
       "path": "tests/goal0005/test_classify.py",
-      "bytes": 10902,
-      "sha256": "4fc7931f757d795fad9cdd64c9020e7dc4d6fb2d9f64ab7029d4da7318b519e4"
+      "bytes": 13349,
+      "sha256": "a0ec84f4a115c7608f86e8bbe7cadaa8842a69e01c0e4cd0c071e16ba4510e7e"
     },
     {
       "path": "tests/goal0005/test_corpus_differential.py",
@@ -42153,6 +42158,11 @@
       "path": "tests/goal0005/test_register_capacity.py",
       "bytes": 4229,
       "sha256": "2b360b88b80458c3a5250304e0c0895784f9e85ac511de08788036caf617cfda"
+    },
+    {
+      "path": "tests/goal0005/test_stack.py",
+      "bytes": 9528,
+      "sha256": "a1677831d7e6ee0161aadeefff27ee490cea9b5fd82dc29e1561b638aa81ea48"
     },
     {
       "path": "tests/goal0005/test_stale_document.py",

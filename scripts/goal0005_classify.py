@@ -175,6 +175,11 @@ class Walk:
         self.modules_used: set[str] = set()
         self.wellformed: list[str] = []
         self.ops_with_args: list[tuple[str, list, dict]] = []   # (primop, args, local-def-map)
+        # freeze §9: per top-level function, its self tail calls and the non-tail
+        # known calls in its body; per recursive join point, the non-tail known
+        # calls in its body. Not part of the feature vector.
+        self.bodies: dict[str, dict[str, int]] = {}
+        self.rec_join_bodies: dict[str, int] = {}
 
     # owner of a constructor relative to the binding's module
     def owner(self, con: dict, module: str) -> str:
@@ -207,7 +212,10 @@ class Walk:
                     self.reps.update(a["reps"])
                 self.local_known_functions(rhs["body"])
                 defs: dict[str, object] = {}
+                tails, nontails = self.self_tail, self.self_nontail + self.nontail_calls
                 self.expr(rhs["body"], True, key, module, refs, defs)
+                self.bodies[key] = {"self_tail": self.self_tail - tails,
+                                    "nontail": self.self_nontail + self.nontail_calls - nontails}
             else:
                 self.cons_built[self.owner(rhs["con"], module)].add(canonical(rhs["con"]))
                 for a in rhs["args"]:
@@ -297,7 +305,12 @@ class Walk:
                     # function body is the tail of that function. Self-recursion
                     # (P08) stays about the enclosing top-level binding.
                     body_tail = tail if kind == "let-no-escape" else True
+                    nontails = self.self_nontail + self.nontail_calls
                     self.expr(rhs["body"], body_tail, self_key, module, refs, defs)
+                    if kind == "let-no-escape" and e["rec"]:
+                        join = canonical(b["binder"]["id"])
+                        self.rec_join_bodies[join] = (self.rec_join_bodies.get(join, 0)
+                                                      + self.self_nontail + self.nontail_calls - nontails)
                 else:
                     self.cons_built[self.owner(rhs["con"], module)].add(canonical(rhs["con"]))
                     for a in rhs["args"]:
@@ -527,6 +540,31 @@ def classify(entry: str, docs_by_level: dict[str, list[dict]], reference: dict[s
     verdict["categories_at_both_levels"] = sorted(confirmed or [])
     verdict["r2_at_both_levels"] = all(verdict["levels"][lv]["r2"] for lv in LEVELS)
     return verdict
+
+
+def loops(entry: str, docs_by_level: dict[str, list[dict]]) -> dict:
+    """Freeze §9: per level, the loop bodies reachable from `entry`.
+
+    `functions` maps every top-level function that tail-calls itself to the
+    number of non-tail known calls in its body; `joins` maps every recursive
+    join point to the number of non-tail known calls in its body (a nested
+    loop's calls count in the loops around it too); `self_nontail` counts
+    non-tail self calls. A jump to a join point is not a call. Local known
+    functions are not looked inside. Documents are checked against their own
+    `opt_flags`, as the audit does; `classify` checks them against a reference.
+    """
+    module, _, name = entry.rpartition(".")
+    out = {}
+    for level in LEVELS:
+        docs = docs_by_level[level]
+        w = Walk(Program(docs, level, docs[0]["opt_flags"]))
+        w.run(w.p.entry(module, name))
+        out[level] = {
+            "functions": {k: v["nontail"] for k, v in sorted(w.bodies.items()) if v["self_tail"]},
+            "joins": dict(sorted(w.rec_join_bodies.items())),
+            "self_nontail": w.self_nontail,
+        }
+    return out
 
 
 PRAGMA = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)

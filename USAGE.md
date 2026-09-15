@@ -157,8 +157,12 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   `-Xverify:all`. It classifies the documents against a reference module built
   by the same frontend, checks feature-vector and within-category
   distinctness, and audits the manifests. A failing program is a failing
-  subtest. Not yet covered: the sandbox (§8), recorded standard error, and the
-  stack runs (§9).
+  subtest. Not yet covered: the sandbox (§8) and recorded standard error.
+- **Stack and fuel** (freeze §9): `tests/goal0005/test_stack.py`, in `make
+  goal0005-tests`, runs every deeply recursive positive program at its `ARGS`
+  (at least 1,000,000) under `-Xss256k` and `-Xint`, and checks every tail
+  loop's body for non-tail calls (`goal0005_classify.loops`), its yields at
+  fuel 65,536 and 1,000, and its `frames=` count at `ARGS` and `ARGS // 10`.
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it
