@@ -172,6 +172,10 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   and every array store except a register write (`getfield Fiber.w` or
   `Fiber.r`, an index, a value, the store) or the fill of a field array just
   created (`newarray` or `anewarray`, `dup`, an index, a value, the store).
+- **Allocation scan** (AC4, freeze §7.2 P11): `tests/goal0005/test_no_abi_tuple.py`,
+  in `make goal0005-tests`, builds every P11 program at both levels and reports
+  any `new`, `newarray`, `anewarray` or `multianewarray` outside a constructor.
+  Its control finds P05MultiField's constructor allocation.
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it

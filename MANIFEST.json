@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8670,
+  "file_count": 8671,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19388,
-      "sha256": "f8ccb4fab37ff3a068cb0d0ac4a1a466b377fe882a671c60ea15750ccb2b90b5"
+      "bytes": 19405,
+      "sha256": "b73746086a736565db9eb22361f516e0b9294c88c6525cf100ae6ec0d22ebb81"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 10672,
-      "sha256": "e9b5bfb032cfa1bc99e666aeb17a5ed58c63461225124cc37a0e91b09740cab4"
+      "bytes": 10978,
+      "sha256": "bc7f6eaf34dbe961d7ed05634f5bcf7d765ab631883fac70758f2a4074a14160"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -42158,6 +42158,11 @@
       "path": "tests/goal0005/test_negative_tooling.py",
       "bytes": 5544,
       "sha256": "4060653c8a3f77809e436ae58d41e6eac800d54c1257009e22e184e1d21f843a"
+    },
+    {
+      "path": "tests/goal0005/test_no_abi_tuple.py",
+      "bytes": 4774,
+      "sha256": "d7943467b816033bd9b05a712e28692cbec3ac6b3e6dc1db74f12dc88cabcb3f"
     },
     {
       "path": "tests/goal0005/test_order.py",
