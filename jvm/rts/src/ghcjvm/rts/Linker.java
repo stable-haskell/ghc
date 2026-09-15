@@ -41,6 +41,24 @@ public final class Linker {
   /** A checked module: its class, the module and label of each needed import, its statics and constructors. */
   private record Plan(String className, String[] importModules, int[] importLabels, Object[] statics, Info[] constructors) {}
 
+  /** A static under construction: its arguments, the next one to visit, and the words and references so far. */
+  private static final class StaticFrame {
+    final String key;
+    final Info info;
+    final List<Object> reps;
+    final List<Object> args;
+    final List<Long> words = new ArrayList<>();
+    final List<Object> refs = new ArrayList<>();
+    int next;
+
+    StaticFrame(String key, Info info, List<Object> reps, List<Object> args) {
+      this.key = key;
+      this.info = info;
+      this.reps = reps;
+      this.args = args;
+    }
+  }
+
   private final Map<String, Map<String, Object>> manifests = new HashMap<>();
   private final Map<String, Binding> bindings = new HashMap<>();
   private final Map<String, Info> constructors = new HashMap<>();
@@ -235,14 +253,16 @@ public final class Linker {
     return code;
   }
 
-  /** A static value, or null when nothing reachable needs it. */
+  /**
+   * A static value, or null when nothing reachable needs it.
+   *
+   * <p>Built with an explicit stack of frames, one per static under construction,
+   * visiting arguments in the order a recursive build would: a chain of top-level
+   * constructors can be longer than the Java stack allows (periodic review H1).
+   */
   private Object staticValue(String k, String kind) throws Refused, Json.Refused {
     if (kind.equals("constructor")) {
-      Info info = constructors.get(k);
-      if (info == null) {
-        throw new Refused("missing constructor " + prettyKey(k));
-      }
-      return nullary.computeIfAbsent(k, x -> Con.make(info, new long[0], new Object[0]));
+      return nullaryValue(k);
     }
     if (!reachable.contains(k)) {
       return null;
@@ -251,6 +271,64 @@ public final class Linker {
     if (done != null) {
       return done;
     }
+    Deque<StaticFrame> stack = new ArrayDeque<>();
+    stack.push(enter(k));
+    while (true) {
+      StaticFrame f = stack.peek();
+      if (f.next == f.args.size()) {
+        long[] w = new long[f.words.size()];
+        for (int i = 0; i < w.length; i++) {
+          w[i] = f.words.get(i);
+        }
+        Con value = Con.make(f.info, w, f.refs.toArray());
+        building.remove(f.key);
+        staticValues.put(f.key, value);
+        stack.pop();
+        if (stack.isEmpty()) {
+          return value;
+        }
+        continue;
+      }
+      Map<String, Object> am = Json.obj(f.args.get(f.next), "arg");
+      boolean ref = repCode(Json.str(f.reps.get(f.next), "rep")) == Abi.REP_REF;
+      if (am.containsKey("word")) {
+        f.words.add(Long.parseLong(Json.str(am.get("word"), "word")));
+      } else {
+        String ak = key(am.get("static"));
+        Object v = null;
+        if (Json.str(am.get("kind"), "kind").equals("constructor")) {
+          v = nullaryValue(ak);
+        } else if (reachable.contains(ak)) {
+          v = staticValues.get(ak);
+          if (v == null) {
+            // Build the argument first; this argument is visited again once it is built.
+            stack.push(enter(ak));
+            continue;
+          }
+        }
+        if (v == null) {
+          throw new Refused("static " + prettyKey(f.key) + " refers to an unavailable static");
+        }
+        if (!ref) {
+          throw new Refused("static " + prettyKey(f.key) + " puts a reference in a word field");
+        }
+        f.refs.add(v);
+      }
+      f.next++;
+    }
+  }
+
+  /** The shared value of a nullary constructor. */
+  private Con nullaryValue(String k) throws Refused, Json.Refused {
+    Info info = constructors.get(k);
+    if (info == null) {
+      throw new Refused("missing constructor " + prettyKey(k));
+    }
+    return nullary.computeIfAbsent(k, x -> Con.make(info, new long[0], new Object[0]));
+  }
+
+  /** A frame for {@code k}, refusing a cycle or a reachable binding with no static definition. */
+  private StaticFrame enter(String k) throws Refused, Json.Refused {
     if (!building.add(k)) {
       throw new Refused("cyclic top-level constructors: " + prettyKey(k));
     }
@@ -266,35 +344,7 @@ public final class Linker {
       throw new Refused("reachable binding " + prettyKey(k) + " is not a static constructor");
     }
     String conKey = key(def.get("con"));
-    Info info = constructors.get(conKey);
-    List<Object> reps = constructorReps.get(conKey);
-    List<Object> args = Json.arr(def.get("args"), "args");
-    List<Long> words = new ArrayList<>();
-    List<Object> refs = new ArrayList<>();
-    for (int i = 0; i < args.size(); i++) {
-      Map<String, Object> am = Json.obj(args.get(i), "arg");
-      boolean ref = repCode(Json.str(reps.get(i), "rep")) == Abi.REP_REF;
-      if (am.containsKey("word")) {
-        words.add(Long.parseLong(Json.str(am.get("word"), "word")));
-      } else {
-        Object v = staticValue(key(am.get("static")), Json.str(am.get("kind"), "kind"));
-        if (v == null) {
-          throw new Refused("static " + prettyKey(k) + " refers to an unavailable static");
-        }
-        if (!ref) {
-          throw new Refused("static " + prettyKey(k) + " puts a reference in a word field");
-        }
-        refs.add(v);
-      }
-    }
-    long[] w = new long[words.size()];
-    for (int i = 0; i < w.length; i++) {
-      w[i] = words.get(i);
-    }
-    Con value = Con.make(info, w, refs.toArray());
-    building.remove(k);
-    staticValues.put(k, value);
-    return value;
+    return new StaticFrame(k, constructors.get(conKey), constructorReps.get(conKey), Json.arr(def.get("args"), "args"));
   }
 
   static byte repCode(String rep) {
