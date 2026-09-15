@@ -1,0 +1,42 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "constructor N10StaleConstructorLib.B is not a constructor of module N10StaleConstructorLib",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    },
+    "-O1": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "constructor N10StaleConstructorLib.B is not a constructor of module N10StaleConstructorLib",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    }
+  },
+  "mutation": {
+    "args": {
+      "take": [
+        "N10StaleConstructor"
+      ]
+    },
+    "name": "stale-document"
+  }
+}
