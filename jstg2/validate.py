@@ -876,6 +876,7 @@ def validate(data):
 
     with _deep_recursion():
         findings.extend(header.profile(doc))
+        findings.extend(header.interface(doc))
         _Structure(findings).document(doc)
         if not findings:
             _Semantics(doc, findings).run()

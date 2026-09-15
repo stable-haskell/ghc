@@ -4,9 +4,8 @@
     python3 -m jstg2.make_fixtures          write the derived fixtures
     python3 -m jstg2.make_fixtures --check  exit 1 if a file on disk differs
 
-The real documents pos.*.json are frontend output plus one `profile` object
-(V2.6): the frontend binary that made them wrote no profile. Each file is
-checked to be exactly its capture, whose sha256 CAPTURES records, plus PROFILE.
+The real documents pos.*.json are frontend output, byte for byte. Each file is
+checked to be exactly its capture, whose sha256 CAPTURES records.
 This program never runs the frontend and never changes them. PROVENANCE.json
 says how they were made. Every other fixture is built here, so each mutation
 can be reviewed in one place:
@@ -57,39 +56,31 @@ RUNS = [
 ]
 FRONTEND = {
     "binary": ".build/frontend/bin/ghc-jvm-frontend",
-    "binary_sha256": "1b7eefd698863757103bcb1d7cf2f587bd6e886528c2548fec8921dc774f3770",
-    "store_path": "/nix/store/vbg35nkxxyaw7hrwpnn59lpbivkyiahr-ghc-jvm-frontend-0.1",
+    "binary_sha256": "1821c0626e7e6ecead88eea1298c1acdcc85f39077ccf82e83d7bdf37591fcbf",
+    "store_path": "/nix/store/w70i03aim3y24xfm5zr4yywvfi2inab3-ghc-jvm-frontend-0.1",
 }
 COMMAND = (
     "nix develop <repo> -c ghc-jvm-frontend --jstg-out OUT FLAGS... -outputdir OBJ SOURCES..., "
     "with SOURCES copied to a scratch directory; two runs per flag set gave identical bytes"
 )
-# V2.6 (governor text of 2026-09-14). Values from profiles/initial-profile.json.
-PROFILE = {
-    "jstg_abi": "jstg-2.0-draft",
-    "machine_model": "jvm64",
-    "profile_id": "stable-ghc-9.14",
-    "source_profile": "stable-ghc-9.14",
-    "word_bits": 64,
-}
-# sha256 of each document as the frontend wrote it, before PROFILE was added.
+# sha256 of each document as the frontend wrote it.
 CAPTURES = {
-    "pos.C1Prim-O0.json": "21973c0433dc1cbeb238912fa702d6a19dc9a1bb75986e7f0d7878e2621dcbe1",
-    "pos.C1Prim-O1.json": "e988a18a60a08e4060f483ce7c009b6f51588d5fdecf3d995e5c4ed28c4234d8",
-    "pos.C2Data-O0.json": "906342c77beb225967b1c97db844445922b622e7de952fb49a6f362f5334d91f",
-    "pos.C2Data-O1.json": "a489e8a3f308e4aa649a135c382fa9ea318c13bd902ba82c0bfaa9b8cb31c64a",
-    "pos.C3Clos-O0.json": "ff84e351f9375672aa779dcddbe585e4a219a9b433dd61c7859e9891cec561c1",
-    "pos.C3Clos-O1.json": "c4abaed51831998b4476bb3936b3c198c5a979a27ac111feb98743bc17f20ccc",
-    "pos.C4Rec-O0.json": "487dba6a9870617c586563119ebc8f487d132ca28703b9bfddf74a3f21570dda",
-    "pos.C4Rec-O1.json": "7424ca66bd32e342a423c601c6a7e67c7674fe3fedaababe45cdb6f50721adde",
-    "pos.C5Unar-O0.json": "828f3e6958f84ac8ce711284ca50715a23729c83eb425b4c3c1e59b917ac54cc",
-    "pos.C5Unar-O1.json": "6b28e7b2e8fb06bea4d7b6cc94d1a8e31154a316e1c3a2ba50098b0b8b3d6ffe",
-    "pos.C6Xmod-O0.json": "6ce91c678283612c87d83b041ec80687ab75ff90b4c783c37e88839a61f28bb9",
-    "pos.C6Xmod-O1.json": "5262acd3d6a766cd0e086960b29888525bd074f54f09fd7ba67bcb449c250e50",
-    "pos.F1Ffi-O1.json": "b5271038e9a3d64606725cde43e3052ce3fc0580f1f897d8914831189506d0af",
-    "pos.F2Lits-O1.json": "ad52e353fccf930c7c142ad4e391f4f494df9de26a06f8e691e2d32ef7d295fc",
-    "pos.F3PrimCall-O1.json": "5dec0d0a34ae77f12cb76ccb5c7bfabc4f159cd87fda6a191af1f1cb63cae732",
-    "pos.F4Vec-O1.json": "1070a8a888df69b9d0d33b9e0e1d0ca7e304b0cf1aa8c059ba7743ad80c3938d",
+    "pos.C1Prim-O0.json": "4c687990e76ffd1bf3499c12e62127c2fafa1b95475c99a7347741a709c82bdc",
+    "pos.C1Prim-O1.json": "786b0d672221b41a1da90fea9ca07d9dbaa8e1a1b532bf0cd453803c5cf29cce",
+    "pos.C2Data-O0.json": "dc4f2c0a76e8d67a407a8b36ac5f04376e27976859e126c6b4e6700d722b2510",
+    "pos.C2Data-O1.json": "c2089265743fbbb71b12039f4e51e9610b64890d86b477896c55555a01cf9c61",
+    "pos.C3Clos-O0.json": "00783b0e833f5eb99828705e7739ec7aaaded1a91cd9e92975cc876f5b799cd5",
+    "pos.C3Clos-O1.json": "094775e4785b82c8039bdef5d84472640b5c4e605030001c8c86524adec58e06",
+    "pos.C4Rec-O0.json": "cfebe25c9f69e380cba2c0b1306654f05bc09ef9b3c1a68d5ed76351c3f3bf61",
+    "pos.C4Rec-O1.json": "65111fa363ee3cbda343a22911730a5a364fc166cabc4b49bd1a93237931f492",
+    "pos.C5Unar-O0.json": "41830e1c58bc5a759af6496d0acba82fc8c999916c96d32312e295c61352c41b",
+    "pos.C5Unar-O1.json": "e750716bba0360aa1acb9b199a44c9f78c2af157f80caadfa016d391f953f3df",
+    "pos.C6Xmod-O0.json": "a6c5b357719753df1f8caa2ef1480892f19368c023254b31cfd8d57fa2d9ba49",
+    "pos.C6Xmod-O1.json": "32f0d33777e112b1da78a057657731ac6f3c25ad593b12eecd25aaf8083a3a57",
+    "pos.F1Ffi-O1.json": "d191a54ddd783be688f0ee26a42cdd1737faa298c7b84b955638e27b5c61f206",
+    "pos.F2Lits-O1.json": "805290523d5821357302b6c6ffa133bde7b6f8e7dc1b08a1e1b475b6bf4a0e71",
+    "pos.F3PrimCall-O1.json": "e6c577efa4f354db0fe06335f7f56463b81a47789fd5cae0f0444a22c6e471f5",
+    "pos.F4Vec-O1.json": "e38138b756ee045f4634e49cc1cd10001cca9e3f497a2090d3f11b9a3f7c676e",
 }
 
 
@@ -430,6 +421,53 @@ def _(doc, data):
 @negative("V2.6", "profile-not-object", C5)
 def _(doc, data):
     doc["profile"] = ["jstg-2.0-draft"]
+
+
+@negative("V2.7", "missing-interface", C5)
+def _(doc, data):
+    del doc["interface"]
+
+
+@negative("V2.7", "interface-not-object", C5)
+def _(doc, data):
+    doc["interface"] = [doc["interface"]["hash"]]
+
+
+@negative("V2.7", "interface-extra-key", C5)
+def _(doc, data):
+    doc["interface"]["unit"] = "main"
+
+
+@negative("V2.7", "hash-uppercase", C5)
+def _(doc, data):
+    doc["interface"]["hash"] = doc["interface"]["hash"].upper().replace("0", "A")
+
+
+@negative("V2.7", "hash-short", C5)
+def _(doc, data):
+    doc["interface"]["hash"] = doc["interface"]["hash"][:30]
+
+
+@negative("V2.7", "import-extra-key", C5)
+def _(doc, data):
+    doc["interface"]["imports"] = [{"hash": doc["interface"]["hash"], "module": "A", "unit": "main"}]
+
+
+@negative("V2.7", "import-module-empty", C5)
+def _(doc, data):
+    doc["interface"]["imports"] = [{"hash": doc["interface"]["hash"], "module": ""}]
+
+
+@negative("V2.7", "imports-unsorted", C5)
+def _(doc, data):
+    h = doc["interface"]["hash"]
+    doc["interface"]["imports"] = [{"hash": h, "module": "B"}, {"hash": h, "module": "A"}]
+
+
+@negative("V2.7", "imports-duplicate", C5)
+def _(doc, data):
+    h = doc["interface"]["hash"]
+    doc["interface"]["imports"] = [{"hash": h, "module": "A"}, {"hash": h, "module": "A"}]
 
 
 def wrap_tick(doc, kind="source"):
@@ -1144,7 +1182,7 @@ def _(doc, data):
 # --------------------------------------------------------------------------
 # Positive coverage of real documents
 
-ALWAYS = ["V1.1", "V1.2", "V1.3", "V2.1", "V2.2", "V2.3", "V2.5", "V2.6", "V3.1", "V3.2", "V4.1", "V5.1", "V5.2", "V8.1"]
+ALWAYS = ["V1.1", "V1.2", "V1.3", "V2.1", "V2.2", "V2.3", "V2.5", "V2.6", "V2.7", "V3.1", "V3.2", "V4.1", "V5.1", "V5.2", "V8.1"]
 EXPR_RULES = {"con": "V6.2", "op": "V6.3", "case": "V6.4", "let": "V6.5", "let-no-escape": "V6.5"}
 
 
@@ -1196,10 +1234,8 @@ def real_documents():
         raise SystemExit(f"real documents on disk {names} differ from PROVENANCE runs {expected}")
     real = {name: (FIXTURES / name).read_bytes() for name in names}
     for name, data in real.items():
-        doc = canonical.parse(data)
-        capture = {key: value for key, value in doc.items() if key != "profile"}
-        if doc.get("profile") != PROFILE or _sha256(canonical.render(capture)) != CAPTURES[name]:
-            raise SystemExit(f"{name} is not its frontend capture plus PROFILE")
+        if _sha256(data) != CAPTURES[name]:
+            raise SystemExit(f"{name} is not its frontend capture")
     return real
 
 
@@ -1258,10 +1294,6 @@ def build():
         "command": COMMAND,
         "derived": "every other fixture is built by python3 -m jstg2.make_fixtures from these documents",
         "frontend": FRONTEND,
-        "profile_added": {
-            "profile": PROFILE,
-            "why": "the frontend binary above wrote no profile; V1.2 and V2.6 (governor text of 2026-09-14) require one",
-        },
         "runs": [
             {
                 "documents": {doc: {"capture_sha256": CAPTURES[doc], "fixture_sha256": _sha256(real[doc])} for doc in run["documents"]},

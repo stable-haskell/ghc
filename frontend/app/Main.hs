@@ -33,7 +33,7 @@ import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 
 import qualified GHC as G
-import GHC.Driver.Env (hsc_hooks, hsc_logger, hsc_tmpfs)
+import GHC.Driver.Env (hsc_HUG, hsc_hooks, hsc_logger, hsc_tmpfs)
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (getSession, modifySession, reflectGhc, reifyGhc)
 import GHC.Driver.Session
@@ -49,13 +49,16 @@ import GHC.StgToCmm (codeGen)
 import GHC.StgToCmm.Config (stgToCmmThisModule)
 import GHC.Types.SrcLoc (noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
-import GHC.Unit.Module (moduleName, moduleNameString)
+import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
+import GHC.Unit.Home.ModInfo (hm_iface)
+import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Module.Graph (mgModSummaries)
-import GHC.Unit.Module.ModSummary (ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
+import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
 import GHC.Version (cProjectVersion)
 
 import GhcJvm.Frontend.Export
-import GhcJvm.Frontend.Json (render)
+import GhcJvm.Frontend.Json (J (..), obj, render)
 import qualified GhcJvm.Frontend.Paths as Paths
 
 frontendVersion :: String
@@ -109,6 +112,7 @@ main = do
     (True, Nothing) -> usage "--jstg-out is required"
     (_, d) -> pure d
   written <- newIORef []
+  pending <- newIORef []
   failures <- newIORef []
   (ok, compiled) <- G.runGhc (Just libdir) $ do
     env0 <- getSession
@@ -124,7 +128,7 @@ main = do
     let optArg = last ("-O0" : filter isOptArg (optRest opts))
     forM_ outDir $ \dir -> do
       liftIO (createDirectoryIfMissing True dir)
-      installHook dir optArg written failures
+      installHook optArg pending failures
     targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
     G.setTargets targets
     -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
@@ -136,6 +140,17 @@ main = do
       unless (null refusedHere) $
         liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused flags: " ++ unwords refusedHere))
     res <- G.load G.LoadAllTargets
+    -- A module's interface, and with it its ABI hash, is made after codegen,
+    -- so the documents are completed and written here (spec V2.7).
+    when (G.succeeded res) $ forM_ outDir $ \dir -> do
+      hug <- hsc_HUG <$> getSession
+      held <- liftIO (readIORef pending)
+      forM_ (reverse held) $ \(name, this, imports, doc) -> liftIO $ do
+        own <- hashOf hug this
+        deps <- concat <$> mapM (\m -> maybe [] (\h -> [(moduleNameString (moduleName m), h)]) <$> hashOf hug m) imports
+        case own of
+          Nothing -> modifyIORef' failures ((name, ["no interface after compilation"]) :)
+          Just h -> writeDocument dir written name (withInterface h (nubSort deps) doc)
     graph <- G.getModuleGraph
     pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries graph))
   unless (G.succeeded ok) (exitWith (ExitFailure 1))
@@ -159,8 +174,27 @@ nubSort = concatMap (take 1) . group . sort
 generalFlagsOn :: DynFlags -> [String]
 generalFlagsOn df = nubSort [show f | f <- [toEnum 0 ..], gopt f df]
 
-installHook :: FilePath -> String -> IORef [String] -> IORef [(String, [String])] -> G.Ghc ()
-installHook dir optArg written failures = do
+-- | A home module's ABI hash, as 32 lowercase hexadecimal digits (spec V2.7);
+-- Nothing for a module that is not in the home unit graph.
+hashOf :: HomeUnitGraph -> Module -> IO (Maybe String)
+hashOf hug m = fmap (show . mi_mod_hash . hm_iface) <$> lookupHugByModule m hug
+
+-- | The document with its `interface` header (spec V2.7).
+withInterface :: String -> [(String, String)] -> J -> J
+withInterface h deps (JObj kvs) =
+  JObj (("interface", obj [("hash", JStr h), ("imports", JArr [obj [("hash", JStr dh), ("module", JStr dm)] | (dm, dh) <- deps])]) : kvs)
+withInterface _ _ _ = error "a JSTG document is an object"
+
+writeDocument :: FilePath -> IORef [String] -> String -> J -> IO ()
+writeDocument dir written name doc = do
+  let final = dir </> (name ++ ".jstg.json")
+      tmp = final ++ ".tmp"
+  withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
+  renameFile tmp final
+  modifyIORef' written (name :)
+
+installHook :: String -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
+installHook optArg pending failures = do
   env <- getSession
   session <- reifyGhc pure
   let logger = hsc_logger env
@@ -173,17 +207,11 @@ installHook dir optArg written failures = do
         -- compiles (GHC.Driver.Make).
         graph <- liftIO (reflectGhc G.getModuleGraph session)
         liftIO $ case [ms | ms <- mgModSummaries graph, ms_mod ms == this, ms_hsc_src ms == HsSrcFile] of
-          [ms] -> writeDocument name (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion frontendVersion tycons binds)
+          [ms] -> case exportModule (ExportInput this optArg (generalFlagsOn (ms_hspp_opts ms)) cProjectVersion frontendVersion tycons binds) of
+            Left msgs -> modifyIORef' failures ((name, msgs) :)
+            Right doc -> modifyIORef' pending ((name, this, [mkModule (moduleUnit this) (unLoc n) | (_, _, n) <- ms_home_imps ms], doc) :)
           found -> modifyIORef' failures ((name, ["expected one module summary, found " ++ show (length found)]) :)
         fst <$> codeGen logger tmpfs cfg ipm tycons ccs binds
-      writeDocument name input = case exportModule input of
-        Left msgs -> modifyIORef' failures ((name, msgs) :)
-        Right doc -> do
-          let final = dir </> (name ++ ".jstg.json")
-              tmp = final ++ ".tmp"
-          withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
-          renameFile tmp final
-          modifyIORef' written (name :)
   modifySession $ \e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}}
 
 -- Silence an unused-import warning on platforms where throwIO is not needed.

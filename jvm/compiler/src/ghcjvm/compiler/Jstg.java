@@ -120,5 +120,12 @@ public final class Jstg {
       List<Item> bindings,
       Map<String, Constructor> constructors,
       Map<String, TyConEntry> tycons,
-      Map<String, External> externals) {}
+      Map<String, External> externals,
+      Interface iface) {}
+
+  /**
+   * The module's ABI hash and, by module name, the hash of each directly imported
+   * module of the same unit that it was compiled against (spec V2.7).
+   */
+  public record Interface(String hash, Map<String, String> imports) {}
 }

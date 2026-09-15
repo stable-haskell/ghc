@@ -24,6 +24,7 @@ import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.External;
 import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Interface;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
@@ -57,7 +58,7 @@ public final class Reader {
   private Reader() {}
 
   private static final Set<String> TOP_KEYS =
-      Set.of("bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version");
+      Set.of("bindings", "constructors", "externals", "format", "interface", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version");
 
   private static final Set<String> PROFILE_KEYS = Set.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
 
@@ -78,6 +79,17 @@ public final class Reader {
       throw new Refused("V2.6: this compiler was not built for profile " + Json.render(profile));
     }
     Map<String, Object> module = obj(get(top, "module", "document"), "module");
+    Map<String, Object> ifaceObj = obj(get(top, "interface", "document"), "interface");
+    exactKeys(ifaceObj, Set.of("hash", "imports"), "interface");
+    Map<String, String> importHashes = new LinkedHashMap<>();
+    for (Object o : arr(get(ifaceObj, "imports", "interface"), "interface imports")) {
+      Map<String, Object> m = obj(o, "interface import");
+      exactKeys(m, Set.of("hash", "module"), "interface import");
+      if (importHashes.put(str(get(m, "module", "interface import"), "module"), hash(get(m, "hash", "interface import"))) != null) {
+        throw new Refused("V2.7: interface imports a module twice");
+      }
+    }
+    Interface iface = new Interface(hash(get(ifaceObj, "hash", "interface")), Map.copyOf(importHashes));
     List<String> requires = new ArrayList<>();
     for (Object o : arr(get(top, "requires", "document"), "requires")) {
       requires.add(str(o, "requires"));
@@ -118,7 +130,16 @@ public final class Reader {
         List.copyOf(items),
         Map.copyOf(cons),
         Map.copyOf(tycons),
-        Map.copyOf(externals));
+        Map.copyOf(externals),
+        iface);
+  }
+
+  private static String hash(Object o) throws Refused {
+    String s = str(o, "hash");
+    if (!s.matches("[0-9a-f]{32}")) {
+      throw new Refused("V2.7: a hash is 32 lowercase hexadecimal digits");
+    }
+    return s;
   }
 
   private static void exactKeys(Map<String, Object> m, Set<String> keys, String what) throws Refused {

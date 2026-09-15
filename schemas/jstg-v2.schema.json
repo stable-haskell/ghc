@@ -5,7 +5,7 @@
   "description": "Structure only (docs/spec/JSTG-V2.md sections 2 and 5-9). The spec is normative where the two differ. Canonical bytes, identities, ordinals, scope, table agreement and exact features are semantic rules checked by jstg2/.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["bindings", "constructors", "externals", "format", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"],
+  "required": ["bindings", "constructors", "externals", "format", "interface", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version"],
   "properties": {
     "format": {"const": "jstg"},
     "version": {"const": "2.0-draft"},
@@ -23,6 +23,26 @@
     },
     "opt": {"type": "string"},
     "opt_flags": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hash", "imports"],
+      "properties": {
+        "hash": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "imports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hash", "module"],
+            "properties": {
+              "hash": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+              "module": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
     "profile": {
       "type": "object",
       "additionalProperties": false,

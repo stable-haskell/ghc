@@ -416,3 +416,30 @@ before and after the revision, from the same exported documents, are in
 `oracle/0005/evidence/2026-09-15-classifier-round-a/`, with the classifier's
 other round A repairs (sized shift widths, and the floating-result rule of
 §7.1). The controls are in `tests/goal0005/test_round_a_instruments.py`.
+
+### Revision 2 — a JSTG v2 change lands with its producer, validator and fixtures (2026-09-15)
+
+**What was learned.** Review round A2 (pin `aa95f0fc`, finding 3, HIGH) needs a
+JSTG v2 change: an `interface` header that records ABI hashes, so the compiler
+can refuse a document compiled against another version of a module it imports
+(operator decision of 2026-09-15). §13 allowed a change to JSTG v2 only "by a
+separately committed and pinned spec change made before the code that needs
+it". Such a commit cannot pass `make check`. The validator's spec guard
+(`jstg2/test_fixtures.py`) requires every rule to have a positive and a
+negative fixture. The positive fixtures are frontend captures, re-captured on
+the operator's decision. And a new required header key makes every earlier
+capture invalid. The gate on the spec change alone failed on exactly that
+guard: "V2.7 has no positive fixture", "V2.7 has no negative fixture".
+
+**Revision.** On the operator's decision of 2026-09-15, §13's clause on JSTG v2
+reads: JSTG v2 semantics and version change only in one commit that changes the
+spec, pins it, and brings the producer, the validator and the fixtures that the
+spec guard requires, made before any code that consumes the change. The rest of
+§13, every other section and the acceptance criteria are unchanged.
+
+**Effect.** The interface-hash change lands in three steps:
+1. one commit with the spec (V1.2 and V2.7), the frontend, the validator, the
+   compiler's reader, the schema and the re-captured fixtures;
+2. N10StaleType, corpus first;
+3. the compiler's refusal of a mismatched import hash, the first code that
+   consumes the hashes.

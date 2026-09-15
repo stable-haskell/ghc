@@ -160,7 +160,7 @@ NORMATIVE_DOCS = {
     # lands. A later rule change re-pins it in the same commit. Re-pinned
     # 2026-09-14 for the review-1215 corrections (V1.2, V2.3, V2.6, V5.3, V6.2,
     # V9.1, V9.2, V9.4, section 10).
-    "docs/spec/JSTG-V2.md": "e26a485492b80030",
+    "docs/spec/JSTG-V2.md": "8e158cedf3d2b55e",
     "docs/testing/GOAL-0003-FREEZE.md": "8a7e1e692bc311d4",
     # 2026-09-14: Goal 0005's freeze, after three review rounds (the third with
     # no critical or high), and the goal as it stands before activation: status
@@ -169,7 +169,7 @@ NORMATIVE_DOCS = {
     # 2026-09-15: invalidating revision 1 (§14), on the operator's decision after
     # review round A finding 3: the P04 predicate names one case expression.
     # No acceptance criterion changes. Was 06128cc8d7592d9f.
-    "docs/testing/GOAL-0005-FREEZE.md": "b1e18a70428cdbac",
+    "docs/testing/GOAL-0005-FREEZE.md": "3e420157026b5b66",
     # 2026-09-14: activation. Only "Status: ready"->"active" changed; the
     # acceptance criteria are byte-identical to the text pinned at dbb310ba.
     # Was b565544293551576.

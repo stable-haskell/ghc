@@ -33,7 +33,7 @@ A reader refuses a document whose bytes differ from the canonical rendering of
 the value they parse to.
 
 **V1.2 — top-level keys.** The document is an object with exactly these keys:
-`bindings`, `constructors`, `externals`, `format`, `module`, `opt`,
+`bindings`, `constructors`, `externals`, `format`, `interface`, `module`, `opt`,
 `opt_flags`, `producer`, `profile`, `requires`, `tycons`, `version`. `format` is `"jstg"`.
 `version` is `"2.0-draft"`; a reader refuses any other version.
 
@@ -81,6 +81,22 @@ constructs occur in the document.
 producer's part of the ADR 0006 profile tuple, with the values of
 `profiles/initial-profile.json`. `jstg_abi` is `"jstg-"` followed by `version`.
 A reader refuses a profile it was not built for.
+
+**V2.7 — interface.** `interface` is `{"hash": HASH, "imports": [{"hash": HASH,
+"module": string}, …]}`, where `HASH` is 32 lowercase hexadecimal digits.
+`hash` is the module's ABI hash, as GHC computes it for the module's interface
+(`mi_mod_hash`). `imports` has one entry for each module of the same unit that
+the module imports directly, sorted by `module` and without duplicates. Its
+`hash` is that module's ABI hash in the same producer run, the version this
+module was compiled against.
+
+A reader that compiles several documents of one unit can compare an `imports`
+entry with the `hash` of that module's own document. A difference means the
+document was produced against another version of the module.
+
+**Bound.** The hash is GHC's. A change that GHC's ABI hash does not record,
+such as a change to a binding the module does not export, leaves it
+unchanged.
 
 ## 3. Identities
 
