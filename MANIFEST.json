@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8685,
+  "file_count": 8691,
   "files": [
     {
       "path": ".envrc",
@@ -36940,6 +36940,26 @@
       "sha256": "e91e91ade6d01cf3484ab515c42d91277bd5693974decaf682473e70646d873e"
     },
     {
+      "path": "oracle/0005/corpus/P01CharUnsigned/ARGS",
+      "bytes": 3,
+      "sha256": "0f90e0b3538d04df294950dcec75952d7e07f1bb044e73e795c410d677b3c268"
+    },
+    {
+      "path": "oracle/0005/corpus/P01CharUnsigned/CATEGORY",
+      "bytes": 4,
+      "sha256": "37af52d31bda39b72fa46af914cbb3f3e17273bacfe639967a0a66e826f11b9b"
+    },
+    {
+      "path": "oracle/0005/corpus/P01CharUnsigned/Main.hs",
+      "bytes": 349,
+      "sha256": "5a4b8f5a20c3ef1bdcead2bbe026755951ceec75de97708e391ee89b3c11b18a"
+    },
+    {
+      "path": "oracle/0005/corpus/P01CharUnsigned/P01CharUnsigned.hs",
+      "bytes": 601,
+      "sha256": "5746596308f0df87364bc6c7780660018917c49d5da2b869e73e767d6dd83451"
+    },
+    {
       "path": "oracle/0005/corpus/P01Compare/ARGS",
       "bytes": 3,
       "sha256": "94d5a38598be77593d4781b8fbd74cb4e2cd05bb006b1b531988ab2db90de9c9"
@@ -38688,6 +38708,16 @@
       "path": "oracle/0005/expected/P01Char-O1.out",
       "bytes": 5,
       "sha256": "e66be280b759d43795b83dba9637c014123fd9b0a3421cc027e9db2af5785266"
+    },
+    {
+      "path": "oracle/0005/expected/P01CharUnsigned-O0.out",
+      "bytes": 5,
+      "sha256": "593cfe58d4d5042c40cf8b391788686e88e70fc9333c34422c521090d1e7ed5d"
+    },
+    {
+      "path": "oracle/0005/expected/P01CharUnsigned-O1.out",
+      "bytes": 5,
+      "sha256": "593cfe58d4d5042c40cf8b391788686e88e70fc9333c34422c521090d1e7ed5d"
     },
     {
       "path": "oracle/0005/expected/P01Compare-O0.out",
