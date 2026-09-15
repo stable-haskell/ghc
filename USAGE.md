@@ -20,6 +20,8 @@ python3 scripts/ghc_jvm.py build --out OUT --entry Module.entry -O1 [--initial-u
     Module.hs [Other.hs ...]
 python3 scripts/ghc_jvm.py run [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] \
     [--jvm -Xss256k] OUT/program.jar Module.entry N
+python3 scripts/ghc_jvm.py bundle --bundle DIR --entry Module.entry -O1 --args=N --expected FILE Module.hs...
+python3 scripts/ghc_jvm.py replay DIR
 ```
 
 `build` runs the frontend, the validator, the compiler and a link check, and
@@ -74,6 +76,27 @@ directory, which is the only place it may write. The environment is fixed
 there is no standard input. The CPU limit is 7200 seconds. Output is passed on
 when the JVM exits. A HotSpot fatal-error report is copied to standard error,
 and then the work directory is removed. macOS only.
+
+### Reproduction bundles
+
+`bundle` builds and runs one program at one level, like `build` then `run`, and
+writes DIR. DIR holds `modules/` (only the named modules), `ARGS`,
+`invocation.json`, `steps.json` (the argv of the frontend, validator, compiler,
+link and launch steps, with `{out}`, `{root}`, `{jdk}`, `{python}` and `{java}`
+in place of paths), `hashes.json` (frontend, validator sources, compiler JAR,
+RTS JAR, the JVM's path, program JAR), `profile.sb`, `jstg/`, `expected.out`
+(FILE), `actual.out`, `actual.err` and `status.json`. Write the argument as
+`--args=N`, since it may be negative.
+
+`replay DIR` copies the bundle to a fresh directory. It rebuilds and reruns
+from the copy alone and compares the status, steps, output, documents, program
+JAR and profile with the record.
+
+| Status | `bundle` | `replay` |
+|---|---|---|
+| 0 | the run matches FILE | the recorded result reproduces |
+| 1 | it does not, or the build failed | it does not; the differing parts are named |
+| 2 | usage error, or DIR is not empty | usage error, or a tool's hash differs from the bundle's |
 
 ## Validator
 
@@ -209,6 +232,12 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   and writes its records to DIR. Exit status: 0 identical; 1 a difference,
   listed; 2 usage or setup. `tests/goal0005/test_determinism_tooling.py`, in
   `make check`, holds the comparison's controls.
+- **Reproduction bundles** (freeze §12): `make goal0005-bundles BUNDLES=DIR`
+  runs `scripts/goal0005_bundles.py`. For every positive program and level it
+  writes a bundle against the frozen output. It removes the bundle of a matching
+  run, keeps and replays the bundle of a failing one, and exits 1 if any
+  program fails. `tests/goal0005/test_bundle.py`, in `make check`, bundles a
+  planted mismatch and replays it from the bundle alone.
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it
