@@ -1966,8 +1966,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 17900,
-      "sha256": "ee21bbbbfba8782e09eaf3960095043d4a7a1a71b85e372abcb99ad9e68542d2"
+      "bytes": 18106,
+      "sha256": "dce06e86515f4063102cd7f5a69f28d47fe5f58ee7fde2a43b16fe2bc51625f8"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",

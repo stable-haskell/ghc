@@ -413,17 +413,20 @@ public final class Primops {
       cb.lstore(r[1]);
     }));
 
-    // Conversions and Char#: a Char# is a word-lane code point.
+    // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
+    // range-check, and GHC orders Char# unsigned (StgToCmm/Prim.hs: MO_U_Lt,
+    // MO_U_Le, MO_U_Gt, MO_U_Ge), so a Char# with its top bit set sorts above
+    // every code point.
     unary("int2Word#", cb -> {});
     unary("word2Int#", cb -> {});
     unary("chr#", cb -> {});
     unary("ord#", cb -> {});
     signedCompare("eqChar#", CodeBuilder::ifeq);
     signedCompare("neChar#", CodeBuilder::ifne);
-    signedCompare("ltChar#", CodeBuilder::iflt);
-    signedCompare("leChar#", CodeBuilder::ifle);
-    signedCompare("gtChar#", CodeBuilder::ifgt);
-    signedCompare("geChar#", CodeBuilder::ifge);
+    unsignedCompare("ltChar#", CodeBuilder::iflt);
+    unsignedCompare("leChar#", CodeBuilder::ifle);
+    unsignedCompare("gtChar#", CodeBuilder::ifgt);
+    unsignedCompare("geChar#", CodeBuilder::ifge);
 
     // Double#. NaN compares false except under /=.
     doubleBinary("+##", CodeBuilder::dadd);
