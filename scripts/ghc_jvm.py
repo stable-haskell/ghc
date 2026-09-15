@@ -20,8 +20,10 @@ through (`--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
 
 Exit status of `build`: 0 success; 1 frontend failed; 2 usage; 3 the
 validator refused a document; 4 the compiler failed; 5 the link was refused
-or the program failed its load checks; 6 a step timed out. `run` exits with
-the launcher's status (USAGE.md), or 6 if the launcher timed out.
+or the program failed its load checks; 6 a step timed out. `run` launches the
+JVM in the sandbox (`scripts/jvm_sandbox.py`, Goal 0005 freeze §8) and exits
+with the launcher's status (USAGE.md), 6 if the launcher timed out, or 7 if
+its output passed the cap.
 """
 from __future__ import annotations
 
@@ -41,6 +43,10 @@ COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
 TIMEOUT = 1800
 TIMED_OUT = 6
+OUTPUT_CAPPED = 7
+RUN_CPU_SECONDS = 4 * TIMEOUT
+# `{work}` is the run's work directory, filled in by jvm_sandbox.launch.
+RUN_JVM_OPTIONS = ("-XX:-UsePerfData", "-XX:ErrorFile={work}/hs_err_pid%p.log")
 
 
 def java() -> str:
@@ -119,6 +125,33 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
     return 0
 
 
+def sandbox():
+    """scripts/jvm_sandbox.py, imported only to launch a program: a copy of this
+    script that only builds (the stub roots in tests/e2e) runs without it."""
+    import jvm_sandbox
+
+    return jvm_sandbox
+
+
+def java_path() -> Path:
+    return Path(shutil.which(java()) or java()).resolve()
+
+
+def launch(classpath: list[Path], main: str, jvm_opts: list[str], args: list[str], inputs: list[Path],
+           **controls) -> jvm_sandbox.Record:
+    """Launch a JVM in the sandbox: every run of a generated program, and the §8 probe.
+
+    Only `classpath`, `main`, `args` and `inputs` differ between them. `controls`
+    passes `timeout`, `cpu_seconds` and the control-only arguments of
+    `jvm_sandbox.launch`.
+    """
+    exe = java_path()
+    return sandbox().launch(
+        [str(exe), *RUN_JVM_OPTIONS, *jvm_opts, "-cp", os.pathsep.join(map(str, classpath)), main, *args],
+        readable=[*classpath, *inputs], timeout=controls.pop("timeout", TIMEOUT),
+        cpu_seconds=controls.pop("cpu_seconds", RUN_CPU_SECONDS), jdk=exe.parent.parent, **controls)
+
+
 def run(rest: list[str]) -> int:
     jvm_opts = []
     launcher = []
@@ -135,12 +168,20 @@ def run(rest: list[str]) -> int:
     if not RTS_JAR.exists():
         print(f"ghc_jvm: {RTS_JAR} is missing; run `make jvm`", file=sys.stderr)
         return 2
-    try:
-        return procgroup.run([java(), *jvm_opts, "-cp", str(RTS_JAR), "ghcjvm.rts.Main", *launcher], timeout=TIMEOUT,
-                             capture_output=False).returncode
-    except subprocess.TimeoutExpired:
+    record = launch([RTS_JAR], "ghcjvm.rts.Main", jvm_opts, launcher, [Path(a) for a in launcher if a.endswith(".jar")])
+    sys.stdout.buffer.write(record.stdout)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(record.stderr)
+    if record.fatal_error_report is not None:
+        sys.stderr.buffer.write(b"ghc_jvm: the JVM wrote a fatal error report:\n" + record.fatal_error_report.encode())
+    sys.stderr.buffer.flush()
+    if record.ended == "timeout":
         print(f"ghc_jvm: the launcher timed out after {TIMEOUT} s", file=sys.stderr)
         return TIMED_OUT
+    if record.ended == "output cap":
+        print(f"ghc_jvm: the launcher's output passed {sandbox().OUTPUT_CAP} bytes on one stream", file=sys.stderr)
+        return OUTPUT_CAPPED
+    return record.status
 
 
 def main() -> int:

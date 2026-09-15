@@ -48,6 +48,7 @@ result in decimal.
 | 4 | runtime fault, including `stack limit exceeded` |
 | 5 | a class or manifest failed its checks |
 | 6 | the driver's own status: the launcher ran past 1800 seconds and was killed |
+| 7 | the driver's own status: the launcher wrote more than 16 MiB to one stream and was killed |
 
 ### Launcher options
 
@@ -58,6 +59,18 @@ result in decimal.
 | `--check-live-extent` | off | fault if a stale reference slot survives to a safe point |
 | `--stats` | off | print `yields=` and `frames=` to standard error |
 | `--link-only` | off | link and load, then exit without running |
+
+### Sandbox
+
+`run` launches the JVM through `scripts/jvm_sandbox.py` (Goal 0005 freeze §8),
+under a deny-default `sandbox-exec` profile written for each run. The JVM may
+exec only `java`, may not fork or use the network, and may read only the
+system, the JDK, the RTS JAR, the program JAR and its own fresh work
+directory, which is the only place it may write. The environment is fixed
+(`PATH=/usr/bin:/bin`, `LC_ALL=C`, `TMPDIR` set to the work directory), and
+there is no standard input. The CPU limit is 7200 seconds. Output is passed on
+when the JVM exits. A HotSpot fatal-error report is copied to standard error,
+and then the work directory is removed. macOS only.
 
 ## Validator
 
@@ -139,7 +152,8 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   none; 1 a violation; 2 usage.
 - **Capture** (freeze §7.4): the oracle `ghc` builds each positive program in
   `oracle/0005/corpus/` at both levels, or only the named programs, and runs
-  it. `--write` refuses before writing anything if an output it would write
+  it in the same sandbox, with the store directories of the libraries it links
+  as its only other inputs. `--write` refuses before writing anything if an output it would write
   exists, a name is not a positive program, an `ARGS` is not a signed 64-bit
   integer, or a module carries an `OPTIONS` pragma. A later commit adds
   programs with `--write NAME...`; frozen outputs are never replaced.
@@ -157,7 +171,8 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   `-Xverify:all`. It classifies the documents against a reference module built
   by the same frontend, checks feature-vector and within-category
   distinctness, and audits the manifests. A failing program is a failing
-  subtest. Not yet covered: the sandbox (§8) and recorded standard error.
+  subtest. Its runs are sandboxed (§8). Not yet covered: recorded standard
+  error.
 - **Stack and fuel** (freeze §9): `tests/goal0005/test_stack.py`, in `make
   goal0005-tests`, runs every deeply recursive positive program at its `ARGS`
   (at least 1,000,000) under `-Xss256k` and `-Xint`, and checks every tail
@@ -176,6 +191,12 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   in `make goal0005-tests`, builds every P11 program at both levels and reports
   any `new`, `newarray`, `anewarray` or `multianewarray` outside a constructor.
   Its control finds P05MultiField's constructor allocation.
+- **Sandbox** (freeze §8): `tests/goal0005/test_sandbox.py`, in `make
+  goal0005-tests`, checks the profile's rules by dropping each one. It runs a
+  planted Java probe (`tests/goal0005/SandboxProbe.java`) unsandboxed and
+  sandboxed, checks the wall timeout, the output cap and `RLIMIT_CPU`, sends
+  SIGKILL and SIGSEGV and checks the cleanup, and runs the native harness
+  sandboxed.
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it

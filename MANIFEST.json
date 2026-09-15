@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8671,
+  "file_count": 8674,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19405,
-      "sha256": "b73746086a736565db9eb22361f516e0b9294c88c6525cf100ae6ec0d22ebb81"
+      "bytes": 19414,
+      "sha256": "32441c54c553b2498a9227e0b10a3a0e2598da3162edd0a80c3ba065ba0ad869"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 10978,
-      "sha256": "bc7f6eaf34dbe961d7ed05634f5bcf7d765ab631883fac70758f2a4074a14160"
+      "bytes": 12247,
+      "sha256": "14d45b0db8dc1b87649fbeae893863eb0f569941bd5d920b37b448feb7f81149"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -41101,8 +41101,8 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 6314,
-      "sha256": "a56913df10faf09cb142f1d9630caf3ac249d9d2893720716a4cee35766f3ecc"
+      "bytes": 8155,
+      "sha256": "bf9bb5e7b43b3151a5f678be4a88cc6d2aa72dc1c1231c8427c9fb10f4ce7e8c"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -41116,8 +41116,8 @@
     },
     {
       "path": "scripts/goal0005_expected.py",
-      "bytes": 7617,
-      "sha256": "a0be130da0a26358b8df48322440dcfe4023a87c49d7a5f572783307904c4fc8"
+      "bytes": 8075,
+      "sha256": "732782e1d0acc97440f23fa09c431df0ed9e1c90dd14549ec038770a5782cfd9"
     },
     {
       "path": "scripts/goal0005_negative.py",
@@ -41128,6 +41128,11 @@
       "path": "scripts/goal0022_expected.py",
       "bytes": 4029,
       "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
+    },
+    {
+      "path": "scripts/jvm_sandbox.py",
+      "bytes": 7699,
+      "sha256": "da24f76692e0dd578930aec9568c2782a706e9bb8397a2c13c515da04a099f83"
     },
     {
       "path": "scripts/next_goal.py",
@@ -42120,6 +42125,11 @@
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
     },
     {
+      "path": "tests/goal0005/SandboxProbe.java",
+      "bytes": 1949,
+      "sha256": "af42ed146368f05d358bbbbc3c05bc597af1b6921bb61badb42ac9bcee6ddbf8"
+    },
+    {
       "path": "tests/goal0005/test_audit.py",
       "bytes": 4313,
       "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
@@ -42173,6 +42183,11 @@
       "path": "tests/goal0005/test_register_capacity.py",
       "bytes": 4229,
       "sha256": "2b360b88b80458c3a5250304e0c0895784f9e85ac511de08788036caf617cfda"
+    },
+    {
+      "path": "tests/goal0005/test_sandbox.py",
+      "bytes": 15158,
+      "sha256": "b0d5d0d1c5cf738b77447fe8b7942dab224c5fbeb4c8652d204fdd1505a40c97"
     },
     {
       "path": "tests/goal0005/test_stack.py",

@@ -41,11 +41,13 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jvm_sandbox  # noqa: E402  -- freeze §8: the harness runs in the sandbox
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +105,12 @@ def native_run(program: Path, level: str):
         if build.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
         arg = (program / "ARGS").read_text(encoding="utf-8").strip()
-        return procgroup.run([str(work / "prog"), arg], cwd=work, timeout=TIMEOUT, text=False)
+        prog = work / "prog"
+        record = jvm_sandbox.launch([str(prog), arg], readable=jvm_sandbox.native_inputs(prog), timeout=TIMEOUT,
+                                    cpu_seconds=4 * TIMEOUT, jdk=None)
+        if record.ended is not None:
+            raise RuntimeError(f"{program.name} {level}: native run ended by the {record.ended}")
+        return subprocess.CompletedProcess([str(prog), arg], record.status, record.stdout, record.stderr)
 
 
 def native_output(program: Path, level: str) -> bytes:
