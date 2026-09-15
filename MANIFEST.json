@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8678,
+  "file_count": 8685,
   "files": [
     {
       "path": ".envrc",
@@ -38353,6 +38353,41 @@
       "path": "oracle/0005/evidence/2026-09-15-classifier-loops/README.md",
       "bytes": 1574,
       "sha256": "cc3d6e6cf671dcdb99efeaa31ecbdca598890d167993c3afa7e5388a09b5ebbf"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/README.md",
+      "bytes": 4556,
+      "sha256": "11aadbf922954b6eb52d838fc4ad9a4350acc7bd03903973aee3b26914b21e7d"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/subset-records.json",
+      "bytes": 286089,
+      "sha256": "034bc389acd5ad6936d9726ae63d1aa78192ba1d3f3742379c0f9473e67300f9"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/subset-result.json",
+      "bytes": 650,
+      "sha256": "2d2169ec968800aa35c8c7a42a8e7d0abe8227194b4f33325f90fcae3ce438d2"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/whole-clone0.json",
+      "bytes": 72321,
+      "sha256": "390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/whole-clone1.json",
+      "bytes": 72321,
+      "sha256": "390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/whole-clone2.json",
+      "bytes": 72321,
+      "sha256": "390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-determinism/whole-result.json",
+      "bytes": 174,
+      "sha256": "eca979e0ae041d059707e28a40f07c93a5da13deb1674492f42a9b5d2faa68d6"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",

@@ -1,0 +1,10 @@
+{
+ "builds_per_clone": 196,
+ "built_per_clone": 144,
+ "clones": 3,
+ "differences": {
+  "clone1": [],
+  "clone2": []
+ },
+ "head": "0e83901547fcaba7d54cda77f6b684f781c89475"
+}

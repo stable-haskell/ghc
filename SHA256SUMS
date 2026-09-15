@@ -7668,6 +7668,13 @@ c30b96d3630ff157b669fd325def85c4167abecd84772643b7edf99aa5337827  oracle/0005/ev
 6b8e9d60c3fdd479d65a49ff11086acc721f389da271d59679028652e70183e6  oracle/0005/evidence/2026-09-14-reconciliation-gate/resources.log
 1040014f8cf9ef1ecffe4de6665fc8de7e0ede7f70b54196344c6fbdb0b24b65  oracle/0005/evidence/2026-09-14-reconciliation-gate/review-status.log
 cc3d6e6cf671dcdb99efeaa31ecbdca598890d167993c3afa7e5388a09b5ebbf  oracle/0005/evidence/2026-09-15-classifier-loops/README.md
+11aadbf922954b6eb52d838fc4ad9a4350acc7bd03903973aee3b26914b21e7d  oracle/0005/evidence/2026-09-15-determinism/README.md
+034bc389acd5ad6936d9726ae63d1aa78192ba1d3f3742379c0f9473e67300f9  oracle/0005/evidence/2026-09-15-determinism/subset-records.json
+2d2169ec968800aa35c8c7a42a8e7d0abe8227194b4f33325f90fcae3ce438d2  oracle/0005/evidence/2026-09-15-determinism/subset-result.json
+390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb  oracle/0005/evidence/2026-09-15-determinism/whole-clone0.json
+390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb  oracle/0005/evidence/2026-09-15-determinism/whole-clone1.json
+390c1c3918854cf52a56ab7c30240b3f9ed67e0f0bdc3ed3b73866c02d2210cb  oracle/0005/evidence/2026-09-15-determinism/whole-clone2.json
+eca979e0ae041d059707e28a40f07c93a5da13deb1674492f42a9b5d2faa68d6  oracle/0005/evidence/2026-09-15-determinism/whole-result.json
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0005/expected/N01Caf-O0.status
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0005/expected/N01Caf-O1.status
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0005/expected/N01LazyArgs-O0.status
