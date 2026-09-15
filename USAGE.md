@@ -180,6 +180,14 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
     `manifest-other-rts-abi` (`rts_abi`), `stale-document` (`take`: modules
     whose documents come from the case's `stale/` sources),
     `deepen-document` (`module`, `binding`, `depth`).
+- **Committing corpus changes** (freeze §7.4): both corpus runners refuse
+  corpus files and expected outputs that are untracked or modified at `HEAD`,
+  and both run in `make check`. A commit that adds or changes files under
+  `oracle/0005/corpus/` or `oracle/0005/expected/` therefore cannot pass
+  `make check` while staged. Make that commit first, with no other change;
+  then run `make check` on the committed tree. If it fails, `git reset --soft
+  HEAD~1` undoes the unpushed commit before anything else lands. The commit
+  message says that its gate ran after the commit.
 
 ## Corpus expected outputs
 
