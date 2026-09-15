@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8739,
+  "file_count": 8749,
   "files": [
     {
       "path": ".envrc",
@@ -36970,6 +36970,46 @@
       "sha256": "f0ee6fb7c52d5482d1750da08a925f4fd0a548436b28b4362e8becbef1749f3c"
     },
     {
+      "path": "oracle/0005/corpus/N10StaleType/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/CATEGORY",
+      "bytes": 4,
+      "sha256": "80b5cd263fa324d1ec96834b65703ff8d5aa18823f9c835ab3c88e6d57271201"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/EXPECT",
+      "bytes": 851,
+      "sha256": "adf50867f79d1fe0f715173900493907602983c8179d0dd9a879d96d3c812fbf"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/Main.hs",
+      "bytes": 343,
+      "sha256": "35d7351450f239e7d92c045a55ba8dfa42724e80afc66d5b9a873db1bfaeedf9"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/N10StaleType.hs",
+      "bytes": 298,
+      "sha256": "8669f17946cafe92195f500ae30cd26a67037620b5b7e373e0b953be2f3f5646"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/N10StaleTypeLib.hs",
+      "bytes": 295,
+      "sha256": "f8175e142097b8802fccbfefb94bb32274202dca1cf52e708df22701a1707ec0"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/stale/N10StaleType.hs",
+      "bytes": 276,
+      "sha256": "933ecf3dca5958979bf7fbec9eb379abcfb699fd80ae4d3b736e68d57abd60c5"
+    },
+    {
+      "path": "oracle/0005/corpus/N10StaleType/stale/N10StaleTypeLib.hs",
+      "bytes": 410,
+      "sha256": "e872b7332863e3fb5a46a1b3139035a515ede53add82d8d8859cae54f69b1bbc"
+    },
+    {
       "path": "oracle/0005/corpus/N11DeepDocument/ARGS",
       "bytes": 2,
       "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
@@ -38861,6 +38901,16 @@
     },
     {
       "path": "oracle/0005/expected/N10StaleDocument-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N10StaleType-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N10StaleType-O1.status",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },

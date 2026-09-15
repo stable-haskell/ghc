@@ -1,0 +1,42 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "N10StaleType: compiled against another version of module N10StaleTypeLib",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    },
+    "-O1": {
+      "argv": [
+        "{java}",
+        "-cp",
+        "{compiler_cp}",
+        "ghcjvm.compiler.Main",
+        "--jar",
+        "{out_jar}",
+        "{docs}"
+      ],
+      "diagnostic": "N10StaleType: compiled against another version of module N10StaleTypeLib",
+      "phase": "refused",
+      "status": 3,
+      "tool": "compiler"
+    }
+  },
+  "mutation": {
+    "args": {
+      "take": [
+        "N10StaleType"
+      ]
+    },
+    "name": "stale-document"
+  }
+}
