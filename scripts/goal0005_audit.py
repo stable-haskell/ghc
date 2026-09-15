@@ -141,11 +141,22 @@ def lazy_forms(prog, key: str) -> list[str]:
             forms.append(f"{name}: local function {v.get('name')} used as a value")
         elif is_function(prog, v, set()):
             forms.append(f"{name}: function {v.get('name')} used as a value")
+        elif constructor_arity(prog, vkey) > 0:
+            forms.append(f"{name}: constructor {v.get('name')} with arity above 0 used as a value")
         elif vkey in prog.externals and prog.externals[vkey]["lf"] != "constructor":
             forms.append(f"{name}: reference to external {v.get('name')} with lf {prog.externals[vkey]['lf']}")
 
     visit(rhs["body"])
     return forms
+
+
+def constructor_arity(prog, key: str) -> int:
+    """The arity of a constructor named by `key`: a program constructor's
+    `rep_arity`, or an external constructor's `arity`; 0 for anything else."""
+    if key in prog.constructors:
+        return prog.constructors[key].get("rep_arity", 0)
+    ext = prog.externals.get(key)
+    return ext["arity"] if ext and ext["lf"] == "constructor" else 0
 
 
 def is_function(prog, ident: dict, _seen: set) -> bool:

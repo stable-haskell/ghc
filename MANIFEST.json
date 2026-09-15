@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8691,
+  "file_count": 8696,
   "files": [
     {
       "path": ".envrc",
@@ -651,8 +651,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 23665,
-      "sha256": "22c6a29a18e70dba9baab00d0426d8b6b497b008bedc67b6569c6508360bdc86"
+      "bytes": 25645,
+      "sha256": "73ffe3c24de5403a8953bd1df390b3dead01e9ef67d5ca51e1ad1293d513b74a"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -38375,6 +38375,26 @@
       "sha256": "cc3d6e6cf671dcdb99efeaa31ecbdca598890d167993c3afa7e5388a09b5ebbf"
     },
     {
+      "path": "oracle/0005/evidence/2026-09-15-classifier-round-a/README.md",
+      "bytes": 3047,
+      "sha256": "ac834e818572a8c00677745531f91ad81ea846700146a386598f4891983a9e8f"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-classifier-round-a/nested-case-scrutinees.json",
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-classifier-round-a/verdicts-after.json",
+      "bytes": 80187,
+      "sha256": "0780ae403622b58977f0e37fea9669a4a03b8b76fce6c46d01a7623364ce7cc6"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-classifier-round-a/verdicts-before.json",
+      "bytes": 80223,
+      "sha256": "90833e876cee64867d3f6cbaab37c92b5a35df3f40a46c7778230b3b9760ea54"
+    },
+    {
       "path": "oracle/0005/evidence/2026-09-15-determinism/README.md",
       "bytes": 4556,
       "sha256": "11aadbf922954b6eb52d838fc4ad9a4350acc7bd03903973aee3b26914b21e7d"
@@ -41171,8 +41191,8 @@
     },
     {
       "path": "scripts/goal0005_audit.py",
-      "bytes": 8438,
-      "sha256": "20b9fa8d8a8804cf6ecd72cfb5713c3e0780f574cea7937ec8682449d51693c7"
+      "bytes": 8981,
+      "sha256": "0b66bfb3f38858e314a34197306a2798389d283054ce3a2ec162b0e9d447768d"
     },
     {
       "path": "scripts/goal0005_bundles.py",
@@ -41181,8 +41201,8 @@
     },
     {
       "path": "scripts/goal0005_classify.py",
-      "bytes": 27462,
-      "sha256": "fb96571a75b1613413d628a92828b563630d2c7e9677be7031d62b78be4d74ca"
+      "bytes": 29180,
+      "sha256": "9adc93dfc63b7aa52d9056312be0345c5a284f3af1c5235f32df4dca8ceaa538"
     },
     {
       "path": "scripts/goal0005_determinism.py",
@@ -42141,8 +42161,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 17580,
-      "sha256": "ecdd1dd2714f7dc4a0a10709f85cece7818b252b2d0ee6ccdeb6fe75c2d888ff"
+      "bytes": 17801,
+      "sha256": "b0713cf22423c2487c31712afca8f8a9b98d2a428885922b22ffaf7e526d08f7"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -42268,6 +42288,11 @@
       "path": "tests/goal0005/test_register_capacity.py",
       "bytes": 4229,
       "sha256": "2b360b88b80458c3a5250304e0c0895784f9e85ac511de08788036caf617cfda"
+    },
+    {
+      "path": "tests/goal0005/test_round_a_instruments.py",
+      "bytes": 11370,
+      "sha256": "7afd21c350e75c62c960054fe798c505c2477767839a6fba75cbe9d29c48da79"
     },
     {
       "path": "tests/goal0005/test_sandbox.py",

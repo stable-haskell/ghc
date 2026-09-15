@@ -166,7 +166,10 @@ NORMATIVE_DOCS = {
     # no critical or high), and the goal as it stands before activation: status
     # `ready`, acceptance criteria as written on 2026-08-20. Re-pinned at
     # activation and completion with the criteria byte-identical.
-    "docs/testing/GOAL-0005-FREEZE.md": "06128cc8d7592d9f",
+    # 2026-09-15: invalidating revision 1 (§14), on the operator's decision after
+    # review round A finding 3: the P04 predicate names one case expression.
+    # No acceptance criterion changes. Was 06128cc8d7592d9f.
+    "docs/testing/GOAL-0005-FREEZE.md": "b1e18a70428cdbac",
     # 2026-09-14: activation. Only "Status: ready"->"active" changed; the
     # acceptance criteria are byte-identical to the text pinned at dbb310ba.
     # Was b565544293551576.

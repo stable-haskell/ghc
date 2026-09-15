@@ -383,3 +383,36 @@ This document and `goals/0005-strict-end-to-end-subset.md` are added to
 (`tests/foundation/test_normative_documents_frozen.py`) in the commit that adds
 this document. The goal is re-pinned at activation and at completion; each
 re-pin states that its acceptance criteria are byte-identical.
+
+## 14. Invalidating revisions
+
+### Revision 1 — the P04 predicate names one case expression (2026-09-15)
+
+**What was learned.** Review round A (pin `e4b3ed1d`, finding 3, MEDIUM) showed
+that the P04 predicate held for a program with no literal or algebraic case
+that has a default. It counted default, literal and data alternatives across
+the whole program, and it counted unboxed-tuple alternatives as data
+alternatives. At `-O0` every primop result is a case with a default, so the
+predicate reduced to "any literal alternative, or two constructor alternatives
+anywhere". A reviewer's synthetic program with one primop case and two
+single-alternative unboxed-tuple matches classified as P04. All seven P04
+programs committed at the pin do have a real literal or algebraic case with a
+default (read from their sources).
+
+**Revision.** On the operator's decision of 2026-09-15, the P04 predicate holds
+when at least one case expression reachable from `entry` has a default
+alternative and either a literal alternative or at least two alternatives whose
+constructors are not unboxed tuples or sums. The §7.2 row, the feature vector
+and every other predicate are unchanged. The acceptance criteria are unchanged.
+
+**Measured effect.** Of the 68 committed positive programs, two lose P04 as a
+secondary category at both levels: P11Chained and P12R2Result. Neither has a
+single case expression with a default and a literal or two ordinary data
+alternatives. No program gains P04, no primary category changes, and no feature
+vector changes. §7.2 counts minimums by primary category, so no count changes.
+
+**Record.** The verdicts of every committed positive program at both levels,
+before and after the revision, from the same exported documents, are in
+`oracle/0005/evidence/2026-09-15-classifier-round-a/`, with the classifier's
+other round A repairs (sized shift widths, and the floating-result rule of
+§7.1). The controls are in `tests/goal0005/test_round_a_instruments.py`.

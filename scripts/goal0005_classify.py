@@ -21,9 +21,10 @@ that differ from the reference, a missing entry).
 
 Uncovered dimensions (freeze §2): the classifier reads documents, not
 sources, so a pragma is found by `scan_pragmas` over the sources, and an
-unboxed sum that unarises into a tuple is recognised only from the source
-(`sum_in_source`). Reachability follows `app` functions, `var` arguments and
-constructor right-hand-side arguments; it does not model evaluation order.
+unboxed sum that unarises into a tuple is not recognised as a sum: that two P11
+programs return an unboxed sum in source is settled by reading their sources.
+Reachability follows `app` functions, `var` arguments and constructor
+right-hand-side arguments; it does not model evaluation order.
 """
 from __future__ import annotations
 
@@ -41,12 +42,28 @@ INT_DIVISION = {"quotInt#", "remInt#", "quotRemInt#", "quotWord#", "remWord#", "
                 "quotInt64#", "remInt64#", "quotWord8#", "remWord8#", "quotWord16#", "remWord16#",
                 "quotWord32#", "remWord32#", "quotWord64#", "remWord64#"}
 SHIFTS = {"uncheckedIShiftL#": 64, "uncheckedIShiftRA#": 64, "uncheckedIShiftRL#": 64,
-          "uncheckedShiftL#": 64, "uncheckedShiftRL#": 64}
+          "uncheckedShiftL#": 64, "uncheckedShiftRL#": 64,
+          "uncheckedIShiftL64#": 64, "uncheckedIShiftRA64#": 64, "uncheckedIShiftRL64#": 64,
+          "uncheckedShiftL64#": 64, "uncheckedShiftRL64#": 64}
+for _bits in (8, 16, 32):
+    for _shift in ("L", "RA", "RL"):
+        SHIFTS[f"uncheckedShift{_shift}Int{_bits}#"] = _bits
+    for _shift in ("L", "RL"):
+        SHIFTS[f"uncheckedShift{_shift}Word{_bits}#"] = _bits
 LITERAL_ONLY_FP = {"/##", "divideFloat#", "sqrtDouble#", "sqrtFloat#",
                    "double2Int#", "double2Word#", "float2Int#", "float2Word#",
                    "decodeDouble_Int64#", "decodeFloat_Int#"}
 BOUNDED_FP = {"+##", "-##", "*##", "plusFloat#", "minusFloat#", "timesFloat#"}
 INT_TO_FP = {"int2Double#", "word2Double#", "int2Float#", "word2Float#"}
+FP_REPS = {"double", "float"}
+FP_TO_INTEGER = {"castDoubleToWord64#", "castFloatToWord32#",
+                 "==##", "/=##", "<##", "<=##", ">##", ">=##",
+                 "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#"}
+
+
+def floating_family(name: str) -> bool:
+    """A primop whose name marks a Double# or Float# operation."""
+    return name.endswith("##") or "Double" in name or "Float" in name
 
 # --- §7.2 category vocabulary ----------------------------------------------
 
@@ -165,6 +182,7 @@ class Walk:
         self.joins = 0
         self.rec_joins = 0
         self.multi_returns = 0
+        self.p04_cases = 0   # case expressions with a default and a literal, or two ordinary data alternatives
         self.default_alts = 0
         self.lit_alts = 0
         self.data_alts = 0
@@ -174,7 +192,7 @@ class Walk:
         self.largest_local_group = 0
         self.modules_used: set[str] = set()
         self.wellformed: list[str] = []
-        self.ops_with_args: list[tuple[str, list, dict]] = []   # (primop, args, local-def-map)
+        self.ops_with_args: list[tuple[str, list, dict, list]] = []   # (primop, args, local-def-map, result reps)
         # freeze §9: per top-level function, its self tail calls and the non-tail
         # known calls in its body; per recursive join point, the non-tail known
         # calls in its body. Not part of the feature vector.
@@ -260,7 +278,7 @@ class Walk:
             op = e["op"]
             if op["k"] == "primop":
                 self.primops.add(op["name"])
-                self.ops_with_args.append((op["name"], e["args"], dict(defs)))
+                self.ops_with_args.append((op["name"], e["args"], dict(defs), e.get("result_reps", [])))
             self.reps.update(e.get("result_reps", []))
             for a in e["args"]:
                 self.arg(a, refs)
@@ -276,6 +294,11 @@ class Walk:
                 defs[canonical(e["binder"]["id"])] = e["scrut"]
             elif e["scrut"]["e"] == "lit":
                 defs[canonical(e["binder"]["id"])] = e["scrut"]
+            kinds = [alt["con"]["c"] for alt in e["alts"]]
+            ordinary = [alt for alt in e["alts"] if alt["con"]["c"] not in ("default", "lit")
+                        and "unboxed" not in self.p.constructors.get(canonical(alt["con"]["con"]), {})]
+            if "default" in kinds and ("lit" in kinds or len(ordinary) >= 2):
+                self.p04_cases += 1
             for alt in e["alts"]:
                 c = alt["con"]["c"]
                 if c == "default":
@@ -401,7 +424,11 @@ class Walk:
     # --- §7.1 well-formedness ---------------------------------------------
 
     def check_wellformed(self) -> None:
-        for name, args, defs in self.ops_with_args:
+        for name, args, defs, result_reps in self.ops_with_args:
+            if (floating_family(name) and not set(result_reps) <= FP_REPS
+                    and name not in FP_TO_INTEGER and name not in LITERAL_ONLY_FP):
+                self.wellformed.append(f"{name}: a floating value reaches an integer other than through "
+                                       "castDoubleToWord64#, castFloatToWord32# or a comparison")
             lits = [a.get("lit") for a in args]
             if name in INT_DIVISION:
                 divisor = lits[1] if len(lits) > 1 else None
@@ -471,7 +498,7 @@ class Walk:
             cats.append("P02")
         if self.reps & NARROW_REPS:
             cats.append("P03")
-        if self.default_alts and (self.lit_alts or self.data_alts >= 2):
+        if self.p04_cases:
             cats.append("P04")
         if self.cons_built["same"] and self.cons_matched["same"]:
             cats.append("P05")
