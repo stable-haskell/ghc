@@ -49,7 +49,7 @@ determinism builds.
 |---|---|
 | 0 | the program ran to completion |
 | 2 | usage error |
-| 3 | link refused: a reachable refused binding, a missing identity, an import mismatch, a module cycle, cyclic top-level constructors, or an entry that does not take and return one `Int#` |
+| 3 | link refused: a reachable refused binding, a missing identity, an import mismatch, a module cycle, cyclic top-level constructors, a manifest built for another RTS ABI, or an entry that does not take and return one `Int#` |
 | 4 | runtime fault, including `stack limit exceeded` |
 | 5 | a class or manifest failed its checks |
 | 6 | the driver's own status: the launcher ran past 1800 seconds and was killed |

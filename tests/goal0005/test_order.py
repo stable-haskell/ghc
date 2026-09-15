@@ -3,9 +3,13 @@
 
 Every commit after the commit that added `docs/testing/GOAL-0005-FREEZE.md`
 and that changes a lowering path carries `Goal-0005-Category:` trailers. No
-commit names an id that no committed program has at that commit. A program
-whose adding commit is not an ancestor of every commit naming its id, or that
-was added in a commit that also changed a lowering path, is uncounted.
+commit names an id that no committed program has at that commit. A program's
+adding commit is the commit that adds its `EXPECT` (a negative case) or its
+`-O0` expected output (a positive program), as freeze §7.4 defines it. A
+program whose adding commit is not an ancestor of every commit naming its id,
+or that was added in a commit that also changed a lowering path, is uncounted.
+In this repository the counted programs number at least 60 positive and at
+least 30 negative (freeze §7.2, §7.3).
 
 `order_report(repo)` computes this for any repository, so the controls run it
 on small synthetic repositories: a commit without a trailer, and a commit
@@ -65,9 +69,12 @@ def order_report(repo: Path) -> dict:
         for p in oracle:
             if p.startswith(CORPUS) and p.endswith("/CATEGORY"):
                 program = p[len(CORPUS):].split("/")[0]
-                programs_at.setdefault(program, c["sha"])
                 text = git(repo, "show", f"{c['sha']}:{p}").strip()
                 program_ids[program] = text
+            elif p.startswith(CORPUS) and p.endswith("/EXPECT"):
+                programs_at.setdefault(p[len(CORPUS):].split("/")[0], c["sha"])
+            elif p.startswith(EXPECTED) and p.endswith("-O0.out"):
+                programs_at.setdefault(p[len(EXPECTED):-len("-O0.out")], c["sha"])
         if lowering and oracle:
             for p in oracle:
                 rest = p[len(CORPUS):] if p.startswith(CORPUS) else p[len(EXPECTED):]
@@ -94,7 +101,10 @@ def order_report(repo: Path) -> dict:
         for named in naming.get(pid, []):
             if subprocess.run(["git", "merge-base", "--is-ancestor", sha, named], cwd=repo).returncode != 0:
                 uncounted.add(program)
-    return {"failures": failures, "uncounted": sorted(uncounted)}
+    counted = {program: pid for program, pid in program_ids.items() if program in programs_at and program not in uncounted}
+    return {"failures": failures, "uncounted": sorted(uncounted),
+            "counted_positive": sum(1 for pid in counted.values() if pid.startswith("P")),
+            "counted_negative": sum(1 for pid in counted.values() if pid.startswith("N"))}
 
 
 class SyntheticRepo:
@@ -119,6 +129,8 @@ class OrderTest(unittest.TestCase):
     def test_this_repository_meets_the_order_rule(self) -> None:
         report = order_report(ROOT)
         self.assertEqual(report["failures"], [], json.dumps(report, indent=1))
+        self.assertGreaterEqual(report["counted_positive"], 60, json.dumps(report, indent=1))
+        self.assertGreaterEqual(report["counted_negative"], 30, json.dumps(report, indent=1))
 
     def test_a_lowering_commit_without_a_trailer_fails(self) -> None:
         """Control."""
@@ -142,6 +154,26 @@ class OrderTest(unittest.TestCase):
             repo.commit({"jvm/X.java": "x\n"}, "lower P03\n\nGoal-0005-Category: P03")
             report = order_report(repo.path)
             self.assertEqual((report["failures"], report["uncounted"]), ([], []))
+
+    def test_outputs_after_the_lowering_commit_leave_the_program_uncounted(self) -> None:
+        """Control: the adding commit is the outputs' commit, not the CATEGORY's."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = SyntheticRepo(Path(tmp))
+            repo.commit({CORPUS + "p03c/CATEGORY": "P03\n"}, "category first")
+            repo.commit({"jvm/X.java": "x\n"}, "lower P03\n\nGoal-0005-Category: P03")
+            repo.commit({EXPECTED + "p03c-O0.out": "1\n", EXPECTED + "p03c-O1.out": "1\n"}, "outputs after")
+            report = order_report(repo.path)
+            self.assertIn("p03c", report["uncounted"])
+            self.assertEqual(report["counted_positive"], 0)
+
+    def test_a_negative_committed_with_its_expect_first_is_counted(self) -> None:
+        """Control: the passing shape for a negative case."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = SyntheticRepo(Path(tmp))
+            repo.commit({CORPUS + "n01a/CATEGORY": "N01\n", CORPUS + "n01a/EXPECT": "{}\n"}, "add n01a")
+            repo.commit({"jvm/X.java": "x\n"}, "refuse N01\n\nGoal-0005-Category: N01")
+            report = order_report(repo.path)
+            self.assertEqual((report["failures"], report["uncounted"], report["counted_negative"]), ([], [], 1))
 
     def test_a_program_added_with_a_lowering_change_is_uncounted(self) -> None:
         """Control."""

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8696,
+  "file_count": 8698,
   "files": [
     {
       "path": ".envrc",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 14785,
-      "sha256": "86e8b8bb075d13656e0fbf40209d7f1dfbfc95ae720d2a4fd491f340af84a5e9"
+      "bytes": 14823,
+      "sha256": "89eb71513c6c5547affc74cd9d997616528d5738bee329e95ee59563f36dfb70"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -42240,6 +42240,11 @@
       "sha256": "a0ec84f4a115c7608f86e8bbe7cadaa8842a69e01c0e4cd0c071e16ba4510e7e"
     },
     {
+      "path": "tests/goal0005/test_continuation_capacity.py",
+      "bytes": 6075,
+      "sha256": "87c07b95be0a0d404cc996a501121da06cf31ea0d00d20b2d26097e0969d3fb6"
+    },
+    {
       "path": "tests/goal0005/test_corpus_differential.py",
       "bytes": 7734,
       "sha256": "2d03c79d3a92e30d66a6d8bc9bfcfcd42a91e2377419c2c2d324ddcab21b003b"
@@ -42281,8 +42286,13 @@
     },
     {
       "path": "tests/goal0005/test_order.py",
-      "bytes": 7212,
-      "sha256": "b624c63e10f829fd8df22daef04ac5ded9a0af8ca0a0d47d65b1c9f10243c21b"
+      "bytes": 9516,
+      "sha256": "03814b9c22d20b7686ac1c31504f4fa6cab6e1c1fb5dfc6b663af779774e4fa6"
+    },
+    {
+      "path": "tests/goal0005/test_r2_counted.py",
+      "bytes": 3509,
+      "sha256": "c242abda7263fe3f621f7bcf81fa031c34e3e1765e94f7f5545c324600b307e4"
     },
     {
       "path": "tests/goal0005/test_register_capacity.py",
