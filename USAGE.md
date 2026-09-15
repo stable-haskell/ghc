@@ -16,7 +16,8 @@ Everything runs inside the pinned dev shell: `nix develop`.
 ## Compile and run a program
 
 ```sh
-python3 scripts/ghc_jvm.py build --out OUT --entry Module.entry -O1 Module.hs [Other.hs ...]
+python3 scripts/ghc_jvm.py build --out OUT --entry Module.entry -O1 [--initial-unique N] [--unique-increment N] \
+    Module.hs [Other.hs ...]
 python3 scripts/ghc_jvm.py run [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] \
     [--jvm -Xss256k] OUT/program.jar Module.entry N
 ```
@@ -24,7 +25,9 @@ python3 scripts/ghc_jvm.py run [--stack-limit SLOTS] [--fuel N] [--check-live-ex
 `build` runs the frontend, the validator, the compiler and a link check, and
 leaves `OUT/program.jar` only when all four succeed. The program's `entry` must
 take one `Int#` and return one, which the link check enforces; `run` prints the
-result in decimal.
+result in decimal. `--initial-unique` and `--unique-increment` pass
+`-dinitial-unique` and `-dunique-increment` to the frontend, for the Goal 0005
+determinism builds.
 
 ### `build` exit status
 
@@ -197,6 +200,15 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   sandboxed, checks the wall timeout, the output cap and `RLIMIT_CPU`, sends
   SIGKILL and SIGSEGV and checks the cleanup, and runs the native harness
   sandboxed.
+- **Determinism** (freeze §10): `make goal0005-heavy EVIDENCE=DIR`, outside
+  `make check`, runs `scripts/goal0005_determinism.py whole` (3 fresh clones of
+  HEAD, every corpus program at both levels) and `subset` (20 builds per level
+  of the chosen programs under varied working directory, module order,
+  TMPDIR, PYTHONHASHSEED, LC_ALL, TZ, umask and unique flags). Each compares
+  build statuses and the SHA-256 of every JSTG document, JAR entry and JAR,
+  and writes its records to DIR. Exit status: 0 identical; 1 a difference,
+  listed; 2 usage or setup. `tests/goal0005/test_determinism_tooling.py`, in
+  `make check`, holds the comparison's controls.
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it

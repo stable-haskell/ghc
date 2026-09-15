@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """ghc_jvm: the Goal 0022 driver (ADR 0010-0012).
 
-  ghc_jvm.py build --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS] MODULE.hs...
+  ghc_jvm.py build --out DIR --entry Module.name [-O0|-O1] [--timeout SECONDS]
+                   [--initial-unique N] [--unique-increment N] MODULE.hs...
   ghc_jvm.py run [LAUNCHER-OPTIONS] PROGRAM.jar Module.name N [--jvm OPTION]...
 
 `build` runs, in order: the frontend (`.build/frontend`), the JSTG v2
@@ -12,7 +13,9 @@ link check of the entry (`ghcjvm.rts.Main --link-only`). It writes
 included, no `program.jar`, `program.jar.building` or
 `program.jar.building.tmp` remains. There is no way to skip the validator.
 Each step has a wall-clock limit (`--timeout`, default 1800 seconds); a step
-that exceeds it is killed with its whole process group.
+that exceeds it is killed with its whole process group. `--initial-unique` and
+`--unique-increment` pass `-dinitial-unique` and `-dunique-increment` to the
+frontend, for the determinism builds (Goal 0005 freeze §10).
 
 `run` starts the launcher on a built program. LAUNCHER-OPTIONS are passed
 through (`--stack-limit`, `--fuel`, `--check-live-extent`, `--stats`);
@@ -103,7 +106,9 @@ def build_steps(args: argparse.Namespace, out: Path) -> int:
         p = Path(m)
         shutil.copy(p, src / p.name)
         names.append(p.name)
-    fe = step("frontend", [str(FRONTEND), "--jstg-out", str(jstg), args.opt, "-no-link",
+    uniques = [f"-dinitial-unique={args.initial_unique}"] if args.initial_unique is not None else []
+    uniques += [f"-dunique-increment={args.unique_increment}"] if args.unique_increment is not None else []
+    fe = step("frontend", [str(FRONTEND), "--jstg-out", str(jstg), args.opt, *uniques, "-no-link",
                            "-outputdir", str(out / "ghc"), *names], src, args.timeout)
     if fe.returncode != 0:
         return 1
@@ -195,6 +200,8 @@ def main() -> int:
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
     parser.add_argument("--timeout", type=float, default=TIMEOUT, help="wall-clock seconds per step")
+    parser.add_argument("--initial-unique", type=int, help="pass -dinitial-unique=N to the frontend")
+    parser.add_argument("--unique-increment", type=int, help="pass -dunique-increment=N to the frontend")
     parser.add_argument("modules", nargs="+")
     args = parser.parse_args()
     args.opt = args.opt or "-O0"
