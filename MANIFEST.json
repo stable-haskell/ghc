@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8700,
+  "file_count": 8706,
   "files": [
     {
       "path": ".envrc",
@@ -37940,6 +37940,26 @@
       "sha256": "10369f336ee5cb70874ee51f8869dc741c8390cba7c05ba7e174b3f4a17df4c1"
     },
     {
+      "path": "oracle/0005/corpus/P10LocalRefLoop/ARGS",
+      "bytes": 8,
+      "sha256": "1c7cd8ac9fb27ed65519b199e36de4575a0f257dc0c204e2b4f9bb3c1d75e210"
+    },
+    {
+      "path": "oracle/0005/corpus/P10LocalRefLoop/CATEGORY",
+      "bytes": 4,
+      "sha256": "e9b9fd198bc38a17ad175bd8f4cb334abbc2ff7929f1a257be39d1372ee5288d"
+    },
+    {
+      "path": "oracle/0005/corpus/P10LocalRefLoop/Main.hs",
+      "bytes": 349,
+      "sha256": "dac747a04c8cd840d40cd396623e65743169b6f2639fb0ef7801f714f69d806f"
+    },
+    {
+      "path": "oracle/0005/corpus/P10LocalRefLoop/P10LocalRefLoop.hs",
+      "bytes": 839,
+      "sha256": "937c6c54a3bf298fea3ebd320c12cc145745e499a093b62aaf030f97239ae59e"
+    },
+    {
       "path": "oracle/0005/corpus/P10LocalTwice/ARGS",
       "bytes": 2,
       "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
@@ -39228,6 +39248,16 @@
       "path": "oracle/0005/expected/P10LocalRec-O1.out",
       "bytes": 8,
       "sha256": "f5bbc9df805e66180e1640add85a5de00bf2e13d1f5415e22278318f2d82d5d1"
+    },
+    {
+      "path": "oracle/0005/expected/P10LocalRefLoop-O0.out",
+      "bytes": 9,
+      "sha256": "14d462ae45747b4a36a80deb2768a1d239424c2e57183a7e8a70a3944279c9b9"
+    },
+    {
+      "path": "oracle/0005/expected/P10LocalRefLoop-O1.out",
+      "bytes": 9,
+      "sha256": "14d462ae45747b4a36a80deb2768a1d239424c2e57183a7e8a70a3944279c9b9"
     },
     {
       "path": "oracle/0005/expected/P10LocalTwice-O0.out",
