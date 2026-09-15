@@ -59,8 +59,19 @@ class Record:
     fatal_error_report: str | None
 
 
+class UnsafePath(ValueError):
+    """A path that the profile text cannot hold safely."""
+
+
 def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None) -> list[tuple[str, str]]:
-    """(name, rule) in profile order; `omit` names refer to these."""
+    """(name, rule) in profile order; `omit` names refer to these.
+
+    Paths are pasted into the profile's string literals, so a path holding a
+    double quote, a backslash or a line break is refused rather than escaped.
+    """
+    for path in (work, executable, *readable, *([jdk] if jdk is not None else [])):
+        if any(ch in str(path) for ch in '"\\\n\r'):
+            raise UnsafePath(f"a sandbox path may not contain a quote, a backslash or a line break: {str(path)!r}")
     out = [
         ("exec", f'(allow process-exec (literal "{executable}"))'),
         ("sysctl", "(allow sysctl-read)"),

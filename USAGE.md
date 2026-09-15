@@ -54,6 +54,7 @@ determinism builds.
 | 5 | a class or manifest failed its checks |
 | 6 | the driver's own status: the launcher ran past 1800 seconds and was killed |
 | 7 | the driver's own status: the launcher wrote more than 16 MiB to one stream and was killed |
+| 128 + N | the driver's own status: the JVM was ended by signal N (for example 137 for SIGKILL, 134 for SIGABRT after a HotSpot crash) |
 
 ### Launcher options
 

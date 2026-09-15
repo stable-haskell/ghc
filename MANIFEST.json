@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8707,
+  "file_count": 8715,
   "files": [
     {
       "path": ".envrc",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 14823,
-      "sha256": "89eb71513c6c5547affc74cd9d997616528d5738bee329e95ee59563f36dfb70"
+      "bytes": 14961,
+      "sha256": "5ae6841024670bd2fd462342dc051e1227e86ed821e4d5e65837eff51db5e279"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -36135,6 +36135,11 @@
       "sha256": "4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a"
     },
     {
+      "path": "oracle/0005/AC-STATUS.md",
+      "bytes": 24825,
+      "sha256": "53e722042db8c479e0464109e376055ac4ee8ba6280807d1413dbe30e3ba48a8"
+    },
+    {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
       "bytes": 2,
       "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
@@ -38416,8 +38421,8 @@
     },
     {
       "path": "oracle/0005/evidence/2026-09-15-determinism/README.md",
-      "bytes": 4556,
-      "sha256": "11aadbf922954b6eb52d838fc4ad9a4350acc7bd03903973aee3b26914b21e7d"
+      "bytes": 4712,
+      "sha256": "9d5f1a7bd68e4daab51e3bf77edd34e5977b43c5b560094a06b73a0a5efb2804"
     },
     {
       "path": "oracle/0005/evidence/2026-09-15-determinism/subset-records.json",
@@ -38448,6 +38453,21 @@
       "path": "oracle/0005/evidence/2026-09-15-determinism/whole-result.json",
       "bytes": 174,
       "sha256": "eca979e0ae041d059707e28a40f07c93a5da13deb1674492f42a9b5d2faa68d6"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-periodic-review-1268/REPORT.md",
+      "bytes": 4558,
+      "sha256": "12026601ece37aec6acb1bf51dfe424df4023c7108bfc40fd306cd713e1ca03f"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-periodic-review-1268/task.json",
+      "bytes": 2445,
+      "sha256": "23e22418b51ceb2badcad781bd18f8d99aaf4c5f301e3c787f5fef6293758435"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-15-review-round-a/REPORT.md",
+      "bytes": 2518,
+      "sha256": "3d8b1d523dc38ff5d5b856faf9b624f59bc45ee12500a79ec3d6c1034b0991bd"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",
@@ -41216,8 +41236,8 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 17832,
-      "sha256": "1a034d428a1eeb7ec66f8ac4262a2ebe03e971947895322c498c50de22cb241b"
+      "bytes": 18736,
+      "sha256": "8fcb5a74672e3bed498a25846867704602634359467ae340ef783ba797a04fab"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -41241,13 +41261,13 @@
     },
     {
       "path": "scripts/goal0005_expected.py",
-      "bytes": 8075,
-      "sha256": "732782e1d0acc97440f23fa09c431df0ed9e1c90dd14549ec038770a5782cfd9"
+      "bytes": 8185,
+      "sha256": "709a7b22608b6d2be1a3379621030c2a9d88c857ede99629dc735ee372228240"
     },
     {
       "path": "scripts/goal0005_negative.py",
-      "bytes": 10343,
-      "sha256": "6d8d705d61b6fb925581704893a866073a750a593b0e0b87dc9c0758a5e078fd"
+      "bytes": 10429,
+      "sha256": "8ef99f23efc1b6de1a645e1e9d5f1863affb148429adcf89e3cb4fba5bac54a6"
     },
     {
       "path": "scripts/goal0022_expected.py",
@@ -41256,8 +41276,8 @@
     },
     {
       "path": "scripts/jvm_sandbox.py",
-      "bytes": 7699,
-      "sha256": "da24f76692e0dd578930aec9568c2782a706e9bb8397a2c13c515da04a099f83"
+      "bytes": 8204,
+      "sha256": "f85cd23576891d1944bf5ee54bd8399f653f4aa388a3774c83827ad748c56ab0"
     },
     {
       "path": "scripts/next_goal.py",
@@ -42260,6 +42280,11 @@
       "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
     },
     {
+      "path": "tests/goal0005/test_build_env.py",
+      "bytes": 5113,
+      "sha256": "7567a862a3c01aaf7cf6804d65ccb5b2221a9f75750c2cf77141cf2adab83ea8"
+    },
+    {
       "path": "tests/goal0005/test_bundle.py",
       "bytes": 6339,
       "sha256": "ff730dafada94ba59639e44b66ca6d07188e8fdc21cb4edd9d0c1276f0bd78d7"
@@ -42276,13 +42301,13 @@
     },
     {
       "path": "tests/goal0005/test_corpus_differential.py",
-      "bytes": 7734,
-      "sha256": "2d03c79d3a92e30d66a6d8bc9bfcfcd42a91e2377419c2c2d324ddcab21b003b"
+      "bytes": 8640,
+      "sha256": "b89d6e7f4f390b519e4679f8cbcfba5fe9ff0f957aff503dd4f9d08492597df9"
     },
     {
       "path": "tests/goal0005/test_corpus_negative.py",
-      "bytes": 3358,
-      "sha256": "50272d16c70e93ac4bcb2520d6b4df5e5382f29b2728d055207783d3bc90c291"
+      "bytes": 4165,
+      "sha256": "1ad84df10928cdb117fd6be9772941676ac004dd6ba49f031bf3d7eb094ab4be"
     },
     {
       "path": "tests/goal0005/test_deep_document_named.py",
@@ -42293,6 +42318,11 @@
       "path": "tests/goal0005/test_determinism_tooling.py",
       "bytes": 7617,
       "sha256": "a4a4cd1cc94964210eaaa9c5a739f35a679953218c61eb655098514a1cb5843f"
+    },
+    {
+      "path": "tests/goal0005/test_driver_run_paths.py",
+      "bytes": 4406,
+      "sha256": "67eab150162f152eb068ae46bfd000e358f003b83bd098163a45ff21bb5f278f"
     },
     {
       "path": "tests/goal0005/test_expected.py",
@@ -42308,6 +42338,16 @@
       "path": "tests/goal0005/test_live_extent_scan.py",
       "bytes": 2709,
       "sha256": "f5dcce80057ada3afb7d2360b94eb71a2b5bc92b91dfba65c23fef96337abaed"
+    },
+    {
+      "path": "tests/goal0005/test_local_loops.py",
+      "bytes": 10897,
+      "sha256": "71fc970cbc4d4943c1b016dac825073ec6e1ea015fb55d9d0324f84e84c03bcb"
+    },
+    {
+      "path": "tests/goal0005/test_negative_leftovers.py",
+      "bytes": 3991,
+      "sha256": "7c55923e5e576519505ff93debdd84e28981244dbd37c9b99fc5eb84c11768ed"
     },
     {
       "path": "tests/goal0005/test_negative_tooling.py",
@@ -42346,8 +42386,8 @@
     },
     {
       "path": "tests/goal0005/test_stack.py",
-      "bytes": 9528,
-      "sha256": "a1677831d7e6ee0161aadeefff27ee490cea9b5fd82dc29e1561b638aa81ea48"
+      "bytes": 9583,
+      "sha256": "2e3f0922df8bdccaeeb19eb10edc14d714dece9d5a29e0e57cdc89831886eeb1"
     },
     {
       "path": "tests/goal0005/test_stale_document.py",

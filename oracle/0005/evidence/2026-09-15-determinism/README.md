@@ -76,8 +76,10 @@ temporary directory, and modules in sorted order. Builds 1–19 differ from it
 | `-dinitial-unique`, `-dunique-increment` | none in build 0; `1000·b+7` and `1+(b mod 13)` in build b |
 
 Result: every one of the 560 records equals build 0 of its program and level
-(`"differences": {}`). Across the 28 program-level pairs, each build hashes 34
-JSTG documents and 68 JAR entries, plus one program JAR per pair. No difference arose, so none needed attribution to the
+(`"differences": {}`). One build of each of the 28 program-level pairs
+together hashes 34 JSTG documents, 68 JAR entries and 28 program JARs; every
+build repeats the digests of its pair. (Corrected after the periodic review of
+review-1222..3217a684, finding L5: an earlier wording read as per build.) No difference arose, so none needed attribution to the
 unique flags (the freeze §1 MEDIUM case).
 
 Files: `subset-records.json` (the choice, the variations and every record) and

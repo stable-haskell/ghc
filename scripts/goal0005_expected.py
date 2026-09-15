@@ -48,6 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jvm_sandbox  # noqa: E402  -- freeze §8: the harness runs in the sandbox
+from agent_env import sanitize_env  # noqa: E402  -- the oracle build sees no credentials
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,7 +102,7 @@ def native_run(program: Path, level: str):
         for src in program.glob("*.hs"):
             shutil.copy(src, work / src.name)
         build = procgroup.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
-                              cwd=work, timeout=TIMEOUT)
+                              cwd=work, timeout=TIMEOUT, env=sanitize_env())
         if build.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
         arg = (program / "ARGS").read_text(encoding="utf-8").strip()

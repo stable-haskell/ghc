@@ -20,6 +20,21 @@ modified at `HEAD` (freeze §7.4). Then, for every program under
 Control: the expected outputs distinguish programs, so a JAR that printed
 another program's output would fail the comparison.
 
+Not covered, as freeze §2 requires stating:
+* one argument per program, its `ARGS`; other inputs are not run, beyond what
+  a program's entry computes from that argument;
+* -O0 and -O1 only; other GHC flags are not built;
+* standard output and the exit status are compared; standard error is not;
+* the native side is not re-run: the expected outputs were captured once by
+  `scripts/goal0005_expected.py`;
+* the JVM runs use `-Xmx1g`, and `-Xverify:all`; not `-Xint`, another
+  collector or a smaller stack (tests/goal0005/test_stack.py and
+  test_local_loops.py run the deep and loop programs that way);
+* distinctness is the classifier's feature vector and the §7.5 declared bound
+  (a named component or the primop set), not a semantic difference;
+* one host, one JDK and one frontend build; the compiler and runtime are
+  built from the working tree, which the untracked-file check does not cover.
+
 It runs in `make goal0005-tests`, and so in `make check`; `make goal0005-corpus`
 runs it alone. Inside `nix develop`.
 """

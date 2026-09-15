@@ -32,6 +32,8 @@ Mutations (governor-owned; freeze §7.7):
 
 A clean build that a mutation or a `{jar}` placeholder needs must succeed, or
 `prepare` raises.
+
+Uncovered dimensions (freeze §2): listed in tests/goal0005/test_corpus_negative.py.
 """
 from __future__ import annotations
 

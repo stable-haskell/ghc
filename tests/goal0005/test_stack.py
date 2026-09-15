@@ -4,8 +4,9 @@
 Depth. Every positive program whose primary category is P08 and that makes a
 non-tail self call at both levels, and every P10 program with a recursive group
 of local known functions at both levels, has an `ARGS` of at least 1,000,000.
-At -O0 and -O1 it runs with that argument under -Xss256k and under -Xint,
-exits 0, prints its oracle output, and raises no StackOverflowError.
+At -O0 and -O1 it runs with that argument under -Xss256k, and under -Xint
+with -Xss256k; it exits 0, prints its oracle output, and raises no
+StackOverflowError.
 
 Loops. Every P08 program whose self calls are all tail calls, and every P09
 program, at -O0 and -O1:
@@ -25,8 +26,8 @@ Not covered, as freeze §2 requires stating:
 * the yield bound shows at least 10,000,000 backedges, not an exact count;
 * `ARGS // 10` gives N/10 backedges for a linear loop; P09NestedJoins grows
   quadratically, so its second run takes about N/100;
-* P10 tail loops: the corpus has none, and `loops` does not look inside local
-  known functions;
+* P10 tail loops: `loops` does not look inside local known functions;
+  tests/goal0005/test_local_loops.py checks them;
 * -Xint is used for the depth runs only.
 
 Run through `make goal0005-tests`, inside `nix develop`.
@@ -167,10 +168,10 @@ class Depth(unittest.TestCase):
         self.assertEqual({category(p) for p in chosen}, {"P08", "P10"}, [p.name for p in chosen])
         for program in chosen:
             for level in classify.LEVELS:
-                for mode in ("-Xss256k", "-Xint"):
+                for mode in (("-Xss256k",), ("-Xint", "-Xss256k")):
                     with self.subTest(program=program.name, level=level, mode=mode):
                         self.assertGreaterEqual(argument(program), DEPTH)
-                        r = run(program, level, argument(program), jvm=(mode,))
+                        r = run(program, level, argument(program), jvm=mode)
                         self.assertNotIn("StackOverflowError", r.stderr)
                         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
                         self.assertEqual(r.stdout.encode(), (EXPECTED / f"{program.name}{level}.out").read_bytes())

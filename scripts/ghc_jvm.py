@@ -71,6 +71,19 @@ def java() -> str:
     return str(Path(home) / "bin" / "java") if home else "java"
 
 
+def build_env() -> dict[str, str] | None:
+    """The build steps' environment, with credential-shaped variables removed (scripts/agent_env.py).
+
+    A copy of this script without agent_env.py beside it (the stub roots in
+    tests/e2e) inherits the environment.
+    """
+    try:
+        from agent_env import sanitize_env
+    except ImportError:
+        return None
+    return sanitize_env()
+
+
 class StepTimedOut(Exception):
     """A build step exceeded its wall-clock limit; its process group is gone."""
 
@@ -79,7 +92,7 @@ def step(name: str, argv: list[str], cwd: Path, timeout: float) -> subprocess.Co
     """Run one build step. Its output goes to standard error: the validator
     prints its findings on standard output, and a refusal must be visible."""
     try:
-        r = procgroup.run(argv, cwd=cwd, timeout=timeout)
+        r = procgroup.run(argv, cwd=cwd, timeout=timeout, env=build_env())
     except subprocess.TimeoutExpired:
         print(f"ghc_jvm: {name} timed out after {timeout:g} s", file=sys.stderr)
         raise StepTimedOut(name) from None
@@ -198,7 +211,13 @@ def run(rest: list[str]) -> int:
     if not RTS_JAR.exists():
         print(f"ghc_jvm: {RTS_JAR} is missing; run `make jvm`", file=sys.stderr)
         return 2
-    record = launch([RTS_JAR], "ghcjvm.rts.Main", jvm_opts, launcher, [Path(a) for a in launcher if a.endswith(".jar")])
+    # The JVM runs in its own work directory, so a relative JAR path is resolved here.
+    launcher = [str(Path(a).resolve()) if a.endswith(".jar") else a for a in launcher]
+    try:
+        record = launch([RTS_JAR], "ghcjvm.rts.Main", jvm_opts, launcher, [Path(a) for a in launcher if a.endswith(".jar")])
+    except sandbox().UnsafePath as e:
+        print(f"ghc_jvm: {e}", file=sys.stderr)
+        return 2
     sys.stdout.buffer.write(record.stdout)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(record.stderr)
@@ -211,7 +230,12 @@ def run(rest: list[str]) -> int:
     if record.ended == "output cap":
         print(f"ghc_jvm: the launcher's output passed {sandbox().OUTPUT_CAP} bytes on one stream", file=sys.stderr)
         return OUTPUT_CAPPED
-    return record.status
+    return exit_status(record.status)
+
+
+def exit_status(status: int) -> int:
+    """A process status as a shell exit status: a signal-ended JVM gives 128 + the signal number."""
+    return 128 - status if status < 0 else status
 
 
 # ---------------------------------------------------------------- bundles

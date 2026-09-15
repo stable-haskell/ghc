@@ -9,6 +9,21 @@ levels. After a build-phase failure no partial JAR remains and the output
 directory holds nothing but `src/`, `jstg/` and `ghc/`. Every case outside N11
 has an oracle exit status per level in `oracle/0005/expected/<N><level>.status`.
 
+Not covered, as freeze §2 requires stating:
+* the diagnostic is a substring of standard output and error; the rest of the
+  output is not checked;
+* a case that runs the compiler, the validator or the launcher directly skips
+  the earlier phases, so whether they would refuse the same input is not
+  checked (for a `build` case, a refusal at an earlier phase changes the exit
+  status and fails the verdict);
+* for cases outside N11, the oracle `.status` file must exist; its value is
+  not compared with the JVM run;
+* leftovers: a build's output directory here, and `{out_jar}` in
+  tests/goal0005/test_negative_leftovers.py; launcher and validator cases write
+  no artifact;
+* mutations are the governor's chosen edits of documents and manifests; other
+  corruptions of the same artifacts are not run.
+
 The comparison, the placeholders and the mutations are in
 `scripts/goal0005_negative.py`; their controls run in `make check`
 (`test_negative_tooling.py`). This file runs in `make goal0005-tests`, and so
