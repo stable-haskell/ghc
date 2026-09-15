@@ -25,6 +25,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -160,8 +162,10 @@ public final class Admission {
    * representations differ from the callee's binders, or its callee returns
    * representations its continuation does not take, as a caller's document
    * built against an older version of the callee's module does (Goal 0022
-   * finding F2; Goal 0005 review round A, finding 9). Not a binding's refusal:
-   * the compiler refuses the program.
+   * finding F2; Goal 0005 review round A, finding 9); or a constructor of
+   * another module of the program is described otherwise than that module
+   * describes it (Goal 0005 governor finding G2). Not a binding's refusal: the
+   * compiler refuses the program.
    */
   public static final class Inconsistent extends RuntimeException {
     @java.io.Serial private static final long serialVersionUID = 1L;
@@ -218,6 +222,7 @@ public final class Admission {
       if (c == null) {
         refuse("constructor " + id + " has no descriptor");
       }
+      agree(c);
       if ("sum".equals(c.unboxed())) {
         refuse("unboxed sum constructor " + id);
       }
@@ -231,6 +236,37 @@ public final class Admission {
       }
       refs.add(id.key());
       return c;
+    }
+
+    /**
+     * A constructor of another module of the program is described here as that
+     * module's own document describes it. A caller's document built against an
+     * older version of the module can name a constructor the module no longer
+     * has, or give it another tag, other fields or other siblings; the program
+     * would then build a value the module reads as something else.
+     */
+    void agree(Constructor c) {
+      Ident id = c.id();
+      Doc owner = id.module() == null ? null : program.get(id.module());
+      if (owner == null || id.module().equals(doc.module()) || !owner.unit().equals(id.unit())) {
+        return;
+      }
+      Constructor own = owner.constructors().get(id.key());
+      if (own == null) {
+        throw new Inconsistent(binding + ": constructor " + id + " is not a constructor of module " + id.module());
+      }
+      if (own.tag() != c.tag() || own.repArity() != c.repArity() || !Objects.equals(own.fieldReps(), c.fieldReps())) {
+        throw new Inconsistent(binding + ": constructor " + id + " has tag " + c.tag() + " and field representations "
+            + fieldNames(c) + " in this document, and tag " + own.tag() + " and field representations "
+            + fieldNames(own) + " in module " + id.module());
+      }
+      TyConEntry mine = c.tycon() == null ? null : doc.tycons().get(c.tycon().key());
+      TyConEntry theirs = own.tycon() == null ? null : owner.tycons().get(own.tycon().key());
+      if (!Objects.equals(mine, theirs)) {
+        throw new Inconsistent(binding + ": constructor " + id + " belongs to " + c.tycon() + ", whose constructors are "
+            + (mine == null ? "not listed" : mine.constructors()) + " in this document and "
+            + (theirs == null ? "not listed" : theirs.constructors()) + " in module " + id.module());
+      }
     }
 
     void lit(Lit l) throws Refusal {
@@ -563,6 +599,10 @@ public final class Admission {
         }
       }
     }
+  }
+
+  private static List<String> fieldNames(Constructor c) {
+    return c.fieldReps() == null ? List.of() : names(c.fieldReps());
   }
 
   private static List<String> names(List<Rep> reps) {

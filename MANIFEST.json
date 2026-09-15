@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8725,
+  "file_count": 8726,
   "files": [
     {
       "path": ".envrc",
@@ -1941,8 +1941,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 20323,
-      "sha256": "23752bc9bdb0f46800ccab0c401a38502d8c1730a32c63c6f8ca4625627da6d4"
+      "bytes": 22514,
+      "sha256": "e31b06f476381a9fb6d85c5d998bef9b884b4f545e7dda61b3e823759e90ec82"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
@@ -36136,8 +36136,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 24825,
-      "sha256": "53e722042db8c479e0464109e376055ac4ee8ba6280807d1413dbe30e3ba48a8"
+      "bytes": 26024,
+      "sha256": "386f51cfa8db62af5a191db1e4b12c48aa04cc5ea52bd413a92139391c3f39c7"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -42438,6 +42438,11 @@
       "path": "tests/goal0005/test_stack.py",
       "bytes": 9583,
       "sha256": "2e3f0922df8bdccaeeb19eb10edc14d714dece9d5a29e0e57cdc89831886eeb1"
+    },
+    {
+      "path": "tests/goal0005/test_stale_constructor.py",
+      "bytes": 6384,
+      "sha256": "14fe5a3bd73a71fed5c0fa1b78a418100f8926d83182635b370d83c001734aac"
     },
     {
       "path": "tests/goal0005/test_stale_document.py",
