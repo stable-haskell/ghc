@@ -525,7 +525,7 @@ public final class Admission {
         return;
       }
       List<Rep> have = ((Closure) t.bind().rhs()).typeReps();
-      if (!have.isEmpty() && !have.equals(want)) {
+      if (concrete(have) && !have.equals(want)) {
         throw new Inconsistent(binding + ": call of " + app.fun() + " returns representations " + names(have)
             + ", and " + what + " " + names(want));
       }
@@ -599,6 +599,17 @@ public final class Admission {
         }
       }
     }
+  }
+
+  /**
+   * A result with a fixed representation. A callee whose result type has no
+   * representation ({@code type_reps} absent or empty) or an unfixed levity
+   * ({@code boxed}) may be used at another representation, as GHC uses a
+   * diverging call, so its caller's continuation shows nothing stale (Goal 0005
+   * review round A2, findings 1 and 2).
+   */
+  private static boolean concrete(List<Rep> reps) {
+    return reps != null && !reps.isEmpty() && !reps.contains(Rep.BOXED);
   }
 
   private static List<String> fieldNames(Constructor c) {
