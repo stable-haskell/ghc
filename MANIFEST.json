@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8653,
+  "file_count": 8665,
   "files": [
     {
       "path": ".envrc",
@@ -37375,6 +37375,46 @@
       "sha256": "f07290bdece7f4d57b31bc746bcabd39e9f0b0d604220479860190fa31ee7da7"
     },
     {
+      "path": "oracle/0005/corpus/P04DoubleLitCase/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0005/corpus/P04DoubleLitCase/CATEGORY",
+      "bytes": 4,
+      "sha256": "401ca1051c2874b730e74c7b64380d8cef0af485110fe84087dca08a16bac745"
+    },
+    {
+      "path": "oracle/0005/corpus/P04DoubleLitCase/Main.hs",
+      "bytes": 351,
+      "sha256": "e9e770cc05852e3dec8683a5189a53ba96265f70024141963ef9c27dc1a7b9be"
+    },
+    {
+      "path": "oracle/0005/corpus/P04DoubleLitCase/P04DoubleLitCase.hs",
+      "bytes": 1637,
+      "sha256": "adac640d669180989ad2f8e6c76dac79cdc8b0e8b564b6d26f0b37fbd6072172"
+    },
+    {
+      "path": "oracle/0005/corpus/P04FloatLitCase/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0005/corpus/P04FloatLitCase/CATEGORY",
+      "bytes": 4,
+      "sha256": "401ca1051c2874b730e74c7b64380d8cef0af485110fe84087dca08a16bac745"
+    },
+    {
+      "path": "oracle/0005/corpus/P04FloatLitCase/Main.hs",
+      "bytes": 349,
+      "sha256": "af95c08b40249e289956d475e884fb0e60f557ec783616e8a46dce21d4a90256"
+    },
+    {
+      "path": "oracle/0005/corpus/P04FloatLitCase/P04FloatLitCase.hs",
+      "bytes": 1542,
+      "sha256": "dec58de93e519625a5ae742b8aa6f7b88a4138a2347b6b90b49ac77bb3717dec"
+    },
+    {
       "path": "oracle/0005/corpus/P04LitCase/ARGS",
       "bytes": 2,
       "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
@@ -38823,6 +38863,26 @@
       "path": "oracle/0005/expected/P04CharCase-O1.out",
       "bytes": 4,
       "sha256": "586900065999e00dfd03caec2bd5eb43dd939f082db4718edecd72fabfdcdbec"
+    },
+    {
+      "path": "oracle/0005/expected/P04DoubleLitCase-O0.out",
+      "bytes": 10,
+      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
+    },
+    {
+      "path": "oracle/0005/expected/P04DoubleLitCase-O1.out",
+      "bytes": 10,
+      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
+    },
+    {
+      "path": "oracle/0005/expected/P04FloatLitCase-O0.out",
+      "bytes": 10,
+      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
+    },
+    {
+      "path": "oracle/0005/expected/P04FloatLitCase-O1.out",
+      "bytes": 10,
+      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
     },
     {
       "path": "oracle/0005/expected/P04LitCase-O0.out",
