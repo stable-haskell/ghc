@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8669,
+  "file_count": 8670,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 19360,
-      "sha256": "a092aff82592775165d459624bc58d67c73304b768048d29fcd7f2e047845fce"
+      "bytes": 19388,
+      "sha256": "f8ccb4fab37ff3a068cb0d0ac4a1a466b377fe882a671c60ea15750ccb2b90b5"
     },
     {
       "path": "README.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "USAGE.md",
-      "bytes": 10019,
-      "sha256": "a08d64eab6d6dacb94c05153a5f550647d86a1f071874194a3c25350b9e60e05"
+      "bytes": 10672,
+      "sha256": "e9b5bfb032cfa1bc99e666aeb17a5ed58c63461225124cc37a0e91b09740cab4"
     },
     {
       "path": "agent-scratch/goal-0001/FREEZE-CRITERIA.md",
@@ -42178,6 +42178,11 @@
       "path": "tests/goal0005/test_stale_document.py",
       "bytes": 4018,
       "sha256": "e6f39c01bc24e5313386fc3619604577f7148d9d2f1f6827d0eb086b944bb42a"
+    },
+    {
+      "path": "tests/goal0005/test_state_and_extent.py",
+      "bytes": 9524,
+      "sha256": "f6f4eff0561f04c2f4114b704ef261cc0a784d768d6075be17f9b91a75bf8e41"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

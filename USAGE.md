@@ -163,6 +163,15 @@ python3 scripts/goal0005_expected.py --write-status [CASE...] | --check-status [
   (at least 1,000,000) under `-Xss256k` and `-Xint`, and checks every tail
   loop's body for non-tail calls (`goal0005_classify.loops`), its yields at
   fuel 65,536 and 1,000, and its `frames=` count at `ARGS` and `ARGS // 10`.
+- **Live extent and state scan** (freeze §11, F7):
+  `tests/goal0005/test_state_and_extent.py`, in `make goal0005-tests`, runs
+  every positive program at both levels with `--check-live-extent` against its
+  oracle output. It also scans every generated class with `javap -c -p`.
+  Outside a constructor it reports `putstatic`, a `putfield` to a field
+  outside `ghcjvm/rts/`, a call of `System.arraycopy` or `java.util.Arrays`,
+  and every array store except a register write (`getfield Fiber.w` or
+  `Fiber.r`, an index, a value, the store) or the fill of a field array just
+  created (`newarray` or `anewarray`, `dup`, an index, a value, the store).
 - **Negative corpus** (freeze §7.3): `tests/goal0005/test_corpus_negative.py`
   runs over every case whose `CATEGORY` starts with `N`, in `make
   goal0005-tests` and so in `make check`; `make goal0005-negative` runs it

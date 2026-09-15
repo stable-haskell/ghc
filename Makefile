@@ -167,7 +167,7 @@ jstg2-tests: ## Goal 0022 AC4: the independent JSTG v2 validator's tests and rul
 	@$(PYTHON) -m unittest discover -s jstg2 -t . -p "test_*.py" -v
 	@$(PYTHON) -m jstg2.make_fixtures --check
 
-goal0005-tests: ## Goal 0005 suites under tests/goal0005/: classifier, audit, oracle capture, order, differential and negative corpus, stack and fuel (builds the frontend and JARs first; run inside nix develop)
+goal0005-tests: ## Goal 0005 suites under tests/goal0005/: classifier, audit, oracle capture, order, differential and negative corpus, stack and fuel, live extent and state scan (builds the frontend and JARs first; run inside nix develop)
 	@# The tools are built by the recipe, not as prerequisites, as for e2e.
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/goal0005 -v
