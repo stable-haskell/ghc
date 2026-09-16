@@ -37602,7 +37602,7 @@
     {
       "path": "oracle/0005/corpus/P04FloatLitCase/P04FloatLitCase.hs",
       "bytes": 1542,
-      "sha256": "dec58de93e519625a5ae742b8aa6f7b88a4138a2347b6b90b49ac77bb3717dec"
+      "sha256": "490f933087724baec5c7a0bbdf900a20522aa88880f2b8b435d2271d58c649d1"
     },
     {
       "path": "oracle/0005/corpus/P04LitCase/ARGS",
@@ -39232,12 +39232,12 @@
     {
       "path": "oracle/0005/expected/P04FloatLitCase-O0.out",
       "bytes": 10,
-      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
+      "sha256": "1a045e2cc68fbf376791581d810fa87bbc0e800326361dccdde42689309a08d4"
     },
     {
       "path": "oracle/0005/expected/P04FloatLitCase-O1.out",
       "bytes": 10,
-      "sha256": "0680e76332f94e8ec3dc4a4bf0dd8d2d80b25e4101c042e2e47195801b74f13e"
+      "sha256": "1a045e2cc68fbf376791581d810fa87bbc0e800326361dccdde42689309a08d4"
     },
     {
       "path": "oracle/0005/expected/P04LitCase-O0.out",
@@ -41486,8 +41486,8 @@
     },
     {
       "path": "scripts/goal0005_negative.py",
-      "bytes": 10429,
-      "sha256": "8ef99f23efc1b6de1a645e1e9d5f1863affb148429adcf89e3cb4fba5bac54a6"
+      "bytes": 10541,
+      "sha256": "5951e751c52fc46e39df6b1175d6556873a6d627fd2019a09ef7c1bdbd525c5c"
     },
     {
       "path": "scripts/goal0022_expected.py",
@@ -42496,8 +42496,8 @@
     },
     {
       "path": "tests/goal0005/test_audit.py",
-      "bytes": 4313,
-      "sha256": "ad29102a2e8c28fd26926baba2d7c76ab3bf1ff37150292dae27a8fb1477128f"
+      "bytes": 4425,
+      "sha256": "791995d1e86e591a50e92032375c97cafa22e27908826b7e6e945893e6105480"
     },
     {
       "path": "tests/goal0005/test_build_env.py",
@@ -42511,18 +42511,18 @@
     },
     {
       "path": "tests/goal0005/test_classify.py",
-      "bytes": 13349,
-      "sha256": "a0ec84f4a115c7608f86e8bbe7cadaa8842a69e01c0e4cd0c071e16ba4510e7e"
+      "bytes": 13461,
+      "sha256": "095c0550f0454820299ed79c92cca0c3b3bf656c6c8351e6d47ac6758699f665"
     },
     {
       "path": "tests/goal0005/test_continuation_capacity.py",
-      "bytes": 6075,
-      "sha256": "87c07b95be0a0d404cc996a501121da06cf31ea0d00d20b2d26097e0969d3fb6"
+      "bytes": 6187,
+      "sha256": "7d81eb4a5c7bbc71b4cbfcd608b65a8adb75559b55265b1ac123e2a201051a7b"
     },
     {
       "path": "tests/goal0005/test_corpus_differential.py",
-      "bytes": 8640,
-      "sha256": "b89d6e7f4f390b519e4679f8cbcfba5fe9ff0f957aff503dd4f9d08492597df9"
+      "bytes": 9695,
+      "sha256": "f6a67a591d626a711a7b403e302162ce89e520c99619de1683e03030d23c3978"
     },
     {
       "path": "tests/goal0005/test_corpus_negative.py",
@@ -42561,13 +42561,13 @@
     },
     {
       "path": "tests/goal0005/test_frontend_options.py",
-      "bytes": 2912,
-      "sha256": "a301bc8bc21e7dc4edc920b8ae715030fed04d6df078438bbad456e6d41ce536"
+      "bytes": 3024,
+      "sha256": "cdffe20c53f27da4853a60ac964474a1270aac525a5ec4a4e76c87dd82fe6a08"
     },
     {
       "path": "tests/goal0005/test_interface_hashes.py",
-      "bytes": 4838,
-      "sha256": "ce253df9a3064280700ea58a5dcae835749297192972ee3c8441a9683c9e8926"
+      "bytes": 4950,
+      "sha256": "609d4bacc6224822734c262ce9955f85f94a877bd156fe8d3adbfcf00e203809"
     },
     {
       "path": "tests/goal0005/test_live_extent_scan.py",
@@ -42576,8 +42576,8 @@
     },
     {
       "path": "tests/goal0005/test_local_loops.py",
-      "bytes": 10897,
-      "sha256": "71fc970cbc4d4943c1b016dac825073ec6e1ea015fb55d9d0324f84e84c03bcb"
+      "bytes": 11009,
+      "sha256": "42b5a8b94a5dd9eed2a62d3c1297e412060d3f195d2ee3a24c0b1c30b8ede995"
     },
     {
       "path": "tests/goal0005/test_negative_leftovers.py",
@@ -42606,13 +42606,13 @@
     },
     {
       "path": "tests/goal0005/test_r2_counted.py",
-      "bytes": 3509,
-      "sha256": "c242abda7263fe3f621f7bcf81fa031c34e3e1765e94f7f5545c324600b307e4"
+      "bytes": 3621,
+      "sha256": "bd24a77d3cf1c7e276e182110e0fe733a18b49fee3531863cbb545bbb3740411"
     },
     {
       "path": "tests/goal0005/test_reader_interface_order.py",
-      "bytes": 5452,
-      "sha256": "a95441434699a0f5a875e97eecb95b7eb9d8a0c67ad335f1627777e2d2665a6d"
+      "bytes": 5564,
+      "sha256": "d611ee97073ecc3744a1ef430d64f60840cb9777de4d616b571f8d0508dfc36b"
     },
     {
       "path": "tests/goal0005/test_register_capacity.py",
@@ -42636,33 +42636,33 @@
     },
     {
       "path": "tests/goal0005/test_sandbox_reach.py",
-      "bytes": 8940,
-      "sha256": "5625992114d7a84458401ffa4f36fcacc250f1a53cc710e7bd88abc999365cb2"
+      "bytes": 9520,
+      "sha256": "c6be15685a091c0b5851375a4cbc227d88a18ef85bdd2d25f80f916f64be2fb5"
     },
     {
       "path": "tests/goal0005/test_stack.py",
-      "bytes": 13013,
-      "sha256": "c39d0568ae7200668ffb62603cc95951542069d752852aca62b016e7d0ca8117"
+      "bytes": 13125,
+      "sha256": "2afd0a46982300bc8e63da38074413194d46519d2df2bb1748dce7532cbe95e8"
     },
     {
       "path": "tests/goal0005/test_stale_constructor.py",
-      "bytes": 6384,
-      "sha256": "14fe5a3bd73a71fed5c0fa1b78a418100f8926d83182635b370d83c001734aac"
+      "bytes": 6496,
+      "sha256": "724808d2c0a8fd31895a97267a3fb535cf5f1be4d435e77146304e434ab22827"
     },
     {
       "path": "tests/goal0005/test_stale_document.py",
-      "bytes": 4018,
-      "sha256": "e6f39c01bc24e5313386fc3619604577f7148d9d2f1f6827d0eb086b944bb42a"
+      "bytes": 4130,
+      "sha256": "53801d1248408ff14258a8690464e49fcd5a162c7402d858d9c622151680b35f"
     },
     {
       "path": "tests/goal0005/test_stale_interface.py",
-      "bytes": 5057,
-      "sha256": "b9f3f875e04a3b5d04f5650858d64efb61eb17ab956db373008b449b3fffa619"
+      "bytes": 5169,
+      "sha256": "2cbde77e5f8086900e961f97023efe92b057d4377909d5c9ba7ad1b387043ba0"
     },
     {
       "path": "tests/goal0005/test_stale_result.py",
-      "bytes": 6949,
-      "sha256": "67ff0935faa43fa64455254935ad74e1994bdb46cdae348d61e072c327f006ad"
+      "bytes": 7061,
+      "sha256": "cc431f33b0eea47f2ec089b9a13dfff56fd652c90d42d088757136b7c651a5f3"
     },
     {
       "path": "tests/goal0005/test_state_and_extent.py",
