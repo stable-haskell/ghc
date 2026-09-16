@@ -38241,8 +38241,8 @@
     },
     {
       "path": "oracle/0005/corpus/P10LocalTwice/P10LocalTwice.hs",
-      "bytes": 716,
-      "sha256": "d9932ff5fc0c41170be7722ad7276da60c8294fbb72ebbaf14375478db96e3c9"
+      "bytes": 283,
+      "sha256": "944c657840bef00a2b8f647849d2db09b11bed5506170013f6da40d7a8f2d0b1"
     },
     {
       "path": "oracle/0005/corpus/P10LocalWord/ARGS",
@@ -39641,13 +39641,13 @@
     },
     {
       "path": "oracle/0005/expected/P10LocalTwice-O0.out",
-      "bytes": 3,
-      "sha256": "0e55092af0746630c98d1b2e0d960617c33f8ea7b55739fd18cb7cd5342a28ca"
+      "bytes": 4,
+      "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b"
     },
     {
       "path": "oracle/0005/expected/P10LocalTwice-O1.out",
-      "bytes": 3,
-      "sha256": "0e55092af0746630c98d1b2e0d960617c33f8ea7b55739fd18cb7cd5342a28ca"
+      "bytes": 4,
+      "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b"
     },
     {
       "path": "oracle/0005/expected/P10LocalWord-O0.out",
