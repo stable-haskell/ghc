@@ -62,3 +62,29 @@ Do not silently choose a packed guest heap, weaken `Weak#`, disable asynchronous
 ## Completion standard
 
 The mission is complete only when Goal 0019 is complete, every prior gate remains green from a detached clean checkout, the release profile and known limits are explicit, artifacts are reproducible and content-addressed, no agent/worktree/process remains unintentionally active, and no branch has been pushed unless the operator explicitly requested it.
+
+## Operator additions (2026-09-16)
+
+The operator commissioned an independent implementation review and Goal 0006
+groundwork research. Deliverables are tracked under `docs/research/`:
+
+- `CODEBASE-REVIEW-2026-09-15.md` — read-only implementation review over six
+  areas, independently verified; no code changed. Context, not instructions.
+- `ARCHITECTURE-MAP-2026-09-16.md` — structural diagram of the pipeline and
+  the three Python roles.
+- `GOAL-0006-GROUNDWORK-JSTG-GAP-ANALYSIS.md` — JSTG v2 needs no amendment for
+  Goal 0006; the gap is named admission arms, and `oracle/0005` frozen
+  negatives pin today's diagnostics (freeze §14 revision machinery applies).
+- `GOAL-0006-GROUNDWORK-MEMORY-ORDERING-PLAN.md` — INV-RTS-004 confinement
+  contract, proposed ordering table, no-new-dependency litmus harness; the
+  ordering commitments are ADR material at Goal 0006.
+- `GOALS-0006-0013-STALENESS-AUDIT.md` — staleness audit of the blocked goal
+  files with a proposed 5-commit refresh series; explicit revisions only.
+- `OPERATOR-DECISION-BRIEFS-2026-09-16.md` — three decisions awaiting the
+  operator: Python-backend retirement, GHC-undefined primop edges, F4
+  granularity.
+- `handoff/goal-0006/GROUNDWORK-POINTER.md` — the oriented summary for Goal
+  0006's pre-execution gate.
+
+These are research and proposals (AGENTS.md rule 6: evidence to review, never
+authority). Act on them through the normal goal machinery.
