@@ -25,6 +25,22 @@ unboxed sum that unarises into a tuple is not recognised as a sum: that two P11
 programs return an unboxed sum in source is settled by reading their sources.
 Reachability follows `app` functions, `var` arguments and constructor
 right-hand-side arguments; it does not model evaluation order.
+
+`within_category` offers the primop set as a fallback in **every** category,
+while freeze §7.5 grants it only "where a predicate names primops" -- P01 and
+P02, the two whose `NAMED_COMPONENTS` is `("primops",)`. Measured over the
+committed corpus at both levels: 118 pair-levels are separated by that fallback
+alone, in categories §7.5 does not cover (P04 30, P05 20, P06 2, P09 4, P10 14,
+P11 18, P12 30). No pair is `"same"`, so no pair fails §7.5's distinctness
+outright; the bound is that the *reason* they differ is broader than §7.5
+states. Four of those categories cannot be narrowed by any corpus edit, because
+their predicates name 0/1/many counts whose `0` the category itself forbids and
+they hold more programs than the counts have values: P05 (5 programs, `{1,many}`),
+P10 (6), P12 (6, `modules` always `many` since a P12 program spans two or more),
+and P06 (3) is already at its floor, as is P09 (4). P04 and P11 could be narrowed
+to floors of 10 and 6 by editing fourteen programs; that was measured and
+declined on cost (operator, 2026-09-16). See `oracle/0005/AC-STATUS.md`, round D
+finding 3.
 """
 from __future__ import annotations
 
