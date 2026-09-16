@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8758,
+  "file_count": 8765,
   "files": [
     {
       "path": ".envrc",
@@ -580,9 +580,39 @@
       "sha256": "6d676d806ebea1b744ba7de385b57ff2610291f6b463121f0357a81eedd081d5"
     },
     {
+      "path": "docs/research/ARCHITECTURE-MAP-2026-09-16.md",
+      "bytes": 9451,
+      "sha256": "17eaaf6da27d513ea47ba64ff1d07e49c895b6979e6ed3f30366187f69a47c68"
+    },
+    {
       "path": "docs/research/CODEBASE-REVIEW-2026-09-08.md",
       "bytes": 44179,
       "sha256": "4f3a87ecd4b2d7f112ddf6c183f822af70b6bed1582a98d9bec1ff10758166f0"
+    },
+    {
+      "path": "docs/research/CODEBASE-REVIEW-2026-09-15.md",
+      "bytes": 60794,
+      "sha256": "b0884336e86d52c7da73a248384362da27351dfb883e80ad61d36d2f4a0340ad"
+    },
+    {
+      "path": "docs/research/GOAL-0006-GROUNDWORK-JSTG-GAP-ANALYSIS.md",
+      "bytes": 19973,
+      "sha256": "ff2bbe6b4aeb56a19a3011474a466fb0d921677d43ce60ee494b434ed288bc06"
+    },
+    {
+      "path": "docs/research/GOAL-0006-GROUNDWORK-MEMORY-ORDERING-PLAN.md",
+      "bytes": 23072,
+      "sha256": "aa3c291abb832565d550be369cdb31aef3f81e71d53c10ae0dfcd8a8bd36e4b2"
+    },
+    {
+      "path": "docs/research/GOALS-0006-0013-STALENESS-AUDIT.md",
+      "bytes": 15902,
+      "sha256": "b82daed48f3ba30277263039799ca91758c58c55444799640e3aed407ba901b8"
+    },
+    {
+      "path": "docs/research/OPERATOR-DECISION-BRIEFS-2026-09-16.md",
+      "bytes": 13346,
+      "sha256": "67edca720242ecd6c1e8a928f16bccd79f510a329474770df357bdc2c8d6d01f"
     },
     {
       "path": "docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md",
@@ -993,6 +1023,11 @@
       "path": "handoff/goal-0003/PROPOSED-WORDINGS.md",
       "bytes": 11712,
       "sha256": "6832afbaabd074119c21c3ec73ebe4ded9c5279472e1675582ffc021a379331d"
+    },
+    {
+      "path": "handoff/goal-0006/GROUNDWORK-POINTER.md",
+      "bytes": 2570,
+      "sha256": "bb15c276618478cedd59e726aafc6ade4d568f0b3e682c2369bda71141bc7f89"
     },
     {
       "path": "inputs/01-source-cross-review.md",
