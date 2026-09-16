@@ -12,7 +12,9 @@ continuation does not take.
   current Lib does not have, which is a different refusal (next item).
 * Worker/wrapper boundary: with NOINLINE instead of OPAQUE, the stale caller at
   -O1 calls `Lib.$wscale`. The compiler refuses that binding ("program binding
-  Lib.$wscale not found") and records it; the link refuses it later.
+  Lib.$wscale not found"). Since the interface hashes (spec V2.7; Goal 0005
+  review round A2, finding 3) it also refuses the program, exit 3, because the
+  caller was compiled against another version of Lib; no JAR is written.
 * Tail call: `Lib.bump` returns an Int#. The stale Lib's returned a Word#, and
   the stale caller's NOINLINE `twice` returns bump's result as its own Word#.
   This is refused the same way.
@@ -107,8 +109,10 @@ class StaleResult(unittest.TestCase):
             current = export(t / "current", {"Lib": LIB}, "-O1")
             stale = export(t / "stale", {"Lib": STALE_LIB_WRAPPED, "Use": STALE_CASE_USE}, "-O1")
             r = self.compile(t, [stale["Use"], current["Lib"]])
-            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertEqual(r.returncode, 3, r.stderr[-2000:])
             self.assertIn("refused Use.entry: program binding Lib.$wscale not found", r.stderr)
+            self.assertIn("Use: compiled against another version of module Lib", r.stderr)
+            self.assertFalse((t / "out.jar").exists())
 
     def test_the_current_pair_compiles(self) -> None:
         """Control."""

@@ -39,7 +39,8 @@ import java.util.zip.ZipOutputStream;
  *
  * <p>Exit status: 0 success; 2 usage; 3 a document was refused, documents
  * contradict each other (a call's argument representations differ from its
- * callee's), or a module could not be emitted; 4 an I/O error.
+ * callee's, or a document was compiled against another version of a module it
+ * imports), or a module could not be emitted; 4 an I/O error.
  */
 public final class Main {
   private Main() {}
@@ -122,7 +123,28 @@ public final class Main {
         throw new Json.Refused(d.module() + ": " + TOO_DEEP);
       }
     }
+    agree(program);
     return entries;
+  }
+
+  /**
+   * Every import a document records (spec V2.7) names the version of the module
+   * that the input documents hold. A document compiled against another version
+   * is refused, naming the module and both hashes (Goal 0005 review round A2,
+   * finding 3). It runs after admission, so a mismatch that admission can name
+   * more precisely keeps that diagnostic.
+   */
+  static void agree(Map<String, Doc> program) {
+    for (Doc d : program.values()) {
+      for (Map.Entry<String, String> imp : new TreeMap<>(d.iface().imports()).entrySet()) {
+        Doc dep = program.get(imp.getKey());
+        if (dep != null && !dep.iface().hash().equals(imp.getValue())) {
+          throw new Admission.Inconsistent(d.module() + ": compiled against another version of module " + imp.getKey()
+              + " (its document records interface " + imp.getValue() + ", and " + imp.getKey() + "'s document has "
+              + dep.iface().hash() + ")");
+        }
+      }
+    }
   }
 
   /** The refusal for a document too deep to compile; Goal 0005's N11DeepDocument matches it. */
