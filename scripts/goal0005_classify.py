@@ -33,14 +33,31 @@ committed corpus at both levels: 118 pair-levels are separated by that fallback
 alone, in categories §7.5 does not cover (P04 30, P05 20, P06 2, P09 4, P10 14,
 P11 18, P12 30). No pair is `"same"`, so no pair fails §7.5's distinctness
 outright; the bound is that the *reason* they differ is broader than §7.5
-states. Four of those categories cannot be narrowed by any corpus edit, because
-their predicates name 0/1/many counts whose `0` the category itself forbids and
-they hold more programs than the counts have values: P05 (5 programs, `{1,many}`),
-P10 (6), P12 (6, `modules` always `many` since a P12 program spans two or more),
-and P06 (3) is already at its floor, as is P09 (4). P04 and P11 could be narrowed
-to floors of 10 and 6 by editing fourteen programs; that was measured and
-declined on cost (operator, 2026-09-16). See `oracle/0005/AC-STATUS.md`, round D
-finding 3.
+states.
+
+Which of those can be narrowed is a question about each category's floor -- the
+fewest colliding pairs its programs can be spread over the values its named
+component actually reaches -- and not, as an earlier wording of this paragraph
+had it, about whether the component's `0` is forbidden. That only shows the floor
+exceeds zero. Measured per program at both levels:
+
+  P05  5 programs, observed {many}          now 20, floor 20  at floor, forced
+  P12  6 programs, observed {many}          now 30, floor 30  at floor, forced
+  P06  3 programs, observed {many, 1, 1}    now  2, floor  2  at floor
+  P09  4 programs, observed {1, 1, many, many}  now 4, floor 4  at floor
+  P10  6 programs, observed {1, 1, 1, 1, many, many}  now 14, floor 12  TWO ABOVE
+
+P05 and P12 are forced: their named component reaches a single value here, so
+every same-category pair collides however the corpus is written -- a P12 program
+spans two or more modules and `modules` buckets to `many` for any count above
+one. P06 and P09 sit exactly at their floors. **P10 does not**: it is two
+pair-levels above its floor, so an edit can narrow it, and `ff45d107` records the
+operator declining that on cost rather than it being impossible. P04 (30 -> 10)
+and P11 (18 -> 6) are likewise narrowable and were declined the same way, after
+their reachable values were measured by construction.
+
+See `oracle/0005/AC-STATUS.md`, round D finding 3 and round E finding 3, which
+corrected this paragraph.
 """
 from __future__ import annotations
 
