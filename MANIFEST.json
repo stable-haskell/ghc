@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8750,
+  "file_count": 8754,
   "files": [
     {
       "path": ".envrc",
@@ -2016,8 +2016,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
-      "bytes": 14960,
-      "sha256": "4c91d303aeee8fccd2a8709826173370213556130ba2370f0caab202fce1c355"
+      "bytes": 15230,
+      "sha256": "02726f06ea625d30d8bd79e6e74cb422a77345152091d79a5e216840371a296a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -36181,8 +36181,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 30304,
-      "sha256": "3c04996ba420086919cd71ce1575f8fac3b0789dda788c52c1b335bcc54dbeb2"
+      "bytes": 32584,
+      "sha256": "1d4b9a27c77c26ba9f62ad34b9276400ca3b3b5d1110e106e40524ea0eb79d61"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38603,6 +38603,16 @@
       "path": "oracle/0005/evidence/2026-09-15-review-round-a2/task.json",
       "bytes": 2416,
       "sha256": "8a7c748f919b461f285a744ae35ce8f38589935ef688f7657db1c719b90be2b5"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-a3/REPORT.md",
+      "bytes": 7855,
+      "sha256": "54279f915e9255b278b6be1486da083762183d97279adde2d84c8e2a44442889"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-a3/task.json",
+      "bytes": 2453,
+      "sha256": "c9060af7321d3aad6d1cc3dcb78d7c5a3b04d86120904c77ab9940cf22774a3b"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",
@@ -42465,6 +42475,11 @@
       "sha256": "1ad84df10928cdb117fd6be9772941676ac004dd6ba49f031bf3d7eb094ab4be"
     },
     {
+      "path": "tests/goal0005/test_counted_corpus.py",
+      "bytes": 4862,
+      "sha256": "9650e93c3d70bf32c052e151586221d51e17c04b64801d69a2c2cc7ca6c5329b"
+    },
+    {
       "path": "tests/goal0005/test_deep_document_named.py",
       "bytes": 2688,
       "sha256": "e73dc4bb48021444fb8477b06e3affb6d0908a492146d84fbe57f5c2f8cb6551"
@@ -42533,6 +42548,11 @@
       "path": "tests/goal0005/test_r2_counted.py",
       "bytes": 3509,
       "sha256": "c242abda7263fe3f621f7bcf81fa031c34e3e1765e94f7f5545c324600b307e4"
+    },
+    {
+      "path": "tests/goal0005/test_reader_interface_order.py",
+      "bytes": 5452,
+      "sha256": "a95441434699a0f5a875e97eecb95b7eb9d8a0c67ad335f1627777e2d2665a6d"
     },
     {
       "path": "tests/goal0005/test_register_capacity.py",

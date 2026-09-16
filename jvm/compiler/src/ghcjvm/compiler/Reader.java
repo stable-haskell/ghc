@@ -82,12 +82,18 @@ public final class Reader {
     Map<String, Object> ifaceObj = obj(get(top, "interface", "document"), "interface");
     exactKeys(ifaceObj, Set.of("hash", "imports"), "interface");
     Map<String, String> importHashes = new LinkedHashMap<>();
+    String lastImport = "";
     for (Object o : arr(get(ifaceObj, "imports", "interface"), "interface imports")) {
       Map<String, Object> m = obj(o, "interface import");
       exactKeys(m, Set.of("hash", "module"), "interface import");
-      if (importHashes.put(str(get(m, "module", "interface import"), "module"), hash(get(m, "hash", "interface import"))) != null) {
-        throw new Refused("V2.7: interface imports a module twice");
+      String importName = str(get(m, "module", "interface import"), "module");
+      if (!importHashes.isEmpty() && importName.compareTo(lastImport) <= 0) {
+        throw new Refused(importName.equals(lastImport)
+            ? "V2.7: interface imports a module twice"
+            : "V2.7: interface imports are not sorted by module");
       }
+      lastImport = importName;
+      importHashes.put(importName, hash(get(m, "hash", "interface import")));
     }
     Interface iface = new Interface(hash(get(ifaceObj, "hash", "interface")), Map.copyOf(importHashes));
     List<String> requires = new ArrayList<>();
