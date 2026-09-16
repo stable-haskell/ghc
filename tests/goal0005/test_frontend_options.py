@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 TIMEOUT = 600
@@ -31,7 +32,7 @@ class OptionsPragma(unittest.TestCase):
         src.mkdir(exist_ok=True)
         (src / "Flagged.hs").write_text(text, encoding="utf-8")
         return procgroup.run([str(FRONTEND), "--jstg-out", str(tmp / "jstg"), level, "-no-link",
-                              "-outputdir", str(tmp / "ghc"), "Flagged.hs"], cwd=src, timeout=TIMEOUT)
+                              "-outputdir", str(tmp / "ghc"), "Flagged.hs"], cwd=src, timeout=TIMEOUT, env=sanitize_env())
 
     def test_a_refused_flag_in_options_ghc_is_refused_naming_the_module(self) -> None:
         for flag in ("-fhpc", "-g"):

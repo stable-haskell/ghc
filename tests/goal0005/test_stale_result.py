@@ -41,6 +41,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 CLASSPATH = os.pathsep.join(str(ROOT / ".build" / "jvm" / j) for j in ("ghc-jvm-compiler.jar", "ghc-jvm-rts.jar"))
@@ -73,7 +74,7 @@ def export(work: Path, sources: dict[str, str], level: str) -> dict[str, Path]:
     for name, text in sources.items():
         (src / f"{name}.hs").write_text(text, encoding="utf-8")
     r = procgroup.run([str(FRONTEND), "--jstg-out", str(work / "jstg"), level, "-no-link", "-outputdir", str(work / "ghc"),
-                       *[f"{n}.hs" for n in sources]], cwd=src, timeout=TIMEOUT)
+                       *[f"{n}.hs" for n in sources]], cwd=src, timeout=TIMEOUT, env=sanitize_env())
     if r.returncode != 0:
         raise AssertionError(f"frontend failed at {level}:\n{r.stderr[-2000:]}")
     return {n: work / "jstg" / f"{n}.jstg.json" for n in sources}

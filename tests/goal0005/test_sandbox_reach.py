@@ -158,7 +158,16 @@ class Reach(unittest.TestCase):
         so it cannot tell a profile that denies the process table from one that
         denies only that API. These three run real binaries under the same
         profile text and pin what it actually grants, so a later narrowing of
-        the `root`, `coreservices` or `process-table` rules fails here first.
+        the `root` or `coreservices` rules fails here first.
+
+        It does **not** pin the `process-table` rule, and an earlier version of
+        this docstring wrongly said it did (round D, finding 4): with that rule
+        omitted all three assertions below still hold, because none of them
+        observes the process table. Nor can a `pgrep` count stand in for one --
+        measured over five runs each, 842-848 processes with the rule against
+        848-851 without it, ranges that overlap, so the count is host noise
+        rather than a signal. What the rule denies is the JDK route, which
+        `test_the_process_table_is_denied` covers.
         """
         listing = self.under_profile(["/bin/ls", "/"])
         self.assertEqual(listing.status, 0, listing.stderr[-400:])

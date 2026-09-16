@@ -18,7 +18,14 @@ modified at `HEAD` (freeze §7.4). Then, for every program under
 * the audit finds no unrefused out-of-scope form.
 
 Control: the expected outputs distinguish programs, so a JAR that printed
-another program's output would fail the comparison.
+another program's output would fail the comparison. Every positive program's
+output is distinct, which `test_expected_outputs_distinguish_programs` asserts
+exactly. It did not hold when round D looked (finding 1): P04DoubleLitCase and
+P04FloatLitCase were mirror programs printing the same `343333211`, and the
+control then asked only that two outputs differ somewhere in the corpus, which
+no non-degenerate corpus could fail. P04FloatLitCase's last term now carries a
+different weight, so it prints `643333211`; its `code` calls and constants are
+untouched, so the A6 property frozen at `ad843fe5` is still exercised.
 
 Not covered, as freeze §2 requires stating:
 * one argument per program, its `ARGS`; other inputs are not run, beyond what
@@ -54,6 +61,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 
 def _load(name: str):
@@ -97,7 +105,7 @@ def reference() -> dict[str, list[str]]:
         (work / "src").mkdir(parents=True)
         (work / "src" / "Ref.hs").write_text(REF_SOURCE, encoding="utf-8")
         r = procgroup.run([str(FRONTEND), "--jstg-out", str(work / "jstg"), level, "-no-link",
-                           "-outputdir", str(work / "ghc"), "Ref.hs"], cwd=work / "src", timeout=TIMEOUT)
+                           "-outputdir", str(work / "ghc"), "Ref.hs"], cwd=work / "src", timeout=TIMEOUT, env=sanitize_env())
         if r.returncode != 0:
             raise AssertionError(f"reference module failed at {level}:\n{r.stderr[-3000:]}")
         [doc] = sorted((work / "jstg").glob("*.jstg.json"))
@@ -163,9 +171,17 @@ class Corpus(unittest.TestCase):
         self.assertEqual(same, [], "programs in one category that differ in no named component and no primop")
 
     def test_expected_outputs_distinguish_programs(self) -> None:
-        """Control: a JAR that printed another program's output would fail the comparison."""
-        outputs = {(EXPECTED / f"{p.name}-O0.out").read_bytes() for p in positives()}
-        self.assertGreater(len(outputs), 1, "every program has the same expected output")
+        """Control: a JAR that printed another program's output would fail the comparison.
+
+        Asserted as exact distinctness, not as "more than one value" (round D,
+        finding 1). The weaker form could not fail for any corpus with two
+        differing outputs, and it passed while two programs did collide.
+        """
+        programs = positives()
+        outputs = {(EXPECTED / f"{p.name}-O0.out").read_bytes() for p in programs}
+        self.assertEqual(len(outputs), len(programs),
+                         "two positive programs share an expected output, so swapping their "
+                         "JARs would not be caught")
 
 
 def tearDownModule() -> None:

@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 SPEC = importlib.util.spec_from_file_location("goal0005_classify", ROOT / "scripts" / "goal0005_classify.py")
 classify = importlib.util.module_from_spec(SPEC)
@@ -39,7 +40,7 @@ def export(sources: dict[str, str], level: str, work: Path) -> list[dict]:
         (src / f"{name}.hs").write_text(text, encoding="utf-8")
     out = work / "jstg"
     r = procgroup.run([str(FRONTEND), "--jstg-out", str(out), level, "-no-link", "-outputdir", str(work / "ghc"),
-                       *[f"{n}.hs" for n in sources]], cwd=src, timeout=TIMEOUT)
+                       *[f"{n}.hs" for n in sources]], cwd=src, timeout=TIMEOUT, env=sanitize_env())
     if r.returncode != 0:
         raise AssertionError(f"frontend failed at {level}:\n{r.stderr}")
     return [json.loads(p.read_bytes()) for p in sorted(out.glob("*.jstg.json"))]

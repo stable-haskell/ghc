@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 SPEC = importlib.util.spec_from_file_location("goal0005_audit", ROOT / "scripts" / "goal0005_audit.py")
 audit = importlib.util.module_from_spec(SPEC)
@@ -51,7 +52,7 @@ def build(program: str, work: Path) -> tuple[dict, dict]:
         for s in sources:
             (d / "src" / s.name).write_bytes(s.read_bytes())
         fe = procgroup.run([str(FRONTEND), "--jstg-out", str(d / "jstg"), level, "-no-link", "-outputdir", str(d / "ghc"),
-                            *[s.name for s in sources]], cwd=d / "src", timeout=TIMEOUT)
+                            *[s.name for s in sources]], cwd=d / "src", timeout=TIMEOUT, env=sanitize_env())
         if fe.returncode != 0:
             raise AssertionError(fe.stderr)
         paths = sorted(str(p) for p in (d / "jstg").glob("*.jstg.json"))

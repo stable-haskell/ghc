@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 CORPUS = ROOT / "oracle" / "0005" / "corpus"
@@ -48,7 +49,7 @@ def export(sources: list[Path], level: str, work: Path) -> list[dict]:
     for s in sources:
         (work / "src" / s.name).write_bytes(s.read_bytes())
     r = procgroup.run([str(FRONTEND), "--jstg-out", str(work / "jstg"), level, "-no-link", "-outputdir", str(work / "ghc"),
-                       *[s.name for s in sources]], cwd=work / "src", timeout=TIMEOUT)
+                       *[s.name for s in sources]], cwd=work / "src", timeout=TIMEOUT, env=sanitize_env())
     if r.returncode != 0:
         raise AssertionError(f"{work.name}: {r.stderr[-3000:]}")
     return [json.loads(p.read_bytes()) for p in sorted((work / "jstg").glob("*.jstg.json"))]

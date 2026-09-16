@@ -61,6 +61,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
+from agent_env import sanitize_env  # noqa: E402  -- no credential reaches a frontend build
 
 _SPEC = importlib.util.spec_from_file_location("goal0005_classify", ROOT / "scripts" / "goal0005_classify.py")
 classify = importlib.util.module_from_spec(_SPEC)
@@ -107,7 +108,7 @@ def reference() -> dict[str, list[str]]:
             (work / "src").mkdir(parents=True)
             (work / "src" / "Ref.hs").write_text(REF_SOURCE, encoding="utf-8")
             r = procgroup.run([str(FRONTEND), "--jstg-out", str(work / "jstg"), level, "-no-link",
-                               "-outputdir", str(work / "ghc"), "Ref.hs"], cwd=work / "src", timeout=TIMEOUT)
+                               "-outputdir", str(work / "ghc"), "Ref.hs"], cwd=work / "src", timeout=TIMEOUT, env=sanitize_env())
             if r.returncode != 0:
                 raise AssertionError(f"reference module failed at {level}:\n{r.stderr[-3000:]}")
             [doc] = sorted((work / "jstg").glob("*.jstg.json"))
