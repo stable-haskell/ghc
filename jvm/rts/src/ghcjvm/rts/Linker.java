@@ -80,7 +80,13 @@ public final class Linker {
       if (name.endsWith(".class")) {
         classes.put(name.substring(0, name.length() - ".class".length()), e.getValue());
       } else if (name.endsWith(".link.json")) {
-        Map<String, Object> m = Json.obj(Json.parse(e.getValue()), name);
+        Object parsed;
+        try {
+          parsed = Json.parse(e.getValue(), Json.MAX_MANIFEST_DEPTH);
+        } catch (Json.Refused r) {
+          throw new Json.Refused(name + ": " + r.getMessage());
+        }
+        Map<String, Object> m = Json.obj(parsed, name);
         if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(1).equals(m.get("version"))) {
           throw new Refused(name + ": not a version 1 link manifest");
         }

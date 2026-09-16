@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8754,
+  "file_count": 8758,
   "files": [
     {
       "path": ".envrc",
@@ -2051,13 +2051,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Json.java",
-      "bytes": 10449,
-      "sha256": "b72a84ca1db092452bff319d1c3bb6b684dbd6bcc2022390e24397862efb63ff"
+      "bytes": 11838,
+      "sha256": "357f78e6c746c11f4b6537565754d47839fe7e16c41b683346952b0056a45965"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 15617,
-      "sha256": "735e0e9659477633cf38f01ee7eb162baffab24ecb7ac38b047f690564f4e469"
+      "bytes": 15815,
+      "sha256": "ced6b72fac7e1a04eed0f2c0abd17bcb678c6e7b66620ca7f1953c4c18fb458e"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
@@ -36181,8 +36181,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 32584,
-      "sha256": "1d4b9a27c77c26ba9f62ad34b9276400ca3b3b5d1110e106e40524ea0eb79d61"
+      "bytes": 52051,
+      "sha256": "6b4018ebccf440608d3541c1dab50d4685a0966a0a2765a48b8c47bc980b37c6"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38613,6 +38613,16 @@
       "path": "oracle/0005/evidence/2026-09-16-review-round-a3/task.json",
       "bytes": 2453,
       "sha256": "c9060af7321d3aad6d1cc3dcb78d7c5a3b04d86120904c77ab9940cf22774a3b"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-b2/REPORT.md",
+      "bytes": 10460,
+      "sha256": "829557f0d83ddd6cf1068d6a94004250aca4070f103f308c7384cb075c98602c"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-b2/task.json",
+      "bytes": 2453,
+      "sha256": "a5870b101e7d13f3ac4b21f8e174722f134ccde914e667033abff27748428c70"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",
@@ -41311,8 +41321,8 @@
     },
     {
       "path": "scripts/agent_env.py",
-      "bytes": 9904,
-      "sha256": "b05a9a5c07e981683f1edb3879be49ed817656bef1bc2b28b900e16e333e1f8d"
+      "bytes": 10430,
+      "sha256": "9da5be44f89722592e82449b6f48022fb6ea2ea60a61d64ce0318c6248e0b97c"
     },
     {
       "path": "scripts/agent_leases.py",
@@ -41401,8 +41411,8 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 18736,
-      "sha256": "8fcb5a74672e3bed498a25846867704602634359467ae340ef783ba797a04fab"
+      "bytes": 19041,
+      "sha256": "78575d9447b4b0a0f878f34d344138ff7936e538a37f0d461cbd4d808556c87d"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -41441,8 +41451,8 @@
     },
     {
       "path": "scripts/jvm_sandbox.py",
-      "bytes": 8204,
-      "sha256": "f85cd23576891d1944bf5ee54bd8399f653f4aa388a3774c83827ad748c56ab0"
+      "bytes": 9662,
+      "sha256": "1d8100b7d40a82b488183272d509f709318b2b03c075fe3f221d7c0280c0a0e8"
     },
     {
       "path": "scripts/next_goal.py",
@@ -42485,6 +42495,11 @@
       "sha256": "e73dc4bb48021444fb8477b06e3affb6d0908a492146d84fbe57f5c2f8cb6551"
     },
     {
+      "path": "tests/goal0005/test_deep_manifest.py",
+      "bytes": 8736,
+      "sha256": "39d797a2d9d14cdfb14fbd807a9028dc458f4fad0c7627070f372a124b53aa5c"
+    },
+    {
       "path": "tests/goal0005/test_determinism_tooling.py",
       "bytes": 7617,
       "sha256": "a4a4cd1cc94964210eaaa9c5a739f35a679953218c61eb655098514a1cb5843f"
@@ -42570,9 +42585,14 @@
       "sha256": "b0d5d0d1c5cf738b77447fe8b7942dab224c5fbeb4c8652d204fdd1505a40c97"
     },
     {
+      "path": "tests/goal0005/test_sandbox_reach.py",
+      "bytes": 6538,
+      "sha256": "be93cc2a8363694efa965097b92a519d926306fec5ca8d43f4ee676703bc19f6"
+    },
+    {
       "path": "tests/goal0005/test_stack.py",
-      "bytes": 9583,
-      "sha256": "2e3f0922df8bdccaeeb19eb10edc14d714dece9d5a29e0e57cdc89831886eeb1"
+      "bytes": 12411,
+      "sha256": "67069545eb7abe46b084fa74fce0264a947055c2963139325ff08f34b8455d47"
     },
     {
       "path": "tests/goal0005/test_stale_constructor.py",

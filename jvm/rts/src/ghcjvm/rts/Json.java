@@ -37,7 +37,29 @@ public final class Json {
     }
   }
 
+  /**
+   * The deepest nesting a link manifest may have.
+   *
+   * <p>Measured: real manifests nest 7 deep; the parser refuses cleanly to 500
+   * under {@code -Xss256k}, the smallest stack any instrument uses, and
+   * overflows the host stack at 1,000. Without this bound a tampered manifest
+   * (§7.3 N09) ended the launcher with an uncaught {@code StackOverflowError}
+   * and exit 1, which USAGE does not document.
+   */
+  public static final int MAX_MANIFEST_DEPTH = 128;
+
+  /**
+   * Parse canonical JSON with no depth bound: the compiler's document reads,
+   * whose depth is bounded by its own Java stack and declared (freeze §11),
+   * and which must keep refusing a too-deep document with the phrase
+   * {@code Main} prints from {@code StackOverflowError}.
+   */
   public static Object parse(byte[] bytes) throws Refused {
+    return parse(bytes, Integer.MAX_VALUE);
+  }
+
+  /** Parse canonical JSON, refusing nesting deeper than {@code maxDepth}. */
+  public static Object parse(byte[] bytes, int maxDepth) throws Refused {
     String text;
     try {
       text =
@@ -53,7 +75,7 @@ public final class Json {
     if (!text.isEmpty() && text.charAt(0) == '﻿') {
       throw new Refused("V1.1: byte-order mark");
     }
-    Parser p = new Parser(text);
+    Parser p = new Parser(text, maxDepth);
     Object v = p.value();
     if (p.pos != text.length()) {
       throw new Refused("V1.1: trailing input at offset " + p.pos);
@@ -188,10 +210,13 @@ public final class Json {
 
   private static final class Parser {
     private final String s;
+    private final int limit;
     int pos;
+    private int depth;
 
-    Parser(String s) {
+    Parser(String s, int limit) {
       this.s = s;
+      this.limit = limit;
     }
 
     private Refused refuse(String what) {
@@ -293,10 +318,12 @@ public final class Json {
     }
 
     private List<Object> array() throws Refused {
+      enter();
       pos++;
       List<Object> xs = new ArrayList<>();
       if (peek(']')) {
         pos++;
+        depth--;
         return Collections.unmodifiableList(xs);
       }
       while (true) {
@@ -305,6 +332,7 @@ public final class Json {
           pos++;
         } else if (peek(']')) {
           pos++;
+          depth--;
           return Collections.unmodifiableList(xs);
         } else {
           throw refuse("expected ',' or ']'");
@@ -313,10 +341,12 @@ public final class Json {
     }
 
     private Map<String, Object> object() throws Refused {
+      enter();
       pos++;
       Map<String, Object> m = new LinkedHashMap<>();
       if (peek('}')) {
         pos++;
+        depth--;
         return Collections.unmodifiableMap(m);
       }
       String previous = null;
@@ -338,10 +368,18 @@ public final class Json {
           pos++;
         } else if (peek('}')) {
           pos++;
+          depth--;
           return Collections.unmodifiableMap(m);
         } else {
           throw refuse("expected ',' or '}'");
         }
+      }
+    }
+
+    /** Count one nesting level, refusing past this parse's limit. */
+    private void enter() throws Refused {
+      if (++depth > limit) {
+        throw refuse("nesting deeper than " + limit);
       }
     }
 

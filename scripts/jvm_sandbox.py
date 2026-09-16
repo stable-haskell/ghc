@@ -30,6 +30,20 @@ the last match. All three exist for controls.
 Declared bound (freeze §8): macOS only; `sandbox-exec` cannot report denied
 paths; JDK 25 has no in-process security manager; HotSpot handles SIGSEGV
 itself, so a SIGSEGV ends in a fatal-error report and SIGABRT.
+
+Two further bounds, measured on 2026-09-16 for round B2's findings 2 and 8:
+
+* `file-read-metadata` stays global, so a sandboxed program can stat a path
+  outside its inputs. It cannot be scoped: dropping it, and narrowing it to a
+  list of system subpaths, each stop the JVM from starting (SIGSEGV, no
+  output); denying it under `/Users` gives `ClassNotFoundException`, because
+  the JARs live there; and `sandbox-exec` cannot report which path it wanted.
+  `mach*` is unrestricted too, and no reach through it is demonstrated.
+  Content reads, listings, symlink reads and writes, and a `..` write are all
+  denied, and the host process table is denied by the `process-table` rule.
+* No disk bound. §8's bounds are heap, wall clock, CPU, output and child
+  processes; none of them is disk, and `TMPDIR` points into `work/`, so a run
+  may write there until the filesystem is full.
 """
 from __future__ import annotations
 
@@ -75,6 +89,13 @@ def rules(work: Path, executable: Path, readable: list[Path], jdk: Path | None) 
     out = [
         ("exec", f'(allow process-exec (literal "{executable}"))'),
         ("sysctl", "(allow sysctl-read)"),
+        # The process table is read through sysctl, not through file metadata: as
+        # shipped a sandboxed program listed 765 processes and 525 command lines.
+        # A later rule wins, so the allow stays (ergonomics reads hw.*: without it
+        # the JVM dies with "FLAG_SET_ERGO cannot be used to set an invalid value
+        # for ReservedCodeCacheSize") and kern.proc alone is denied. Measured: a
+        # clean -O1 run of P07TwoArgs is byte-identical with this deny in place.
+        ("process-table", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))'),
         ("mach", "(allow mach*)"),
         ("metadata", "(allow file-read-metadata)"),
         ("root", '(allow file-read* (literal "/"))'),

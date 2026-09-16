@@ -65,6 +65,14 @@ KEEP = {
     "GHC_JVM_SRC",
     "PYTHONPATH",
     "TZ",
+    # B2, round B2. Freeze §10 varies PYTHONHASHSEED, but sanitize_env dropped
+    # it, so the dimension reached the driver and stopped there (measured:
+    # parent 7, child None, while LC_ALL, TZ and TMPDIR survived). The driver's
+    # validator step IS Python (`sys.executable -m jstg2`), so keeping the name
+    # is what makes the declared dimension reach a build step. It is a
+    # determinism control, not ambient influence: no artifact producer is
+    # Python, so it cannot change a digest.
+    "PYTHONHASHSEED",
     "PWD",
     "SHLVL",
     "_",

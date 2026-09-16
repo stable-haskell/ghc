@@ -63,7 +63,11 @@ TIMED_OUT = 6
 OUTPUT_CAPPED = 7
 RUN_CPU_SECONDS = 4 * TIMEOUT
 # `{work}` is the run's work directory, filled in by jvm_sandbox.launch.
-RUN_JVM_OPTIONS = ("-XX:-UsePerfData", "-XX:ErrorFile={work}/hs_err_pid%p.log")
+# `-Xmx1g` is freeze §8's heap bound. Every instrument used to pass it itself, so
+# nothing observed the shipped path, which ran with the default maximum heap
+# (measured 8192 MB on this host against 1024 MB with the bound). A later
+# `--jvm -Xmx...` still wins, because jvm_opts follow these.
+RUN_JVM_OPTIONS = ("-XX:-UsePerfData", "-Xmx1g", "-XX:ErrorFile={work}/hs_err_pid%p.log")
 
 
 def java() -> str:

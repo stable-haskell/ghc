@@ -6,7 +6,9 @@ non-tail self call at both levels, and every P10 program with a recursive group
 of local known functions at both levels, has an `ARGS` of at least 1,000,000.
 At -O0 and -O1 it runs with that argument under -Xss256k, and under -Xint
 with -Xss256k; it exits 0, prints its oracle output, and raises no
-StackOverflowError.
+StackOverflowError. Unless its local group tail-calls itself, `--stats` also
+reports `frames=` of at least 1,000,000, so the depth was reached and not
+optimised into a loop.
 
 Loops. Every P08 program whose self calls are all tail calls, and every P09
 program, at -O0 and -O1:
@@ -28,6 +30,12 @@ Not covered, as freeze §2 requires stating:
   quadratically, so its second run takes about N/100;
 * P10 tail loops: `loops` does not look inside local known functions;
   tests/goal0005/test_local_loops.py checks them;
+* a program whose local group tail-calls itself is a loop by design: its
+  frames are not bounded from below, so it is excluded from the frames
+  assertion. The rule is `test_local_loops.local_loops`; measured 2026-09-16
+  it selects P10LocalRefLoop alone (`frames=4`), while P10LocalRec,
+  P10LocalWord, P10MutualLocal and P10NestedLocal reach 1,000,001 to
+  5,000,001 and are asserted;
 * -Xint is used for the depth runs only.
 
 Run through `make goal0005-tests`, inside `nix develop`.
@@ -49,6 +57,15 @@ import procgroup  # noqa: E402  -- a timeout ends the whole process group
 _SPEC = importlib.util.spec_from_file_location("goal0005_classify", ROOT / "scripts" / "goal0005_classify.py")
 classify = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(classify)
+
+# The rule for "this program's local group is a tail loop", which the
+# classifier cannot answer because it does not look inside local known
+# functions (B2-7). test_counted_corpus.py imports test_order.py the same way.
+_LOCAL = importlib.util.spec_from_file_location("goal0005_test_local_loops",
+                                                ROOT / "tests" / "goal0005" / "test_local_loops.py")
+local = importlib.util.module_from_spec(_LOCAL)
+sys.modules["goal0005_test_local_loops"] = local
+_LOCAL.loader.exec_module(local)
 
 DRIVER = ROOT / "scripts" / "ghc_jvm.py"
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
@@ -103,12 +120,21 @@ def build(program: Path, level: str) -> Path:
     return _CACHE[key]
 
 
+def documents(program: Path) -> dict[str, list[dict]]:
+    """The program's JSTG documents at both levels, from its build."""
+    key = ("docs", program.name)
+    if key not in _CACHE:
+        _CACHE[key] = {level: [json.loads(p.read_bytes())
+                               for p in sorted((build(program, level) / "jstg").glob("*.jstg.json"))]
+                       for level in classify.LEVELS}
+    return _CACHE[key]
+
+
 def facts(program: Path) -> tuple[dict, dict]:
     """The classifier's verdict and loop bodies for a program, at both levels."""
     key = ("facts", program.name)
     if key not in _CACHE:
-        docs = {level: [json.loads(p.read_bytes()) for p in sorted((build(program, level) / "jstg").glob("*.jstg.json"))]
-                for level in classify.LEVELS}
+        docs = documents(program)
         entry = f"{program.name}.entry"
         _CACHE[key] = (classify.classify(entry, docs, reference()), classify.loops(entry, docs))
     return _CACHE[key]
@@ -134,6 +160,23 @@ def argument(program: Path) -> int:
 
 def category(program: Path) -> str:
     return (program / "CATEGORY").read_text().strip()
+
+
+def a_tail_loop(program: Path) -> bool:
+    """True when the program's recursive local group tail-calls itself at both
+    levels, so it lowers to a loop and pushes no explicit-stack frames.
+
+    `classify.loops` cannot answer this: it does not look inside local known
+    functions, so its `self_nontail` is 0 for every P10 program. The rule that
+    does is `test_local_loops.local_loops`, which finds the local known
+    functions that tail-call themselves. Measured 2026-09-16: it selects
+    P10LocalRefLoop alone (`frames=4`), while P10LocalRec, P10LocalWord,
+    P10MutualLocal and P10NestedLocal reach 1,000,001 to 5,000,001 frames.
+    """
+    verdict, _ = facts(program)
+    docs = documents(program)
+    return all(local.local_loops(docs[lv], set(verdict["levels"][lv]["local_known_functions"]))
+               for lv in classify.LEVELS)
 
 
 def depth_programs() -> list[Path]:
@@ -171,10 +214,18 @@ class Depth(unittest.TestCase):
                 for mode in (("-Xss256k",), ("-Xint", "-Xss256k")):
                     with self.subTest(program=program.name, level=level, mode=mode):
                         self.assertGreaterEqual(argument(program), DEPTH)
-                        r = run(program, level, argument(program), jvm=mode)
+                        r = run(program, level, argument(program), "--stats", jvm=mode)
                         self.assertNotIn("StackOverflowError", r.stderr)
                         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
                         self.assertEqual(r.stdout.encode(), (EXPECTED / f"{program.name}{level}.out").read_bytes())
+                        if not a_tail_loop(program):
+                            # The argument alone does not show the depth was reached:
+                            # a lowering change that made a deep recursion a loop
+                            # would keep this test green while it stopped testing
+                            # depth (B2-7). A program whose local group tail-calls
+                            # itself is a loop by design and pushes no frames, so it
+                            # is the one case excluded.
+                            self.assertGreaterEqual(stats(r.stderr)[1], DEPTH)
 
 
 class Loops(unittest.TestCase):
