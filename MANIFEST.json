@@ -38161,8 +38161,8 @@
     },
     {
       "path": "oracle/0005/corpus/P09JoinWord/P09JoinWord.hs",
-      "bytes": 327,
-      "sha256": "5e1f059b4d253f4d2b0140b15e6ef59e453c6177fc68175003c0dada7a4ac343"
+      "bytes": 924,
+      "sha256": "b8fc1d05b455a04d1a0c4ee021657c24ca924f1dd290ccff3c0c3662ee06c00c"
     },
     {
       "path": "oracle/0005/corpus/P09NestedJoins/ARGS",
@@ -38241,8 +38241,8 @@
     },
     {
       "path": "oracle/0005/corpus/P10LocalTwice/P10LocalTwice.hs",
-      "bytes": 283,
-      "sha256": "944c657840bef00a2b8f647849d2db09b11bed5506170013f6da40d7a8f2d0b1"
+      "bytes": 716,
+      "sha256": "d9932ff5fc0c41170be7722ad7276da60c8294fbb72ebbaf14375478db96e3c9"
     },
     {
       "path": "oracle/0005/corpus/P10LocalWord/ARGS",
@@ -39602,12 +39602,12 @@
     {
       "path": "oracle/0005/expected/P09JoinWord-O0.out",
       "bytes": 15,
-      "sha256": "dff3e881b134094f6343a0981bef672ebd74201d19b35953af690964715f3e5e"
+      "sha256": "d52e64ea9a0a97a81d595c3f1b0ff9ae56b3e97c4610f36e3146c2998306eda9"
     },
     {
       "path": "oracle/0005/expected/P09JoinWord-O1.out",
       "bytes": 15,
-      "sha256": "dff3e881b134094f6343a0981bef672ebd74201d19b35953af690964715f3e5e"
+      "sha256": "d52e64ea9a0a97a81d595c3f1b0ff9ae56b3e97c4610f36e3146c2998306eda9"
     },
     {
       "path": "oracle/0005/expected/P09NestedJoins-O0.out",
@@ -39641,13 +39641,13 @@
     },
     {
       "path": "oracle/0005/expected/P10LocalTwice-O0.out",
-      "bytes": 4,
-      "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b"
+      "bytes": 3,
+      "sha256": "0e55092af0746630c98d1b2e0d960617c33f8ea7b55739fd18cb7cd5342a28ca"
     },
     {
       "path": "oracle/0005/expected/P10LocalTwice-O1.out",
-      "bytes": 4,
-      "sha256": "0f3d5add13e3e2b7d1387d7790fe16545c72cdd3d4d27dd5175de4322fae192b"
+      "bytes": 3,
+      "sha256": "0e55092af0746630c98d1b2e0d960617c33f8ea7b55739fd18cb7cd5342a28ca"
     },
     {
       "path": "oracle/0005/expected/P10LocalWord-O0.out",
