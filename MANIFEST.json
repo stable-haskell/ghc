@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8765,
+  "file_count": 8768,
   "files": [
     {
       "path": ".envrc",
@@ -36216,8 +36216,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 52051,
-      "sha256": "6b4018ebccf440608d3541c1dab50d4685a0966a0a2765a48b8c47bc980b37c6"
+      "bytes": 59273,
+      "sha256": "9b35995220d99462d1d95f34d6978440783cd2bf92910c206f5b47029be338f3"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38658,6 +38658,16 @@
       "path": "oracle/0005/evidence/2026-09-16-review-round-b2/task.json",
       "bytes": 2453,
       "sha256": "a5870b101e7d13f3ac4b21f8e174722f134ccde914e667033abff27748428c70"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-c/REPORT.md",
+      "bytes": 9757,
+      "sha256": "fc2113eb238ead73945798df7d80a729c692fc69bf6b0b1ce19f2a1068fc1ea1"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-16-review-round-c/task.json",
+      "bytes": 2526,
+      "sha256": "065e49f01b6334c38b064895d95d4b886f8c9447c28e115409101c344aca5909"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",
@@ -41486,8 +41496,8 @@
     },
     {
       "path": "scripts/jvm_sandbox.py",
-      "bytes": 9662,
-      "sha256": "1d8100b7d40a82b488183272d509f709318b2b03c075fe3f221d7c0280c0a0e8"
+      "bytes": 11337,
+      "sha256": "26bf79cb8e940b85f3bcef16f2d7eee76bc513c444c9cf1232084643e43b0b58"
     },
     {
       "path": "scripts/next_goal.py",
@@ -42620,14 +42630,19 @@
       "sha256": "b0d5d0d1c5cf738b77447fe8b7942dab224c5fbeb4c8652d204fdd1505a40c97"
     },
     {
+      "path": "tests/goal0005/test_sandbox_cleanup.py",
+      "bytes": 3534,
+      "sha256": "2b26a9ee382c24f176876d969aa73c59591a5a7f02dda62bd272e299e59d7bc7"
+    },
+    {
       "path": "tests/goal0005/test_sandbox_reach.py",
-      "bytes": 6538,
-      "sha256": "be93cc2a8363694efa965097b92a519d926306fec5ca8d43f4ee676703bc19f6"
+      "bytes": 8940,
+      "sha256": "5625992114d7a84458401ffa4f36fcacc250f1a53cc710e7bd88abc999365cb2"
     },
     {
       "path": "tests/goal0005/test_stack.py",
-      "bytes": 12411,
-      "sha256": "67069545eb7abe46b084fa74fce0264a947055c2963139325ff08f34b8455d47"
+      "bytes": 13013,
+      "sha256": "c39d0568ae7200668ffb62603cc95951542069d752852aca62b016e7d0ca8117"
     },
     {
       "path": "tests/goal0005/test_stale_constructor.py",

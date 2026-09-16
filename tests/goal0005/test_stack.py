@@ -35,7 +35,15 @@ Not covered, as freeze §2 requires stating:
   assertion. The rule is `test_local_loops.local_loops`; measured 2026-09-16
   it selects P10LocalRefLoop alone (`frames=4`), while P10LocalRec,
   P10LocalWord, P10MutualLocal and P10NestedLocal reach 1,000,001 to
-  5,000,001 and are asserted;
+  5,000,001 and are asserted. The exclusion applies to a program whole, at
+  both levels and in both modes, so a program that BOTH recursed deeply and
+  contained a self-tail local known function would lose the assertion in
+  silence (round C, question 6). Measured 2026-09-16: no program in the
+  depth class has both -- P08DeepProduct and P08SelfNonTail have
+  `self_nontail` 1 at both levels and no tail loop, P10LocalRefLoop is the
+  only tail loop and has `self_nontail` 0, and the other four P10 programs
+  have neither -- so nothing is dropped today, and a future program of that
+  shape is what this clause exists to catch;
 * -Xint is used for the depth runs only.
 
 Run through `make goal0005-tests`, inside `nix develop`.

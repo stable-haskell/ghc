@@ -1,0 +1,77 @@
+{
+ "acceptance_criteria": [
+  "a final report listing each finding with severity (freeze \u00a71), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+  "an explicit list of what was not covered",
+  "counts of CRITICAL and HIGH, bounded by coverage"
+ ],
+ "allow_paths": [
+  "/private/tmp/goal0005-round-c/"
+ ],
+ "base_commit": "f144bb09",
+ "branch": "agent/grok/goal0005-round-c",
+ "deny_paths": [
+  "goals/",
+  "docs/adr/",
+  "docs/testing/",
+  "oracle/",
+  "state/",
+  "MANIFEST.json",
+  "SHA256SUMS",
+  ".cache/",
+  ".gcroots/",
+  "the main working tree (read-only)"
+ ],
+ "environment_deny_patterns": [
+  "*TOKEN*",
+  "*SECRET*",
+  "*KEY*",
+  "AWS_*",
+  "SSH_AUTH_SOCK"
+ ],
+ "expected_commits": 0,
+ "goal_id": "0005",
+ "immutable_interfaces": [
+  "JSTG v2 (docs/spec/JSTG-V2.md)",
+  "RTS ABI (ghcjvm.rts.Abi)",
+  "oracle/0005/expected/",
+  "freeze docs/testing/GOAL-0005-FREEZE.md"
+ ],
+ "network_policy": "disabled",
+ "non_goals": [
+  "no patches, commits, tags, merges, pushes or stashes",
+  "no goal, ADR, freeze or expected-output edits",
+  "no further agents",
+  "no acceptance verdict: the governor decides"
+ ],
+ "objective": "Goal 0005 freeze \u00a75 review round C: review commit f144bb09, which disposes of round B2's findings, against EVERY acceptance criterion (AC1 through AC9). Check each disposition against the artifact rather than against its record -- a record that claims more than the repair delivers is itself a finding -- and report with freeze \u00a71 severities. Range: c25ab89c..f144bb09.",
+ "report_path": "/private/tmp/goal0005-round-c/REPORT.md",
+ "required_reading": [
+  "AGENTS.md",
+  "goals/0005-strict-end-to-end-subset.md",
+  "docs/testing/GOAL-0005-FREEZE.md",
+  "USAGE.md",
+  "docs/operations/REVIEW-CHECKLIST.md",
+  "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+ ],
+ "required_tests": [
+  "any reproduction runs only in /private/tmp/goal0005-round-c/wt, detached at f144bb09, one heavy job at a time"
+ ],
+ "resource_budget": {
+  "max_log_bytes": 104857600,
+  "max_model_tokens": null,
+  "max_processes": 8,
+  "max_worktree_bytes": 21474836480,
+  "no_output_seconds": 1200,
+  "retry_count": 1,
+  "wall_seconds": 14400
+ },
+ "role": "adversarial-reviewer",
+ "run_id": "goal0005-round-c",
+ "schema_version": 1,
+ "stop_conditions": [
+  "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+  "the main tree would be modified",
+  "the wall-clock budget is exhausted"
+ ],
+ "worktree": "/private/tmp/goal0005-round-c/wt"
+}

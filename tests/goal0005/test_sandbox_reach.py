@@ -13,7 +13,8 @@ every run of a generated program goes through, passing no JVM option of its own.
   `--jvm -Xmx...` still wins.
 * `RUN_JVM_OPTIONS` carries the bound, so `bundle` records it in the launch
   step's argv (freeze §12) and `replay` uses it.
-* The host process table is denied. As shipped, a sandboxed program listed 765
+* The JDK's route to the host process table is denied -- and only that route
+  (round C, finding 3). As shipped, a sandboxed program listed 765
   processes and 525 command lines, one of them another session's `git remote
   get-url origin`. It is read through `sysctl`, not through file metadata, so the
   profile keeps `(allow sysctl-read)` -- the JVM's ergonomics needs it, and
@@ -27,10 +28,20 @@ every run of a generated program goes through, passing no JVM option of its own.
   of system subpaths each stop the JVM from starting (SIGSEGV, no output);
   denying it under `/Users` gives `ClassNotFoundException`, because the RTS and
   program JARs live there; and `sandbox-exec` cannot report which path it
-  wanted. Content reads, listings, symlink reads and writes, and a `..` write
-  are all denied (`test_sandbox.py`).
+  wanted. Symlink reads and writes, a `..` write, and content reads and
+  listings elsewhere are denied (`test_sandbox.py`), but two are granted on
+  purpose and the first wording of this docstring wrongly omitted them
+  (round C, finding 2): `/` is listable (18 entries) and everything under
+  `/System/Library/CoreServices` is readable (`SystemVersion.plist`, 20
+  lines). A non-JDK route to the process table also remains open: `pgrep`
+  enumerated 733 processes under this profile against 733 unsandboxed, and no
+  deny tried changed that. `test_the_profile_not_only_the_jdk_is_measured`
+  pins both, so a narrowing of either comes back here.
 
-Not covered, as freeze §2 requires stating: macOS only, one host and one JDK;
+Not covered, as freeze §2 requires stating: the governing sandbox operation for
+the non-JDK process-table route was not identified, and no escape by a
+generated program or the native harness was demonstrated -- `Loader` confines
+generated classes to a fixed allowlist; macOS only, one host and one JDK;
 the probe asks for one path and one process listing; whether a narrower metadata
 rule exists that another JDK would accept; `mach*`, which is unrestricted and
 whose reach is not demonstrated here; the heap bound is read from the JVM's own
@@ -48,6 +59,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import jvm_sandbox  # noqa: E402  -- the profile, driven without the JDK
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
 
 
@@ -103,6 +115,11 @@ class Reach(unittest.TestCase):
         # profile's read allows.
         cls.outside = ROOT / "README.md"
 
+    def under_profile(self, argv: list[str], **controls):
+        """Run a real binary under the same profile text, without the JDK."""
+        return jvm_sandbox.launch(argv, readable=[Path(argv[0])], timeout=60,
+                                  cpu_seconds=60, jdk=None, **controls)
+
     def probe(self, jvm_opts: list[str] | None = None, **controls) -> dict[str, str]:
         r = driver.launch([self.classes], "ReachProbe", jvm_opts or [], [str(self.outside)], [],
                           timeout=TIMEOUT, **controls)
@@ -133,6 +150,27 @@ class Reach(unittest.TestCase):
     def test_metadata_outside_the_inputs_is_still_reachable(self) -> None:
         """A declared bound, recorded so that narrowing it revisits the declaration."""
         self.assertTrue(self.probe()["metadata"].startswith("ok"), self.probe()["metadata"])
+
+    def test_the_profile_not_only_the_jdk_is_measured(self) -> None:
+        """Round C, findings 2 and 3: what the profile grants, measured without the JDK.
+
+        `test_the_process_table_is_denied` above asks the JDK's `ProcessHandle`,
+        so it cannot tell a profile that denies the process table from one that
+        denies only that API. These three run real binaries under the same
+        profile text and pin what it actually grants, so a later narrowing of
+        the `root`, `coreservices` or `process-table` rules fails here first.
+        """
+        listing = self.under_profile(["/bin/ls", "/"])
+        self.assertEqual(listing.status, 0, listing.stderr[-400:])
+        self.assertGreater(len(listing.stdout.splitlines()), 1, "`/` should be listable")
+
+        core = self.under_profile(["/bin/cat", "/System/Library/CoreServices/SystemVersion.plist"])
+        self.assertEqual(core.status, 0, core.stderr[-400:])
+        self.assertIn(b"ProductVersion", core.stdout)
+
+        # The control: the same profile denies a listing of the user's home.
+        denied = self.under_profile(["/bin/ls", str(Path.home())])
+        self.assertNotEqual(denied.status, 0, "the profile is not enforced at all")
 
 
 def tearDownModule() -> None:

@@ -39,8 +39,24 @@ Two further bounds, measured on 2026-09-16 for round B2's findings 2 and 8:
   output); denying it under `/Users` gives `ClassNotFoundException`, because
   the JARs live there; and `sandbox-exec` cannot report which path it wanted.
   `mach*` is unrestricted too, and no reach through it is demonstrated.
-  Content reads, listings, symlink reads and writes, and a `..` write are all
-  denied, and the host process table is denied by the `process-table` rule.
+* Content reads and listings outside the program's inputs are denied, with
+  two exceptions the profile grants on purpose and which the first wording of
+  this bound wrongly omitted (round C, finding 2): `/` itself is listable
+  through the `root` rule (measured: 18 entries), and everything under
+  `/System/Library/CoreServices` is readable through the `coreservices` rule
+  (measured: `SystemVersion.plist`, 20 lines, build id and product version).
+  Both rules are needed -- dropping `root` alone ends the process at once
+  (status -6). Symlink reads and writes, a `..` write, and content and
+  listings elsewhere are denied (`test_sandbox.py`), and `/Users` is denied.
+* The `process-table` rule denies the JDK's `ProcessHandle` route and only
+  that (round C, finding 3). It is not a denial of the process table: under
+  the same profile `pgrep -f -l .` enumerated 733 processes with command
+  lines, against 733 unsandboxed, and neither denying `sysctl-read` entirely
+  (732) nor adding `(deny process-info*)` (731) changed that. The governing
+  operation for the non-JDK route was not identified. No generated program
+  can reach it: `Loader` confines generated classes to a fixed allowlist and
+  the native harness is oracle-GHC-compiled corpus Haskell, so this is a
+  bound on the claim, not a demonstrated escape.
 * No disk bound. §8's bounds are heap, wall clock, CPU, output and child
   processes; none of them is disk, and `TMPDIR` points into `work/`, so a run
   may write there until the filesystem is full.
@@ -202,11 +218,20 @@ def _read(proc: subprocess.Popen, deadline: float, cap: int) -> tuple[bytes, byt
 
 
 def _end_group(proc: subprocess.Popen) -> None:
-    """Kill whatever is left of the run's process group, then reap the leader."""
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    """Kill whatever is left of the run's process group, then reap the leader.
+
+    Only while the child is still ours. `_read` reaps it with `proc.wait()` on
+    the normal-exit path, and signalling a reaped pid is not harmless: the
+    number can have been recycled, and `killpg` would then end an unrelated
+    process group. Measured before the guard (round C, finding 5): a plain
+    `/bin/echo` run reached `killpg` with the pid already gone, and the
+    `ProcessLookupError` below hid it -- as it would hide the recycled case.
+    """
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     proc.wait()
     proc.stdout.close()
     proc.stderr.close()
