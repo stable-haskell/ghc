@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8768,
+  "file_count": 8796,
   "files": [
     {
       "path": ".envrc",
@@ -36570,6 +36570,81 @@
       "sha256": "66bd3953fdd98cbe2820d1db5ede8404eb9c62b9a4e72435ec15aebb265c424f"
     },
     {
+      "path": "oracle/0005/corpus/N05Atomic/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Atomic/CATEGORY",
+      "bytes": 4,
+      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Atomic/EXPECT",
+      "bytes": 737,
+      "sha256": "949e430522bdd5cc130f798a1351bbcd8c00d87adf70e328cc15309e6893b411"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Atomic/Main.hs",
+      "bytes": 337,
+      "sha256": "882c3868eafbf9ee40525848a116c307b4cb886d67f5e43270b7d9170da82e78"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Atomic/N05Atomic.hs",
+      "bytes": 655,
+      "sha256": "7fab4ea7962a06a960c45e163d68b5e369121d0db632a1451e126433a54763ef"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Catch/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Catch/CATEGORY",
+      "bytes": 4,
+      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Catch/EXPECT",
+      "bytes": 723,
+      "sha256": "849325659ddf625246c28941345c792bc6454c2300a6700228ad2b62962aa08b"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Catch/Main.hs",
+      "bytes": 335,
+      "sha256": "2dd21b85911111a95f5b09ba71458264e0fe1a9a0c4077e726e4e29780d02864"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Catch/N05Catch.hs",
+      "bytes": 766,
+      "sha256": "bdf679a3ce1b53f5125e6284ffe8a18318cf373e6219359002fb4913cd0799e9"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Fork/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Fork/CATEGORY",
+      "bytes": 4,
+      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Fork/EXPECT",
+      "bytes": 717,
+      "sha256": "e414ebe6c37d20188726a968937b5176d3cc8cfab76ae71d14785a32b47ab20d"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Fork/Main.hs",
+      "bytes": 333,
+      "sha256": "cdf2ff7e8389c56733f11ae8dea161d4573c2091aa01e82eea6cf7c89c0eba37"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Fork/N05Fork.hs",
+      "bytes": 646,
+      "sha256": "036e95298df289bfd96310761dfb3376c514896b810343694c30e6999382bddf"
+    },
+    {
       "path": "oracle/0005/corpus/N05Masking/ARGS",
       "bytes": 2,
       "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
@@ -36643,6 +36718,31 @@
       "path": "oracle/0005/corpus/N05Raise/N05Raise.hs",
       "bytes": 416,
       "sha256": "a6b384a3cfb369b6f67763b9ca2b2135d0e1658a1873abdbf73e3b6c5b7258df"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Weak/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Weak/CATEGORY",
+      "bytes": 4,
+      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Weak/EXPECT",
+      "bytes": 721,
+      "sha256": "2b15f3c328f5d71f94c62ea10ed0d63629a73c703943cf4fcbbc262b52ed5ca2"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Weak/Main.hs",
+      "bytes": 333,
+      "sha256": "19a6a558845060c68713eb40fe5410af426229e69f4d67864b0e9dd71df79af6"
+    },
+    {
+      "path": "oracle/0005/corpus/N05Weak/N05Weak.hs",
+      "bytes": 680,
+      "sha256": "20f884ae531a8ee07e9e108cc2c85b24a7e29e34e0708cff5a1545080f4653db"
     },
     {
       "path": "oracle/0005/corpus/N06AddrPlus/ARGS",
@@ -38810,6 +38910,36 @@
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     {
+      "path": "oracle/0005/expected/N05Atomic-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Atomic-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Catch-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Catch-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Fork-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Fork-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
       "path": "oracle/0005/expected/N05Masking-O0.status",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
@@ -38838,6 +38968,16 @@
       "path": "oracle/0005/expected/N05Raise-O1.status",
       "bytes": 2,
       "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0005/expected/N05Weak-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/expected/N05Weak-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     {
       "path": "oracle/0005/expected/N06AddrPlus-O0.status",

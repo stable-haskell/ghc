@@ -1,0 +1,37 @@
+{
+  "levels": {
+    "-O0": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N05Weak.entry",
+        "-O0",
+        "{modules}"
+      ],
+      "diagnostic": "N05Weak.entry is refused: primop mkWeak# is not supported",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    },
+    "-O1": {
+      "argv": [
+        "{driver}",
+        "build",
+        "--out",
+        "{out}",
+        "--entry",
+        "N05Weak.entry",
+        "-O1",
+        "{modules}"
+      ],
+      "diagnostic": "N05Weak.entry is refused: primop mkWeak# is not supported",
+      "phase": "link",
+      "status": 5,
+      "tool": "build"
+    }
+  },
+  "mutation": null
+}
