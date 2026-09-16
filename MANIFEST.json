@@ -38001,8 +38001,8 @@
     },
     {
       "path": "oracle/0005/corpus/P07TwoArgs/P07TwoArgs.hs",
-      "bytes": 292,
-      "sha256": "93dfb4f1b9b97b40e9fe628cab2a624173ff4244adfcd288e06b0241648d7fe4"
+      "bytes": 425,
+      "sha256": "b5930ee3f044f375f617106cfe1b74d64ca9a0b86a8223d2111699d99b42c27a"
     },
     {
       "path": "oracle/0005/corpus/P07WordCall/ARGS",
@@ -38021,8 +38021,8 @@
     },
     {
       "path": "oracle/0005/corpus/P07WordCall/P07WordCall.hs",
-      "bytes": 303,
-      "sha256": "272d1ccf5102dcfa9423da7de4ad71638cdd66a9fa213350a174e5518f5673c0"
+      "bytes": 426,
+      "sha256": "859bbb7170e8b9c32b853a9e6f09f2b42160484ded8d066cb5aa6dcb7c785759"
     },
     {
       "path": "oracle/0005/corpus/P08DeepProduct/ARGS",
@@ -38061,8 +38061,8 @@
     },
     {
       "path": "oracle/0005/corpus/P08SelfNonTail/P08SelfNonTail.hs",
-      "bytes": 271,
-      "sha256": "ca15a9bbecd7616350daee8ea696436d9e7df2ecaa53194032ad7364526d5679"
+      "bytes": 639,
+      "sha256": "89f0bf57dd11dfe53253108ce5292e1f64be21cf4330f79be0a521e84ac988c7"
     },
     {
       "path": "oracle/0005/corpus/P08SelfTail/ARGS",
@@ -39522,22 +39522,22 @@
     {
       "path": "oracle/0005/expected/P07TwoArgs-O0.out",
       "bytes": 5,
-      "sha256": "2c504aceb3141a39b701558fde2249674aba7a57c93ed9aede7399be114d6c99"
+      "sha256": "826c8d59c616a9dc6b5d5d7e53017fd8f5e8d6c9c50b2c0d687b403cb06c24fb"
     },
     {
       "path": "oracle/0005/expected/P07TwoArgs-O1.out",
       "bytes": 5,
-      "sha256": "2c504aceb3141a39b701558fde2249674aba7a57c93ed9aede7399be114d6c99"
+      "sha256": "826c8d59c616a9dc6b5d5d7e53017fd8f5e8d6c9c50b2c0d687b403cb06c24fb"
     },
     {
       "path": "oracle/0005/expected/P07WordCall-O0.out",
-      "bytes": 6,
-      "sha256": "b5026ba6924e4e5826b7022340e0349081dc0c88bf350a7a6d4c66f717d76928"
+      "bytes": 4,
+      "sha256": "4825bf96e906f95338ee9403af665808dc72c555206630821ee4d3b91c8419ed"
     },
     {
       "path": "oracle/0005/expected/P07WordCall-O1.out",
-      "bytes": 6,
-      "sha256": "b5026ba6924e4e5826b7022340e0349081dc0c88bf350a7a6d4c66f717d76928"
+      "bytes": 4,
+      "sha256": "4825bf96e906f95338ee9403af665808dc72c555206630821ee4d3b91c8419ed"
     },
     {
       "path": "oracle/0005/expected/P08DeepProduct-O0.out",
