@@ -1,0 +1,77 @@
+{
+ "acceptance_criteria": [
+  "a final report listing each finding with severity (freeze \u00a71), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+  "an explicit list of what was not covered",
+  "counts of CRITICAL and HIGH, bounded by coverage"
+ ],
+ "allow_paths": [
+  "/private/tmp/goal0005-round-p/"
+ ],
+ "base_commit": "ea3193ff",
+ "branch": "agent/grok/goal0005-round-p",
+ "deny_paths": [
+  "goals/",
+  "docs/adr/",
+  "docs/testing/",
+  "oracle/",
+  "state/",
+  "MANIFEST.json",
+  "SHA256SUMS",
+  ".cache/",
+  ".gcroots/",
+  "the main working tree (read-only)"
+ ],
+ "environment_deny_patterns": [
+  "*TOKEN*",
+  "*SECRET*",
+  "*KEY*",
+  "AWS_*",
+  "SSH_AUTH_SOCK"
+ ],
+ "expected_commits": 0,
+ "goal_id": "0005",
+ "immutable_interfaces": [
+  "JSTG v2 (docs/spec/JSTG-V2.md)",
+  "RTS ABI (ghcjvm.rts.Abi)",
+  "oracle/0005/expected/",
+  "freeze docs/testing/GOAL-0005-FREEZE.md"
+ ],
+ "network_policy": "disabled",
+ "non_goals": [
+  "no patches, commits, tags, merges, pushes or stashes",
+  "no goal, ADR, freeze or expected-output edits",
+  "no further agents",
+  "no acceptance verdict: the governor decides"
+ ],
+ "objective": "Goal 0005 freeze \u00a75 review round P: round O (32efa960) was clean over every acceptance criterion and round N (092c771c) before it, but ea3193ff changed tests/goal0005/, one \u00a75 source path above O's pin, so \u00a75 requires one further round covering it against EVERY acceptance criterion, AC1-AC9; that round and O are then the pair. The chain's signature defect -- a false floor claim -- has now been closed EIGHT times, each where the previous instrument did not read; the newest was the floor referent of a gap sentence, where a false claim about the constructed floor passed and the true one was refused. Ask first whether a ninth route exists. Then attack the referent repair (case, intervening words, qualifiers the parser does not model), and verify the lesson that a control over an arm is not a control over the parse -- an arm-only control left the defect silently reinstatable. Finally, treat the governor's own claims as a standing hazard: round O withdrew a 'converging' trend asserted from three points of a series that rises again, and a figure that round-tripped through the governor's own brief before being cited as an agent's finding. Sweep AC-STATUS for the same species. Grade by the artifact; fifteen rounds of findings have all been MEDIUM or below with none touching a shipped result. Prefer running over reading where a claim is load-bearing, and report with freeze \u00a71 severities. Range: c25ab89c..ea3193ff.",
+ "report_path": "/private/tmp/goal0005-round-p/REPORT.md",
+ "required_reading": [
+  "AGENTS.md",
+  "goals/0005-strict-end-to-end-subset.md",
+  "docs/testing/GOAL-0005-FREEZE.md",
+  "USAGE.md",
+  "docs/operations/REVIEW-CHECKLIST.md",
+  "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+ ],
+ "required_tests": [
+  "any reproduction runs only in /private/tmp/goal0005-round-p/wt, detached at ea3193ff, one heavy job at a time"
+ ],
+ "resource_budget": {
+  "max_log_bytes": 104857600,
+  "max_model_tokens": null,
+  "max_processes": 8,
+  "max_worktree_bytes": 21474836480,
+  "no_output_seconds": 1200,
+  "retry_count": 1,
+  "wall_seconds": 14400
+ },
+ "role": "adversarial-reviewer",
+ "run_id": "goal0005-round-p",
+ "schema_version": 1,
+ "stop_conditions": [
+  "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+  "the main tree would be modified",
+  "the wall-clock budget is exhausted"
+ ],
+ "worktree": "/private/tmp/goal0005-round-p/wt"
+}

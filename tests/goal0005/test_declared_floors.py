@@ -104,7 +104,15 @@ Not covered, as freeze §2 requires stating:
 
 * the **constructed** floors (P04's 10 and P11's 6): they need programs at values
   this corpus does not contain, so they cannot be derived from it. probe6 measured
-  them; the column is parsed and never compared.
+  them, and the column's own figure is never checked against a measurement.
+  **Round P finding 8: the column is no longer "parsed and never compared"** -- since
+  round O's repair it is the reference a constructed gap claim is measured against,
+  so a false `constructed` figure in the table makes a matching false gap sentence
+  pass (the two agree with each other and with nothing else). And a **true**
+  constructed claim for a row that is not above its *observed* floor is refused,
+  because `above_set` is computed from the observed floor alone -- P11 (18 - 6 = 12,
+  true) is reported as a gap naming a category not above its floor. Fail-closed, so
+  no false claim rides on it.
 * whether a category's floor is worth closing -- the operator's cost decision.
 * **what the prose says about a category, as opposed to which categories it may
   name** (round K finding 3). The accounting invariant checks that every `P\d\d` in
@@ -170,6 +178,23 @@ Not covered, as freeze §2 requires stating:
 * `GAP` matches any `(P\d\d) is <token> … above`, so a negating sentence such as
   "P06 is not above its floor" would be read as a gap and refused. No such
   sentence exists; an author adding one must phrase it otherwise (J-5).
+* **the spelling of the floor referent** (round P, finding 1). The capture is
+  `(?:\s+its\s+(observed|constructed))?` -- case-sensitive, requiring exactly `its`,
+  whitespace, and the bare word. Measured: of seven forms only the bare lowercase
+  `its constructed` is captured; `its **constructed**` (which is the classifier's own
+  bold convention for that word), `its Constructed`, `its CONSTRUCTED`,
+  ``its `constructed` ``, `the constructed` and `its own constructed` all parse with
+  an empty referent and are therefore compared to the **observed** gap. A false claim
+  in any of those spellings passes. Declared rather than parsed: each further spelling
+  is another regex arm, and this instrument's history is that a parser widened to
+  catch the last evasion is evaded by the next.
+* **the scope of a gap sentence** (round P, finding 2). Every gap is compared to the
+  summed two-level gap whatever scope the sentence states, so
+  `P04 is twelve pair-levels above its observed floor at each level` (6 per level)
+  and `P10 is two pair-levels above its observed floor at -O1 alone` (1) both pass,
+  while the true per-level `six` is refused. Both are verbatim from round O's own
+  finding-1 input list, so O-1 is **closed for the referent and open for the
+  qualifier**; the AC-STATUS disposition says so.
 
 Runs in `make goal0005-tests`, and so in `make check`. No build, no frontend.
 """
@@ -733,18 +758,25 @@ class DeclaredFloors(unittest.TestCase):
         claim must be caught, the true one accepted, and a constructed referent on
         a row that states no constructed floor refused outright.
         """
-        # First the parse, because the arms below take their referent from a dict
-        # and so cannot see the capture at all. Widening `GAP` back to a group that
-        # always yields "" leaves every arm green while a constructed sentence is
-        # silently read as observed -- O-1 reinstated. Measured: that mutation is
-        # green for the arms and red only here.
-        parsed = GAP.findall("P04 is twelve pair-levels above its constructed floor. "
-                             "P10 is two pair-levels above its observed floor. "
-                             "**P04 is twelve above**")
-        self.assertEqual([g[2] for g in parsed], ["constructed", "observed", ""],
-                         "GAP must capture the floor a sentence names, and empty when it names none")
+        # First the whole path, on the real text, because the arms below take their
+        # referent from a dict and cannot see the parse at all. Round P finding 3:
+        # the earlier version of this half asserted on `GAP.findall` directly, which
+        # tests the regex and not the parser -- so dropping the referent inside
+        # `declared()` (`[(c, t, "") for c, t, _ in GAP.findall(text)]`) left all 28
+        # tests green and reinstated O-1 on real text. Perturbing the classifier and
+        # re-parsing is the shape `test_a_docstring_naming_an_unstated_category_is_
+        # reported` uses, and it travels the path the repair actually guards.
+        real = measured()
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        self.assertEqual(disagreements(declared(text), real), [], "the tracked docstring is clean")
+        anchor = "P10 is two pair-levels above"
+        self.assertIn(anchor, text)
+        false_constructed = f"P04 is twelve pair-levels above its constructed floor. {anchor}"
+        problems = disagreements(declared(text.replace(anchor, false_constructed, 1)), real)
+        self.assertTrue(any(p.startswith("P04: prose says") for p in problems),
+                        f"a false constructed-floor claim was accepted on real text: {problems}")
 
-        real, stated = measured(), declared()
+        stated = declared()
         victim = next(c for c, r in stated["rows"].items()
                       if r["constructed"] is not None and real[c]["now"] > r["constructed"])
         built = stated["rows"][victim]["constructed"]
