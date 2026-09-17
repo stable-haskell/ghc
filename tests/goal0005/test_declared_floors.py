@@ -25,8 +25,11 @@ it and is checked. There is no prose-sentence parser left to evade.
 
 What is checked, against the measurement:
 
-* every table row's `split`, `now`, `floor obs`, its at-floor/ABOVE polarity, and
-  the **magnitude word** in an ABOVE verdict;
+* every table row's `programs`, `values`, `split`, `now` and `floor obs`, its
+  at-floor/ABOVE polarity, and the **magnitude word** in an ABOVE verdict. The
+  verdict cell is matched **anchored** at both poles -- `^at floor(, forced)?$` and
+  `^<word> ABOVE$` -- so trailing text cannot ride along inside the one column this
+  file and the classifier both tell a reader is checked (L-1);
 * that no category appears in **two** table rows -- a later duplicate silently
   replaced an earlier one and the false visible row went unread (J-3);
 * the **headline** total and per-category list, each required to occur **exactly
@@ -49,10 +52,18 @@ levels -- identical to the primop-fallback count, because
 Controls, each seen failing **through the path it guards**: a row whose `now` is
 one off; a row mislabelled "at floor"; a row whose magnitude word is wrong; a row
 whose magnitude word is not one this test knows; a verdict that is not
-`<word> ABOVE`; a duplicated table row; a falsified headline; a duplicated
-headline; a gap whose stated value is wrong; a gap for a category not above its
-floor; a record whose category drifted from the corpus; a docstring naming a
-category the table does not; and a table that stops parsing.
+`<word> ABOVE`; a verdict cell carrying trailing text, and one that is neither
+pole; **each of the five row fields, perturbed one at a time**; a duplicated table
+row; a falsified headline; a duplicated headline; **a duplicated headline list**;
+a gap whose stated value is wrong; a gap for a category not above its floor; a
+record whose category drifted from the corpus; a docstring naming a category the
+table does not; a table that stops parsing; and **a table one row short**.
+
+The last four are round L's findings 1, 5, 2 and 7. Three of them existed as
+branches with no control: the field loop was pinned only at `now`, the exactly-once
+guard covered two patterns and only the total was controlled, and `MINIMUM_ROWS`
+was pinned only at "no table at all", so 7 -> 6 passed. Each was measured failing
+after the repair, by removing its subject and watching its own control go red.
 
 The emphasis is round K finding 1, and it cost three controls. The duplicate-row,
 duplicate-headline and stops-parsing controls used to assert properties of
@@ -147,6 +158,11 @@ HEADLINE_LIST = re.compile(r"in categories §7\.5 does not cover \(([^)]*)\)")
 HEADLINE_ITEM = re.compile(r"(P\d\d)\s+(\d+)")
 GAP = re.compile(r"(P\d\d) is ([\w-]+)(?: pair-levels)? above")
 VERDICT_ABOVE = re.compile(r"^([\w-]+) ABOVE$")
+# Anchored, like VERDICT_ABOVE, for round L finding 1: `startswith("at floor")`
+# accepted arbitrary trailing text, so `at floor, forced; P04 sits at its floor`
+# smuggled round G's finding 1 into the one column both this file and the
+# classifier tell a reader is checked -- and `at floorish nonsense` passed too.
+AT_FLOOR_CELL = re.compile(r"^at floor(, forced)?$")
 CATEGORY_ID = re.compile(r"\bP\d\d\b")
 WORDS = {w: n for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
@@ -271,7 +287,13 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
             if row[field] != got[field]:
                 problems.append(f"{category}.{field}: declared {row[field]!r}, measured {got[field]!r}")
         gap = got["now"] - got["floor"]
-        at_floor = row["verdict"].startswith("at floor")
+        at_floor = bool(AT_FLOOR_CELL.match(row["verdict"]))
+        if not at_floor and not VERDICT_ABOVE.match(row["verdict"]):
+            problems.append(
+                f"{category}: verdict {row['verdict']!r} is neither 'at floor'/'at floor, forced' "
+                "nor '<word> ABOVE' -- this cell is the checked column, so trailing text cannot "
+                "carry a claim through it (round L, finding 1)")
+            continue
         if at_floor != (gap == 0):
             problems.append(f"{category}: verdict {row['verdict']!r} but now={got['now']} floor={got['floor']}")
         elif not at_floor:
@@ -350,6 +372,35 @@ class DeclaredFloors(unittest.TestCase):
         for category, got in sorted(measured().items()):
             self.assertEqual(got["values_per_level"][0], got["values_per_level"][1], category)
 
+    def test_every_row_field_is_compared(self) -> None:
+        """Control: round L finding 5 -- only `now` had a control, so narrowing the
+        comparison loop to `("now",)` left all 20 tests green. Each of the five
+        fields is perturbed here, so dropping any one of them turns this red.
+        """
+        real = measured()
+        for field in ("programs", "values", "split", "now", "floor"):
+            stated = declared()
+            victim = next(c for c in sorted(stated["rows"]) if c in real)
+            value = stated["rows"][victim][field]
+            wrong = [value[0] + 1, *value[1:]] if isinstance(value, list) else value + 1
+            stated["rows"][victim] = dict(stated["rows"][victim], **{field: wrong})
+            self.assertTrue(any(p.startswith(f"{victim}.{field}:")
+                                for p in disagreements(stated, real)), field)
+
+    def test_a_table_one_row_short_is_reported(self) -> None:
+        """Control: round L finding 7 -- the stops-parsing control pins "no table at
+        all", so `MINIMUM_ROWS` 7 -> 6, 3 or 1 stayed green. Removing a single row
+        pins the constant itself.
+        """
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        self.assertEqual(len(ROW.findall(text)), MINIMUM_ROWS)
+        first = ROW.search(text)
+        trimmed = text[:first.start()] + text[first.end():]
+        ast.parse(trimmed)
+        with self.assertRaises(AssertionError) as caught:
+            declared(trimmed)
+        self.assertIn(f"parsed to {MINIMUM_ROWS - 1} rows", str(caught.exception))
+
     def test_a_count_one_off_is_reported(self) -> None:
         """Control."""
         real, stated = measured(), declared()
@@ -383,11 +434,22 @@ class DeclaredFloors(unittest.TestCase):
         self.assertTrue(any("is not one this test knows" in p for p in disagreements(stated, real)))
 
     def test_a_verdict_that_is_not_word_above_is_reported(self) -> None:
-        """Control for a branch round J found bare."""
+        """Control for a branch round J found bare.
+
+        Round L finding 1 moved which branch owns this input. `somewhat ABOVE it`
+        matches neither `AT_FLOOR_CELL` nor `VERDICT_ABOVE`, so the anchored cell
+        check now refuses it before the `<word> ABOVE` arm is reached. Both
+        wordings are accepted here so the control pins *a named refusal of this
+        cell* rather than one branch's phrasing -- and the `<word> ABOVE` arm keeps
+        its own control below, where the cell is well-formed and the word is wrong.
+        """
         real, stated = measured(), declared()
         victim = next(c for c, r in stated["rows"].items() if r["verdict"].endswith("ABOVE"))
         stated["rows"][victim] = dict(stated["rows"][victim], verdict="somewhat ABOVE it")
-        self.assertTrue(any("is not '<word> ABOVE'" in p for p in disagreements(stated, real)))
+        problems = disagreements(stated, real)
+        self.assertTrue(any("is not '<word> ABOVE'" in p or "is neither 'at floor'" in p
+                            for p in problems), problems)
+        self.assertTrue(any(p.startswith(f"{victim}: verdict") for p in problems), problems)
 
     def test_a_gap_stated_in_words_is_checked(self) -> None:
         """Control, RESTORED. `9e1f027f` deleted it while claiming the gap check was
@@ -438,6 +500,35 @@ class DeclaredFloors(unittest.TestCase):
         with self.assertRaises(AssertionError) as caught:
             declared(doubled)
         self.assertIn("the headline total occurs 2 times", str(caught.exception))
+
+    def test_a_duplicated_headline_list_is_reported(self) -> None:
+        """Control: round L finding 2 -- the exactly-once guard covers two patterns
+        and only the total had a control, so dropping the `HEADLINE_LIST` arm left
+        all 20 tests green and reopened J-2's defect for the list: an earlier true
+        copy satisfies `.search()` while the real list stays false.
+        """
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        hit = HEADLINE_LIST.search(text)
+        self.assertIsNotNone(hit)
+        doubled = text.replace(hit.group(0), hit.group(0) + " " + hit.group(0), 1)
+        ast.parse(doubled)
+        with self.assertRaises(AssertionError) as caught:
+            declared(doubled)
+        self.assertIn("the headline list occurs 2 times", str(caught.exception))
+
+    def test_a_verdict_cell_with_trailing_text_is_reported(self) -> None:
+        """Control: round L finding 1. `at floor, forced; P04 and P10 sit at their
+        observed floors too` was accepted, putting round G's finding 1 inside the
+        checked column; so was `at floorish nonsense`.
+        """
+        real, stated = measured(), declared()
+        victim = next(c for c, r in stated["rows"].items() if AT_FLOOR_CELL.match(r["verdict"]))
+        for cell in (f"{stated['rows'][victim]['verdict']}; P04 sits at its observed floor",
+                     "at floorish nonsense"):
+            perturbed = dict(stated, rows=dict(stated["rows"]))
+            perturbed["rows"][victim] = dict(stated["rows"][victim], verdict=cell)
+            self.assertTrue(any("is neither 'at floor'" in p
+                                for p in disagreements(perturbed, real)), cell)
 
     def test_a_duplicated_table_row_is_reported(self) -> None:
         """Control: round J finding 3 -- the last duplicate silently won.

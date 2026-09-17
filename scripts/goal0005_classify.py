@@ -77,10 +77,16 @@ the expanded match, carrying the count past one. Both are facts about GHC's
 worker/wrapper and match expansion, not about the predicate, so the honest claim
 is that `1` was not reached by four attempts, not that it is unreachable.
 
-Which categories sit at their observed floor is the table's verdict column, and
-is deliberately not restated in prose here: six rounds of corrections landed in
-such a restatement, and three successive versions of the guarding test were each
-evaded through it (H-1, I-1, J-1). The column is checked; a sentence is not.
+Which categories sit at their observed floor is the table's verdict column. Six
+rounds of corrections landed in a prose restatement of it, and three successive
+versions of the guarding test were each evaded through one (H-1, I-1, J-1), so
+the per-category claim belongs in the column. The column is checked -- and round
+L found that "checked" had been overstated twice over. The cell accepted any
+trailing text, so `at floor, forced; P04 sits at its observed floor` passed with
+every test green, putting the evaded claim *inside* the checked column (L-1);
+that cell is now anchored. And the two sentences below **do** state P10's and
+P04's floor positions, in prose, contrary to what this paragraph said until now
+(K-3, L-3): they are checked by the word-gap parser, not by the table.
 
 P10 is two pair-levels above its observed floor, on a `[4,2]` split against a
 balanced `[3,3]`. **P04 is twelve above**, on a `[6,1]` split against a balanced
@@ -110,8 +116,11 @@ altogether -- every category id anywhere in this docstring must be one the table
 states, or one of the two the freeze grants the fallback outright. Prose no
 parser reads therefore cannot introduce a category at all.
 
-What remains unchecked is the prose itself, and it no longer states any category's
-floor position. The P12 proof, the P05 measurement, the constructed-floor caveat
+What remains unchecked is the prose itself. It does still state two categories'
+floor positions -- P10's and P04's, four paragraphs above -- and those two are
+read by the word-gap parser; any *other* floor sentence would go unread, which is
+the declared gap K-3 named and this sentence wrongly denied until round L.
+The P12 proof, the P05 measurement, the constructed-floor caveat
 and this history are hand-written; each restates a figure the table or headline
 pins, so a reader can re-derive it, but no gate will. Nor is the third copy of
 these figures, in `oracle/0005/AC-STATUS.md`'s rows, read by any instrument.
