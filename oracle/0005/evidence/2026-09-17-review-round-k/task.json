@@ -1,0 +1,77 @@
+{
+ "acceptance_criteria": [
+  "a final report listing each finding with severity (freeze \u00a71), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+  "an explicit list of what was not covered",
+  "counts of CRITICAL and HIGH, bounded by coverage"
+ ],
+ "allow_paths": [
+  "/private/tmp/goal0005-round-k/"
+ ],
+ "base_commit": "fd892d35",
+ "branch": "agent/grok/goal0005-round-k",
+ "deny_paths": [
+  "goals/",
+  "docs/adr/",
+  "docs/testing/",
+  "oracle/",
+  "state/",
+  "MANIFEST.json",
+  "SHA256SUMS",
+  ".cache/",
+  ".gcroots/",
+  "the main working tree (read-only)"
+ ],
+ "environment_deny_patterns": [
+  "*TOKEN*",
+  "*SECRET*",
+  "*KEY*",
+  "AWS_*",
+  "SSH_AUTH_SOCK"
+ ],
+ "expected_commits": 0,
+ "goal_id": "0005",
+ "immutable_interfaces": [
+  "JSTG v2 (docs/spec/JSTG-V2.md)",
+  "RTS ABI (ghcjvm.rts.Abi)",
+  "oracle/0005/expected/",
+  "freeze docs/testing/GOAL-0005-FREEZE.md"
+ ],
+ "network_policy": "disabled",
+ "non_goals": [
+  "no patches, commits, tags, merges, pushes or stashes",
+  "no goal, ADR, freeze or expected-output edits",
+  "no further agents",
+  "no acceptance verdict: the governor decides"
+ ],
+ "objective": "Goal 0005 freeze \u00a75 review round K: round J (9e1f027f) was clean over every acceptance criterion and round I (e95489f4) before it, but fd892d35 changed scripts/goal0005_classify.py and tests/goal0005/, two \u00a75 source paths above J's pin, so \u00a75 requires one further round covering it against EVERY acceptance criterion, AC1-AC9; that round and J are then the pair. The last pin inverted the strategy: instead of a fourth prose parser it DELETES the prose parsers and confines the remaining prose with an accounting invariant over category ids. Attack that premise -- write a false sentence about a category the table legitimately names and see whether anything catches it; check that deleting the parsers deleted no check that was doing real work; repeat round J's mutation testing over every branch of disagreements(), including against the parent pin, since the previous repair lost two controls silently and the commit removes five test names on the claim that each subject was removed too. Grade by the artifact; ten rounds of findings in this chain have all been MEDIUM or below with none touching a shipped result. Prefer running over reading where a claim is load-bearing, and report with freeze \u00a71 severities. Range: c25ab89c..fd892d35.",
+ "report_path": "/private/tmp/goal0005-round-k/REPORT.md",
+ "required_reading": [
+  "AGENTS.md",
+  "goals/0005-strict-end-to-end-subset.md",
+  "docs/testing/GOAL-0005-FREEZE.md",
+  "USAGE.md",
+  "docs/operations/REVIEW-CHECKLIST.md",
+  "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+ ],
+ "required_tests": [
+  "any reproduction runs only in /private/tmp/goal0005-round-k/wt, detached at fd892d35, one heavy job at a time"
+ ],
+ "resource_budget": {
+  "max_log_bytes": 104857600,
+  "max_model_tokens": null,
+  "max_processes": 8,
+  "max_worktree_bytes": 21474836480,
+  "no_output_seconds": 1200,
+  "retry_count": 1,
+  "wall_seconds": 14400
+ },
+ "role": "adversarial-reviewer",
+ "run_id": "goal0005-round-k",
+ "schema_version": 1,
+ "stop_conditions": [
+  "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+  "the main tree would be modified",
+  "the wall-clock budget is exhausted"
+ ],
+ "worktree": "/private/tmp/goal0005-round-k/wt"
+}

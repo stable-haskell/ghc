@@ -46,13 +46,21 @@ same-category pairs whose named components are all equal, summed over both
 levels -- identical to the primop-fallback count, because
 `test_corpus_differential.py` separately asserts no pair is `"same"`.
 
-Controls, each seen failing: a row whose `now` is one off; a row mislabelled "at
-floor"; a row whose magnitude word is wrong; a row whose magnitude word is not one
-this test knows; a verdict that is not `<word> ABOVE`; a duplicated table row; a
-falsified headline; a duplicated headline; a gap whose stated value is wrong; a
-gap for a category not above its floor; a record whose category drifted from the
-corpus; a docstring naming a category the table does not; and a table that stops
-parsing.
+Controls, each seen failing **through the path it guards**: a row whose `now` is
+one off; a row mislabelled "at floor"; a row whose magnitude word is wrong; a row
+whose magnitude word is not one this test knows; a verdict that is not
+`<word> ABOVE`; a duplicated table row; a falsified headline; a duplicated
+headline; a gap whose stated value is wrong; a gap for a category not above its
+floor; a record whose category drifted from the corpus; a docstring naming a
+category the table does not; and a table that stops parsing.
+
+The emphasis is round K finding 1, and it cost three controls. The duplicate-row,
+duplicate-headline and stops-parsing controls used to assert properties of
+`Counter`, `findall` and an inline copy of the guard's own arm. All three passed
+while the guards they named could be deleted outright, and two of those guards
+were the J-2 and J-3 repairs this file was rewritten to add. **A control must call
+the function that holds the branch; asserting what the regex does is not a control
+over what the parser refuses.**
 
 **A control was lost and is restored here.** `9e1f027f` rewrote this file wholesale
 and dropped `test_a_gap_stated_in_words_is_checked`, the only control over the
@@ -68,11 +76,37 @@ Not covered, as freeze §2 requires stating:
   this corpus does not contain, so they cannot be derived from it. probe6 measured
   them; the column is parsed and never compared.
 * whether a category's floor is worth closing -- the operator's cost decision.
-* the prose that remains. It states no category's floor position: that claim now
-  lives only in the table. What it does state -- P12's proof from the predicate,
-  P05's measurement status, the constructed-floor caveat, the history -- is
-  hand-written and unread, and the accounting invariant confines it to categories
-  the table already names.
+* **what the prose says about a category, as opposed to which categories it may
+  name** (round K finding 3). The accounting invariant checks that every `P\d\d` in
+  the docstring is a row the table states or a fallback §7.5 grants. It does not
+  check the claim made about it. A sentence asserting `P04 sits at its observed
+  floor, forced.` passes with the table, the headline and every gap byte-identical
+  -- round G's finding 1 restorable a fifth time. Wordings that evade `GAP` pass
+  equally: `P06 sits ... above its floor` (not `is`), or `P06 is, on the corpus as
+  committed, two ... above` (`([\w-]+)` cannot cross the comma). So does a
+  falsified `same` count, and a reworded second headline. An earlier version of
+  this list claimed the prose "states no category's floor position: that claim now
+  lives only in the table". **Both halves were false**: `goal0005_classify.py`
+  states P10's and P04's positions in prose to this day -- checked by `GAP`, not by
+  the table -- and nothing stops an author adding another.
+* the spelling of an id (round K finding 4). `CATEGORY_ID` is `\bP\d\d\b`, so
+  `P3 sits at its floor` and `The P07s all sit at their floor` are invisible to the
+  invariant, as is any claim in a `#` comment, since ids are read from the module
+  docstring while the table is read from the whole file.
+* a table row or headline placed outside the module docstring (round K finding 6).
+  `ROW`, `HEADLINE_TOTAL` and `HEADLINE_LIST` parse the whole file, so a true
+  row-shaped line in another string literal is accepted as a row and silently
+  widens the set of categories the prose may name. A *false* decoy row, or a second
+  headline anywhere, is still caught.
+* the numeric gap branch (round K finding 5). Both committed gaps are words, so
+  `token.isdigit() and token.isascii()` never runs in the gate and has no control;
+  the behaviour was verified by hand -- `12` accepted, `١٢`, `¹²`, `12th` and `-12`
+  each reported without raising.
+* the row-level unknown-category branch (round K finding 7): live, correct, and
+  without a control.
+* what it does state that no parser reads -- P12's proof from the predicate, P05's
+  measurement status, the constructed-floor caveat, the history -- is hand-written
+  and unchecked.
 * `floor` takes `split` from `-O0` and doubles it while `now` sums both levels.
   Every category has the same value count at both levels today, so the doubling is
   exact, but that precondition is asserted below rather than assumed (J-6).
@@ -385,19 +419,42 @@ class DeclaredFloors(unittest.TestCase):
         self.assertTrue(any(p.startswith("headline list:") for p in problems), problems)
 
     def test_a_duplicated_headline_is_reported(self) -> None:
-        """Control: round J finding 2 -- an earlier true copy disarmed the real one."""
+        """Control: round J finding 2 -- an earlier true copy disarmed the real one.
+
+        Round K finding 1: this control asserted `len(HEADLINE_TOTAL.findall(...))`
+        was 2, a property of `findall`, and never called `declared()`. The guard it
+        claimed to cover could be deleted with every test still green. It now
+        travels the guarded path.
+        """
         text = CLASSIFIER.read_text(encoding="utf-8")
         hit = HEADLINE_TOTAL.search(text)
         self.assertIsNotNone(hit)
-        self.assertEqual(len(HEADLINE_TOTAL.findall(text + "\n" + hit.group(0))), 2)
+        # The copy goes in place, inside the docstring, so the perturbed text stays
+        # valid Python. Appending it after the last line made `declared()` fail in
+        # `ast.parse` once the guard was neutralised, so the control went red for a
+        # syntax error rather than for the missing refusal.
+        doubled = text.replace(hit.group(0), hit.group(0) + " " + hit.group(0), 1)
+        ast.parse(doubled)
+        with self.assertRaises(AssertionError) as caught:
+            declared(doubled)
+        self.assertIn("the headline total occurs 2 times", str(caught.exception))
 
     def test_a_duplicated_table_row_is_reported(self) -> None:
-        """Control: round J finding 3 -- the last duplicate silently won."""
+        """Control: round J finding 3 -- the last duplicate silently won.
+
+        Round K finding 1: as above, this asserted a property of `Counter` rather
+        than that the parser refuses. It now travels the guarded path.
+        """
         text = CLASSIFIER.read_text(encoding="utf-8")
         row = ROW.search(text)
         self.assertIsNotNone(row)
-        doubled = Counter(m[0] for m in ROW.findall(text + "\n" + row.group(0)))
-        self.assertTrue(any(n > 1 for n in doubled.values()))
+        # In place, for the reason given in the duplicated-headline control above.
+        doubled = text.replace(row.group(0), row.group(0) + "\n" + row.group(0), 1)
+        ast.parse(doubled)
+        with self.assertRaises(AssertionError) as caught:
+            declared(doubled)
+        self.assertIn("more than once", str(caught.exception))
+        self.assertIn(row.group(1), str(caught.exception))
 
     def test_a_docstring_naming_an_unstated_category_is_reported(self) -> None:
         """Control: the accounting invariant, which replaced the sentence parsers.
@@ -443,14 +500,20 @@ class DeclaredFloors(unittest.TestCase):
                             for p in disagreements(stated, real)))
 
     def test_a_table_that_stops_parsing_is_reported(self) -> None:
-        """Control: a regex that quietly matches nothing leaves a test that checks nothing."""
+        """Control: a regex that quietly matches nothing leaves a test that checks nothing.
+
+        Round K findings 1 and 2: this re-implemented the `MINIMUM_ROWS` arm inline
+        and raised its own `AssertionError`, so it passed by running its own copy of
+        the logic while the real guard could be deleted untouched -- and round J had
+        named that branch bare, while the J-4 disposition recorded it as repaired.
+        It now calls `declared()` on text with no table at all.
+        """
         for pattern, label in ((HEADLINE_TOTAL, "headline total"), (HEADLINE_LIST, "headline list"),
                                (ROW, "table row"), (GAP, "gap")):
             self.assertIsNone(pattern.search("nothing resembling the paragraph here"), label)
-        with self.assertRaises(AssertionError):
-            rows = dict(ROW.findall("nothing resembling the table here"))
-            if len(rows) < MINIMUM_ROWS:
-                raise AssertionError(f"parsed {len(rows)} rows")
+        with self.assertRaises(AssertionError) as caught:
+            declared('"""nothing resembling the table here"""\n')
+        self.assertIn("parsed to 0 rows", str(caught.exception))
 
     def test_a_category_absent_from_the_table_is_reported(self) -> None:
         """Control: a category with collisions cannot silently drop out."""
