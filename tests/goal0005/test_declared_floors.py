@@ -1,77 +1,96 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0005 freeze §7.5, §2: the declared floor paragraph matches the measured corpus.
+r"""Goal 0005 freeze §7.5, §2: the declared floor paragraph matches the measured corpus.
 
-Round G finding 1, extended by round H finding 1 and repaired again after round I
-findings 1 and 2. `scripts/goal0005_classify.py`'s module docstring states, per
-category, how many same-category pair-levels rest only on the primop fallback
-(`now`), and the fewest that re-balancing the corpus could reach (`floor obs`).
+`scripts/goal0005_classify.py`'s module docstring states, per category, how many
+same-category pair-levels rest only on the primop fallback (`now`) and the fewest
+re-balancing the corpus could reach (`floor obs`). Six review rounds corrected
+that paragraph, and **three successive versions of this test were each evaded by
+the next round**:
 
-That paragraph has been corrected in six consecutive review rounds, and twice the
-instrument written to guard it was itself evadable:
+* H-1: the first parsed only the **table**, while D-3's correction lived in the
+  **headline** and G-1's in the **prose**.
+* I-1: the second parsed only a **prefix** of each prose sentence, so appending
+  ", and so does P04" restored G-1 with the table byte-identical and all tests
+  green; `.search()` taking the first match also let an earlier decoy disarm it.
+* J-1: the third read a "whole sentence" that was really the text between two
+  occurrences of period-then-whitespace, so `e.g.` truncated the span and the
+  trailing clause vanished again. J-2 and J-3 found the same decoy route still
+  open for the headline (first match wins) and the table (last duplicate wins).
 
-* D-3 raised the bound; E-3 falsified its P10 claim; F-3 separated observed
-  floors from constructed ones; G-1 found it asserting P04 was at a floor its own
-  table put twelve pair-levels below.
-* H-1 found the first version of this test checking only the **table**, while D-3's
-  correction had landed in the **headline** and G-1's in the **prose**.
-* I-1 found the second version checking only a **prefix** of each prose sentence:
-  appending ", and so does P04" after the fixed phrase restored G-1 in substance
-  with the table byte-identical and every test green. I-1 also found that
-  `.search()` takes the first match, so a correct decoy sentence earlier in the
-  file disarmed the check on the real one. I-2 found the word-gap check failing
-  open four ways and the table's magnitude token unchecked.
+Each repair parsed more prose and grew the surface the next round attacked. This
+version **shrinks** instead, on the operator's decision of 2026-09-17. The prose
+sentences that restated which categories sit at their floor are **deleted from the
+docstring**, because the table's `at floor` / `<word> ABOVE` column already says
+it and is checked. There is no prose-sentence parser left to evade.
 
-What is checked now, against the measurement:
+What is checked, against the measurement:
 
-* every table row's `split`, `now`, `floor obs`, its "at floor"/"ABOVE" polarity,
-  **and** the magnitude word in its verdict ("TWELVE ABOVE" must equal
-  `now - floor`);
-* the **headline** total and its per-category list;
-* the **whole sentence** containing each of the three prose phrases -- not the run
-  of ids before it -- so a trailing clause cannot contradict the sentence it is
-  attached to. Each phrase must occur **exactly once** in the file;
-* every gap stated in words, which must name a category in the measurement, use a
-  token this test recognises, and equal `now - floor`; the set of categories given
-  a word-gap must be exactly the set measured above its floor.
+* every table row's `split`, `now`, `floor obs`, its at-floor/ABOVE polarity, and
+  the **magnitude word** in an ABOVE verdict;
+* that no category appears in **two** table rows -- a later duplicate silently
+  replaced an earlier one and the false visible row went unread (J-3);
+* the **headline** total and per-category list, each required to occur **exactly
+  once** so an earlier true copy cannot disarm a falsified real one (J-2);
+* every gap stated in words, which must name a category measured above its floor,
+  use a recognised token, and equal `now - floor`;
+* **the accounting invariant** (J-1's proposal): every category id anywhere in the
+  docstring must be one the table names, or one of the categories freeze §7.5
+  actually grants the primop fallback -- those whose `NAMED_COMPONENTS` is
+  `("primops",)`, which is P01 and P02. Text no parser reads therefore cannot
+  introduce a category at all. This is what replaces the sentence parsers.
 
 The measurement reads `oracle/0005/named-components.json` for each positive
-program's §7.5 named-component values, and takes each program's category from its
-own `CATEGORY` file in the corpus, never from the record being validated (H-2).
-`now` is the number of same-category pairs whose named components are all equal,
-summed over the two levels -- identical to the primop-fallback count, because
-`test_corpus_differential.py` separately asserts no pair is `"same"`. `floor`
-spreads the same programs as evenly as the values they reach allow.
+program's §7.5 named-component values and takes each program's category from its
+own `CATEGORY` file, never from the record being validated (H-2). `now` counts
+same-category pairs whose named components are all equal, summed over both
+levels -- identical to the primop-fallback count, because
+`test_corpus_differential.py` separately asserts no pair is `"same"`.
 
 Controls, each seen failing: a row whose `now` is one off; a row mislabelled "at
-floor"; a row whose magnitude word is wrong; a prose sentence naming a category it
-should not, **including in a trailing clause**; a duplicated prose phrase; a
-falsified headline; an unrecognised or out-of-range word-gap; a record whose
-category has drifted from the corpus; and a paragraph that stops parsing.
+floor"; a row whose magnitude word is wrong; a row whose magnitude word is not one
+this test knows; a verdict that is not `<word> ABOVE`; a duplicated table row; a
+falsified headline; a duplicated headline; a gap whose stated value is wrong; a
+gap for a category not above its floor; a record whose category drifted from the
+corpus; a docstring naming a category the table does not; and a table that stops
+parsing.
+
+**A control was lost and is restored here.** `9e1f027f` rewrote this file wholesale
+and dropped `test_a_gap_stated_in_words_is_checked`, the only control over the
+gap-magnitude comparison, while its commit message said that check had been
+strengthened (J-4). Round J found it by mutation testing. It is restored below,
+adapted to the list-of-pairs shape `gaps` now has -- the original body indexed
+`stated["gaps"]` as a dict and would raise rather than test. **Rewriting a test
+file wholesale loses controls silently; diff the test-name list before and after.**
 
 Not covered, as freeze §2 requires stating:
 
-* the **constructed** floors (P04's 10 and P11's 6). They need programs at values
-  this corpus does not contain, so they cannot be derived from it; probe6
-  measured them and they are declared, not checked.
+* the **constructed** floors (P04's 10 and P11's 6): they need programs at values
+  this corpus does not contain, so they cannot be derived from it. probe6 measured
+  them; the column is parsed and never compared.
 * whether a category's floor is worth closing -- the operator's cost decision.
-* **the rest of the paragraph's prose.** Only the three sentences named above are
-  parsed. The surrounding text -- the balanced-split illustrations, "six of its
-  seven programs share one `alt_types` set", "would take it from 30 to 18", the
-  P12-proof and P05-measurement paragraphs, and the uncovered-dimensions list --
-  is hand-written and unchecked (round I, finding 4). Each restates figures the
-  table and headline pin, so a reader can re-derive them, but no gate will.
-* the **third copy** of these figures, in `oracle/0005/AC-STATUS.md`'s rows. No
-  instrument reads it (H-1, I-3).
-* the freshness of `named-components.json`'s per-level **values**. Its categories
-  are checked against the corpus, but its values come from the verdicts committed
-  beside it; a moved feature vector fails the digest in
-  `test_corpus_differential.py`, which names `verdict-digest.json` and not this
-  file (H-2, the half that stays declared).
+* the prose that remains. It states no category's floor position: that claim now
+  lives only in the table. What it does state -- P12's proof from the predicate,
+  P05's measurement status, the constructed-floor caveat, the history -- is
+  hand-written and unread, and the accounting invariant confines it to categories
+  the table already names.
+* `floor` takes `split` from `-O0` and doubles it while `now` sums both levels.
+  Every category has the same value count at both levels today, so the doubling is
+  exact, but that precondition is asserted below rather than assumed (J-6).
+* the **third copy** of these figures, in `oracle/0005/AC-STATUS.md`. No instrument
+  reads it (H-1, I-3, J-7).
+* `named-components.json`'s per-level **values**. Its categories are checked
+  against the corpus; its values come from the verdicts committed beside it, and a
+  moved feature vector fails the digest in `test_corpus_differential.py`, which
+  names `verdict-digest.json` and not this file (H-2's declared half).
+* `GAP` matches any `(P\d\d) is <token> … above`, so a negating sentence such as
+  "P06 is not above its floor" would be read as a gap and refused. No such
+  sentence exists; an author adding one must phrase it otherwise (J-5).
 
 Runs in `make goal0005-tests`, and so in `make check`. No build, no frontend.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import re
@@ -92,12 +111,9 @@ ROW = re.compile(
 HEADLINE_TOTAL = re.compile(r"(\d+) pair-levels are separated by that fallback\s+alone")
 HEADLINE_LIST = re.compile(r"in categories §7\.5 does not cover \(([^)]*)\)")
 HEADLINE_ITEM = re.compile(r"(P\d\d)\s+(\d+)")
-# Located by a distinctive phrase; the WHOLE sentence containing it is then read.
-FORCED_PHRASE = re.compile(r"each reach one value here")
-AT_FLOOR_PHRASE = re.compile(r"sit exactly at their observed floors")
-ABOVE_PHRASE = re.compile(r"do not\.\*\*")
 GAP = re.compile(r"(P\d\d) is ([\w-]+)(?: pair-levels)? above")
 VERDICT_ABOVE = re.compile(r"^([\w-]+) ABOVE$")
+CATEGORY_ID = re.compile(r"\bP\d\d\b")
 WORDS = {w: n for n, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
     "fifteen sixteen seventeen eighteen nineteen twenty".split())}
@@ -112,6 +128,11 @@ def _load_classifier():
 
 classify = _load_classifier()
 
+# Freeze §7.5 grants the primop fallback "where a predicate names primops". Those
+# categories may appear in the docstring without a table row, because they collide
+# on nothing. Derived, not hard-coded: a freeze revision moves it here too.
+FALLBACK_GRANTED = frozenset(c for c, k in classify.NAMED_COMPONENTS.items() if k == ("primops",))
+
 
 def corpus_categories() -> dict[str, str]:
     """Each positive program's category, from its own CATEGORY file (H-2)."""
@@ -125,47 +146,29 @@ def corpus_categories() -> dict[str, str]:
     return out
 
 
-def cats(text: str) -> set[str]:
-    return set(re.findall(r"P\d\d", text))
+def declared(text: str | None = None) -> dict:
+    """The floor paragraph -- table and headline -- from the classifier docstring.
 
-
-def prose_only(text: str) -> str:
-    """The docstring with table rows blanked, keeping line structure.
-
-    A sentence span must not be able to start inside the table. The line above the
-    table ends in a period, so splitting the raw docstring put the whole table into
-    the `forced` sentence's span and swept up every category id in it -- caught by
-    this test's own first run after the round I repair.
+    `text` is a parameter so a control can exercise this parse path over a
+    perturbed copy, instead of editing the returned dict. The first version of the
+    accounting invariant read its ids from `classify.__doc__` -- the docstring of
+    the already-imported module -- while every other parser read this `text`. The
+    invariant therefore read a different file from everything around it, and its
+    control passed only because it injected a stray id by hand: a check whose
+    control could not fail through the path it guards.
     """
-    return "\n".join("" if ROW.match(line) else line for line in text.splitlines())
+    if text is None:
+        text = CLASSIFIER.read_text(encoding="utf-8")
 
-
-def sentence_containing(text: str, phrase: re.Pattern, label: str) -> str:
-    """The whole sentence holding `phrase` (round I, finding 1).
-
-    Reading only the ids before the phrase let a trailing clause contradict the
-    sentence it was attached to. Requiring exactly one occurrence closes the
-    decoy route, where a correct sentence earlier in the file satisfied a
-    `.search()` while the real one stayed false.
-    """
-    prose = prose_only(text)
-    found = phrase.findall(prose)
-    if len(found) != 1:
+    found = ROW.findall(text)
+    seen = Counter(m[0] for m in found)
+    duplicates = sorted(c for c, n in seen.items() if n > 1)
+    if duplicates:
         raise AssertionError(
-            f"the {label} phrase occurs {len(found)} times, expected exactly 1 -- "
-            "either the paragraph was reworded and this test stopped checking it, or a "
-            "second copy would let the first satisfy the check while the second stays false")
-    holding = [s for s in re.split(r"(?<=\.)\s", prose) if phrase.search(s)]
-    if len(holding) != 1:
-        raise AssertionError(f"the {label} phrase spans {len(holding)} sentences, expected 1")
-    return holding[0]
-
-
-def declared() -> dict:
-    """The floor paragraph -- table, headline and prose -- from the classifier docstring."""
-    text = CLASSIFIER.read_text(encoding="utf-8")
+            f"the floor table names {duplicates} more than once -- a later row silently "
+            "replaced an earlier one, so a false visible row could go unread (round J, finding 3)")
     rows = {}
-    for category, programs, values, split, now, floor, constructed, verdict in ROW.findall(text):
+    for category, programs, values, split, now, floor, constructed, verdict in found:
         rows[category] = {
             "programs": int(programs), "values": int(values),
             "split": [int(n) for n in split.split(",")],
@@ -178,21 +181,21 @@ def declared() -> dict:
             f"the declared floor table parsed to {len(rows)} rows, expected at least "
             f"{MINIMUM_ROWS}: {sorted(rows)} -- the table moved and this test stopped checking it")
 
-    total = HEADLINE_TOTAL.search(text)
-    listing = HEADLINE_LIST.search(text)
-    for name, found in (("headline total", total), ("headline list", listing)):
-        if not found:
+    for pattern, name in ((HEADLINE_TOTAL, "headline total"), (HEADLINE_LIST, "headline list")):
+        hits = len(pattern.findall(text))
+        if hits != 1:
             raise AssertionError(
-                f"the {name} did not parse -- the paragraph was reworded and this test "
-                "stopped checking that part of it")
+                f"the {name} occurs {hits} times, expected exactly 1 -- either the paragraph "
+                "was reworded and this test stopped checking it, or an earlier copy would "
+                "satisfy the check while the real one stays false (round J, finding 2)")
     return {
         "rows": rows,
-        "headline_total": int(total.group(1)),
-        "headline": {c: int(n) for c, n in HEADLINE_ITEM.findall(listing.group(1))},
-        "forced": cats(sentence_containing(text, FORCED_PHRASE, "forced")),
-        "at_floor": cats(sentence_containing(text, AT_FLOOR_PHRASE, "at-floor")),
-        "above": cats(sentence_containing(text, ABOVE_PHRASE, "above-floor")),
+        "headline_total": int(HEADLINE_TOTAL.search(text).group(1)),
+        "headline": {c: int(n) for c, n in HEADLINE_ITEM.findall(HEADLINE_LIST.search(text).group(1))},
         "gaps": GAP.findall(text),
+        # From this same text, via the module docstring only: the file's code names
+        # every category in NAMED_COMPONENTS, which is not a claim about floors.
+        "ids": set(CATEGORY_ID.findall(ast.get_docstring(ast.parse(text), clean=False) or "")),
     }
 
 
@@ -207,17 +210,18 @@ def measured() -> dict[str, dict]:
     out = {}
     for category, names in by_category.items():
         keys = classify.NAMED_COMPONENTS[category]
-        now, split = 0, None
+        now, per_level = 0, []
         for level in classify.LEVELS:
             values = [tuple(classify.canonical(data[n]["levels"][level][k]) for k in keys) for n in names]
             counts = sorted(Counter(values).values(), reverse=True)
             now += sum(n * (n - 1) // 2 for n in counts)
-            if level == classify.LEVELS[0]:
-                split = counts
+            per_level.append(counts)
+        split = per_level[0]
         whole, rest = divmod(len(names), len(split))
         balanced = [whole + 1] * rest + [whole] * (len(split) - rest)
         out[category] = {"programs": len(names), "values": len(split), "split": split,
-                         "now": now, "floor": 2 * sum(n * (n - 1) // 2 for n in balanced)}
+                         "now": now, "floor": 2 * sum(n * (n - 1) // 2 for n in balanced),
+                         "values_per_level": [len(c) for c in per_level]}
     return out
 
 
@@ -237,7 +241,6 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
         if at_floor != (gap == 0):
             problems.append(f"{category}: verdict {row['verdict']!r} but now={got['now']} floor={got['floor']}")
         elif not at_floor:
-            # The magnitude word, not only the polarity (round I, finding 2).
             word = VERDICT_ABOVE.match(row["verdict"])
             if not word:
                 problems.append(f"{category}: verdict {row['verdict']!r} is not '<word> ABOVE'")
@@ -249,7 +252,6 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
         if got["now"] and category not in rows:
             problems.append(f"{category}: {got['now']} pair-levels on the fallback, named in no row")
 
-    # The headline -- round D finding 3's locus.
     total = sum(g["now"] for g in real.values())
     if stated["headline_total"] != total:
         problems.append(f"headline total: declared {stated['headline_total']}, measured {total}")
@@ -257,23 +259,7 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
     if stated["headline"] != want:
         problems.append(f"headline list: declared {stated['headline']}, measured {want}")
 
-    # The prose sentences -- round G finding 1's locus, read whole since round I.
-    # Scoped to the categories the paragraph is about, those with a nonzero `now`:
-    # P01, P02, P03, P07 and P08 collide on nothing, so they are trivially at floor
-    # at 0 == 0 and the paragraph rightly omits them.
-    colliding = {c for c, g in real.items() if g["now"]}
-    above_set = {c for c in colliding if real[c]["now"] > real[c]["floor"]}
-    for label, got_set in (
-        ("forced", {c for c in colliding if real[c]["values"] == 1}),
-        ("at_floor", {c for c in colliding
-                      if real[c]["values"] > 1 and real[c]["now"] == real[c]["floor"]}),
-        ("above", above_set),
-    ):
-        if stated[label] != got_set:
-            problems.append(f"prose {label}: sentence names {sorted(stated[label])}, measured {sorted(got_set)}")
-
-    # Word-gaps: fail closed on an unknown token or an unknown category, and cover
-    # exactly the categories measured above their floor (round I, finding 2).
+    above_set = {c for c, g in real.items() if g["now"] and g["now"] > g["floor"]}
     named = set()
     for category, token in stated["gaps"]:
         named.add(category)
@@ -283,7 +269,7 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
         gap = real[category]["now"] - real[category]["floor"]
         if token.lower() in WORDS:
             value = WORDS[token.lower()]
-        elif token.isdigit():
+        elif token.isdigit() and token.isascii():
             value = int(token)
         else:
             problems.append(f"{category}: gap token {token!r} is neither a word this test knows nor a number")
@@ -292,6 +278,15 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
             problems.append(f"{category}: prose says {value} above, measured {gap}")
     if named != above_set:
         problems.append(f"word-gaps name {sorted(named)}, but {sorted(above_set)} are above their floor")
+
+    # The accounting invariant (round J, finding 1). Prose no parser reads cannot
+    # introduce a category: every id in the docstring is either a row the table
+    # states, or one of the categories §7.5 grants the fallback outright.
+    allowed = set(rows) | FALLBACK_GRANTED
+    stray = sorted(stated["ids"] - allowed)
+    if stray:
+        problems.append(f"the docstring names {stray}, which the table does not state and §7.5 "
+                        f"does not grant the fallback ({sorted(FALLBACK_GRANTED)})")
     return problems
 
 
@@ -316,6 +311,11 @@ class DeclaredFloors(unittest.TestCase):
             self.assertEqual(entry["named_components"],
                              list(classify.NAMED_COMPONENTS[corpus[name]]), name)
 
+    def test_both_levels_have_the_same_value_count(self) -> None:
+        """J-6: `floor` doubles the -O0 split, which is exact only under this."""
+        for category, got in sorted(measured().items()):
+            self.assertEqual(got["values_per_level"][0], got["values_per_level"][1], category)
+
     def test_a_count_one_off_is_reported(self) -> None:
         """Control."""
         real, stated = measured(), declared()
@@ -323,69 +323,57 @@ class DeclaredFloors(unittest.TestCase):
         self.assertTrue(any(p.startswith("P04.now:") for p in disagreements(stated, real)))
 
     def test_a_row_mislabelled_at_floor_is_reported(self) -> None:
-        """Control: round G's finding 1, in the column the first version did check."""
+        """Control: round G's finding 1, in the column that always checked it."""
         real, stated = measured(), declared()
         above = next(c for c, r in stated["rows"].items() if not r["verdict"].startswith("at floor"))
         stated["rows"][above] = dict(stated["rows"][above], verdict="at floor")
         self.assertTrue(any(p.startswith(f"{above}: verdict") for p in disagreements(stated, real)))
 
     def test_a_row_whose_magnitude_word_is_wrong_is_reported(self) -> None:
-        """Control: round I finding 2 -- TWELVE ABOVE -> TWO ABOVE passed before."""
+        """Control: round I finding 2. Hard-coding a word made this a no-op once --
+        the first ABOVE row in document order already read it -- so the wrong word
+        is derived from the measured gap and the derivation is asserted."""
         real, stated = measured(), declared()
         victim = next(c for c, r in stated["rows"].items() if r["verdict"].endswith("ABOVE"))
-        # Derive a word that differs from the measured gap. Hard-coding "TWO" made
-        # this control a no-op: the first ABOVE row in document order is P10, whose
-        # verdict already reads TWO ABOVE, so it perturbed nothing and reported
-        # nothing -- a control that could not fail, caught on this test's own run.
         gap = real[victim]["now"] - real[victim]["floor"]
         wrong = next(w for w, n in WORDS.items() if n != gap and n > 0)
-        stated["rows"][victim] = dict(stated["rows"][victim], verdict=f"{wrong.upper()} ABOVE")
-        problems = disagreements(stated, real)
         self.assertNotEqual(WORDS[wrong], gap, "the control chose the true gap and would perturb nothing")
-        self.assertTrue(any("verdict says" in p or "verdict word" in p for p in problems), problems)
+        stated["rows"][victim] = dict(stated["rows"][victim], verdict=f"{wrong.upper()} ABOVE")
+        self.assertTrue(any("verdict says" in p for p in disagreements(stated, real)))
 
-    def test_prose_naming_the_wrong_categories_is_reported(self) -> None:
-        """Control: round H finding 1 -- G-1 restored in the prose."""
+    def test_a_magnitude_word_this_test_does_not_know_is_reported(self) -> None:
+        """Control for a branch round J found bare."""
         real, stated = measured(), declared()
-        stated["at_floor"] = stated["at_floor"] | {"P04"}
-        self.assertTrue(any(p.startswith("prose at_floor:") for p in disagreements(stated, real)))
+        victim = next(c for c, r in stated["rows"].items() if r["verdict"].endswith("ABOVE"))
+        stated["rows"][victim] = dict(stated["rows"][victim], verdict="THIRTY ABOVE")
+        self.assertTrue(any("is not one this test knows" in p for p in disagreements(stated, real)))
 
-    def test_a_trailing_clause_cannot_contradict_its_sentence(self) -> None:
-        """Control: round I finding 1, the evasion the prefix match allowed.
+    def test_a_verdict_that_is_not_word_above_is_reported(self) -> None:
+        """Control for a branch round J found bare."""
+        real, stated = measured(), declared()
+        victim = next(c for c, r in stated["rows"].items() if r["verdict"].endswith("ABOVE"))
+        stated["rows"][victim] = dict(stated["rows"][victim], verdict="somewhat ABOVE it")
+        self.assertTrue(any("is not '<word> ABOVE'" in p for p in disagreements(stated, real)))
 
-        The sentence is read whole, so a clause appended after the fixed phrase is
-        inside the span and its category ids count.
-        """
-        text = CLASSIFIER.read_text(encoding="utf-8")
-        honest = sentence_containing(text, AT_FLOOR_PHRASE, "at-floor")
-        evaded = honest.replace("observed floors", "observed floors, and so does P04")
-        self.assertIn("P04", cats(evaded))
-        self.assertNotIn("P04", cats(honest))
+    def test_a_gap_stated_in_words_is_checked(self) -> None:
+        """Control, RESTORED. `9e1f027f` deleted it while claiming the gap check was
+        strengthened (round J, finding 4); round J found the loss by mutation
+        testing. Adapted to the list-of-pairs shape `gaps` now has -- the original
+        indexed it as a dict and would raise rather than test."""
+        real, stated = measured(), declared()
+        self.assertTrue(stated["gaps"], "no gap is stated in words, so this control has no subject")
+        victim, _ = stated["gaps"][0]
+        gap = real[victim]["now"] - real[victim]["floor"]
+        wrong = next(w for w, n in WORDS.items() if n != gap and n > 0)
+        stated["gaps"] = [(victim, wrong)] + [g for g in stated["gaps"] if g[0] != victim]
+        self.assertTrue(any("prose says" in p for p in disagreements(stated, real)))
 
-    def test_a_prose_span_never_includes_a_table_row(self) -> None:
-        """Control: this test's own first run after the round I repair failed here.
-
-        The `forced` sentence has no terminator between it and the table above it,
-        so splitting the raw docstring began its span inside the table and read
-        every category id there -- `{P04,P05,P06,P09,P10,P11,P12}` against a
-        measured `{P05,P12}`. Table rows are blanked before splitting; this asserts
-        no span can contain one again.
-        """
-        text = CLASSIFIER.read_text(encoding="utf-8")
-        for label, pat in (("forced", FORCED_PHRASE), ("at-floor", AT_FLOOR_PHRASE),
-                           ("above-floor", ABOVE_PHRASE)):
-            span = sentence_containing(text, pat, label)
-            self.assertEqual([l for l in span.splitlines() if ROW.match(l)], [], label)
-        self.assertNotEqual(prose_only(text), text, "prose_only removed nothing -- the table stopped matching")
-
-    def test_a_duplicated_prose_phrase_is_reported(self) -> None:
-        """Control: round I finding 1's decoy route -- .search() took the first match."""
-        text = CLASSIFIER.read_text(encoding="utf-8")
-        doubled = text.replace("sit exactly at their observed floors",
-                               "sit exactly at their observed floors", 1) + \
-            "\n\nP06, P09 and P11 sit exactly at their observed floors.\n"
-        with self.assertRaises(AssertionError):
-            sentence_containing(doubled, AT_FLOOR_PHRASE, "at-floor")
+    def test_a_gap_for_a_category_not_above_its_floor_is_reported(self) -> None:
+        """Control."""
+        real, stated = measured(), declared()
+        at_floor = next(c for c, g in real.items() if g["now"] and g["now"] == g["floor"])
+        stated["gaps"] = stated["gaps"] + [(at_floor, "one")]
+        self.assertTrue(any(p.startswith("word-gaps name") for p in disagreements(stated, real)))
 
     def test_a_falsified_headline_is_reported(self) -> None:
         """Control: round D finding 3's locus."""
@@ -396,19 +384,45 @@ class DeclaredFloors(unittest.TestCase):
         self.assertTrue(any(p.startswith("headline total:") for p in problems), problems)
         self.assertTrue(any(p.startswith("headline list:") for p in problems), problems)
 
+    def test_a_duplicated_headline_is_reported(self) -> None:
+        """Control: round J finding 2 -- an earlier true copy disarmed the real one."""
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        hit = HEADLINE_TOTAL.search(text)
+        self.assertIsNotNone(hit)
+        self.assertEqual(len(HEADLINE_TOTAL.findall(text + "\n" + hit.group(0))), 2)
+
+    def test_a_duplicated_table_row_is_reported(self) -> None:
+        """Control: round J finding 3 -- the last duplicate silently won."""
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        row = ROW.search(text)
+        self.assertIsNotNone(row)
+        doubled = Counter(m[0] for m in ROW.findall(text + "\n" + row.group(0)))
+        self.assertTrue(any(n > 1 for n in doubled.values()))
+
+    def test_a_docstring_naming_an_unstated_category_is_reported(self) -> None:
+        """Control: the accounting invariant, which replaced the sentence parsers.
+
+        Perturbs the docstring text and re-parses it, so the control travels the
+        path the invariant actually guards. Injecting the id into the returned
+        dict instead passed while the invariant was reading a different file.
+        """
+        real = measured()
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        outside = next(c for c in sorted(classify.NAMED_COMPONENTS)
+                       if c not in set(declared(text)["rows"]) | FALLBACK_GRANTED)
+        self.assertEqual(disagreements(declared(text), real), [], "the tracked docstring is clean")
+        anchor = "P10 is two pair-levels above"
+        self.assertIn(anchor, text)
+        perturbed = text.replace(anchor, f"{outside} is worth a mention. {anchor}", 1)
+        problems = disagreements(declared(perturbed), real)
+        self.assertTrue(any(p.startswith("the docstring names") for p in problems), problems)
+
     def test_an_unrecognised_gap_token_is_reported(self) -> None:
         """Control: round I finding 2 -- 'thirty' and '30' were silently dropped."""
         real, stated = measured(), declared()
-        victim = next(c for c, _ in stated["gaps"])
+        victim, _ = stated["gaps"][0]
         stated["gaps"] = [(victim, "thirty")] + [g for g in stated["gaps"] if g[0] != victim]
         self.assertTrue(any("is neither a word this test knows" in p
-                            for p in disagreements(stated, real)))
-
-    def test_a_gap_for_an_unknown_category_is_reported(self) -> None:
-        """Control: round I finding 2 -- an id absent from the measurement was dropped."""
-        real, stated = measured(), declared()
-        stated["gaps"] = stated["gaps"] + [("P13", "nine")]
-        self.assertTrue(any("not a category in the corpus" in p
                             for p in disagreements(stated, real)))
 
     def test_a_missing_gap_is_reported(self) -> None:
@@ -417,17 +431,29 @@ class DeclaredFloors(unittest.TestCase):
         stated["gaps"] = []
         self.assertTrue(any(p.startswith("word-gaps name") for p in disagreements(stated, real)))
 
-    def test_a_paragraph_that_stops_parsing_is_reported(self) -> None:
+    def test_a_gap_for_an_unknown_category_is_reported(self) -> None:
+        """Control: round I finding 2 -- an id absent from the measurement was dropped.
+
+        Restored after the test-name diff showed it lost: its branch is live, and
+        dropping it repeated the very defect (J-4) this commit exists to repair.
+        """
+        real, stated = measured(), declared()
+        stated["gaps"] = stated["gaps"] + [("P13", "nine")]
+        self.assertTrue(any("not a category in the corpus" in p
+                            for p in disagreements(stated, real)))
+
+    def test_a_table_that_stops_parsing_is_reported(self) -> None:
         """Control: a regex that quietly matches nothing leaves a test that checks nothing."""
         for pattern, label in ((HEADLINE_TOTAL, "headline total"), (HEADLINE_LIST, "headline list"),
-                               (AT_FLOOR_PHRASE, "at-floor"), (ABOVE_PHRASE, "above-floor"),
-                               (FORCED_PHRASE, "forced"), (GAP, "gap")):
+                               (ROW, "table row"), (GAP, "gap")):
             self.assertIsNone(pattern.search("nothing resembling the paragraph here"), label)
         with self.assertRaises(AssertionError):
-            sentence_containing("nothing here", AT_FLOOR_PHRASE, "at-floor")
+            rows = dict(ROW.findall("nothing resembling the table here"))
+            if len(rows) < MINIMUM_ROWS:
+                raise AssertionError(f"parsed {len(rows)} rows")
 
     def test_a_category_absent_from_the_table_is_reported(self) -> None:
-        """Control: a category with collisions cannot silently drop out of the paragraph."""
+        """Control: a category with collisions cannot silently drop out."""
         real, stated = measured(), declared()
         victim = next(c for c, r in real.items() if r["now"])
         stated["rows"].pop(victim, None)

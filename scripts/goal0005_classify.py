@@ -77,56 +77,52 @@ the expanded match, carrying the count past one. Both are facts about GHC's
 worker/wrapper and match expansion, not about the predicate, so the honest claim
 is that `1` was not reached by four attempts, not that it is unreachable.
 
-P06, P09 and P11 sit exactly at their observed floors: their programs are already
-spread as evenly as the values they reach allow, so re-balancing cannot move
-them. **P10 and P04 do not.** P10 is two pair-levels above, on a `[4,2]` split
-against a balanced `[3,3]`. **P04 is twelve above**, on a `[6,1]` split -- six of
-its seven programs share one `alt_types` set -- against a balanced `[4,3]`;
-moving two programs to the minority value would take it from 30 to 18.
-`ff45d107` records the operator declining P10's on cost, and P04's was declined
-the same way, rather than either being impossible.
+Which categories sit at their observed floor is the table's verdict column, and
+is deliberately not restated in prose here: six rounds of corrections landed in
+such a restatement, and three successive versions of the guarding test were each
+evaded through it (H-1, I-1, J-1). The column is checked; a sentence is not.
+
+P10 is two pair-levels above its observed floor, on a `[4,2]` split against a
+balanced `[3,3]`. **P04 is twelve above**, on a `[6,1]` split against a balanced
+`[4,3]`; moving two programs to the minority value would take it from 30 to 18.
+`ff45d107` records the operator declining P10's narrowing on cost, and P04's was
+declined the same way, rather than either being impossible.
 
 P04's and P11's **constructed** floors of 10 and 6 are a further step again: they
 need programs written at `alt_types` values this corpus does not contain, which
 probe6 built and measured. Do not read them as what re-balancing could reach.
 
-This paragraph has now been corrected in five consecutive rounds -- round D
-finding 3 raised the bound, E-3 falsified its P10 claim, F-3 separated observed
-from constructed, G-1 caught the sentence above asserting P04 was at a floor its
-own table put twelve pair-levels below, and H-1 found the instrument written for
-G-1 checking only the table, while two of those corrections had landed in the
-headline and the prose beside it.
+This paragraph was corrected in six consecutive rounds, and three successive
+versions of the test guarding it were each evaded by the next round. D-3 raised
+the bound; E-3 falsified its P10 claim; F-3 separated observed floors from
+constructed ones; G-1 caught a sentence asserting P04 sat at a floor its own
+table put twelve pair-levels below; H-1 found the first test reading only the
+table while two corrections had landed in the headline and the prose; I-1 found
+the second reading only a prefix of each sentence; J-1 found the third reading a
+"sentence" that an abbreviation could truncate.
 
-`tests/goal0005/test_declared_floors.py` checks, against the measured corpus: the
-table's rows, including the magnitude word in each verdict; the headline total
-with its per-category list; and the **whole sentence** containing each of three
-fixed phrases -- the one marking the categories that reach a single value, the one
-marking those sitting at their observed floor, and the one marking those standing
-above it -- so a clause appended after a phrase cannot contradict the sentence it
-is attached to. Every gap stated in words must name a measured category, use a
-recognised token, and equal `now - floor`.
+Each repair parsed more prose. This one parses less.
+`tests/goal0005/test_declared_floors.py` now checks the **table's rows**, with the
+magnitude word in each ABOVE verdict and no category named twice; the **headline**
+total and its per-category list, each required to occur exactly once; every **gap
+stated in words**; and one invariant that replaces the sentence parsers
+altogether -- every category id anywhere in this docstring must be one the table
+states, or one of the two the freeze grants the fallback outright. Prose no
+parser reads therefore cannot introduce a category at all.
 
-Those three phrases are **described here rather than quoted**, deliberately: the
-test requires each to occur exactly once in this file, because a second literal
-copy would let the first satisfy the check while the second stayed false. Writing
-this very paragraph with the phrases quoted put each at two occurrences and turned
-twelve tests red, which is that guard working.
+What remains unchecked is the prose itself, and it no longer states any category's
+floor position. The P12 proof, the P05 measurement, the constructed-floor caveat
+and this history are hand-written; each restates a figure the table or headline
+pins, so a reader can re-derive it, but no gate will. Nor is the third copy of
+these figures, in `oracle/0005/AC-STATUS.md`'s rows, read by any instrument.
 
-Round I's finding 1 is why the sentence is read whole: the previous version read
-only the ids *before* the phrase, so appending ", and so does P04" restored round
-G's finding 1 with the table byte-identical and every test green.
-
-**The rest of this paragraph is unchecked**, and round I's finding 4 lists it: the
-balanced-split illustrations, "six of its seven programs share one `alt_types`
-set", "would take it from 30 to 18", the P12-proof and P05-measurement
-paragraphs, and the uncovered-dimensions list above. Each restates a figure the
-table or headline pins, so a reader can re-derive it, but no gate will. Nor is
-the third copy of these figures, in `oracle/0005/AC-STATUS.md`'s rows, read by any
-instrument.
+One control over the gap comparison was lost when that test was rewritten
+wholesale and was restored after round J found the loss by mutation testing.
 
 See `oracle/0005/AC-STATUS.md`, round D finding 3, round E finding 3, round F
-finding 3, round G finding 1 and round H finding 1, which corrected this
-paragraph and then the instrument guarding it.
+finding 3, round G finding 1, round H finding 1, round I finding 1 and round J
+findings 1 to 4, which corrected this paragraph and then the instrument guarding
+it three times over.
 """
 from __future__ import annotations
 
