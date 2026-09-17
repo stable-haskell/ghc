@@ -37,24 +37,43 @@ states.
 
 Which of those can be narrowed is a question about each category's floor -- the
 fewest colliding pairs its programs can be spread over the values its named
-component actually reaches -- and not, as an earlier wording of this paragraph
-had it, about whether the component's `0` is forbidden. That only shows the floor
-exceeds zero. Measured per program at both levels:
+component can take -- and not, as an earlier wording of this paragraph had it,
+about whether the component's `0` is forbidden. That only shows the floor exceeds
+zero.
 
-  P05  5 programs, observed {many}          now 20, floor 20  at floor, forced
-  P12  6 programs, observed {many}          now 30, floor 30  at floor, forced
-  P06  3 programs, observed {many, 1, 1}    now  2, floor  2  at floor
-  P09  4 programs, observed {1, 1, many, many}  now 4, floor 4  at floor
-  P10  6 programs, observed {1, 1, 1, 1, many, many}  now 14, floor 12  TWO ABOVE
+Two floors answer two different questions, and this table marks which each row
+gives. An **observed** floor spreads the programs over the values the committed
+corpus exhibits: it is what re-balancing the corpus alone could reach. A
+**constructed** floor spreads them over values a probe built and measured outside
+the corpus, so reaching it means writing new programs. Measured per program; no
+named component differs between the two levels except `P01WordArith`'s primop
+set, which does not move P01's floor:
 
-P05 and P12 are forced: their named component reaches a single value here, so
-every same-category pair collides however the corpus is written -- a P12 program
-spans two or more modules and `modules` buckets to `many` for any count above
-one. P06 and P09 sit exactly at their floors. **P10 does not**: it is two
-pair-levels above its floor, so an edit can narrow it, and `ff45d107` records the
-operator declining that on cost rather than it being impossible. P04 (30 -> 10)
-and P11 (18 -> 6) are likewise narrowable and were declined the same way, after
-their reachable values were measured by construction.
+  P05   5 programs, observed {many}                    now 20, floor 20 obs   at floor, forced
+  P12   6 programs, observed {many}                    now 30, floor 30 obs   at floor, forced
+  P06   3 programs, observed {many, 1, 1}              now  2, floor  2 obs   at floor
+  P09   4 programs, observed {1, 1, many, many}        now  4, floor  4 obs   at floor
+  P10   6 programs, observed {1,1,1,1,many,many}       now 14, floor 12 obs   TWO ABOVE
+  P04   7 programs, observed 2 `alt_types` sets        now 30, floor 18 obs, 10 constructed
+  P11   7 programs, observed 2 combinations            now 18, floor 18 obs,  6 constructed
+
+P05 and P12 are forced, and the reason is given here rather than cited. P12: a
+program in it spans two or more modules, so `modules` buckets to `many` for any
+count above one. P05: `categories` admits a program only when it both builds and
+matches a same-module constructor, and a probe of four shapes failed on two
+independent mechanisms -- a single-constructor type is unboxed away at -O1, so
+the program leaves P05 altogether, and a sum type has every constructor named by
+the expanded match, which carries the count past one. One reachable value either
+way, so every same-category pair collides however the corpus is written.
+
+P06 and P09 sit exactly at their observed floors. **P10 does not**: it is two
+pair-levels above, so re-balancing can narrow it, and `ff45d107` records the
+operator declining that on cost rather than it being impossible. **P04 and P11
+are at their observed floors**: re-balancing cannot move them, and their 10 and 6
+are reachable only by writing programs at values this corpus does not contain,
+which probe6 built and measured. That was declined on cost too. An earlier
+wording gave 10 and 6 as though the table's own method produced them; it does
+not, and round F's finding 3 is what separated the two.
 
 See `oracle/0005/AC-STATUS.md`, round D finding 3 and round E finding 3, which
 corrected this paragraph.

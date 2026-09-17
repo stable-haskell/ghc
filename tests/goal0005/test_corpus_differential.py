@@ -78,6 +78,10 @@ DRIVER = ROOT / "scripts" / "ghc_jvm.py"
 FRONTEND = ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 CORPUS = ROOT / "oracle" / "0005" / "corpus"
 EXPECTED = ROOT / "oracle" / "0005" / "expected"
+# Outside CORPUS and EXPECTED on purpose: `unclean()` scans both, so a digest
+# kept there would make this runner and the negative one refuse to start on the
+# next run after the digest changed.
+DIGEST = ROOT / "oracle" / "0005" / "verdict-digest.json"
 TIMEOUT = 900
 REF_SOURCE = ("-- SPDX-License-Identifier: Apache-2.0\n{-# LANGUAGE MagicHash, NoImplicitPrelude #-}\n"
               "module Ref (entry) where\nimport GHC.Exts\nentry :: Int# -> Int#\nentry n = n +# 1#\n")
@@ -142,6 +146,7 @@ class Corpus(unittest.TestCase):
         ref = reference()
         vectors: dict = {}
         seen: dict = {}
+        digests: dict = {}
         for program in positives():
             primary = (program / "CATEGORY").read_text().strip()
             with self.subTest(program=program.name):
@@ -165,10 +170,18 @@ class Corpus(unittest.TestCase):
                     self.assertNotIn((level, key), vectors, f"shares a vector with {vectors.get((level, key))}")
                     vectors[(level, key)] = program.name
                 seen[program.name] = (primary, {lv: verdict["levels"][lv]["vector"] for lv in classify.LEVELS})
+                digests[program.name] = {lv: hashlib.sha256(
+                    classify.canonical(verdict["levels"][lv]["vector"]).encode()).hexdigest()
+                    for lv in classify.LEVELS}
                 self.assertEqual(audit.audit(f"{program.name}.entry", docs, mans), [])
         same = [f"{a} {b} {lv}" for (a, (ca, va)), (b, (cb, vb)) in itertools.combinations(sorted(seen.items()), 2)
                 if ca == cb for lv in classify.LEVELS if classify.within_category(ca, va[lv], vb[lv]) == "same"]
         self.assertEqual(same, [], "programs in one category that differ in no named component and no primop")
+        self.assertEqual(digests, json.loads(DIGEST.read_bytes()),
+                         f"the feature vectors moved against {DIGEST.relative_to(ROOT)}; freeze §7.5 makes a "
+                         "changed verdict an invalidating revision, so a classifier or frontend change that "
+                         "moves one records the verdicts before and after in its own commit and updates this "
+                         "file there (round F, finding 1)")
 
     def test_expected_outputs_distinguish_programs(self) -> None:
         """Control: a JAR that printed another program's output would fail the comparison.

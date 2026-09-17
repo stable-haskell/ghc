@@ -1,0 +1,6105 @@
+{
+ "P01Char": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P01Char.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "ltChar#",
+      "ord#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "ltChar#",
+      "ord#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01CharUnsigned": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01CharUnsigned.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "geChar#",
+      "gtChar#",
+      "leChar#",
+      "ltChar#",
+      "neChar#",
+      "negateInt#",
+      "ord#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "geChar#",
+      "gtChar#",
+      "leChar#",
+      "ltChar#",
+      "neChar#",
+      "negateInt#",
+      "ord#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01Compare": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P01Compare.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "<#",
+      "<=#",
+      ">#",
+      ">=#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "<#",
+      "<=#",
+      ">#",
+      ">=#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01IntArith": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01IntArith.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01IntBits": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01IntBits.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andI#",
+      "notI#",
+      "orI#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andI#",
+      "notI#",
+      "orI#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01QuotRem": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01QuotRem.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "int2Word#",
+      "plusWord#",
+      "quotInt#",
+      "quotWord#",
+      "remInt#",
+      "remWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "int2Word#",
+      "plusWord#",
+      "quotInt#",
+      "quotWord#",
+      "remInt#",
+      "remWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01Shifts": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01Shifts.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "int2Word#",
+      "uncheckedIShiftL#",
+      "uncheckedIShiftRA#",
+      "uncheckedIShiftRL#",
+      "uncheckedShiftL#",
+      "uncheckedShiftRL#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "int2Word#",
+      "uncheckedIShiftL#",
+      "uncheckedIShiftRA#",
+      "uncheckedIShiftRL#",
+      "uncheckedShiftL#",
+      "uncheckedShiftRL#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01WordArith": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01WordArith.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "minusWord#",
+      "plusWord#",
+      "timesWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "plusWord#",
+      "timesWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P01WordBits": {
+  "categories_at_both_levels": [
+   "P01"
+  ],
+  "entry": "P01WordBits.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "not#",
+      "or#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "not#",
+      "or#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02DoubleArith": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03"
+  ],
+  "entry": "P02DoubleArith.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*##",
+      "+##",
+      "castDoubleToWord64#",
+      "int2Double#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*##",
+      "+##",
+      "castDoubleToWord64#",
+      "int2Double#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02DoubleCompare": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02"
+  ],
+  "entry": "P02DoubleCompare.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "/=##",
+      "<##",
+      "<=##",
+      "==##",
+      ">##",
+      ">=##",
+      "int2Double#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "/=##",
+      "<##",
+      "<=##",
+      "==##",
+      ">##",
+      ">=##",
+      "int2Double#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02FloatArith": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03"
+  ],
+  "entry": "P02FloatArith.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "castFloatToWord32#",
+      "int2Float#",
+      "minusFloat#",
+      "timesFloat#",
+      "word2Int#",
+      "word32ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "castFloatToWord32#",
+      "int2Float#",
+      "minusFloat#",
+      "timesFloat#",
+      "word2Int#",
+      "word32ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02FloatSweep": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03"
+  ],
+  "entry": "P02FloatSweep.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "castDoubleToWord64#",
+      "castFloatToWord32#",
+      "eqFloat#",
+      "fabsFloat#",
+      "geFloat#",
+      "int2Float#",
+      "int2Word#",
+      "ltFloat#",
+      "neFloat#",
+      "negateFloat#",
+      "negateInt#",
+      "plusFloat#",
+      "timesFloat#",
+      "word2Double#",
+      "word2Float#",
+      "word2Int#",
+      "word32ToWord#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "castDoubleToWord64#",
+      "castFloatToWord32#",
+      "eqFloat#",
+      "fabsFloat#",
+      "geFloat#",
+      "int2Float#",
+      "int2Word#",
+      "ltFloat#",
+      "neFloat#",
+      "negateFloat#",
+      "negateInt#",
+      "plusFloat#",
+      "timesFloat#",
+      "word2Double#",
+      "word2Float#",
+      "word2Int#",
+      "word32ToWord#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02NegateFabs": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03",
+   "P04"
+  ],
+  "entry": "P02NegateFabs.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "-#",
+      "==##",
+      "castDoubleToWord64#",
+      "fabsDouble#",
+      "int2Double#",
+      "negateDouble#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "-#",
+      "==##",
+      "castDoubleToWord64#",
+      "fabsDouble#",
+      "int2Double#",
+      "negateDouble#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P02SqrtDivide": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03",
+   "P04"
+  ],
+  "entry": "P02SqrtDivide.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "castDoubleToWord64#",
+      "sqrtDouble#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "castDoubleToWord64#",
+      "sqrtDouble#",
+      "word2Int#",
+      "word64ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03Int32Shift": {
+  "categories_at_both_levels": [
+   "P03"
+  ],
+  "entry": "P03Int32Shift.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int32ToInt#",
+      "intToInt32#",
+      "subInt32#",
+      "timesInt32#",
+      "uncheckedShiftLInt32#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int32",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int32ToInt#",
+      "intToInt32#",
+      "subInt32#",
+      "timesInt32#",
+      "uncheckedShiftLInt32#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int32",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03Int8Wrap": {
+  "categories_at_both_levels": [
+   "P03"
+  ],
+  "entry": "P03Int8Wrap.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int8ToInt#",
+      "intToInt8#",
+      "plusInt8#",
+      "subInt8#",
+      "timesInt8#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int8",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int8ToInt#",
+      "intToInt8#",
+      "plusInt8#",
+      "subInt8#",
+      "timesInt8#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int8",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03SignedSweep": {
+  "categories_at_both_levels": [
+   "P01",
+   "P03"
+  ],
+  "entry": "P03SignedSweep.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "geInt16#",
+      "gtInt64#",
+      "int16ToInt#",
+      "int32ToInt#",
+      "int64ToInt#",
+      "int8ToInt#",
+      "int8ToWord8#",
+      "intToInt16#",
+      "intToInt32#",
+      "intToInt64#",
+      "intToInt8#",
+      "ltInt8#",
+      "negateInt#",
+      "negateInt16#",
+      "quotInt32#",
+      "quotInt64#",
+      "remInt32#",
+      "uncheckedIShiftRL64#",
+      "uncheckedShiftLInt16#",
+      "uncheckedShiftRAInt8#",
+      "uncheckedShiftRLInt8#",
+      "word2Int#",
+      "word8ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int16",
+      "int32",
+      "int64",
+      "int8",
+      "lifted",
+      "word",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "geInt16#",
+      "gtInt64#",
+      "int16ToInt#",
+      "int32ToInt#",
+      "int64ToInt#",
+      "int8ToInt#",
+      "int8ToWord8#",
+      "intToInt16#",
+      "intToInt32#",
+      "intToInt64#",
+      "intToInt8#",
+      "ltInt8#",
+      "negateInt#",
+      "negateInt16#",
+      "quotInt32#",
+      "quotInt64#",
+      "remInt32#",
+      "uncheckedIShiftRL64#",
+      "uncheckedShiftLInt16#",
+      "uncheckedShiftRAInt8#",
+      "uncheckedShiftRLInt8#",
+      "word2Int#",
+      "word8ToWord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int16",
+      "int32",
+      "int64",
+      "int8",
+      "lifted",
+      "word",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03UnsignedSweep": {
+  "categories_at_both_levels": [
+   "P01",
+   "P03",
+   "P04"
+  ],
+  "entry": "P03UnsignedSweep.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "gtWord64#",
+      "int2Word#",
+      "int32ToInt#",
+      "leWord32#",
+      "ltWord64#",
+      "not#",
+      "notWord8#",
+      "orWord16#",
+      "plusWord#",
+      "quotWord32#",
+      "quotWord64#",
+      "remWord32#",
+      "uncheckedShiftLWord16#",
+      "uncheckedShiftRLWord8#",
+      "word16ToWord#",
+      "word2Int#",
+      "word32ToInt32#",
+      "word32ToWord#",
+      "word64ToWord#",
+      "word8ToWord#",
+      "wordToWord16#",
+      "wordToWord32#",
+      "wordToWord64#",
+      "wordToWord8#",
+      "xorWord16#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int32",
+      "lifted",
+      "word",
+      "word16",
+      "word32",
+      "word64",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P03",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "gtWord64#",
+      "int2Word#",
+      "int32ToInt#",
+      "leWord32#",
+      "ltWord64#",
+      "not#",
+      "notWord8#",
+      "orWord16#",
+      "plusWord#",
+      "quotWord32#",
+      "quotWord64#",
+      "remWord32#",
+      "uncheckedShiftLWord16#",
+      "uncheckedShiftRLWord8#",
+      "word16ToWord#",
+      "word2Int#",
+      "word32ToInt32#",
+      "word32ToWord#",
+      "word64ToWord#",
+      "word8ToWord#",
+      "wordToWord16#",
+      "wordToWord32#",
+      "wordToWord64#",
+      "wordToWord8#",
+      "xorWord16#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int32",
+      "lifted",
+      "word",
+      "word16",
+      "word32",
+      "word64",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03Wide64": {
+  "categories_at_both_levels": [
+   "P01",
+   "P03"
+  ],
+  "entry": "P03Wide64.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "int2Word#",
+      "int64ToInt#",
+      "intToInt64#",
+      "plusWord64#",
+      "timesInt64#",
+      "word2Int#",
+      "word64ToWord#",
+      "wordToWord64#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int64",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "int2Word#",
+      "int64ToInt#",
+      "intToInt64#",
+      "plusWord64#",
+      "timesInt64#",
+      "word2Int#",
+      "word64ToWord#",
+      "wordToWord64#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "int64",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03Word16": {
+  "categories_at_both_levels": [
+   "P01",
+   "P03"
+  ],
+  "entry": "P03Word16.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "plusWord16#",
+      "timesWord16#",
+      "word16ToWord#",
+      "word2Int#",
+      "wordToWord16#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word",
+      "word16"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "plusWord16#",
+      "timesWord16#",
+      "word16ToWord#",
+      "word2Int#",
+      "wordToWord16#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word",
+      "word16"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P03Word8Bits": {
+  "categories_at_both_levels": [
+   "P01",
+   "P03"
+  ],
+  "entry": "P03Word8Bits.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andWord8#",
+      "int2Word#",
+      "notWord8#",
+      "plusWord8#",
+      "word2Int#",
+      "word8ToWord#",
+      "wordToWord8#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P03"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andWord8#",
+      "int2Word#",
+      "notWord8#",
+      "plusWord8#",
+      "word2Int#",
+      "word8ToWord#",
+      "wordToWord8#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word",
+      "word8"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04AlgDefault": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P04AlgDefault.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04CharCase": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P04CharCase.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04DoubleLitCase": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03",
+   "P04",
+   "P07"
+  ],
+  "entry": "P04DoubleLitCase.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "*##",
+      "+#",
+      "castWord64ToDouble#",
+      "int2Double#",
+      "int2Word#",
+      "negateDouble#",
+      "wordToWord64#",
+      "xor#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "*##",
+      "+#",
+      "castWord64ToDouble#",
+      "int2Double#",
+      "int2Word#",
+      "negateDouble#",
+      "wordToWord64#",
+      "xor#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "double",
+      "int",
+      "lifted",
+      "word",
+      "word64"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04FloatLitCase": {
+  "categories_at_both_levels": [
+   "P01",
+   "P02",
+   "P03",
+   "P04",
+   "P07"
+  ],
+  "entry": "P04FloatLitCase.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "castWord32ToFloat#",
+      "int2Float#",
+      "int2Word#",
+      "negateFloat#",
+      "timesFloat#",
+      "wordToWord32#",
+      "xor#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P02",
+     "P03",
+     "P04",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "castWord32ToFloat#",
+      "int2Float#",
+      "int2Word#",
+      "negateFloat#",
+      "timesFloat#",
+      "wordToWord32#",
+      "xor#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "float",
+      "int",
+      "lifted",
+      "word",
+      "word32"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04LitCase": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P04LitCase.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04Nested": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P04Nested.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "<#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "<#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P04WordCase": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04"
+  ],
+  "entry": "P04WordCase.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P05MultiField": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P05MultiField.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "<#",
+      "chr#",
+      "int2Word#",
+      "ord#",
+      "remInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "<#",
+      "chr#",
+      "int2Word#",
+      "ord#",
+      "remInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P05Nullary": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P05Nullary.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P05OneField": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P05OneField.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      ">#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      ">#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P05StrictPair": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P05StrictPair.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P05SumShapes": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07"
+  ],
+  "entry": "P05SumShapes.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P06Bool": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P06",
+   "P07"
+  ],
+  "entry": "P06Bool.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "many",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "many",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P06BoxInt": {
+  "categories_at_both_levels": [
+   "P01",
+   "P06",
+   "P07"
+  ],
+  "entry": "P06BoxInt.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "1",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "1",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P06BoxWord": {
+  "categories_at_both_levels": [
+   "P01",
+   "P06",
+   "P07"
+  ],
+  "entry": "P06BoxWord.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "1",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P06",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "1",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P07Chain": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07"
+  ],
+  "entry": "P07Chain.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P07CharCall": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07"
+  ],
+  "entry": "P07CharCall.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "chr#",
+      "ord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "chr#",
+      "ord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P07TailCall": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07"
+  ],
+  "entry": "P07TailCall.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P07TwoArgs": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07"
+  ],
+  "entry": "P07TwoArgs.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P07WordCall": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07"
+  ],
+  "entry": "P07WordCall.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P08DeepProduct": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P08"
+  ],
+  "entry": "P08DeepProduct.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "-#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P08SelfNonTail": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P08"
+  ],
+  "entry": "P08SelfNonTail.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P08SelfTail": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P08"
+  ],
+  "entry": "P08SelfTail.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "many",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#",
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "many",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#",
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P08WordTail": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P08"
+  ],
+  "entry": "P08WordTail.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "minusWord#",
+      "plusWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "1",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "minusWord#",
+      "plusWord#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P09JoinLoop": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P09"
+  ],
+  "entry": "P09JoinLoop.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "==#",
+      "remInt#"
+     ],
+     "recursive_join_points": "1",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "==#",
+      "remInt#"
+     ],
+     "recursive_join_points": "1",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P09JoinTwoExits": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P09"
+  ],
+  "entry": "P09JoinTwoExits.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      ">#",
+      "andI#"
+     ],
+     "recursive_join_points": "1",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      ">#",
+      "andI#"
+     ],
+     "recursive_join_points": "1",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P09JoinWord": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P09"
+  ],
+  "entry": "P09JoinWord.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "minusWord#",
+      "plusWord#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "many",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "and#",
+      "int2Word#",
+      "minusWord#",
+      "plusWord#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "many",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P09NestedJoins": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P09"
+  ],
+  "entry": "P09NestedJoins.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "==#"
+     ],
+     "recursive_join_points": "many",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P09"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "==#"
+     ],
+     "recursive_join_points": "many",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10LocalRec": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P10"
+  ],
+  "entry": "P10LocalRec.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"go\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"go\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10LocalRefLoop": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07",
+   "P10"
+  ],
+  "entry": "P10LocalRefLoop.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"go\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"go\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10LocalTwice": {
+  "categories_at_both_levels": [
+   "P01",
+   "P10"
+  ],
+  "entry": "P10LocalTwice.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"f\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"f\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10LocalWord": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P10"
+  ],
+  "entry": "P10LocalWord.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"h\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "minusWord#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"h\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "1",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "minusWord#",
+      "timesWord#",
+      "word2Int#",
+      "xor#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10MutualLocal": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P10"
+  ],
+  "entry": "P10MutualLocal.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"ev\",\"ns\":\"v\",\"ord\":0}",
+     "{\"entity\":\"binding\",\"name\":\"od\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "many",
+     "local_known_functions": "many",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#",
+      "notI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"ev\",\"ns\":\"v\",\"ord\":0}",
+     "{\"entity\":\"binding\",\"name\":\"od\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "many",
+     "local_known_functions": "many",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#",
+      "notI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P10NestedLocal": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P10"
+  ],
+  "entry": "P10NestedLocal.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"inner\",\"ns\":\"v\",\"ord\":0}",
+     "{\"entity\":\"binding\",\"name\":\"outer\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "many",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P10"
+    ],
+    "local_known_functions": [
+     "{\"entity\":\"binding\",\"name\":\"inner\",\"ns\":\"v\",\"ord\":0}",
+     "{\"entity\":\"binding\",\"name\":\"outer\",\"ns\":\"v\",\"ord\":0}"
+    ],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "0",
+     "known_tail_calls": "0",
+     "largest_local_group": "1",
+     "local_known_functions": "many",
+     "modules": "1",
+     "multi_value_returns": "0",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11Chained": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11Chained.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "quotInt#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "quotInt#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11CharPair": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11CharPair.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "ord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "chr#",
+      "ord#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11FibPair": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P08",
+   "P11"
+  ],
+  "entry": "P11FibPair.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P08",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11QuotRem": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11QuotRem.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "quotInt#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "quotInt#",
+      "remInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11SumThree": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11SumThree.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "andI#",
+      "chr#",
+      "int2Word#",
+      "ord#",
+      "remInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "andI#",
+      "chr#",
+      "int2Word#",
+      "ord#",
+      "remInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11SumTwo": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11SumTwo.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "<#",
+      "int2Word#",
+      "negateInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "many",
+     "primops": [
+      "*#",
+      "+#",
+      "<#",
+      "int2Word#",
+      "negateInt#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P11Triple": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P11"
+  ],
+  "entry": "P11Triple.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "int2Word#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P11"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "multi",
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "1",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "1",
+     "multi_value_returns": "1",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "int2Word#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P12CrossCall": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12CrossCall.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P12CrossWord": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12CrossWord.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "or#",
+      "uncheckedShiftL#",
+      "uncheckedShiftRL#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "int2Word#",
+      "or#",
+      "uncheckedShiftL#",
+      "uncheckedShiftRL#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ },
+ "P12R2Pick": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12R2Pick.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      ">#",
+      "negateInt#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": true
+ },
+ "P12R2Result": {
+  "categories_at_both_levels": [
+   "P01",
+   "P05",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12R2Result.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P05",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "int2Word#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P05",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "1",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "int2Word#",
+      "word2Int#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted",
+      "word"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": true
+ },
+ "P12R2Shape": {
+  "categories_at_both_levels": [
+   "P01",
+   "P04",
+   "P05",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12R2Shape.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P04",
+     "P05",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": true,
+    "vector": {
+     "alt_types": [
+      "alg",
+      "prim"
+     ],
+     "constructors_other_module": "many",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "many",
+     "join_points": "many",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "xorI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": true
+ },
+ "P12ThreeMods": {
+  "categories_at_both_levels": [
+   "P01",
+   "P07",
+   "P12"
+  ],
+  "entry": "P12ThreeMods.entry",
+  "levels": {
+   "-O0": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   },
+   "-O1": {
+    "categories": [
+     "P01",
+     "P07",
+     "P12"
+    ],
+    "local_known_functions": [],
+    "r2": false,
+    "vector": {
+     "alt_types": [
+      "prim"
+     ],
+     "constructors_other_module": "0",
+     "constructors_other_unit": "0",
+     "constructors_same_module": "0",
+     "join_points": "0",
+     "known_nontail_calls": "many",
+     "known_tail_calls": "0",
+     "largest_local_group": "0",
+     "local_known_functions": "0",
+     "modules": "many",
+     "multi_value_returns": "0",
+     "primops": [
+      "*#",
+      "+#",
+      "-#",
+      "andI#"
+     ],
+     "recursive_join_points": "0",
+     "reps": [
+      "int",
+      "lifted"
+     ]
+    },
+    "wellformed_errors": []
+   }
+  },
+  "r2_at_both_levels": false
+ }
+}
