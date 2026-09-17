@@ -50,6 +50,8 @@ HEADLINE = re.compile(r"\*\*(\d+)\*\* source commits post-date the records, meas
 CONTROLS = re.compile(r"reproducing (\d+) at `([0-9a-f]{7,40})`, (\d+) at `([0-9a-f]{7,40})` "
                       r"and (\d+) at `([0-9a-f]{7,40})` as its controls")
 EXPECTED_PATHS = 18
+SCRIPTS = frozenset({"ghc_jvm.py", "jvm_sandbox.py", "procgroup.py",
+                     "goal0005_expected.py", "goal0005_classify.py", "goal0005_audit.py"})
 
 
 def git(*args: str) -> str:
@@ -65,8 +67,16 @@ def source_paths() -> list[str]:
     found = BACKTICKED.findall(paragraph.group(1))
     if len(found) != EXPECTED_PATHS:
         raise AssertionError(f"freeze §5 lists {len(found)} paths, expected {EXPECTED_PATHS}: {found}")
-    # The six scripts are named bare in the prose; they live under scripts/.
-    return [p if "/" in p or p.endswith("/") else f"scripts/{p}" for p in found]
+    missing = SCRIPTS - set(found)
+    if missing:
+        raise AssertionError(f"freeze §5 no longer names these scripts: {sorted(missing)}")
+    # Nine of the eighteen entries are named bare. Six are scripts and live under
+    # scripts/; `flake.nix`, `flake.lock` and `Makefile` are repository-root files
+    # and must stay bare. Round G, finding 2: routing every bare name to scripts/
+    # synthesised scripts/Makefile, scripts/flake.nix and scripts/flake.lock, three
+    # paths that have never existed, so a commit touching only one of the three was
+    # invisible to this count while the assertion stayed green.
+    return [f"scripts/{p}" if p in SCRIPTS else p for p in found]
 
 
 def count(base: str, pin: str, paths: list[str]) -> int:
@@ -109,6 +119,19 @@ class AC6Count(unittest.TestCase):
                  (int(controls.group(5)), controls.group(6))]
         self.assertEqual([count(base, pin, paths) for _, pin in pairs], [want for want, _ in pairs],
                          f"the row's stated controls {pairs} do not reproduce")
+
+    def test_every_path_it_counts_over_has_existed(self) -> None:
+        """Control: a path this test counts over must be one git has actually seen.
+
+        Round G, finding 2. The count was right by luck, not construction: three
+        synthesised paths matched nothing, and every commit that touched the real
+        `Makefile` happened to touch another §5 path as well. A dead path lowers no
+        count and fails no assertion, so nothing else here could catch it --
+        `EXPECTED_PATHS` counts entries rather than routing, and dropping a dead
+        path from the list changes nothing.
+        """
+        dead = [p for p in source_paths() if not git("log", "--all", "--format=%h", "--", p).split()]
+        self.assertEqual(dead, [], "freeze §5 names these, but git has never seen them under that path")
 
     def test_a_number_one_off_is_reported(self) -> None:
         """Control: the comparison can fail."""

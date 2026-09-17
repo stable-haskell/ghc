@@ -15,7 +15,11 @@ modified at `HEAD` (freeze §7.4). Then, for every program under
 * no two programs share a feature vector at either level, and two programs in
   one category differ at both levels in a component the category's predicate
   names or in their primop sets (the §7.5 declared bound);
-* the audit finds no unrefused out-of-scope form.
+* the audit finds no unrefused out-of-scope form;
+* every program's feature vector at each level hashes to the value recorded in
+  `oracle/0005/verdict-digest.json`, so a classifier or frontend change that
+  moves a verdict is refused here rather than found by a reviewer (freeze §7.5
+  makes a changed verdict an invalidating revision; round F, finding 1).
 
 Control: the expected outputs distinguish programs, so a JAR that printed
 another program's output would fail the comparison. Every positive program's
@@ -40,7 +44,13 @@ Not covered, as freeze §2 requires stating:
 * distinctness is the classifier's feature vector and the §7.5 declared bound
   (a named component or the primop set), not a semantic difference;
 * one host, one JDK and one frontend build; the compiler and runtime are
-  built from the working tree, which the untracked-file check does not cover.
+  built from the working tree, which the untracked-file check does not cover;
+* the verdict digest covers the **feature vector** only. Freeze §7.5's word is
+  "verdict", which is broader: a change to a program's secondary categories, its
+  local known functions or its `r2` flag that left every vector untouched would
+  move a verdict and pass here, caught only by the primary-category assertion
+  above (round G, finding 3, which observed that this bound was stated in
+  `oracle/0005/AC-STATUS.md` but not, as the convention requires, here).
 
 It runs in `make goal0005-tests`, and so in `make check`; `make goal0005-corpus`
 runs it alone. Inside `nix develop`.

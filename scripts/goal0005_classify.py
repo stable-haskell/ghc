@@ -49,31 +49,53 @@ the corpus, so reaching it means writing new programs. Measured per program; no
 named component differs between the two levels except `P01WordArith`'s primop
 set, which does not move P01's floor:
 
-  P05   5 programs, observed {many}                    now 20, floor 20 obs   at floor, forced
-  P12   6 programs, observed {many}                    now 30, floor 30 obs   at floor, forced
-  P06   3 programs, observed {many, 1, 1}              now  2, floor  2 obs   at floor
-  P09   4 programs, observed {1, 1, many, many}        now  4, floor  4 obs   at floor
-  P10   6 programs, observed {1,1,1,1,many,many}       now 14, floor 12 obs   TWO ABOVE
-  P04   7 programs, observed 2 `alt_types` sets        now 30, floor 18 obs, 10 constructed
-  P11   7 programs, observed 2 combinations            now 18, floor 18 obs,  6 constructed
+The `split` column is how many programs sit on each observed value; the floor is
+that many programs spread as evenly as those values allow.
 
-P05 and P12 are forced, and the reason is given here rather than cited. P12: a
-program in it spans two or more modules, so `modules` buckets to `many` for any
-count above one. P05: `categories` admits a program only when it both builds and
-matches a same-module constructor, and a probe of four shapes failed on two
-independent mechanisms -- a single-constructor type is unboxed away at -O1, so
+  P05   5 programs, 1 value,  split [5]      now 20, floor 20 obs                 at floor, forced
+  P12   6 programs, 1 value,  split [6]      now 30, floor 30 obs                 at floor, forced
+  P06   3 programs, 2 values, split [2,1]    now  2, floor  2 obs                 at floor
+  P09   4 programs, 2 values, split [2,2]    now  4, floor  4 obs                 at floor
+  P11   7 programs, 2 values, split [4,3]    now 18, floor 18 obs,  6 constructed at floor
+  P10   6 programs, 2 values, split [4,2]    now 14, floor 12 obs                 TWO ABOVE
+  P04   7 programs, 2 values, split [6,1]    now 30, floor 18 obs, 10 constructed TWELVE ABOVE
+
+P05 and P12 each reach one value here, but on evidence of different strength,
+and round G's finding 4 is that an earlier wording gave both as proofs.
+
+P12 **is** a proof from the predicate: a program in this category spans two or
+more modules, `bucket` returns `many` for any count above one, so `modules` can
+take no other value and every same-category pair collides however the corpus is
+written.
+
+P05 is a **measurement, not a proof**. `categories` admits a program only when it
+both builds and matches a same-module constructor, so the count cannot be `0`;
+that alone leaves `1` open. Four shapes were built to reach `1` and all four
+failed, on two mechanisms -- a single-constructor type is unboxed away at -O1, so
 the program leaves P05 altogether, and a sum type has every constructor named by
-the expanded match, which carries the count past one. One reachable value either
-way, so every same-category pair collides however the corpus is written.
+the expanded match, carrying the count past one. Both are facts about GHC's
+worker/wrapper and match expansion, not about the predicate, so the honest claim
+is that `1` was not reached by four attempts, not that it is unreachable.
 
-P06 and P09 sit exactly at their observed floors. **P10 does not**: it is two
-pair-levels above, so re-balancing can narrow it, and `ff45d107` records the
-operator declining that on cost rather than it being impossible. **P04 and P11
-are at their observed floors**: re-balancing cannot move them, and their 10 and 6
-are reachable only by writing programs at values this corpus does not contain,
-which probe6 built and measured. That was declined on cost too. An earlier
-wording gave 10 and 6 as though the table's own method produced them; it does
-not, and round F's finding 3 is what separated the two.
+P06, P09 and P11 sit exactly at their observed floors: their programs are already
+spread as evenly as the values they reach allow, so re-balancing cannot move
+them. **P10 and P04 do not.** P10 is two pair-levels above, on a `[4,2]` split
+against a balanced `[3,3]`. **P04 is twelve above**, on a `[6,1]` split -- six of
+its seven programs share one `alt_types` set -- against a balanced `[4,3]`;
+moving two programs to the minority value would take it from 30 to 18.
+`ff45d107` records the operator declining P10's on cost, and P04's was declined
+the same way, rather than either being impossible.
+
+P04's and P11's **constructed** floors of 10 and 6 are a further step again: they
+need programs written at `alt_types` values this corpus does not contain, which
+probe6 built and measured. Do not read them as what re-balancing could reach.
+
+This paragraph has now been corrected in four consecutive rounds -- round D
+finding 3 raised the bound, E-3 falsified its P10 claim, F-3 separated observed
+from constructed, and G-1 caught the sentence above asserting P04 was at a floor
+its own table put twelve pair-levels below. `tests/goal0005/test_declared_floors.py`
+now checks this table against the measured corpus, so a fifth such error fails a
+gate instead of waiting for a sixth reviewer.
 
 See `oracle/0005/AC-STATUS.md`, round D finding 3 and round E finding 3, which
 corrected this paragraph.

@@ -1,0 +1,1425 @@
+{
+ "P01Char": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "chr#",
+     "ltChar#",
+     "ord#",
+     "remInt#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "chr#",
+     "ltChar#",
+     "ord#",
+     "remInt#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01CharUnsigned": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "chr#",
+     "geChar#",
+     "gtChar#",
+     "leChar#",
+     "ltChar#",
+     "neChar#",
+     "negateInt#",
+     "ord#",
+     "remInt#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "chr#",
+     "geChar#",
+     "gtChar#",
+     "leChar#",
+     "ltChar#",
+     "neChar#",
+     "negateInt#",
+     "ord#",
+     "remInt#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01Compare": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "<#",
+     "<=#",
+     ">#",
+     ">=#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "<#",
+     "<=#",
+     ">#",
+     ">=#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01IntArith": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "-#",
+     "negateInt#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "-#",
+     "negateInt#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01IntBits": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "andI#",
+     "notI#",
+     "orI#",
+     "xorI#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "andI#",
+     "notI#",
+     "orI#",
+     "xorI#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01QuotRem": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "int2Word#",
+     "plusWord#",
+     "quotInt#",
+     "quotWord#",
+     "remInt#",
+     "remWord#",
+     "word2Int#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "int2Word#",
+     "plusWord#",
+     "quotInt#",
+     "quotWord#",
+     "remInt#",
+     "remWord#",
+     "word2Int#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01Shifts": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "+#",
+     "int2Word#",
+     "uncheckedIShiftL#",
+     "uncheckedIShiftRA#",
+     "uncheckedIShiftRL#",
+     "uncheckedShiftL#",
+     "uncheckedShiftRL#",
+     "word2Int#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "+#",
+     "int2Word#",
+     "uncheckedIShiftL#",
+     "uncheckedIShiftRA#",
+     "uncheckedIShiftRL#",
+     "uncheckedShiftL#",
+     "uncheckedShiftRL#",
+     "word2Int#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01WordArith": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "int2Word#",
+     "minusWord#",
+     "plusWord#",
+     "timesWord#",
+     "word2Int#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "int2Word#",
+     "plusWord#",
+     "timesWord#",
+     "word2Int#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P01WordBits": {
+  "category": "P01",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "and#",
+     "int2Word#",
+     "not#",
+     "or#",
+     "word2Int#",
+     "xor#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "and#",
+     "int2Word#",
+     "not#",
+     "or#",
+     "word2Int#",
+     "xor#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02DoubleArith": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*##",
+     "+##",
+     "castDoubleToWord64#",
+     "int2Double#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*##",
+     "+##",
+     "castDoubleToWord64#",
+     "int2Double#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02DoubleCompare": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "/=##",
+     "<##",
+     "<=##",
+     "==##",
+     ">##",
+     ">=##",
+     "int2Double#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "/=##",
+     "<##",
+     "<=##",
+     "==##",
+     ">##",
+     ">=##",
+     "int2Double#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02FloatArith": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "castFloatToWord32#",
+     "int2Float#",
+     "minusFloat#",
+     "timesFloat#",
+     "word2Int#",
+     "word32ToWord#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "castFloatToWord32#",
+     "int2Float#",
+     "minusFloat#",
+     "timesFloat#",
+     "word2Int#",
+     "word32ToWord#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02FloatSweep": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "*#",
+     "+#",
+     "castDoubleToWord64#",
+     "castFloatToWord32#",
+     "eqFloat#",
+     "fabsFloat#",
+     "geFloat#",
+     "int2Float#",
+     "int2Word#",
+     "ltFloat#",
+     "neFloat#",
+     "negateFloat#",
+     "negateInt#",
+     "plusFloat#",
+     "timesFloat#",
+     "word2Double#",
+     "word2Float#",
+     "word2Int#",
+     "word32ToWord#",
+     "word64ToWord#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "*#",
+     "+#",
+     "castDoubleToWord64#",
+     "castFloatToWord32#",
+     "eqFloat#",
+     "fabsFloat#",
+     "geFloat#",
+     "int2Float#",
+     "int2Word#",
+     "ltFloat#",
+     "neFloat#",
+     "negateFloat#",
+     "negateInt#",
+     "plusFloat#",
+     "timesFloat#",
+     "word2Double#",
+     "word2Float#",
+     "word2Int#",
+     "word32ToWord#",
+     "word64ToWord#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02NegateFabs": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "-#",
+     "==##",
+     "castDoubleToWord64#",
+     "fabsDouble#",
+     "int2Double#",
+     "negateDouble#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "-#",
+     "==##",
+     "castDoubleToWord64#",
+     "fabsDouble#",
+     "int2Double#",
+     "negateDouble#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P02SqrtDivide": {
+  "category": "P02",
+  "levels": {
+   "-O0": {
+    "primops": [
+     "castDoubleToWord64#",
+     "sqrtDouble#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   },
+   "-O1": {
+    "primops": [
+     "castDoubleToWord64#",
+     "sqrtDouble#",
+     "word2Int#",
+     "word64ToWord#"
+    ]
+   }
+  },
+  "named_components": [
+   "primops"
+  ]
+ },
+ "P03Int32Shift": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "int32",
+     "lifted"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "int32",
+     "lifted"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03Int8Wrap": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "int8",
+     "lifted"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "int8",
+     "lifted"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03SignedSweep": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "int16",
+     "int32",
+     "int64",
+     "int8",
+     "lifted",
+     "word",
+     "word8"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "int16",
+     "int32",
+     "int64",
+     "int8",
+     "lifted",
+     "word",
+     "word8"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03UnsignedSweep": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "int32",
+     "lifted",
+     "word",
+     "word16",
+     "word32",
+     "word64",
+     "word8"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "int32",
+     "lifted",
+     "word",
+     "word16",
+     "word32",
+     "word64",
+     "word8"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03Wide64": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "int64",
+     "lifted",
+     "word",
+     "word64"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "int64",
+     "lifted",
+     "word",
+     "word64"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03Word16": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "lifted",
+     "word",
+     "word16"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "lifted",
+     "word",
+     "word16"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P03Word8Bits": {
+  "category": "P03",
+  "levels": {
+   "-O0": {
+    "reps": [
+     "int",
+     "lifted",
+     "word",
+     "word8"
+    ]
+   },
+   "-O1": {
+    "reps": [
+     "int",
+     "lifted",
+     "word",
+     "word8"
+    ]
+   }
+  },
+  "named_components": [
+   "reps"
+  ]
+ },
+ "P04AlgDefault": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "alg",
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "alg",
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04CharCase": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04DoubleLitCase": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04FloatLitCase": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04LitCase": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04Nested": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P04WordCase": {
+  "category": "P04",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "prim"
+    ]
+   },
+   "-O1": {
+    "alt_types": [
+     "prim"
+    ]
+   }
+  },
+  "named_components": [
+   "alt_types"
+  ]
+ },
+ "P05MultiField": {
+  "category": "P05",
+  "levels": {
+   "-O0": {
+    "constructors_same_module": "many"
+   },
+   "-O1": {
+    "constructors_same_module": "many"
+   }
+  },
+  "named_components": [
+   "constructors_same_module"
+  ]
+ },
+ "P05Nullary": {
+  "category": "P05",
+  "levels": {
+   "-O0": {
+    "constructors_same_module": "many"
+   },
+   "-O1": {
+    "constructors_same_module": "many"
+   }
+  },
+  "named_components": [
+   "constructors_same_module"
+  ]
+ },
+ "P05OneField": {
+  "category": "P05",
+  "levels": {
+   "-O0": {
+    "constructors_same_module": "many"
+   },
+   "-O1": {
+    "constructors_same_module": "many"
+   }
+  },
+  "named_components": [
+   "constructors_same_module"
+  ]
+ },
+ "P05StrictPair": {
+  "category": "P05",
+  "levels": {
+   "-O0": {
+    "constructors_same_module": "many"
+   },
+   "-O1": {
+    "constructors_same_module": "many"
+   }
+  },
+  "named_components": [
+   "constructors_same_module"
+  ]
+ },
+ "P05SumShapes": {
+  "category": "P05",
+  "levels": {
+   "-O0": {
+    "constructors_same_module": "many"
+   },
+   "-O1": {
+    "constructors_same_module": "many"
+   }
+  },
+  "named_components": [
+   "constructors_same_module"
+  ]
+ },
+ "P06Bool": {
+  "category": "P06",
+  "levels": {
+   "-O0": {
+    "constructors_other_unit": "many"
+   },
+   "-O1": {
+    "constructors_other_unit": "many"
+   }
+  },
+  "named_components": [
+   "constructors_other_unit"
+  ]
+ },
+ "P06BoxInt": {
+  "category": "P06",
+  "levels": {
+   "-O0": {
+    "constructors_other_unit": "1"
+   },
+   "-O1": {
+    "constructors_other_unit": "1"
+   }
+  },
+  "named_components": [
+   "constructors_other_unit"
+  ]
+ },
+ "P06BoxWord": {
+  "category": "P06",
+  "levels": {
+   "-O0": {
+    "constructors_other_unit": "1"
+   },
+   "-O1": {
+    "constructors_other_unit": "1"
+   }
+  },
+  "named_components": [
+   "constructors_other_unit"
+  ]
+ },
+ "P07Chain": {
+  "category": "P07",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "1"
+   },
+   "-O1": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "1"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P07CharCall": {
+  "category": "P07",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "0"
+   },
+   "-O1": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "0"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P07TailCall": {
+  "category": "P07",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "0",
+    "known_tail_calls": "1"
+   },
+   "-O1": {
+    "known_nontail_calls": "0",
+    "known_tail_calls": "1"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P07TwoArgs": {
+  "category": "P07",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "1"
+   },
+   "-O1": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "1"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P07WordCall": {
+  "category": "P07",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "0"
+   },
+   "-O1": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "0"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P08DeepProduct": {
+  "category": "P08",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "0"
+   },
+   "-O1": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "0"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P08SelfNonTail": {
+  "category": "P08",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "0"
+   },
+   "-O1": {
+    "known_nontail_calls": "many",
+    "known_tail_calls": "0"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P08SelfTail": {
+  "category": "P08",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "0",
+    "known_tail_calls": "many"
+   },
+   "-O1": {
+    "known_nontail_calls": "0",
+    "known_tail_calls": "many"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P08WordTail": {
+  "category": "P08",
+  "levels": {
+   "-O0": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "1"
+   },
+   "-O1": {
+    "known_nontail_calls": "1",
+    "known_tail_calls": "1"
+   }
+  },
+  "named_components": [
+   "known_tail_calls",
+   "known_nontail_calls"
+  ]
+ },
+ "P09JoinLoop": {
+  "category": "P09",
+  "levels": {
+   "-O0": {
+    "recursive_join_points": "1"
+   },
+   "-O1": {
+    "recursive_join_points": "1"
+   }
+  },
+  "named_components": [
+   "recursive_join_points"
+  ]
+ },
+ "P09JoinTwoExits": {
+  "category": "P09",
+  "levels": {
+   "-O0": {
+    "recursive_join_points": "1"
+   },
+   "-O1": {
+    "recursive_join_points": "1"
+   }
+  },
+  "named_components": [
+   "recursive_join_points"
+  ]
+ },
+ "P09JoinWord": {
+  "category": "P09",
+  "levels": {
+   "-O0": {
+    "recursive_join_points": "many"
+   },
+   "-O1": {
+    "recursive_join_points": "many"
+   }
+  },
+  "named_components": [
+   "recursive_join_points"
+  ]
+ },
+ "P09NestedJoins": {
+  "category": "P09",
+  "levels": {
+   "-O0": {
+    "recursive_join_points": "many"
+   },
+   "-O1": {
+    "recursive_join_points": "many"
+   }
+  },
+  "named_components": [
+   "recursive_join_points"
+  ]
+ },
+ "P10LocalRec": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "1"
+   },
+   "-O1": {
+    "local_known_functions": "1"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P10LocalRefLoop": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "1"
+   },
+   "-O1": {
+    "local_known_functions": "1"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P10LocalTwice": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "1"
+   },
+   "-O1": {
+    "local_known_functions": "1"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P10LocalWord": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "1"
+   },
+   "-O1": {
+    "local_known_functions": "1"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P10MutualLocal": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "many"
+   },
+   "-O1": {
+    "local_known_functions": "many"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P10NestedLocal": {
+  "category": "P10",
+  "levels": {
+   "-O0": {
+    "local_known_functions": "many"
+   },
+   "-O1": {
+    "local_known_functions": "many"
+   }
+  },
+  "named_components": [
+   "local_known_functions"
+  ]
+ },
+ "P11Chained": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11CharPair": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11FibPair": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11QuotRem": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11SumThree": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11SumTwo": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "many"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P11Triple": {
+  "category": "P11",
+  "levels": {
+   "-O0": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   },
+   "-O1": {
+    "alt_types": [
+     "multi",
+     "prim"
+    ],
+    "multi_value_returns": "1"
+   }
+  },
+  "named_components": [
+   "multi_value_returns",
+   "alt_types"
+  ]
+ },
+ "P12CrossCall": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ },
+ "P12CrossWord": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ },
+ "P12R2Pick": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ },
+ "P12R2Result": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ },
+ "P12R2Shape": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ },
+ "P12ThreeMods": {
+  "category": "P12",
+  "levels": {
+   "-O0": {
+    "modules": "many"
+   },
+   "-O1": {
+    "modules": "many"
+   }
+  },
+  "named_components": [
+   "modules"
+  ]
+ }
+}
