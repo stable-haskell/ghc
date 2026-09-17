@@ -97,12 +97,32 @@ own table put twelve pair-levels below, and H-1 found the instrument written for
 G-1 checking only the table, while two of those corrections had landed in the
 headline and the prose beside it.
 
-`tests/goal0005/test_declared_floors.py` now checks all three parts against the
-measured corpus: the table's rows, the headline total with its per-category list,
-and the sentences naming which categories reach one value, sit at their observed
-floor, or stand above it -- including a gap stated in words. What it still does
-not check is the third copy of these figures, in `oracle/0005/AC-STATUS.md`'s
-finding rows, which no instrument reads.
+`tests/goal0005/test_declared_floors.py` checks, against the measured corpus: the
+table's rows, including the magnitude word in each verdict; the headline total
+with its per-category list; and the **whole sentence** containing each of three
+fixed phrases -- the one marking the categories that reach a single value, the one
+marking those sitting at their observed floor, and the one marking those standing
+above it -- so a clause appended after a phrase cannot contradict the sentence it
+is attached to. Every gap stated in words must name a measured category, use a
+recognised token, and equal `now - floor`.
+
+Those three phrases are **described here rather than quoted**, deliberately: the
+test requires each to occur exactly once in this file, because a second literal
+copy would let the first satisfy the check while the second stayed false. Writing
+this very paragraph with the phrases quoted put each at two occurrences and turned
+twelve tests red, which is that guard working.
+
+Round I's finding 1 is why the sentence is read whole: the previous version read
+only the ids *before* the phrase, so appending ", and so does P04" restored round
+G's finding 1 with the table byte-identical and every test green.
+
+**The rest of this paragraph is unchecked**, and round I's finding 4 lists it: the
+balanced-split illustrations, "six of its seven programs share one `alt_types`
+set", "would take it from 30 to 18", the P12-proof and P05-measurement
+paragraphs, and the uncovered-dimensions list above. Each restates a figure the
+table or headline pins, so a reader can re-derive it, but no gate will. Nor is
+the third copy of these figures, in `oracle/0005/AC-STATUS.md`'s rows, read by any
+instrument.
 
 See `oracle/0005/AC-STATUS.md`, round D finding 3, round E finding 3, round F
 finding 3, round G finding 1 and round H finding 1, which corrected this
