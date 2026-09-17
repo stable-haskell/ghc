@@ -90,15 +90,23 @@ P04's and P11's **constructed** floors of 10 and 6 are a further step again: the
 need programs written at `alt_types` values this corpus does not contain, which
 probe6 built and measured. Do not read them as what re-balancing could reach.
 
-This paragraph has now been corrected in four consecutive rounds -- round D
+This paragraph has now been corrected in five consecutive rounds -- round D
 finding 3 raised the bound, E-3 falsified its P10 claim, F-3 separated observed
-from constructed, and G-1 caught the sentence above asserting P04 was at a floor
-its own table put twelve pair-levels below. `tests/goal0005/test_declared_floors.py`
-now checks this table against the measured corpus, so a fifth such error fails a
-gate instead of waiting for a sixth reviewer.
+from constructed, G-1 caught the sentence above asserting P04 was at a floor its
+own table put twelve pair-levels below, and H-1 found the instrument written for
+G-1 checking only the table, while two of those corrections had landed in the
+headline and the prose beside it.
 
-See `oracle/0005/AC-STATUS.md`, round D finding 3 and round E finding 3, which
-corrected this paragraph.
+`tests/goal0005/test_declared_floors.py` now checks all three parts against the
+measured corpus: the table's rows, the headline total with its per-category list,
+and the sentences naming which categories reach one value, sit at their observed
+floor, or stand above it -- including a gap stated in words. What it still does
+not check is the third copy of these figures, in `oracle/0005/AC-STATUS.md`'s
+finding rows, which no instrument reads.
+
+See `oracle/0005/AC-STATUS.md`, round D finding 3, round E finding 3, round F
+finding 3, round G finding 1 and round H finding 1, which corrected this
+paragraph and then the instrument guarding it.
 """
 from __future__ import annotations
 
