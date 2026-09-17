@@ -41,7 +41,12 @@ What is checked, against the measurement:
   compared to nothing, so it could be added to a two-value row or removed from a
   one-value row with every test green (M-2);
 * every gap stated in words, which must name a category measured above its floor,
-  use a recognised token, and equal `now - floor`;
+  use a recognised token, and equal the gap above **the floor the sentence names**:
+  `above its constructed floor` is compared to the table's `constructed` column and
+  refused outright for a row that states none, while `above its observed floor` and
+  a bare `above` are compared to `now - floor` (round O, finding 1 -- before it, the
+  referent was not captured, so a false claim about the constructed floor passed and
+  the true one was refused);
 * **the accounting invariant** (J-1's proposal): every category id anywhere in the
   docstring must be one the table names, or one of the categories freeze §7.5
   actually grants the primop fallback -- those whose `NAMED_COMPONENTS` is
@@ -90,7 +95,8 @@ over what the parser refuses.**
 and dropped `test_a_gap_stated_in_words_is_checked`, the only control over the
 gap-magnitude comparison, while its commit message said that check had been
 strengthened (J-4). Round J found it by mutation testing. It is restored below,
-adapted to the list-of-pairs shape `gaps` now has -- the original body indexed
+adapted to the shape `gaps` now has -- pairs then, triples since round O added
+the floor referent; the original body indexed
 `stated["gaps"]` as a dict and would raise rather than test. **Rewriting a test
 file wholesale loses controls silently; diff the test-name list before and after.**
 
@@ -193,7 +199,13 @@ HEADLINE_ITEM = re.compile(r"(P\d\d)\s+(\d+)")
 # The whole parenthetical, so `findall` cannot pick items out of surrounding prose
 # (round M, finding 1). `\s` rather than a literal space: the list wraps a line.
 HEADLINE_ITEM_LIST = re.compile(r"\s*P\d\d\s+\d+(?:,\s*P\d\d\s+\d+)*\s*")
-GAP = re.compile(r"(P\d\d) is ([\w-]+)(?: pair-levels)? above")
+# Round O, finding 1: the referent is captured, because without it every gap
+# sentence was compared to the summed observed gap whatever floor it named. A false
+# claim about the *constructed* floor -- `P04 is twelve pair-levels above its
+# constructed floor`, where the true figure is 20 -- passed, while the true claim
+# was refused. `above its observed/constructed floor` is compared against the
+# matching column; a bare `above` keeps the observed reading it has always had.
+GAP = re.compile(r"(P\d\d) is ([\w-]+)(?: pair-levels)? above(?:\s+its\s+(observed|constructed))?")
 VERDICT_ABOVE = re.compile(r"^([\w-]+) ABOVE$")
 # Anchored, like VERDICT_ABOVE, for round L finding 1: `startswith("at floor")`
 # accepted arbitrary trailing text, so `at floor, forced; P04 sits at its floor`
@@ -388,12 +400,25 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
 
     above_set = {c for c, g in real.items() if g["now"] and g["now"] > g["floor"]}
     named = set()
-    for category, token in stated["gaps"]:
+    for category, token, referent in stated["gaps"]:
         named.add(category)
         if category not in real:
             problems.append(f"gap names {category}, which is not a category in the corpus")
             continue
-        gap = real[category]["now"] - real[category]["floor"]
+        # Round O, finding 1. A sentence naming the constructed floor is measured
+        # against the constructed floor, and refused outright for a row that has
+        # none -- P10's `constructed` column is empty, so "above its constructed
+        # floor" is a claim about a figure that does not exist.
+        if referent == "constructed":
+            built = stated["rows"].get(category, {}).get("constructed")
+            if built is None:
+                problems.append(
+                    f"{category}: the prose claims a gap above its constructed floor, but the table "
+                    "states no constructed floor for it (round O, finding 1)")
+                continue
+            gap = real[category]["now"] - built
+        else:
+            gap = real[category]["now"] - real[category]["floor"]
         if token.lower() in WORDS:
             value = WORDS[token.lower()]
         elif token.isdigit() and token.isascii():
@@ -525,21 +550,21 @@ class DeclaredFloors(unittest.TestCase):
     def test_a_gap_stated_in_words_is_checked(self) -> None:
         """Control, RESTORED. `9e1f027f` deleted it while claiming the gap check was
         strengthened (round J, finding 4); round J found the loss by mutation
-        testing. Adapted to the list-of-pairs shape `gaps` now has -- the original
+        testing. Adapted to the shape `gaps` now has (triples since round O) -- the original
         indexed it as a dict and would raise rather than test."""
         real, stated = measured(), declared()
         self.assertTrue(stated["gaps"], "no gap is stated in words, so this control has no subject")
-        victim, _ = stated["gaps"][0]
+        victim, _, _ = stated["gaps"][0]
         gap = real[victim]["now"] - real[victim]["floor"]
         wrong = next(w for w, n in WORDS.items() if n != gap and n > 0)
-        stated["gaps"] = [(victim, wrong)] + [g for g in stated["gaps"] if g[0] != victim]
+        stated["gaps"] = [(victim, wrong, "")] + [g for g in stated["gaps"] if g[0] != victim]
         self.assertTrue(any("prose says" in p for p in disagreements(stated, real)))
 
     def test_a_gap_for_a_category_not_above_its_floor_is_reported(self) -> None:
         """Control."""
         real, stated = measured(), declared()
         at_floor = next(c for c, g in real.items() if g["now"] and g["now"] == g["floor"])
-        stated["gaps"] = stated["gaps"] + [(at_floor, "one")]
+        stated["gaps"] = stated["gaps"] + [(at_floor, "one", "")]
         self.assertTrue(any(p.startswith("word-gaps name") for p in disagreements(stated, real)))
 
     def test_a_falsified_headline_is_reported(self) -> None:
@@ -693,10 +718,54 @@ class DeclaredFloors(unittest.TestCase):
     def test_an_unrecognised_gap_token_is_reported(self) -> None:
         """Control: round I finding 2 -- 'thirty' and '30' were silently dropped."""
         real, stated = measured(), declared()
-        victim, _ = stated["gaps"][0]
-        stated["gaps"] = [(victim, "thirty")] + [g for g in stated["gaps"] if g[0] != victim]
+        victim, _, _ = stated["gaps"][0]
+        stated["gaps"] = [(victim, "thirty", "")] + [g for g in stated["gaps"] if g[0] != victim]
         self.assertTrue(any("is neither a word this test knows" in p
                             for p in disagreements(stated, real)))
+
+    def test_a_gap_measured_against_the_floor_it_names(self) -> None:
+        """Control: round O finding 1. `GAP` captured no floor referent, so every
+        gap sentence was compared to the summed observed gap whatever floor it
+        named: `P04 is twelve pair-levels above its constructed floor` passed --
+        the true figure there is 20 -- while the true `twenty` claim was refused.
+
+        Three directions, because the repair has three arms: the false constructed
+        claim must be caught, the true one accepted, and a constructed referent on
+        a row that states no constructed floor refused outright.
+        """
+        # First the parse, because the arms below take their referent from a dict
+        # and so cannot see the capture at all. Widening `GAP` back to a group that
+        # always yields "" leaves every arm green while a constructed sentence is
+        # silently read as observed -- O-1 reinstated. Measured: that mutation is
+        # green for the arms and red only here.
+        parsed = GAP.findall("P04 is twelve pair-levels above its constructed floor. "
+                             "P10 is two pair-levels above its observed floor. "
+                             "**P04 is twelve above**")
+        self.assertEqual([g[2] for g in parsed], ["constructed", "observed", ""],
+                         "GAP must capture the floor a sentence names, and empty when it names none")
+
+        real, stated = measured(), declared()
+        victim = next(c for c, r in stated["rows"].items()
+                      if r["constructed"] is not None and real[c]["now"] > r["constructed"])
+        built = stated["rows"][victim]["constructed"]
+        true_gap = real[victim]["now"] - built
+        observed_gap = real[victim]["now"] - real[victim]["floor"]
+        self.assertNotEqual(true_gap, observed_gap,
+                            "the control needs a row whose two floors differ, or it proves nothing")
+        wrong = next(w for w, n in WORDS.items() if n == observed_gap)
+        right = next(w for w, n in WORDS.items() if n == true_gap)
+
+        false_claim = dict(stated, gaps=stated["gaps"] + [(victim, wrong, "constructed")])
+        self.assertTrue(any(p.startswith(f"{victim}: prose says") for p in disagreements(false_claim, real)),
+                        "a false constructed-floor gap was accepted")
+        true_claim = dict(stated, gaps=stated["gaps"] + [(victim, right, "constructed")])
+        self.assertFalse([p for p in disagreements(true_claim, real) if p.startswith(f"{victim}: prose says")],
+                         "the true constructed-floor gap was refused")
+
+        bare = next(c for c, r in stated["rows"].items() if r["constructed"] is None and c in real)
+        no_floor = dict(stated, gaps=stated["gaps"] + [(bare, "one", "constructed")])
+        self.assertTrue(any("states no constructed floor" in p for p in disagreements(no_floor, real)),
+                        "a constructed-floor claim was allowed for a row that has no constructed floor")
 
     def test_a_missing_gap_is_reported(self) -> None:
         """Control: round I finding 2 -- rewording so GAP matched nothing passed."""
@@ -711,7 +780,7 @@ class DeclaredFloors(unittest.TestCase):
         dropping it repeated the very defect (J-4) this commit exists to repair.
         """
         real, stated = measured(), declared()
-        stated["gaps"] = stated["gaps"] + [("P13", "nine")]
+        stated["gaps"] = stated["gaps"] + [("P13", "nine", "")]
         self.assertTrue(any("not a category in the corpus" in p
                             for p in disagreements(stated, real)))
 
