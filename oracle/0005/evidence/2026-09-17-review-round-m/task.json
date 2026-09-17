@@ -1,0 +1,77 @@
+{
+ "acceptance_criteria": [
+  "a final report listing each finding with severity (freeze \u00a71), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+  "an explicit list of what was not covered",
+  "counts of CRITICAL and HIGH, bounded by coverage"
+ ],
+ "allow_paths": [
+  "/private/tmp/goal0005-round-m/"
+ ],
+ "base_commit": "88b29e23",
+ "branch": "agent/grok/goal0005-round-m",
+ "deny_paths": [
+  "goals/",
+  "docs/adr/",
+  "docs/testing/",
+  "oracle/",
+  "state/",
+  "MANIFEST.json",
+  "SHA256SUMS",
+  ".cache/",
+  ".gcroots/",
+  "the main working tree (read-only)"
+ ],
+ "environment_deny_patterns": [
+  "*TOKEN*",
+  "*SECRET*",
+  "*KEY*",
+  "AWS_*",
+  "SSH_AUTH_SOCK"
+ ],
+ "expected_commits": 0,
+ "goal_id": "0005",
+ "immutable_interfaces": [
+  "JSTG v2 (docs/spec/JSTG-V2.md)",
+  "RTS ABI (ghcjvm.rts.Abi)",
+  "oracle/0005/expected/",
+  "freeze docs/testing/GOAL-0005-FREEZE.md"
+ ],
+ "network_policy": "disabled",
+ "non_goals": [
+  "no patches, commits, tags, merges, pushes or stashes",
+  "no goal, ADR, freeze or expected-output edits",
+  "no further agents",
+  "no acceptance verdict: the governor decides"
+ ],
+ "objective": "Goal 0005 freeze \u00a75 review round M: round L (938ac3fb) was clean over every acceptance criterion and round K (fd892d35) before it, but 88b29e23 changed tests/goal0005/ AND scripts/goal0005_classify.py, two \u00a75 source paths above L's pin, so \u00a75 requires one further round covering it against EVERY acceptance criterion, AC1-AC9; that round and L are then the pair. The pin anchors the at-floor verdict cell (closing round G's finding 1 in its fifth form, which had moved from the prose into the checked column), adds four controls for branches that had none, corrects two false sentences in the classifier docstring, and carries six record corrections from a commissioned audit -- one of which, N-1, found a backup ref that never existed over three commits contained by zero refs. Test whether anchoring closed the route or moved it; whether each new control can still pass with its branch removed; whether the six corrections are true and whether more of the same species remain in a file of ~400 rows; and whether the five standing declarations are still true and not understated. Grade by the artifact; twelve rounds of findings in this chain have all been MEDIUM or below with none touching a shipped result. Prefer running over reading where a claim is load-bearing, and report with freeze \u00a71 severities. Range: c25ab89c..88b29e23.",
+ "report_path": "/private/tmp/goal0005-round-m/REPORT.md",
+ "required_reading": [
+  "AGENTS.md",
+  "goals/0005-strict-end-to-end-subset.md",
+  "docs/testing/GOAL-0005-FREEZE.md",
+  "USAGE.md",
+  "docs/operations/REVIEW-CHECKLIST.md",
+  "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+ ],
+ "required_tests": [
+  "any reproduction runs only in /private/tmp/goal0005-round-m/wt, detached at 88b29e23, one heavy job at a time"
+ ],
+ "resource_budget": {
+  "max_log_bytes": 104857600,
+  "max_model_tokens": null,
+  "max_processes": 8,
+  "max_worktree_bytes": 21474836480,
+  "no_output_seconds": 1200,
+  "retry_count": 1,
+  "wall_seconds": 14400
+ },
+ "role": "adversarial-reviewer",
+ "run_id": "goal0005-round-m",
+ "schema_version": 1,
+ "stop_conditions": [
+  "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+  "the main tree would be modified",
+  "the wall-clock budget is exhausted"
+ ],
+ "worktree": "/private/tmp/goal0005-round-m/wt"
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8821,
+  "file_count": 8823,
   "files": [
     {
       "path": ".envrc",
@@ -36216,8 +36216,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 156910,
-      "sha256": "5dc4bb56e893057587de54f14cd7058cb500967257d2dc6d892c397dad35f400"
+      "bytes": 165911,
+      "sha256": "33e30cab4e4c8dbd33b9ddb49ed98f792e2b89fe5826130e248a05301c8c54a5"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38873,6 +38873,16 @@
       "path": "oracle/0005/evidence/2026-09-17-review-round-l/task.json",
       "bytes": 3334,
       "sha256": "a9c93ad1c1d2b877c4fe29629c024beab2a88968c93b96f616fe1c5b3f0e6c52"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-17-review-round-m/REPORT.md",
+      "bytes": 18049,
+      "sha256": "fcc44307f1a5d8c6449201e7fed2ec47e6714663e0907a647401d8f009cb7bbd"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-17-review-round-m/task.json",
+      "bytes": 3501,
+      "sha256": "59dc3d5abe795dea284cd4d084427c7df7becd0c38d411d578902530c4c70424"
     },
     {
       "path": "oracle/0005/expected/N01Caf-O0.status",
@@ -42796,8 +42806,8 @@
     },
     {
       "path": "tests/goal0005/test_declared_floors.py",
-      "bytes": 34838,
-      "sha256": "2b8e2816201ba5d66ce71d766426ff27dc7f4f511f4edf0992efe57e96cbf1a5"
+      "bytes": 39550,
+      "sha256": "bd4c026b1c50fea35ccb43789e1bfeaffef76abb1b7f62d5534a050079f669b3"
     },
     {
       "path": "tests/goal0005/test_deep_document_named.py",

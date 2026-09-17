@@ -33,7 +33,13 @@ What is checked, against the measurement:
 * that no category appears in **two** table rows -- a later duplicate silently
   replaced an earlier one and the false visible row went unread (J-3);
 * the **headline** total and per-category list, each required to occur **exactly
-  once** so an earlier true copy cannot disarm a falsified real one (J-2);
+  once** so an earlier true copy cannot disarm a falsified real one (J-2). The
+  parenthetical is required to be `Pnn count` items **and nothing else**, so prose
+  cannot ride between them (M-1);
+* the `forced` token in an at-floor cell, which must hold exactly when the
+  category's programs sit on a single value -- it was admitted by the anchor and
+  compared to nothing, so it could be added to a two-value row or removed from a
+  one-value row with every test green (M-2);
 * every gap stated in words, which must name a category measured above its floor,
   use a recognised token, and equal `now - floor`;
 * **the accounting invariant** (J-1's proposal): every category id anywhere in the
@@ -53,11 +59,13 @@ Controls, each seen failing **through the path it guards**: a row whose `now` is
 one off; a row mislabelled "at floor"; a row whose magnitude word is wrong; a row
 whose magnitude word is not one this test knows; a verdict that is not
 `<word> ABOVE`; a verdict cell carrying trailing text, and one that is neither
-pole; **each of the five row fields, perturbed one at a time**; a duplicated table
-row; a falsified headline; a duplicated headline; **a duplicated headline list**;
-a gap whose stated value is wrong; a gap for a category not above its floor; a
-record whose category drifted from the corpus; a docstring naming a category the
-table does not; a table that stops parsing; and **a table one row short**.
+pole; **a `forced` token contradicting the category's value count**; **each of the
+five row fields, perturbed one at a time**; a duplicated table row; a falsified
+headline; a duplicated headline; **a duplicated headline list**; **prose inside the
+headline's parenthetical**; a gap whose stated value is wrong; a gap for a category
+not above its floor; a record whose category drifted from the corpus; a docstring
+naming a category the table does not; a table that stops parsing; and **a table one
+row short**.
 
 The last four are round L's findings 1, 5, 2 and 7. Three of them existed as
 branches with no control: the field loop was pinned only at `now`, the exactly-once
@@ -106,9 +114,17 @@ Not covered, as freeze §2 requires stating:
   docstring while the table is read from the whole file.
 * a table row or headline placed outside the module docstring (round K finding 6).
   `ROW`, `HEADLINE_TOTAL` and `HEADLINE_LIST` parse the whole file, so a true
-  row-shaped line in another string literal is accepted as a row and silently
-  widens the set of categories the prose may name. A *false* decoy row, or a second
-  headline anywhere, is still caught.
+  row-shaped line in another string literal is read as a row. **Round M finding 4:
+  that gap is closed at this pin, but incidentally** --
+  `test_a_table_one_row_short_is_reported` asserts the file holds exactly
+  `MINIMUM_ROWS` rows, so an eighth row anywhere turns it red. The closure is a side
+  effect of an equality between an "at least" constant and today's row count, not a
+  deliberate check: raising `MINIMUM_ROWS` for a legitimate eighth row reopens it.
+  **Round M finding 3**: "a *false* decoy row is still caught" holds only for lines
+  `ROW` matches. A near-miss -- `split [6, 1]` with a space after the comma, or
+  `programs;` -- is prose to `ROW`, and what it may then claim is bounded by the
+  accounting invariant rather than by the table. A second headline anywhere is
+  still caught by the exactly-once guard.
 * the numeric gap branch (round K finding 5). Both committed gaps are words, so
   `token.isdigit() and token.isascii()` never runs in the gate and has no control;
   the behaviour was verified by hand -- `12` accepted, `١٢`, `¹²`, `12th` and `-12`
@@ -156,6 +172,9 @@ ROW = re.compile(
 HEADLINE_TOTAL = re.compile(r"(\d+) pair-levels are separated by that fallback\s+alone")
 HEADLINE_LIST = re.compile(r"in categories §7\.5 does not cover \(([^)]*)\)")
 HEADLINE_ITEM = re.compile(r"(P\d\d)\s+(\d+)")
+# The whole parenthetical, so `findall` cannot pick items out of surrounding prose
+# (round M, finding 1). `\s` rather than a literal space: the list wraps a line.
+HEADLINE_ITEM_LIST = re.compile(r"\s*P\d\d\s+\d+(?:,\s*P\d\d\s+\d+)*\s*")
 GAP = re.compile(r"(P\d\d) is ([\w-]+)(?: pair-levels)? above")
 VERDICT_ABOVE = re.compile(r"^([\w-]+) ABOVE$")
 # Anchored, like VERDICT_ABOVE, for round L finding 1: `startswith("at floor")`
@@ -238,10 +257,21 @@ def declared(text: str | None = None) -> dict:
                 f"the {name} occurs {hits} times, expected exactly 1 -- either the paragraph "
                 "was reworded and this test stopped checking it, or an earlier copy would "
                 "satisfy the check while the real one stays false (round J, finding 2)")
+    # Round M, finding 1: `HEADLINE_ITEM.findall` picks items out of the
+    # parenthetical and ignores everything between them, so
+    # `(... P12 30; P04 sits at its observed floor)` passed with the table
+    # byte-identical -- round G's finding 1 riding inside the second thing this
+    # file calls checked. The parenthetical must be items and nothing else.
+    listed = HEADLINE_LIST.search(text).group(1)
+    if not HEADLINE_ITEM_LIST.fullmatch(listed):
+        raise AssertionError(
+            f"the headline's per-category list carries text that is not a `Pnn count` item: "
+            f"{listed!r} -- this list is checked, so a claim cannot ride inside it "
+            "(round M, finding 1)")
     return {
         "rows": rows,
         "headline_total": int(HEADLINE_TOTAL.search(text).group(1)),
-        "headline": {c: int(n) for c, n in HEADLINE_ITEM.findall(HEADLINE_LIST.search(text).group(1))},
+        "headline": {c: int(n) for c, n in HEADLINE_ITEM.findall(listed)},
         "gaps": GAP.findall(text),
         # From this same text, via the module docstring only: the file's code names
         # every category in NAMED_COMPONENTS, which is not a claim about floors.
@@ -287,7 +317,18 @@ def disagreements(stated: dict, real: dict[str, dict]) -> list[str]:
             if row[field] != got[field]:
                 problems.append(f"{category}.{field}: declared {row[field]!r}, measured {got[field]!r}")
         gap = got["now"] - got["floor"]
-        at_floor = bool(AT_FLOOR_CELL.match(row["verdict"]))
+        cell = AT_FLOOR_CELL.match(row["verdict"])
+        at_floor = bool(cell)
+        # Round M, finding 2: the anchor admitted `, forced` and then compared it
+        # to nothing, so it could be added to P06/P09 or removed from P05 with
+        # every test green. `forced` is a claim -- the classifier uses it for the
+        # rows whose programs sit on a single value -- and it is checkable.
+        if at_floor and bool(cell.group(1)) != (got["values"] == 1):
+            problems.append(
+                f"{category}: verdict {row['verdict']!r} says "
+                f"{'forced' if cell.group(1) else 'not forced'}, but the category has "
+                f"{got['values']} value(s) -- forced means the programs sit on one value "
+                "(round M, finding 2)")
         if not at_floor and not VERDICT_ABOVE.match(row["verdict"]):
             problems.append(
                 f"{category}: verdict {row['verdict']!r} is neither 'at floor'/'at floor, forced' "
@@ -500,6 +541,38 @@ class DeclaredFloors(unittest.TestCase):
         with self.assertRaises(AssertionError) as caught:
             declared(doubled)
         self.assertIn("the headline total occurs 2 times", str(caught.exception))
+
+    def test_prose_inside_the_headline_list_is_reported(self) -> None:
+        """Control: round M finding 1. `HEADLINE_ITEM.findall` picked items out of
+        the parenthetical and ignored the rest, so appending
+        `; P04 sits at its observed floor` inside it passed with the table
+        byte-identical -- round G's finding 1 in the second checked column.
+        """
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        hit = HEADLINE_LIST.search(text)
+        self.assertIsNotNone(hit)
+        for extra in ("; P04 sits at its observed floor", " which is at its floor"):
+            perturbed = text[:hit.end(1)] + extra + text[hit.end(1):]
+            ast.parse(perturbed)
+            with self.assertRaises(AssertionError) as caught:
+                declared(perturbed)
+            self.assertIn("carries text that is not a `Pnn count` item", str(caught.exception))
+
+    def test_a_forced_token_that_contradicts_the_value_count_is_reported(self) -> None:
+        """Control: round M finding 2. `, forced` was admitted by the anchored cell
+        and compared to nothing, so it could be added to a two-value row or removed
+        from a one-value row with every test green.
+        """
+        real, stated = measured(), declared()
+        two = next(c for c, r in stated["rows"].items()
+                   if AT_FLOOR_CELL.match(r["verdict"]) and real[c]["values"] != 1)
+        one = next(c for c, r in stated["rows"].items()
+                   if AT_FLOOR_CELL.match(r["verdict"]) and real[c]["values"] == 1)
+        for victim, cell in ((two, "at floor, forced"), (one, "at floor")):
+            perturbed = dict(stated, rows=dict(stated["rows"]))
+            perturbed["rows"][victim] = dict(stated["rows"][victim], verdict=cell)
+            self.assertTrue(any("forced means the programs sit on one value" in p
+                                for p in disagreements(perturbed, real)), (victim, cell))
 
     def test_a_duplicated_headline_list_is_reported(self) -> None:
         """Control: round L finding 2 -- the exactly-once guard covers two patterns
