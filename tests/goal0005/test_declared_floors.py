@@ -67,7 +67,12 @@ not above its floor; a record whose category drifted from the corpus; a docstrin
 naming a category the table does not; a table that stops parsing; and **a table one
 row short**.
 
-The last four are round L's findings 1, 5, 2 and 7. Three of them existed as
+The verdict-cell, five-field, headline-list and row-short controls answer round L's
+findings 1, 5, 2 and 7; the forced-token and headline-prose controls answer round
+M's findings 2 and 1; the duplicated-list-item control answers round N's finding 1.
+They are named rather than counted because the positional form of this sentence went
+stale in the commit that added two items to the list above and did not revisit it
+(N-3). Of round L's four, three existed as
 branches with no control: the field loop was pinned only at `now`, the exactly-once
 guard covered two patterns and only the total was controlled, and `MINIMUM_ROWS`
 was pinned only at "no table at all", so 7 -> 6 passed. Each was measured failing
@@ -125,6 +130,19 @@ Not covered, as freeze §2 requires stating:
   `programs;` -- is prose to `ROW`, and what it may then claim is bounded by the
   accounting invariant rather than by the table. A second headline anywhere is
   still caught by the exactly-once guard.
+* **which meaning of `forced` the checked token carries** (round N, finding 2).
+  This file compares it to `values == 1` -- one **observed** value -- and the
+  message says so. The records define the word by **reachability**: D-3 and E-3 in
+  `oracle/0005/AC-STATUS.md` read "forced" as one *reachable* value, so that every
+  same-category pair collides however the corpus is written, and the classifier's
+  own P05 paragraph says its single value "was not reached by four attempts, not
+  that it is unreachable". `forced => values == 1` holds under both readings;
+  `values == 1 => forced` holds only under the observed one. Round N built the state
+  that separates them -- P06 rebalanced onto a single value, table and headline told
+  truthfully -- and this check then demands `, forced` on a category the committed
+  corpus shows reaching two values. So the token is checked as an **observed** claim,
+  which makes it close to redundant with the `values` column; the reachability
+  argument for P05 and P12 lives in the prose this list already declares unchecked.
 * the numeric gap branch (round K finding 5). Both committed gaps are words, so
   `token.isdigit() and token.isascii()` never runs in the gate and has no control;
   the behaviour was verified by hand -- `12` accepted, `١٢`, `¹²`, `12th` and `-12`
@@ -268,6 +286,18 @@ def declared(text: str | None = None) -> dict:
             f"the headline's per-category list carries text that is not a `Pnn count` item: "
             f"{listed!r} -- this list is checked, so a claim cannot ride inside it "
             "(round M, finding 1)")
+    # Round N, finding 1: the list admitted a repeated id, and the dict below keeps
+    # the LAST of them, so a false item placed FIRST -- where a reader sees it --
+    # passed with the table byte-identical, while the reversed order was caught.
+    # That is J-3's mechanism, which the table has guarded since `9e1f027f`, in the
+    # list round M closed for prose but not for repetition.
+    repeated = sorted(c for c, n in Counter(
+        c for c, _ in HEADLINE_ITEM.findall(listed)).items() if n > 1)
+    if repeated:
+        raise AssertionError(
+            f"the headline's per-category list names {repeated} more than once -- a later "
+            "item silently replaces an earlier one, so a false visible item could go unread "
+            "(round N, finding 1)")
     return {
         "rows": rows,
         "headline_total": int(HEADLINE_TOTAL.search(text).group(1)),
@@ -573,6 +603,28 @@ class DeclaredFloors(unittest.TestCase):
             perturbed["rows"][victim] = dict(stated["rows"][victim], verdict=cell)
             self.assertTrue(any("forced means the programs sit on one value" in p
                                 for p in disagreements(perturbed, real)), (victim, cell))
+
+    def test_a_duplicated_headline_list_item_is_reported(self) -> None:
+        """Control: round N finding 1 -- the list admitted a repeated id and the
+        **last** won, so a false item placed first passed with the table
+        byte-identical. The reversed order was caught, which is what made the
+        mechanism plain: it is J-3's, in the list M-1 closed for prose.
+
+        The duplicate goes in place inside the parenthetical, for the reason K-1
+        records: a perturbation appended outside it fails in `ast.parse` instead of
+        at the guard, and the control then passes for the wrong reason.
+        """
+        text = CLASSIFIER.read_text(encoding="utf-8")
+        hit = HEADLINE_LIST.search(text)
+        self.assertIsNotNone(hit)
+        first = HEADLINE_ITEM.search(hit.group(1))
+        self.assertIsNotNone(first)
+        perturbed = text[:hit.start(1)] + f"{first.group(1)} 18, " + text[hit.start(1):]
+        ast.parse(perturbed)
+        with self.assertRaises(AssertionError) as caught:
+            declared(perturbed)
+        self.assertIn("more than once", str(caught.exception))
+        self.assertIn(first.group(1), str(caught.exception))
 
     def test_a_duplicated_headline_list_is_reported(self) -> None:
         """Control: round L finding 2 -- the exactly-once guard covers two patterns

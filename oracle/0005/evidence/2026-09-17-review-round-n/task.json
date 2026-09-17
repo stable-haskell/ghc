@@ -1,0 +1,77 @@
+{
+ "acceptance_criteria": [
+  "a final report listing each finding with severity (freeze \u00a71), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+  "an explicit list of what was not covered",
+  "counts of CRITICAL and HIGH, bounded by coverage"
+ ],
+ "allow_paths": [
+  "/private/tmp/goal0005-round-n/"
+ ],
+ "base_commit": "092c771c",
+ "branch": "agent/grok/goal0005-round-n",
+ "deny_paths": [
+  "goals/",
+  "docs/adr/",
+  "docs/testing/",
+  "oracle/",
+  "state/",
+  "MANIFEST.json",
+  "SHA256SUMS",
+  ".cache/",
+  ".gcroots/",
+  "the main working tree (read-only)"
+ ],
+ "environment_deny_patterns": [
+  "*TOKEN*",
+  "*SECRET*",
+  "*KEY*",
+  "AWS_*",
+  "SSH_AUTH_SOCK"
+ ],
+ "expected_commits": 0,
+ "goal_id": "0005",
+ "immutable_interfaces": [
+  "JSTG v2 (docs/spec/JSTG-V2.md)",
+  "RTS ABI (ghcjvm.rts.Abi)",
+  "oracle/0005/expected/",
+  "freeze docs/testing/GOAL-0005-FREEZE.md"
+ ],
+ "network_policy": "disabled",
+ "non_goals": [
+  "no patches, commits, tags, merges, pushes or stashes",
+  "no goal, ADR, freeze or expected-output edits",
+  "no further agents",
+  "no acceptance verdict: the governor decides"
+ ],
+ "objective": "Goal 0005 freeze \u00a75 review round N: round M (88b29e23) was clean over every acceptance criterion and round L (938ac3fb) before it, but 092c771c changed tests/goal0005/, one \u00a75 source path above M's pin, so \u00a75 requires one further round covering it against EVERY acceptance criterion, AC1-AC9; that round and M are then the pair. This chain has a signature defect -- a false floor claim that has recurred FIVE times, each time where the previous instrument did not read. Two commits ago it was closed in the verdict cell by anchoring it; this pin closes it in the headline's per-category parenthetical, which findall had been picking items out of while ignoring everything between them. Ask first whether it has moved again: anywhere a Pnn and a number can sit, try to state a false floor position that passes with the table byte-identical. Then test both repairs (can prose get past HEADLINE_ITEM_LIST? is `forced <=> values == 1` sound or merely true today?), the two declarations refreshed rather than repaired, and continue the AC-STATUS sweep -- two independent sweeps have now found ten record defects there. Grade by the artifact; thirteen rounds of findings have all been MEDIUM or below with none touching a shipped result. Prefer running over reading where a claim is load-bearing, and report with freeze \u00a71 severities. Range: c25ab89c..092c771c.",
+ "report_path": "/private/tmp/goal0005-round-n/REPORT.md",
+ "required_reading": [
+  "AGENTS.md",
+  "goals/0005-strict-end-to-end-subset.md",
+  "docs/testing/GOAL-0005-FREEZE.md",
+  "USAGE.md",
+  "docs/operations/REVIEW-CHECKLIST.md",
+  "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+ ],
+ "required_tests": [
+  "any reproduction runs only in /private/tmp/goal0005-round-n/wt, detached at 092c771c, one heavy job at a time"
+ ],
+ "resource_budget": {
+  "max_log_bytes": 104857600,
+  "max_model_tokens": null,
+  "max_processes": 8,
+  "max_worktree_bytes": 21474836480,
+  "no_output_seconds": 1200,
+  "retry_count": 1,
+  "wall_seconds": 14400
+ },
+ "role": "adversarial-reviewer",
+ "run_id": "goal0005-round-n",
+ "schema_version": 1,
+ "stop_conditions": [
+  "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+  "the main tree would be modified",
+  "the wall-clock budget is exhausted"
+ ],
+ "worktree": "/private/tmp/goal0005-round-n/wt"
+}
