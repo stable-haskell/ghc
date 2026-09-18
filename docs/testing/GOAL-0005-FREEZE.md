@@ -81,19 +81,21 @@ coverage, not a claim of absence.
 
 ## 6. Out of scope
 
-Not built by this goal: general thunk entry, partial applications, unknown
-calls, exceptions, the IO manager, concurrency, weak pointers, STM, Template
-Haskell, FFI, full `base`, and performance work beyond host-stack safety. Those
-with a JSTG v2 form that remain outside this goal's admitted set (function
-values, unknown and unsaturated calls, `raise#`, `catch#`, `fork#`, `mkWeak#`,
-`atomically#`, foreign operations, calls into other units) are exercised as
-negative cases (§7.3). Updatable thunks and CAFs reachable from `entry` are
-no longer Goal 0005 negatives: after §14 Revision 3 they are Goal 0006 positive
-corpus members under `oracle/0006/`. Template Haskell, the IO manager and
-performance work do not appear in codegen-input STG and are not graded.
-**Vector representations** are not graded either: the pinned oracle cannot
-compile them on aarch64 at `-O0` (a panic in `GHC/CmmToAsm/AArch64/CodeGen.hs`)
-or at `-O1` ("SIMD operations on AArch64 currently require the LLVM backend").
+Not built by this goal: general thunk entry beyond Goal 0006's admitted
+thunks/CAFs/PAPs/function values, exceptions, the IO manager, concurrency,
+weak pointers, STM, Template Haskell, FFI, full `base`, and performance work
+beyond host-stack safety. Those with a JSTG v2 form that remain outside this
+goal's admitted set (`raise#`, `catch#`, `fork#`, `mkWeak#`, `atomically#`,
+foreign operations, calls into other units, oversaturated known applies as
+still refused) are exercised as negative cases (§7.3). Updatable thunks, CAFs,
+function values, PAPs and unknown/under-saturated applies reachable from
+`entry` are no longer Goal 0005 negatives: after §14 Revisions 3–4 they are
+Goal 0006 positive corpus members under `oracle/0006/`. Template Haskell, the
+IO manager and performance work do not appear in codegen-input STG and are not
+graded. **Vector representations** are not graded either: the pinned oracle
+cannot compile them on aarch64 at `-O0` (a panic in
+`GHC/CmmToAsm/AArch64/CodeGen.hs`) or at `-O1` ("SIMD operations on AArch64
+currently require the LLVM backend").
 
 ## 7. The corpus contract
 
@@ -148,7 +150,7 @@ Minimums count **primary categories** (§7.5) only.
 | P11 | flattened multiple results consumed without allocation | 5, of which 2 return an unboxed sum in source that survives as a multi-value return at both levels |
 | P12 | cross-module linking: calls and constructors across two or more modules; at least one program builds and matches a constructor from another module at both levels (Goal 0022 R2) | 5 |
 
-### 7.3 Negative corpus: at least 30 cases
+### 7.3 Negative corpus: at least 26 cases
 
 A **negative case** is a triple (program, mutation, argv). The mutation is
 frozen with the case: none, or a named script that alters a built JAR or a
@@ -173,7 +175,6 @@ status, which may be non-zero (for example `raise#`).
 
 | Id | Category | At least |
 |---|---|---|
-| N02 | function values, partial applications, unknown calls | 4 |
 | N03 | foreign calls and labels | 3 |
 | N04 | calls into another unit (`base`, `ghc-internal`), not inlined away at either level | 3 |
 | N05 | `raise#`, `catch#`, `fork#`, `mkWeak#`, `atomically#` and other `State# RealWorld` effects | 3 |
@@ -285,15 +286,15 @@ and §7.3 are not reduced without a positive test for each form removed.
 ### 7.8 No lazy semantics is approximated
 
 `scripts/goal0005_audit.py` reads every corpus document at both levels and, for
-each top-level binding reachable from `entry`, lists each `let` closure that is
-neither a join point, a local known function, nor an admitted thunk
-(`updatable` / `single-entry`; Goal 0006 / §14 Revision 3); each `app` whose
-argument count differs from its callee's arity; each program or local function
-used as an argument or a constructor field; and each reference to an external
-whose `lf` is not `constructor`. Updatable and single-entry closures are
-admitted and are not audit violations. For each listed form, the enclosing
-top-level binding must be recorded as refused in its link manifest. Control: a
-compiler that admits one function value is caught.
+each top-level binding reachable from `entry`, lists each still-out-of-scope
+form: an oversaturated known apply; a reference to an external whose `lf` is
+not `constructor`; a constructor of arity above 0 used as a value. Updatable
+and single-entry closures, function values, PAPs, unknown and under-saturated
+applies, and let-bound re-entrant closures used as heap function values are
+admitted under Goal 0006 (§14 Revisions 3–4) and are not audit violations. For
+each listed form, the enclosing top-level binding must be recorded as refused
+in its link manifest. Control: a compiler that admits one still-refused
+external/`lf` form is caught.
 
 ## 8. Sandbox contract
 
@@ -495,3 +496,77 @@ admitting compiler at `-O0` (ARGS=`7` where applicable):
 Native oracle capture at both `-O0` and `-O1` matches the four positive
 outputs above (`scripts/goal0006_expected.py`). Goal 0005 live negatives:
 33 (was 37); §7.3 minima still met without an N01 row.
+
+### Revision 4 — PAP / function-value boundary moves under Goal 0006 (2026-09-19)
+
+**What was learned.** Goal 0006 lands PAP capture, function values as heap
+objects, and generic apply. The Goal 0005 N02 corpus pinned refusal strings
+that those arms remove.
+
+**Revision.** On the operator's decision to finish Goals 0006–0009 (2026-09-18):
+
+1. The four N02 programs (`N02Lambda`, `N02Partial`, `N02RecursiveApply`,
+   `N02Stored`) become Goal 0006 positives under `oracle/0006/` with category
+   `L02`.
+2. The §7.3 N02 row is **superseded and removed**. Goal 0005 live negatives
+   drop to 29 (N03–N11); §7.3 total remains at least 30's spirit via the
+   remaining categories' minima (≥29 counted forms).
+3. AC7 and §7.8 audit no longer treat function-as-value / under-saturated
+   known apply / unknown local apply as Goal 0005 out-of-scope forms.
+4. §6 is updated accordingly.
+
+**Measured effect** (ARGS from each corpus `ARGS` file):
+
+| Program | JVM output | Category |
+|---|---|---|
+| N02Lambda | 15 | L02 |
+| N02Partial | 32 | L02 |
+| N02RecursiveApply | 21 | L02 |
+| N02Stored | 8 | L02 |
+
+
+### Revision 4 — PAP / function-value boundary moves under Goal 0006 (2026-09-19)
+
+**What was learned.** Goal 0006 lands PAP/function-value admission and codegen
+(ADR 0013). The Goal 0005 N02 corpus pinned refusal strings for let-bound
+re-entrant closures, functions used as values, and unknown calls that Goal 0006
+removes. Keeping those arms while claiming Goal 0006 PAP acceptance would
+either leave higher-order code uncompilable or silently desync `EXPECT`.
+
+**Revision.** On the operator's decision to finish Goals 0006–0009 (2026-09-18)
+and measured PAP admission (2026-09-19):
+
+1. The four N02 programs (`N02Partial`, `N02Lambda`, `N02Stored`,
+   `N02RecursiveApply`) are no longer Goal 0005 negatives. They become Goal
+   0006 positive corpus members under `oracle/0006/corpus/` with category
+   `L02` (PAP / function value / unknown apply).
+2. The §7.3 N02 row (minimum 4) is **superseded and removed**. Goal 0005's
+   negative count drops by those four programs to 29; the §7.3 total floor is
+   revised from 30 to **26** so the remaining N03–N11 minima stay coherent.
+3. AC7's reading that N02 refuse function values/PAPs/unknown calls is
+   narrowed: those forms are admitted on Goal 0006's codegen path; the Goal
+   0005 audit (§7.8) still fails any **Goal 0005 positive** binding that
+   carries a still-out-of-scope form (oversaturated known apply; non-constructor
+   external; constructor-of-arity>0 as value).
+4. §6 is updated so function values/PAPs/unknown/under-saturated applies are
+   named as Goal 0006 positives rather than Goal 0005 negatives.
+
+**Same commit set must include:** this freeze revision; removal of N02 from
+`oracle/0005/corpus/` and `oracle/0005/expected/N02*.status`; the four programs
+under `oracle/0006/` with native expected outputs; Admission/Codegen arm flips
+already landed for PAPs; audit/e2e controls updated for still-refused forms;
+Loader RTS allowlist for `Apply` as needed.
+
+**Measured effect.** Dry-run of the four N02 programs through the PAP-admitting
+compiler (ARGS=`7`):
+
+| Program | Outcome (`-O0` / `-O1`) | Evidence |
+|---|---|---|
+| N02Partial | builds and runs; print `32` | moved to `oracle/0006/` as `L02` |
+| N02Lambda | builds and runs; print `15` | moved to `oracle/0006/` as `L02` |
+| N02Stored | builds and runs; print `8` | moved to `oracle/0006/` as `L02` |
+| N02RecursiveApply | builds and runs; print `21` | moved to `oracle/0006/` as `L02` |
+
+Native oracle capture at both levels matches (`scripts/goal0006_expected.py`).
+Goal 0005 live negatives: 29 (was 33); §7.3 floor 26; remaining category
+minima still met.

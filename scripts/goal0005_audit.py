@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0005 audit: no out-of-scope form is approximated (freeze §7.8; §14 rev 3).
+"""Goal 0005 audit: no out-of-scope form is approximated (freeze §7.8; §14 rev 4).
 
 For every top-level binding reachable from `entry`, at each level, it lists
 the forms this goal does not implement:
 
-* a `let` closure that is neither a join point nor a local known function
-  and is not an admitted thunk (updatable/single-entry; Goal 0006 / §14 rev 3);
-* an `app` whose argument count differs from its callee's arity (a program
-  function, a local known function, or an external with a recorded arity);
-* a program function or a local function used as an argument or a constructor
-  field;
+* an oversaturated known apply (more arguments than the callee's arity);
+* a constructor of arity above 0 used as a value;
 * a reference to an external whose `lf` is not `constructor`.
 
-Updatable and single-entry closures (thunks/CAFs) are admitted under Goal 0006
-and are not audit violations. Function values, unknown calls, and unsaturated
-applies remain out of scope until a further §14 revision.
+Updatable/single-entry closures, function values, PAPs, unknown and
+under-saturated applies, and let-bound re-entrant closures used as heap
+function values are admitted under Goal 0006 (§14 Revisions 3–4) and are not
+audit violations.
 
 A binding with any such form must be recorded as `refused` in its module's
 link manifest. The audit prints every binding that is not, and exits 1.
@@ -57,8 +54,10 @@ def lazy_forms(prog, key: str) -> list[str]:
     name = json.loads(key).get("name")
     if rhs["kind"] != "closure":
         for a in rhs["args"]:
-            if "var" in a and is_function(prog, a["var"], set()):
-                forms.append(f"{name}: function {a['var'].get('name')} in a constructor field")
+            if "var" in a and constructor_arity(prog, canonical(a["var"])) > 0:
+                forms.append(
+                    f"{name}: constructor {a['var'].get('name')} with arity above 0 used as a value"
+                )
         return forms
     walk = classify.Walk(prog)
     walk.local_known_functions(rhs["body"])
@@ -102,7 +101,8 @@ def lazy_forms(prog, key: str) -> list[str]:
                 if ext["lf"] != "constructor":
                     forms.append(f"{name}: reference to external {f.get('name')} with lf {ext['lf']}")
                 want = ext["arity"]
-            if want is not None and n != want and not (want == 0 and n == 0):
+            # Under-saturation is admitted (PAP); only oversaturation remains out of scope.
+            if want is not None and n > want:
                 forms.append(f"{name}: {f.get('name')} applied to {n} arguments, arity {want}")
             for a in e["args"]:
                 arg(a)
@@ -118,14 +118,9 @@ def lazy_forms(prog, key: str) -> list[str]:
                 visit(alt["rhs"])
         elif k in ("let", "let-no-escape"):
             for b in e["binds"]:
-                bkey = canonical(b["binder"]["id"])
                 r = b["rhs"]
                 if r["kind"] == "closure":
-                    if r["update"] in ("updatable", "single-entry"):
-                        # Admitted thunk (Goal 0006 / freeze §14 rev 3).
-                        pass
-                    elif k == "let" and bkey not in lkf:
-                        forms.append(f"{name}: let-bound closure {b['binder']['id'].get('name')} is not a local known function")
+                    # Thunks and escaping re-entrant function values are Goal 0006.
                     visit(r["body"])
                 else:
                     for a in r["args"]:
@@ -139,14 +134,11 @@ def lazy_forms(prog, key: str) -> list[str]:
             return
         v = a["var"]
         vkey = canonical(v)
-        if vkey in local_arity and local_arity[vkey] > 0 and vkey not in joins:
-            forms.append(f"{name}: local function {v.get('name')} used as a value")
-        elif is_function(prog, v, set()):
-            forms.append(f"{name}: function {v.get('name')} used as a value")
-        elif constructor_arity(prog, vkey) > 0:
+        if constructor_arity(prog, vkey) > 0:
             forms.append(f"{name}: constructor {v.get('name')} with arity above 0 used as a value")
         elif vkey in prog.externals and prog.externals[vkey]["lf"] != "constructor":
             forms.append(f"{name}: reference to external {v.get('name')} with lf {prog.externals[vkey]['lf']}")
+        # Function values and local functions used as values are Goal 0006.
 
     visit(rhs["body"])
     return forms

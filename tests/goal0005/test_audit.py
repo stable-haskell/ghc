@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0005 freeze §7.8: the lazy-semantics audit, with controls.
+"""Goal 0005 freeze §7.8: the out-of-scope-form audit, with controls.
 
 Programs from the frozen Goal 0022 corpus, read as regression inputs, are
 compiled by the frontend and the compiler at both levels. A Goal 0005-shaped
 positive program (`S07Data`), N01Thunk (admitted thunks under §14 rev 3), and
-N02Unknown (still refused for function values) give no violation when their
-manifests record refusals as the compiler emits them. The controls also flip
-every `refused` binding in manifests to `function`, which is what a compiler
-that admitted a still-refused form would record: the audit must report the
-function value (N02Unknown).
+N02Unknown (admitted function values under §14 rev 4) give no violation when
+their manifests record the compiler's verdicts. The control flips every
+`refused` binding in N03Foreign's manifests to `function`, which is what a
+compiler that admitted a still-refused foreign form would record: the audit
+must report the non-constructor external.
 
 Run through `make goal0005-tests`, inside `nix develop`, after `make frontend jvm`.
 """
@@ -93,10 +93,13 @@ class Audit(unittest.TestCase):
                 docs, manifests = self.program(name)
                 self.assertEqual(audit.audit(f"{name}.entry", docs, manifests), [])
 
-    def test_an_admitted_function_value_is_reported(self) -> None:
-        docs, manifests = self.program("N02Unknown")
-        violations = audit.audit("N02Unknown.entry", docs, flipped(manifests))
-        self.assertTrue(any("used as a value" in v for v in violations), violations)
+    def test_an_admitted_still_refused_form_is_reported(self) -> None:
+        docs, manifests = self.program("N03Foreign")
+        violations = audit.audit("N03Foreign.entry", docs, flipped(manifests))
+        self.assertTrue(
+            any("lf" in v or "foreign" in v or "external" in v for v in violations),
+            violations,
+        )
 
 
 if __name__ == "__main__":
