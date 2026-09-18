@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0005",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -78,7 +78,7 @@
       "id": "0005",
       "slug": "strict-end-to-end-subset",
       "title": "Compile a Strict, Prelude-Light Haskell Subset End to End",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0002",
         "0003",
@@ -88,15 +88,15 @@
       ],
       "goal_file": "goals/0005-strict-end-to-end-subset.md",
       "prompt_file": "goal-prompts/0005-strict-end-to-end-subset.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-09-14"
+      "completion_commit": "a1fe744e",
+      "artifact_manifest": "oracle/0005/AC-STATUS.md",
+      "updated_at": "2026-09-18"
     },
     {
       "id": "0006",
       "slug": "lazy-closures-paps-blackholes-cafs",
       "title": "Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0005"
       ],
@@ -104,7 +104,7 @@
       "prompt_file": "goal-prompts/0006-lazy-closures-paps-blackholes-cafs.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-18"
     },
     {
       "id": "0007",

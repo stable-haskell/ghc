@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8838,
+  "file_count": 8849,
   "files": [
     {
       "path": ".envrc",
@@ -896,13 +896,13 @@
     },
     {
       "path": "goals/0005-strict-end-to-end-subset.md",
-      "bytes": 10315,
-      "sha256": "93849dda7aedd25f807728d6e833bffb2f81ca9823ac816a18e48b9e8ef81947"
+      "bytes": 26663,
+      "sha256": "2d6fbe8e24fa6b21cbf5309757b026c9fe27d6347d12360953184626c8ff8046"
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
-      "bytes": 9386,
-      "sha256": "5feafa10e0c26f9a3fd590ccb6779333c70c33603f15d1aeab770c43c1b9d0a2"
+      "bytes": 9384,
+      "sha256": "700d1b811a2f2e150cfa513415bf4637f488b2a7b79bb401a7285865d26180bd"
     },
     {
       "path": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
@@ -987,7 +987,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3436,
-      "sha256": "8020dface8fbd6088412d3a18434bbcc30493c9a2a131c1459731d5dca82759b"
+      "sha256": "85458c610ab53685cf6075b2ff0e986f6b108cd4117ab5c24c8ef9215df81714"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -36216,8 +36216,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 210894,
-      "sha256": "93490987b2b942e35589540f028e8f3e81496f2534f70575e6eedcfa8d581fb5"
+      "bytes": 214039,
+      "sha256": "013ca994af331bc416820c0c6b30e840b78f22c3a1282d5f3bc8434a72197a74"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38893,6 +38893,61 @@
       "path": "oracle/0005/evidence/2026-09-17-review-round-n/task.json",
       "bytes": 3522,
       "sha256": "4b6acc4136ab5ada96cbc88dfe22c8d359103ff83d2f1b685ca5b85c06bf75c8"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/README.md",
+      "bytes": 4501,
+      "sha256": "f739e9069f3e6eefbc01ed93e87478660b7b7e8df6a1814388af84e190ad0e25"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/adapter-tests.log",
+      "bytes": 7142,
+      "sha256": "9bb163fc12889e3403596f0f3bd82e6ae2bd84f6cccea257616224b9ef1f1f05"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/check-report.exit",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/check-report.log",
+      "bytes": 1234,
+      "sha256": "8dbc830ed8224deeba967430eff6538ed01b7d3c1af30570d88e376c634c6b35"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/e2e.log",
+      "bytes": 9246,
+      "sha256": "7391d06afe523ac832634519601ed28759222eb109caa2e6ebaf9e15c63e0810"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/goal0005-tests.log",
+      "bytes": 32174,
+      "sha256": "eb34d0fe687bc6aedfd40019f1c4597970dce4d6454f58fda50947287ca5eb4f"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/jstg2-tests.log",
+      "bytes": 6768,
+      "sha256": "23f88d5e543999d125a849f1c7f3eb512ee1b5c30190dae3a4b984bd57e12816"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-clean-checkout/native-ghc-recipe.log",
+      "bytes": 122985,
+      "sha256": "683e9b5bac6ef668f1968df4d8420997397407c02da0fe769bd995e93e0f879c"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-completion-gate/REPORT.md",
+      "bytes": 1807,
+      "sha256": "32094135a82d3eb333d31a21d8a5e3a42918d14ac99c496b02b05466fdc39ec9"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-completion-gate/ready.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-completion-gate/ready.log",
+      "bytes": 483805,
+      "sha256": "9c7197bacc9f58af8f432a7f39d903ed5669206adfd728073be6d6a1369a99f2"
     },
     {
       "path": "oracle/0005/evidence/2026-09-18-determinism/README.md",
@@ -42566,8 +42621,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12091,
-      "sha256": "222208e7e785967f6e6aad1d440e318d5a194443a9a81ab2d1b619894f8c821e"
+      "bytes": 12117,
+      "sha256": "8de0e740ec47183836235ae09a506cdbbf9d2976d00c34350d90bc10779437b7"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -42771,8 +42826,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 17801,
-      "sha256": "25e270009956657e61198f57ac1e12d0c37cbc6f8b2c11bd1306923b8a180d81"
+      "bytes": 17977,
+      "sha256": "4e9acae35e7afd2fafb27d45b0b1a98df8b97bfc4093bea683da4b1d938b4433"
     },
     {
       "path": "tests/foundation/test_oracle.py",

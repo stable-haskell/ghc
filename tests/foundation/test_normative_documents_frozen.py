@@ -170,10 +170,12 @@ NORMATIVE_DOCS = {
     # review round A finding 3: the P04 predicate names one case expression.
     # No acceptance criterion changes. Was 06128cc8d7592d9f.
     "docs/testing/GOAL-0005-FREEZE.md": "3e420157026b5b66",
-    # 2026-09-14: activation. Only "Status: ready"->"active" changed; the
-    # acceptance criteria are byte-identical to the text pinned at dbb310ba.
-    # Was b565544293551576.
-    "goals/0005-strict-end-to-end-subset.md": "36fb1f2b9064802b",
+    # 2026-09-18: completion (freeze section 13 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # 1f3a2084037dbfdf, heading included, at c25ab89c and here).
+    # Was 36fb1f2b9064802b (activation), b565544293551576 before that.
+    "goals/0005-strict-end-to-end-subset.md": "97fe278f82e9bbf2",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

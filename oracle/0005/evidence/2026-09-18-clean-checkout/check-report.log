@@ -1,0 +1,25 @@
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                FAIL (rc=2)
+  backend-tests                                PASS
+  foundation-tests                             PASS
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  PASS
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            FAIL (rc=2)
+  jstg2-tests                                  PASS
+  goal0005-tests                               PASS
+  e2e                                          PASS
+
+check-report: 19/21 passed, 2 failed
+logs: /tmp/nix-shell.k2j09e/tmp.MSwjCZC1eB
+make: *** [Makefile:118: check-report] Error 1

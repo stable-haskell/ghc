@@ -1,0 +1,313 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar
+test_a_number_one_off_is_reported (test_ac6_count.AC6Count.test_a_number_one_off_is_reported)
+Control: the comparison can fail. ... ok
+test_a_path_list_that_stops_parsing_is_reported (test_ac6_count.AC6Count.test_a_path_list_that_stops_parsing_is_reported)
+Control: a degraded list raises rather than matching nothing. ... ok
+test_dropping_a_path_changes_the_count (test_ac6_count.AC6Count.test_dropping_a_path_changes_the_count)
+Control: the count actually depends on the path list it is given. ... ok
+test_every_path_it_counts_over_has_existed (test_ac6_count.AC6Count.test_every_path_it_counts_over_has_existed)
+Control: a path this test counts over must be one git has actually seen. ... ok
+test_the_rows_own_controls_reproduce (test_ac6_count.AC6Count.test_the_rows_own_controls_reproduce)
+The row names 12, 13 and 14 at three earlier pins; the method must reproduce each. ... ok
+test_the_rows_pin_is_real_history (test_ac6_count.AC6Count.test_the_rows_pin_is_real_history) ... ok
+test_the_stated_count_matches_git_over_the_freezes_own_path_list (test_ac6_count.AC6Count.test_the_stated_count_matches_git_over_the_freezes_own_path_list) ... ok
+test_an_admitted_function_value_is_reported (test_audit.Audit.test_an_admitted_function_value_is_reported) ... ok
+test_an_admitted_thunk_is_reported (test_audit.Audit.test_an_admitted_thunk_is_reported) ... ok
+test_refused_forms_and_a_positive_program_give_no_violation (test_audit.Audit.test_refused_forms_and_a_positive_program_give_no_violation) ... ok
+test_an_inherited_environment_lets_the_splice_see_it (test_build_env.BuildEnvironment.test_an_inherited_environment_lets_the_splice_see_it)
+Control. ... ok
+test_the_capture_build_does_not_see_the_variable (test_build_env.BuildEnvironment.test_the_capture_build_does_not_see_the_variable) ... ok
+test_the_driver_build_does_not_see_the_variable (test_build_env.BuildEnvironment.test_the_driver_build_does_not_see_the_variable) ... ok
+test_a_match_is_bundled_and_replayed (test_bundle.Bundles.test_a_match_is_bundled_and_replayed) ... ok
+test_a_non_empty_bundle_directory_is_refused (test_bundle.Bundles.test_a_non_empty_bundle_directory_is_refused) ... ok
+test_a_planted_mismatch_is_bundled (test_bundle.Bundles.test_a_planted_mismatch_is_bundled) ... ok
+test_an_altered_output_is_not_reproduced (test_bundle.Bundles.test_an_altered_output_is_not_reproduced)
+Control. ... ok
+test_another_tool_set_is_refused (test_bundle.Bundles.test_another_tool_set_is_refused)
+Control. ... ok
+test_the_mismatch_replays_from_the_bundle_alone (test_bundle.Bundles.test_the_mismatch_replays_from_the_bundle_alone) ... ok
+test_boundaries (test_classify.LiteralMagnitude.test_boundaries) ... ok
+test_a_non_tail_call_inside_a_join_loop_is_found (test_classify.LoopBodies.test_a_non_tail_call_inside_a_join_loop_is_found) ... ok
+test_a_non_tail_call_inside_a_tail_loop_is_found (test_classify.LoopBodies.test_a_non_tail_call_inside_a_tail_loop_is_found) ... ok
+test_a_pure_join_loop_has_no_non_tail_call_in_its_body (test_classify.LoopBodies.test_a_pure_join_loop_has_no_non_tail_call_in_its_body)
+Control for the next test. ... ok
+test_a_pure_tail_loop_has_no_non_tail_call_in_its_body (test_classify.LoopBodies.test_a_pure_tail_loop_has_no_non_tail_call_in_its_body)
+Control for the next test. ... ok
+test_a_local_function_used_as_a_value_is_not_a_local_known_function (test_classify.Predicates.test_a_local_function_used_as_a_value_is_not_a_local_known_function)
+Control: a local function passed to another function disqualifies it. ... ok
+test_local_known_function_holds_for_non_tail_local_recursion (test_classify.Predicates.test_local_known_function_holds_for_non_tail_local_recursion) ... ok
+test_multi_value_return_holds_for_an_unboxed_tuple (test_classify.Predicates.test_multi_value_return_holds_for_an_unboxed_tuple) ... ok
+test_r2_does_not_hold_when_the_other_module_only_is_matched (test_classify.Predicates.test_r2_does_not_hold_when_the_other_module_only_is_matched)
+Control: the constructor is built in its own module and only matched across the boundary. ... ok
+test_r2_holds_when_one_module_builds_and_matches_another_modules_constructor (test_classify.Predicates.test_r2_holds_when_one_module_builds_and_matches_another_modules_constructor) ... ok
+test_self_recursion_holds_for_a_top_level_self_call_only (test_classify.Predicates.test_self_recursion_holds_for_a_top_level_self_call_only) ... ok
+test_a_document_whose_flags_differ_from_the_reference_is_refused (test_classify.Refusals.test_a_document_whose_flags_differ_from_the_reference_is_refused) ... ok
+test_the_pragma_scan_finds_options_in_any_case (test_classify.Refusals.test_the_pragma_scan_finds_options_in_any_case) ... ok
+test_a_literal_divisor_is_well_formed (test_classify.WellFormedness.test_a_literal_divisor_is_well_formed)
+Control. ... ok
+test_a_non_literal_divisor_is_reported (test_classify.WellFormedness.test_a_non_literal_divisor_is_reported) ... ok
+test_a_difference_elsewhere_does_not_count (test_classify.WithinCategory.test_a_difference_elsewhere_does_not_count)
+Control: a component P05's predicate does not name leaves the pair not distinct. ... ok
+test_a_named_component_difference_counts (test_classify.WithinCategory.test_a_named_component_difference_counts) ... ok
+test_a_primop_only_difference_is_the_declared_bound (test_classify.WithinCategory.test_a_primop_only_difference_is_the_declared_bound) ... ok
+test_every_category_names_vector_components (test_classify.WithinCategory.test_every_category_names_vector_components) ... ok
+test_a_continuation_that_needs_more_registers_is_refused (test_continuation_capacity.ContinuationCapacity.test_a_continuation_that_needs_more_registers_is_refused) ... ok
+test_the_join_point_form_names_the_join_point (test_continuation_capacity.ContinuationCapacity.test_the_join_point_form_names_the_join_point)
+Control. ... ok
+test_every_positive_program_passes_at_both_levels (test_corpus_differential.Corpus.test_every_positive_program_passes_at_both_levels) ... ok
+test_expected_outputs_distinguish_programs (test_corpus_differential.Corpus.test_expected_outputs_distinguish_programs)
+Control: a JAR that printed another program's output would fail the comparison. ... ok
+test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) ... ok
+test_every_category_meets_its_minimum_with_counted_programs_alone (test_counted_corpus.CountedCorpus.test_every_category_meets_its_minimum_with_counted_programs_alone) ... ok
+test_the_check_reports_a_category_one_program_short (test_counted_corpus.CountedCorpus.test_the_check_reports_a_category_one_program_short)
+Control: dropping one counted N10 case, which sits at its minimum, is reported. ... ok
+test_the_check_reports_a_total_one_short (test_counted_corpus.CountedCorpus.test_the_check_reports_a_total_one_short)
+Control. ... ok
+test_a_category_absent_from_the_table_is_reported (test_declared_floors.DeclaredFloors.test_a_category_absent_from_the_table_is_reported)
+Control: a category with collisions cannot silently drop out. ... ok
+test_a_count_one_off_is_reported (test_declared_floors.DeclaredFloors.test_a_count_one_off_is_reported)
+Control. ... ok
+test_a_docstring_naming_an_unstated_category_is_reported (test_declared_floors.DeclaredFloors.test_a_docstring_naming_an_unstated_category_is_reported)
+Control: the accounting invariant, which replaced the sentence parsers. ... ok
+test_a_duplicated_headline_is_reported (test_declared_floors.DeclaredFloors.test_a_duplicated_headline_is_reported)
+Control: round J finding 2 -- an earlier true copy disarmed the real one. ... ok
+test_a_duplicated_headline_list_is_reported (test_declared_floors.DeclaredFloors.test_a_duplicated_headline_list_is_reported)
+Control: round L finding 2 -- the exactly-once guard covers two patterns ... ok
+test_a_duplicated_headline_list_item_is_reported (test_declared_floors.DeclaredFloors.test_a_duplicated_headline_list_item_is_reported)
+Control: round N finding 1 -- the list admitted a repeated id and the ... ok
+test_a_duplicated_table_row_is_reported (test_declared_floors.DeclaredFloors.test_a_duplicated_table_row_is_reported)
+Control: round J finding 3 -- the last duplicate silently won. ... ok
+test_a_falsified_headline_is_reported (test_declared_floors.DeclaredFloors.test_a_falsified_headline_is_reported)
+Control: round D finding 3's locus. ... ok
+test_a_forced_token_that_contradicts_the_value_count_is_reported (test_declared_floors.DeclaredFloors.test_a_forced_token_that_contradicts_the_value_count_is_reported)
+Control: round M finding 2. `, forced` was admitted by the anchored cell ... ok
+test_a_gap_for_a_category_not_above_its_floor_is_reported (test_declared_floors.DeclaredFloors.test_a_gap_for_a_category_not_above_its_floor_is_reported)
+Control. ... ok
+test_a_gap_for_an_unknown_category_is_reported (test_declared_floors.DeclaredFloors.test_a_gap_for_an_unknown_category_is_reported)
+Control: round I finding 2 -- an id absent from the measurement was dropped. ... ok
+test_a_gap_measured_against_the_floor_it_names (test_declared_floors.DeclaredFloors.test_a_gap_measured_against_the_floor_it_names)
+Control: round O finding 1. `GAP` captured no floor referent, so every ... ok
+test_a_gap_stated_in_words_is_checked (test_declared_floors.DeclaredFloors.test_a_gap_stated_in_words_is_checked)
+Control, RESTORED. `9e1f027f` deleted it while claiming the gap check was ... ok
+test_a_magnitude_word_this_test_does_not_know_is_reported (test_declared_floors.DeclaredFloors.test_a_magnitude_word_this_test_does_not_know_is_reported)
+Control for a branch round J found bare. ... ok
+test_a_missing_gap_is_reported (test_declared_floors.DeclaredFloors.test_a_missing_gap_is_reported)
+Control: round I finding 2 -- rewording so GAP matched nothing passed. ... ok
+test_a_row_mislabelled_at_floor_is_reported (test_declared_floors.DeclaredFloors.test_a_row_mislabelled_at_floor_is_reported)
+Control: round G's finding 1, in the column that always checked it. ... ok
+test_a_row_whose_magnitude_word_is_wrong_is_reported (test_declared_floors.DeclaredFloors.test_a_row_whose_magnitude_word_is_wrong_is_reported)
+Control: round I finding 2. Hard-coding a word made this a no-op once -- ... ok
+test_a_table_one_row_short_is_reported (test_declared_floors.DeclaredFloors.test_a_table_one_row_short_is_reported)
+Control: round L finding 7 -- the stops-parsing control pins "no table at ... ok
+test_a_table_that_stops_parsing_is_reported (test_declared_floors.DeclaredFloors.test_a_table_that_stops_parsing_is_reported)
+Control: a regex that quietly matches nothing leaves a test that checks nothing. ... ok
+test_a_verdict_cell_with_trailing_text_is_reported (test_declared_floors.DeclaredFloors.test_a_verdict_cell_with_trailing_text_is_reported)
+Control: round L finding 1. `at floor, forced; P04 and P10 sit at their ... ok
+test_a_verdict_that_is_not_word_above_is_reported (test_declared_floors.DeclaredFloors.test_a_verdict_that_is_not_word_above_is_reported)
+Control for a branch round J found bare. ... ok
+test_an_unrecognised_gap_token_is_reported (test_declared_floors.DeclaredFloors.test_an_unrecognised_gap_token_is_reported)
+Control: round I finding 2 -- 'thirty' and '30' were silently dropped. ... ok
+test_both_levels_have_the_same_value_count (test_declared_floors.DeclaredFloors.test_both_levels_have_the_same_value_count)
+J-6: `floor` doubles the -O0 split, which is exact only under this. ... ok
+test_every_recorded_category_matches_the_corpus (test_declared_floors.DeclaredFloors.test_every_recorded_category_matches_the_corpus)
+H-2: a record that disagrees with its CATEGORY file must be caught. ... ok
+test_every_row_field_is_compared (test_declared_floors.DeclaredFloors.test_every_row_field_is_compared)
+Control: round L finding 5 -- only `now` had a control, so narrowing the ... ok
+test_prose_inside_the_headline_list_is_reported (test_declared_floors.DeclaredFloors.test_prose_inside_the_headline_list_is_reported)
+Control: round M finding 1. `HEADLINE_ITEM.findall` picked items out of ... ok
+test_the_component_record_covers_exactly_the_positive_corpus (test_declared_floors.DeclaredFloors.test_the_component_record_covers_exactly_the_positive_corpus) ... ok
+test_the_declared_paragraph_matches_the_measured_corpus (test_declared_floors.DeclaredFloors.test_the_declared_paragraph_matches_the_measured_corpus) ... ok
+test_the_refusal_names_the_deep_document (test_deep_document_named.DeepDocumentNamed.test_the_refusal_names_the_deep_document) ... ok
+test_a_deeply_nested_manifest_is_refused_by_name (test_deep_manifest.DeepManifest.test_a_deeply_nested_manifest_is_refused_by_name) ... ok
+test_a_document_deeper_than_the_bound_still_compiles (test_deep_manifest.DeepManifest.test_a_document_deeper_than_the_bound_still_compiles)
+The bound is on the manifest parse, not on the shared parser. ... ok
+test_an_untouched_manifest_still_runs (test_deep_manifest.DeepManifest.test_an_untouched_manifest_still_runs)
+Control. ... ok
+test_the_bound_is_where_it_says (test_deep_manifest.DeepManifest.test_the_bound_is_where_it_says)
+At the bound the manifest is refused for its content, not its depth. ... ok
+test_the_subset_choice (test_determinism_tooling.Choice.test_the_subset_choice) ... ok
+test_the_variations_change_every_named_dimension (test_determinism_tooling.Choice.test_the_variations_change_every_named_dimension) ... ok
+test_a_status_and_a_missing_build_are_seen (test_determinism_tooling.Comparison.test_a_status_and_a_missing_build_are_seen) ... ok
+test_an_identical_copy_matches (test_determinism_tooling.Comparison.test_an_identical_copy_matches) ... ok
+test_one_class_byte_is_seen (test_determinism_tooling.Comparison.test_one_class_byte_is_seen) ... ok
+test_one_jstg_byte_is_seen (test_determinism_tooling.Comparison.test_one_jstg_byte_is_seen) ... ok
+test_the_jar_entry_order_is_seen (test_determinism_tooling.Comparison.test_the_jar_entry_order_is_seen) ... ok
+test_the_unique_options_reach_the_frontend (test_determinism_tooling.DriverUniques.test_the_unique_options_reach_the_frontend) ... ok
+test_without_the_options_no_unique_flag_is_passed (test_determinism_tooling.DriverUniques.test_without_the_options_no_unique_flag_is_passed)
+Control. ... ok
+test_other_statuses_pass_through (test_driver_run_paths.ExitStatus.test_other_statuses_pass_through)
+Control. ... ok
+test_signal_statuses_become_128_plus_the_signal (test_driver_run_paths.ExitStatus.test_signal_statuses_become_128_plus_the_signal) ... ok
+test_a_path_that_could_inject_rules_is_refused (test_driver_run_paths.ProfilePaths.test_a_path_that_could_inject_rules_is_refused) ... ok
+test_an_ordinary_path_renders (test_driver_run_paths.ProfilePaths.test_an_ordinary_path_renders)
+Control. ... ok
+test_run_reports_such_a_path_as_a_usage_error (test_driver_run_paths.ProfilePaths.test_run_reports_such_a_path_as_a_usage_error) ... ok
+test_a_relative_jar_path_runs (test_driver_run_paths.RelativeJarPath.test_a_relative_jar_path_runs) ... ok
+test_a_clean_corpus_is_written_and_negatives_are_skipped (test_expected.CaptureRefusesBeforeWriting.test_a_clean_corpus_is_written_and_negatives_are_skipped)
+Control. ... ok
+test_a_frozen_output_prevents_every_write (test_expected.CaptureRefusesBeforeWriting.test_a_frozen_output_prevents_every_write) ... refusing to replace expected/P2-O1.out
+ok
+test_a_frozen_status_prevents_every_status_write (test_expected.CaptureRefusesBeforeWriting.test_a_frozen_status_prevents_every_status_write) ... refusing to replace expected/N2-O1.status
+ok
+test_a_name_that_is_not_a_positive_program_prevents_every_write (test_expected.CaptureRefusesBeforeWriting.test_a_name_that_is_not_a_positive_program_prevents_every_write) ... P9 is not a positive program in corpus
+N1 is not a positive program in corpus
+ok
+test_a_named_program_is_written_beside_frozen_outputs (test_expected.CaptureRefusesBeforeWriting.test_a_named_program_is_written_beside_frozen_outputs)
+Control: a later commit adds P3; P1 and P2 stay as frozen. ... ok
+test_a_named_program_with_a_frozen_output_prevents_every_write (test_expected.CaptureRefusesBeforeWriting.test_a_named_program_with_a_frozen_output_prevents_every_write) ... refusing to replace expected/P2-O0.out
+ok
+test_a_negative_status_is_written_beside_frozen_outputs (test_expected.CaptureRefusesBeforeWriting.test_a_negative_status_is_written_beside_frozen_outputs)
+Control: N1's status is captured; P1's outputs stay as frozen. ... ok
+test_an_args_outside_64_bits_prevents_every_write (test_expected.CaptureRefusesBeforeWriting.test_an_args_outside_64_bits_prevents_every_write) ... P2: ARGS '9223372036854775808' is not a signed 64-bit decimal integer
+ok
+test_an_n11_case_or_a_positive_name_prevents_every_status_write (test_expected.CaptureRefusesBeforeWriting.test_an_n11_case_or_a_positive_name_prevents_every_status_write) ... N9 is not a negative case outside N11 in corpus
+P1 is not a negative case outside N11 in corpus
+ok
+test_an_options_pragma_prevents_every_write (test_expected.CaptureRefusesBeforeWriting.test_an_options_pragma_prevents_every_write) ... P2: A.hs carries an OPTIONS pragma
+ok
+test_a_module_that_does_not_parse_is_still_a_compilation_failure (test_frontend_options.OptionsPragma.test_a_module_that_does_not_parse_is_still_a_compilation_failure)
+Control: the per-module check leaves parse errors to the compilation. ... ok
+test_a_refused_flag_in_options_ghc_is_refused_naming_the_module (test_frontend_options.OptionsPragma.test_a_refused_flag_in_options_ghc_is_refused_naming_the_module) ... ok
+test_the_same_module_without_the_pragma_compiles (test_frontend_options.OptionsPragma.test_the_same_module_without_the_pragma_compiles)
+Control. ... ok
+test_a_changed_exported_type_changes_the_hash (test_interface_hashes.InterfaceHashes.test_a_changed_exported_type_changes_the_hash) ... ok
+test_documents_record_their_hash_and_their_imports_hashes (test_interface_hashes.InterfaceHashes.test_documents_record_their_hash_and_their_imports_hashes) ... ok
+test_the_same_sources_give_the_same_hashes (test_interface_hashes.InterfaceHashes.test_the_same_sources_give_the_same_hashes)
+Control. ... ok
+test_every_check_passes (test_live_extent_scan.LiveExtentScan.test_every_check_passes) ... ok
+test_a_short_run_falls_below_the_yield_bound (test_local_loops.LocalLoops.test_a_short_run_falls_below_the_yield_bound)
+Control: the bound is not met by every run of a local loop. ... ok
+test_local_tail_loops_make_no_non_tail_call_and_poll_their_backedges (test_local_loops.LocalLoops.test_local_tail_loops_make_no_non_tail_call_and_poll_their_backedges) ... ok
+test_the_body_walk_counts_non_tail_calls (test_local_loops.LocalLoops.test_the_body_walk_counts_non_tail_calls)
+Control, on synthetic documents. ... ok
+test_compiler_cases_leave_no_jar (test_negative_leftovers.NoLeftoverJar.test_compiler_cases_leave_no_jar) ... ok
+test_the_check_sees_a_jar_when_one_is_built (test_negative_leftovers.NoLeftoverJar.test_the_check_sees_a_jar_when_one_is_built)
+Control: the same compiler argv on a case's unmutated documents writes {out_jar}. ... ok
+test_the_body_sits_under_exactly_depth_cases_with_distinct_binders (test_negative_tooling.DeepText.test_the_body_sits_under_exactly_depth_cases_with_distinct_binders) ... ok
+test_another_rts_abi_is_written (test_negative_tooling.ManifestEdits.test_another_rts_abi_is_written) ... ok
+test_dropping_an_absent_identity_is_refused (test_negative_tooling.ManifestEdits.test_dropping_an_absent_identity_is_refused) ... ok
+test_dropping_an_identity_removes_only_that_binding (test_negative_tooling.ManifestEdits.test_dropping_an_identity_removes_only_that_binding) ... ok
+test_a_placeholder_expands_to_its_values (test_negative_tooling.Placeholders.test_a_placeholder_expands_to_its_values) ... ok
+test_a_placeholder_inside_an_argument_is_refused (test_negative_tooling.Placeholders.test_a_placeholder_inside_an_argument_is_refused) ... ok
+test_an_unknown_placeholder_is_refused (test_negative_tooling.Placeholders.test_an_unknown_placeholder_is_refused) ... ok
+test_a_matching_refusal_passes (test_negative_tooling.VerdictControls.test_a_matching_refusal_passes)
+Control for the three below. ... ok
+test_a_partial_jar_fails (test_negative_tooling.VerdictControls.test_a_partial_jar_fails) ... ok
+test_a_successful_run_fails (test_negative_tooling.VerdictControls.test_a_successful_run_fails) ... ok
+test_a_wrong_phase_fails (test_negative_tooling.VerdictControls.test_a_wrong_phase_fails) ... ok
+test_a_wrong_substring_fails (test_negative_tooling.VerdictControls.test_a_wrong_substring_fails) ... ok
+test_an_expect_with_an_undocumented_phase_fails (test_negative_tooling.VerdictControls.test_an_expect_with_an_undocumented_phase_fails) ... ok
+test_flattened_results_allocate_nothing (test_no_abi_tuple.NoAbiTuple.test_flattened_results_allocate_nothing) ... ok
+test_the_scan_sees_constructor_allocation (test_no_abi_tuple.NoAbiTuple.test_the_scan_sees_constructor_allocation)
+Control. ... ok
+test_a_lowering_commit_without_a_trailer_fails (test_order.OrderTest.test_a_lowering_commit_without_a_trailer_fails)
+Control. ... ok
+test_a_negative_committed_with_its_expect_first_is_counted (test_order.OrderTest.test_a_negative_committed_with_its_expect_first_is_counted)
+Control: the passing shape for a negative case. ... ok
+test_a_program_added_with_a_lowering_change_is_uncounted (test_order.OrderTest.test_a_program_added_with_a_lowering_change_is_uncounted)
+Control. ... ok
+test_a_program_committed_first_is_counted (test_order.OrderTest.test_a_program_committed_first_is_counted)
+Control: the passing shape. ... ok
+test_naming_an_id_before_its_program_fails (test_order.OrderTest.test_naming_an_id_before_its_program_fails)
+Control. ... ok
+test_outputs_after_the_lowering_commit_leave_the_program_uncounted (test_order.OrderTest.test_outputs_after_the_lowering_commit_leave_the_program_uncounted)
+Control: the adding commit is the outputs' commit, not the CATEGORY's. ... ok
+test_this_repository_meets_the_order_rule (test_order.OrderTest.test_this_repository_meets_the_order_rule) ... ok
+test_a_call_of_a_function_without_a_fixed_result_representation_builds_and_runs (test_polymorphic_result.PolymorphicResult.test_a_call_of_a_function_without_a_fixed_result_representation_builds_and_runs) ... ok
+test_a_cross_module_call_without_constructors_does_not_meet_r2 (test_r2_counted.R2Counted.test_a_cross_module_call_without_constructors_does_not_meet_r2)
+Control. ... ok
+test_the_r2_program_meets_r2_at_both_levels (test_r2_counted.R2Counted.test_the_r2_program_meets_r2_at_both_levels) ... ok
+test_a_duplicated_import_keeps_its_own_diagnostic (test_reader_interface_order.InterfaceImportOrder.test_a_duplicated_import_keeps_its_own_diagnostic) ... ok
+test_the_documents_as_written_compile_and_run (test_reader_interface_order.InterfaceImportOrder.test_the_documents_as_written_compile_and_run)
+Control. ... ok
+test_unsorted_imports_are_refused_by_both_readers (test_reader_interface_order.InterfaceImportOrder.test_unsorted_imports_are_refused_by_both_readers) ... ok
+test_a_reachable_offender_is_refused_at_link_naming_the_join_point (test_register_capacity.RegisterCapacity.test_a_reachable_offender_is_refused_at_link_naming_the_join_point) ... ok
+test_an_unreachable_offender_is_refused_alone_and_the_program_runs (test_register_capacity.RegisterCapacity.test_an_unreachable_offender_is_refused_alone_and_the_program_runs)
+Control for the reachable case: the same join point, not reached from entry. ... ok
+test_a_constructor_worker_used_as_a_value_is_reported (test_round_a_instruments.AuditConstructorValues.test_a_constructor_worker_used_as_a_value_is_reported) ... ok
+test_a_function_used_as_a_value_stays_reported (test_round_a_instruments.AuditConstructorValues.test_a_function_used_as_a_value_stays_reported)
+Control. ... ok
+test_casts_comparisons_and_floating_results_are_accepted (test_round_a_instruments.FloatingResults.test_casts_comparisons_and_floating_results_are_accepted)
+Control. ... ok
+test_decode_to_integers_is_reported (test_round_a_instruments.FloatingResults.test_decode_to_integers_is_reported) ... ok
+test_a_default_without_a_literal_is_not_p04 (test_round_a_instruments.P04Cases.test_a_default_without_a_literal_is_not_p04) ... ok
+test_a_literal_case_with_a_default_is_p04 (test_round_a_instruments.P04Cases.test_a_literal_case_with_a_default_is_p04) ... ok
+test_an_algebraic_case_with_a_default_and_two_constructors_is_p04 (test_round_a_instruments.P04Cases.test_an_algebraic_case_with_a_default_and_two_constructors_is_p04) ... ok
+test_tuple_matches_beside_a_primop_default_are_not_p04 (test_round_a_instruments.P04Cases.test_tuple_matches_beside_a_primop_default_are_not_p04)
+Round A's probe: before the revision this counted as P04. ... ok
+test_a_count_masked_to_the_width_is_accepted_and_a_wider_mask_is_not (test_round_a_instruments.SizedShifts.test_a_count_masked_to_the_width_is_accepted_and_a_wider_mask_is_not) ... ok
+test_a_literal_count_past_the_width_is_reported (test_round_a_instruments.SizedShifts.test_a_literal_count_past_the_width_is_reported) ... ok
+test_the_word_size_shift_stays_reported (test_round_a_instruments.SizedShifts.test_the_word_size_shift_stays_reported)
+Control. ... ok
+test_rlimit_cpu_ends_the_run (test_sandbox.Bounds.test_rlimit_cpu_ends_the_run) ... ok
+test_the_output_cap_ends_the_run (test_sandbox.Bounds.test_the_output_cap_ends_the_run) ... ok
+test_the_wall_timeout_ends_the_run_and_cleans_up (test_sandbox.Bounds.test_the_wall_timeout_ends_the_run_and_cleans_up) ... ok
+test_sigkill_is_recorded_and_cleaned_up (test_sandbox.Crash.test_sigkill_is_recorded_and_cleaned_up) ... ok
+test_sigsegv_keeps_the_fatal_error_report_and_is_cleaned_up (test_sandbox.Crash.test_sigsegv_keeps_the_fatal_error_report_and_is_cleaned_up) ... ok
+test_a_clean_run_passes_with_every_rule (test_sandbox.DropOne.test_a_clean_run_passes_with_every_rule) ... ok
+test_each_allow_is_needed_by_a_clean_run (test_sandbox.DropOne.test_each_allow_is_needed_by_a_clean_run) ... ok
+test_the_work_write_keeps_the_fatal_error_report (test_sandbox.DropOne.test_the_work_write_keeps_the_fatal_error_report) ... ok
+test_run_launches_through_the_sandbox_with_the_jars_as_inputs (test_sandbox.Launch.test_run_launches_through_the_sandbox_with_the_jars_as_inputs) ... ok
+test_the_capture_runs_the_harness_in_the_sandbox (test_sandbox.Native.test_the_capture_runs_the_harness_in_the_sandbox) ... ok
+test_the_harness_starts_only_with_its_store_libraries (test_sandbox.Native.test_the_harness_starts_only_with_its_store_libraries) ... ok
+test_each_attempt_fails_sandboxed (test_sandbox.Probe.test_each_attempt_fails_sandboxed) ... ok
+test_each_attempt_succeeds_unsandboxed (test_sandbox.Probe.test_each_attempt_succeeds_unsandboxed) ... ok
+test_fork_and_exec_rules_each_suffice (test_sandbox.Probe.test_fork_and_exec_rules_each_suffice) ... ok
+test_the_network_deny_is_what_stops_bind_and_connect (test_sandbox.Probe.test_the_network_deny_is_what_stops_bind_and_connect) ... ok
+test_only_the_work_directory_is_writable_and_only_the_executable_runs (test_sandbox.Profile.test_only_the_work_directory_is_writable_and_only_the_executable_runs) ... ok
+test_the_helpers_flag_a_planted_profile (test_sandbox.Profile.test_the_helpers_flag_a_planted_profile)
+Control. ... ok
+test_a_reaped_child_is_never_signalled (test_sandbox_cleanup.Cleanup.test_a_reaped_child_is_never_signalled)
+The defect: killpg on a pid the reader already reaped. ... ok
+test_cleanup_still_kills_a_child_that_outlives_the_reader (test_sandbox_cleanup.Cleanup.test_cleanup_still_kills_a_child_that_outlives_the_reader)
+The guard must not disarm cleanup: a timed-out run still gets killpg. ... ok
+test_a_later_heap_option_still_wins (test_sandbox_reach.Reach.test_a_later_heap_option_still_wins)
+Control: the probe reads the real value, and `--jvm` overrides the bound. ... ok
+test_metadata_outside_the_inputs_is_still_reachable (test_sandbox_reach.Reach.test_metadata_outside_the_inputs_is_still_reachable)
+A declared bound, recorded so that narrowing it revisits the declaration. ... ok
+test_the_bound_is_in_the_argv_a_bundle_records (test_sandbox_reach.Reach.test_the_bound_is_in_the_argv_a_bundle_records) ... ok
+test_the_process_table_is_denied (test_sandbox_reach.Reach.test_the_process_table_is_denied) ... ok
+test_the_process_table_is_readable_unsandboxed (test_sandbox_reach.Reach.test_the_process_table_is_readable_unsandboxed)
+Control: the deny, not the absence of a process table, is what stops it. ... ok
+test_the_profile_not_only_the_jdk_is_measured (test_sandbox_reach.Reach.test_the_profile_not_only_the_jdk_is_measured)
+Round C, findings 2 and 3: what the profile grants, measured without the JDK. ... ok
+test_the_shipped_launch_bounds_the_heap (test_sandbox_reach.Reach.test_the_shipped_launch_bounds_the_heap) ... ok
+test_deep_non_tail_recursion_needs_no_java_stack (test_stack.Depth.test_deep_non_tail_recursion_needs_no_java_stack) ... ok
+test_a_short_run_falls_below_the_yield_bound (test_stack.Loops.test_a_short_run_falls_below_the_yield_bound)
+Control: the bound is not met by every run of a loop. ... ok
+test_loops_make_no_non_tail_call_and_poll_their_backedges (test_stack.Loops.test_loops_make_no_non_tail_call_and_poll_their_backedges) ... ok
+test_a_stale_callers_constructor_is_refused_naming_what_differs (test_stale_constructor.StaleConstructor.test_a_stale_callers_constructor_is_refused_naming_what_differs) ... ok
+test_the_current_documents_compile (test_stale_constructor.StaleConstructor.test_the_current_documents_compile)
+Control. ... ok
+test_a_stale_callers_document_is_refused_naming_the_call_and_both_representations (test_stale_document.StaleDocument.test_a_stale_callers_document_is_refused_naming_the_call_and_both_representations) ... ok
+test_the_current_documents_compile (test_stale_document.StaleDocument.test_the_current_documents_compile)
+Control. ... ok
+test_a_document_compiled_against_another_version_is_refused (test_stale_interface.StaleInterface.test_a_document_compiled_against_another_version_is_refused) ... ok
+test_the_current_documents_compile (test_stale_interface.StaleInterface.test_the_current_documents_compile)
+Control. ... ok
+test_a_case_continuation_that_takes_another_representation_is_refused (test_stale_result.StaleResult.test_a_case_continuation_that_takes_another_representation_is_refused) ... ok
+test_a_tail_call_whose_caller_returns_another_representation_is_refused (test_stale_result.StaleResult.test_a_tail_call_whose_caller_returns_another_representation_is_refused) ... ok
+test_a_worker_wrapper_stale_caller_is_refused_as_a_missing_worker (test_stale_result.StaleResult.test_a_worker_wrapper_stale_caller_is_refused_as_a_missing_worker)
+Boundary: at -O1 the NOINLINE stale Lib is split into `$wscale`, which the current Lib lacks. ... ok
+test_the_current_pair_compiles (test_stale_result.StaleResult.test_the_current_pair_compiles)
+Control. ... ok
+test_every_positive_program_keeps_live_extent_at_every_safe_point (test_state_and_extent.LiveExtent.test_every_positive_program_keeps_live_extent_at_every_safe_point) ... ok
+test_generated_classes_hold_no_mutable_state (test_state_and_extent.NoHiddenState.test_generated_classes_hold_no_mutable_state) ... ok
+test_the_scan_sees_planted_writes (test_state_and_extent.NoHiddenState.test_the_scan_sees_planted_writes)
+Control. ... ok
+test_a_long_static_chain_links_under_a_small_java_stack (test_static_chain.StaticChain.test_a_long_static_chain_links_under_a_small_java_stack) ... ok
+test_an_unedited_manifest_links (test_static_chain.StaticRefusals.test_an_unedited_manifest_links)
+Control. ... ok
+test_each_edit_is_refused_as_the_recursive_linker_refused_it (test_static_chain.StaticRefusals.test_each_edit_is_refused_as_the_recursive_linker_refused_it) ... ok
+
+----------------------------------------------------------------------
+Ran 202 tests in 656.327s
+
+OK
+expected/P1-O0.out: 42
+expected/P1-O1.out: 42
+expected/P3-O0.out: 42
+expected/P3-O1.out: 42
+expected/N1-O0.status: 1
+expected/N1-O1.status: 1

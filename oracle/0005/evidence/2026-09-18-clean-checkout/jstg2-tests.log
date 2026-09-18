@@ -1,0 +1,71 @@
+test_booleans_are_not_numbers (jstg2.test_canonical.Accepts.test_booleans_are_not_numbers) ... ok
+test_characters_written_as_themselves (jstg2.test_canonical.Accepts.test_characters_written_as_themselves) ... ok
+test_escapes_that_are_canonical (jstg2.test_canonical.Accepts.test_escapes_that_are_canonical) ... ok
+test_keys_sorted_by_code_point (jstg2.test_canonical.Accepts.test_keys_sorted_by_code_point) ... ok
+test_largest_number (jstg2.test_canonical.Accepts.test_largest_number) ... ok
+test_real_document_round_trips (jstg2.test_canonical.Accepts.test_real_document_round_trips) ... ok
+test_scalars_and_containers (jstg2.test_canonical.Accepts.test_scalars_and_containers) ... ok
+test_byte_order_mark (jstg2.test_canonical.Refuses.test_byte_order_mark) ... ok
+test_bytes_after_the_value (jstg2.test_canonical.Refuses.test_bytes_after_the_value) ... ok
+test_deep_nesting_is_read_without_recursion (jstg2.test_canonical.Refuses.test_deep_nesting_is_read_without_recursion) ... ok
+test_duplicate_keys (jstg2.test_canonical.Refuses.test_duplicate_keys) ... ok
+test_escape_of_a_non_control_character (jstg2.test_canonical.Refuses.test_escape_of_a_non_control_character) ... ok
+test_exponent (jstg2.test_canonical.Refuses.test_exponent) ... ok
+test_fraction (jstg2.test_canonical.Refuses.test_fraction) ... ok
+test_invalid_utf8 (jstg2.test_canonical.Refuses.test_invalid_utf8) ... ok
+test_keys_sorted_by_utf16_are_refused (jstg2.test_canonical.Refuses.test_keys_sorted_by_utf16_are_refused) ... ok
+test_leading_zero (jstg2.test_canonical.Refuses.test_leading_zero) ... ok
+test_malformed_escape (jstg2.test_canonical.Refuses.test_malformed_escape) ... ok
+test_negative_number (jstg2.test_canonical.Refuses.test_negative_number) ... ok
+test_null (jstg2.test_canonical.Refuses.test_null) ... ok
+test_number_not_below_2_31 (jstg2.test_canonical.Refuses.test_number_not_below_2_31) ... ok
+test_offsets_are_byte_offsets (jstg2.test_canonical.Refuses.test_offsets_are_byte_offsets) ... ok
+test_other_literals (jstg2.test_canonical.Refuses.test_other_literals) ... ok
+test_raw_control_characters (jstg2.test_canonical.Refuses.test_raw_control_characters) ... ok
+test_short_escapes_are_refused (jstg2.test_canonical.Refuses.test_short_escapes_are_refused) ... ok
+test_structural_errors (jstg2.test_canonical.Refuses.test_structural_errors) ... ok
+test_trailing_newline (jstg2.test_canonical.Refuses.test_trailing_newline) ... ok
+test_unsorted_keys (jstg2.test_canonical.Refuses.test_unsorted_keys) ... ok
+test_uppercase_hex_escape (jstg2.test_canonical.Refuses.test_uppercase_hex_escape) ... ok
+test_whitespace_outside_strings (jstg2.test_canonical.Refuses.test_whitespace_outside_strings) ... ok
+test_escapes (jstg2.test_canonical.Renderer.test_escapes) ... ok
+test_refuses_values_without_canonical_form (jstg2.test_canonical.Renderer.test_refuses_values_without_canonical_form) ... ok
+test_renders_largest_number (jstg2.test_canonical.Renderer.test_renders_largest_number) ... ok
+test_sorts_keys (jstg2.test_canonical.Renderer.test_sorts_keys) ... ok
+test_help_exits_0 (jstg2.test_cli.Cli.test_help_exits_0) ... ok
+test_module_entry_point (jstg2.test_cli.Cli.test_module_entry_point) ... ok
+test_refused_document_exits_3_with_one_line_per_finding (jstg2.test_cli.Cli.test_refused_document_exits_3_with_one_line_per_finding) ... ok
+test_unreadable_document_exits_2_even_with_refusals (jstg2.test_cli.Cli.test_unreadable_document_exits_2_even_with_refusals) ... ok
+test_usage_errors_exit_2 (jstg2.test_cli.Cli.test_usage_errors_exit_2) ... ok
+test_valid_documents_exit_0_silently (jstg2.test_cli.Cli.test_valid_documents_exit_0_silently) ... ok
+test_deep_document_is_valid (jstg2.test_depth.Depth.test_deep_document_is_valid)
+The innermost case binder is in scope at the bottom. ... ok
+test_deep_non_canonical_object_is_v1_1 (jstg2.test_depth.Depth.test_deep_non_canonical_object_is_v1_1) ... ok
+test_deep_out_of_scope_use_is_refused (jstg2.test_depth.Depth.test_deep_out_of_scope_use_is_refused) ... ok
+test_deep_structure_failure_is_attributed (jstg2.test_depth.Depth.test_deep_structure_failure_is_attributed) ... ok
+test_recursion_limit_is_restored (jstg2.test_depth.Depth.test_recursion_limit_is_restored) ... ok
+test_walk_and_whole_schema_agree_on_every_fixture (jstg2.test_depth.StructureAgreesWithSchema.test_walk_and_whole_schema_agree_on_every_fixture) ... ok
+test_each_negative_fixture_is_refused_for_exactly_its_rule (jstg2.test_fixtures.Negatives.test_each_negative_fixture_is_refused_for_exactly_its_rule) ... ok
+test_fixtures_are_what_the_generator_builds (jstg2.test_fixtures.Negatives.test_fixtures_are_what_the_generator_builds) ... ok
+test_merged_binders_message_names_the_second_binding (jstg2.test_fixtures.Negatives.test_merged_binders_message_names_the_second_binding) ... ok
+test_only_a_removed_header_key_may_add_v1_2 (jstg2.test_fixtures.Negatives.test_only_a_removed_header_key_may_add_v1_2) ... ok
+test_each_positive_fixture_has_no_finding (jstg2.test_fixtures.Positives.test_each_positive_fixture_has_no_finding) ... ok
+test_every_spec_rule_has_a_positive_and_a_negative_fixture (jstg2.test_fixtures.SpecGuard.test_every_spec_rule_has_a_positive_and_a_negative_fixture) ... ok
+test_guard_detects_a_missing_or_unknown_rule (jstg2.test_fixtures.SpecGuard.test_guard_detects_a_missing_or_unknown_rule)
+Control on an index built from the spec, so it tests the guard, not the fixtures. ... ok
+test_index_and_fixture_files_agree (jstg2.test_fixtures.SpecGuard.test_index_and_fixture_files_agree) ... ok
+test_n8_two_binders_merged_is_a_fixture (jstg2.test_fixtures.SpecGuard.test_n8_two_binders_merged_is_a_fixture) ... ok
+test_parser_control (jstg2.test_fixtures.SpecGuard.test_parser_control) ... ok
+test_parser_finds_a_plausible_rule_set (jstg2.test_fixtures.SpecGuard.test_parser_finds_a_plausible_rule_set) ... ok
+test_control_a_v2_document_passes_v1_3 (jstg2.test_fixtures.V1Bundle.test_control_a_v2_document_passes_v1_3) ... ok
+test_non_objects_are_refused_and_objects_reach_v1_1 (jstg2.test_fixtures.V1Bundle.test_non_objects_are_refused_and_objects_reach_v1_1) ... ok
+test_v1_bundle_is_refused (jstg2.test_fixtures.V1Bundle.test_v1_bundle_is_refused) ... ok
+test_every_module_carries_the_license_identifier (jstg2.test_independence.Independence.test_every_module_carries_the_license_identifier) ... ok
+test_no_module_imports_frontend_or_jvm (jstg2.test_independence.Independence.test_no_module_imports_frontend_or_jvm) ... ok
+test_scan_detects_planted_imports (jstg2.test_independence.Independence.test_scan_detects_planted_imports) ... ok
+test_scan_passes_clean_source (jstg2.test_independence.Independence.test_scan_passes_clean_source) ... ok
+
+----------------------------------------------------------------------
+Ran 64 tests in 24.750s
+
+OK

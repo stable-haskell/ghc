@@ -1,6 +1,6 @@
 # Goal 0006 — Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs
 
-- **Status:** blocked
+- **Status:** ready
 - **Mode:** runtime and codegen implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
