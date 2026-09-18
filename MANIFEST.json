@@ -41916,8 +41916,8 @@
     },
     {
       "path": "scripts/goal0005_audit.py",
-      "bytes": 8981,
-      "sha256": "0b66bfb3f38858e314a34197306a2798389d283054ce3a2ec162b0e9d447768d"
+      "bytes": 9031,
+      "sha256": "c6534521fb53cfb611f3e1022f15e0f88817cdf042ebaf2af0d2d2b08630134f"
     },
     {
       "path": "scripts/goal0005_bundles.py",
@@ -42966,8 +42966,8 @@
     },
     {
       "path": "tests/goal0005/test_audit.py",
-      "bytes": 4967,
-      "sha256": "348c86d38f7994a72c977cca7c68040a596781fe7a6abdd77fe6eae5004350ca"
+      "bytes": 4261,
+      "sha256": "00f4191b8842ae7165e3ef397f9920e03b0222ffe158c0cbe51acb597d2dedcc"
     },
     {
       "path": "tests/goal0005/test_build_env.py",

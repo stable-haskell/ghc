@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0005 audit: no lazy semantics is approximated (freeze §7.8).
+"""Goal 0005 audit: no out-of-scope form is approximated (freeze §7.8; §14 rev 3).
 
 For every top-level binding reachable from `entry`, at each level, it lists
 the forms this goal does not implement:
 
-* an `updatable` or `single-entry` closure, top-level or let-bound;
 * a `let` closure that is neither a join point nor a local known function
-  (freeze §7.6, as `goal0005_classify.py` computes it);
+  and is not an admitted thunk (updatable/single-entry; Goal 0006 / §14 rev 3);
 * an `app` whose argument count differs from its callee's arity (a program
   function, a local known function, or an external with a recorded arity);
 * a program function or a local function used as an argument or a constructor
   field;
 * a reference to an external whose `lf` is not `constructor`.
+
+Updatable and single-entry closures (thunks/CAFs) are admitted under Goal 0006
+and are not audit violations. Function values, unknown calls, and unsaturated
+applies remain out of scope until a further §14 revision.
 
 A binding with any such form must be recorded as `refused` in its module's
 link manifest. The audit prints every binding that is not, and exits 1.
@@ -57,8 +60,6 @@ def lazy_forms(prog, key: str) -> list[str]:
             if "var" in a and is_function(prog, a["var"], set()):
                 forms.append(f"{name}: function {a['var'].get('name')} in a constructor field")
         return forms
-    if rhs["update"] in ("updatable", "single-entry"):
-        forms.append(f"{name}: top-level closure is {rhs['update']}")
     walk = classify.Walk(prog)
     walk.local_known_functions(rhs["body"])
     lkf = walk.lkf
@@ -121,7 +122,8 @@ def lazy_forms(prog, key: str) -> list[str]:
                 r = b["rhs"]
                 if r["kind"] == "closure":
                     if r["update"] in ("updatable", "single-entry"):
-                        forms.append(f"{name}: let-bound closure {b['binder']['id'].get('name')} is {r['update']}")
+                        # Admitted thunk (Goal 0006 / freeze §14 rev 3).
+                        pass
                     elif k == "let" and bkey not in lkf:
                         forms.append(f"{name}: let-bound closure {b['binder']['id'].get('name')} is not a local known function")
                     visit(r["body"])
