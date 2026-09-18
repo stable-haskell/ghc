@@ -71,11 +71,15 @@ final class Codegen {
   static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
   static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
+  static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final MethodTypeDesc MT_INFO_BLOCK =
       MethodTypeDesc.of(CD_INFO, CD_CODE, CD_int, CD_int, CD_String, CD_int, CD_int, CD_int, CD_int);
+  static final MethodTypeDesc MT_THUNK_INFO = MethodTypeDesc.of(CD_void, CD_INFO);
+  static final MethodTypeDesc MT_THUNK_ENV =
+      MethodTypeDesc.of(CD_void, CD_long.arrayType(), CD_OBJECT_ARR);
 
   /**
    * A compile-time failure. With an owner, the top-level binding whose code
@@ -109,6 +113,8 @@ final class Codegen {
   // Tables the class and the manifest share, in index order.
   private final List<BlockSpec> blocks = new ArrayList<>();
   private final Map<String, Integer> entryLabel = new HashMap<>();
+  /** Top-level CAF/thunk binding key → entry block label. */
+  private final Map<String, Integer> cafLabels = new LinkedHashMap<>();
   final LinkedHashMap<String, Import> imports = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> statics = new LinkedHashMap<>();
   final Map<String, String> staticKinds = new HashMap<>();
@@ -254,10 +260,14 @@ final class Codegen {
             recursiveTop.add(b.binder().id().key());
           }
           Verdict v = verdicts.get(b.binder().id().key());
-          if (v.refusal() == null && b.rhs() instanceof Closure) {
+          if (v.refusal() == null && b.rhs() instanceof Closure cl) {
             owner = b.binder().id();
-            BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+            int kind = Admission.isThunkShape(cl) ? Abi.THUNK : Abi.FUNCTION;
+            BlockSpec spec = newBlock(kind, b.binder().id().pretty());
             entryLabel.put(b.binder().id().key(), spec.label);
+            if (kind == Abi.THUNK) {
+              cafLabels.put(b.binder().id().key(), spec.label);
+            }
           }
         }
       }
@@ -351,6 +361,23 @@ final class Codegen {
         cb.aastore();
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR);
+      // CAF statics: Linker left null; fill Thunk(infos[label]) in place.
+      for (Map.Entry<String, Integer> e : cafLabels.entrySet()) {
+        Integer index = statics.get(e.getKey());
+        if (index == null) {
+          continue;
+        }
+        cb.aload(2); // statics parameter
+        cb.ldc(index);
+        cb.new_(CD_THUNK);
+        cb.dup();
+        cb.aload(0);
+        cb.getfield(thisClass, "infos", CD_INFO_ARR);
+        cb.ldc(e.getValue());
+        cb.aaload();
+        cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.aastore();
+      }
       cb.return_();
     });
   }
@@ -446,6 +473,7 @@ final class Codegen {
   private void let(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
       localFunctions(let, m);
+      localThunks(let, m);
       for (Bind b : let.binds()) {
         if (b.rhs() instanceof ConRhs con) {
           Local l = m.bind(b.binder());
@@ -535,7 +563,7 @@ final class Codegen {
     for (Bind b : let.binds()) {
       if (b.rhs() instanceof Closure) {
         if (!m.known.contains(b.binder().id())) {
-          throw new Failure("let-bound closure " + b.binder().id() + " reached code generation");
+          continue; // thunk or refused form; thunks are emitted by localThunks
         }
         fns.add(b);
       }
@@ -596,6 +624,111 @@ final class Codegen {
         cb.labelBinding(fm.loopHead);
         expr(cl.body(), new Tail(), fm);
       });
+    }
+  }
+
+  /**
+   * Let-bound updatable/single-entry thunks: a THUNK entry block plus a
+   * {@link ghcjvm.rts.Thunk} allocated into a local. Free variables are
+   * captured in the thunk environment and installed as argument registers on
+   * enter.
+   */
+  private void localThunks(LetE let, Method m) throws Failure {
+    List<Bind> thunks = new ArrayList<>();
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure cl
+          && !m.known.contains(b.binder().id())
+          && Admission.isThunkShape(cl)) {
+        thunks.add(b);
+      }
+    }
+    if (thunks.isEmpty()) {
+      return;
+    }
+    record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+    List<ThunkPlan> plans = new ArrayList<>();
+    // Bind every thunk local first so recursive free refs resolve to slots.
+    for (Bind b : thunks) {
+      BlockSpec spec = newBlock(Abi.THUNK, b.binder().id().pretty());
+      Local slot = m.bind(b.binder());
+      plans.add(new ThunkPlan(b, spec, slot, List.of()));
+    }
+    List<ThunkPlan> withFree = new ArrayList<>();
+    for (ThunkPlan p : plans) {
+      Closure cl = (Closure) p.bind().rhs();
+      TreeSet<Ident> free = new TreeSet<>((a, c) -> a.key().compareTo(c.key()));
+      for (Ident v : freeExpr(cl.body(), m, Set.of())) {
+        if (m.zeroWidth.contains(v.key())) {
+          continue;
+        }
+        if (!m.locals.containsKey(v.key())) {
+          throw new Failure("free variable " + v + " of thunk " + p.bind().binder().id() + " is not in scope");
+        }
+        free.add(v);
+      }
+      withFree.add(new ThunkPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
+    }
+    plans = withFree;
+    // Allocate Thunk objects first so recursive free refs can name siblings.
+    for (ThunkPlan p : plans) {
+      CodeBuilder cb = m.cb;
+      cb.new_(CD_THUNK);
+      cb.dup();
+      infoLoad(p.spec().label).accept(cb);
+      cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+      cb.astore(p.slot().slot());
+    }
+    LocalFunctions known = m.known;
+    Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
+    for (ThunkPlan p : plans) {
+      Closure cl = (Closure) p.bind().rhs();
+      BlockSpec spec = p.spec();
+      List<Rep> paramReps = new ArrayList<>();
+      Map<String, Local> envLocals = new HashMap<>(m.locals);
+      for (Ident v : p.free()) {
+        Local loc = envLocals.get(v.key());
+        paramReps.add(loc.ref() ? Rep.LIFTED : Rep.INT);
+      }
+      int[] lanes = laneCountsOfReps(paramReps);
+      capacity(lanes, "thunk " + p.bind().binder().id());
+      spec.wordArgs = lanes[0];
+      spec.refArgs = lanes[1];
+      List<Ident> freeList = p.free();
+      spec.body = cb -> guarded(() -> {
+        Method tm = new Method(cb, Map.of(), fnsForBody, known);
+        Counter c = new Counter();
+        for (Ident v : freeList) {
+          Local outer = envLocals.get(v.key());
+          Local l = tm.alloc(outer.ref());
+          tm.locals.put(v.key(), l);
+          loadParam(cb, l, c);
+        }
+        expr(cl.body(), new Tail(), tm);
+      });
+      CodeBuilder cb = m.cb;
+      cb.aload(p.slot().slot());
+      List<Ident> words = new ArrayList<>();
+      List<Ident> refs = new ArrayList<>();
+      for (Ident v : p.free()) {
+        (envLocals.get(v.key()).ref() ? refs : words).add(v);
+      }
+      cb.ldc(words.size());
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+      for (int i = 0; i < words.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        cb.lload(envLocals.get(words.get(i).key()).slot());
+        cb.lastore();
+      }
+      cb.ldc(refs.size());
+      cb.anewarray(CD_Object);
+      for (int i = 0; i < refs.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        cb.aload(envLocals.get(refs.get(i).key()).slot());
+        cb.aastore();
+      }
+      cb.invokevirtual(CD_THUNK, "setEnv", MT_THUNK_ENV);
     }
   }
 
@@ -921,6 +1054,113 @@ final class Codegen {
   }
 
   private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m) throws Failure {
+    bindAndDispatch(c, vals, outer, m, false);
+  }
+
+  /**
+   * ENTER a possible thunk, then resume case dispatch on the evaluated value.
+   * The return block calls {@link #bindAndDispatch} with {@code entered=true}
+   * so a constructor is not re-entered forever.
+   */
+  private void enterThenCase(Val target, CaseE c, Cont outer, Method m) throws Failure {
+    Cont after = new Scrut(c, outer);
+    List<Ident> saved = List.copyOf(freeCont(after, m));
+    List<Rep> results = List.of(Rep.LIFTED);
+    int returnLabel = enterReturnBlock(c, outer, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.ldc(Abi.FAULT);
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+    cb.ldc(0);
+    load(target, cb);
+    cb.aastore();
+    cb.ldc(Abi.ENTER);
+    cb.ireturn();
+  }
+
+  /** Return block after ENTER: restore locals, take the evaluated scrutinee, dispatch. */
+  private int enterReturnBlock(CaseE c, Cont outer, List<Ident> saved, List<Rep> results, Method m)
+      throws Failure {
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<enter then case " + c.binder().id().pretty() + ">");
+    int[] resultLanes = laneCountsOfReps(results);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    spec.wordArgs = resultLanes[0];
+    spec.refArgs = resultLanes[1];
+    spec.wordSlots = savedLanes[0];
+    spec.refSlots = savedLanes[1];
+    Map<String, Local> outerLocals = new HashMap<>(m.locals);
+    Map<String, Join> joins = new HashMap<>(m.joins);
+    Map<String, LocalFn> fns = new HashMap<>(m.fns);
+    LocalFunctions known = m.known;
+    spec.body = cb -> guarded(() -> {
+      Method rm = new Method(cb, joins, fns, known);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // the return Info itself
+      List<Ident> refs = new ArrayList<>();
+      List<Ident> words = new ArrayList<>();
+      for (Ident v : saved) {
+        (outerLocals.get(v.key()).ref() ? refs : words).add(v);
+      }
+      for (int i = refs.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(true);
+        rm.locals.put(refs.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+        cb.astore(l.slot());
+      }
+      for (int i = words.size() - 1; i >= 0; i--) {
+        Local l = rm.alloc(false);
+        rm.locals.put(words.get(i).key(), l);
+        cb.aload(1);
+        cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+        cb.lstore(l.slot());
+      }
+      Counter ctr = new Counter();
+      List<Val> vals = new ArrayList<>();
+      for (Rep r : results) {
+        Local l = rm.alloc(r.isRef());
+        loadParam(cb, l, ctr);
+        vals.add(new Val(l, null));
+      }
+      bindAndDispatch(c, vals, outer, rm, true);
+    });
+    return spec.label;
+  }
+
+  /**
+   * @param entered when true, {@code vals} are already the result of ENTER (a
+   *     constructor or other evaluated value); do not ENTER again.
+   */
+  private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m, boolean entered) throws Failure {
     CodeBuilder cb = m.cb;
     // A continuation shared by several alternatives becomes a join block, so
     // it is emitted once rather than once per alternative.
@@ -928,6 +1168,10 @@ final class Codegen {
       outer = materialize(s, m, c);
     }
     String t = c.altType().t();
+    if (!entered && (t.equals("alg") || t.equals("poly")) && !vals.isEmpty() && vals.get(0).ref()) {
+      enterThenCase(vals.get(0), c, outer, m);
+      return;
+    }
     if (t.equals("multi")) {
       Alt alt = c.alts().get(c.alts().size() - 1);
       int vi = 0;
@@ -1414,13 +1658,18 @@ final class Codegen {
     };
   }
 
-  /** Load a static value (a static constructor binding or a nullary constructor) into a new local. */
+  /** Load a static value (a static constructor binding, CAF, or a nullary constructor) into a new local. */
   private Val staticVal(Ident id, Method m) {
     String key = id.key();
     String kind = "binding";
     if (!id.isLocal() && (!program(id))) {
       key = Admission.conKeyOfWorker(id);
       kind = "constructor";
+    } else {
+      Admission.Top top = admission.top(id);
+      if (top != null && top.kind() == Admission.TopKind.THUNK) {
+        kind = "caf";
+      }
     }
     int index = statics.computeIfAbsent(key, x -> statics.size());
     staticKinds.put(key, kind);
@@ -1688,6 +1937,9 @@ final class Codegen {
         if (cl.typeReps() != null) {
           b.put("result_reps", cl.typeReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
         }
+      } else if (top != null && top.kind() == Admission.TopKind.THUNK) {
+        b.put("kind", "caf");
+        b.put("label", entryLabel.get(v.id().key()));
       } else {
         b.put("kind", "static");
       }

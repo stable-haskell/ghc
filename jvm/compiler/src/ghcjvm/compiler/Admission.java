@@ -37,16 +37,19 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Per-binding admission for the Goal 0022 subset (ADR 0012).
+ * Per-binding admission for the Goal 0022 subset (ADR 0012), extended for
+ * Goal 0006 thunks and CAFs.
  *
  * <p>Admitted: top-level re-entrant functions with arguments, top-level
- * constructor bindings, known saturated calls within the program, join
- * points, local known functions ({@link LocalFunctions}), constructor
- * allocation, case on literals, constructors and unboxed tuples, and the
- * primops in {@link Primops}. Refused: thunks, function
- * values, unknown and unsaturated calls, calls into other units, foreign and
- * primitive calls, ticks, profiling cost centres, string and address values,
- * and representations other than words, doubles and references.
+ * updatable/single-entry CAFs (empty args), top-level constructor bindings,
+ * let-bound updatable/single-entry thunks, known saturated calls within the
+ * program, join points, local known functions ({@link LocalFunctions}),
+ * constructor allocation, case on literals, constructors and unboxed tuples,
+ * and the primops in {@link Primops}. Refused: re-entrant function values
+ * (empty args), unknown and unsaturated calls, calls into other units,
+ * foreign and primitive calls, ticks, profiling cost centres, string and
+ * address values, and representations other than words, doubles and
+ * references.
  *
  * <p>A verdict carries the identities the binding refers to, so that the
  * linker refuses a program only when a refused binding is reachable.
@@ -63,9 +66,15 @@ public final class Admission {
   public record Verdict(Ident id, String refusal, Set<String> refs) {}
 
   /** What a top-level identity of the program is. */
-  enum TopKind { FUNCTION, STATIC_CON, OTHER }
+  enum TopKind { FUNCTION, STATIC_CON, THUNK, OTHER }
 
   record Top(TopKind kind, int arity, Doc doc, Bind bind) {}
+
+  /** A top-level or let-bound thunk/CAF: empty args, updatable or single-entry. */
+  static boolean isThunkShape(Closure c) {
+    return c.args().isEmpty()
+        && (c.update().equals("updatable") || c.update().equals("single-entry"));
+  }
 
   /** Look up a top-level binding of the program by identity. */
   Top top(Ident id) {
@@ -80,6 +89,9 @@ public final class Admission {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
           if (b.binder().id().key().equals(id.key())) {
+            if (b.rhs() instanceof Closure c && isThunkShape(c)) {
+              return new Top(TopKind.THUNK, 0, d, b);
+            }
             if (b.rhs() instanceof Closure c && c.update().equals("reentrant") && !c.args().isEmpty()) {
               return new Top(TopKind.FUNCTION, c.args().size(), d, b);
             }
@@ -109,10 +121,18 @@ public final class Admission {
       c.reps(bind.binder().reps(), "binder");
       switch (bind.rhs()) {
         case Closure cl -> {
+          if (isThunkShape(cl)) {
+            c.ccs(cl.ccs());
+            c.known = LocalFunctions.of(cl.body());
+            c.expr(cl.body(), Map.of());
+            c.results(cl.body(), cl.typeReps());
+            break;
+          }
           if (!cl.update().equals("reentrant")) {
             c.refuse("top-level closure is " + cl.update() + " (a thunk or CAF)");
           }
           if (cl.args().isEmpty()) {
+            // Re-entrant with empty args: a function value (N02), not a CAF.
             c.refuse("top-level closure has no arguments (a function value or CAF)");
           }
           c.ccs(cl.ccs());
@@ -155,7 +175,7 @@ public final class Admission {
     return new Verdict(bind.binder().id(), null, Set.copyOf(c.refs));
   }
 
-  enum Local { VALUE, CON_VALUE, JOIN, FUNCTION }
+  enum Local { VALUE, CON_VALUE, JOIN, FUNCTION, THUNK }
 
   /**
    * Documents that contradict each other: a known call passes arguments whose
@@ -303,6 +323,7 @@ public final class Admission {
         if (k == Local.FUNCTION) {
           refuse("local function " + id + " used as a value");
         }
+        // VALUE, CON_VALUE, THUNK: OK (thunks are entered in codegen when needed)
         return;
       }
       if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
@@ -319,7 +340,7 @@ public final class Admission {
       }
       refs.add(id.key());
       switch (t.kind()) {
-        case STATIC_CON -> {}
+        case STATIC_CON, THUNK -> {}
         case FUNCTION -> refuse("function " + id + " used as a value");
         case OTHER -> {} // refused on its own; reachability carries the refusal
       }
@@ -388,6 +409,8 @@ public final class Admission {
               inner.put(b.binder().id().key(), Local.CON_VALUE);
             } else if (known.contains(b.binder().id())) {
               inner.put(b.binder().id().key(), Local.FUNCTION);
+            } else if (b.rhs() instanceof Closure cl && isThunkShape(cl)) {
+              inner.put(b.binder().id().key(), Local.THUNK);
             } else {
               Closure cl = (Closure) b.rhs();
               refuse("let-bound closure " + b.binder().id() + " is " + cl.update() + " (a thunk or function value)");
@@ -404,7 +427,7 @@ public final class Admission {
                   bodyEnv.put(a.id().key(), Local.VALUE);
                   localReps.put(a.id().key(), a.reps());
                 }
-                if (!let.noEscape()) {
+                if (!let.noEscape() && known.contains(b.binder().id())) {
                   capacity(b.binder().id(), cl.args());
                 }
                 expr(cl.body(), bodyEnv);
@@ -587,9 +610,9 @@ public final class Admission {
             }
           }
         }
-        case STATIC_CON -> {
+        case STATIC_CON, THUNK -> {
           if (n > 0) {
-            refuse("call of constructor value " + f);
+            refuse("call of " + (t.kind() == TopKind.THUNK ? "thunk" : "constructor value") + " " + f);
           }
         }
         case OTHER -> {
