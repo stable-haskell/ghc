@@ -80,5 +80,6 @@ Aligned with `goals/0006-…md` multi-agent decomposition:
 
 ## 6. Activation blockers
 
-- **D1 blocks activation** (ADR 0013 Status accepted + litmus seeds/N).
+- **D1 met** (ADR 0013 accepted 2026-09-18 with litmus seeds/N). Activation is
+  the next dedicated commit.
 - Carried open items listed in freeze §10 do not block activation.

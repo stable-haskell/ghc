@@ -471,8 +471,8 @@
     },
     {
       "path": "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md",
-      "bytes": 6272,
-      "sha256": "cf42e449982064f15759201f36bee6d790c8396723c4f2cc3c6c2b5da205f237"
+      "bytes": 6681,
+      "sha256": "8c902465ad0715deab00a14a0752473ddbb35d55db9d20f65e685338422e5e34"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -516,8 +516,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0006-INTERFACE-MAP.md",
-      "bytes": 4227,
-      "sha256": "4d7e97776a47036e499937937b36304bc5e1ef8e5f1aa32e7aa617993287d1af"
+      "bytes": 4263,
+      "sha256": "b20cff65cf816026b72b803f50ec4794fedc690dd9bf1c8b55fd2a2958bf692e"
     },
     {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
@@ -696,8 +696,8 @@
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
-      "bytes": 6054,
-      "sha256": "cdac5406eb9f2875ae22ad85cf4f3a175b261f8cb46c9f3db8fc3402a57e6a14"
+      "bytes": 6101,
+      "sha256": "ca706fab52f5689b304feac5cae3ae870072506724dbde61f1aa601d3ae43b2a"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -42876,8 +42876,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 19091,
-      "sha256": "5ac33e9b6ad48cdab39d5bb3bc48c188eaf454cd39eadc72187eeb5f02ae0314"
+      "bytes": 19243,
+      "sha256": "9a1863f7b3fbed32e76b44c9500519d972add3eee055ba4848c21c84536a3e03"
     },
     {
       "path": "tests/foundation/test_oracle.py",

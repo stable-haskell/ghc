@@ -141,8 +141,9 @@ NORMATIVE_DOCS = {
     "docs/adr/0011-java-jstg-to-classfile-compiler.md": "8a51d847308f20d4",
     "docs/adr/0012-dispatcher-execution-abi.md": "c898a546cd7159e8",
     # 2026-09-18: Goal 0006 INV-RTS-004 ADR, pinned the day it lands as proposed
-    # (operator acceptance flips Status only, then re-pins).
-    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "7b53aa2087a164ba",
+    # (operator acceptance flips Status and freezes litmus seeds/N, then re-pins).
+    # Was 7b53aa2087a164ba (proposed).
+    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "255ecb1cf8060716",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
@@ -162,7 +163,8 @@ NORMATIVE_DOCS = {
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.
-    "docs/architecture/GOAL-0006-INTERFACE-MAP.md": "5452c581b9959243",
+    # Re-pinned at ADR 0013 acceptance (D1 met note). Was 5452c581b9959243.
+    "docs/architecture/GOAL-0006-INTERFACE-MAP.md": "498557a22e01d83f",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     # 2026-09-14: JSTG v2, the Goal 0022 draft (ADR 0010), pinned the day it
@@ -180,9 +182,9 @@ NORMATIVE_DOCS = {
     # No acceptance criterion changes. Was 06128cc8d7592d9f.
     "docs/testing/GOAL-0005-FREEZE.md": "3e420157026b5b66",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
-    # no critical or high), pinned before activation. Activation waits on
-    # ADR 0013 acceptance (D1).
-    "docs/testing/GOAL-0006-FREEZE.md": "a1f205921458e417",
+    # no critical or high), pinned before activation. Re-pinned at ADR 0013
+    # acceptance (D1). Was a1f205921458e417.
+    "docs/testing/GOAL-0006-FREEZE.md": "406525eb14ab371c",
     # 2026-09-18: completion (freeze section 13 re-pin). Only "Status:
     # active"->"complete" and the completion record changed; the "Acceptance
     # criteria" section is byte-identical to activation (sha256 prefix

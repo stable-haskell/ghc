@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR 0013 — Document INV-RTS-004 confinement and Goal 0006 thunk/CAF ordering
 
-- **Status:** proposed
+- **Status:** accepted (2026-09-18, by the operator)
 - **Date:** 2026-09-18
 - **Goal:** 0006
 - **Refines:** INV-RTS-004 (`AGENTS.md`); `docs/architecture/RTS-SEMANTICS.md`
@@ -12,6 +12,8 @@ Research basis (evidence, not authority):
 `docs/research/GOAL-0006-GROUNDWORK-MEMORY-ORDERING-PLAN.md`. Two read-only
 review rounds over the draft closed all CRITICAL/HIGH findings before this
 file landed as proposed (`oracle/0006/evidence/2026-09-18-preactivation-review/`).
+Operator accepted D1 on 2026-09-18; this commit records Status and freezes
+litmus seeds/N.
 
 ## Context
 
@@ -84,8 +86,12 @@ without a separate ADR. Each litmus ships with a failing plant.
 | L5 | CAF single eval + no `<clinit>` | double eval; `<clinit>`-backed CAF passes audit |
 | L6 | indirection / selector convergence (optional at first land) | torn intermediate |
 
-**Seeds and N for L1–L5 are frozen in this ADR's acceptance commit** (Status
-line flip only is not enough if seeds are still unset; record them then).
+**Frozen at acceptance (this commit).** Master seed `0x00060013`. Each litmus
+uses `seed = master XOR (id << 16)` and runs **N = 1 000** deterministic
+harness iterations (or interleavings). Forbidden outcomes must be observed
+**zero** times in those N runs. L6 remains optional at first land; when added
+it uses the same master seed rule with id 6. Plants for L1–L5 ship with the
+harness and must be seen failing under freeze §4 controls.
 
 ### 6. Explicit non-decisions
 
@@ -96,12 +102,11 @@ line flip only is not enough if seeds are still unset; record them then).
 
 ## Consequences
 
-- Mutable thunk/CAF types land only after this ADR is operator-accepted (Status
-  accepted) or a recorded alternate covers the same rows.
+- Mutable thunk/CAF types may land under Goal 0006 subject to the freeze and
+  this table; casual mode changes still need a new ADR under INV-RTS-004.
 - ADR 0012 §7 remains true until implementation; a follow-up may refine §7 when
   UPDATE/APPLY frames ship.
-- `docs/testing/GOAL-0006-FREEZE.md` pins this ADR as memory-order authority
-  once accepted.
+- `docs/testing/GOAL-0006-FREEZE.md` pins this ADR as memory-order authority.
 
 ## Rejected alternatives
 

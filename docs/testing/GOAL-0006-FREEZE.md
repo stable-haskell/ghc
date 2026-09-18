@@ -6,9 +6,9 @@ at `ea5fd3f9`). Does not change Goal 0005 freeze criteria until a §14
 invalidating revision is explicitly accepted.
 
 Memory-order authority: ADR 0013
-(`docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md`). While ADR 0013
-is **proposed**, activation and mutable thunk/CAF implementation wait on
-operator acceptance (D1). Scratchpad drafts are not authority.
+(`docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md`), accepted
+2026-09-18 by the operator (D1), with litmus seeds/N frozen in that acceptance
+commit. Scratchpad drafts are not authority.
 
 ## 1. Scope
 
@@ -73,8 +73,8 @@ UPDATE frame is required before interruptible work (RTS-SEMANTICS §5).
 
 ## 5. Memory order
 
-Authoritative table: ADR 0013 (once Status is accepted). Litmus seeds and N for
-L1–L5 are frozen in the ADR acceptance commit. Corpus program seeds/N are
+Authoritative table: ADR 0013 (accepted). Litmus seeds and N for L1–L5 are
+frozen there (master seed `0x00060013`, N = 1 000). Corpus program seeds/N are
 frozen at the first `oracle/0006/corpus` commit separately.
 
 ## 6. Profile / ABI pins (unchanged unless Goal 0005 §14)
@@ -127,14 +127,16 @@ Haskell state; goal acceptance criteria.
 
 ## 10. Activation prerequisites
 
-1. Reconciliation evidence committed (`3f66d620` or successor).
-2. This freeze + interface map committed after review with 0 CRITICAL/HIGH.
+1. Reconciliation evidence committed (`3f66d620` or successor). — met
+2. This freeze + interface map committed after review with 0 CRITICAL/HIGH. — met
+   (`84d4803f`)
 3. **D1:** operator accepts ADR 0013 (Status accepted, litmus seeds/N recorded).
+   — met in the ADR acceptance commit
 4. Dedicated activation commit only after (1)–(3).
 
 Carried open items (Python-backend retirement, primop target-defined edges, F4
 attribution, d9c intermittent, clean-clone 19/21, Goal 0022 test-ordering
-repair) do **not** block activation; D1 does.
+repair) do **not** block activation.
 
 ## 11. Normative pin
 
