@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -234,6 +238,43 @@ public final class LitmusCheck {
       ok("L3 waiter/owner: 0 lost wakeups in " + N);
     }
 
+    // Concurrent two-waiter registration must not lose a wakeup (review H1).
+    int lostConcurrent = 0;
+    for (int i = 0; i < N; i++) {
+      Thunk t = new Thunk(constInfo(value));
+      if (!t.tryClaimForTest()) {
+        lostConcurrent++;
+        continue;
+      }
+      Fiber w1 = new Fiber(1, 64, true);
+      Fiber w2 = new Fiber(1, 64, true);
+      w1.reserve(0, 1);
+      w2.reserve(0, 1);
+      w1.r[0] = t;
+      w2.r[0] = t;
+      Thread a = new Thread(() -> t.enter(w1), "l3-w1");
+      Thread b = new Thread(() -> t.enter(w2), "l3-w2");
+      a.start();
+      b.start();
+      try {
+        a.join();
+        b.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        bad("L3 concurrent: interrupted");
+        return;
+      }
+      t.publish(value);
+      if (w1.blockedOn != null || w2.blockedOn != null) {
+        lostConcurrent++;
+      }
+    }
+    if (lostConcurrent != 0) {
+      bad("L3 concurrent: lost wakeup " + lostConcurrent);
+    } else {
+      ok("L3 concurrent: 0 lost wakeups in " + N);
+    }
+
     // Plant: publish without waking (clear waiters first, then publish via raw path)
     int plantHits = 0;
     for (int i = 0; i < N; i++) {
@@ -382,10 +423,40 @@ public final class LitmusCheck {
       ok("L5 plant: split-key double eval " + plantHits + "/" + N + " times");
     }
 
-    // Plant (b): <clinit>-backed CAF would be a class with clinit; Loader rejects.
-    // Control: Loader already rejects <clinit> in SelfCheck; here we only assert
-    // CafRegistry class itself has no instance clinit evaluation of Haskell CAFs.
-    ok("L5 plant(b): CAF evaluation is registry-owned (no <clinit> cell)");
+    // Plant (b): a <clinit>-backed cell must be rejected by Loader (ADR 0013).
+    int plantB = 0;
+    byte[] withClinit = ClassFile.of().build(ClassDesc.ofInternalName("LitmusClinitCaf"), clb -> {
+      clb.withSuperclass(ClassDesc.of("ghcjvm.rts.Code"));
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(ClassDesc.of("ghcjvm.rts.Code"), "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.return_();
+      });
+      clb.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber")),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"), ConstantDescs.CD_int),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.aconst_null();
+            cb.areturn();
+          });
+      clb.withMethodBody("<clinit>", MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_STATIC, cb -> cb.return_());
+    });
+    try {
+      Loader.check("LitmusClinitCaf", "LitmusClinitCaf", withClinit);
+    } catch (Loader.Rejected e) {
+      if (e.getMessage() != null && e.getMessage().contains("<clinit>")) {
+        plantB = 1;
+      }
+    }
+    if (plantB == 0) {
+      bad("L5 plant(b): Loader accepted a <clinit>-backed CAF cell");
+    } else {
+      ok("L5 plant(b): Loader rejected <clinit> CAF cell");
+    }
   }
 
   private static final class Rng {

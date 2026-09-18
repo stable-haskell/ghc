@@ -188,16 +188,23 @@ public final class Thunk {
   /**
    * Register {@code f} as a waiter, recheck state, and either return the
    * result, retry, or park with {@link Abi#BLOCK}.
+   *
+   * <p>Waiter-list updates use CAS so concurrent registers cannot drop a
+   * waiter (ADR 0013 L3; periodic review H1).
    */
   private int parkWaiter(Fiber f) {
-    @SuppressWarnings("unchecked")
-    List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
-    List<Fiber> next = new ArrayList<>(cur == null ? 1 : cur.size() + 1);
-    if (cur != null) {
-      next.addAll(cur);
+    for (; ; ) {
+      @SuppressWarnings("unchecked")
+      List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
+      List<Fiber> next = new ArrayList<>(cur == null ? 1 : cur.size() + 1);
+      if (cur != null) {
+        next.addAll(cur);
+      }
+      next.add(f);
+      if (WAITERS.compareAndSet(this, cur, next)) {
+        break;
+      }
     }
-    next.add(f);
-    WAITERS.setRelease(this, next);
     int s = (int) STATE.getAcquire(this);
     if (s == INDIRECTION) {
       // Owner completed between register and recheck; do not stay parked.
@@ -217,17 +224,22 @@ public final class Thunk {
   }
 
   private void dropWaiter(Fiber f) {
-    @SuppressWarnings("unchecked")
-    List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
-    if (cur == null) {
-      return;
-    }
-    List<Fiber> next = new ArrayList<>(cur.size());
-    for (Fiber w : cur) {
-      if (w != f) {
-        next.add(w);
+    for (; ; ) {
+      @SuppressWarnings("unchecked")
+      List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
+      if (cur == null) {
+        return;
+      }
+      List<Fiber> next = new ArrayList<>(cur.size());
+      for (Fiber w : cur) {
+        if (w != f) {
+          next.add(w);
+        }
+      }
+      List<Fiber> published = next.isEmpty() ? null : next;
+      if (WAITERS.compareAndSet(this, cur, published)) {
+        return;
       }
     }
-    WAITERS.setRelease(this, next.isEmpty() ? null : next);
   }
 }

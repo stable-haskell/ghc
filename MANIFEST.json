@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9413,
+  "file_count": 9415,
   "files": [
     {
       "path": ".envrc",
@@ -2141,8 +2141,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 6944,
-      "sha256": "f7dea3a625e1d7d71add64ee6b15fcfb9f783139d2fe78cec4558a86af0ccf14"
+      "bytes": 7272,
+      "sha256": "5cda76f98468629181efbe743a73e96aa64a41e2ba62e2b67464064d7eccf9bc"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -2156,8 +2156,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/LitmusCheck.java",
-      "bytes": 14068,
-      "sha256": "5edd4b4454d90fe1a1e09918e70a7899c95b546a8faca9378a649d0bdd777dac"
+      "bytes": 16568,
+      "sha256": "4a707eed295657f5bbeaad624f04dfe62da59a6a66414b2a7eaec9032c155901"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/LiveExtentScan.java",
@@ -41870,6 +41870,16 @@
       "sha256": "2f85a1a6fb33b8e1e460f7e522d82fe9d17f7002de872ec98a7e66d2ed6d8e1f"
     },
     {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/REPORT.md",
+      "bytes": 17654,
+      "sha256": "7342c0535fd2505943da04f0237fa88255ee93c6829d752e067f9ad510e90a2d"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/task.json",
+      "bytes": 2958,
+      "sha256": "5a3b5b15b41362fc02243d031aaa225f0ae2871489e9b247c1e04f91cc4fc58c"
+    },
+    {
       "path": "oracle/0006/expected/L01Share01-O0.out",
       "bytes": 2,
       "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
@@ -45496,8 +45506,8 @@
     },
     {
       "path": "tests/e2e/test_litmus.py",
-      "bytes": 1761,
-      "sha256": "3b37b4992f3c0a261378b23db43e5da6d1a48509126803fa88b129b3ee7e5cbc"
+      "bytes": 1778,
+      "sha256": "f898b440829a2f50e3f423dc66de9ac846753b69cb79abe53a500c88bd8d9b13"
     },
     {
       "path": "tests/e2e/test_profile.py",

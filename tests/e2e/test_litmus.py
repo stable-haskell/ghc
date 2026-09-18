@@ -17,7 +17,7 @@ import procgroup  # noqa: E402
 
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
-EXPECTED_LINES = 11
+EXPECTED_LINES = 12
 
 
 def java() -> str:
@@ -37,7 +37,7 @@ class LitmusCheck(unittest.TestCase):
         self.assertEqual(len(lines), EXPECTED_LINES, r.stdout)
         self.assertTrue(all(line.startswith("ok ") for line in lines), r.stdout)
         for needed in ("L1 release-publish", "L1 plant", "L2 single-owner", "L2 plant",
-                       "L3 waiter/owner", "L3 plant", "L4 owner-death", "L4 plant",
+                       "L3 waiter/owner", "L3 concurrent", "L3 plant", "L4 owner-death", "L4 plant",
                        "L5 CAF registry", "L5 plant:"):
             self.assertTrue(any(needed in line for line in lines), f"missing: {needed}")
 

@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "run_id": "periodic-review-af4fa09e",
+  "goal_id": "0006",
+  "role": "adversarial-reviewer",
+  "branch": "agent/grok/periodic-review-af4fa09e",
+  "base_commit": "af4fa09e176e4f893741727da38d25b7c6efa01c",
+  "worktree": "/private/tmp/periodic-review-af4fa09e/wt",
+  "report_path": "/private/tmp/periodic-review-af4fa09e/REPORT.md",
+  "allow_paths": [
+    "/private/tmp/periodic-review-af4fa09e/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "docs/adr/",
+    "docs/testing/",
+    "oracle/",
+    "state/",
+    "MANIFEST.json",
+    "SHA256SUMS",
+    ".cache/",
+    ".gcroots/",
+    "the main working tree (read-only)"
+  ],
+  "environment_deny_patterns": [
+    "*TOKEN*",
+    "*SECRET*",
+    "*KEY*",
+    "AWS_*",
+    "SSH_AUTH_SOCK"
+  ],
+  "expected_commits": 0,
+  "immutable_interfaces": [
+    "JSTG v2 (docs/spec/JSTG-V2.md)",
+    "RTS ABI (ghcjvm.rts.Abi)",
+    "ADR 0013 (docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md)",
+    "docs/testing/GOAL-0006-FREEZE.md",
+    "docs/testing/GOAL-0005-FREEZE.md",
+    "oracle/0005/expected/",
+    "oracle/0006/expected/"
+  ],
+  "network_policy": "disabled",
+  "non_goals": [
+    "no patches, commits, tags, merges, pushes or stashes",
+    "no goal, ADR, freeze or expected-output edits",
+    "no further agents",
+    "no acceptance verdict: the governor decides"
+  ],
+  "objective": "Periodic in-depth review (AGENTS.md, every ~50 commits) of review-1271..af4fa09e (58 commits) in a cleared context: method only, findings graded by artifact, with a verdict on whether the range is fit to tag as reviewed. Emphasize Goal 0006 thunk/PAP/BH/CAF/update/APPLY/JMM/clinit surfaces and Goal 0005 §14 Revisions 3–4. Range: review-1271..af4fa09e.",
+  "acceptance_criteria": [
+    "a final report listing each finding with severity (freeze §1 / REVIEW-CHECKLIST), criterion, file:line at the pin, input, observable, smallest check, and whether reproduced",
+    "an explicit list of what was not covered",
+    "counts of CRITICAL and HIGH, bounded by coverage"
+  ],
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md",
+    "docs/testing/GOAL-0006-FREEZE.md",
+    "docs/testing/GOAL-0005-FREEZE.md",
+    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "required_tests": [
+    "any reproduction runs only in /private/tmp/periodic-review-af4fa09e/wt, detached at af4fa09e, one heavy job at a time"
+  ],
+  "resource_budget": {
+    "max_log_bytes": 104857600,
+    "max_model_tokens": null,
+    "max_processes": 8,
+    "max_worktree_bytes": 21474836480,
+    "no_output_seconds": 1200,
+    "retry_count": 1,
+    "wall_seconds": 14400
+  },
+  "stop_conditions": [
+    "a command would rebuild GHC (nix build without --dry-run showing a GHC derivation)",
+    "the main tree would be modified",
+    "the wall-clock budget is exhausted"
+  ]
+}
