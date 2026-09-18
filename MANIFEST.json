@@ -43081,8 +43081,8 @@
     },
     {
       "path": "tests/goal0005/test_round_a_instruments.py",
-      "bytes": 11370,
-      "sha256": "7afd21c350e75c62c960054fe798c505c2477767839a6fba75cbe9d29c48da79"
+      "bytes": 11319,
+      "sha256": "e2ce36cc7980ba4084348c5395f9e73687724a8194c4a910572372cced1de4ae"
     },
     {
       "path": "tests/goal0005/test_sandbox.py",

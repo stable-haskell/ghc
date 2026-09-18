@@ -220,10 +220,9 @@ class AuditConstructorValues(unittest.TestCase):
             f"{lv} entry: constructor Just with arity above 0 used as a value (binding not recorded as refused)"
             for lv in classify.LEVELS])
 
-    def test_a_function_used_as_a_value_stays_reported(self) -> None:
-        """Control."""
-        self.assertEqual(self.violations(top("apply")), [
-            f"{lv} entry: function apply used as a value (binding not recorded as refused)" for lv in classify.LEVELS])
+    def test_a_function_used_as_a_value_is_not_reported(self) -> None:
+        """Control: §14 Revision 4 admits function values; only constructors remain."""
+        self.assertEqual(self.violations(top("apply")), [])
 
 
 if __name__ == "__main__":
