@@ -115,6 +115,33 @@ public final class Thunk {
     f.r[0] = null;
   }
 
+  /**
+   * Litmus L1 plant: release-publish state before the payload write so an
+   * observer can see {@link #INDIRECTION} with a stale payload.
+   */
+  void plantPublishStateBeforePayload(Object value) {
+    STATE.setRelease(this, INDIRECTION);
+    payload = value;
+  }
+
+  /**
+   * Litmus L1 plant observer: plain state read (no acquire) before payload.
+   * Paired with {@link #plantPublishStateBeforePayload} under a weak fence.
+   */
+  int plantStatePlain() {
+    return state;
+  }
+
+  /** Litmus L4: owner-death revert BLACKHOLE → UNEVALUATED (ADR 0013). */
+  boolean revertOwnerDeathForTest() {
+    return STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED);
+  }
+
+  /** Litmus / harness: clear waiters without publishing (isolation). */
+  void clearWaitersForTest() {
+    WAITERS.set(this, null);
+  }
+
   private int beginEvaluation(Fiber f) {
     if (!f.reserve(0, 2)) {
       return Abi.FAULT;

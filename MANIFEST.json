@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8863,
+  "file_count": 8865,
   "files": [
     {
       "path": ".envrc",
@@ -2136,8 +2136,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 5006,
-      "sha256": "1167ac177e406484d2f32cae7eb5c22d26c2b8fd721273bbc99e476ae9e97e4a"
+      "bytes": 5814,
+      "sha256": "a72c730d72c09f7024e38d3e94f3a7a2a3493d2363aaf75d74636280a551447e"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -2148,6 +2148,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
       "bytes": 940,
       "sha256": "a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/LitmusCheck.java",
+      "bytes": 14068,
+      "sha256": "5edd4b4454d90fe1a1e09918e70a7899c95b546a8faca9378a649d0bdd777dac"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/LiveExtentScan.java",
@@ -42753,6 +42758,11 @@
       "path": "tests/e2e/test_jstg_export.py",
       "bytes": 11447,
       "sha256": "870240e0cb275344c0e0f8cd8dff31f5e050b8ab3dba66dc015b3e4c0a28de6a"
+    },
+    {
+      "path": "tests/e2e/test_litmus.py",
+      "bytes": 1761,
+      "sha256": "3b37b4992f3c0a261378b23db43e5da6d1a48509126803fa88b129b3ee7e5cbc"
     },
     {
       "path": "tests/e2e/test_profile.py",
