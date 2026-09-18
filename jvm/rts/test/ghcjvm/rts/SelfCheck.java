@@ -168,6 +168,8 @@ public final class SelfCheck {
     check("loader: Thunk is on the runtime allowlist", thunk == null, String.valueOf(thunk));
     String pap = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Pap")));
     check("loader: Pap is on the runtime allowlist", pap == null, String.valueOf(pap));
+    String apply = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Apply")));
+    check("loader: Apply is on the runtime allowlist", apply == null, String.valueOf(apply));
   }
 
   private static boolean refused(String text) {
@@ -429,14 +431,24 @@ public final class SelfCheck {
         p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.words.length == 1 && pap1.words[0] == 1,
         String.valueOf(p1));
     Object sat = ((Pap) p1).applyWord(2);
-    check("pap: saturation returns the function value",
-        sat == fun,
+    check("pap: saturation returns words and the function Info",
+        sat instanceof Pap.Saturated s
+            && s.fun() == fun
+            && s.words().length == 2
+            && s.words()[0] == 1
+            && s.words()[1] == 2
+            && s.refs().length == 0,
         String.valueOf(sat));
     Pap withRef = new Pap(Pap.descriptor("g/pap"), fun, new long[0], new Object[0], new byte[0], 1);
     Object afterRef = withRef.applyRef("x");
     check("pap: reference-argument capture saturates when arityLeft is 1",
-        afterRef == fun,
+        afterRef instanceof Pap.Saturated s2 && s2.fun() == fun && s2.refs().length == 1 && s2.refs()[0].equals("x"),
         String.valueOf(afterRef));
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    int st = Apply.applyWord(f, Pap.ofFunction(Info.block(new Done(), 0, Abi.FUNCTION, "one", 1, 0, 0, 0)), 9);
+    check("apply: saturating a unary function enters it",
+        st == Abi.CONTINUE && f.w[0] == 9 && f.next != null && f.next.name.equals("one"),
+        "status " + st + " w0=" + f.w[0] + " next=" + f.next);
   }
 
   /** Returns {@link Abi#ENTER}; {@code r[0]} already holds the target. */
