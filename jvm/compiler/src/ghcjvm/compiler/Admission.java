@@ -38,18 +38,21 @@ import java.util.Set;
 
 /**
  * Per-binding admission for the Goal 0022 subset (ADR 0012), extended for
- * Goal 0006 thunks and CAFs.
+ * Goal 0006 thunks, CAFs, PAPs and function values.
  *
  * <p>Admitted: top-level re-entrant functions with arguments, top-level
  * updatable/single-entry CAFs (empty args), top-level constructor bindings,
- * let-bound updatable/single-entry thunks, known saturated calls within the
- * program, join points, local known functions ({@link LocalFunctions}),
- * constructor allocation, case on literals, constructors and unboxed tuples,
- * and the primops in {@link Primops}. Refused: re-entrant function values
- * (empty args), unknown and unsaturated calls, calls into other units,
- * foreign and primitive calls, ticks, profiling cost centres, string and
- * address values, and representations other than words, doubles and
- * references.
+ * let-bound updatable/single-entry thunks, let-bound re-entrant closures used
+ * as function values (heap PAPs), known calls within the program including
+ * under-saturated ones that build PAPs, unknown calls of local/parameter
+ * function values via generic apply, join points, local known functions
+ * ({@link LocalFunctions}), constructor allocation, case on literals,
+ * constructors and unboxed tuples, and the primops in {@link Primops}.
+ * Refused: re-entrant top-level closures with empty args, oversaturated
+ * calls of known functions (until APPLY frames land for that path), calls
+ * into other units, foreign and primitive calls, ticks, profiling cost
+ * centres, string and address values, and representations other than words,
+ * doubles and references.
  *
  * <p>A verdict carries the identities the binding refers to, so that the
  * linker refuses a program only when a refused binding is reachable.
@@ -175,7 +178,12 @@ public final class Admission {
     return new Verdict(bind.binder().id(), null, Set.copyOf(c.refs));
   }
 
-  enum Local { VALUE, CON_VALUE, JOIN, FUNCTION, THUNK }
+  enum Local { VALUE, CON_VALUE, JOIN, FUNCTION, THUNK, FUN_VALUE }
+
+  /** A let-bound re-entrant closure that escapes as a heap function/PAP. */
+  static boolean isFunValueShape(Closure c) {
+    return c.update().equals("reentrant") && !c.args().isEmpty();
+  }
 
   /**
    * Documents that contradict each other: a known call passes arguments whose
@@ -323,13 +331,19 @@ public final class Admission {
         if (k == Local.FUNCTION) {
           refuse("local function " + id + " used as a value");
         }
-        // VALUE, CON_VALUE, THUNK: OK (thunks are entered in codegen when needed)
+        // VALUE, CON_VALUE, THUNK, FUN_VALUE: OK
         return;
       }
       if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
         External e = doc.externals().get(id.key());
         if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
-          refs.add(conKeyOfWorker(id));
+          String ck = conKeyOfWorker(id);
+          Constructor c = doc.constructors().get(ck);
+          // Unboxed tuples have no heap object (ADR 0012 §3); nothing to link.
+          if (c != null && "tuple".equals(c.unboxed())) {
+            return;
+          }
+          refs.add(ck);
           return;
         }
         refuse("value " + id + " from unit " + id.unit() + " is not in the program");
@@ -340,8 +354,7 @@ public final class Admission {
       }
       refs.add(id.key());
       switch (t.kind()) {
-        case STATIC_CON, THUNK -> {}
-        case FUNCTION -> refuse("function " + id + " used as a value");
+        case STATIC_CON, THUNK, FUNCTION -> {}
         case OTHER -> {} // refused on its own; reachability carries the refusal
       }
     }
@@ -411,6 +424,9 @@ public final class Admission {
               inner.put(b.binder().id().key(), Local.FUNCTION);
             } else if (b.rhs() instanceof Closure cl && isThunkShape(cl)) {
               inner.put(b.binder().id().key(), Local.THUNK);
+            } else if (b.rhs() instanceof Closure cl && isFunValueShape(cl)) {
+              inner.put(b.binder().id().key(), Local.FUN_VALUE);
+              funValueCapacity(b.binder().id(), cl);
             } else {
               Closure cl = (Closure) b.rhs();
               refuse("let-bound closure " + b.binder().id() + " is " + cl.update() + " (a thunk or function value)");
@@ -470,6 +486,26 @@ public final class Admission {
       if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
         refuse("local function " + fn + " needs more than " + Abi.REGISTER_CAPACITY
             + " registers per lane for its arguments and lifted free variables");
+      }
+    }
+
+    /** Free variables plus formals of an escaping let-bound function value. */
+    void funValueCapacity(Ident fn, Closure cl) throws Refusal {
+      List<Rep> reps = new ArrayList<>();
+      for (Ident v : cl.free()) {
+        List<Rep> r = localReps.get(v.key());
+        if (r == null) {
+          refuse("free variable " + v + " of function value " + fn + " is not bound");
+        }
+        reps.addAll(r);
+      }
+      for (Binder a : cl.args()) {
+        reps.addAll(a.reps());
+      }
+      long refs = reps.stream().filter(Rep::isRef).count();
+      if (refs > Abi.REGISTER_CAPACITY || reps.size() - refs > Abi.REGISTER_CAPACITY) {
+        refuse("function value " + fn + " needs more than " + Abi.REGISTER_CAPACITY
+            + " registers per lane for its free variables and arguments");
       }
     }
 
@@ -572,11 +608,16 @@ public final class Admission {
           }
         } else if (k == Local.FUNCTION) {
           int arity = known.arity(f);
-          if (n != arity) {
+          if (n > arity) {
             refuse("call of local function " + f + " with " + n + " arguments, arity " + arity);
           }
+          // n < arity: under-saturated; codegen builds a PAP. n == arity: known call.
         } else if (n > 0) {
-          refuse("unknown call of " + f);
+          // VALUE / FUN_VALUE / THUNK / CON_VALUE: generic apply (or refuse CON later in codegen).
+          if (k == Local.CON_VALUE) {
+            refuse("call of constructor value " + f);
+          }
+          // VALUE, FUN_VALUE, THUNK: admitted; codegen forces thunks then applies.
         }
         return;
       }
@@ -595,18 +636,22 @@ public final class Admission {
       switch (t.kind()) {
         case FUNCTION -> {
           if (n == 0) {
-            refuse("function " + f + " used as a value");
+            // Function used as a value: codegen emits a PAP.
+            return;
           }
-          if (n != t.arity()) {
+          if (n > t.arity()) {
             refuse("call of " + f + " with " + n + " arguments, arity " + t.arity());
           }
-          List<Binder> params = ((Closure) t.bind().rhs()).args();
-          for (int i = 0; i < n; i++) {
-            List<Rep> want = params.get(i).reps();
-            List<Rep> have = argReps(app.args().get(i));
-            if (!want.isEmpty() && have != null && !have.equals(want)) {
-              throw new Inconsistent(binding + ": call of " + f + " passes representations " + names(have)
-                  + ", and the binding takes " + names(want));
+          // n < arity: under-saturated PAP; n == arity: known call.
+          if (n == t.arity()) {
+            List<Binder> params = ((Closure) t.bind().rhs()).args();
+            for (int i = 0; i < n; i++) {
+              List<Rep> want = params.get(i).reps();
+              List<Rep> have = argReps(app.args().get(i));
+              if (!want.isEmpty() && have != null && !have.equals(want)) {
+                throw new Inconsistent(binding + ": call of " + f + " passes representations " + names(have)
+                    + ", and the binding takes " + names(want));
+              }
             }
           }
         }

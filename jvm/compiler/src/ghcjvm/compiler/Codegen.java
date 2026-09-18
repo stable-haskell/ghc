@@ -72,6 +72,8 @@ final class Codegen {
   static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   static final ClassDesc CD_CON = ClassDesc.of("ghcjvm.rts.Con");
   static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  static final ClassDesc CD_PAP = ClassDesc.of("ghcjvm.rts.Pap");
+  static final ClassDesc CD_APPLY = ClassDesc.of("ghcjvm.rts.Apply");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
@@ -80,6 +82,15 @@ final class Codegen {
   static final MethodTypeDesc MT_THUNK_INFO = MethodTypeDesc.of(CD_void, CD_INFO);
   static final MethodTypeDesc MT_THUNK_ENV =
       MethodTypeDesc.of(CD_void, CD_long.arrayType(), CD_OBJECT_ARR);
+  static final MethodTypeDesc MT_PAP_INIT =
+      MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
+          java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
+  static final MethodTypeDesc MT_PAP_OF_FUNCTION = MethodTypeDesc.of(CD_PAP, CD_INFO);
+  static final MethodTypeDesc MT_PAP_DESCRIPTOR = MethodTypeDesc.of(CD_INFO, CD_String);
+  static final MethodTypeDesc MT_APPLY_WORD =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
+  static final MethodTypeDesc MT_APPLY_REF =
+      MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
 
   /**
    * A compile-time failure. With an owner, the top-level binding whose code
@@ -474,6 +485,7 @@ final class Codegen {
     if (!let.noEscape()) {
       localFunctions(let, m);
       localThunks(let, m);
+      localFunValues(let, m);
       for (Bind b : let.binds()) {
         if (b.rhs() instanceof ConRhs con) {
           Local l = m.bind(b.binder());
@@ -732,6 +744,135 @@ final class Codegen {
     }
   }
 
+  /**
+   * Let-bound re-entrant closures used as values: a FUNCTION entry block whose
+   * parameters are free variables then formals, plus a {@link ghcjvm.rts.Pap}
+   * capturing the free variables with {@code arityLeft} equal to the formal
+   * count.
+   */
+  private void localFunValues(LetE let, Method m) throws Failure {
+    List<Bind> funs = new ArrayList<>();
+    for (Bind b : let.binds()) {
+      if (b.rhs() instanceof Closure cl
+          && !m.known.contains(b.binder().id())
+          && Admission.isFunValueShape(cl)) {
+        funs.add(b);
+      }
+    }
+    if (funs.isEmpty()) {
+      return;
+    }
+    record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+    List<FunPlan> plans = new ArrayList<>();
+    for (Bind b : funs) {
+      BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
+      Local slot = m.bind(b.binder());
+      plans.add(new FunPlan(b, spec, slot, List.of()));
+    }
+    List<FunPlan> withFree = new ArrayList<>();
+    for (FunPlan p : plans) {
+      Closure cl = (Closure) p.bind().rhs();
+      TreeSet<Ident> free = new TreeSet<>((a, c) -> a.key().compareTo(c.key()));
+      for (Ident v : cl.free()) {
+        if (m.zeroWidth.contains(v.key())) {
+          continue;
+        }
+        if (!m.locals.containsKey(v.key())) {
+          throw new Failure(
+              "free variable " + v + " of function value " + p.bind().binder().id() + " is not in scope");
+        }
+        free.add(v);
+      }
+      withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
+    }
+    plans = withFree;
+    LocalFunctions known = m.known;
+    Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
+    for (FunPlan p : plans) {
+      Closure cl = (Closure) p.bind().rhs();
+      BlockSpec spec = p.spec();
+      List<Binder> formals = cl.args();
+      List<Rep> paramReps = new ArrayList<>();
+      Map<String, Local> envLocals = new HashMap<>(m.locals);
+      for (Ident v : p.free()) {
+        Local loc = envLocals.get(v.key());
+        paramReps.add(loc.ref() ? Rep.LIFTED : Rep.INT);
+      }
+      for (Binder a : formals) {
+        paramReps.addAll(a.reps());
+      }
+      int[] lanes = laneCountsOfReps(paramReps);
+      capacity(lanes, "function value " + p.bind().binder().id());
+      spec.wordArgs = lanes[0];
+      spec.refArgs = lanes[1];
+      List<Ident> freeList = p.free();
+      spec.body = cb -> guarded(() -> {
+        Method fm = new Method(cb, Map.of(), fnsForBody, known);
+        Counter c = new Counter();
+        for (Ident v : freeList) {
+          Local outer = envLocals.get(v.key());
+          Local l = fm.alloc(outer.ref());
+          fm.locals.put(v.key(), l);
+          loadParam(cb, l, c);
+        }
+        for (Binder a : formals) {
+          Local l = fm.bind(a);
+          if (l != null) {
+            loadParam(cb, l, c);
+          }
+        }
+        expr(cl.body(), new Tail(), fm);
+      });
+      // Allocate Pap(funInfo, free words/refs, arityLeft = formals).
+      CodeBuilder cb = m.cb;
+      List<Ident> words = new ArrayList<>();
+      List<Ident> refs = new ArrayList<>();
+      List<Byte> reps = new ArrayList<>();
+      for (Ident v : freeList) {
+        if (envLocals.get(v.key()).ref()) {
+          refs.add(v);
+          reps.add(Abi.REP_REF);
+        } else {
+          words.add(v);
+          reps.add(Abi.REP_INT);
+        }
+      }
+      int arityLeft = laneCounts(formals)[0] + laneCounts(formals)[1];
+      cb.new_(CD_PAP);
+      cb.dup();
+      cb.ldc(p.bind().binder().id().pretty() + "/pap");
+      cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+      infoLoad(spec.label).accept(cb);
+      cb.ldc(words.size());
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+      for (int i = 0; i < words.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        cb.lload(envLocals.get(words.get(i).key()).slot());
+        cb.lastore();
+      }
+      cb.ldc(refs.size());
+      cb.anewarray(CD_Object);
+      for (int i = 0; i < refs.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        cb.aload(envLocals.get(refs.get(i).key()).slot());
+        cb.aastore();
+      }
+      cb.ldc(reps.size());
+      cb.newarray(java.lang.classfile.TypeKind.BYTE);
+      for (int i = 0; i < reps.size(); i++) {
+        cb.dup();
+        cb.ldc(i);
+        cb.ldc((int) reps.get(i));
+        cb.bastore();
+      }
+      cb.ldc(arityLeft);
+      cb.invokespecial(CD_PAP, "<init>", MT_PAP_INIT);
+      cb.astore(p.slot().slot());
+    }
+  }
+
   /** The lifted free variables of {@code fn} that occupy a slot; a zero-width one carries nothing. */
   private static List<Ident> liftedLocals(Ident fn, Method m) throws Failure {
     List<Ident> out = new ArrayList<>();
@@ -780,6 +921,12 @@ final class Codegen {
     if (f.isLocal()) {
       LocalFn fn = m.fns.get(f.key());
       if (fn != null) {
+        if (args.size() < fn.args().size()) {
+          throw new Failure("under-saturated call of local function " + f + " reached code generation");
+        }
+        if (args.size() > fn.args().size()) {
+          throw new Failure("over-saturated call of local function " + f + " reached code generation");
+        }
         localCall(f, fn, args, k, m);
         return;
       }
@@ -802,7 +949,8 @@ final class Codegen {
         return;
       }
       if (!args.isEmpty()) {
-        throw new Failure("unknown call of " + f + " reached code generation");
+        genericApply(new Val(m.local(f), null), args, k, m);
+        return;
       }
       deliver(List.of(new Val(m.local(f), null)), k, m);
       return;
@@ -814,6 +962,17 @@ final class Codegen {
       }
       deliver(List.of(staticVal(f, m)), k, m);
       return;
+    }
+    if (args.isEmpty()) {
+      deliver(List.of(functionVal(f, top, m)), k, m);
+      return;
+    }
+    if (args.size() < top.arity()) {
+      deliver(List.of(undersatPap(f, top, args, m)), k, m);
+      return;
+    }
+    if (args.size() > top.arity()) {
+      throw new Failure("over-saturated call of " + f + " reached code generation");
     }
     Closure callee = (Closure) top.bind().rhs();
     List<Val> vals = new ArrayList<>();
@@ -851,6 +1010,117 @@ final class Codegen {
       return;
     }
     call(vals, own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee), k, m);
+  }
+
+  /** A top-level function used as a value: {@code Pap.ofFunction(info)}. */
+  private Val functionVal(Ident id, Admission.Top top, Method m) throws Failure {
+    Closure callee = (Closure) top.bind().rhs();
+    boolean own = id.module().equals(doc.module());
+    Local l = m.alloc(true);
+    if (own) {
+      infoLoad(entryLabel.get(id.key())).accept(m.cb);
+    } else {
+      importLoad(id, callee).accept(m.cb);
+    }
+    m.cb.invokestatic(CD_PAP, "ofFunction", MT_PAP_OF_FUNCTION);
+    m.cb.astore(l.slot());
+    return new Val(l, null);
+  }
+
+  /** Under-saturated known call: capture the given arguments into a PAP. */
+  private Val undersatPap(Ident id, Admission.Top top, List<Arg> args, Method m) throws Failure {
+    Closure callee = (Closure) top.bind().rhs();
+    boolean own = id.module().equals(doc.module());
+    Local pap = m.alloc(true);
+    if (own) {
+      infoLoad(entryLabel.get(id.key())).accept(m.cb);
+    } else {
+      importLoad(id, callee).accept(m.cb);
+    }
+    m.cb.invokestatic(CD_PAP, "ofFunction", MT_PAP_OF_FUNCTION);
+    m.cb.astore(pap.slot());
+    for (Arg a : args) {
+      Val v = argVal(a, m);
+      m.cb.aload(pap.slot());
+      load(v, m.cb);
+      if (v.ref()) {
+        m.cb.invokevirtual(CD_PAP, "applyRef", MethodTypeDesc.of(CD_Object, CD_Object));
+      } else {
+        m.cb.invokevirtual(CD_PAP, "applyWord", MethodTypeDesc.of(CD_Object, CD_long));
+      }
+      // Under-saturation must yield another Pap, not Saturated.
+      m.cb.checkcast(CD_PAP);
+      m.cb.astore(pap.slot());
+    }
+    return new Val(pap, null);
+  }
+
+  /**
+   * Unknown call of a function value (PAP) in a local. One argument is applied
+   * through {@link ghcjvm.rts.Apply}; multi-argument unknown apply is not yet
+   * lowered (N02 needs only unary apply).
+   */
+  private void genericApply(Val target, List<Arg> args, Cont k, Method m) throws Failure {
+    if (args.size() != 1) {
+      throw new Failure("multi-argument unknown apply reached code generation");
+    }
+    Arg a = args.get(0);
+    Val arg = argVal(a, m);
+    if (k instanceof Tail) {
+      m.cb.aload(1);
+      load(target, m.cb);
+      load(arg, m.cb);
+      if (arg.ref()) {
+        m.cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+      } else {
+        m.cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+      }
+      m.cb.ireturn();
+      return;
+    }
+    // Non-tail: push the same return frame as a known call, then apply.
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.ldc(Abi.FAULT);
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    load(target, cb);
+    load(arg, cb);
+    if (arg.ref()) {
+      cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+    } else {
+      cb.invokestatic(CD_APPLY, "applyWord", MT_APPLY_WORD);
+    }
+    cb.ireturn();
   }
 
   /** A non-tail call: save the continuation's live variables in a frame, then transfer to {@code target}. */
@@ -1654,19 +1924,31 @@ final class Codegen {
   private Val argVal(Arg a, Method m) throws Failure {
     return switch (a) {
       case LitArg la -> literal(la.lit());
-      case VarArg va -> va.id().isLocal() ? new Val(m.local(va.id()), null) : staticVal(va.id(), m);
+      case VarArg va -> {
+        if (va.id().isLocal()) {
+          yield new Val(m.local(va.id()), null);
+        }
+        Admission.Top top = admission.top(va.id());
+        if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
+          yield functionVal(va.id(), top, m);
+        }
+        yield staticVal(va.id(), m);
+      }
     };
   }
 
   /** Load a static value (a static constructor binding, CAF, or a nullary constructor) into a new local. */
-  private Val staticVal(Ident id, Method m) {
+  private Val staticVal(Ident id, Method m) throws Failure {
+    Admission.Top top = admission.top(id);
+    if (top != null && top.kind() == Admission.TopKind.FUNCTION) {
+      return functionVal(id, top, m);
+    }
     String key = id.key();
     String kind = "binding";
     if (!id.isLocal() && (!program(id))) {
       key = Admission.conKeyOfWorker(id);
       kind = "constructor";
     } else {
-      Admission.Top top = admission.top(id);
       if (top != null && top.kind() == Admission.TopKind.THUNK) {
         kind = "caf";
       }
