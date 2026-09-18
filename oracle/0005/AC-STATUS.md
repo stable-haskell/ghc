@@ -3,7 +3,7 @@
 
 **This file is authoritative** over every other document in this goal. A row is
 not satisfied by source presence or by an agent's report. Freeze:
-`docs/testing/GOAL-0005-FREEZE.md` (pin `513554e93d2e0f0b` since Revision 4,
+`docs/testing/GOAL-0005-FREEZE.md` (pin `91527fbc78717045` since Revision 4,
 2026-09-19; was `feace6abbe331632` at Revision 3 §7.8 audit alignment;
 was `1a80183118fb89fe` at N01 move; was `3e420157026b5b66` since `6509ac68`,
 revision 2; `b1e18a70428cdbac` from `78af6bf4`, revision 1; `06128cc8d7592d9f`

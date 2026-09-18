@@ -691,8 +691,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 34245,
-      "sha256": "6b9a195d344c237a6a9a873805fd54656fe9f715f2649be8f3bbab09bddb9d39"
+      "bytes": 33135,
+      "sha256": "2f2b5f50c52111edd149ed99eb325fa809202077548af7be0f9cfe2bf4e3c4b4"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -2036,13 +2036,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 26309,
-      "sha256": "63ffc0cce4b8ed02c97ef68248447fe50d9e2538ea36a1240d7f0b88a1e9677a"
+      "bytes": 26112,
+      "sha256": "8f4e105da0885cda20f6a7deb82e633fdc3ecb9f59fa4347fa402b5a3c28f474"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 78461,
-      "sha256": "1827cbe5c5f26eb6efca4cdec0c330f13b506497df3ed7e7fdaab49086d8cefa"
+      "bytes": 83034,
+      "sha256": "60129c8c3c1e8aabdda45aaf8d894b7f323e078625d1761706fcb766798bcfa7"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2076,13 +2076,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Apply.java",
-      "bytes": 1878,
-      "sha256": "0a9b153b4b20d75bc205e58806fdd8071ef5bc71a4c31b5aec81aa8bf0b723c2"
+      "bytes": 2689,
+      "sha256": "f1d966f70fa362b8803849803980343447e4f9d25d66f3cb2c1e24caaa8d491f"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
-      "bytes": 1559,
-      "sha256": "a23853f0b70a530cbe6367da321770fb0fba3c876d9fa4d8f24da19891ed477b"
+      "bytes": 1774,
+      "sha256": "0371ff9395a2e1a57a7a3becf2f2c97ed306f6811b852d480568a02a6211a0b5"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Code.java",
@@ -2121,8 +2121,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 6991,
-      "sha256": "6f60ba61b381b999818d01e38568b1c362daf969e0cfb36b837682dd07fcb98d"
+      "bytes": 7022,
+      "sha256": "29ca301cb92b26b4f1040d5b720636fbc5394a615fe29ef6e264318909cdeab8"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
@@ -2166,8 +2166,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 19768,
-      "sha256": "715afb2577b4d5952abcc731c8306656c40f08039862f108367050d7530f1913"
+      "bytes": 20682,
+      "sha256": "efa78762ca55c92b49b6bee65691749e6fe00afebee7f56fa09265206e3a1170"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -36262,7 +36262,7 @@
     {
       "path": "oracle/0005/AC-STATUS.md",
       "bytes": 214441,
-      "sha256": "8bb3d15b94d3aa590bac4aef2e4c1f8c1141d356ced1f936a98d8eabf0c1d673"
+      "sha256": "f81f8b25d9c19389e6d8d8d9b0770e75dfe062cbe65d9e1c59c479da4d065dec"
     },
     {
       "path": "oracle/0005/corpus/N03CCall/ARGS",
@@ -45517,7 +45517,7 @@
     {
       "path": "tests/e2e/test_runtime.py",
       "bytes": 2446,
-      "sha256": "08ce367de74713f78f8fef85b99bffe38b935e4459a0e0bc9f8fddcf5d3e0f75"
+      "sha256": "68b3cc868970e19324772c39915d8fddbd3b222e63cfa925af05e7d9a470fffe"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
@@ -45652,7 +45652,7 @@
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
       "bytes": 19720,
-      "sha256": "dfb499ce91aa195967141ed8731552039c6e6bb2b7207084d661627a4b66b528"
+      "sha256": "a27888c37d90e77f61c5dc84757f086be4f88f1a1bba286560f9099895bcfa0e"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -45851,8 +45851,8 @@
     },
     {
       "path": "tests/goal0005/test_round_a_instruments.py",
-      "bytes": 11319,
-      "sha256": "e2ce36cc7980ba4084348c5395f9e73687724a8194c4a910572372cced1de4ae"
+      "bytes": 11329,
+      "sha256": "3156fbcbf40ee2fdb43e30ed72a07b756704afaf61e416ed28eecc56b9932319"
     },
     {
       "path": "tests/goal0005/test_sandbox.py",

@@ -74,6 +74,8 @@ final class Codegen {
   static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
   static final ClassDesc CD_PAP = ClassDesc.of("ghcjvm.rts.Pap");
   static final ClassDesc CD_APPLY = ClassDesc.of("ghcjvm.rts.Apply");
+  static final ClassDesc CD_APPLY_FRAME = ClassDesc.of("ghcjvm.rts.ApplyFrame");
+  static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(CD_int, CD_FIBER);
@@ -91,6 +93,8 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_long);
   static final MethodTypeDesc MT_APPLY_REF =
       MethodTypeDesc.of(CD_int, CD_FIBER, CD_Object, CD_Object);
+  static final MethodTypeDesc MT_CAF_PUT =
+      MethodTypeDesc.of(CD_Object, CD_String, CD_Object);
 
   /**
    * A compile-time failure. With an owner, the top-level binding whose code
@@ -372,7 +376,7 @@ final class Codegen {
         cb.aastore();
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR);
-      // CAF statics: Linker left null; fill Thunk(infos[label]) in place.
+      // CAF statics: Linker left null; register Thunk via CafRegistry.RUNTIME.
       for (Map.Entry<String, Integer> e : cafLabels.entrySet()) {
         Integer index = statics.get(e.getKey());
         if (index == null) {
@@ -380,6 +384,8 @@ final class Codegen {
         }
         cb.aload(2); // statics parameter
         cb.ldc(index);
+        cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY);
+        cb.ldc(doc.module() + "." + e.getKey());
         cb.new_(CD_THUNK);
         cb.dup();
         cb.aload(0);
@@ -387,6 +393,7 @@ final class Codegen {
         cb.ldc(e.getValue());
         cb.aaload();
         cb.invokespecial(CD_THUNK, "<init>", MT_THUNK_INFO);
+        cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT);
         cb.aastore();
       }
       cb.return_();
@@ -925,7 +932,8 @@ final class Codegen {
           throw new Failure("under-saturated call of local function " + f + " reached code generation");
         }
         if (args.size() > fn.args().size()) {
-          throw new Failure("over-saturated call of local function " + f + " reached code generation");
+          oversatLocalCall(f, fn, args, k, m);
+          return;
         }
         localCall(f, fn, args, k, m);
         return;
@@ -972,7 +980,8 @@ final class Codegen {
       return;
     }
     if (args.size() > top.arity()) {
-      throw new Failure("over-saturated call of " + f + " reached code generation");
+      oversatCall(f, top, args, k, m);
+      return;
     }
     Closure callee = (Closure) top.bind().rhs();
     List<Val> vals = new ArrayList<>();
@@ -1056,13 +1065,127 @@ final class Codegen {
   }
 
   /**
+   * Oversaturated known top-level call: push {@link ghcjvm.rts.ApplyFrame}s for
+   * surplus args (rightmost first), then transfer with the formal arity.
+   */
+  private void oversatCall(Ident f, Admission.Top top, List<Arg> args, Cont k, Method m) throws Failure {
+    Closure callee = (Closure) top.bind().rhs();
+    List<Arg> formal = List.copyOf(args.subList(0, top.arity()));
+    List<Arg> surplus = List.copyOf(args.subList(top.arity(), args.size()));
+    List<Val> vals = new ArrayList<>();
+    for (int i = 0; i < formal.size(); i++) {
+      if (callee.args().get(i).reps().isEmpty()) {
+        continue;
+      }
+      vals.add(argVal(formal.get(i), m));
+    }
+    boolean own = f.module().equals(doc.module());
+    if (own && !entryLabel.containsKey(f.key())) {
+      m.cb.aload(1);
+      m.cb.ldc("call of refused binding " + f.pretty());
+      m.cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      m.cb.ireturn();
+      return;
+    }
+    java.util.function.Consumer<CodeBuilder> target =
+        own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee);
+    if (!(k instanceof Tail)) {
+      List<Ident> saved = List.copyOf(freeCont(k, m));
+      List<Rep> results = valueReps(k);
+      int returnLabel = returnBlock(k, saved, results, m);
+      int[] savedLanes = laneCountsOfIdents(saved, m);
+      CodeBuilder cb = m.cb;
+      cb.aload(1);
+      cb.ldc(savedLanes[0]);
+      cb.ldc(savedLanes[1] + 1);
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label ok = cb.newLabel();
+      cb.ifne(ok);
+      cb.ldc(Abi.FAULT);
+      cb.ireturn();
+      cb.labelBinding(ok);
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (!l.ref()) {
+          cb.aload(1);
+          cb.lload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        }
+      }
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (l.ref()) {
+          cb.aload(1);
+          cb.aload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        }
+      }
+      cb.aload(1);
+      infoLoad(returnLabel).accept(cb);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    }
+    pushApplyFrames(surplus, m);
+    writeArgs(vals, m);
+    setNext(target, m);
+    m.cb.ldc(Abi.CONTINUE);
+    m.cb.ireturn();
+  }
+
+  /** Oversaturated local known function: APPLY frames + localCall formal. */
+  private void oversatLocalCall(Ident f, LocalFn fn, List<Arg> args, Cont k, Method m) throws Failure {
+    List<Arg> formal = List.copyOf(args.subList(0, fn.args().size()));
+    List<Arg> surplus = List.copyOf(args.subList(fn.args().size(), args.size()));
+    if (!(k instanceof Tail)) {
+      throw new Failure("non-tail oversaturated local call of " + f + " not yet lowered");
+    }
+    pushApplyFrames(surplus, m);
+    localCall(f, fn, formal, new Tail(), m);
+  }
+
+  /** Push APPLY frames for surplus args, rightmost first. */
+  private void pushApplyFrames(List<Arg> surplus, Method m) throws Failure {
+    for (int i = surplus.size() - 1; i >= 0; i--) {
+      Val v = argVal(surplus.get(i), m);
+      CodeBuilder cb = m.cb;
+      cb.aload(1);
+      if (v.ref()) {
+        cb.ldc(0);
+        cb.ldc(2);
+      } else {
+        cb.ldc(1);
+        cb.ldc(1);
+      }
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label ok = cb.newLabel();
+      cb.ifne(ok);
+      cb.ldc(Abi.FAULT);
+      cb.ireturn();
+      cb.labelBinding(ok);
+      cb.aload(1);
+      load(v, cb);
+      if (v.ref()) {
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        cb.aload(1);
+        cb.invokestatic(CD_APPLY_FRAME, "ref", MethodTypeDesc.of(CD_INFO));
+      } else {
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        cb.aload(1);
+        cb.invokestatic(CD_APPLY_FRAME, "word", MethodTypeDesc.of(CD_INFO));
+      }
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    }
+  }
+
+  /**
    * Unknown call of a function value (PAP) in a local. One argument is applied
-   * through {@link ghcjvm.rts.Apply}; multi-argument unknown apply is not yet
-   * lowered (N02 needs only unary apply).
+   * through {@link ghcjvm.rts.Apply}; further args become APPLY frames.
    */
   private void genericApply(Val target, List<Arg> args, Cont k, Method m) throws Failure {
-    if (args.size() != 1) {
-      throw new Failure("multi-argument unknown apply reached code generation");
+    if (args.isEmpty()) {
+      throw new Failure("empty unknown apply reached code generation");
+    }
+    if (args.size() > 1) {
+      pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
     }
     Arg a = args.get(0);
     Val arg = argVal(a, m);

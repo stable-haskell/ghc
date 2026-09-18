@@ -8,14 +8,17 @@ package ghcjvm.rts;
  * thunk must be entered before apply. Undersaturation leaves a larger PAP in
  * {@code f.r[0]} and returns {@link Abi#RETURN}; saturation installs arguments
  * and returns {@link Abi#CONTINUE} with {@code f.next} set to the function
- * entry. Oversaturation is not handled here: codegen pushes an APPLY frame
- * before calling when it knows surplus arguments remain.
+ * entry. Oversaturation and apply-of-thunk push an {@link ApplyFrame} on the
+ * explicit stack (ADR 0013 §4) then ENTER or continue as needed.
  */
 public final class Apply {
   private Apply() {}
 
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
+    if (target instanceof Thunk thunk) {
+      return enterThenApplyWord(f, thunk, w);
+    }
     Pap pap = asPap(f, target);
     if (pap == null) {
       return Abi.FAULT;
@@ -26,12 +29,37 @@ public final class Apply {
 
   /** Apply one reference-lane argument to {@code target}. */
   public static int applyRef(Fiber f, Object target, Object arg) {
+    if (target instanceof Thunk thunk) {
+      return enterThenApplyRef(f, thunk, arg);
+    }
     Pap pap = asPap(f, target);
     if (pap == null) {
       return Abi.FAULT;
     }
     Object result = pap.applyRef(arg);
     return finish(f, result);
+  }
+
+  /** Force {@code thunk}, then apply the word argument to the result. */
+  private static int enterThenApplyWord(Fiber f, Thunk thunk, long w) {
+    if (!f.reserve(1, 2)) {
+      return Abi.FAULT;
+    }
+    f.pushW(w);
+    f.pushInfo(ApplyFrame.word());
+    f.r[0] = thunk;
+    return Abi.ENTER;
+  }
+
+  /** Force {@code thunk}, then apply the reference argument to the result. */
+  private static int enterThenApplyRef(Fiber f, Thunk thunk, Object arg) {
+    if (!f.reserve(0, 3)) {
+      return Abi.FAULT;
+    }
+    f.pushR(arg);
+    f.pushInfo(ApplyFrame.ref());
+    f.r[0] = thunk;
+    return Abi.ENTER;
   }
 
   private static Pap asPap(Fiber f, Object target) {

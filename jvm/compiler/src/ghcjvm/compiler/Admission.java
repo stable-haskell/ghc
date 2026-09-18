@@ -48,10 +48,11 @@ import java.util.Set;
  * function values via generic apply, join points, local known functions
  * ({@link LocalFunctions}), constructor allocation, case on literals,
  * constructors and unboxed tuples, and the primops in {@link Primops}.
- * Refused: re-entrant top-level closures with empty args, oversaturated
- * calls of known functions (until APPLY frames land for that path), calls
+ * Refused: re-entrant top-level closures with empty args, calls
  * into other units, foreign and primitive calls, ticks, profiling cost
  * centres, string and address values, and representations other than words,
+ * lifted, and unboxed tuples. Oversaturated known calls push APPLY frames
+ * (Goal 0006; ADR 0013 §4).
  * doubles and references.
  *
  * <p>A verdict carries the identities the binding refers to, so that the
@@ -607,11 +608,7 @@ public final class Admission {
             refuse("jump to " + f + " with " + n + " arguments, arity " + arity);
           }
         } else if (k == Local.FUNCTION) {
-          int arity = known.arity(f);
-          if (n > arity) {
-            refuse("call of local function " + f + " with " + n + " arguments, arity " + arity);
-          }
-          // n < arity: under-saturated; codegen builds a PAP. n == arity: known call.
+          // Under-saturation builds a PAP; exact/oversat use known call + APPLY frames.
         } else if (n > 0) {
           // VALUE / FUN_VALUE / THUNK / CON_VALUE: generic apply (or refuse CON later in codegen).
           if (k == Local.CON_VALUE) {
@@ -639,13 +636,9 @@ public final class Admission {
             // Function used as a value: codegen emits a PAP.
             return;
           }
-          if (n > t.arity()) {
-            refuse("call of " + f + " with " + n + " arguments, arity " + t.arity());
-          }
-          // n < arity: under-saturated PAP; n == arity: known call.
-          if (n == t.arity()) {
+          if (n >= t.arity()) {
             List<Binder> params = ((Closure) t.bind().rhs()).args();
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < t.arity(); i++) {
               List<Rep> want = params.get(i).reps();
               List<Rep> have = argReps(app.args().get(i));
               if (!want.isEmpty() && have != null && !have.equals(want)) {
@@ -653,7 +646,10 @@ public final class Admission {
                     + ", and the binding takes " + names(want));
               }
             }
+            // n > arity: surplus APPLY frames; n == arity: plain known call.
+            return;
           }
+          // n < arity: under-saturated PAP.
         }
         case STATIC_CON, THUNK -> {
           if (n > 0) {

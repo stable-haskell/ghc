@@ -10,9 +10,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Module loading may register descriptors; evaluation and failure/retry
  * live here, never in {@code <clinit>}. Each CAF is a named {@link Thunk}
- * (or evaluated value) looked up by a stable string key.
+ * (or evaluated value) looked up by a stable string key. Generated modules
+ * register through {@link #RUNTIME} when filling CAF statics.
  */
 public final class CafRegistry {
+  /** Process-wide registry used by generated module constructors. */
+  public static final CafRegistry RUNTIME = new CafRegistry();
+
   private static final VarHandle CELLS_VH;
 
   static {

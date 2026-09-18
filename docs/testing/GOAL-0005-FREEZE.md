@@ -499,34 +499,6 @@ outputs above (`scripts/goal0006_expected.py`). Goal 0005 live negatives:
 
 ### Revision 4 — PAP / function-value boundary moves under Goal 0006 (2026-09-19)
 
-**What was learned.** Goal 0006 lands PAP capture, function values as heap
-objects, and generic apply. The Goal 0005 N02 corpus pinned refusal strings
-that those arms remove.
-
-**Revision.** On the operator's decision to finish Goals 0006–0009 (2026-09-18):
-
-1. The four N02 programs (`N02Lambda`, `N02Partial`, `N02RecursiveApply`,
-   `N02Stored`) become Goal 0006 positives under `oracle/0006/` with category
-   `L02`.
-2. The §7.3 N02 row is **superseded and removed**. Goal 0005 live negatives
-   drop to 29 (N03–N11); §7.3 total remains at least 30's spirit via the
-   remaining categories' minima (≥29 counted forms).
-3. AC7 and §7.8 audit no longer treat function-as-value / under-saturated
-   known apply / unknown local apply as Goal 0005 out-of-scope forms.
-4. §6 is updated accordingly.
-
-**Measured effect** (ARGS from each corpus `ARGS` file):
-
-| Program | JVM output | Category |
-|---|---|---|
-| N02Lambda | 15 | L02 |
-| N02Partial | 32 | L02 |
-| N02RecursiveApply | 21 | L02 |
-| N02Stored | 8 | L02 |
-
-
-### Revision 4 — PAP / function-value boundary moves under Goal 0006 (2026-09-19)
-
 **What was learned.** Goal 0006 lands PAP/function-value admission and codegen
 (ADR 0013). The Goal 0005 N02 corpus pinned refusal strings for let-bound
 re-entrant closures, functions used as values, and unknown calls that Goal 0006

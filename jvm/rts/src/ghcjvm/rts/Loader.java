@@ -42,6 +42,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ThunkUpdate",
       "ghcjvm/rts/Pap",
       "ghcjvm/rts/Apply",
+      "ghcjvm/rts/ApplyFrame",
       "ghcjvm/rts/CafRegistry");
 
   /** A generated class that failed a check. */

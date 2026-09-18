@@ -17,7 +17,7 @@ classifier's and the audit's repairs, on synthetic JSTG v2 documents.
   through `decodeDouble_2Int#` is reported; through `castDoubleToWord64#` or
   `<##` it is not, and neither is a Double# result.
 * Audit (finding 5): an external constructor worker of arity 1 passed as a
-  value is reported; a program function passed as a value stays reported.
+  value is reported; a program function passed as a value is not (§14 Revision 4).
 
 Builds nothing. Not covered: the corpus itself, whose verdicts before and after
 these repairs are recorded under oracle/0005/evidence/; documents GHC would not

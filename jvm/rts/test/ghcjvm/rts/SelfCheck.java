@@ -170,6 +170,8 @@ public final class SelfCheck {
     check("loader: Pap is on the runtime allowlist", pap == null, String.valueOf(pap));
     String apply = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Apply")));
     check("loader: Apply is on the runtime allowlist", apply == null, String.valueOf(apply));
+    String applyFrame = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.ApplyFrame")));
+    check("loader: ApplyFrame is on the runtime allowlist", applyFrame == null, String.valueOf(applyFrame));
   }
 
   private static boolean refused(String text) {
@@ -449,6 +451,17 @@ public final class SelfCheck {
     check("apply: saturating a unary function enters it",
         st == Abi.CONTINUE && f.w[0] == 9 && f.next != null && f.next.name.equals("one"),
         "status " + st + " w0=" + f.w[0] + " next=" + f.next);
+    Con fortyTwo = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}), new long[] {42}, new Object[0]);
+    Thunk thunk = new Thunk(Info.block(new ConstBody(fortyTwo), 0, Abi.THUNK, "t", 0, 0, 0, 0));
+    Fiber g = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    g.pushInfo(Stop.frame(0, 1));
+    int enterApply = Apply.applyWord(g, thunk, 7);
+    check("apply: unevaluated thunk ENTER then APPLY frame",
+        enterApply == Abi.ENTER && g.r[0] == thunk,
+        "status " + enterApply + " r0=" + g.r[0]);
+    check("apply: ApplyFrame.word exists",
+        ApplyFrame.word() != null && ApplyFrame.word().kind == Abi.RETURN_POINT,
+        String.valueOf(ApplyFrame.word()));
   }
 
   /** Returns {@link Abi#ENTER}; {@code r[0]} already holds the target. */
