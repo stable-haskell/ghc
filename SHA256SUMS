@@ -8382,6 +8382,9 @@ e6ab4ab4181467fc47383bda0e385da69ae7ae41fc18289d38490996085ff143  oracle/0006/ev
 2f85a1a6fb33b8e1e460f7e522d82fe9d17f7002de872ec98a7e66d2ed6d8e1f  oracle/0006/evidence/2026-09-18-reconciliation-gate/review-status.log
 7342c0535fd2505943da04f0237fa88255ee93c6829d752e067f9ad510e90a2d  oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/REPORT.md
 5a3b5b15b41362fc02243d031aaa225f0ae2871489e9b247c1e04f91cc4fc58c  oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/task.json
+cb1245c5c8a2dac22a1ad56a27726fb39866caf13d9ea8aca021fa1801f4c9ea  oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/DISPOSITION.md
+7342c0535fd2505943da04f0237fa88255ee93c6829d752e067f9ad510e90a2d  oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/REPORT-af4fa09e.md
+9df87ba6ebb5b61f9a08426291ec498df7c168aa1b73e2ec2da3b1041c32d8ee  oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/REPORT-repair-eb368e59.md
 06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7  oracle/0006/expected/L01Bottom01-O0.out
 06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7  oracle/0006/expected/L01Bottom01-O1.out
 a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164  oracle/0006/expected/L01Seq01-O0.out

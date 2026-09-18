@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9428,
+  "file_count": 9431,
   "files": [
     {
       "path": ".envrc",
@@ -41923,6 +41923,21 @@
       "path": "oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/task.json",
       "bytes": 2958,
       "sha256": "5a3b5b15b41362fc02243d031aaa225f0ae2871489e9b247c1e04f91cc4fc58c"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/DISPOSITION.md",
+      "bytes": 1373,
+      "sha256": "cb1245c5c8a2dac22a1ad56a27726fb39866caf13d9ea8aca021fa1801f4c9ea"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/REPORT-af4fa09e.md",
+      "bytes": 17654,
+      "sha256": "7342c0535fd2505943da04f0237fa88255ee93c6829d752e067f9ad510e90a2d"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/REPORT-repair-eb368e59.md",
+      "bytes": 12583,
+      "sha256": "9df87ba6ebb5b61f9a08426291ec498df7c168aa1b73e2ec2da3b1041c32d8ee"
     },
     {
       "path": "oracle/0006/expected/L01Bottom01-O0.out",
