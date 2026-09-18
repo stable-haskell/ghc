@@ -691,8 +691,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 30445,
-      "sha256": "30cf852b9d1c24c851369f771df3f47aeb92182c6e2656c276562f70697a9ad0"
+      "bytes": 30533,
+      "sha256": "e6dc79bc1243f98a005608dfbd683c7f5a272a815f713248f4eac991f1929c6f"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -42896,8 +42896,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 19511,
-      "sha256": "9b725c5f35f21c054457731182a265a36b70e6987d719d1162c592282f49f28a"
+      "bytes": 19632,
+      "sha256": "a2b8062d8848ac78e48914fa3d8faea76bb171ccbd89b281bc83580b6c797615"
     },
     {
       "path": "tests/foundation/test_oracle.py",

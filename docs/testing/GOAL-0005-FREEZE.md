@@ -285,14 +285,15 @@ and §7.3 are not reduced without a positive test for each form removed.
 ### 7.8 No lazy semantics is approximated
 
 `scripts/goal0005_audit.py` reads every corpus document at both levels and, for
-each top-level binding reachable from `entry`, lists each `updatable` or
-`single-entry` closure; each `let` closure that is neither a join point nor a
-local known function; each `app` whose argument count differs from its callee's
-arity; each program or local function used as an argument or a constructor
-field; and each reference to an external whose `lf` is not `constructor`. For
-each, the enclosing top-level binding must be recorded as refused in its link
-manifest. Controls: a compiler that admits one thunk, and one that admits one
-function value, are each caught.
+each top-level binding reachable from `entry`, lists each `let` closure that is
+neither a join point, a local known function, nor an admitted thunk
+(`updatable` / `single-entry`; Goal 0006 / §14 Revision 3); each `app` whose
+argument count differs from its callee's arity; each program or local function
+used as an argument or a constructor field; and each reference to an external
+whose `lf` is not `constructor`. Updatable and single-entry closures are
+admitted and are not audit violations. For each listed form, the enclosing
+top-level binding must be recorded as refused in its link manifest. Control: a
+compiler that admits one function value is caught.
 
 ## 8. Sandbox contract
 
