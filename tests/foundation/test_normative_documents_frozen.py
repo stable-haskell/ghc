@@ -192,9 +192,9 @@ NORMATIVE_DOCS = {
     # Was 36fb1f2b9064802b (activation), b565544293551576 before that.
     "goals/0005-strict-end-to-end-subset.md": "97fe278f82e9bbf2",
     # 2026-09-18: Goal 0006 goal file pinned with the freeze (status ready;
-    # criteria as written). Re-pin at activation/completion with criteria
-    # byte-identical.
-    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "aa65ff0c5e87fc62",
+    # criteria as written). Re-pinned at activation with criteria byte-identical
+    # (sha256 prefix ce044f90678862ad, heading included). Was aa65ff0c5e87fc62.
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "55512b1c4bdebd2b",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

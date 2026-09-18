@@ -916,8 +916,8 @@
     },
     {
       "path": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
-      "bytes": 9384,
-      "sha256": "700d1b811a2f2e150cfa513415bf4637f488b2a7b79bb401a7285865d26180bd"
+      "bytes": 9385,
+      "sha256": "4355182e081ffca7b2b219e14679945c39fa61d31e087c3612d8f6e4ab7b6d3f"
     },
     {
       "path": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
@@ -1001,8 +1001,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3436,
-      "sha256": "85458c610ab53685cf6075b2ff0e986f6b108cd4117ab5c24c8ef9215df81714"
+      "bytes": 3437,
+      "sha256": "4e42ed559a9681bb35aed34969fcae98f9bdd44b1289f1351e7e49325f782f84"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -42671,8 +42671,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12117,
-      "sha256": "8de0e740ec47183836235ae09a506cdbbf9d2976d00c34350d90bc10779437b7"
+      "bytes": 12120,
+      "sha256": "4b90df2d30b622cf3136b032d70bdd9098b125800b49cfdf9e72ac04b7ed6bd7"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -42876,8 +42876,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 19243,
-      "sha256": "9a1863f7b3fbed32e76b44c9500519d972add3eee055ba4848c21c84536a3e03"
+      "bytes": 19308,
+      "sha256": "332dfe39bbcedc7b79e6ec491be60530bce9e3cddf7a3033e3b425f57dd5ebb0"
     },
     {
       "path": "tests/foundation/test_oracle.py",
