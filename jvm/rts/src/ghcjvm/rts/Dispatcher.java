@@ -47,6 +47,11 @@ public final class Dispatcher {
             return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
           }
         }
+        case Abi.BLOCK -> {
+          // Fiber parked (black-hole wait). The Goal 0006 harness / later
+          // scheduler resumes it; this run returns BLOCK.
+          return Abi.BLOCK;
+        }
         case Abi.DONE -> {
           return Abi.DONE;
         }

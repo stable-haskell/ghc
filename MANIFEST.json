@@ -2086,13 +2086,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-      "bytes": 1897,
-      "sha256": "086f13cbb6cff0432e9ffcefe9139543666e454316722cf1c37ebd00365d2be1"
+      "bytes": 2097,
+      "sha256": "675ef189396aaad05e5ae3d9028372f93af128f760ef08baf31937395b24ea99"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 5294,
-      "sha256": "6c72483f67b5ed18660187298b054dfd8d3de4b002e1875fb50f3ef6846f4fa5"
+      "bytes": 5456,
+      "sha256": "7aaddd58b4b008b8da275c628e1dd27597743730258083e5df927eb3e0da70be"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Info.java",
@@ -2126,8 +2126,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 3065,
-      "sha256": "467da45ad3f44b8f6ba9edcdf18f25ed2efdf710fa0e62fd5a2deaf60c8fe65e"
+      "bytes": 5006,
+      "sha256": "1167ac177e406484d2f32cae7eb5c22d26c2b8fd721273bbc99e476ae9e97e4a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -2146,8 +2146,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 15169,
-      "sha256": "4755204a54452dba6232e0e581da9feff9fd14ef2b5159ea4ba3f42d5d7371ff"
+      "bytes": 16589,
+      "sha256": "337cd5f03f929e2075808ddd1e23a0ccef91e01011970f78190399bcf0e653b7"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -42752,7 +42752,7 @@
     {
       "path": "tests/e2e/test_runtime.py",
       "bytes": 2446,
-      "sha256": "352d0bd50406e622c53fd106a8757d06afc871ad73c8bbf0a759fdc8372f1be7"
+      "sha256": "123c7e4a0e542775c007b8b19a057a39da2e1ed5d6f07c76ba992ff9e1fe1ea4"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

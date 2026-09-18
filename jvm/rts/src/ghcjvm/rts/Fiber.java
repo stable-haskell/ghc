@@ -42,6 +42,12 @@ public final class Fiber {
   /** Frames pushed so far; a test observable. */
   public long framesPushed;
 
+  /**
+   * When non-null, this fiber is parked on a black-hole wait (Goal 0006
+   * deterministic harness). Cleared when woken.
+   */
+  public Object blockedOn;
+
   private final int stackLimit;
   /** When set, the dispatcher checks the live extent before every block. */
   public final boolean checking;

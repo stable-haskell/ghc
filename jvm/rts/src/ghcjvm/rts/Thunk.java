@@ -3,6 +3,8 @@ package ghcjvm.rts;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * An updatable thunk (Goal 0006; ADR 0013).
@@ -12,10 +14,9 @@ import java.lang.invoke.VarHandle;
  * release store on the state after plain payload writes. Observers acquire
  * the state before reading the payload.
  *
- * <p>{@link #info} is the entry descriptor ({@link Abi#THUNK}); its
- * {@link Info#code} runs the body once the thunk is claimed. An UPDATE frame
- * ({@link ThunkUpdate}) publishes the indirection before returning to the
- * caller.
+ * <p>Black-hole waiters register with a release store then recheck state
+ * (ADR 0013 L3). {@link #publish} wakes each waiter exactly once. The Goal
+ * 0006 harness resumes a fiber that returned {@link Abi#BLOCK}.
  */
 public final class Thunk {
   public static final int UNEVALUATED = 0;
@@ -23,10 +24,13 @@ public final class Thunk {
   public static final int INDIRECTION = 2;
 
   private static final VarHandle STATE;
+  private static final VarHandle WAITERS;
 
   static {
     try {
-      STATE = MethodHandles.lookup().findVarHandle(Thunk.class, "state", int.class);
+      MethodHandles.Lookup lookup = MethodHandles.lookup();
+      STATE = lookup.findVarHandle(Thunk.class, "state", int.class);
+      WAITERS = lookup.findVarHandle(Thunk.class, "waiters", List.class);
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -37,6 +41,8 @@ public final class Thunk {
 
   private int state;
   private Object payload;
+  /** Waiter list; published with release, drained on publish. */
+  private List<Fiber> waiters;
 
   public Thunk(Info info) {
     if (info == null || info.kind != Abi.THUNK || info.code == null) {
@@ -59,19 +65,19 @@ public final class Thunk {
   /**
    * Publish {@code value} as the thunk's result. Caller must be the claim
    * owner. Payload is written plain; state is release-published as
-   * {@link #INDIRECTION}.
+   * {@link #INDIRECTION}; waiters are woken exactly once.
    */
   public void publish(Object value) {
     payload = value;
     STATE.setRelease(this, INDIRECTION);
-  }
-
-  /**
-   * Test plant: force {@link #BLACKHOLE} without a claim owner, so re-entry
-   * exercises the missing-wait fault until the wait abstraction lands.
-   */
-  void plantBlackHoleForTest() {
-    STATE.set(this, BLACKHOLE);
+    @SuppressWarnings("unchecked")
+    List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
+    if (ws != null) {
+      for (Fiber w : ws) {
+        w.blockedOn = null;
+        w.r[0] = this;
+      }
+    }
   }
 
   /**
@@ -85,13 +91,31 @@ public final class Thunk {
       return Abi.RETURN;
     }
     if (s == BLACKHOLE) {
-      // Deterministic waiter registration is a later Goal 0006 commit.
-      return f.fault("black-hole re-entry: wait abstraction not yet installed");
+      return parkWaiter(f);
     }
     if (!STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE)) {
       // Lost the claim; retry enter (observer path or contending claim).
       return Abi.ENTER;
     }
+    return beginEvaluation(f);
+  }
+
+  /** Test/harness: CAS claim without running the body. */
+  boolean tryClaimForTest() {
+    return STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE);
+  }
+
+  /** Test/harness: push the UPDATE frame and point {@code f} at the body. */
+  void installUpdateFrameForTest(Fiber f) {
+    if (!f.reserve(0, 2)) {
+      throw new IllegalStateException(f.faultMessage());
+    }
+    f.pushR(this);
+    f.pushInfo(ThunkUpdate.frame());
+    f.r[0] = null;
+  }
+
+  private int beginEvaluation(Fiber f) {
     if (!f.reserve(0, 2)) {
       return Abi.FAULT;
     }
@@ -100,5 +124,51 @@ public final class Thunk {
     f.r[0] = null;
     f.next = info;
     return Abi.CONTINUE;
+  }
+
+  /**
+   * Register {@code f} as a waiter, recheck state, and either return the
+   * result, retry, or park with {@link Abi#BLOCK}.
+   */
+  private int parkWaiter(Fiber f) {
+    @SuppressWarnings("unchecked")
+    List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
+    List<Fiber> next = new ArrayList<>(cur == null ? 1 : cur.size() + 1);
+    if (cur != null) {
+      next.addAll(cur);
+    }
+    next.add(f);
+    WAITERS.setRelease(this, next);
+    int s = (int) STATE.getAcquire(this);
+    if (s == INDIRECTION) {
+      // Owner completed between register and recheck; do not stay parked.
+      dropWaiter(f);
+      f.blockedOn = null;
+      f.r[0] = payload;
+      return Abi.RETURN;
+    }
+    if (s == UNEVALUATED) {
+      dropWaiter(f);
+      f.blockedOn = null;
+      return Abi.ENTER;
+    }
+    f.blockedOn = this;
+    f.r[0] = this;
+    return Abi.BLOCK;
+  }
+
+  private void dropWaiter(Fiber f) {
+    @SuppressWarnings("unchecked")
+    List<Fiber> cur = (List<Fiber>) WAITERS.get(this);
+    if (cur == null) {
+      return;
+    }
+    List<Fiber> next = new ArrayList<>(cur.size());
+    for (Fiber w : cur) {
+      if (w != f) {
+        next.add(w);
+      }
+    }
+    WAITERS.setRelease(this, next.isEmpty() ? null : next);
   }
 }

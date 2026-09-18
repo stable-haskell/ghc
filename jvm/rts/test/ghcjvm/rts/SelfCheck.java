@@ -357,16 +357,57 @@ public final class SelfCheck {
         s2 == Abi.DONE && second.r[0] == value && second.r[0] == first.r[0],
         "status " + s2 + ", result " + second.r[0] + ", fault " + second.faultMessage());
 
+    // Contending waiter: owner holds BLACKHOLE; waiter BLOCKs; publish wakes.
     ConstBody body2 = new ConstBody(value);
-    Thunk bh = new Thunk(body2.entry());
-    bh.plantBlackHoleForTest();
-    Fiber third = new Fiber(1, 64, true);
-    third.reserve(0, 1);
-    third.pushInfo(Stop.frame(0, 1));
-    third.next = new EnterThunk(bh).entry();
-    int s3 = Dispatcher.run(third);
-    check("thunk: black-hole re-entry faults until the wait abstraction lands",
-        s3 == Abi.FAULT && third.faultMessage() != null && third.faultMessage().contains("black-hole"),
-        "status " + s3 + ", message " + third.faultMessage());
+    Thunk contested = new Thunk(body2.entry());
+    Fiber owner = new Fiber(1, 64, true);
+    owner.reserve(0, 2);
+    owner.pushInfo(Stop.frame(0, 1));
+    if (!contested.tryClaimForTest()) {
+      check("thunk: black-hole waiter setup claim", false, "claim failed");
+      return;
+    }
+    contested.installUpdateFrameForTest(owner);
+    owner.next = contested.info;
+
+    Fiber waiter = new Fiber(1, 64, true);
+    waiter.reserve(0, 1);
+    waiter.pushInfo(Stop.frame(0, 1));
+    waiter.next = new EnterThunk(contested).entry();
+    int wb = Dispatcher.run(waiter);
+    check("thunk: contending enter parks on the black hole",
+        wb == Abi.BLOCK && waiter.blockedOn == contested,
+        "status " + wb + ", blockedOn " + waiter.blockedOn + ", fault " + waiter.faultMessage());
+
+    int os = Dispatcher.run(owner);
+    check("thunk: owner publish completes and wakes waiters",
+        os == Abi.DONE && contested.stateAcquire() == Thunk.INDIRECTION && waiter.blockedOn == null,
+        "status " + os + ", state " + contested.stateAcquire() + ", blockedOn " + waiter.blockedOn
+            + ", fault " + owner.faultMessage());
+
+    waiter.next = new JustEnter().entry();
+    int wr = Dispatcher.run(waiter);
+    check("thunk: woken waiter obtains the shared indirectee",
+        wr == Abi.DONE && waiter.r[0] == value,
+        "status " + wr + ", result " + waiter.r[0] + ", fault " + waiter.faultMessage());
+  }
+
+  /** Returns {@link Abi#ENTER}; {@code r[0]} already holds the target. */
+  private static final class JustEnter extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "just-enter", 0, 1, 0, 0);
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
   }
 }
