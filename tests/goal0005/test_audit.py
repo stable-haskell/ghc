@@ -2,11 +2,15 @@
 """Goal 0005 freeze §7.8: the lazy-semantics audit, with controls.
 
 Programs from the frozen Goal 0022 corpus, read as regression inputs, are
-compiled by the frontend and the compiler at both levels. A positive program
-and two negative programs, whose out-of-scope forms the compiler refuses, give
-no violation. The controls flip every `refused` binding in their manifests to
-`function`, which is what a compiler that admitted the form would record: the
-audit must report the thunk (N01Thunk) and the function value (N02Unknown).
+compiled by the frontend and the compiler at both levels. A Goal 0005-shaped
+positive program (`S07Data`) and N02Unknown (still refused for function values)
+give no violation when their manifests record refusals as the compiler emits
+them. Freeze §14 Revision 3 admits updatable thunks/CAFs: N01Thunk therefore
+compiles with those bindings not refused, and the audit must report them
+(same surface as the admitted-thunk control below). The controls also flip
+every `refused` binding in manifests to `function`, which is what a compiler
+that admitted a still-refused form would record: the audit must report the
+function value (N02Unknown).
 
 Run through `make goal0005-tests`, inside `nix develop`, after `make frontend jvm`.
 """
@@ -86,15 +90,19 @@ class Audit(unittest.TestCase):
         return self._built[name]
 
     def test_refused_forms_and_a_positive_program_give_no_violation(self) -> None:
-        for name in ("S07Data", "N01Thunk", "N02Unknown"):
+        for name in ("S07Data", "N02Unknown"):
             with self.subTest(program=name):
                 docs, manifests = self.program(name)
                 self.assertEqual(audit.audit(f"{name}.entry", docs, manifests), [])
 
     def test_an_admitted_thunk_is_reported(self) -> None:
+        """N01Thunk builds under Goal 0006 admission; Goal 0005 audit still flags it."""
         docs, manifests = self.program("N01Thunk")
-        violations = audit.audit("N01Thunk.entry", docs, flipped(manifests))
+        violations = audit.audit("N01Thunk.entry", docs, manifests)
         self.assertTrue(any("updatable" in v for v in violations), violations)
+        # Same surface if a still-refused kind were flipped to admitted:
+        self.assertTrue(any("updatable" in v for v in audit.audit("N01Thunk.entry", docs, flipped(manifests))),
+                        violations)
 
     def test_an_admitted_function_value_is_reported(self) -> None:
         docs, manifests = self.program("N02Unknown")

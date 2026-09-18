@@ -42736,8 +42736,8 @@
     },
     {
       "path": "tests/e2e/test_execution.py",
-      "bytes": 23363,
-      "sha256": "12e80771cf8937ba3840d6ac22cd089b7ba545d16c722acf6fb651484594925d"
+      "bytes": 23384,
+      "sha256": "46a079282822c6352bf27d5af205e34457093e4c37e38567a32c96d4a0ec09f2"
     },
     {
       "path": "tests/e2e/test_frontend.py",
@@ -42966,8 +42966,8 @@
     },
     {
       "path": "tests/goal0005/test_audit.py",
-      "bytes": 4425,
-      "sha256": "791995d1e86e591a50e92032375c97cafa22e27908826b7e6e945893e6105480"
+      "bytes": 4967,
+      "sha256": "348c86d38f7994a72c977cca7c68040a596781fe7a6abdd77fe6eae5004350ca"
     },
     {
       "path": "tests/goal0005/test_build_env.py",

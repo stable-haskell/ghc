@@ -9,8 +9,9 @@ compiler and link check. The driver has no way to skip the validator.
        -Xint; no run raises StackOverflowError; recursion past an explicit
        small stack limit ends in the typed stack-limit fault (N6).
 - AC7  S06Tuple's block methods allocate nothing; S07Data's do (control).
-- AC8  N01-N05 are refused at link, naming the binding and the reason, and no
-       JAR remains; S10Unused links and runs (AC5).
+- AC8  N02-N05 are refused at link, naming the binding and the reason, and no
+       JAR remains; N01Thunk is admitted under Goal 0006 (freeze §14 Revision 3);
+       S10Unused links and runs (AC5).
 - AC9  the generated classes run under -Xverify:all; a missing identity and an
        arity mismatch in a tampered manifest are refused before any block runs.
 - AC10 no generated method writes a static field, or a field of a generated
@@ -177,7 +178,6 @@ class NoAbiTuple(unittest.TestCase):
 
 
 REFUSALS = {
-    "N01Thunk": ("N01Thunk.table", "updatable"),
     "N02Unknown": ("N02Unknown.entry", "used as a value"),
     "N03Foreign": ("N03Foreign.entry", "foreign operation labs"),
     "N04Base": ("N04Base.entry", "not in the program"),
