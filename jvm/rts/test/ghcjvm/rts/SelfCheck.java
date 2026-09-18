@@ -49,6 +49,7 @@ public final class SelfCheck {
     canonicalJson();
     shapes();
     linkOrder();
+    thunkEnter();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -278,5 +279,94 @@ public final class SelfCheck {
     String mismatch = linkOutcome(true);
     check("linker: every link check finishes before any class is instantiated",
         mismatch.startsWith("refused: ") && mismatch.contains("B.g") && mismatch.contains("arity"), mismatch);
+  }
+
+  /** A thunk body that yields a fixed constructor in {@code r[0]}. */
+  private static final class ConstBody extends Code {
+    private final Con value;
+    private final Info self;
+
+    ConstBody(Con value) {
+      this.value = value;
+      this.self = Info.thunk(this, 0, "const-thunk");
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = value;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Puts a thunk in {@code r[0]} and returns {@link Abi#ENTER}. */
+  private static final class EnterThunk extends Code {
+    private final Thunk thunk;
+    private final Info self;
+
+    EnterThunk(Thunk thunk) {
+      this.thunk = thunk;
+      this.self = Info.block(this, 0, Abi.FUNCTION, "enter-thunk", 0, 0, 0, 0);
+    }
+
+    Info entry() {
+      return self;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.r[0] = thunk;
+      return Abi.ENTER;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void thunkEnter() {
+    Info conInfo = Info.constructor("I#", 1, new byte[] {Abi.REP_INT});
+    Con value = Con.make(conInfo, new long[] {42}, new Object[0]);
+    ConstBody body = new ConstBody(value);
+    Thunk thunk = new Thunk(body.entry());
+
+    Fiber first = new Fiber(1, 64, true);
+    first.reserve(0, 1);
+    first.pushInfo(Stop.frame(0, 1));
+    first.next = new EnterThunk(thunk).entry();
+    int s1 = Dispatcher.run(first);
+    check("thunk: first enter evaluates and shares the result",
+        s1 == Abi.DONE && first.r[0] == value && thunk.stateAcquire() == Thunk.INDIRECTION,
+        "status " + s1 + ", result " + first.r[0] + ", state " + thunk.stateAcquire() + ", fault " + first.faultMessage());
+
+    Fiber second = new Fiber(1, 64, true);
+    second.reserve(0, 1);
+    second.pushInfo(Stop.frame(0, 1));
+    second.next = new EnterThunk(thunk).entry();
+    int s2 = Dispatcher.run(second);
+    check("thunk: second enter returns the same indirectee without re-running the body",
+        s2 == Abi.DONE && second.r[0] == value && second.r[0] == first.r[0],
+        "status " + s2 + ", result " + second.r[0] + ", fault " + second.faultMessage());
+
+    ConstBody body2 = new ConstBody(value);
+    Thunk bh = new Thunk(body2.entry());
+    bh.plantBlackHoleForTest();
+    Fiber third = new Fiber(1, 64, true);
+    third.reserve(0, 1);
+    third.pushInfo(Stop.frame(0, 1));
+    third.next = new EnterThunk(bh).entry();
+    int s3 = Dispatcher.run(third);
+    check("thunk: black-hole re-entry faults until the wait abstraction lands",
+        s3 == Abi.FAULT && third.faultMessage() != null && third.faultMessage().contains("black-hole"),
+        "status " + s3 + ", message " + third.faultMessage());
   }
 }

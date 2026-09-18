@@ -63,6 +63,11 @@ public final class Info {
     return new Info(null, 0, Abi.CONSTRUCTOR, name, 0, 0, 0, 0, tag, fieldReps);
   }
 
+  /** A thunk entry descriptor (Goal 0006). */
+  public static Info thunk(Code code, int label, String name) {
+    return new Info(code, label, Abi.THUNK, name, 0, 0, 0, 0, 0, new byte[0]);
+  }
+
   public int fieldCount() {
     return fieldReps.length;
   }

@@ -36,6 +36,17 @@ public final class Dispatcher {
           f.resetFuel();
           status = Abi.CONTINUE;
         }
+        case Abi.ENTER -> {
+          Object target = f.r[0];
+          if (target instanceof Thunk thunk) {
+            status = thunk.enter(f);
+          } else if (target instanceof Con) {
+            // Already a value; return it to the current frame.
+            status = Abi.RETURN;
+          } else {
+            return f.fault("ENTER of non-closure: " + (target == null ? "null" : target.getClass().getName()));
+          }
+        }
         case Abi.DONE -> {
           return Abi.DONE;
         }

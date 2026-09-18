@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * UPDATE frame for a claimed thunk (ADR 0013 §4; INV-STACK-002).
+ *
+ * <p>Stack layout below this Info: one reference slot holding the
+ * {@link Thunk}. On return from the body, register {@code r[0]} holds the
+ * result; this frame publishes the indirection, restores {@code r[0]}, and
+ * returns to the next frame.
+ */
+public final class ThunkUpdate extends Code {
+  private ThunkUpdate() {}
+
+  private static final ThunkUpdate CODE = new ThunkUpdate();
+  private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<update>", 0, 1, 0, 1);
+
+  public static Info frame() {
+    return FRAME;
+  }
+
+  @Override
+  public int run(int label, Fiber f) {
+    Object result = f.r[0];
+    f.popR(); // this Info
+    Object raw = f.popR();
+    if (!(raw instanceof Thunk thunk)) {
+      return f.fault("UPDATE frame without a Thunk");
+    }
+    thunk.publish(result);
+    f.r[0] = result;
+    return Abi.RETURN;
+  }
+
+  @Override
+  public Info info(int label) {
+    return FRAME;
+  }
+}

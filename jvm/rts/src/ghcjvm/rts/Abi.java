@@ -14,8 +14,9 @@ public final class Abi {
   public static final String RTS_ABI = "ghc-jvm-rts-0.2-draft";
 
   // Block statuses: the set of the architecture plan section 6.1. This ABI
-  // version uses CONTINUE, RETURN, YIELD, DONE and FAULT; the dispatcher
-  // treats every other status as a fault.
+  // version uses CONTINUE, RETURN, YIELD, ENTER, DONE and FAULT; the
+  // dispatcher treats every other status as a fault. ENTER enters the
+  // closure in Fiber.r[0] (Goal 0006).
   public static final int CONTINUE = 0;
   public static final int ENTER = 1;
   public static final int RETURN = 2;
@@ -27,7 +28,7 @@ public final class Abi {
   public static final int DONE = 8;
   public static final int FAULT = 9;
 
-  // Info kinds. THUNK and later are reserved for Goal 0006.
+  // Info kinds. THUNK/PAP/BLACKHOLE/INDIRECTION are Goal 0006.
   public static final int FUNCTION = 1;
   public static final int RETURN_POINT = 2;
   public static final int JOIN = 3;
