@@ -3,8 +3,13 @@
 
 **This file is authoritative** over every other document in this goal. A row is
 not satisfied by source presence or by an agent's report. Freeze:
-`docs/testing/GOAL-0005-FREEZE.md` (pin `3e420157026b5b66` since `6509ac68`, revision 2;
-`b1e18a70428cdbac` from `78af6bf4`, revision 1; `06128cc8d7592d9f` before). Activated at `c25ab89c`.
+`docs/testing/GOAL-0005-FREEZE.md` (pin `1a80183118fb89fe` since Revision 3,
+2026-09-18; was `3e420157026b5b66` since `6509ac68`, revision 2;
+`b1e18a70428cdbac` from `78af6bf4`, revision 1; `06128cc8d7592d9f` before).
+Activated at `c25ab89c`. **Revision 3** (freeze §14) moves N01 to Goal 0006;
+signing-pin AC2/AC7 figures below remain the completion evidence at `a1fe744e`
+and are not rewritten — live corpus after Revision 3 is 33 negatives (N02–N11)
+and N01 is `oracle/0006/` `L01`.
 
 **The goal is complete**: every criterion below is met at the signing pin
 `a1fe744e`, whose `make ready` is `oracle/0005/evidence/2026-09-18-completion-gate/`, and the commit after it records the

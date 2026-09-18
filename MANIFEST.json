@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8865,
+  "file_count": 8863,
   "files": [
     {
       "path": ".envrc",
@@ -691,8 +691,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 27301,
-      "sha256": "863b6912714fd902de289851b15682aabedf21eefbce8bf69f6a35475e96f919"
+      "bytes": 30445,
+      "sha256": "30cf852b9d1c24c851369f771df3f47aeb92182c6e2656c276562f70697a9ad0"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -2036,13 +2036,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 23005,
-      "sha256": "1f15acca7b6a575a4fac99ef48a1c026cd8e63aa3a4c0fe119fa73e6a0286d8f"
+      "bytes": 24189,
+      "sha256": "38ebda41d24a84d781592f46518f1aa0aedc1d5b7f30cc6e4e7f4780a42df22d"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 58936,
-      "sha256": "7e19e35b1137cf805b5c8309e908162008aae5e9d489d6764f1fb5cfb49a0b24"
+      "bytes": 68415,
+      "sha256": "aa5aa779dd217825a71b35d41dd20ad3ae1139c51aa9491892e829bbbacb7e87"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2111,8 +2111,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 15815,
-      "sha256": "ced6b72fac7e1a04eed0f2c0abd17bcb678c6e7b66620ca7f1953c4c18fb458e"
+      "bytes": 15962,
+      "sha256": "262909498c87c2086f0cb4781ba474f0e5872059642d99c72a94f3266ca5d4e0"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
@@ -2136,8 +2136,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 5814,
-      "sha256": "a72c730d72c09f7024e38d3e94f3a7a2a3493d2363aaf75d74636280a551447e"
+      "bytes": 6944,
+      "sha256": "f7dea3a625e1d7d71add64ee6b15fcfb9f783139d2fe78cec4558a86af0ccf14"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -36256,108 +36256,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 214039,
-      "sha256": "013ca994af331bc416820c0c6b30e840b78f22c3a1282d5f3bc8434a72197a74"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Caf/ARGS",
-      "bytes": 2,
-      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Caf/CATEGORY",
-      "bytes": 4,
-      "sha256": "01023e089589e578fec64bb2f2fa8aaae04870eef2778b3e63a2bab5a3a4750f"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Caf/EXPECT",
-      "bytes": 719,
-      "sha256": "0809afa877dd4688016cf4ced5a6e28a45c1b0568cdfb896de9f5ae12bb838c8"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Caf/Main.hs",
-      "bytes": 331,
-      "sha256": "1bffaaf4f629798370665cc736ae45216b3cc3aa1b5b5dca564786a5238c6a39"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Caf/N01Caf.hs",
-      "bytes": 347,
-      "sha256": "93051dad23cac609f06727eace858ba89ca9198603f838565db1ed0874cd300a"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyArgs/ARGS",
-      "bytes": 2,
-      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyArgs/CATEGORY",
-      "bytes": 4,
-      "sha256": "01023e089589e578fec64bb2f2fa8aaae04870eef2778b3e63a2bab5a3a4750f"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyArgs/EXPECT",
-      "bytes": 762,
-      "sha256": "1053df9d51c47cb1fac2c2a36d24bc05cf056394b8c4f12133c7246771c3d777"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyArgs/Main.hs",
-      "bytes": 341,
-      "sha256": "9e26568fe844342a6cd52df1a0d7e5e95798e00ca37249f118fa0caa0b237782"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyArgs/N01LazyArgs.hs",
-      "bytes": 419,
-      "sha256": "ee4d706e38983129acb3976a4317ddd67dd70159853c923e448cfb057a5d7c13"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyField/ARGS",
-      "bytes": 2,
-      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyField/CATEGORY",
-      "bytes": 4,
-      "sha256": "01023e089589e578fec64bb2f2fa8aaae04870eef2778b3e63a2bab5a3a4750f"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyField/EXPECT",
-      "bytes": 765,
-      "sha256": "cf2746e636fe08c2c08a724fffae9d490fc397109f44d05faf0b63d470b9704d"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyField/Main.hs",
-      "bytes": 343,
-      "sha256": "5416b4fe97640e7dba52e673d6cb2506d6e02e47f9aed16a08226d7c5d1ec9a5"
-    },
-    {
-      "path": "oracle/0005/corpus/N01LazyField/N01LazyField.hs",
-      "bytes": 384,
-      "sha256": "dc123fc98383aa844466aad4ee75bb789527adc68397c554cf95f54a78ae31eb"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Stream/ARGS",
-      "bytes": 2,
-      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Stream/CATEGORY",
-      "bytes": 4,
-      "sha256": "01023e089589e578fec64bb2f2fa8aaae04870eef2778b3e63a2bab5a3a4750f"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Stream/EXPECT",
-      "bytes": 749,
-      "sha256": "c18c7b07a42cc388324d388926113daf4a73cf5b3d0310e657f79bcf4d764ac7"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Stream/Main.hs",
-      "bytes": 337,
-      "sha256": "daa525f0dc08a3ae02fa15e429b5eca066e64862f05569b922658020620ab1a1"
-    },
-    {
-      "path": "oracle/0005/corpus/N01Stream/N01Stream.hs",
-      "bytes": 351,
-      "sha256": "789d316592106d9cb87a103301a852d4449202f0e72281e4219c74a53aabbcd9"
+      "bytes": 214340,
+      "sha256": "42977736ebb5f6cdc884553b50ae691412c5c48bcc6b3443a3694d7a4da15d76"
     },
     {
       "path": "oracle/0005/corpus/N02Lambda/ARGS",
@@ -39055,46 +38955,6 @@
       "sha256": "1d2b79a6c38ea2f311ea318da1465013ff41ab11b8ddbc93d687ca06c50f02db"
     },
     {
-      "path": "oracle/0005/expected/N01Caf-O0.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01Caf-O1.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01LazyArgs-O0.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01LazyArgs-O1.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01LazyField-O0.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01LazyField-O1.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01Stream-O0.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N01Stream-O1.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
       "path": "oracle/0005/expected/N02Lambda-O0.status",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
@@ -40105,6 +39965,91 @@
       "sha256": "883950c741c945f9c1fd8bd79ec3c9f1b4438ee3583791fb3f82f4400f44c037"
     },
     {
+      "path": "oracle/0006/AC-STATUS.md",
+      "bytes": 714,
+      "sha256": "d53520919801ff1f417f3ae8ee2b80e6c0558007f097cd2adcd556d3b451f712"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Caf/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Caf/CATEGORY",
+      "bytes": 4,
+      "sha256": "589763d29bd18d85babe0c44b62ed0109943fb764c7ba46491358a3f847a5a71"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Caf/Main.hs",
+      "bytes": 331,
+      "sha256": "1bffaaf4f629798370665cc736ae45216b3cc3aa1b5b5dca564786a5238c6a39"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Caf/N01Caf.hs",
+      "bytes": 347,
+      "sha256": "93051dad23cac609f06727eace858ba89ca9198603f838565db1ed0874cd300a"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyArgs/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyArgs/CATEGORY",
+      "bytes": 4,
+      "sha256": "589763d29bd18d85babe0c44b62ed0109943fb764c7ba46491358a3f847a5a71"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyArgs/Main.hs",
+      "bytes": 341,
+      "sha256": "9e26568fe844342a6cd52df1a0d7e5e95798e00ca37249f118fa0caa0b237782"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyArgs/N01LazyArgs.hs",
+      "bytes": 419,
+      "sha256": "ee4d706e38983129acb3976a4317ddd67dd70159853c923e448cfb057a5d7c13"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyField/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyField/CATEGORY",
+      "bytes": 4,
+      "sha256": "589763d29bd18d85babe0c44b62ed0109943fb764c7ba46491358a3f847a5a71"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyField/Main.hs",
+      "bytes": 343,
+      "sha256": "5416b4fe97640e7dba52e673d6cb2506d6e02e47f9aed16a08226d7c5d1ec9a5"
+    },
+    {
+      "path": "oracle/0006/corpus/N01LazyField/N01LazyField.hs",
+      "bytes": 384,
+      "sha256": "dc123fc98383aa844466aad4ee75bb789527adc68397c554cf95f54a78ae31eb"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Stream/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Stream/CATEGORY",
+      "bytes": 4,
+      "sha256": "589763d29bd18d85babe0c44b62ed0109943fb764c7ba46491358a3f847a5a71"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Stream/Main.hs",
+      "bytes": 337,
+      "sha256": "daa525f0dc08a3ae02fa15e429b5eca066e64862f05569b922658020620ab1a1"
+    },
+    {
+      "path": "oracle/0006/corpus/N01Stream/N01Stream.hs",
+      "bytes": 351,
+      "sha256": "789d316592106d9cb87a103301a852d4449202f0e72281e4219c74a53aabbcd9"
+    },
+    {
       "path": "oracle/0006/evidence/2026-09-18-preactivation-review/README.md",
       "bytes": 696,
       "sha256": "e9a82c60ffaf901af0c33139b13bf3e7da3350ac36295131cd76f4689c404412"
@@ -40138,6 +40083,46 @@
       "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/review-status.log",
       "bytes": 78,
       "sha256": "2f85a1a6fb33b8e1e460f7e522d82fe9d17f7002de872ec98a7e66d2ed6d8e1f"
+    },
+    {
+      "path": "oracle/0006/expected/N01Caf-O0.out",
+      "bytes": 3,
+      "sha256": "64aeb9975f234becd55bb4635e6e2f2da7a6b7bf0a896f0c07763bdfbfb31420"
+    },
+    {
+      "path": "oracle/0006/expected/N01Caf-O1.out",
+      "bytes": 3,
+      "sha256": "64aeb9975f234becd55bb4635e6e2f2da7a6b7bf0a896f0c07763bdfbfb31420"
+    },
+    {
+      "path": "oracle/0006/expected/N01LazyArgs-O0.out",
+      "bytes": 3,
+      "sha256": "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
+    },
+    {
+      "path": "oracle/0006/expected/N01LazyArgs-O1.out",
+      "bytes": 3,
+      "sha256": "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
+    },
+    {
+      "path": "oracle/0006/expected/N01LazyField-O0.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "oracle/0006/expected/N01LazyField-O1.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "oracle/0006/expected/N01Stream-O0.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0006/expected/N01Stream-O1.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",
@@ -41960,6 +41945,11 @@
       "sha256": "5951e751c52fc46e39df6b1175d6556873a6d627fd2019a09ef7c1bdbd525c5c"
     },
     {
+      "path": "scripts/goal0006_expected.py",
+      "bytes": 5647,
+      "sha256": "eb737f7d253228e18d656b5e35ac4168a69a9bae40a92473e485d4a2f575ad34"
+    },
+    {
       "path": "scripts/goal0022_expected.py",
       "bytes": 4029,
       "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
@@ -42906,8 +42896,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 19308,
-      "sha256": "332dfe39bbcedc7b79e6ec491be60530bce9e3cddf7a3033e3b425f57dd5ebb0"
+      "bytes": 19511,
+      "sha256": "9b725c5f35f21c054457731182a265a36b70e6987d719d1162c592282f49f28a"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -43081,8 +43071,8 @@
     },
     {
       "path": "tests/goal0005/test_order.py",
-      "bytes": 9516,
-      "sha256": "03814b9c22d20b7686ac1c31504f4fa6cab6e1c1fb5dfc6b663af779774e4fa6"
+      "bytes": 10122,
+      "sha256": "1a3a731e671cbe6275606381639150df37f07ebb528b92e833808f54a030ac43"
     },
     {
       "path": "tests/goal0005/test_polymorphic_result.py",

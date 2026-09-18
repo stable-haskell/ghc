@@ -180,7 +180,10 @@ NORMATIVE_DOCS = {
     # 2026-09-15: invalidating revision 1 (§14), on the operator's decision after
     # review round A finding 3: the P04 predicate names one case expression.
     # No acceptance criterion changes. Was 06128cc8d7592d9f.
-    "docs/testing/GOAL-0005-FREEZE.md": "3e420157026b5b66",
+    # 2026-09-18: invalidating revision 3 (§14): N01 thunk/CAF negatives move to
+    # Goal 0006 oracle/0006 as L01 positives; §7.3 N01 row removed; N02 stays.
+    # Was 3e420157026b5b66 (revision 2).
+    "docs/testing/GOAL-0005-FREEZE.md": "1a80183118fb89fe",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.

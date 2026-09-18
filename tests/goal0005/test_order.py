@@ -55,6 +55,15 @@ def commits_since_freeze(repo: Path) -> list[dict]:
     return out
 
 
+def path_at(repo: Path, sha: str, path: str) -> str | None:
+    """File text at `sha`, or None if the path is absent (deleted in that commit)."""
+    probe = subprocess.run(["git", "cat-file", "-e", f"{sha}:{path}"], cwd=repo,
+                           capture_output=True, timeout=120)
+    if probe.returncode != 0:
+        return None
+    return git(repo, "show", f"{sha}:{path}")
+
+
 def order_report(repo: Path) -> dict:
     """failures (fail the test) and uncounted programs (listed, not failures)."""
     failures: list[str] = []
@@ -69,11 +78,17 @@ def order_report(repo: Path) -> dict:
         for p in oracle:
             if p.startswith(CORPUS) and p.endswith("/CATEGORY"):
                 program = p[len(CORPUS):].split("/")[0]
-                text = git(repo, "show", f"{c['sha']}:{p}").strip()
-                program_ids[program] = text
+                text = path_at(repo, c["sha"], p)
+                if text is None:
+                    continue
+                program_ids[program] = text.strip()
             elif p.startswith(CORPUS) and p.endswith("/EXPECT"):
+                if path_at(repo, c["sha"], p) is None:
+                    continue
                 programs_at.setdefault(p[len(CORPUS):].split("/")[0], c["sha"])
             elif p.startswith(EXPECTED) and p.endswith("-O0.out"):
+                if path_at(repo, c["sha"], p) is None:
+                    continue
                 programs_at.setdefault(p[len(EXPECTED):-len("-O0.out")], c["sha"])
         if lowering and oracle:
             for p in oracle:

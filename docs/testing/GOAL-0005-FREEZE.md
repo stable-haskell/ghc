@@ -84,14 +84,16 @@ coverage, not a claim of absence.
 Not built by this goal: general thunk entry, partial applications, unknown
 calls, exceptions, the IO manager, concurrency, weak pointers, STM, Template
 Haskell, FFI, full `base`, and performance work beyond host-stack safety. Those
-with a JSTG v2 form (updatable closures, function values, unknown and
-unsaturated calls, `raise#`, `catch#`, `fork#`, `mkWeak#`, `atomically#`,
-foreign operations, calls into other units) are exercised as negative cases
-(§7.3). Template Haskell, the IO manager and performance work do not appear in
-codegen-input STG and are not graded. **Vector representations** are not
-graded either: the pinned oracle cannot compile them on aarch64 at `-O0`
-(a panic in `GHC/CmmToAsm/AArch64/CodeGen.hs`) or at `-O1` ("SIMD operations on
-AArch64 currently require the LLVM backend").
+with a JSTG v2 form that remain outside this goal's admitted set (function
+values, unknown and unsaturated calls, `raise#`, `catch#`, `fork#`, `mkWeak#`,
+`atomically#`, foreign operations, calls into other units) are exercised as
+negative cases (§7.3). Updatable thunks and CAFs reachable from `entry` are
+no longer Goal 0005 negatives: after §14 Revision 3 they are Goal 0006 positive
+corpus members under `oracle/0006/`. Template Haskell, the IO manager and
+performance work do not appear in codegen-input STG and are not graded.
+**Vector representations** are not graded either: the pinned oracle cannot
+compile them on aarch64 at `-O0` (a panic in `GHC/CmmToAsm/AArch64/CodeGen.hs`)
+or at `-O1` ("SIMD operations on AArch64 currently require the LLVM backend").
 
 ## 7. The corpus contract
 
@@ -171,7 +173,6 @@ status, which may be non-zero (for example `raise#`).
 
 | Id | Category | At least |
 |---|---|---|
-| N01 | updatable thunks and CAFs reachable from `entry` | 4 |
 | N02 | function values, partial applications, unknown calls | 4 |
 | N03 | foreign calls and labels | 3 |
 | N04 | calls into another unit (`base`, `ghc-internal`), not inlined away at either level | 3 |
@@ -443,3 +444,53 @@ spec guard requires, made before any code that consumes the change. The rest of
 2. N10StaleType, corpus first;
 3. the compiler's refusal of a mismatched import hash, the first code that
    consumes the hashes.
+
+### Revision 3 — laziness boundary moves under Goal 0006 (2026-09-18)
+
+**What was learned.** Goal 0006 lands thunk/CAF admission and codegen (ADR 0013).
+The Goal 0005 N01 corpus pinned refusal strings for updatable thunks and CAFs
+that Goal 0006 removes. Keeping those arms while claiming Goal 0006 acceptance
+would either leave laziness uncompilable or silently desync `EXPECT`. N02
+(function values, PAPs, unknown calls) still refuses at link after the thunk
+arm flip.
+
+**Revision.** On the operator's decision to finish Goals 0006–0009 (2026-09-18):
+
+1. The four N01 programs (`N01Caf`, `N01LazyArgs`, `N01LazyField`, `N01Stream`)
+   are no longer Goal 0005 negatives. They become Goal 0006 positive corpus
+   members under `oracle/0006/corpus/` with category `L01` (lazy thunk/CAF).
+2. The §7.3 N01 row (minimum 4) is **superseded and removed**. Goal 0005's
+   negative count drops by those four programs; the §7.3 total remains at least
+   30; N02 stays at minimum 4 until PAP/function-value admission.
+3. AC7's reading that N01/N02 refuse thunks/CAFs/function values/PAPs is
+   narrowed: updatable thunks and CAFs are admitted on Goal 0006's codegen
+   path; N02 continues to refuse function values, PAPs, and unknown calls; the
+   Goal 0005 audit (§7.8) still fails any **Goal 0005 positive** binding that
+   is outside the current admitted set.
+4. §6 is updated so updatable thunks/CAFs are named as Goal 0006 positives
+   rather than Goal 0005 negatives. Other §7 rows and acceptance-criterion
+   floors are unchanged except as above.
+
+**Same commit set must include:** this freeze revision; removal of N01 from
+`oracle/0005/corpus/` and `oracle/0005/expected/N01*.status`; the four programs
+under `oracle/0006/` with native expected outputs; Admission arm flips already
+landed for thunks/CAFs; classifier/audit controls unchanged for still-refused
+forms; Loader RTS allowlist for `Thunk`/`Pap`/`CafRegistry` as needed.
+
+**Measured effect.** Dry-run of the eight N01/N02 programs through the thunk-
+admitting compiler at `-O0` (ARGS=`7` where applicable):
+
+| Program | Outcome | Evidence |
+|---|---|---|
+| N01Caf | builds and runs; native/JVM print `25` | moved to `oracle/0006/` as `L01` |
+| N01LazyArgs | builds and runs; print `16` | moved to `oracle/0006/` as `L01` |
+| N01LazyField | builds and runs; print `12` | moved to `oracle/0006/` as `L01` |
+| N01Stream | builds and runs; print `9` | moved to `oracle/0006/` as `L01` |
+| N02Lambda | still refused at link (`entry_sat#0 is reentrant`) | stays Goal 0005 N02 |
+| N02Partial | still refused at link (`entry_sat#0 is reentrant`) | stays Goal 0005 N02 |
+| N02RecursiveApply | still refused at link (`inc#0 used as a value`) | stays Goal 0005 N02 |
+| N02Stored | still refused at link (`unknown call of g#0`) | stays Goal 0005 N02 |
+
+Native oracle capture at both `-O0` and `-O1` matches the four positive
+outputs above (`scripts/goal0006_expected.py`). Goal 0005 live negatives:
+33 (was 37); §7.3 minima still met without an N01 row.
