@@ -164,6 +164,10 @@ public final class SelfCheck {
         launcher != null && launcher.contains("ghcjvm/rts/Main"), String.valueOf(launcher));
     String fiber = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Fiber")));
     check("loader: a runtime class within the runtime allowlist passes", fiber == null, String.valueOf(fiber));
+    String thunk = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Thunk")));
+    check("loader: Thunk is on the runtime allowlist", thunk == null, String.valueOf(thunk));
+    String pap = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.Pap")));
+    check("loader: Pap is on the runtime allowlist", pap == null, String.valueOf(pap));
   }
 
   private static boolean refused(String text) {

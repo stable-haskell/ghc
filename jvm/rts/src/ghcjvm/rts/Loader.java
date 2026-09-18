@@ -33,7 +33,15 @@ public final class Loader extends ClassLoader {
       Set.of("java/lang/Object", "java/lang/String", "java/lang/Long", "java/lang/Integer", "java/lang/Double", "java/lang/Float", "java/lang/Math");
 
   /** The runtime classes generated code may reference, besides the {@code Con$} shapes. */
-  public static final Set<String> RTS_ALLOWLIST = Set.of("ghcjvm/rts/Code", "ghcjvm/rts/Con", "ghcjvm/rts/Fiber", "ghcjvm/rts/Info");
+  public static final Set<String> RTS_ALLOWLIST = Set.of(
+      "ghcjvm/rts/Code",
+      "ghcjvm/rts/Con",
+      "ghcjvm/rts/Fiber",
+      "ghcjvm/rts/Info",
+      "ghcjvm/rts/Thunk",
+      "ghcjvm/rts/ThunkUpdate",
+      "ghcjvm/rts/Pap",
+      "ghcjvm/rts/CafRegistry");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
