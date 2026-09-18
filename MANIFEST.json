@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8855,
+  "file_count": 8859,
   "files": [
     {
       "path": ".envrc",
@@ -470,6 +470,11 @@
       "sha256": "824ba26f44c21e73efefa6d2bd09914df846f69643fc5e448f40d00032ba83c3"
     },
     {
+      "path": "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md",
+      "bytes": 6272,
+      "sha256": "cf42e449982064f15759201f36bee6d790c8396723c4f2cc3c6c2b5da205f237"
+    },
+    {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
       "bytes": 3604,
       "sha256": "166a45c0c3ced5a74f7f09f7705fb6513da731d3d3186a144fea4e5d21b9dd9b"
@@ -508,6 +513,11 @@
       "path": "docs/architecture/GOAL-0005-INTERFACE-MAP.md",
       "bytes": 6851,
       "sha256": "4c16ea6e53f44c0c5697052317caa1bfcc84cdf210b8c985db154a5928d40ffe"
+    },
+    {
+      "path": "docs/architecture/GOAL-0006-INTERFACE-MAP.md",
+      "bytes": 4227,
+      "sha256": "4d7e97776a47036e499937937b36304bc5e1ef8e5f1aa32e7aa617993287d1af"
     },
     {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
@@ -683,6 +693,11 @@
       "path": "docs/testing/GOAL-0005-FREEZE.md",
       "bytes": 27301,
       "sha256": "863b6912714fd902de289851b15682aabedf21eefbce8bf69f6a35475e96f919"
+    },
+    {
+      "path": "docs/testing/GOAL-0006-FREEZE.md",
+      "bytes": 6054,
+      "sha256": "cdac5406eb9f2875ae22ad85cf4f3a175b261f8cb46c9f3db8fc3402a57e6a14"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -40065,6 +40080,11 @@
       "sha256": "883950c741c945f9c1fd8bd79ec3c9f1b4438ee3583791fb3f82f4400f44c037"
     },
     {
+      "path": "oracle/0006/evidence/2026-09-18-preactivation-review/README.md",
+      "bytes": 696,
+      "sha256": "e9a82c60ffaf901af0c33139b13bf3e7da3350ac36295131cd76f4689c404412"
+    },
+    {
       "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/README.md",
       "bytes": 5075,
       "sha256": "bf5fa6e5eae856172a28561cfda119c444ab9161929b973e74886aaf8219a9a5"
@@ -42856,8 +42876,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 17977,
-      "sha256": "4e9acae35e7afd2fafb27d45b0b1a98df8b97bfc4093bea683da4b1d938b4433"
+      "bytes": 19091,
+      "sha256": "5ac33e9b6ad48cdab39d5bb3bc48c188eaf454cd39eadc72187eeb5f02ae0314"
     },
     {
       "path": "tests/foundation/test_oracle.py",

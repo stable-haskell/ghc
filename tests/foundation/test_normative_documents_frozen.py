@@ -82,6 +82,10 @@ NORMATIVE_FILES = (
     # before activation (GOAL-0005-FREEZE.md section 13), following 0004.
     "docs/testing/GOAL-0005-FREEZE.md",
     "goals/0005-strict-end-to-end-subset.md",
+    # 2026-09-18: Goal 0006's freeze and the goal itself, added with the freeze
+    # before activation (GOAL-0006-FREEZE.md section 11), following 0005.
+    "docs/testing/GOAL-0006-FREEZE.md",
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -136,6 +140,9 @@ NORMATIVE_DOCS = {
     "docs/adr/0010-jstg-v2-from-oracle-stg-hook.md": "eb20d702786f3c9a",
     "docs/adr/0011-java-jstg-to-classfile-compiler.md": "8a51d847308f20d4",
     "docs/adr/0012-dispatcher-execution-abi.md": "c898a546cd7159e8",
+    # 2026-09-18: Goal 0006 INV-RTS-004 ADR, pinned the day it lands as proposed
+    # (operator acceptance flips Status only, then re-pins).
+    "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "7b53aa2087a164ba",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
@@ -154,6 +161,8 @@ NORMATIVE_DOCS = {
     "docs/architecture/GOAL-0022-INTERFACE-MAP.md": "15de3dfe513b68dd",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
+    # 2026-09-18: Goal 0006's interface map, pinned the day it lands.
+    "docs/architecture/GOAL-0006-INTERFACE-MAP.md": "5452c581b9959243",
     "docs/policy/JSTG-VERSION-POLICY.md": "949571395d2c447e",
     "docs/spec/JSTG-V1.md": "cab0f7a73e95b984",
     # 2026-09-14: JSTG v2, the Goal 0022 draft (ADR 0010), pinned the day it
@@ -170,12 +179,20 @@ NORMATIVE_DOCS = {
     # review round A finding 3: the P04 predicate names one case expression.
     # No acceptance criterion changes. Was 06128cc8d7592d9f.
     "docs/testing/GOAL-0005-FREEZE.md": "3e420157026b5b66",
+    # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
+    # no critical or high), pinned before activation. Activation waits on
+    # ADR 0013 acceptance (D1).
+    "docs/testing/GOAL-0006-FREEZE.md": "a1f205921458e417",
     # 2026-09-18: completion (freeze section 13 re-pin). Only "Status:
     # active"->"complete" and the completion record changed; the "Acceptance
     # criteria" section is byte-identical to activation (sha256 prefix
     # 1f3a2084037dbfdf, heading included, at c25ab89c and here).
     # Was 36fb1f2b9064802b (activation), b565544293551576 before that.
     "goals/0005-strict-end-to-end-subset.md": "97fe278f82e9bbf2",
+    # 2026-09-18: Goal 0006 goal file pinned with the freeze (status ready;
+    # criteria as written). Re-pin at activation/completion with criteria
+    # byte-identical.
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "aa65ff0c5e87fc62",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
