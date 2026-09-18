@@ -1,0 +1,8 @@
+physical memory: 32.0 GiB
+filesystem total: 3.6 TiB
+filesystem used:  3.0 TiB
+filesystem free:  687.7 GiB
+default agent cap: 2 writers + 1 read-only reviewer
+default heavy jobs: 1
+soft/hard memory incidents: 70% / 88% of physical memory
+See docs/operations/RESOURCE-BUDGETS.md; Goal 0000 must measure and may lower caps.

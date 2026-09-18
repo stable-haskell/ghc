@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8849,
+  "file_count": 8855,
   "files": [
     {
       "path": ".envrc",
@@ -40063,6 +40063,36 @@
       "path": "oracle/0005/verdict-digest.json",
       "bytes": 12117,
       "sha256": "883950c741c945f9c1fd8bd79ec3c9f1b4438ee3583791fb3f82f4400f44c037"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/README.md",
+      "bytes": 5075,
+      "sha256": "bf5fa6e5eae856172a28561cfda119c444ab9161929b973e74886aaf8219a9a5"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/doctor.log",
+      "bytes": 437,
+      "sha256": "fea5b9f8e8990f7752212f3c4e0f5fdbcb9d8a274242cca3ea3cbafcb20407b7"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/ready.exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/ready.log",
+      "bytes": 483534,
+      "sha256": "b6583a396e7f1facac484b50d211dd4764c7a31fa97c112f9397877a50147678"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/resources.log",
+      "bytes": 321,
+      "sha256": "e6ab4ab4181467fc47383bda0e385da69ae7ae41fc18289d38490996085ff143"
+    },
+    {
+      "path": "oracle/0006/evidence/2026-09-18-reconciliation-gate/review-status.log",
+      "bytes": 78,
+      "sha256": "2f85a1a6fb33b8e1e460f7e522d82fe9d17f7002de872ec98a7e66d2ed6d8e1f"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",
