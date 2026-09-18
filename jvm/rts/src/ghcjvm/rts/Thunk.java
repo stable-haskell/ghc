@@ -39,17 +39,40 @@ public final class Thunk {
   /** Entry descriptor; kind {@link Abi#THUNK}. */
   public final Info info;
 
+  /** Free word-lane variables captured at allocation (empty for a closed CAF). */
+  private long[] words;
+  /** Free reference-lane variables captured at allocation. */
+  private Object[] refs;
+
   private int state;
   private Object payload;
   /** Waiter list; published with release, drained on publish. */
   private List<Fiber> waiters;
 
   public Thunk(Info info) {
+    this(info, new long[0], new Object[0]);
+  }
+
+  public Thunk(Info info, long[] words, Object[] refs) {
     if (info == null || info.kind != Abi.THUNK || info.code == null) {
       throw new IllegalArgumentException("thunk requires a THUNK Info with a Code");
     }
     this.info = info;
+    this.words = words == null ? new long[0] : words.clone();
+    this.refs = refs == null ? new Object[0] : refs.clone();
     this.state = UNEVALUATED;
+  }
+
+  /**
+   * Install free variables after construction (recursive let groups allocate
+   * thunks first, then fill environments that name siblings).
+   */
+  public void setEnv(long[] words, Object[] refs) {
+    if (state != UNEVALUATED) {
+      throw new IllegalStateException("thunk env is fixed after claim");
+    }
+    this.words = words == null ? new long[0] : words.clone();
+    this.refs = refs == null ? new Object[0] : refs.clone();
   }
 
   /** Acquire-read the state. */
@@ -148,7 +171,16 @@ public final class Thunk {
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());
-    f.r[0] = null;
+    // Free variables become the body's argument registers (ADR 0012 §3).
+    for (int i = 0; i < words.length; i++) {
+      f.w[i] = words[i];
+    }
+    for (int i = 0; i < refs.length; i++) {
+      f.r[i] = refs[i];
+    }
+    if (refs.length == 0) {
+      f.r[0] = null;
+    }
     f.next = info;
     return Abi.CONTINUE;
   }

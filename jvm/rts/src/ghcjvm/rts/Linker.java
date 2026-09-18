@@ -267,6 +267,10 @@ public final class Linker {
    * constructors can be longer than the Java stack allows (periodic review H1).
    */
   private Object staticValue(String k, String kind) throws Refused, Json.Refused {
+    if (kind.equals("caf")) {
+      // Code.<init> fills a Thunk from the owning module's infos; not a constructor cycle.
+      return null;
+    }
     if (kind.equals("constructor")) {
       return nullaryValue(k);
     }
