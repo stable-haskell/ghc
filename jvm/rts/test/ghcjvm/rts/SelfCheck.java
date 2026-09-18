@@ -390,6 +390,26 @@ public final class SelfCheck {
     check("thunk: woken waiter obtains the shared indirectee",
         wr == Abi.DONE && waiter.r[0] == value,
         "status " + wr + ", result " + waiter.r[0] + ", fault " + waiter.faultMessage());
+
+    papApply();
+  }
+
+  private static void papApply() {
+    Info fun = Info.block(new Done(), 0, Abi.FUNCTION, "f", 2, 0, 0, 0);
+    Pap p0 = new Pap(Pap.descriptor("f/pap"), fun, new long[0], new Object[0], new byte[0], 2);
+    Object p1 = p0.applyWord(1);
+    check("pap: undersaturation yields another PAP",
+        p1 instanceof Pap pap1 && pap1.arityLeft == 1 && pap1.words.length == 1 && pap1.words[0] == 1,
+        String.valueOf(p1));
+    Object sat = ((Pap) p1).applyWord(2);
+    check("pap: saturation returns the function value",
+        sat == fun,
+        String.valueOf(sat));
+    Pap withRef = new Pap(Pap.descriptor("g/pap"), fun, new long[0], new Object[0], new byte[0], 1);
+    Object afterRef = withRef.applyRef("x");
+    check("pap: reference-argument capture saturates when arityLeft is 1",
+        afterRef == fun,
+        String.valueOf(afterRef));
   }
 
   /** Returns {@link Abi#ENTER}; {@code r[0]} already holds the target. */
