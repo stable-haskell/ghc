@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8862,
+  "file_count": 8863,
   "files": [
     {
       "path": ".envrc",
@@ -2075,6 +2075,11 @@
       "sha256": "8967b926e27ea649bc8454eb068d312d549c49866841390ca2180c32741bf747"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
+      "bytes": 1559,
+      "sha256": "a23853f0b70a530cbe6367da321770fb0fba3c876d9fa4d8f24da19891ed477b"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/Code.java",
       "bytes": 924,
       "sha256": "999bdc55ed0903bed4cd856756050287e32ba8171190ed1221ccff06986ab462"
@@ -2151,8 +2156,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 17462,
-      "sha256": "ef652bff29747f850d290343ea7da4302653aaf9c725781c1c8e32a4078d99cb"
+      "bytes": 18531,
+      "sha256": "f4d4fe81ad118443cf6ddf3944536f473dc32a765811dbd37b39e04db676d8e0"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -42757,7 +42762,7 @@
     {
       "path": "tests/e2e/test_runtime.py",
       "bytes": 2446,
-      "sha256": "91a62ecde8e1d64a8fda920b54674b5f41e4516c0e0c6a542b3cc69cb7f5b54f"
+      "sha256": "e526ccb61345e6aedc6c898a3d6d9694ce7803119242cd1064fb076bbaa01bee"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

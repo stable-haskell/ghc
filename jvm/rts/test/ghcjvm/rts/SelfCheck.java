@@ -392,6 +392,29 @@ public final class SelfCheck {
         "status " + wr + ", result " + waiter.r[0] + ", fault " + waiter.faultMessage());
 
     papApply();
+    cafRegistry();
+  }
+
+  private static void cafRegistry() {
+    CafRegistry reg = new CafRegistry();
+    Info conInfo = Info.constructor("I#", 1, new byte[] {Abi.REP_INT});
+    Con value = Con.make(conInfo, new long[] {7}, new Object[0]);
+    ConstBody body = new ConstBody(value);
+    Thunk caf = new Thunk(body.entry());
+    Object first = reg.putIfAbsent("Main.x", caf);
+    Object second = reg.putIfAbsent("Main.x", new Thunk(body.entry()));
+    check("caf: registry shares one cell per key",
+        first == caf && second == caf && reg.size() == 1,
+        "first=" + first + " second=" + second + " size=" + reg.size());
+
+    Fiber f = new Fiber(1, 64, true);
+    f.reserve(0, 1);
+    f.pushInfo(Stop.frame(0, 1));
+    f.next = new EnterThunk((Thunk) reg.get("Main.x")).entry();
+    int s = Dispatcher.run(f);
+    check("caf: registered thunk evaluates without <clinit>",
+        s == Abi.DONE && f.r[0] == value && ((Thunk) reg.get("Main.x")).stateAcquire() == Thunk.INDIRECTION,
+        "status " + s + ", result " + f.r[0] + ", fault " + f.faultMessage());
   }
 
   private static void papApply() {
