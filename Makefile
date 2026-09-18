@@ -103,7 +103,7 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
   jstg2-tests goal0005-tests goal0006-tests e2e
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0005-tests e2e ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0005-tests goal0006-tests e2e ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -190,6 +190,10 @@ goal0005-bundles: ## Goal 0005 freeze §12 in CI form: a replayed reproduction b
 	@test -n "$(BUNDLES)" || { echo "goal0005-bundles: set BUNDLES=DIR" >&2; exit 2; }
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) scripts/goal0005_bundles.py --bundles "$(BUNDLES)"
+
+goal0006-tests: ## Goal 0006 suites under tests/goal0006/: lazy/PAP differential corpus (builds the frontend and JARs first; run inside nix develop)
+	@$(MAKE) --no-print-directory frontend jvm
+	@$(PYTHON) -m unittest discover -s tests/goal0006 -v
 
 e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; run inside nix develop)
 	@# The tools are built by the recipe, not as prerequisites, so every
