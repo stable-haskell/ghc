@@ -1184,12 +1184,12 @@ final class Codegen {
     if (args.isEmpty()) {
       throw new Failure("empty unknown apply reached code generation");
     }
-    if (args.size() > 1) {
-      pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
-    }
     Arg a = args.get(0);
     Val arg = argVal(a, m);
     if (k instanceof Tail) {
+      if (args.size() > 1) {
+        pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
+      }
       m.cb.aload(1);
       load(target, m.cb);
       load(arg, m.cb);
@@ -1201,7 +1201,7 @@ final class Codegen {
       m.cb.ireturn();
       return;
     }
-    // Non-tail: push the same return frame as a known call, then apply.
+    // Non-tail: return frame first, then surplus APPLY frames, then the first arg.
     List<Ident> saved = List.copyOf(freeCont(k, m));
     List<Rep> results = valueReps(k);
     int returnLabel = returnBlock(k, saved, results, m);
@@ -1235,6 +1235,9 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    if (args.size() > 1) {
+      pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
+    }
     cb.aload(1);
     load(target, cb);
     load(arg, cb);

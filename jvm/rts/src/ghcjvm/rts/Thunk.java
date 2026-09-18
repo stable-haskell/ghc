@@ -101,6 +101,7 @@ public final class Thunk {
         w.r[0] = this;
       }
     }
+    // A waiter that stored blockedOn after this drain rechecks below.
   }
 
   /**
@@ -207,7 +208,6 @@ public final class Thunk {
     }
     int s = (int) STATE.getAcquire(this);
     if (s == INDIRECTION) {
-      // Owner completed between register and recheck; do not stay parked.
       dropWaiter(f);
       f.blockedOn = null;
       f.r[0] = payload;
@@ -220,6 +220,20 @@ public final class Thunk {
     }
     f.blockedOn = this;
     f.r[0] = this;
+    // Recheck after the park mark so a publish that drained between the
+    // list CAS and this store cannot leave the fiber blocked (ADR 0013 L3).
+    int again = (int) STATE.getAcquire(this);
+    if (again == INDIRECTION) {
+      dropWaiter(f);
+      f.blockedOn = null;
+      f.r[0] = payload;
+      return Abi.RETURN;
+    }
+    if (again == UNEVALUATED) {
+      dropWaiter(f);
+      f.blockedOn = null;
+      return Abi.ENTER;
+    }
     return Abi.BLOCK;
   }
 

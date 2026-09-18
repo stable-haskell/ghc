@@ -2041,8 +2041,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 83034,
-      "sha256": "60129c8c3c1e8aabdda45aaf8d894b7f323e078625d1761706fcb766798bcfa7"
+      "bytes": 83153,
+      "sha256": "79cd3b019aa086100a5c4b9fb2e94362d8cc63102cfb3fbbb91f2db58320daf2"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2146,8 +2146,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 7272,
-      "sha256": "5cda76f98468629181efbe743a73e96aa64a41e2ba62e2b67464064d7eccf9bc"
+      "bytes": 7707,
+      "sha256": "07f58557b589b6f18711de4c4cc6a8c80dc0463ea43f31a77f52a3151d98e303"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -39851,8 +39851,8 @@
     },
     {
       "path": "oracle/0006/corpus/L01Bottom01/L01Bottom01.hs",
-      "bytes": 323,
-      "sha256": "c5b37d97aa05811973fa5b3499c5bb89880c854cb98b49191fad3b9b2463c9a4"
+      "bytes": 368,
+      "sha256": "d9f6ed4a0611f6ca132c3d7c4f457bbdb0f289faac2dfbd85be0cad822db32d8"
     },
     {
       "path": "oracle/0006/corpus/L01Bottom01/Main.hs",
