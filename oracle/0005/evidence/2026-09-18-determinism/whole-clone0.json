@@ -1,0 +1,1315 @@
+{
+ "head": "9bac4b9be3d004f954fd26a5186938b762f1192b",
+ "records": {
+  "N01Caf-O0": {
+   "status": "5"
+  },
+  "N01Caf-O1": {
+   "status": "5"
+  },
+  "N01LazyArgs-O0": {
+   "status": "5"
+  },
+  "N01LazyArgs-O1": {
+   "status": "5"
+  },
+  "N01LazyField-O0": {
+   "status": "5"
+  },
+  "N01LazyField-O1": {
+   "status": "5"
+  },
+  "N01Stream-O0": {
+   "status": "5"
+  },
+  "N01Stream-O1": {
+   "status": "5"
+  },
+  "N02Lambda-O0": {
+   "status": "5"
+  },
+  "N02Lambda-O1": {
+   "status": "5"
+  },
+  "N02Partial-O0": {
+   "status": "5"
+  },
+  "N02Partial-O1": {
+   "status": "5"
+  },
+  "N02RecursiveApply-O0": {
+   "status": "5"
+  },
+  "N02RecursiveApply-O1": {
+   "status": "5"
+  },
+  "N02Stored-O0": {
+   "status": "5"
+  },
+  "N02Stored-O1": {
+   "status": "5"
+  },
+  "N03CCall-O0": {
+   "status": "5"
+  },
+  "N03CCall-O1": {
+   "status": "5"
+  },
+  "N03LabelCall-O0": {
+   "status": "5"
+  },
+  "N03LabelCall-O1": {
+   "status": "5"
+  },
+  "N03Sin-O0": {
+   "status": "5"
+  },
+  "N03Sin-O1": {
+   "status": "5"
+  },
+  "N04Gcd-O0": {
+   "status": "5"
+  },
+  "N04Gcd-O1": {
+   "status": "5"
+  },
+  "N04IntegerMul-O0": {
+   "status": "5"
+  },
+  "N04IntegerMul-O1": {
+   "status": "5"
+  },
+  "N04Lcm-O0": {
+   "status": "5"
+  },
+  "N04Lcm-O1": {
+   "status": "5"
+  },
+  "N05Atomic-O0": {
+   "status": "5"
+  },
+  "N05Atomic-O1": {
+   "status": "5"
+  },
+  "N05Catch-O0": {
+   "status": "5"
+  },
+  "N05Catch-O1": {
+   "status": "5"
+  },
+  "N05Fork-O0": {
+   "status": "5"
+  },
+  "N05Fork-O1": {
+   "status": "5"
+  },
+  "N05Masking-O0": {
+   "status": "5"
+  },
+  "N05Masking-O1": {
+   "status": "5"
+  },
+  "N05MutVar-O0": {
+   "status": "5"
+  },
+  "N05MutVar-O1": {
+   "status": "5"
+  },
+  "N05Raise-O0": {
+   "status": "5"
+  },
+  "N05Raise-O1": {
+   "status": "5"
+  },
+  "N05Weak-O0": {
+   "status": "5"
+  },
+  "N05Weak-O1": {
+   "status": "5"
+  },
+  "N06AddrPlus-O0": {
+   "status": "5"
+  },
+  "N06AddrPlus-O1": {
+   "status": "5"
+  },
+  "N06AddrString-O0": {
+   "status": "5"
+  },
+  "N06AddrString-O1": {
+   "status": "5"
+  },
+  "N06SumPointer-O0": {
+   "status": "5"
+  },
+  "N06SumPointer-O1": {
+   "status": "5"
+  },
+  "N07Power-O0": {
+   "status": "5"
+  },
+  "N07Power-O1": {
+   "status": "5"
+  },
+  "N07Sin-O0": {
+   "status": "5"
+  },
+  "N07Sin-O1": {
+   "status": "5"
+  },
+  "N08JoinOverflow-O0": {
+   "status": "5"
+  },
+  "N08JoinOverflow-O1": {
+   "status": "5"
+  },
+  "N08LocalOverflow-O0": {
+   "status": "5"
+  },
+  "N08LocalOverflow-O1": {
+   "status": "5"
+  },
+  "N08WideBinding-O0": {
+   "status": "5"
+  },
+  "N08WideBinding-O1": {
+   "status": "5"
+  },
+  "N09DropIdentity-O0": {
+   "jar/hs/main/N09DropIdentity.class": "b29cf7c15a2b7c3da0b185290c64053f46484bb3297109d93f9f143602a842bd",
+   "jar/hs/main/N09DropIdentity.link.json": "493b592cf7ad1443c82fccf1ae7f2ef832a37a0dc4f65c6fb46ea9b8ce60f0f6",
+   "jar/hs/main/N09DropIdentityLib.class": "623de7f987c9631edcc499df3181971a4e9a4d6e67e566708a4ac0f70942d854",
+   "jar/hs/main/N09DropIdentityLib.link.json": "1a9a1677ab7dae2b9ea192bf10bd7d005becc6d3e758b2301273ef2275249273",
+   "jstg/N09DropIdentity.jstg.json": "7e6782d11fc0f6de3313dc0b85faec0f57f1e4c5ecd7f19337cc1d4a1d25a9fe",
+   "jstg/N09DropIdentityLib.jstg.json": "265f52cfcb4b78ce64b1fe29ca2283574eebfdc157d4f71bef0892092e81c21a",
+   "program.jar": "b6a263e0582e9ac06aa36cf3357119ffda417d6d77c51531f05cb555a42bdb59",
+   "status": "0"
+  },
+  "N09DropIdentity-O1": {
+   "jar/hs/main/N09DropIdentity.class": "b29cf7c15a2b7c3da0b185290c64053f46484bb3297109d93f9f143602a842bd",
+   "jar/hs/main/N09DropIdentity.link.json": "4f3b51253f8add604071faee62345c81a0b904e697f83b8e289229035d8b7cf1",
+   "jar/hs/main/N09DropIdentityLib.class": "623de7f987c9631edcc499df3181971a4e9a4d6e67e566708a4ac0f70942d854",
+   "jar/hs/main/N09DropIdentityLib.link.json": "5c46b88a48ca254dddef3f50dff243e6a6479f0036d3a2709d1f988b34ed108d",
+   "jstg/N09DropIdentity.jstg.json": "09383521bf0b0bef34052f63f2755a37cbde0434074aa2c064a7882fe377d930",
+   "jstg/N09DropIdentityLib.jstg.json": "87991f37a631fac9731f8f4d4f0e5efeee33bf068e43a60ebc904bc8da5ae920",
+   "program.jar": "9e3c369a509ce5694f1be5a721b97a20c45ded5d9e078ccbeba4a6fbdb580160",
+   "status": "0"
+  },
+  "N09OtherAbi-O0": {
+   "jar/hs/main/N09OtherAbi.class": "f9d58a34c7c872ee269df45d7e4bd52d76d3c473e172ef6e2776ee633aae2b0a",
+   "jar/hs/main/N09OtherAbi.link.json": "e418cdc5783db8403a3b246af7cb2d8afd3f83e9af9d9e39fd9ef3a11e2e2ad0",
+   "jstg/N09OtherAbi.jstg.json": "cbc9be6053ae821829d0fe944364f4bb9bec95534818fc68aa5ffee78d6b4c25",
+   "program.jar": "698b49f8ef7398e0e0ed49e23ef30125888ede2c7ee7a691107824c22033b049",
+   "status": "0"
+  },
+  "N09OtherAbi-O1": {
+   "jar/hs/main/N09OtherAbi.class": "f9d58a34c7c872ee269df45d7e4bd52d76d3c473e172ef6e2776ee633aae2b0a",
+   "jar/hs/main/N09OtherAbi.link.json": "1eb082453140d960127816968a03edccaf5ae72fe5a5fe0746db23946cf55695",
+   "jstg/N09OtherAbi.jstg.json": "48815bd43a3f3dd332cb7e2f5830103e2acc9b13f29d475a2ca43f121f0d4d54",
+   "program.jar": "fa413669c74af390727139e414f64ddfb98748894c9807723aa099ebf78f5759",
+   "status": "0"
+  },
+  "N10StackLimit-O0": {
+   "jar/hs/main/N10StackLimit.class": "f438f914ba534095f0c36802c331a3f4773b2dcb0cc8d7dc55024472a7e5d62f",
+   "jar/hs/main/N10StackLimit.link.json": "fa79c4544874ccae22315facd36e8a02cc8db801c527f8d0f6797ff45bf95382",
+   "jstg/N10StackLimit.jstg.json": "0fc1825e55bee97085d90125fbc6b7aec047c4c89e25867102029f4054acfea4",
+   "program.jar": "65f19134f6f8890ab20926c6b8c739e18515faf4027ba4a38fc954e803b1aa91",
+   "status": "0"
+  },
+  "N10StackLimit-O1": {
+   "jar/hs/main/N10StackLimit.class": "f438f914ba534095f0c36802c331a3f4773b2dcb0cc8d7dc55024472a7e5d62f",
+   "jar/hs/main/N10StackLimit.link.json": "87082cd13fe11179a49347e5b39d5e09689308bc78b1b62c30e587c696da5a91",
+   "jstg/N10StackLimit.jstg.json": "dedf32bda663325ccb27cd4dd1e618a0feec81724dbc7c33962f6c5b5be6997f",
+   "program.jar": "ad05b29e705a9a12434c31d14418f1ef62718c2bb2528f207f1861279e8fabbe",
+   "status": "0"
+  },
+  "N10StaleConstructor-O0": {
+   "jar/hs/main/N10StaleConstructor.class": "4077b9d89541b69a42526ab0e3272e3509203507831404072bee1827b7593562",
+   "jar/hs/main/N10StaleConstructor.link.json": "2d6d7fe6fa9a3f22e61ac404681c39ccf93ccfce7c6af55583c03a4532b7b8a9",
+   "jar/hs/main/N10StaleConstructorLib.class": "2f3fce19a0ee56567d422765198d5b88b869232a9fee49bd0523d9ff162341c2",
+   "jar/hs/main/N10StaleConstructorLib.link.json": "54274c6c074692dc393c70839b22b09fab59c8ae1e86d1fef606ab0c196be0e4",
+   "jstg/N10StaleConstructor.jstg.json": "8d56ac5bfce866dec5dd72dd8da155acd89285c96fbfd1ddfb7f1ca7284f834e",
+   "jstg/N10StaleConstructorLib.jstg.json": "1007ca30ee1c9db1e46f1916e821e74ff029fd69e8992b437c9091701073206c",
+   "program.jar": "47a305f4c5e5aa0f2928f42a79ca1ccb81a88a5d21b7cff7c1c55c73f07522f0",
+   "status": "0"
+  },
+  "N10StaleConstructor-O1": {
+   "jar/hs/main/N10StaleConstructor.class": "4077b9d89541b69a42526ab0e3272e3509203507831404072bee1827b7593562",
+   "jar/hs/main/N10StaleConstructor.link.json": "ebb60977b23811c03421ec645175e94a0354a87a333f012c05b0c84cb35b91a2",
+   "jar/hs/main/N10StaleConstructorLib.class": "2f3fce19a0ee56567d422765198d5b88b869232a9fee49bd0523d9ff162341c2",
+   "jar/hs/main/N10StaleConstructorLib.link.json": "4ae16224abbfedba8f624f3dae9cab24a6ed3e5de223bd80c9adee1ab53a05c2",
+   "jstg/N10StaleConstructor.jstg.json": "c3c9d0010cfe16273fb9e0e5abb2533a3d6e09047d52aaca2ba50e337b638327",
+   "jstg/N10StaleConstructorLib.jstg.json": "fd13b6b46fd40e720f017a26c98178e2645d2df11b4174047ab5f0465febdfb0",
+   "program.jar": "61b4a28b2b731e2e11e0a6e69d57346e4473a15b0b7989ae9298bcc80fbc0681",
+   "status": "0"
+  },
+  "N10StaleDocument-O0": {
+   "jar/hs/main/N10StaleDocument.class": "e54257864e39a68fccdc874e73bd14cc3d7bc1a99716ee9dd7542fbc7e5ed10a",
+   "jar/hs/main/N10StaleDocument.link.json": "077cfc2008dfd8130a4d2d6d35d830e3ea5251778bda117007f23d0151d66bf6",
+   "jar/hs/main/N10StaleDocumentLib.class": "354b251a56fca71899f7a5b2cbac42def01461349ededa177219dd2536fd4dc4",
+   "jar/hs/main/N10StaleDocumentLib.link.json": "0d1eb8dbcc8c9d448d4585794cfba96a3b657ee80064cd0a836f5336cc2655be",
+   "jstg/N10StaleDocument.jstg.json": "586c6c4cc95af1d58929c02113e203aa3ff008e6d2f529e11f33623f9bde98d9",
+   "jstg/N10StaleDocumentLib.jstg.json": "ac39686702121d2a55b653d3a8f22601336466baace604906263618797e9a4c7",
+   "program.jar": "ecb4366fe0288fd21d2f359184d2239a4368b6575bcc2a62e9f598dda5be853c",
+   "status": "0"
+  },
+  "N10StaleDocument-O1": {
+   "jar/hs/main/N10StaleDocument.class": "e54257864e39a68fccdc874e73bd14cc3d7bc1a99716ee9dd7542fbc7e5ed10a",
+   "jar/hs/main/N10StaleDocument.link.json": "f467259db99caada97665ffefb789b5bc2c1c185fb26c2aa0a7372094eb16e44",
+   "jar/hs/main/N10StaleDocumentLib.class": "354b251a56fca71899f7a5b2cbac42def01461349ededa177219dd2536fd4dc4",
+   "jar/hs/main/N10StaleDocumentLib.link.json": "8a2422f9693aa8414c48467f47f8b0c1317915b84000b32581f6b537febf04fb",
+   "jstg/N10StaleDocument.jstg.json": "95548a12ef952a534802fe63b767bbe85d2a8cb6b9211fa87883399a2f9eecce",
+   "jstg/N10StaleDocumentLib.jstg.json": "93b2f0d69b3af08e61f1bcb1842f930ab0876b56ff989143548c5abc4e5a89af",
+   "program.jar": "0a4d9a8dc9544e108763e02fa3c9cfc613b8a432bef04512ded2e94a6e79ef95",
+   "status": "0"
+  },
+  "N10StaleType-O0": {
+   "jar/hs/main/N10StaleType.class": "97979432d66615a6d65fbbe2a6ec061c98f04907b56f6d567f4616c0f449a30c",
+   "jar/hs/main/N10StaleType.link.json": "538b972b96d6db54da1a8a3c3c8993fc8291662cec65c5639d66cdc40575b625",
+   "jar/hs/main/N10StaleTypeLib.class": "4e34d4d5b818c234c0b1774ea5d717003f35153c85343391011db85f96af03e5",
+   "jar/hs/main/N10StaleTypeLib.link.json": "2df67070c55300c535c13bab4f48c5f88a28e3f52e481191e455fe94d26f09a9",
+   "jstg/N10StaleType.jstg.json": "3b0df447780c843b04b6796b3910cc2a807bf163e3b9dd7216d92d39b5320b15",
+   "jstg/N10StaleTypeLib.jstg.json": "cbb3ec5be6065148c7ccd8906a215184ee4aece31c5f4e196cc38865177e677c",
+   "program.jar": "2b0881d554c247687d146a7ca1ad9ffc7ceb3d01e265c8ee48744c6c6e74dd92",
+   "status": "0"
+  },
+  "N10StaleType-O1": {
+   "jar/hs/main/N10StaleType.class": "7111b33a177ba083164de33082e1252e07da3182fb8672560534c0910d500dcb",
+   "jar/hs/main/N10StaleType.link.json": "700da07633c5ced6c82825c9f90ef2b3311342d017c4576b974f01c87cce773e",
+   "jar/hs/main/N10StaleTypeLib.class": "da18342c519087db54e63dbffa09b830ba613d55972de0f07576aae38fd07ebb",
+   "jar/hs/main/N10StaleTypeLib.link.json": "42d39001b253f743f4574d093f494754d4cbe5cc7136d116f106dee68b72dbb6",
+   "jstg/N10StaleType.jstg.json": "a164577ddcd7700918b0ead3325d9e45d571c94c63445009663e5f0372d780c6",
+   "jstg/N10StaleTypeLib.jstg.json": "c0a46d9792ae9725e39cf5e604df21e20196bdc4dedeb867e421c498f0c3cefb",
+   "program.jar": "efdcc9f644149e9df62e7f9d36f86a4193cc5c8a1e85102e9a909bdae26a4462",
+   "status": "0"
+  },
+  "N11DeepDocument-O0": {
+   "jar/hs/main/N11DeepDocument.class": "fbc51706ad9514f07eac2bffb24674d4391d93dcad941e94db8d71f5c9509f1a",
+   "jar/hs/main/N11DeepDocument.link.json": "7180d24f96961f496bd504c51976e8b7ba3eba3f19710d683a85608b630ef4fb",
+   "jstg/N11DeepDocument.jstg.json": "88685f2b378548a5e1fbea9533ec6dd10e7f68184d7c3dcaac63b813bcdc9f31",
+   "program.jar": "dc98ce64cb90447335df80b46e46de474dba6851830c28de6a5f05b016c5399d",
+   "status": "0"
+  },
+  "N11DeepDocument-O1": {
+   "jar/hs/main/N11DeepDocument.class": "fbc51706ad9514f07eac2bffb24674d4391d93dcad941e94db8d71f5c9509f1a",
+   "jar/hs/main/N11DeepDocument.link.json": "ed18e732b96ba4d6c2772d49cd76767d1279ecc1514d77d5eb29ec195cfb3968",
+   "jstg/N11DeepDocument.jstg.json": "763905298937348a3efbc94d59faa8b5f05eddddf0929d7c032b760514e2e15a",
+   "program.jar": "026ccf1ae30c95792aa7d4ec8fd1e75ab21bc9dd4b8614248caf4251c3f47dcd",
+   "status": "0"
+  },
+  "N11OptionsHpc-O0": {
+   "status": "1"
+  },
+  "N11OptionsHpc-O1": {
+   "status": "1"
+  },
+  "P01Char-O0": {
+   "jar/hs/main/P01Char.class": "07626a6f26eee4b878d881efa6fdbdd9bb7f55787ebc3dedadceda5b9d13f7c5",
+   "jar/hs/main/P01Char.link.json": "f0cc84431de595a485639c88da5a93d206ff08b031971daef5ef8de463394073",
+   "jstg/P01Char.jstg.json": "759abb038e5a498ff9974ae015d40ee0f422b0f355a7442f89fad89ada77643e",
+   "program.jar": "a4fad19d5a34bfcd7dfc333891dc4a94b700324765e102995ca9f8472e63ce48",
+   "status": "0"
+  },
+  "P01Char-O1": {
+   "jar/hs/main/P01Char.class": "07626a6f26eee4b878d881efa6fdbdd9bb7f55787ebc3dedadceda5b9d13f7c5",
+   "jar/hs/main/P01Char.link.json": "29e40656c6821475ab65375b8007766e7c0fe41ea61de51061a32ba976b58f7b",
+   "jstg/P01Char.jstg.json": "021db5c88f0823fbc3e57676828d77cb33c77ecd0e57d5949a928490bfe80a51",
+   "program.jar": "f0f66631765ac1fb123223cc182321b275cd20bac1344c49f5baa7c14badd08b",
+   "status": "0"
+  },
+  "P01CharUnsigned-O0": {
+   "jar/hs/main/P01CharUnsigned.class": "af7b3e499a07aeaf9c5241dc515787c90ab4cad04c9c6bd45e7e88dee2941540",
+   "jar/hs/main/P01CharUnsigned.link.json": "708148cca88391245adf3396c8b6f36b2a4dd835ff03e9f2e6262609bcba599c",
+   "jstg/P01CharUnsigned.jstg.json": "c8da02308f5829e292ea805d490c2a7422570b190ad56ab5f76b64aff16b0956",
+   "program.jar": "a2daf0d7ed275457f5eb44479775d05ea36acebe9dff136e989cddd67e40109c",
+   "status": "0"
+  },
+  "P01CharUnsigned-O1": {
+   "jar/hs/main/P01CharUnsigned.class": "af7b3e499a07aeaf9c5241dc515787c90ab4cad04c9c6bd45e7e88dee2941540",
+   "jar/hs/main/P01CharUnsigned.link.json": "0c07990bdd7a197d2d22927e0fa2189dd93c1d88c4c933578a893bc5c44a512d",
+   "jstg/P01CharUnsigned.jstg.json": "dcabe77a3ea1c0470236e044f7f316514726dc574184764468d68934be4b8e54",
+   "program.jar": "9e50c4b4a4209c3833f4c80c4cd8c7d2518a99e90d2249e01f76934ada64e0a2",
+   "status": "0"
+  },
+  "P01Compare-O0": {
+   "jar/hs/main/P01Compare.class": "8c4cf02cc15264b5a95d57fbe5610b425cc939cb8a9dfe776d6e743c180a8ec1",
+   "jar/hs/main/P01Compare.link.json": "18675ee40bbae5356229ef78412416180b2333509f37f02da5f1e067f39cc71f",
+   "jstg/P01Compare.jstg.json": "da49c8bf0d4cbf2127040b4f56379317c68934f924c4b3b5c8281a0f0f2d6891",
+   "program.jar": "91319c8a2b297c50054bca5dbab03dbf48a06389f8a1eb5694a6a11c83a6e964",
+   "status": "0"
+  },
+  "P01Compare-O1": {
+   "jar/hs/main/P01Compare.class": "3df9d5f278c17484955d62cb2cfdc96d66ae8cef9e94378fd23441b0e2c7edfb",
+   "jar/hs/main/P01Compare.link.json": "dfc530ef75ece3f655edff49046d7eac1fe55c7551037c33653c5828b13a3eef",
+   "jstg/P01Compare.jstg.json": "05e1d4a4ae33246c2329f1a2c4b15365556c4246e5e2e65c3f65650111e35a37",
+   "program.jar": "ab03cdde6aeb63e1c4ed69caf1a5104efa08d08dd37cd01fc0b883ddad63da4a",
+   "status": "0"
+  },
+  "P01IntArith-O0": {
+   "jar/hs/main/P01IntArith.class": "5f3807700a33bd73f87ba910994bd1e0614d7caf9801ef766d6aef39b2e7bdf4",
+   "jar/hs/main/P01IntArith.link.json": "789bbffc0fad75b27fedc414d2003d4a58b92dce13c31eb02e85c738c2255f20",
+   "jstg/P01IntArith.jstg.json": "68ff17889974beef49a91b803b36801df85162c7d5b741fc12cc8b2813b4152c",
+   "program.jar": "616ef419f6267a18027a455f44a8d33384ebbbc732f668dc44f57759bf35bf09",
+   "status": "0"
+  },
+  "P01IntArith-O1": {
+   "jar/hs/main/P01IntArith.class": "ad1d76e7f31542ba392571ed290024056a683dbe56d78c66f4685e505a7eb046",
+   "jar/hs/main/P01IntArith.link.json": "d821a6cf24d221fc1ec54ca879b62848eff43f3b4f97cd78f0d5fa648de188f4",
+   "jstg/P01IntArith.jstg.json": "c74f4925c9fef9d487f2aa4878cf488e8e18626ff2ca0f074e77eb050a8180d6",
+   "program.jar": "43ff3e93e62c78e97c8dadb4c3a7565463a1e52e9c08a380b8003ba2b46c5bd1",
+   "status": "0"
+  },
+  "P01IntBits-O0": {
+   "jar/hs/main/P01IntBits.class": "9fd766bed866b9fa2c3b14f846924d52d0238d600f719e30484ba640661da868",
+   "jar/hs/main/P01IntBits.link.json": "0af0548fad5c7869f92659764ebef7be9c30e535a1dcb493b6178f8f36717be1",
+   "jstg/P01IntBits.jstg.json": "10fbbb70f1bc32395d782903170dc564df6f55319769f8c95667c83eb4cecc0e",
+   "program.jar": "d50da1b78be14a2a67b4f6580b394a98c646c20033e9971aa30cf3bacb3438d6",
+   "status": "0"
+  },
+  "P01IntBits-O1": {
+   "jar/hs/main/P01IntBits.class": "9fd766bed866b9fa2c3b14f846924d52d0238d600f719e30484ba640661da868",
+   "jar/hs/main/P01IntBits.link.json": "f5d7260298f738f321f9a277d1b347ae0a6c5f69c473c59890c5661743584574",
+   "jstg/P01IntBits.jstg.json": "45429e4dc396a731207e48aa97d0581963df00d09b4655607890ce7be1ac1548",
+   "program.jar": "b85658eaf42bc402d7cfbdfaaef89c08ba7cb85007b68a36d1cfe1aa5a8d04fe",
+   "status": "0"
+  },
+  "P01QuotRem-O0": {
+   "jar/hs/main/P01QuotRem.class": "f9f2bc691d0fb7c90c1c58dfb66d3ec634137084933a1fe9c8a2fb318b52f25e",
+   "jar/hs/main/P01QuotRem.link.json": "8cd242730c64eb1e32ad242a86fdf92a40326aa9edd144272826f8601d7a75a8",
+   "jstg/P01QuotRem.jstg.json": "b7022e6feef89e4123452e8e7de00f490eb73d3ed2569c434d062c98d4c9efc0",
+   "program.jar": "26ab353ecf96a80a9d2cd5563245fbe7926c1350774bcb4a0ea0191e142070e3",
+   "status": "0"
+  },
+  "P01QuotRem-O1": {
+   "jar/hs/main/P01QuotRem.class": "f9f2bc691d0fb7c90c1c58dfb66d3ec634137084933a1fe9c8a2fb318b52f25e",
+   "jar/hs/main/P01QuotRem.link.json": "df143bb28bef8f4197712b693db1b87b83d605c77993f3ea0535f696a5429a37",
+   "jstg/P01QuotRem.jstg.json": "0f844c84f9e3df6ffef94e147ebc583fc725002c30bd503c6cf14ac52cbfd1ff",
+   "program.jar": "36a3546ebf30ad12378f9f00a14b1d52c062160cab0b85d227534099a4f833ec",
+   "status": "0"
+  },
+  "P01Shifts-O0": {
+   "jar/hs/main/P01Shifts.class": "f4ed39fe63dc21058607bfd7b47f6e990b4ca1f2dbd0a06735e265868507c04c",
+   "jar/hs/main/P01Shifts.link.json": "0e32b79a11626186cc6c7a72ee263962f1371ef229fc04bf0f7e63c30f9953b3",
+   "jstg/P01Shifts.jstg.json": "e5002d68a5d9bfce2bd47a1bd13ed1365ae7f7ef580465b7045e5364e9ae22dd",
+   "program.jar": "804a4c8f6aeb5fbbf9052086f10c434f13ce9b564951f563efa2e48698bafff4",
+   "status": "0"
+  },
+  "P01Shifts-O1": {
+   "jar/hs/main/P01Shifts.class": "f4ed39fe63dc21058607bfd7b47f6e990b4ca1f2dbd0a06735e265868507c04c",
+   "jar/hs/main/P01Shifts.link.json": "ab25560c2c21649560d85b9198e7c6b9fb17ca14b50b9c1305f60951ec4cd297",
+   "jstg/P01Shifts.jstg.json": "a5014ee08c11b7dc458993008cd28eea3f751ee06f0d915d209e6795f6683e24",
+   "program.jar": "fd1ce0bcf966ba01e96e7221b65a4307ff2edd47172e2e9b91d1cce9fded3222",
+   "status": "0"
+  },
+  "P01WordArith-O0": {
+   "jar/hs/main/P01WordArith.class": "6f38301f7c5c6a175e1156a2e99df1ffb0272643f172a6a5e3fff7ccaa19e159",
+   "jar/hs/main/P01WordArith.link.json": "d58800bccbee735b1f4fef1e469da38ae4a9d579a0c0e7bee4a2902fa2f71569",
+   "jstg/P01WordArith.jstg.json": "9ca8a291d24e20e09f50bb3819cf1ead2237bfe977250257ff932807edae984a",
+   "program.jar": "9d8e385b8981843e16e9647b32f5c7fd61080c2d1e0205c5598106a28f8516f4",
+   "status": "0"
+  },
+  "P01WordArith-O1": {
+   "jar/hs/main/P01WordArith.class": "b8c64b6743143fc1226d3cfd7aa720af92673ef65ecef98d2ad8be87d38603d1",
+   "jar/hs/main/P01WordArith.link.json": "395484d4c3412ca88a23f6a2ebfca03e1bdfbb370b571cfdc2f1301d3772fe6d",
+   "jstg/P01WordArith.jstg.json": "e49cca1be7daf43fed38697f2404ba5f0d77c70485daef4615fcea29640a1fd7",
+   "program.jar": "22dc910b08204063d3c48fd6b6101980b34a5833bd1e426ab0548118c9fdf319",
+   "status": "0"
+  },
+  "P01WordBits-O0": {
+   "jar/hs/main/P01WordBits.class": "54487967cf157d82e4e891c2ecea97c86802955a6c672c9cb8d9f6bdc5714e36",
+   "jar/hs/main/P01WordBits.link.json": "26a1ba8278ae17547ac51ddf9866e7a4e89f4b8323e24b0d715c653b2d90b02d",
+   "jstg/P01WordBits.jstg.json": "73d5e58963a94d3cd1c02a54d76aeee732f64a72cff637265cbe9b6e8d4cbb43",
+   "program.jar": "715b4ed5680fb8bdf4adf570a82446b9b1e27539dc3035a64cca13a698451aca",
+   "status": "0"
+  },
+  "P01WordBits-O1": {
+   "jar/hs/main/P01WordBits.class": "54487967cf157d82e4e891c2ecea97c86802955a6c672c9cb8d9f6bdc5714e36",
+   "jar/hs/main/P01WordBits.link.json": "d3ea4f764af44d97c79ab264415ffd5d18b4ad37f785a7f780c27059d8389164",
+   "jstg/P01WordBits.jstg.json": "3b5dcef0eabf9cfe5df7ebcfb9f64aade884d03d13ce0f7904139cb438bba61b",
+   "program.jar": "00e0e33f5b4597b26e8d89d92ba5c81b6f3fb726a72fb1b289adf171a64ce0ec",
+   "status": "0"
+  },
+  "P02DoubleArith-O0": {
+   "jar/hs/main/P02DoubleArith.class": "b30d270cf01439278ad522984f4d2450dadaf7f929f1407fc138fa36eeddd620",
+   "jar/hs/main/P02DoubleArith.link.json": "b4825fae9effbcd6725a0b4ebc48dc8c5b6601206bec3899e0916ec8055a57e2",
+   "jstg/P02DoubleArith.jstg.json": "ad0dbbb9caf12ed671be51a8bb3aba42e566b273f7495df4ea75eee8d47eac56",
+   "program.jar": "3829358a5b42214bc3d2adfb4a7a806b67cc50eacc0b7895abd9f1d9b0e8cabd",
+   "status": "0"
+  },
+  "P02DoubleArith-O1": {
+   "jar/hs/main/P02DoubleArith.class": "b30d270cf01439278ad522984f4d2450dadaf7f929f1407fc138fa36eeddd620",
+   "jar/hs/main/P02DoubleArith.link.json": "12f8d8c6eb7d96b1d28512eec80597ea73b74d08653d94e96470ead0da380f08",
+   "jstg/P02DoubleArith.jstg.json": "de799538d5e15a7a9e0f84854653e1f7c8420e11f25435b62cd858db2c585109",
+   "program.jar": "7a0baf7a9ee13318acecd3945be272668a6dc608fae488a0c920cd71c158bd1e",
+   "status": "0"
+  },
+  "P02DoubleCompare-O0": {
+   "jar/hs/main/P02DoubleCompare.class": "ad07ee9e82393a529e638b1778851597082647d21f52a701ea0d8a2f64910781",
+   "jar/hs/main/P02DoubleCompare.link.json": "1f6427a404d1030818b71866d41bdbb5a530bc8415ef348e8a6c6433521d73f7",
+   "jstg/P02DoubleCompare.jstg.json": "187bae24cd7edd9c8d7713a92f61ef8227a4d90e553f14910e94f13c8352e59e",
+   "program.jar": "7026e13fdffbbc5fd89c89987234324fca9a34ce7ac21166eeb41ec0c98aaba1",
+   "status": "0"
+  },
+  "P02DoubleCompare-O1": {
+   "jar/hs/main/P02DoubleCompare.class": "ad07ee9e82393a529e638b1778851597082647d21f52a701ea0d8a2f64910781",
+   "jar/hs/main/P02DoubleCompare.link.json": "233df7339fb70d4825942eb29459b192c22bdff7b22da861ac0e47b2fc42b682",
+   "jstg/P02DoubleCompare.jstg.json": "165c3202c2a8ff0a490f4a2ab4e7c492247ea8bbe829a1244aab12d3ed769913",
+   "program.jar": "a03593cf7e1ebb0ca387c199ed1c27bb7e69dbf3882a1bdbb35d6d0c9be197b6",
+   "status": "0"
+  },
+  "P02FloatArith-O0": {
+   "jar/hs/main/P02FloatArith.class": "bdd74d911a2f1017b93bd107fb5d756e1566add732f550afec1f5f3ce12f4278",
+   "jar/hs/main/P02FloatArith.link.json": "c73f84ba359c47a0349ca3b2e5f01360a8d2ed95a86bed2bdb69b05b54a18deb",
+   "jstg/P02FloatArith.jstg.json": "a40a90f7d076530c8d60685e04d0e10076edab63cf7bb2c2990268b1209095f2",
+   "program.jar": "e30c2a44cf9a3f0e139ec74bbd8d5561c100591ba41ef3ce51bcd0b58624c05e",
+   "status": "0"
+  },
+  "P02FloatArith-O1": {
+   "jar/hs/main/P02FloatArith.class": "bdd74d911a2f1017b93bd107fb5d756e1566add732f550afec1f5f3ce12f4278",
+   "jar/hs/main/P02FloatArith.link.json": "2392b3144788602a81bd64c8cba018054ceafdc4c2fa992333f473c76e3f2235",
+   "jstg/P02FloatArith.jstg.json": "65853804ee9dacadbb026897f173498a36e6cfcb0d75a1236ae3715b02bc6598",
+   "program.jar": "fadf25333474eacac24ec883d209aebb3a20ada479f006199871e2bc9df89af2",
+   "status": "0"
+  },
+  "P02FloatSweep-O0": {
+   "jar/hs/main/P02FloatSweep.class": "a612dc0f73ab6db21b46cfd5d5cffe3d573edaf4c7f36a460381f402fdeea08c",
+   "jar/hs/main/P02FloatSweep.link.json": "5328c7258a39d953c1013c92ff0da57b77a74ee615f8f12cec34a8fb6d4bd598",
+   "jstg/P02FloatSweep.jstg.json": "4f2c76d9e699ec3fd4805640c1def21be29bdb50c26b215f0a0696e44638f06d",
+   "program.jar": "f11c8d8e02057a26ddd6ea812b9d1b620642aace459eebffc2d18905b04e3de5",
+   "status": "0"
+  },
+  "P02FloatSweep-O1": {
+   "jar/hs/main/P02FloatSweep.class": "1ad750ff4f80392166e9e38003690a01694c2cfd938a4fe3295e465630b2904b",
+   "jar/hs/main/P02FloatSweep.link.json": "aeb6b37724c8167787745a3e78ce540e8e52a6ff8c3d80acc42b83966726c51c",
+   "jstg/P02FloatSweep.jstg.json": "20858cfec819e2f5917fbc16eda5782d468294d4024a68932fe10af56e940836",
+   "program.jar": "92f8a8405a47fc8487b15b77f53334f882d9007f4bc92ed212f350bd5aaaf9e5",
+   "status": "0"
+  },
+  "P02NegateFabs-O0": {
+   "jar/hs/main/P02NegateFabs.class": "47ced500ae4e42e8e14ed1df55491c724eef9aa6894ebb6ddccfbf7c4dbaf48b",
+   "jar/hs/main/P02NegateFabs.link.json": "adce675001f0c041c1fd279beb6758850904b0cfdcf0f8770a84b834eb0d0eab",
+   "jstg/P02NegateFabs.jstg.json": "9b2cd05aa6c706f90a760752e004e971fbb20bfc33527813a50605ae5f776247",
+   "program.jar": "e82188390eb3164aa389432b69997a7e6df20dbb6309463b5ddb023bc7a4eeb1",
+   "status": "0"
+  },
+  "P02NegateFabs-O1": {
+   "jar/hs/main/P02NegateFabs.class": "47ced500ae4e42e8e14ed1df55491c724eef9aa6894ebb6ddccfbf7c4dbaf48b",
+   "jar/hs/main/P02NegateFabs.link.json": "12a7545b4346f86bdd7124ffe2ecd0731addec9bb19e6c7141e3af7cb774bfb9",
+   "jstg/P02NegateFabs.jstg.json": "5775b57a6e9e05f7b885aa61410a46903aa1bd84e8a019432a68e0aade92fe15",
+   "program.jar": "5550aa2ed8ae2a2b7da774a61162d0bf999f45c20d43143ca6af91d6e0276df4",
+   "status": "0"
+  },
+  "P02SqrtDivide-O0": {
+   "jar/hs/main/P02SqrtDivide.class": "f529134e4fc7e7e6697df6da59c6dd7f3c06dd532826afb6cb83927104e324f9",
+   "jar/hs/main/P02SqrtDivide.link.json": "5456fbc1ee3113ed4df088b932ff41c3426e60c8cf5a061ba4d9c3bb264567ea",
+   "jstg/P02SqrtDivide.jstg.json": "434b2f2e1f8c466eb4207836f5977fec5322e57ea2a61ae14537c89e826fc240",
+   "program.jar": "e726980c48967920210dfba34c8ef21716a2b3421765779b922291549ff5c8ed",
+   "status": "0"
+  },
+  "P02SqrtDivide-O1": {
+   "jar/hs/main/P02SqrtDivide.class": "f529134e4fc7e7e6697df6da59c6dd7f3c06dd532826afb6cb83927104e324f9",
+   "jar/hs/main/P02SqrtDivide.link.json": "0177162109d4686f9c2dad3780d2ab1cac2d54aa8386add9af247977f12ed122",
+   "jstg/P02SqrtDivide.jstg.json": "c65c11993fd80098e829635c36f330e5ae873c0ed550160ebaaa2dc3a5bfb78f",
+   "program.jar": "5c3fe6abbed7e26ab440f4e82737680ed2b85cdb31cbb25b67c992821f0a9ae2",
+   "status": "0"
+  },
+  "P03Int32Shift-O0": {
+   "jar/hs/main/P03Int32Shift.class": "ca21bac5670e34e147eea950e5b00df541d38c959bf90d65b5632a0f3ffc1589",
+   "jar/hs/main/P03Int32Shift.link.json": "7780bcdb6b1f80d164224f9448d90a00cf7f0d34d8b5544bb7d90c4d5ea83ae3",
+   "jstg/P03Int32Shift.jstg.json": "c805e76fcbf75ce33ce3606d330f0442cefd57f09e90aefc049f7d885fa16b48",
+   "program.jar": "9cd26c03a44cc712f9cfaced574e21cd72b493c753aef40096069c2231fdbc9a",
+   "status": "0"
+  },
+  "P03Int32Shift-O1": {
+   "jar/hs/main/P03Int32Shift.class": "ca21bac5670e34e147eea950e5b00df541d38c959bf90d65b5632a0f3ffc1589",
+   "jar/hs/main/P03Int32Shift.link.json": "7c9d644f52b3dba5ffef62dbbffb6efebecc89725a733f17315d777473561935",
+   "jstg/P03Int32Shift.jstg.json": "959223f09da633ca2d26dfced0c0ea3af6a6c5a25e04aaed8caed2dfc4a3e43e",
+   "program.jar": "2a7d78c86ad531a6fe243c47f79dee3c5d5dbb50859e5b5cfd2bae782caf1963",
+   "status": "0"
+  },
+  "P03Int8Wrap-O0": {
+   "jar/hs/main/P03Int8Wrap.class": "61c8174bb1fc27c71abe15618b02628178d47b56c1b4e8d2d6aef46288f02d4c",
+   "jar/hs/main/P03Int8Wrap.link.json": "5caf8a0b9f7ab49ef7e7563a1e9226e810557ef3a20dfb99fba4e9f4d70cf1da",
+   "jstg/P03Int8Wrap.jstg.json": "b552ad2aa9b6249f4ce6109b7376d08433102481e5b8904814bdc88ee8d36c42",
+   "program.jar": "7118388535a1200f435ff3eccc28806b5b64b29499e3889637cd4fa19bed3cb7",
+   "status": "0"
+  },
+  "P03Int8Wrap-O1": {
+   "jar/hs/main/P03Int8Wrap.class": "e00be10ec5e4b425c7675f13459f36b28b7c11e95d1f9208b0d4855b7501706b",
+   "jar/hs/main/P03Int8Wrap.link.json": "95a47d395bf14c6c6ed3f38dbb36409eac688d1e2ee594ceb956e4f5c370c572",
+   "jstg/P03Int8Wrap.jstg.json": "3d7a730808a6b9caae4ce2cc13e73adc3873d653f8d9e9882edbcdf7fe805b7c",
+   "program.jar": "d48307a9a23c42e140d4cc51ef55b0bfa19e96a69ae4aba36427b7a4d75cdbe3",
+   "status": "0"
+  },
+  "P03SignedSweep-O0": {
+   "jar/hs/main/P03SignedSweep.class": "51a7cac47efbc8f085d39cd0369237c1aed8834b95cf8adf4bf1cffd0009e470",
+   "jar/hs/main/P03SignedSweep.link.json": "ddac8947094c1bc8f2d80c1a273e16480c4cb374df44592f22d8f098a6d549f6",
+   "jstg/P03SignedSweep.jstg.json": "da1e483fd93213cf0fd0fcb20387935a0b96a0d08ecb0cbc78a08d00c25c3735",
+   "program.jar": "a352f0b225c96ea3b9df462f022b8c1e171d86ba6b326c2cdd20972d6055a636",
+   "status": "0"
+  },
+  "P03SignedSweep-O1": {
+   "jar/hs/main/P03SignedSweep.class": "bbd0dd07ce4dbe4325e8083bca2a8ad5149e5e6139a3f0cb4e33dbc84224e722",
+   "jar/hs/main/P03SignedSweep.link.json": "c4119c3e3780574181a43046fbee151e9ebf8833a7321a731bef5ab8f39b8914",
+   "jstg/P03SignedSweep.jstg.json": "ac2649228ef06d2fb7ed107b6d701ae8a965ff73593f541c6d32d91e419043c1",
+   "program.jar": "f9923cbf22d217807fafd7bee121d33b4849da44738594ff61733432be720137",
+   "status": "0"
+  },
+  "P03UnsignedSweep-O0": {
+   "jar/hs/main/P03UnsignedSweep.class": "7f39bc6aa92c4b2fc80bdf187855c3e0a9ead23f4fdeb39cbadc6b7a9eea1939",
+   "jar/hs/main/P03UnsignedSweep.link.json": "4af0a9d79aaab8391c744c47fec92ec359fdbb0b074b6ef7508372efc70cb063",
+   "jstg/P03UnsignedSweep.jstg.json": "73616b0429395a2713796cb12817241d88e9ee10d00ba8da6620e09c0cc48522",
+   "program.jar": "75d64a1df94df2eba8a8990fc56e9e10fa11770a165bf9ba1a4b4ece090142da",
+   "status": "0"
+  },
+  "P03UnsignedSweep-O1": {
+   "jar/hs/main/P03UnsignedSweep.class": "66819635ec8839aa4ea0187de4a16a13905a9613c0dc46ae5033d14e5a9892d0",
+   "jar/hs/main/P03UnsignedSweep.link.json": "111adf8c043afb29f5d38ca2dc05a511df37f9af03d04e1f2cd69995d2c3fc9f",
+   "jstg/P03UnsignedSweep.jstg.json": "dcdec92ce337e570966cd3f4e4f39725ded49613623c067fd339bf5df2ce8711",
+   "program.jar": "0ce1cc9b46caed47745b20a34abdcd92cb296004436900d837b68cc25ccc88cc",
+   "status": "0"
+  },
+  "P03Wide64-O0": {
+   "jar/hs/main/P03Wide64.class": "b297961ad0a77a87fbd027131dd3827127fd75e92b2957efc75156145b69f9c2",
+   "jar/hs/main/P03Wide64.link.json": "5fa5051f34f63f86f820b62833d7f6e7860622919238a95090e09afde0fd54b6",
+   "jstg/P03Wide64.jstg.json": "e9fa6f7e94f0954339502707b53c44785d9d81d690094c49685eda6145b13def",
+   "program.jar": "7ea2e66974c4d2b4aa02d6b3bfc298152a2cf4dfa0d2b0cadbf867f0228a96ba",
+   "status": "0"
+  },
+  "P03Wide64-O1": {
+   "jar/hs/main/P03Wide64.class": "b297961ad0a77a87fbd027131dd3827127fd75e92b2957efc75156145b69f9c2",
+   "jar/hs/main/P03Wide64.link.json": "92aaaa43db3c237daa2e62ba8cceb136d1abaf85d2a63c54bf5756044df4f6a5",
+   "jstg/P03Wide64.jstg.json": "121050d2f014c2c7ee50be26673b8737efb6081be3a9d0c9aa319c21406bbd5e",
+   "program.jar": "4f6d05546d062c58b18e20e18e2a69cbee891659ad5bdabfacebdf011332f465",
+   "status": "0"
+  },
+  "P03Word16-O0": {
+   "jar/hs/main/P03Word16.class": "595cb317f5fa33cde4ab298f2d55285fa3a1e77cc9609a3351424651e5ba3f3a",
+   "jar/hs/main/P03Word16.link.json": "c1788f28247c783a8a66740f72f17caccabfe845b460b3ffc09428d12f192587",
+   "jstg/P03Word16.jstg.json": "21469f73e3a379e1588edb9165e05c624d2855682b6815f1bba6b4aa49390f5c",
+   "program.jar": "eff406d5d554f6be4c16955ce1891e432e68b9309708c5b1ae0184bc929dbfc0",
+   "status": "0"
+  },
+  "P03Word16-O1": {
+   "jar/hs/main/P03Word16.class": "595cb317f5fa33cde4ab298f2d55285fa3a1e77cc9609a3351424651e5ba3f3a",
+   "jar/hs/main/P03Word16.link.json": "43a3ca495c83900e24dd28d874df84e1bd1fcc415bd4ecfb58a5b9ab5559287e",
+   "jstg/P03Word16.jstg.json": "6963fc06bd005cc9a04e52ea47cc307002bdc7d6bddf12f694ae18e57084ed38",
+   "program.jar": "36ea8f755c439c3404fee0f06d4e5c0e823ecbfeab600de4b7029b4ca2a4ce22",
+   "status": "0"
+  },
+  "P03Word8Bits-O0": {
+   "jar/hs/main/P03Word8Bits.class": "6324be0cd336846350c2835178c0d4dafdd36d6c7ca289c48ab621ff876c71c8",
+   "jar/hs/main/P03Word8Bits.link.json": "957b63a7f3ca1fdd4777ecfe1ec45ff100bc604ba550c0e1d44fc74cec798196",
+   "jstg/P03Word8Bits.jstg.json": "89773595d67770fbd9d105ffeb5770d749dfeb4e7d6a3a47c100dc56b860aeec",
+   "program.jar": "a9deb1748f57eb9f487f246e41e63b9785793ff006539d96cc0a01e9f71718f9",
+   "status": "0"
+  },
+  "P03Word8Bits-O1": {
+   "jar/hs/main/P03Word8Bits.class": "6324be0cd336846350c2835178c0d4dafdd36d6c7ca289c48ab621ff876c71c8",
+   "jar/hs/main/P03Word8Bits.link.json": "d2ac705b42b1f4d6ee6cc6f1908b6cfb68cc578b5dea5b95b04c5bac3edf830e",
+   "jstg/P03Word8Bits.jstg.json": "a331e35200850543832c19274a91d84c30fc816d6eb24e9fb2bc4f052a623ca4",
+   "program.jar": "2723e9a0fc030b0de4a95e00ab45c76a0bdce121bfec30953e1ae6852f30d59c",
+   "status": "0"
+  },
+  "P04AlgDefault-O0": {
+   "jar/hs/main/P04AlgDefault.class": "de47497d3b8563558ac3bbef6e209085b1601f9fdabdbdabf84eb729cc0a15ec",
+   "jar/hs/main/P04AlgDefault.link.json": "aa33e8cdc5974e6e3726b7131882027a116e23b45a167b4bf9a32e255b776c6c",
+   "jstg/P04AlgDefault.jstg.json": "556e905bc1c5ed4c65cb0116ef008ac7245c4366249df1cd495f536b20f18078",
+   "program.jar": "0b43654aa08b6568ce5a45db43b660806b3cb6450730f5b676392ee6e3870098",
+   "status": "0"
+  },
+  "P04AlgDefault-O1": {
+   "jar/hs/main/P04AlgDefault.class": "b927b377b27d82dcfcf6d1fed3c758e56c2754d6da9f1ffc0a8f5d88bc2f64a5",
+   "jar/hs/main/P04AlgDefault.link.json": "c53918c6da787bbf1f4d46ceffb663ac72a13cc3fb84332e296061d6d10c16ce",
+   "jstg/P04AlgDefault.jstg.json": "d9ba0eae239d4987c8dc21e0eaf26145fd6b054c23baa7ff3cbdc1f250ba4f26",
+   "program.jar": "9e831faaf75b05d1a40c6ec077c570f032ea860998a8b16408bc3590b179e5f7",
+   "status": "0"
+  },
+  "P04CharCase-O0": {
+   "jar/hs/main/P04CharCase.class": "9e96d2891ab6f5bbe5277d522d968ba6864b5c680ad5ab6285d01aee4bbb40e7",
+   "jar/hs/main/P04CharCase.link.json": "18fd90d778977547ad55e4dffe3c82fc397ec6bfd396c2291ea072e73f61b6bd",
+   "jstg/P04CharCase.jstg.json": "16f3ccc6cdd2097b268a933e3d2d1d7814e89ec2d4fc3933af18b7f1c7f9ab31",
+   "program.jar": "840c74e8c3396ae9004dde0cf9388c68ebeef698ba3ced972d6d633d9b5ba277",
+   "status": "0"
+  },
+  "P04CharCase-O1": {
+   "jar/hs/main/P04CharCase.class": "9e96d2891ab6f5bbe5277d522d968ba6864b5c680ad5ab6285d01aee4bbb40e7",
+   "jar/hs/main/P04CharCase.link.json": "a73131df3a2fa9f710dd5239b4572d80bf9742c4fd5c93461adf3db33f3685db",
+   "jstg/P04CharCase.jstg.json": "37a0ea427cfdf38c44c9d21d74694ec6de1b4c53b4ed4f6ba133888b20052eca",
+   "program.jar": "19efd3af027b334fb1409eaf26493c6f0893d145890379baa018b48554cc301b",
+   "status": "0"
+  },
+  "P04DoubleLitCase-O0": {
+   "jar/hs/main/P04DoubleLitCase.class": "8f04033bb8a9c3227631bca0de44734dab7ea191147cfab4a21ada65b087ae1c",
+   "jar/hs/main/P04DoubleLitCase.link.json": "7e512cb484aee05d06a210246f9288f0d791003bb5ec288a03216c263504568e",
+   "jstg/P04DoubleLitCase.jstg.json": "a45d355094dc3d713d6638f0b69eb57cf3c9ba454bedbdfe3e97c517202bce62",
+   "program.jar": "e8cafd906e89c0ea55718b570fc5c18d47b01d172da9c8542651422d34f6fbbd",
+   "status": "0"
+  },
+  "P04DoubleLitCase-O1": {
+   "jar/hs/main/P04DoubleLitCase.class": "9246c622c4a154a2466242f437bb89b53f20e248012582728fa26a22e8c739bf",
+   "jar/hs/main/P04DoubleLitCase.link.json": "59a05ca9163bc9c207ad3d3cae320a1d17ecefdfc8c0b54e0c8369a8dcd83fd5",
+   "jstg/P04DoubleLitCase.jstg.json": "2277891b655cf009fd9d900a37d0fc9d945b1d9b02001a3a7710a69ad2b81083",
+   "program.jar": "413210cfcda464db6549682ec777d3e0c281da7ffb8613e23af5f26331380436",
+   "status": "0"
+  },
+  "P04FloatLitCase-O0": {
+   "jar/hs/main/P04FloatLitCase.class": "8055dfb0197ca806d287b82fa82b4f84f932759fd3671963a0c26727207e4364",
+   "jar/hs/main/P04FloatLitCase.link.json": "579547f645b76f407b0f26e879e7091f5a8cee6f477b5a99bdd01a8eb0ef3bae",
+   "jstg/P04FloatLitCase.jstg.json": "a8bb16fb3f9d24a95b0474c2355b3fd50afe7b4852f580e0fcb8957afbc85751",
+   "program.jar": "8f948e6b925165f4bb7ada4561ee05690f36fcb8d7156cdd0d4610a65d237f4b",
+   "status": "0"
+  },
+  "P04FloatLitCase-O1": {
+   "jar/hs/main/P04FloatLitCase.class": "0e28e65da83a51147e9d2e83ab1f4e6e4cff86579eac7783f530592ef1416e44",
+   "jar/hs/main/P04FloatLitCase.link.json": "38c4e68fec80384de1b60d77a5808a4df731520815422a934d145ad3c660ccb1",
+   "jstg/P04FloatLitCase.jstg.json": "db83c11435e8189de7a9654f09ce2f4df3a124534c665da26217b55ec117ef54",
+   "program.jar": "694640d88980205b45c874dbbb9e31b13e2be88d31dd812e8c890a950a9efb70",
+   "status": "0"
+  },
+  "P04LitCase-O0": {
+   "jar/hs/main/P04LitCase.class": "462c3c57896280cbae31bc0df7b888eddabfa101180b178edf74732e028c05b9",
+   "jar/hs/main/P04LitCase.link.json": "2c2fbf77a1e66aabfb0cf250f0abdf5295020ffd8a2b96fed51c21a74a271ff6",
+   "jstg/P04LitCase.jstg.json": "938fa15b058373ae73554ba856832c2072e66de50b91c6bb57cb6d22a45d3576",
+   "program.jar": "e0896f02df66b69cae83289e8a27ad2e85d747ae0e1af1158a3fa27ab7302a25",
+   "status": "0"
+  },
+  "P04LitCase-O1": {
+   "jar/hs/main/P04LitCase.class": "462c3c57896280cbae31bc0df7b888eddabfa101180b178edf74732e028c05b9",
+   "jar/hs/main/P04LitCase.link.json": "04b373acc15d334e19934d385f1f610f8152c343db9d3c2ad401280dbf2e1d78",
+   "jstg/P04LitCase.jstg.json": "f4b1f10ce251458f6dc3d09229013dfa55a6afacad7aa9820ae473eaf34cb6fc",
+   "program.jar": "c9c730c1a19d0f3a7f002cea1a46beac1a96063ab90bfb6b14278e90ef76d1e8",
+   "status": "0"
+  },
+  "P04Nested-O0": {
+   "jar/hs/main/P04Nested.class": "9907307e97fe58eb56235e6cc8a867439045efa464ab4c4c75aeab8cb3275c39",
+   "jar/hs/main/P04Nested.link.json": "659e5e83055a133218e38eb66b95d5ab28e1cd5d1e6e7743e4f8ec99ceac829c",
+   "jstg/P04Nested.jstg.json": "0e1e533146a547e1223eb53a89353843292663f27c2012310214e5259ddcd999",
+   "program.jar": "5a8672024b1565a882bdbe4c2aad9ba74e45910bb363b82eb86cc10d1119d490",
+   "status": "0"
+  },
+  "P04Nested-O1": {
+   "jar/hs/main/P04Nested.class": "801aa416248e29c97b9c27100714bba3fd5d2c07a5b6e0ff1c264a2c7b15cc97",
+   "jar/hs/main/P04Nested.link.json": "a769639f8e5549fd428ca5c82a2a98b520c963991cd30e3713d0a61843cbb8a7",
+   "jstg/P04Nested.jstg.json": "b105512b7ea09f25f720fdd68a89f98bc254267309a322dc4e500d0b859f988e",
+   "program.jar": "934007cd58f1ec06d212edf2663d1606c0bd28c3c705196896336f86a1fe7536",
+   "status": "0"
+  },
+  "P04WordCase-O0": {
+   "jar/hs/main/P04WordCase.class": "b385ab9e77d39d696b007cfcd57758813b9dc99a29e6aec9e703abbfdca61667",
+   "jar/hs/main/P04WordCase.link.json": "400deb31e0bdc020bffe83fb42742efaaa66d1f47dc46d070ed932c383b74764",
+   "jstg/P04WordCase.jstg.json": "ba2f99319cc0a87f062fa50397e84bee536a35175ca6bf396013f3b37826dfdb",
+   "program.jar": "25d61ebec48b6c84b5d7f7f0fcecd7e205180658a436cf77f252d3a057d5534f",
+   "status": "0"
+  },
+  "P04WordCase-O1": {
+   "jar/hs/main/P04WordCase.class": "b385ab9e77d39d696b007cfcd57758813b9dc99a29e6aec9e703abbfdca61667",
+   "jar/hs/main/P04WordCase.link.json": "bfe7bbcce7434730a44dc354a5ded35b3c1128f82cb8617a6e6d0a4565f70ee2",
+   "jstg/P04WordCase.jstg.json": "600c2893331c1894f84934ac8d73126e1a078c047160f557e04d1ce7606c6cdf",
+   "program.jar": "f5ffbd721cf9fde96f792f5ddb02450469e176a66165102889b19d3879c7584b",
+   "status": "0"
+  },
+  "P05MultiField-O0": {
+   "jar/hs/main/P05MultiField.class": "c7e7664040b0f515484c05b99ebbcdaff520b7caf94f7379af8d27f27b3a7cd6",
+   "jar/hs/main/P05MultiField.link.json": "2840c18b6582e595e8305608e2ceeec34723ef2c83850065e9aef0dd58d8872f",
+   "jstg/P05MultiField.jstg.json": "9f80a93c057a9c62b3e6c12f67945dc73d3018d8ca3a5f8c986b2bd7317c2f63",
+   "program.jar": "0a4edd8dbf5a443924377f8492a761a1ee7701c54c8c38e0a970ca2b919767e4",
+   "status": "0"
+  },
+  "P05MultiField-O1": {
+   "jar/hs/main/P05MultiField.class": "286b62dea3cfcea202a0e1098ff2628124a0f2c3a0e2d7ccf5437f44f3e51817",
+   "jar/hs/main/P05MultiField.link.json": "8169ec4f970bee8747c1ab6be036d2504e2808055d5dde70805d80c23a25a167",
+   "jstg/P05MultiField.jstg.json": "d4b5b49ca6d0ede85c9a52197ad3a9c6adc2acc3922e60506be2575940ece083",
+   "program.jar": "022659b77427b316362bdb0ee94a3ee2ae43921273cd500e68e2acdc5cbe5f3c",
+   "status": "0"
+  },
+  "P05Nullary-O0": {
+   "jar/hs/main/P05Nullary.class": "a247085f5e8e7a9417bc76985cbeb3074364c553ceeec4b666508bf28baac2c0",
+   "jar/hs/main/P05Nullary.link.json": "17d79056672348f36f1ba3c069a24720ea525d3ac9da8a43f3a2bf5b8d141ded",
+   "jstg/P05Nullary.jstg.json": "a580549762c5a752bd6c92d21574a98a74268a53c84d5a52e14b45826d1d1494",
+   "program.jar": "b9e4acaa20331cd9bdd496a90d413770a88fbc2ffdb1d879d055698ec625497f",
+   "status": "0"
+  },
+  "P05Nullary-O1": {
+   "jar/hs/main/P05Nullary.class": "d5b352cd4862ea882bb2c98e2b285bbc34d75dd982111f080ee56e36e44b1624",
+   "jar/hs/main/P05Nullary.link.json": "0dd236df77c56a49f3e160468a06f20bee512d8d964ca1945adb5e8987b37118",
+   "jstg/P05Nullary.jstg.json": "c844577546eecc9fb65f545bc3bd0ee39ca7ad1e4e5fd57d0070dcf0c5dff45d",
+   "program.jar": "0876f23e0a141e2a02086b4dc4db882123d01d8016e232c8ef5e4da7b8ccd14d",
+   "status": "0"
+  },
+  "P05OneField-O0": {
+   "jar/hs/main/P05OneField.class": "7817762ce479dcf7575eba10c1e263062484ebe6453bf458c96e762b969f5f24",
+   "jar/hs/main/P05OneField.link.json": "d5207dec680f88cde03aad704e1ff67b07961680debfcb231b8332abefda974b",
+   "jstg/P05OneField.jstg.json": "fc9a99da49c98ddc530ef0298c29921f7968655f087d67eef5756e6febaa3b53",
+   "program.jar": "6f6512c39e4221e3c234841925841a294b9ac9d530665cad518ca605f3ae7252",
+   "status": "0"
+  },
+  "P05OneField-O1": {
+   "jar/hs/main/P05OneField.class": "e1f4757a4918c3c634bd5e8544ed617fd1cb15d37bdd2a67360b0b46e1be77db",
+   "jar/hs/main/P05OneField.link.json": "536275dd5ec3698da968ab925d2555389fdac234623e0d526fe5e430a97359e1",
+   "jstg/P05OneField.jstg.json": "eebc46e3bd2a327a2434b26616f6e37c49148d8d7b0df50b640952324f72e933",
+   "program.jar": "c6b44c5fae703826aeb36acef6ce8b8cce4f76b473d66fa4d53212cd2bedaf78",
+   "status": "0"
+  },
+  "P05StrictPair-O0": {
+   "jar/hs/main/P05StrictPair.class": "217fe2c6499622f1f020e032d7666986f5246a9a4411957eda271e3c8beed36f",
+   "jar/hs/main/P05StrictPair.link.json": "f8baea9241edca26e940f40c9a8efb599037e747b15e862346aab6b1a24e31b3",
+   "jstg/P05StrictPair.jstg.json": "0fa0ed6c8aafeac7a1e139a39e88e859b364323ab0bd4686f346e755e00c18d5",
+   "program.jar": "c7a82572078bbe35686368d270a26d556c9747934653ef148c34adb4e8cd885e",
+   "status": "0"
+  },
+  "P05StrictPair-O1": {
+   "jar/hs/main/P05StrictPair.class": "2c2786555b6de6205eec79eb9e52b7a421dff8fc1e4db1f439ff417e4238c16f",
+   "jar/hs/main/P05StrictPair.link.json": "d105f3049592b3de1c60ce25a125e924dccd74cdbd24557f7fdbf6dde7711b36",
+   "jstg/P05StrictPair.jstg.json": "702d8d8a578a1571f1c1695510a13e513a8aa5169d7bb11f950a7df07e1256e1",
+   "program.jar": "b082eed1d722171103fe04f3ee2297280034e615c830fbb6bb5a234418481c30",
+   "status": "0"
+  },
+  "P05SumShapes-O0": {
+   "jar/hs/main/P05SumShapes.class": "346e1cd5fb2342e8eaae62461f6c60b5fb749a0d631d978a820bf8eeecba4f97",
+   "jar/hs/main/P05SumShapes.link.json": "c77f0c96fc10b59161ad5b9f1aa3412fb3b2e95e8ffc0ff21d36a869e893d666",
+   "jstg/P05SumShapes.jstg.json": "92996a43cda1120d8db3efbcf12bed45bbfe9f6e857c77e03071175e15eab684",
+   "program.jar": "ac4478df715c915d9124211a2d15f714163d970eb66b5ec8be7b32f45b4dc38e",
+   "status": "0"
+  },
+  "P05SumShapes-O1": {
+   "jar/hs/main/P05SumShapes.class": "149ef9d2fb1fbdd175e08e97d802265366d6c607cd419056586991b9471fa981",
+   "jar/hs/main/P05SumShapes.link.json": "d3f0f614243d663a1b2864f8324f3b8f09713592cd7570457e1dea47ed76ec48",
+   "jstg/P05SumShapes.jstg.json": "f10da1f74e70489ab91d0ba0692b23ee1e92851eee5af7e06852bb5291e150eb",
+   "program.jar": "e8c7be51666650359f9f5d8e4ede9140042e073e822653b1127b91ff834a0c96",
+   "status": "0"
+  },
+  "P06Bool-O0": {
+   "jar/hs/main/P06Bool.class": "40e5639ee885fedf78cfd674f73bfed70d1a05958809714aa6ab2677e14bbdba",
+   "jar/hs/main/P06Bool.link.json": "e211b360be89809fa9a25a75aeb2aa2627e06abea3cd44333e387bee8bccf2d0",
+   "jstg/P06Bool.jstg.json": "622e4c166f69427b7f8528071cf940021880e2938ccb06e43856780f0848cac3",
+   "program.jar": "c6b5635942ad0a5b883cfafb6c433f23f245927e2c50e8dc4b2e73b9035f5a6d",
+   "status": "0"
+  },
+  "P06Bool-O1": {
+   "jar/hs/main/P06Bool.class": "6b32034ea3836e20e59fff69c7855e31f185dae2136a052da7c21e7d1c9fcf8d",
+   "jar/hs/main/P06Bool.link.json": "6a64cfaf814d61ecc07c6c5d956b85da9cee2259df6507a3174434b14b6636bb",
+   "jstg/P06Bool.jstg.json": "5688d6235a5fe94441a54aec28ae680fe27a8064838727e3eee6b908da32c567",
+   "program.jar": "7d22abad32f7578d1fc217eb925db12e156892ac320da827f6ea1bc89631b366",
+   "status": "0"
+  },
+  "P06BoxInt-O0": {
+   "jar/hs/main/P06BoxInt.class": "b5556032fdbcc7848ece438c0c8cffecf69314fd450c7ee37fed458f88bd1fb8",
+   "jar/hs/main/P06BoxInt.link.json": "27bdb1cfaabee7ac59b81b749602364dd3cfc9917ddfa2cfe226a264a0ebd781",
+   "jstg/P06BoxInt.jstg.json": "c4e231f03ab1b0642ca662bac1cd7d04043f5206c2557f02cf1272f47ac6ebb9",
+   "program.jar": "ff45770de11292815a0dffb5adb77856e5a8d928c05b82e64c774e9bd7dfe367",
+   "status": "0"
+  },
+  "P06BoxInt-O1": {
+   "jar/hs/main/P06BoxInt.class": "e365d00784df0ad7f577ac357606207ac9c45c541e906e332c624c26ff73e83e",
+   "jar/hs/main/P06BoxInt.link.json": "19371ade4d4eee2a0551268f79ec7a6279b489d562420f6e00ec0df66eb813ea",
+   "jstg/P06BoxInt.jstg.json": "56ee5ac8111781066acd6a8cb9819d78efc41c9beedf4695126737dd9314ae49",
+   "program.jar": "a802b01fb66e162d938d3bdbc9fdd62101fb56c2569e06b3a8be71840d2931eb",
+   "status": "0"
+  },
+  "P06BoxWord-O0": {
+   "jar/hs/main/P06BoxWord.class": "f7ecfe2e5a571c902280ae7947a9f5ad0915e2bf697af2cfeb15818b7eba05c0",
+   "jar/hs/main/P06BoxWord.link.json": "1002e4c50c9599d5eccf7ebfa3c088f135b56ea67f9a92e6a928fc9a4243c94f",
+   "jstg/P06BoxWord.jstg.json": "7adf0009f0bb71ad05ff7e830c5c29a7c708650ec2b7b67607d73558f93b3148",
+   "program.jar": "5fc66981dfec23eaa70af4d2e5f81dc51d12cd7a7b4ba6e41fb8e761a718ce0a",
+   "status": "0"
+  },
+  "P06BoxWord-O1": {
+   "jar/hs/main/P06BoxWord.class": "40fde1b3cdc555917dff4578faf5eb7a9398246ffa7949d012337454e3e19206",
+   "jar/hs/main/P06BoxWord.link.json": "94f9b9e14e1cb121558dc5afa6297e40bb423d99c14c9b2e9ae7b6be51b4de17",
+   "jstg/P06BoxWord.jstg.json": "b671d66315cb4d23597196e3607dc7a2a14d8408e6b09bb452fd854292fb63f6",
+   "program.jar": "9b5d559c690038f9d9c8a300bfd7b023bd7383292d24c212a626f4f737f82cad",
+   "status": "0"
+  },
+  "P07Chain-O0": {
+   "jar/hs/main/P07Chain.class": "e667cc5c9249cc347e86037f46e963682cff63532a61598d6847a97372ec6b70",
+   "jar/hs/main/P07Chain.link.json": "35a3914e7db9be12a8b882b5b5bd6940ccd397314fbbe0854d0029287f53b927",
+   "jstg/P07Chain.jstg.json": "3d0eed57e02d2e9a329a2c3624160985dfd6a19dea7d68df1db7f647729bb180",
+   "program.jar": "a0b1564d09a6245543ecb06fa3cd0285759a0e6fcb67416a66f0ab2cf5aedba5",
+   "status": "0"
+  },
+  "P07Chain-O1": {
+   "jar/hs/main/P07Chain.class": "8e95cf9134146f34c2de9307109fc7e8060c8a3dc53b9a06b74a491abaa5d9cd",
+   "jar/hs/main/P07Chain.link.json": "9bbd239dbb4fa13a0363cd1e9e0acf7c2bf8a9e25559052a0b3098c0ae0db126",
+   "jstg/P07Chain.jstg.json": "d6821189bb9cd928315c65d7dc4f1c7f8cd76b402eac6c74c622d16f66632862",
+   "program.jar": "c05f5834563467d170a3305b037a01cd1a5c18bfe48711b4097eae8f89490ee3",
+   "status": "0"
+  },
+  "P07CharCall-O0": {
+   "jar/hs/main/P07CharCall.class": "848c2f604c05573bc8ff3df972a6e83123be817711171315e5f5465189ff7041",
+   "jar/hs/main/P07CharCall.link.json": "f615d3af3e7f27095ec7061bf883852de673eee5ed2c38bcbf9960c242703bbc",
+   "jstg/P07CharCall.jstg.json": "09b2897c5edef70da5f70b466c39ea4cc968924f20ea2f8e792e3afb96e200c8",
+   "program.jar": "4854c6bab49c307339e406fa1819ec07b5cb3a4ff78cdef18b06424942f6059c",
+   "status": "0"
+  },
+  "P07CharCall-O1": {
+   "jar/hs/main/P07CharCall.class": "72b36b123be833a0e88fe2522cf9e05d6722b33b63db19af474c4e93c7ac05ed",
+   "jar/hs/main/P07CharCall.link.json": "83af72f43f103944a08e158fffce47de6a6d4a46b9c18796219737e71192245c",
+   "jstg/P07CharCall.jstg.json": "be2c809838cdd9a8dbbf2135c4fb7f7b9259fca45ee57d47dced019a17e53869",
+   "program.jar": "1e4ea469acc5aafc8ea17c5ebfd34d76d3e1ac9a3efe608751a0addf8b702630",
+   "status": "0"
+  },
+  "P07TailCall-O0": {
+   "jar/hs/main/P07TailCall.class": "35099c28ed1108973b8bc9c4fdac8185114e21ab9e448e34bb09ce9170305811",
+   "jar/hs/main/P07TailCall.link.json": "6fd0bbdbd2b6df3736d61bcb36b002b00c4bae9264d1117ad7a6f99a20f5d68d",
+   "jstg/P07TailCall.jstg.json": "858810ca8be0d86914525d319ce2c11b728479aeb741ca79eb4bbd780a8d4690",
+   "program.jar": "38050848339cc59aba4cc7337892c110f74e5f75497697152fd9c8db8effa17e",
+   "status": "0"
+  },
+  "P07TailCall-O1": {
+   "jar/hs/main/P07TailCall.class": "35099c28ed1108973b8bc9c4fdac8185114e21ab9e448e34bb09ce9170305811",
+   "jar/hs/main/P07TailCall.link.json": "982523d3c42b0b832b966180db1a21aaa3fd190620557b94189e65bc5d52fd58",
+   "jstg/P07TailCall.jstg.json": "510cabe3f4a5255f94108eafdb5aaf6787c1f334227afc8d8bff67df3e2b4dad",
+   "program.jar": "e1d9c572ff6662dd37698a989a32379ea470e9ddb84271f062c5e2b3160cef2b",
+   "status": "0"
+  },
+  "P07TwoArgs-O0": {
+   "jar/hs/main/P07TwoArgs.class": "c3298b11e9323810831ebfa3f72aea27c6e2975bd2928082ed5e23a8df3cd65a",
+   "jar/hs/main/P07TwoArgs.link.json": "7950737d75613ed522c573f2c4675941cdac737c8118f5d03082dfd38f641be4",
+   "jstg/P07TwoArgs.jstg.json": "029566091ad8fe9d5ddb9fac5998f596b16c6a6dfd4b42437d067e4931b2b7c5",
+   "program.jar": "f4cde14fea97b2a5201daa42a1204a89493a5d88320d482edb016ab4d3d6263d",
+   "status": "0"
+  },
+  "P07TwoArgs-O1": {
+   "jar/hs/main/P07TwoArgs.class": "a305f98ae08bef535b7e780aeb396daa365c67cff58a52d6c2805c68be51ba0f",
+   "jar/hs/main/P07TwoArgs.link.json": "4a8bdd3d94167d65351bd8c22d06a633f64935c3b95eab77531d62afd20ae6af",
+   "jstg/P07TwoArgs.jstg.json": "5ca982ffeb57e33bc192039cdc6a61da2928e7d7cdde35c0c6c752a459a2f348",
+   "program.jar": "b6cc4c866dc2140de2fcc61ad543f0ce708f39608d296929420f5d209ac67ea1",
+   "status": "0"
+  },
+  "P07WordCall-O0": {
+   "jar/hs/main/P07WordCall.class": "7b7c782eecd654576d913a22aa24fb08b46f01a3643a9b7d01532f44bb7829b1",
+   "jar/hs/main/P07WordCall.link.json": "2c6994a6320059b099c7640eaf1c4a38b7f9716e97a3c12b73f402584a81f15d",
+   "jstg/P07WordCall.jstg.json": "0471d4f9fc63c2e0b8e055db75a4fffc51925a2a84b0ad984a2305cb5b64926e",
+   "program.jar": "51480bae367ba8fa7004e7a816a98632e58b567ace094220fb6bbcde6049e880",
+   "status": "0"
+  },
+  "P07WordCall-O1": {
+   "jar/hs/main/P07WordCall.class": "e68879e304fd73c98b8dec50734d1d0c6bd68e40ddf569c3c582c8cec3309592",
+   "jar/hs/main/P07WordCall.link.json": "88e730d7329e88da7adc02d491469139a4a89badbd3fdf6ec3045a2f2f795a5a",
+   "jstg/P07WordCall.jstg.json": "7170de3adfd7db255db695257a1370de635d396e7bb7541e045f5a10cd6cc433",
+   "program.jar": "cca8feb5b8dcf68c6588813f9eb24cd01828c5b70da33b36ad6bde98713ff985",
+   "status": "0"
+  },
+  "P08DeepProduct-O0": {
+   "jar/hs/main/P08DeepProduct.class": "50f80fc3ec79a392ea65e4524ce77186f4a60f9798ac5cbe91849092563065ee",
+   "jar/hs/main/P08DeepProduct.link.json": "a48da730130133485915269e649892a76a4cae74bd987beb3686a2e84615d5d5",
+   "jstg/P08DeepProduct.jstg.json": "2ae9b47ac66000544d69ee57133d732ebcb223f57d7eb94390227d8fddb19392",
+   "program.jar": "1ffbec72f165b5a8292a1efaa07bb2fc8327bf0fbc7deeee3bca830c8625b251",
+   "status": "0"
+  },
+  "P08DeepProduct-O1": {
+   "jar/hs/main/P08DeepProduct.class": "50f80fc3ec79a392ea65e4524ce77186f4a60f9798ac5cbe91849092563065ee",
+   "jar/hs/main/P08DeepProduct.link.json": "9892148cda17560fa2adebf87676bbda8a26fde1d7f23c2d2bbe605750961b12",
+   "jstg/P08DeepProduct.jstg.json": "20ad546cd85ad9b1a1f814066c6fdd094165dbe803c4408819e14546f611f64d",
+   "program.jar": "b01852ffc8e0cbcfa97c29a6d7d7e67a1dc59949bd0596c042722111c3129922",
+   "status": "0"
+  },
+  "P08SelfNonTail-O0": {
+   "jar/hs/main/P08SelfNonTail.class": "bba7cc5e086e3024446f9b0d340c12baeb7176a8ddd0d6d3af80cf6fa43b1aaf",
+   "jar/hs/main/P08SelfNonTail.link.json": "2fbc3534b310befd79edd6907a7e474df67fbac318078c579a13cce1718c3642",
+   "jstg/P08SelfNonTail.jstg.json": "cea5eaf6c72484bc29be0dbc25a176b67f158c902820da5e801264160af24d53",
+   "program.jar": "8cb40919e710c65c22dd995610c87ed60d0d7ba0d9b759290200b17b5b256189",
+   "status": "0"
+  },
+  "P08SelfNonTail-O1": {
+   "jar/hs/main/P08SelfNonTail.class": "bba7cc5e086e3024446f9b0d340c12baeb7176a8ddd0d6d3af80cf6fa43b1aaf",
+   "jar/hs/main/P08SelfNonTail.link.json": "f5adac2b9a473ca1ec561c4f77a214b9c7bcbe7a4fcf01aed44db20aeb8f47db",
+   "jstg/P08SelfNonTail.jstg.json": "3de87792d21f8b042c8881efa3e8f934c03c3bfb380e683d1191b1e8ffbac103",
+   "program.jar": "e0ccd315025c1e9662d577c70cdbb469df201440ceb47edd749d7569c5ec5723",
+   "status": "0"
+  },
+  "P08SelfTail-O0": {
+   "jar/hs/main/P08SelfTail.class": "48a39f3d7ba83a1322fd6b493ffad2c041c989628ec0be4d99bbcf0c84dab01f",
+   "jar/hs/main/P08SelfTail.link.json": "0aa16c0e97ae0879843280789b53688759b107a60ebc739204c82ff36cfee815",
+   "jstg/P08SelfTail.jstg.json": "ef0e700b5215a534c6445518f8635a5ec19d1bbfc86b705fe2bcca5e8182c8b1",
+   "program.jar": "405026dca503a13d4516289e07295268b43c2ef39ce1d78ca0ecbf0c1baa9dfb",
+   "status": "0"
+  },
+  "P08SelfTail-O1": {
+   "jar/hs/main/P08SelfTail.class": "f85e07b36d01c653b7ab845e09c3935cfb4a03fbc485306c1890fbaec3e70e06",
+   "jar/hs/main/P08SelfTail.link.json": "7ff8d26ff6f8fb3acbc6c1977c2c13b782262bc25e417208ef53db6b3a935f63",
+   "jstg/P08SelfTail.jstg.json": "0cb980e79645b4fd927f671ff7bff5108da1a978238067e95598d8798518969c",
+   "program.jar": "37098409dda8162fab5a40251dcf272ff49093a857c06d7523c006ef94f7fc82",
+   "status": "0"
+  },
+  "P08WordTail-O0": {
+   "jar/hs/main/P08WordTail.class": "e9309d933b56dc1bc7a0275963947d4d9d34c797a0880f9f27d1d818b040a7f8",
+   "jar/hs/main/P08WordTail.link.json": "44a1120389a4a0df3123cfeaf98045e71aa77de9b0b38fd1c5ab928db762c875",
+   "jstg/P08WordTail.jstg.json": "5d66f4e2eef471cc433f9e5e02a8ef4745cff75a2780496665be2fabf544d274",
+   "program.jar": "836955390a9977feca653ad6e64f20e96a37fde3a10e9f10928e6ede55960b85",
+   "status": "0"
+  },
+  "P08WordTail-O1": {
+   "jar/hs/main/P08WordTail.class": "5c5b4f73585e787907ec3f177b1f17e8cf30f5ae20c13cc54df688a27e7f44e2",
+   "jar/hs/main/P08WordTail.link.json": "219409d9d9f37daeed8ed972fba99e4645baffe1976624c8ad514ccd9cc738e6",
+   "jstg/P08WordTail.jstg.json": "92b0b986a2039f272abd51cf3657d238bdde8760c81b6b6cd75b3b3057bb14c3",
+   "program.jar": "5fc8e76e1b00060d20cabce3d1749b3cc6c5bda0fce696f537662a7c3ea6119d",
+   "status": "0"
+  },
+  "P09JoinLoop-O0": {
+   "jar/hs/main/P09JoinLoop.class": "cf873604d2677339f05c86f7fb473e444369c9edc2be688ba019b7aa7c0eb002",
+   "jar/hs/main/P09JoinLoop.link.json": "f1b890c523999e013c9200bc86bca6a872d81a00f879ad14739ff1cd20f152a5",
+   "jstg/P09JoinLoop.jstg.json": "df9d1463648501e6c710e56b155790678501e9668c2d0740346dd075da47c386",
+   "program.jar": "a7063a7a40fb6ef7b3ccf73bd8545a38d7683084449dcc3256610b457710ac49",
+   "status": "0"
+  },
+  "P09JoinLoop-O1": {
+   "jar/hs/main/P09JoinLoop.class": "cf873604d2677339f05c86f7fb473e444369c9edc2be688ba019b7aa7c0eb002",
+   "jar/hs/main/P09JoinLoop.link.json": "94b326d9d3db94b6b0843aad1a6924eaeba92b1d5b0ec2e2bbc3f3931148601c",
+   "jstg/P09JoinLoop.jstg.json": "d003245f0139d9e27eebf167de90d89494f36cec28b2bd510731583b7e607491",
+   "program.jar": "6d243d1da0f3779bfe11092cc670a9a15b6de0674d21ca0405f25343f98dbafd",
+   "status": "0"
+  },
+  "P09JoinTwoExits-O0": {
+   "jar/hs/main/P09JoinTwoExits.class": "f406b362af03a58a00358e967f863f909fa6582a428179d47c544390230d9b25",
+   "jar/hs/main/P09JoinTwoExits.link.json": "3d87462c39583c89d85d6962586e4380da73fa011fbd5dd6526d477896f6505d",
+   "jstg/P09JoinTwoExits.jstg.json": "7b3ea7393d3c980d8bfac5d4211a1933d786ce00178e356f98a4f919173523d9",
+   "program.jar": "6b5e968ffaafc4308236ee908860e5f043f70e4bf20cbdc71fe2401273438698",
+   "status": "0"
+  },
+  "P09JoinTwoExits-O1": {
+   "jar/hs/main/P09JoinTwoExits.class": "f406b362af03a58a00358e967f863f909fa6582a428179d47c544390230d9b25",
+   "jar/hs/main/P09JoinTwoExits.link.json": "b9aac464e6932e00d4489cd2c7ab5e56a05e6facbc97fe7fccd3efcbd857937c",
+   "jstg/P09JoinTwoExits.jstg.json": "19fc3b8213d6567f4a48c352247a7ebc8bb9a589963981ddfde94ce67a24827a",
+   "program.jar": "5087c48e0efcad4d3a7399366f0985f0c7cbe5b19a436967885cb85d8379bceb",
+   "status": "0"
+  },
+  "P09JoinWord-O0": {
+   "jar/hs/main/P09JoinWord.class": "fc8fafadcffe1c4ca978d1cdb092c9e35c1715a8177bafd4d5e722533c3a48fe",
+   "jar/hs/main/P09JoinWord.link.json": "e5e512d5ace2ea81e597387b5106eca82b5eeef242545eaa9922adb3795dca3e",
+   "jstg/P09JoinWord.jstg.json": "5b4370e74884b7a7a51f0596a6f7c6751c2e27d47b7620d40aa7c3070f977150",
+   "program.jar": "6fadabfdb1175c79a26e37453d15813ca8b5fb9f04fba1770f4e296f3562ed04",
+   "status": "0"
+  },
+  "P09JoinWord-O1": {
+   "jar/hs/main/P09JoinWord.class": "05b2737d72f1927076ab86ed8fbfeb3f0e7f18e9d17087626c42f4dcb2fc29d0",
+   "jar/hs/main/P09JoinWord.link.json": "f08bb2a5b0c199927fd2be936f74d61c947f2bdd458b87dcfd9d747a0c36d2c8",
+   "jstg/P09JoinWord.jstg.json": "15448af90af7d5fd07596017a2c6977df093c649a7dc00b3f451ad1b014084ec",
+   "program.jar": "941a0950d6b084b068dbd1212ecac9bfdf16e34b05c10c23964f5c51d7a96eb0",
+   "status": "0"
+  },
+  "P09NestedJoins-O0": {
+   "jar/hs/main/P09NestedJoins.class": "fa4bd5eae363b9df12bb1bbb03a4b621391ad06e77a8c8f28b546de79843f3f7",
+   "jar/hs/main/P09NestedJoins.link.json": "c48276145fc81567242d3277b59c190ea8af57fb4b33a403c61476f9d7b5a2cf",
+   "jstg/P09NestedJoins.jstg.json": "6aec1da44dfeaa04d489e8ee3f37fd34244a61d1fb7b02ad39689b860209b06b",
+   "program.jar": "1cd3181f0db2548830be81e2c929ac3e73444e0d66165f7f0704c75a277648cf",
+   "status": "0"
+  },
+  "P09NestedJoins-O1": {
+   "jar/hs/main/P09NestedJoins.class": "5f4d47ed2122099fff5b9fc6e56376f32b8a8e037a355d266e1a9497e8542353",
+   "jar/hs/main/P09NestedJoins.link.json": "2c14820f0416c5654c4e1fdda43887b3056c02e739b0c1baa95ea395c293b1e3",
+   "jstg/P09NestedJoins.jstg.json": "79c61d56d496820dccf828291c7340d9b2537c45127f7dba65aa7f0c671af572",
+   "program.jar": "e2ce7ca48c1108ebf28c5b7441286c685ec35a17db64c4fd1a7e7e5f1667b12a",
+   "status": "0"
+  },
+  "P10LocalRec-O0": {
+   "jar/hs/main/P10LocalRec.class": "88b5aac642fbafa665459b723ce237fcaf273a63f51414cb29332a4272332b4b",
+   "jar/hs/main/P10LocalRec.link.json": "517f2f4a1076a7e3f4a4220c2ad2b494a3867a7061c5864e91ae0e977c6cc881",
+   "jstg/P10LocalRec.jstg.json": "a63a1f2a0b83c9cd355ff0935f4d4828fa76168d4d638958b5242f6a83b9741a",
+   "program.jar": "32399e6c5fa12314c8113b7482cbda46e4ecefe1a3a066c4cb7ee21a7049e799",
+   "status": "0"
+  },
+  "P10LocalRec-O1": {
+   "jar/hs/main/P10LocalRec.class": "88b5aac642fbafa665459b723ce237fcaf273a63f51414cb29332a4272332b4b",
+   "jar/hs/main/P10LocalRec.link.json": "6e1084a6c8de43e456b9d4a46cefce619f525eed3cba80cd9c7511f84275ea8b",
+   "jstg/P10LocalRec.jstg.json": "0ec98ba23728ea656196e4d419cdb1e78ca65d25cad141ced14f8da565b48ff5",
+   "program.jar": "28ca99ca0dc3e7735105146cc427a24ad907c684fd332ea51dcc1049ba074cb4",
+   "status": "0"
+  },
+  "P10LocalRefLoop-O0": {
+   "jar/hs/main/P10LocalRefLoop.class": "404de2509aef115fbede70b65d21dea2bc91ff717074361231a8de90cfb8000f",
+   "jar/hs/main/P10LocalRefLoop.link.json": "7d4e5bcfbfb1885555167d71e7b68d4b1e8d4d8608f89eb874639c89ebc21e4b",
+   "jstg/P10LocalRefLoop.jstg.json": "5a0439e4e8f51bfaf3a4e9ae609d5b2c0f4f81442a26e5baf1413228a80fdf1a",
+   "program.jar": "2c9953ee0f7f7c2c1fa3868b84539fc44bb4adef47fb10e0eca8b639251f3094",
+   "status": "0"
+  },
+  "P10LocalRefLoop-O1": {
+   "jar/hs/main/P10LocalRefLoop.class": "bd05bd30bbef4f7fcc2480b04c14242dcfd8dcfb4014826b6bcc04afe9e5639c",
+   "jar/hs/main/P10LocalRefLoop.link.json": "8b1475d8933f447cabc97058892e76a85cf9c58497e48c3a12f005c6cb41aa09",
+   "jstg/P10LocalRefLoop.jstg.json": "8d40a8e330dec7ba5eefa9bbedc6f9674a0b5e5479117f0443c58c717c4439fe",
+   "program.jar": "cd03aa59ce7bbda024dabe4a4f16b3ce022314617e2111034fefd7af82a6b1fb",
+   "status": "0"
+  },
+  "P10LocalTwice-O0": {
+   "jar/hs/main/P10LocalTwice.class": "c5d8e635ec6c44decc862a59a750d91ca681b4b3a1fbba80d823d027021050e2",
+   "jar/hs/main/P10LocalTwice.link.json": "96a7638142780743fe2c3420e610afd3565869c8418a590c76ffa6954f8971cd",
+   "jstg/P10LocalTwice.jstg.json": "69258cbcdd0f659af9558dddc69bf35ccc4b56def7c97495439eae09e27accce",
+   "program.jar": "ea41c92653c7cb4f00d6d384283043329fd597fea0d4695f35e87dae454dd004",
+   "status": "0"
+  },
+  "P10LocalTwice-O1": {
+   "jar/hs/main/P10LocalTwice.class": "c5d8e635ec6c44decc862a59a750d91ca681b4b3a1fbba80d823d027021050e2",
+   "jar/hs/main/P10LocalTwice.link.json": "1480e505e00283137f37320ec6fb5ca5e91f4264ae98ad4c16942d9b5d703c34",
+   "jstg/P10LocalTwice.jstg.json": "1cc67a72208270a6fa25d955645ed40ca8b61e3a5bc876e9b19251ba70e432f1",
+   "program.jar": "db40d1e2edd0796eb999b155ee3fbc8c5a30f9f0e7265964ea4fa9155ec89891",
+   "status": "0"
+  },
+  "P10LocalWord-O0": {
+   "jar/hs/main/P10LocalWord.class": "894893594be59d0156b86b811d057a6b221fb6fb9797c74fef32d9ceebfb3cea",
+   "jar/hs/main/P10LocalWord.link.json": "5b4af7d99a4861cddd43546412ff3921a217aeaf1e31cea0a06ca214b4858ce0",
+   "jstg/P10LocalWord.jstg.json": "4a24df1df13fc917625eee32d3ba744ded38efcd4a76a12ee59b2ae64367f2b8",
+   "program.jar": "e7a521221904765591afd8f4ee848574fe4e4d43176363e3b3fded91f1837b86",
+   "status": "0"
+  },
+  "P10LocalWord-O1": {
+   "jar/hs/main/P10LocalWord.class": "894893594be59d0156b86b811d057a6b221fb6fb9797c74fef32d9ceebfb3cea",
+   "jar/hs/main/P10LocalWord.link.json": "643dd82487b57f83782ea00bd67bddcfa4df875e5ceb4cc5563199748c19fda2",
+   "jstg/P10LocalWord.jstg.json": "7aae4cb554625a7d1d4f78a2d9dda77c8646335482b37ef1f243f7bfc3315dd1",
+   "program.jar": "89453e27e938435a1ddd7877b67295088572e56595b4376866d28b7a1d9faec4",
+   "status": "0"
+  },
+  "P10MutualLocal-O0": {
+   "jar/hs/main/P10MutualLocal.class": "85357dba1a99feec877ab012945c2922a3cd7d26d80da398599a42dd3a1180b6",
+   "jar/hs/main/P10MutualLocal.link.json": "d7726d12fcd55708dae3cda3d632535d45a68c5cf488ae52eced7c497743a8f5",
+   "jstg/P10MutualLocal.jstg.json": "025901123a4f66e8d4eb63d9b5b5308d6ab6aad6fd8bb0ccb6bce7f5011f7be2",
+   "program.jar": "918490206703d24f219b4c639cef3b727b5a9ca73dd5f6ae63fe6381960aec10",
+   "status": "0"
+  },
+  "P10MutualLocal-O1": {
+   "jar/hs/main/P10MutualLocal.class": "85357dba1a99feec877ab012945c2922a3cd7d26d80da398599a42dd3a1180b6",
+   "jar/hs/main/P10MutualLocal.link.json": "1075be7bd6a082fc22670c104a6dd4b7b94946c0814b3a36824f17560decd5b8",
+   "jstg/P10MutualLocal.jstg.json": "0fcb56e7083104abe3bfe898cd06361720b892277cae3590c6fa93b3cff71549",
+   "program.jar": "49874c13ecc71ffc57567dc29bb06d36815dab21f9bb2a2a458a3ffff27dbf78",
+   "status": "0"
+  },
+  "P10NestedLocal-O0": {
+   "jar/hs/main/P10NestedLocal.class": "a07eb18b8790d9de43fb1e393353b8bfc752d52bcc0e89c985e8f33915b0f0bd",
+   "jar/hs/main/P10NestedLocal.link.json": "5ba537907fc070540d7f4572f43fb17c78bad58dc6e62f49fb880db76759bd9f",
+   "jstg/P10NestedLocal.jstg.json": "e2de4887cde1e42c97ff15e0446898a2173337e774809841be625c62b66030ef",
+   "program.jar": "a985365290d24deba12c5fd1bba81a4d64a9cfb23f2bd3efceb356a1b4cbd179",
+   "status": "0"
+  },
+  "P10NestedLocal-O1": {
+   "jar/hs/main/P10NestedLocal.class": "a07eb18b8790d9de43fb1e393353b8bfc752d52bcc0e89c985e8f33915b0f0bd",
+   "jar/hs/main/P10NestedLocal.link.json": "5fa8bef3844378026489ffed0964fcec2d45fff42739c1a494df3ab047deff49",
+   "jstg/P10NestedLocal.jstg.json": "8eea567edc0b101e36e713e166c10c3ca97e944d0d5decbcc0e92b5ae62bb9ef",
+   "program.jar": "bfec9d616c929761b17dd96733ab6408332d4dd16e48818f5a13df85b01713e7",
+   "status": "0"
+  },
+  "P11Chained-O0": {
+   "jar/hs/main/P11Chained.class": "805deb9be30dcea211a8decad909d8661cb1d7e72331b6b9b091d5b1c9fdbe5a",
+   "jar/hs/main/P11Chained.link.json": "0786bb9964502327e36a80eceb91bed3258f000b4f8a5cccf0eb50d8ba7f888e",
+   "jstg/P11Chained.jstg.json": "5999c93653626c45517bd688b77d9ab03f115455a0dbf391d5ba713efbf69aaf",
+   "program.jar": "08af7856e4718490e588117ca39494135a669ea8de8f296124c7eb558e380e74",
+   "status": "0"
+  },
+  "P11Chained-O1": {
+   "jar/hs/main/P11Chained.class": "0251c3f7166b2334c93f04c84d2440145fc99058be4e887cdcbb97e160b4382e",
+   "jar/hs/main/P11Chained.link.json": "c871f03856b1fce0d1c6171137800eca0baf785eb8eef997cbeee3eeda030dd7",
+   "jstg/P11Chained.jstg.json": "d7671d040d0a66c54f45f1e84d8d95b7624f1c5c6aa21e020e170e0051629206",
+   "program.jar": "b00c266d163d1f7c2c5158749448e06714e32acca731b29e6fb25287f0fc51c9",
+   "status": "0"
+  },
+  "P11CharPair-O0": {
+   "jar/hs/main/P11CharPair.class": "35efd64c73a4159804ca70f7853f0312c7c7f1365543479788784ea57d26f5b3",
+   "jar/hs/main/P11CharPair.link.json": "c661a8a68cc2a0cc6a8faba05a3534b1900e62c53fdeb3f09006eb66aea9c81f",
+   "jstg/P11CharPair.jstg.json": "c6c0711d651eeec428cf319afd905afbc54a351d55844bab7f914a69309228d0",
+   "program.jar": "745c2f8fe6c5e89afe49c2c517d02d67e661a2dd9692d639fc73ccaa59c3ea3d",
+   "status": "0"
+  },
+  "P11CharPair-O1": {
+   "jar/hs/main/P11CharPair.class": "b57aa1c24238c60df0de29b57de11ea20d50d93d0d387021656fab966694161b",
+   "jar/hs/main/P11CharPair.link.json": "c15485372009cbf7d94e30a7e632f2ca87dd1bcf3b15c98087b58a7860fe8386",
+   "jstg/P11CharPair.jstg.json": "378ef7524451849deb880346df6c39756de6304267cae3bbff615e9013cf93eb",
+   "program.jar": "f9251d6288ee5c3e30206c32b1191b3ea814c88229fd065470eef170a7859b7e",
+   "status": "0"
+  },
+  "P11FibPair-O0": {
+   "jar/hs/main/P11FibPair.class": "a175711bb903e0685703d0c2a32738e3b590983cb21d9f80afe80f9bde7d5aed",
+   "jar/hs/main/P11FibPair.link.json": "3b30269658a0a69dd4a57589df4b60943bd443bfe71890017c04ffb303371d26",
+   "jstg/P11FibPair.jstg.json": "9d0fb7cd07f75adcd2ef7ecfd76544b3ea789a62ca971984f7ef78b6c596d3fd",
+   "program.jar": "64f19149a4769407276713e9a0972a70c078285d733a5a5a07adca9429362fb7",
+   "status": "0"
+  },
+  "P11FibPair-O1": {
+   "jar/hs/main/P11FibPair.class": "4b18300b3c0625d5a488793cf021282c6ce95adcad83e76ee9be1194f9cf8ffe",
+   "jar/hs/main/P11FibPair.link.json": "9bce55a59a231909d27eda5b6cdcc06264f7e516f5ae275375cf8a3093eac7fd",
+   "jstg/P11FibPair.jstg.json": "06527c7ea92ce69835383a4067e0cb6bd7adef56f509c5ee1568706c05750fbb",
+   "program.jar": "20ce465dba77adfac1e283b4d4eeffb0d6c1c997f0a44185913b49755e64ac9d",
+   "status": "0"
+  },
+  "P11QuotRem-O0": {
+   "jar/hs/main/P11QuotRem.class": "20ec94628b86f998b6cf75ca7049d788ddacb9e65cc59659dc0dda886ade60ab",
+   "jar/hs/main/P11QuotRem.link.json": "60de7d25b3d87818cb05bbc820c690c0446a39ddbcc88e13463c24821f6b293d",
+   "jstg/P11QuotRem.jstg.json": "db0cc3c2b8af83c509e0d0a862009bf3a088d48b97c3e61d9a1936e530bd3f85",
+   "program.jar": "a22d43b1920c7c3eccfba8511648a2cf37d7c89b66d722af944704e3f56fb8c1",
+   "status": "0"
+  },
+  "P11QuotRem-O1": {
+   "jar/hs/main/P11QuotRem.class": "180519501a3ddb17cbba0622b3e2a5a95a08ff20ee84681c1169279f6579bfa8",
+   "jar/hs/main/P11QuotRem.link.json": "18adb62c34e30c797e3e2abb7e37f4bc910d2673d853b0f9ed93b4d4c096614a",
+   "jstg/P11QuotRem.jstg.json": "09122411208c44b8d4ea646822664ad420764e8d185fb28f3979682fa0658314",
+   "program.jar": "3c2a7c4117de79a0680d5a0f914ca45cfb027da1c9dc310428833f5ec9da981e",
+   "status": "0"
+  },
+  "P11SumThree-O0": {
+   "jar/hs/main/P11SumThree.class": "977250865bafad74b1d3f0199a2312a0edce0cfb7a79f67e5850302a6dd9768e",
+   "jar/hs/main/P11SumThree.link.json": "dad7435520cb996652c5bd6c8928beb38b0e520afe433634d4a434b61d4b17a8",
+   "jstg/P11SumThree.jstg.json": "6d4600253ddcc86ccafeb93c0f0d6698845d3f4fbf306c1786b61c087edfa1fd",
+   "program.jar": "db4c71093ba199928159eb8c2ebfed0c6039232b1a930e5daefb9df3d5ea0a70",
+   "status": "0"
+  },
+  "P11SumThree-O1": {
+   "jar/hs/main/P11SumThree.class": "efbaea4440a9566db0adf55fd405f9529996325508a1b6ab5ec93679a75ddbab",
+   "jar/hs/main/P11SumThree.link.json": "cb1c95e5e23828392eb246ffe114abb6619f51c40a4abbcfb4cccff519cf50bf",
+   "jstg/P11SumThree.jstg.json": "5f32318758b27641c9fe9488a30c0d36715c3d97b9377395ac1bdb35239f3683",
+   "program.jar": "602e27dfbbbdcd1f5dbcd167d1050cb663a23f996112e4f477cfed42f4864c5b",
+   "status": "0"
+  },
+  "P11SumTwo-O0": {
+   "jar/hs/main/P11SumTwo.class": "63e3d8b3994dfb73fc915bfc3249f16cb4e55ff88d4e01af0d3a277b38a28256",
+   "jar/hs/main/P11SumTwo.link.json": "9d693fcabcfd1b98eb4eec2ef56a06d1108c71f5d5846647b40150311f84c9b5",
+   "jstg/P11SumTwo.jstg.json": "0de5f93f8a9f1632fd527839f300d042c35bfcb30b51d59277b87d112310b1f9",
+   "program.jar": "eb2ec725f4adc0535662ae88bcfc3ff7af2ea23d0eb2a753c39d32978731bd48",
+   "status": "0"
+  },
+  "P11SumTwo-O1": {
+   "jar/hs/main/P11SumTwo.class": "1aafd3b6aa866cd23f9cf149af0cfcedc2178a8543050d2ff352fada340fddf4",
+   "jar/hs/main/P11SumTwo.link.json": "a9d02013750e95f5ae2c3c5bd907e439f873ff8d9fc1d3abd3071d6da3e7efe1",
+   "jstg/P11SumTwo.jstg.json": "160dfa4acabd7679ee645723e00188b7698ad7278e1bb32ff668cee7caade588",
+   "program.jar": "6dddcd3aa814f026183dfa7e2a1e4c4b762038c5feb33fb5c2cc8152865c49d5",
+   "status": "0"
+  },
+  "P11Triple-O0": {
+   "jar/hs/main/P11Triple.class": "de95df44e83be2db7de62440935c5724b96729545f20bb3f88e6c282b7b634c1",
+   "jar/hs/main/P11Triple.link.json": "9a38ce7200d73d8d9d2f9c8d49e7774e8d61fe5a3cfb82b29d83eaf84444e8fe",
+   "jstg/P11Triple.jstg.json": "afe045350851b2a96002bda87f1973a1fa61be155f5a8c451a0e6af6ae78aedd",
+   "program.jar": "fcd21ef5167932cc144e5614ed992401c31c2988119cc42fde0bd7ca1538540e",
+   "status": "0"
+  },
+  "P11Triple-O1": {
+   "jar/hs/main/P11Triple.class": "ffe57cb019b0e76c76fd3dfebbfd5504927a9a14f96482208c2f67fe0a719aa1",
+   "jar/hs/main/P11Triple.link.json": "ad7facdb7838ba191004ceaa200ad05d22c2f95ab9fc68c304dab7e58a4112f0",
+   "jstg/P11Triple.jstg.json": "467649668f02e893bac12ed83fb410ebed96c40bfaeb05faeef98e8552d2ee23",
+   "program.jar": "b37dd3b74b470d53fb9e3ba5d31a9cd1cd6e1092cb4bee4522ee919c215f6ba9",
+   "status": "0"
+  },
+  "P12CrossCall-O0": {
+   "jar/hs/main/P12CrossCall.class": "9ed03551e5613652798b890c5d5e6c079efc7449f0390dc4dafcb5cbe9b13759",
+   "jar/hs/main/P12CrossCall.link.json": "f6136ef28836dde1411e03c85aee30f199ab0d3870128d5b47df961c614dc6ff",
+   "jar/hs/main/P12CrossCallLib.class": "c7ef2bfc06893800e02f6dafb2351b209baae39668044e9e2134a7e2f32769e9",
+   "jar/hs/main/P12CrossCallLib.link.json": "456c58feee927a3c52eb90b902bbdbdb0f0089a3d0497513542a21343ece4c43",
+   "jstg/P12CrossCall.jstg.json": "a49080bb2ac818189b64fe100baaf59e1e81c5f8517def5c2370e79e1ca9417f",
+   "jstg/P12CrossCallLib.jstg.json": "6fc09fd2da8b4c926d29612ca1cbeb68f90b08708170f99e7edfa2444331a384",
+   "program.jar": "ca20564636a6c17b6ec8635e096e4c887fef9276cc20593f62931604aee1664e",
+   "status": "0"
+  },
+  "P12CrossCall-O1": {
+   "jar/hs/main/P12CrossCall.class": "9ed03551e5613652798b890c5d5e6c079efc7449f0390dc4dafcb5cbe9b13759",
+   "jar/hs/main/P12CrossCall.link.json": "de21e46f5cbaa16eb99f111442ca8e91b7971fd87a3b8a5d96976c3977cc3412",
+   "jar/hs/main/P12CrossCallLib.class": "c7ef2bfc06893800e02f6dafb2351b209baae39668044e9e2134a7e2f32769e9",
+   "jar/hs/main/P12CrossCallLib.link.json": "32fa89044ff11e37f8e1a8e69f464df55ca03d7b1d92d1b71d158792cebfe7ab",
+   "jstg/P12CrossCall.jstg.json": "a2da4eef7763d8b2101c5e6e4213b7e4eea641f87bd1dd810ac55a478c598b6d",
+   "jstg/P12CrossCallLib.jstg.json": "3a0076127ec1aca02fbccdaf5b04de26367f174e21d4b872ba7c1b01dc7a3117",
+   "program.jar": "c59cf1c750763e18fd971e8b87fb8610ac17c6879e3a84990db70478b36d5e0f",
+   "status": "0"
+  },
+  "P12CrossWord-O0": {
+   "jar/hs/main/P12CrossWord.class": "61f3ccb323896a9f05dcd026b0cb9fb98ca1e85d574f329ca835b3898b03c09f",
+   "jar/hs/main/P12CrossWord.link.json": "4ddf18f1c20c7fe56589d9be04b335ec5f153cb6b69b4f7516c0db89bd487c07",
+   "jar/hs/main/P12CrossWordLib.class": "6383a3192bc85eb906e5c1e7bc3f1b4b5289f9a8bd80b684102afbbc37f4ec09",
+   "jar/hs/main/P12CrossWordLib.link.json": "f81ca6632d62ccdad48a5acad07d20b2c8bf1fcb61c2509e762853938fb6e3c2",
+   "jstg/P12CrossWord.jstg.json": "ea5a452053e07461e0c38f94c4fca9527e59c27847ff215a78ca3502e1c5d8ea",
+   "jstg/P12CrossWordLib.jstg.json": "481e175a0806df79cf438527426e86797ae3cc49d99ac34d34e1f3bb7205f79a",
+   "program.jar": "c8af850e49a20f59c4d2d761ad1d5cf44da9cb143629e38c269caa432e237f83",
+   "status": "0"
+  },
+  "P12CrossWord-O1": {
+   "jar/hs/main/P12CrossWord.class": "61f3ccb323896a9f05dcd026b0cb9fb98ca1e85d574f329ca835b3898b03c09f",
+   "jar/hs/main/P12CrossWord.link.json": "366ca3682d2684ddf0c45ad9d65edf375c6347c96d2b980020657fb7db7f4428",
+   "jar/hs/main/P12CrossWordLib.class": "6383a3192bc85eb906e5c1e7bc3f1b4b5289f9a8bd80b684102afbbc37f4ec09",
+   "jar/hs/main/P12CrossWordLib.link.json": "cdb0830bc16894c66a419ca57183776f6ea5b7780b9571c646dcbdfb3e9abc46",
+   "jstg/P12CrossWord.jstg.json": "d3622c2acdba5a7d112c201c1ea65b17c42df039fc3b9278f686fd8f19f0544a",
+   "jstg/P12CrossWordLib.jstg.json": "a3c47a1ef552c1d68f68466853d4896dba9511a3bc453f49cb8868b2c55650d3",
+   "program.jar": "92c2e1eeb0c240d00852aed5ff2f9d8c044dad043deca55f8084ae6e03b27ea7",
+   "status": "0"
+  },
+  "P12R2Pick-O0": {
+   "jar/hs/main/P12R2Pick.class": "4d7f29653a64322904b67e820307300226f25bc9d1fe373f72e01c0f66ec04e0",
+   "jar/hs/main/P12R2Pick.link.json": "84744dfb84ca62edd7405b9cd571f62f089cd383a3064df99b4b1106d5caf593",
+   "jar/hs/main/P12R2PickLib.class": "ba70d1788861aba4629e67747fd4e725c5488417fb9e9f1e820f029e6e9959ff",
+   "jar/hs/main/P12R2PickLib.link.json": "a66dee5c7ff7af8a4aea366c6287737cd7631f9824518e20805e64af7685c2e1",
+   "jstg/P12R2Pick.jstg.json": "889d358ac9a45b743fc8fe8bbd1624bed441a1098de424eb0db661b5ee6e6078",
+   "jstg/P12R2PickLib.jstg.json": "6e4ed71d4e23ff47d613bcae4bf69d3dbbf5a12444a021ed790a716d8dce6690",
+   "program.jar": "66dc9576c480df95b56c0703ecb3cdce1408332dc8c809e05d8a5ab505605727",
+   "status": "0"
+  },
+  "P12R2Pick-O1": {
+   "jar/hs/main/P12R2Pick.class": "2556f0d817ceceaa98c448e52df1bb5337ab73ec3ba7a5d8b17db2cd78b6a23c",
+   "jar/hs/main/P12R2Pick.link.json": "67c705e4f5c1a7330775c9bc1d88954584e957aeba32a33164ac85c360ca5b26",
+   "jar/hs/main/P12R2PickLib.class": "ba70d1788861aba4629e67747fd4e725c5488417fb9e9f1e820f029e6e9959ff",
+   "jar/hs/main/P12R2PickLib.link.json": "d957e4d849ca1d701d2817a44e7e11e094e31a3633f5469e73e7d258e10d92af",
+   "jstg/P12R2Pick.jstg.json": "0d67001ed40b6b968f3aa55e663dd2d3c3433a7fd158c563da1d1df315e60eef",
+   "jstg/P12R2PickLib.jstg.json": "a8fb9e723c57ec86ea8df4ced285e66a73d48a8706a8131a9f31b165d4db4a21",
+   "program.jar": "f0fb42ab5c96ded2ff9147b1ea2e4e4c7b8dd0cb289af1343dc8c9d8d11d6793",
+   "status": "0"
+  },
+  "P12R2Result-O0": {
+   "jar/hs/main/P12R2Result.class": "d14543a8f8da68e22c584c817c47ff0fa355e6f774cc22766550f81749a0b3c2",
+   "jar/hs/main/P12R2Result.link.json": "6373bae4859c9895e1ec9f42cff2453b9133a7560da78a8085feef9bb4d392a2",
+   "jar/hs/main/P12R2ResultLib.class": "d79f86d930db544e0d7fcb6b6dc96ff356d3543348eaa569e758920564523fbe",
+   "jar/hs/main/P12R2ResultLib.link.json": "c1bd0b3b4504e55bd15c7cd6a6b0393ab9cf613436fc3c1993a8e38104ab994d",
+   "jstg/P12R2Result.jstg.json": "2b21beb9648f879318240f4f4e8b1e19b4cabee21b6a9577760582601190622f",
+   "jstg/P12R2ResultLib.jstg.json": "9a2dbc2f1390d2d02f842cd2455185a5078bc08ad237f8d3c9e799324858dbf3",
+   "program.jar": "665fc4c2a19fd87819799b94d3ce1c5eb109d1e5d5ba1a2d759de976aa0e6099",
+   "status": "0"
+  },
+  "P12R2Result-O1": {
+   "jar/hs/main/P12R2Result.class": "d14543a8f8da68e22c584c817c47ff0fa355e6f774cc22766550f81749a0b3c2",
+   "jar/hs/main/P12R2Result.link.json": "bb4997e591c9581540c9e0483d42e53f009c2e85e39c495426dcfcc04edac9ca",
+   "jar/hs/main/P12R2ResultLib.class": "d79f86d930db544e0d7fcb6b6dc96ff356d3543348eaa569e758920564523fbe",
+   "jar/hs/main/P12R2ResultLib.link.json": "12655dff20c1ca8867c810219a39aef1232cd549f0dc6a730b101b0d65e22881",
+   "jstg/P12R2Result.jstg.json": "c1b65f2879524a898dda17394417ea08979aeffb5fde552149b63ead05dc2b0b",
+   "jstg/P12R2ResultLib.jstg.json": "2dd39a59a1bd6a3df6e67c747e071ff6ce467c33a24142ebdb01995b0a1e5902",
+   "program.jar": "48b2bf4f7dd5c615e61b6bf53a7310750f5f3a58ce61465da2cd8b5e3d5fa8e9",
+   "status": "0"
+  },
+  "P12R2Shape-O0": {
+   "jar/hs/main/P12R2Shape.class": "a7c3a8e6aa2637792a0d4e1d85eecdb5e19f359ff386334e04fe5dca2d2e2cd5",
+   "jar/hs/main/P12R2Shape.link.json": "36d4fece763dbd7939e790791277cc821dfabbfc9f79f7370c26e65e8c0aa5eb",
+   "jar/hs/main/P12R2ShapeLib.class": "12c211e1815c76bc0ae5b8b804de000a644badb33e51657bf67bd99e07c5edd2",
+   "jar/hs/main/P12R2ShapeLib.link.json": "8dead97db9a791e7db167e94c29b5ca143f97a3b3b11ed6674fd7decb8529f16",
+   "jstg/P12R2Shape.jstg.json": "05baa142bd8ed563973c7040eb07713d22079d4dedcfa3d88d35230325ca8691",
+   "jstg/P12R2ShapeLib.jstg.json": "67d896ef0c674afac3107360f631332c3df90052d9a83c1796d5e97ae0ed234f",
+   "program.jar": "126aabd0eb82965af6af489095d4ac7905c560355f675adb40f35f96accd3426",
+   "status": "0"
+  },
+  "P12R2Shape-O1": {
+   "jar/hs/main/P12R2Shape.class": "b9284e8b6945d0370ef4ccdfa3a43c1824263feb674c3db7d06a373b3294c499",
+   "jar/hs/main/P12R2Shape.link.json": "903c676d666280301017a883678603a99254f3db0a819aee5345a4e35713d9dd",
+   "jar/hs/main/P12R2ShapeLib.class": "63e1a79d60bf1843caf86198d29b7f9a92167db72e95a77c0b732d5640d1d3db",
+   "jar/hs/main/P12R2ShapeLib.link.json": "37af2492af6772a2e7beb9e3fb7ece3b6bf9a5439195aff0af8eade9d86c8c7d",
+   "jstg/P12R2Shape.jstg.json": "ef5479a5ec0b1bff4d3e59a93b486c61ac0d60202236c322b99aeb62b68ee726",
+   "jstg/P12R2ShapeLib.jstg.json": "97ddcd876a52c951ee8373ed5f36eb852904f00a461e08ff14efe048270b8dcc",
+   "program.jar": "337f74a46c843f976e436f1bef9c7d1a1fd033c76814d544b1bbd61da2744895",
+   "status": "0"
+  },
+  "P12ThreeMods-O0": {
+   "jar/hs/main/P12ThreeMods.class": "4d071d65d1d1d15fd8064f8745b47dae9fd8a5aa6680f0d43eea40263903f6e4",
+   "jar/hs/main/P12ThreeMods.link.json": "94e53973588c2369014ba19c5b3a2927f84d2e1d49b8ff75d50a6363f16ec03a",
+   "jar/hs/main/P12ThreeModsA.class": "021727083c5a4f5b71c3f7f3fe876c33813f9e4d8123073e938133bab810536b",
+   "jar/hs/main/P12ThreeModsA.link.json": "fcffdc89b6e0fa8beccfe0a6f2bcd11c3410e8749a351c31b1db9d48854ac219",
+   "jar/hs/main/P12ThreeModsB.class": "7f1b6519e764dcbad9b183944ae71fbd1719f91b5ad5ba6d831a15cb5736184f",
+   "jar/hs/main/P12ThreeModsB.link.json": "840e36ce530736ccadc46f1ed4ebee70b7af44abc2fa9af08458cdb8e18529a5",
+   "jstg/P12ThreeMods.jstg.json": "3224fe24b3af73b3c0c30b43df6be1c55fba75693a8c51ad3280d4ef028aa721",
+   "jstg/P12ThreeModsA.jstg.json": "0de0d51ef51a8ebf98799dfd52e314e3489c4f452edf888baf98e21047f35f60",
+   "jstg/P12ThreeModsB.jstg.json": "388c60e76865894824a51a25415be80c65cb3d7298703cab7ffc287ea55b5b41",
+   "program.jar": "ec24ef8b3632d44fe6a8c2f790caed8cd1f7f91d01af4b259310c1f04bd5cc99",
+   "status": "0"
+  },
+  "P12ThreeMods-O1": {
+   "jar/hs/main/P12ThreeMods.class": "4d071d65d1d1d15fd8064f8745b47dae9fd8a5aa6680f0d43eea40263903f6e4",
+   "jar/hs/main/P12ThreeMods.link.json": "ba42ccc83f5343a2c7dccd652d35c943b3078a19fc29724cb6a4f971d0a36db3",
+   "jar/hs/main/P12ThreeModsA.class": "021727083c5a4f5b71c3f7f3fe876c33813f9e4d8123073e938133bab810536b",
+   "jar/hs/main/P12ThreeModsA.link.json": "24c86bdfdf0554f759f9882a65c8974df6ab1df29900979e85be047f950dd03b",
+   "jar/hs/main/P12ThreeModsB.class": "7f1b6519e764dcbad9b183944ae71fbd1719f91b5ad5ba6d831a15cb5736184f",
+   "jar/hs/main/P12ThreeModsB.link.json": "1b680415ef79bfaa4af1a89e8c6c2f38d6b2184c576c6fc3000447577e80c12c",
+   "jstg/P12ThreeMods.jstg.json": "c98a316f26cd77c61408522808f38daadaa73d3b291a335fe2d48f2ccc9f3627",
+   "jstg/P12ThreeModsA.jstg.json": "8f8009ce14585a09260cd4a8d4d7efd36bb84dbf008fe6f0247db60d23eafbf0",
+   "jstg/P12ThreeModsB.jstg.json": "d16a7ae6a2c910865d97e88d4a55efd327e4065c23bbaf31f15b60ef17a86516",
+   "program.jar": "f64e1149b00534ede80add4db31e417c60c5dcbabc8bf6c8819ad1fb55414287",
+   "status": "0"
+  }
+ }
+}

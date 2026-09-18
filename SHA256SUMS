@@ -7240,7 +7240,7 @@ bbc20f104e5fd55fc4ad1ce8a391e5e5153d2acc1a52c77612ee2092aa328976  oracle/0004/ev
 d937ce59768770e7f404092baaedb1c47f2d40973df4c05dad964a89abd389fa  oracle/0004/evidence/2026-09-10-r06-measured/test_execute.log
 9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.exit
 4f3498f3742981bc6a4c3a2defc71a954bf716cd891d415c9a192ef64329cf1a  oracle/0004/evidence/2026-09-10-r06-measured/test_lower.log
-85b1d32b31384df7b1ce40b717b583039871c728955ad87ffc088536be044477  oracle/0005/AC-STATUS.md
+93490987b2b942e35589540f028e8f3e81496f2534f70575e6eedcfa8d581fb5  oracle/0005/AC-STATUS.md
 10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58  oracle/0005/corpus/N01Caf/ARGS
 01023e089589e578fec64bb2f2fa8aaae04870eef2778b3e63a2bab5a3a4750f  oracle/0005/corpus/N01Caf/CATEGORY
 0809afa877dd4688016cf4ced5a6e28a45c1b0568cdfb896de9f5ae12bb838c8  oracle/0005/corpus/N01Caf/EXPECT
@@ -7776,6 +7776,13 @@ fcc44307f1a5d8c6449201e7fed2ec47e6714663e0907a647401d8f009cb7bbd  oracle/0005/ev
 59dc3d5abe795dea284cd4d084427c7df7becd0c38d411d578902530c4c70424  oracle/0005/evidence/2026-09-17-review-round-m/task.json
 6bde897f199b63bb9f925a913994e140967f5171eaecb3a30d8248c1d7f7d94c  oracle/0005/evidence/2026-09-17-review-round-n/REPORT.md
 4b6acc4136ab5ada96cbc88dfe22c8d359103ff83d2f1b685ca5b85c06bf75c8  oracle/0005/evidence/2026-09-17-review-round-n/task.json
+b52d084705d97678f5a62e84f6d9f17733cf6e9d1c6bdfeb33ba91140400ad9f  oracle/0005/evidence/2026-09-18-determinism/README.md
+01558a26a37c0592c54329dd965bf13a55aec0ae06c60fb65596fc4623086d56  oracle/0005/evidence/2026-09-18-determinism/subset-records.json
+2d2169ec968800aa35c8c7a42a8e7d0abe8227194b4f33325f90fcae3ce438d2  oracle/0005/evidence/2026-09-18-determinism/subset-result.json
+0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174  oracle/0005/evidence/2026-09-18-determinism/whole-clone0.json
+0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174  oracle/0005/evidence/2026-09-18-determinism/whole-clone1.json
+0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174  oracle/0005/evidence/2026-09-18-determinism/whole-clone2.json
+3501044dbd5ef4ace31b05b87eb56c43eebf35b5b2274f2be939cd4ae7f1f4d9  oracle/0005/evidence/2026-09-18-determinism/whole-result.json
 b3c5f5ad917d8546ee30c4e2ddae207f86904be5cb8850a7a81fc318d299892b  oracle/0005/evidence/2026-09-18-review-round-o/REPORT.md
 ae7ff07da5d52dbaca494382b8dcef7ae20ecbd25f7746670923bd63517c4133  oracle/0005/evidence/2026-09-18-review-round-o/task.json
 1d65287e10d104035f7ddbe60474b576315c98cd4fb3b9fbd7729e7171bd25d6  oracle/0005/evidence/2026-09-18-review-round-p/REPORT.md

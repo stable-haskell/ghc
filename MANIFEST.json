@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 8831,
+  "file_count": 8838,
   "files": [
     {
       "path": ".envrc",
@@ -36216,8 +36216,8 @@
     },
     {
       "path": "oracle/0005/AC-STATUS.md",
-      "bytes": 209529,
-      "sha256": "85b1d32b31384df7b1ce40b717b583039871c728955ad87ffc088536be044477"
+      "bytes": 210894,
+      "sha256": "93490987b2b942e35589540f028e8f3e81496f2534f70575e6eedcfa8d581fb5"
     },
     {
       "path": "oracle/0005/corpus/N01Caf/ARGS",
@@ -38893,6 +38893,41 @@
       "path": "oracle/0005/evidence/2026-09-17-review-round-n/task.json",
       "bytes": 3522,
       "sha256": "4b6acc4136ab5ada96cbc88dfe22c8d359103ff83d2f1b685ca5b85c06bf75c8"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/README.md",
+      "bytes": 7330,
+      "sha256": "b52d084705d97678f5a62e84f6d9f17733cf6e9d1c6bdfeb33ba91140400ad9f"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/subset-records.json",
+      "bytes": 286089,
+      "sha256": "01558a26a37c0592c54329dd965bf13a55aec0ae06c60fb65596fc4623086d56"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/subset-result.json",
+      "bytes": 650,
+      "sha256": "2d2169ec968800aa35c8c7a42a8e7d0abe8227194b4f33325f90fcae3ce438d2"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/whole-clone0.json",
+      "bytes": 77669,
+      "sha256": "0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/whole-clone1.json",
+      "bytes": 77669,
+      "sha256": "0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/whole-clone2.json",
+      "bytes": 77669,
+      "sha256": "0e2ba04e44d6041172cd95eab5f357c8df68514ba460e3d045488b38c690e174"
+    },
+    {
+      "path": "oracle/0005/evidence/2026-09-18-determinism/whole-result.json",
+      "bytes": 174,
+      "sha256": "3501044dbd5ef4ace31b05b87eb56c43eebf35b5b2274f2be939cd4ae7f1f4d9"
     },
     {
       "path": "oracle/0005/evidence/2026-09-18-review-round-o/REPORT.md",
