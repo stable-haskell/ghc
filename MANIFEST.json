@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9444,
+  "file_count": 9926,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 20567,
-      "sha256": "5ff625bfda5f291966c7de777e959cda353437431c1f1133b59f6f82647eba3d"
+      "bytes": 20870,
+      "sha256": "f41fe173564e650e4fc6b1fe20a1dac05e579b794bef07c18281d98375027196"
     },
     {
       "path": "README.md",
@@ -43015,6 +43015,1606 @@
       "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
     },
     {
+      "path": "oracle/0007/corpus/S01Deep01/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep01/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep01/Main.hs",
+      "bytes": 270,
+      "sha256": "859adcec61a5419d8e5f6b2f6e1ea4553d89c8260672971e3db3413a1735b9fd"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep01/S01Deep01.hs",
+      "bytes": 336,
+      "sha256": "fa670c47d829f4b8a31ff2f6f4a6d662345f2a0b62206e22fbc2ff65645c93dc"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep02/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep02/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep02/Main.hs",
+      "bytes": 270,
+      "sha256": "647341c6a2cf851628ac60173a8bab45875df49fbee0ecc3ef91171af7dba462"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep02/S01Deep02.hs",
+      "bytes": 336,
+      "sha256": "5645bba62153cbc4527968994687769a452bd7e5c1ed39847f9bc88045eeb816"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep03/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep03/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep03/Main.hs",
+      "bytes": 270,
+      "sha256": "0e1dd95d0b89c8bc8932fcfe48c4885bf7dfbbd1e1f2464cbacae6a0a91aa942"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep03/S01Deep03.hs",
+      "bytes": 336,
+      "sha256": "79ddac9ba8837bed9c2bb9710000eb34440262d1b80913590d398f7b817570e2"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep04/ARGS",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep04/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep04/Main.hs",
+      "bytes": 270,
+      "sha256": "d0053cb3276e863459e5a38a5e86644b88df1ba9a836ebb946d181a2295b30e9"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep04/S01Deep04.hs",
+      "bytes": 336,
+      "sha256": "545a2f2e594ec79e048e9a8b77b8aac4b842b54ac430fa307896d94f41d61799"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep05/ARGS",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep05/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep05/Main.hs",
+      "bytes": 270,
+      "sha256": "443b46b9bbe0a52a87ccf072f2d5e4061b1cd34ee97d1dfe9a6fe003af7000c3"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep05/S01Deep05.hs",
+      "bytes": 336,
+      "sha256": "176f6d49dc6b2711a109623269cad72f6ff0f228f218aee9cf8ae2349bd2fecc"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep06/ARGS",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep06/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep06/Main.hs",
+      "bytes": 270,
+      "sha256": "d473298f3de2053e3ba016dba18d145efd66a97093d66a4d0ba6c82b82182d33"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep06/S01Deep06.hs",
+      "bytes": 336,
+      "sha256": "47296d1100b1f2698642caca2c37f29aaca9ada0fd808c8f92d40d328126254d"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep07/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep07/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep07/Main.hs",
+      "bytes": 270,
+      "sha256": "e694564f082da4f7909254270e3ef2996f871ff2703b28b5153869b6b8832f18"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep07/S01Deep07.hs",
+      "bytes": 336,
+      "sha256": "a24afb70d07dc6ff1b0a1ba0416761619acd81b1e1d008eec539b0144809e95f"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep08/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep08/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep08/Main.hs",
+      "bytes": 270,
+      "sha256": "137fde98544ec848bcf21253fda161688ab8c5ddd2352ff66ff5ef54034ca0f9"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep08/S01Deep08.hs",
+      "bytes": 336,
+      "sha256": "dac9883d59150b8c5bb6c71a13c53991304c518c74c9ec70351d814632663ad5"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep09/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep09/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep09/Main.hs",
+      "bytes": 270,
+      "sha256": "573d3a37e270d64e137bd702cef1ea7c2176bdb4797cbc4055b97bbe0a60a803"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep09/S01Deep09.hs",
+      "bytes": 336,
+      "sha256": "9fbd8533c70cdeb0b237cc07f5d74589295c2a705dd98048694c1fc32af43c7f"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep10/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep10/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep10/Main.hs",
+      "bytes": 270,
+      "sha256": "bb5713a9b0c6865976172a147043f6a19a91cada14d84e570c0dbe4fb29b65b9"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep10/S01Deep10.hs",
+      "bytes": 337,
+      "sha256": "8d5caed0a7049c92a966f8cb02cb876bd8ca5fefc786d055ac3f54defc080782"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep11/ARGS",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep11/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep11/Main.hs",
+      "bytes": 270,
+      "sha256": "cf320b56ce96b5a54f80c41a022356f97d2bed10175fb5f3e6a30c782d26fbec"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep11/S01Deep11.hs",
+      "bytes": 337,
+      "sha256": "9c88378c608b7571e6041782a955d79e850e5576598d2e7fa75d5dd9aeb6479c"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep12/ARGS",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep12/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep12/Main.hs",
+      "bytes": 270,
+      "sha256": "3b72c05aa3ab4e8b7f16f5849796ec2a0573fbdc17e1a1e45bb9665ef0da3310"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep12/S01Deep12.hs",
+      "bytes": 337,
+      "sha256": "e5274f70d46b9a22b74f9c7162315bb44f6e594eb746c897efaeca0fd9dab5a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep13/ARGS",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep13/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep13/Main.hs",
+      "bytes": 270,
+      "sha256": "b15a0a6fa7b3fd139d9a8a56b4117c910ec2f58cffb17aa631ddf85cfa189b56"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep13/S01Deep13.hs",
+      "bytes": 337,
+      "sha256": "007f7c69caec09f7ac3d08b278bcfae0cd4a08c4f6fe20c6925f2d6aac9e5ece"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep14/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep14/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep14/Main.hs",
+      "bytes": 270,
+      "sha256": "ee75b1f554a0a8209645355b087b71ec8f24cae4749aa8811ef7f87b35ea2d56"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep14/S01Deep14.hs",
+      "bytes": 337,
+      "sha256": "afdd4117708b9f182d155da9ee78551e60ac7e5a5ab7fec92c59c60924fc3e82"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep15/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep15/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep15/Main.hs",
+      "bytes": 270,
+      "sha256": "1453cff2fa62d5de6bb404ad9250dfcc4fd662483ea25adcd26995d4522708b0"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep15/S01Deep15.hs",
+      "bytes": 337,
+      "sha256": "cdaf63eb00171b9cd62a714ac5cc5179d7af4ebf708ef51fd23d14cbb08a7e4b"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep16/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep16/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep16/Main.hs",
+      "bytes": 270,
+      "sha256": "bc422860cab1d7bb3ac554f0ec15bbcc3115ecd74c3a94ad672dee7002c5b1df"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep16/S01Deep16.hs",
+      "bytes": 337,
+      "sha256": "8c78b90746afd36806e9626af9c12a678ea3205524dbb3a64e4791047fda033b"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep17/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep17/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep17/Main.hs",
+      "bytes": 270,
+      "sha256": "c75e23e4aba132e01ec7f3add89e0f20d73862b54796f065d5b9c1165413bbb8"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep17/S01Deep17.hs",
+      "bytes": 337,
+      "sha256": "182a62f89c68eb30452a28544d8cfd2f58b3419c78fd31109863ec4dc9f01828"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep18/ARGS",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep18/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep18/Main.hs",
+      "bytes": 270,
+      "sha256": "66314dab64c3f89f82750fcb0038292fb65a3a1b2dc6d8a132048d040d06f67d"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep18/S01Deep18.hs",
+      "bytes": 337,
+      "sha256": "e59d8c50b8c4876c8112106873bb790120cf1c0fde121da160fd4b509b427edf"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep19/ARGS",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep19/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep19/Main.hs",
+      "bytes": 270,
+      "sha256": "3ceceb0dfd66d992307711073342ad316476c8131e328491447959312e7ced70"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep19/S01Deep19.hs",
+      "bytes": 337,
+      "sha256": "78a76ec428cf6f384d31899a44d9b2897804eb22690eb11fc4d1264dfd4b2d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep20/ARGS",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep20/CATEGORY",
+      "bytes": 8,
+      "sha256": "bf7e707d96cbfda302f2c1532ac5c680f4261e9104fbab5627270fc243eff317"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep20/Main.hs",
+      "bytes": 270,
+      "sha256": "d2189bec73d21f8dde9d028d85447d2d34c811aad70611398cc682bfa4f5418e"
+    },
+    {
+      "path": "oracle/0007/corpus/S01Deep20/S01Deep20.hs",
+      "bytes": 337,
+      "sha256": "1ad204e9a50bf18d974d662afd242ce9ad90f30dc1c9fed968e50315efe42b8a"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut01/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut01/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut01/Main.hs",
+      "bytes": 269,
+      "sha256": "ebc4e6e85e81dd636da386da263bf508aa5104af72d107eee20b54eb51da1dc3"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut01/S02Mut01.hs",
+      "bytes": 320,
+      "sha256": "419d908819b9f72e5b8cbfa6219891885ab609e83f5bdc6ff54970f9b8e7b1c1"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut02/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut02/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut02/Main.hs",
+      "bytes": 269,
+      "sha256": "febdb91dd976c72ff342b333ebc3e9d2710b42c5d40441550fdb630c4d137684"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut02/S02Mut02.hs",
+      "bytes": 320,
+      "sha256": "729d9e65b1c5cfd5872003e118d7ad5d2f68e46c39d8ef17fcdddbd77644bda5"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut03/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut03/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut03/Main.hs",
+      "bytes": 269,
+      "sha256": "7a75c0f921a499bd76e6fff5f86e17b9fc77daf7b807052a6e140b6aa153b151"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut03/S02Mut03.hs",
+      "bytes": 320,
+      "sha256": "c3ab8069563d207f0dcf8ffc12d8dc3ee129c8d657511960092fe72b4a75db2e"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut04/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut04/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut04/Main.hs",
+      "bytes": 269,
+      "sha256": "65ac16c457fd0909555cab5c92c91885ace217d2d9d4670e9661d2d503f56691"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut04/S02Mut04.hs",
+      "bytes": 320,
+      "sha256": "dceb00382f9fab25e8ccb0ea5ea642a2b70f9954dbdf2cdee2334f5f8106d160"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut05/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut05/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut05/Main.hs",
+      "bytes": 269,
+      "sha256": "b537d5ab333ae980baaf6113b22fc728300fdb38acb9ca0b2ac6732c32160bf0"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut05/S02Mut05.hs",
+      "bytes": 320,
+      "sha256": "ddb2349522f1e0c2db1cb59857eaa4f833fa68d027f4077876898d2df2d61d27"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut06/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut06/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut06/Main.hs",
+      "bytes": 269,
+      "sha256": "10bfebeb288376d375f041db9de633c16ede4239b0edaacbfcfa4c679b6303e9"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut06/S02Mut06.hs",
+      "bytes": 320,
+      "sha256": "c7c44342d3054a8afa01a792175ed279d7224d0f0a5a24ea1a7669257e18fd05"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut07/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut07/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut07/Main.hs",
+      "bytes": 269,
+      "sha256": "a78567511871c530930c230508588ba66f4f7c0ef759911cb6f5ad72191c4795"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut07/S02Mut07.hs",
+      "bytes": 320,
+      "sha256": "9e691e2c75de2ea9dbfd9cbaaf7ac48408f279d5a4d7dc6e7c7d8c86dd4a4593"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut08/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut08/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut08/Main.hs",
+      "bytes": 269,
+      "sha256": "258ad8818a0b19bebc6b6b11daa2cfc3b2d0514c3faf0daec3a1a8ba47daefa0"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut08/S02Mut08.hs",
+      "bytes": 320,
+      "sha256": "fd5e5437f7ed449a346c81b8b63cc6c1b3cb834ea1b571a496219d539cb271b5"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut09/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut09/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut09/Main.hs",
+      "bytes": 269,
+      "sha256": "46d9f30de4b6301c8c9382823968154e1ec673e9f6c5b083d13aee14f4b1e768"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut09/S02Mut09.hs",
+      "bytes": 320,
+      "sha256": "ba0f8bd7c18b53f74f6c2c946b256aa84b4639fdc20e611de894b24be98208fc"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut10/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut10/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut10/Main.hs",
+      "bytes": 269,
+      "sha256": "f72a4031fcbaa8ed45f671d74c2c4e683c27e56b6c040a6f70856e76f62b32d4"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut10/S02Mut10.hs",
+      "bytes": 321,
+      "sha256": "61236e168cd03cff4cc8c286d6e05b024e983bec16bdc74ad3dfa1019982ec5e"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut11/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut11/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut11/Main.hs",
+      "bytes": 269,
+      "sha256": "9483737d43ff993112d970bc0be0f953b0806785a10c00df766e644e59f1d1ac"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut11/S02Mut11.hs",
+      "bytes": 321,
+      "sha256": "f460cce1e823d420ba90ad1a316c799f08de8af9515ada24b8d6728f1e4c5cf1"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut12/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut12/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut12/Main.hs",
+      "bytes": 269,
+      "sha256": "0bc06989d989dcc05b024be904b74c441284a497a8a7d3317b12308879acf783"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut12/S02Mut12.hs",
+      "bytes": 321,
+      "sha256": "62266fb66888771a092678e1dadca61303a0796311bf92994b6e5fa99d4c39fd"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut13/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut13/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut13/Main.hs",
+      "bytes": 269,
+      "sha256": "84d5820c75fcfb36956d935c1165d8e8860d6290a30e5ceac0cabbcfc5d3d639"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut13/S02Mut13.hs",
+      "bytes": 321,
+      "sha256": "9f15c6f1f5e515c1211d063a0912e47dfcb886fb9f15a559060936794c705c4a"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut14/ARGS",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut14/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut14/Main.hs",
+      "bytes": 269,
+      "sha256": "9f783c2bb2dcba7536827af37a913058a28d1e6757b054cc7109104fae5c19e4"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut14/S02Mut14.hs",
+      "bytes": 321,
+      "sha256": "ce7dd713944b76a2efc15145863f5afdaa1a41a7f6fa4568aaa24478fcb05b4d"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut15/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut15/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut15/Main.hs",
+      "bytes": 269,
+      "sha256": "21097bdc45d5cfffd0c5b9c382927db3f71134659da7ce8504bbbeff8f931308"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut15/S02Mut15.hs",
+      "bytes": 321,
+      "sha256": "b65a5ddd5fce6332e0517f33e0e54f0e3a295366aa40cb7ac2d97f5e63200c2e"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut16/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut16/CATEGORY",
+      "bytes": 7,
+      "sha256": "b1ab0a6fe01d7da3e810d0c65a426bc9de4b0b5534ab8a1f7426da349825a853"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut16/Main.hs",
+      "bytes": 269,
+      "sha256": "b23f1d9f5cd9933ea9722a68071f315e0af1bb16bea4ec16fcbe63d4d3c280b1"
+    },
+    {
+      "path": "oracle/0007/corpus/S02Mut16/S02Mut16.hs",
+      "bytes": 321,
+      "sha256": "de428d3f77afaab4312ffdebeefaa876206b431f4be35bed391c73a60d5661de"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case01/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case01/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case01/Main.hs",
+      "bytes": 270,
+      "sha256": "67169dad8c60b1f471a932e0323b2dd10ee1626dbd04ebae67e622a9abb7f74b"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case01/S03Case01.hs",
+      "bytes": 204,
+      "sha256": "e85543298bb1a123edc33b7339ade1337d9190a69227a0e2b4843fdb2eb988f3"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case02/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case02/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case02/Main.hs",
+      "bytes": 270,
+      "sha256": "7ece2b3ceddd3bbfa8ea7d12064b15709c420e0d5ba921514706898bbc4d7a92"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case02/S03Case02.hs",
+      "bytes": 204,
+      "sha256": "17936c051492d7a036b4b183f36d1dfbaa5e8b3f80a9de5b69ee8f4adfb2e8e9"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case03/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case03/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case03/Main.hs",
+      "bytes": 270,
+      "sha256": "76b0c63007547988d1b5af4cb4ea72ba9eb0e667f07cf8972ba1a39869f41baa"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case03/S03Case03.hs",
+      "bytes": 204,
+      "sha256": "4921b5f645cdb8b902b58158940ff80730e1eb36ff8024f202e612754975825e"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case04/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case04/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case04/Main.hs",
+      "bytes": 270,
+      "sha256": "e47d9965d331d50daf318c5971f02ef46ac4a55aa1132e43054297471a4afa9e"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case04/S03Case04.hs",
+      "bytes": 204,
+      "sha256": "06d4c9b43da6f2e1cf4c5ebdcdc199127e2eeb48bc2778fdbf5a81a8f9c59287"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case05/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case05/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case05/Main.hs",
+      "bytes": 270,
+      "sha256": "a84c0aad2bb0c0f4cc40de109ca7ade5b06f33a5cb891afac848a42e6862f86f"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case05/S03Case05.hs",
+      "bytes": 204,
+      "sha256": "96a210bdb4ccb69132618550ef9f5c208042fef3d5a198b4ea74fad1fe523085"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case06/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case06/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case06/Main.hs",
+      "bytes": 270,
+      "sha256": "495e34d21c40e8804f6e34333f2f3d0e6e42fd0f1dad40c5c4cc084e2d60fb59"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case06/S03Case06.hs",
+      "bytes": 204,
+      "sha256": "91d7bf97bc08cf62d6fcb2c53e007d67be96e60396338dbe83b1418d1683e06c"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case07/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case07/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case07/Main.hs",
+      "bytes": 270,
+      "sha256": "f0a09e1c9cca01762f66f5476cf583233b3b0c1f528e4f86738ff5737cd9ee36"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case07/S03Case07.hs",
+      "bytes": 204,
+      "sha256": "3aac35e4d4083611c47d52f1f6d0edbfee9a1f5d711ffe7d0dcd6998c38398c3"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case08/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case08/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case08/Main.hs",
+      "bytes": 270,
+      "sha256": "b536dcfdf11c18955b4433fd47e2988614f8700953b971f889259624dd47d9f3"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case08/S03Case08.hs",
+      "bytes": 204,
+      "sha256": "65e248f855599ce503c79d48d3d3baef8b1a092a169ce400a47e43f19f0996bd"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case09/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case09/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case09/Main.hs",
+      "bytes": 270,
+      "sha256": "eed5ae6e829b3001c7b52a5877002e867725c6b749a232476d957803f98addfc"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case09/S03Case09.hs",
+      "bytes": 204,
+      "sha256": "f2033a749b4ba019cf865f010f46b200e05efc2b447d3c9cf1b48d6ab01fbc06"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case10/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case10/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case10/Main.hs",
+      "bytes": 270,
+      "sha256": "505d8c265f7ffa4136cf812cdd55fbbb9d2abf5b23629f2eca44c7e797f7fb11"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case10/S03Case10.hs",
+      "bytes": 206,
+      "sha256": "9070085aa05a96a4993a170bae5418e288f9b010ba9c9968893074cb31371e18"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case11/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case11/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case11/Main.hs",
+      "bytes": 270,
+      "sha256": "1afe3d39eec0b7e2725e23d87986f864a29656b298077241cbfa6907b5e97ac6"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case11/S03Case11.hs",
+      "bytes": 206,
+      "sha256": "4f1759bcabf8ab8d840a721429d07939eb1efb4f2c6bac705b872f9db689997d"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case12/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case12/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case12/Main.hs",
+      "bytes": 270,
+      "sha256": "5ba72c303455c94461b7c5808b732afa76a214946ddbd68471d0243709aedaa3"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case12/S03Case12.hs",
+      "bytes": 206,
+      "sha256": "2db36f9162212b61645bfae63af042524ea3d9528d616c4fb0f1bb8a27e91b58"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case13/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case13/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case13/Main.hs",
+      "bytes": 270,
+      "sha256": "d727061ac53cd21e0ca0a10a94deba54ba1ff55eeb3e2668784aa7455f41cab1"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case13/S03Case13.hs",
+      "bytes": 206,
+      "sha256": "914cd2324bf5cfaa3ef79c864d6e78a1c29fc40d5b2c90cc9c5fc8ba1a746aaf"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case14/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case14/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case14/Main.hs",
+      "bytes": 270,
+      "sha256": "d8aaf842608ea840798d32c37b46cf4f1189d49b9c00986ca9e0787cbe934c65"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case14/S03Case14.hs",
+      "bytes": 206,
+      "sha256": "f0d62356d9aa27fe0c8990d21700e11864316f97b5ad298fc0b4e828af52bd9a"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case15/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case15/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case15/Main.hs",
+      "bytes": 270,
+      "sha256": "ea3c3f77844307aecfa9182b86c933b0ba5937d163ae6ae6effbd67a1c140222"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case15/S03Case15.hs",
+      "bytes": 206,
+      "sha256": "e405ad9b5c8d2a264a7e0b4d57d3b822f489f86b6467be68f23f1f5cd11a05c2"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case16/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case16/CATEGORY",
+      "bytes": 8,
+      "sha256": "838d1411ee60dd477b25539536a83c4652b6865d55c21e2f03fce8827e88b338"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case16/Main.hs",
+      "bytes": 270,
+      "sha256": "f0a95812d0f6435adeb5c1d09cee4a163ba8c80c75de7308259a8602d70b5ca1"
+    },
+    {
+      "path": "oracle/0007/corpus/S03Case16/S03Case16.hs",
+      "bytes": 206,
+      "sha256": "3e54cfe779c674959d131331701085856b6abdcbafc6c9508b11559121b6c6c5"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy01/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy01/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy01/Main.hs",
+      "bytes": 270,
+      "sha256": "5e1eccac345992746ee48333b69bdcaed07066ffa9b3a6ec6f5267b6dce49d99"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy01/S04Lazy01.hs",
+      "bytes": 327,
+      "sha256": "fb7c273d8d8194a2f8d1d088b5e2baba571aa193b7105194f22f30711ec97770"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy02/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy02/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy02/Main.hs",
+      "bytes": 270,
+      "sha256": "75356fa908670a51d9d9ee9f1cd20974985365488a372b5a103939c0c519720b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy02/S04Lazy02.hs",
+      "bytes": 327,
+      "sha256": "864faa610497d3b765db3c638b4ab035e872d31e26358c02dee2b692051c4e0e"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy03/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy03/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy03/Main.hs",
+      "bytes": 270,
+      "sha256": "abdfb0e3195434ffbabd0b67144463e868853cdf71826081e6fd17f598ec78f4"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy03/S04Lazy03.hs",
+      "bytes": 327,
+      "sha256": "4e4498e11715070747e95f99f04846aad092f4788722be0ba7a0c6cef106e7de"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy04/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy04/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy04/Main.hs",
+      "bytes": 270,
+      "sha256": "0eba67617105a963a1cca8312504310733639d8492f1985975798e1a964ccd84"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy04/S04Lazy04.hs",
+      "bytes": 327,
+      "sha256": "d50c9ff4200b60f2c829a750cab903492fe32dfe1ddc2b438066b05b63cb6695"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy05/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy05/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy05/Main.hs",
+      "bytes": 270,
+      "sha256": "4d097fcc916a0f44e23c2cdce7a8f08fadbc4e7471160b2162b3fa4133b83773"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy05/S04Lazy05.hs",
+      "bytes": 327,
+      "sha256": "2767bae08a2545ca9a939d7474ae8cbbe24080c40be148d7909590fc96243d52"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy06/ARGS",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy06/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy06/Main.hs",
+      "bytes": 270,
+      "sha256": "7d8b26dcd3049b48159dc77e224a0566b46d3cdc7944a470bc781657c9f75682"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy06/S04Lazy06.hs",
+      "bytes": 327,
+      "sha256": "cf2a387ebe5911a026cb7092f3878c1d35f8690defb2555314eab0914ee39fe4"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy07/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy07/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy07/Main.hs",
+      "bytes": 270,
+      "sha256": "797f93a92741118157bebdde96a3ee45abb0ad25bc0978c9a3f81bdf4707ecb2"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy07/S04Lazy07.hs",
+      "bytes": 327,
+      "sha256": "a7502ea616be833dd41f49e0e9961cadff47ed820ad93fa91a6d1d3af0373599"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy08/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy08/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy08/Main.hs",
+      "bytes": 270,
+      "sha256": "77ea8741f25c6f82a0ffb02b9e5c286a37d66580b6f134ccaef13b139decab16"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy08/S04Lazy08.hs",
+      "bytes": 327,
+      "sha256": "e49e29e10862f541cc6be507fabb56008aae5731fc49e8aa4dfbdca8d8f879dd"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy09/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy09/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy09/Main.hs",
+      "bytes": 270,
+      "sha256": "33aa312dfdae44e8a4e28e4b0e75b66aa75704d28114748e45175e900560ad39"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy09/S04Lazy09.hs",
+      "bytes": 328,
+      "sha256": "8acd42a40bc8941220ecce2fa608c01ad96d25d19699f06b43ba89b981f33506"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy10/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy10/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy10/Main.hs",
+      "bytes": 270,
+      "sha256": "adad4dfd2b5a22f99cf6e3182ca5ad3ad4094fa9d557d5f6f8093d01574a02c7"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy10/S04Lazy10.hs",
+      "bytes": 329,
+      "sha256": "f42b31618e09a8eb5919dead73c173adf77f197c071d5e80494ee67634553d73"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy11/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy11/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy11/Main.hs",
+      "bytes": 270,
+      "sha256": "44c0bb306cd68e9f757ae79b027c53595f88c976177cb62d7e8832ab254e0a1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy11/S04Lazy11.hs",
+      "bytes": 329,
+      "sha256": "a0eac438045d376fbb4323063638f57ebb151cc9a84f009e6a6ab452400c2383"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy12/ARGS",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy12/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy12/Main.hs",
+      "bytes": 270,
+      "sha256": "70d1c191e903484ea27d3d307510e5d14286bc421c661a87f73872ddc67570c7"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy12/S04Lazy12.hs",
+      "bytes": 329,
+      "sha256": "83c8b8fb4622be54377d7b5ebe10698eb3353962881cc4edc81163dee75eea8a"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy13/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy13/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy13/Main.hs",
+      "bytes": 270,
+      "sha256": "c690f2bc7270f322ad7fb40aeba767cba248fc5ce09fdcf18c0ca4caee6ad478"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy13/S04Lazy13.hs",
+      "bytes": 329,
+      "sha256": "6e7126901f2d2b5645a132ac3d4c68e5fcf4a90cf79df42a33ed5fee68f81f02"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy14/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy14/CATEGORY",
+      "bytes": 8,
+      "sha256": "630d753a475e63f7fdfa888ba0d1e2b8833348da68668c640328696fdcbb788b"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy14/Main.hs",
+      "bytes": 270,
+      "sha256": "31620a42c07d5b34e8327be44882af032285f8c5d99a25b8d6f1b514d9e0a9dd"
+    },
+    {
+      "path": "oracle/0007/corpus/S04Lazy14/S04Lazy14.hs",
+      "bytes": 329,
+      "sha256": "27f77b67be620c988f153ee5910ad33e5a9aa2839efacde856451b00d13bc456"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply01/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply01/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply01/Main.hs",
+      "bytes": 271,
+      "sha256": "6a60d4ca87a005c8eae18d4c86015b1a0914d75f81a9f7a752d856a179dc4510"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply01/S05Apply01.hs",
+      "bytes": 331,
+      "sha256": "b03e03cf5f1459dbe4868f11f15b5e3a59262391d1b36a41fb1932311fc9cdbb"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply02/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply02/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply02/Main.hs",
+      "bytes": 271,
+      "sha256": "264825296dff0969d8d3a0b3bd5476dc251354b9ade751388eb9d75e8114fc57"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply02/S05Apply02.hs",
+      "bytes": 331,
+      "sha256": "62fbf6f424dd55f784eb1350fe78f01b316027a45f280d8b69c48eb7aa3507bd"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply03/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply03/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply03/Main.hs",
+      "bytes": 271,
+      "sha256": "5083ea312bbaf5b34cbfe79ec3f209a35e8f6deeee1d140560e321880c263042"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply03/S05Apply03.hs",
+      "bytes": 331,
+      "sha256": "c2ac226dd37163e44c9a1962c419f31e7d57d8fa41c2f7ef6bcda8ce9554f9c5"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply04/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply04/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply04/Main.hs",
+      "bytes": 271,
+      "sha256": "2278d039ab7dcf7f918cd68bca46694dade4db081138c81161a7aeef001cd70e"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply04/S05Apply04.hs",
+      "bytes": 331,
+      "sha256": "df720c4be16dbc5d3b7f0dd22d208a01a6c280b7980bb60ce57ae97b9607fe5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply05/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply05/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply05/Main.hs",
+      "bytes": 271,
+      "sha256": "2da013e791f492456ed8ee1e50623bf59a8b322ef0b9b7a966519a803d7fe0b4"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply05/S05Apply05.hs",
+      "bytes": 331,
+      "sha256": "a4098e6490e929270a5289ddc54a458d91ff07f8714146d1b8faaa602a46d7cd"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply06/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply06/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply06/Main.hs",
+      "bytes": 271,
+      "sha256": "80b643a76c0d4e877078ad36c10c3c82e8ae5636a81105d636acbe74204d2a63"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply06/S05Apply06.hs",
+      "bytes": 331,
+      "sha256": "ad5f110834ecbe945fe5a3b38a7d4a1c12fb102e5e77f01b3cc589a2993486e8"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply07/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply07/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply07/Main.hs",
+      "bytes": 271,
+      "sha256": "f2adca688bb0db9653eb29a377ebe3451f09e9b1eaeecc2217017e5e01483088"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply07/S05Apply07.hs",
+      "bytes": 331,
+      "sha256": "dccf13e87ceb2add2ef82961e96be14dc8c019a339248b78e556d77b4c0c13cc"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply08/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply08/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply08/Main.hs",
+      "bytes": 271,
+      "sha256": "aff9f55dc2d79933dedb4fdac94f6d5a0a4daefcc300ee60aa1e79e70eecf4cb"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply08/S05Apply08.hs",
+      "bytes": 331,
+      "sha256": "5562e481f656aa23d3afafd3d90641f0521ab6435ed602963fca2112af5c755b"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply09/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply09/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply09/Main.hs",
+      "bytes": 271,
+      "sha256": "7f341102150ce597b46c6ac190bcdc420db749eaaa6ea8980f1866f5e813a6ae"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply09/S05Apply09.hs",
+      "bytes": 331,
+      "sha256": "7ef7f429b730b96a96ca2cc90f6a1494e322b40c7034d0f966a0af0de1895155"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply10/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply10/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply10/Main.hs",
+      "bytes": 271,
+      "sha256": "e42021de2aa8f7e4506e2b2affa01d24399224390d4cc8f0f12868914d78b2a4"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply10/S05Apply10.hs",
+      "bytes": 332,
+      "sha256": "0784fd3218cd97256c9b5b9b75e6e171a1176f84d23d0a5bff45712cd3171155"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply11/ARGS",
+      "bytes": 2,
+      "sha256": "7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply11/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply11/Main.hs",
+      "bytes": 271,
+      "sha256": "316bd4f9c98c2e408026ae5912f357489e9ba8ecbad0c408120d29e5b6384b0b"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply11/S05Apply11.hs",
+      "bytes": 332,
+      "sha256": "3f90feea9733f1c940c9e4695ad6b080a8ab0e52a22e5cb0ea23992bf0587d80"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply12/ARGS",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply12/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply12/Main.hs",
+      "bytes": 271,
+      "sha256": "55c072c3dd1bc1a1d3c4b4fa812082113f1128b3a4ee1a9b26c678787c3cf867"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply12/S05Apply12.hs",
+      "bytes": 332,
+      "sha256": "204397a43394e22ad9fd687867ec746eea848b209987cf7d563d6e1684c606c8"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply13/ARGS",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply13/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply13/Main.hs",
+      "bytes": 271,
+      "sha256": "68ba44620b20c1d7cc9d738dd935b491e1eab0a9239249ccab0f81aab37033f3"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply13/S05Apply13.hs",
+      "bytes": 332,
+      "sha256": "d66c796f19d44c86775e7bb5b812b8593239c116d00da7502e1c78ad00b28599"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply14/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply14/CATEGORY",
+      "bytes": 9,
+      "sha256": "6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply14/Main.hs",
+      "bytes": 271,
+      "sha256": "f0ed21b4dcf266fde3ac26c0edb10f1385220a9b5a8bcb7411947adbed9d3d3d"
+    },
+    {
+      "path": "oracle/0007/corpus/S05Apply14/S05Apply14.hs",
+      "bytes": 332,
+      "sha256": "37aca7b2057154455d913f86b0bb321aee481856ca7873f4a3a8d64b09983440"
+    },
+    {
       "path": "oracle/0007/evidence/2026-09-19-reconciliation-gate/README.md",
       "bytes": 575,
       "sha256": "c23f8b950d4f3417af0166b3d3bdb51af6e70e368104803994f684c3a99dffad"
@@ -43023,6 +44623,806 @@
       "path": "oracle/0007/evidence/2026-09-19-reconciliation-gate/make-ready.log",
       "bytes": 484625,
       "sha256": "4a2552f15599d83c8aad4d837efed9a20d5070c8b687f15232f61fbdff0da358"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep01-O0.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep01-O1.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep02-O0.out",
+      "bytes": 3,
+      "sha256": "f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep02-O1.out",
+      "bytes": 3,
+      "sha256": "f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep03-O0.out",
+      "bytes": 3,
+      "sha256": "eedb85ab90d324a555a45560d75c88cecf23721990c3b6353697d707e6465c74"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep03-O1.out",
+      "bytes": 3,
+      "sha256": "eedb85ab90d324a555a45560d75c88cecf23721990c3b6353697d707e6465c74"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep04-O0.out",
+      "bytes": 3,
+      "sha256": "6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep04-O1.out",
+      "bytes": 3,
+      "sha256": "6169555d9248be7e184f52250129b0d66c9932af74f4ac7bc716c20013fca362"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep05-O0.out",
+      "bytes": 3,
+      "sha256": "95cf32708a31caa478a0e9141103ac567d85e5186e697e7e0c81f75589999e31"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep05-O1.out",
+      "bytes": 3,
+      "sha256": "95cf32708a31caa478a0e9141103ac567d85e5186e697e7e0c81f75589999e31"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep06-O0.out",
+      "bytes": 3,
+      "sha256": "bd5fa6e75f0ddfcd9ff32e0a2297554cd81188f177f14d7ce416310efa0b5c77"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep06-O1.out",
+      "bytes": 3,
+      "sha256": "bd5fa6e75f0ddfcd9ff32e0a2297554cd81188f177f14d7ce416310efa0b5c77"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep07-O0.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep07-O1.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep08-O0.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep08-O1.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep09-O0.out",
+      "bytes": 3,
+      "sha256": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep09-O1.out",
+      "bytes": 3,
+      "sha256": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep10-O0.out",
+      "bytes": 3,
+      "sha256": "a5331f18877e9e1543361e44b4cb0a1f5f0ed5f8297d850bf1fcc68bd7a3ab5f"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep10-O1.out",
+      "bytes": 3,
+      "sha256": "a5331f18877e9e1543361e44b4cb0a1f5f0ed5f8297d850bf1fcc68bd7a3ab5f"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep11-O0.out",
+      "bytes": 3,
+      "sha256": "2a57042a43991d2ca310938e6802d7283954e38c825a548c4bee89c45238b43b"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep11-O1.out",
+      "bytes": 3,
+      "sha256": "2a57042a43991d2ca310938e6802d7283954e38c825a548c4bee89c45238b43b"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep12-O0.out",
+      "bytes": 3,
+      "sha256": "7f3d905fd916ac40ded4007bbe76e90633bb99a856b7bf512eaf5ae1e91f6ca7"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep12-O1.out",
+      "bytes": 3,
+      "sha256": "7f3d905fd916ac40ded4007bbe76e90633bb99a856b7bf512eaf5ae1e91f6ca7"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep13-O0.out",
+      "bytes": 3,
+      "sha256": "5ced0deaf966775a8b592f6bd95a33a67053b242a7c13654896cd9f2d36a0e37"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep13-O1.out",
+      "bytes": 3,
+      "sha256": "5ced0deaf966775a8b592f6bd95a33a67053b242a7c13654896cd9f2d36a0e37"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep14-O0.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep14-O1.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep15-O0.out",
+      "bytes": 3,
+      "sha256": "a4b2c5db15348c29451e18b8307e5ef81625ea638e807935f39ceaa8d9ac7758"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep15-O1.out",
+      "bytes": 3,
+      "sha256": "a4b2c5db15348c29451e18b8307e5ef81625ea638e807935f39ceaa8d9ac7758"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep16-O0.out",
+      "bytes": 3,
+      "sha256": "b1ce0aa6fdf3cf349d773243dab9fbbe09d30619f38b0c1e8977e28c4f0bc495"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep16-O1.out",
+      "bytes": 3,
+      "sha256": "b1ce0aa6fdf3cf349d773243dab9fbbe09d30619f38b0c1e8977e28c4f0bc495"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep17-O0.out",
+      "bytes": 3,
+      "sha256": "877a8799041017f1719854e4e295c6dca56cd1cf1b1914d1bfed9281f7fc2686"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep17-O1.out",
+      "bytes": 3,
+      "sha256": "877a8799041017f1719854e4e295c6dca56cd1cf1b1914d1bfed9281f7fc2686"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep18-O0.out",
+      "bytes": 3,
+      "sha256": "eecd262c3ecab667b61ebb70835f3b181a1d1530d3ebc0ef99a3a8dc3d5b193f"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep18-O1.out",
+      "bytes": 3,
+      "sha256": "eecd262c3ecab667b61ebb70835f3b181a1d1530d3ebc0ef99a3a8dc3d5b193f"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep19-O0.out",
+      "bytes": 3,
+      "sha256": "93a73825c1b761d11bf2b3f4dff760d07888d3fde05dcf55f1da84aa6041a5a8"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep19-O1.out",
+      "bytes": 3,
+      "sha256": "93a73825c1b761d11bf2b3f4dff760d07888d3fde05dcf55f1da84aa6041a5a8"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep20-O0.out",
+      "bytes": 3,
+      "sha256": "816c83d0ac08a94e91547a30df27dbbe88c7643cfa3c99d33120fd361173759a"
+    },
+    {
+      "path": "oracle/0007/expected/S01Deep20-O1.out",
+      "bytes": 3,
+      "sha256": "816c83d0ac08a94e91547a30df27dbbe88c7643cfa3c99d33120fd361173759a"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut01-O0.out",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut01-O1.out",
+      "bytes": 2,
+      "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut02-O0.out",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut02-O1.out",
+      "bytes": 2,
+      "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut03-O0.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut03-O1.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut04-O0.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut04-O1.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut05-O0.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut05-O1.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut06-O0.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut06-O1.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut07-O0.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut07-O1.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut08-O0.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut08-O1.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut09-O0.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut09-O1.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut10-O0.out",
+      "bytes": 3,
+      "sha256": "9a92adbc0cee38ef658c71ce1b1bf8c65668f166bfb213644c895ccb1ad07a25"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut10-O1.out",
+      "bytes": 3,
+      "sha256": "9a92adbc0cee38ef658c71ce1b1bf8c65668f166bfb213644c895ccb1ad07a25"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut11-O0.out",
+      "bytes": 3,
+      "sha256": "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut11-O1.out",
+      "bytes": 3,
+      "sha256": "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut12-O0.out",
+      "bytes": 3,
+      "sha256": "7ee29791fc17e986b97128845622b077fb45e349fdb80523fac9dba879b4ad60"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut12-O1.out",
+      "bytes": 3,
+      "sha256": "7ee29791fc17e986b97128845622b077fb45e349fdb80523fac9dba879b4ad60"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut13-O0.out",
+      "bytes": 3,
+      "sha256": "5378796307535df3ec8d8b15a2e2dc5641419c3d3060cfe32238c0fa973f7aa3"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut13-O1.out",
+      "bytes": 3,
+      "sha256": "5378796307535df3ec8d8b15a2e2dc5641419c3d3060cfe32238c0fa973f7aa3"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut14-O0.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut14-O1.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut15-O0.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut15-O1.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut16-O0.out",
+      "bytes": 3,
+      "sha256": "6e2ae11dad0616f66bbb2b6e6556f580bb987fd911d7132aa6bee2bfc7cc7b52"
+    },
+    {
+      "path": "oracle/0007/expected/S02Mut16-O1.out",
+      "bytes": 3,
+      "sha256": "6e2ae11dad0616f66bbb2b6e6556f580bb987fd911d7132aa6bee2bfc7cc7b52"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case01-O0.out",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case01-O1.out",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case02-O0.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case02-O1.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case03-O0.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case03-O1.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case04-O0.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case04-O1.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case05-O0.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case05-O1.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case06-O0.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case06-O1.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case07-O0.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case07-O1.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case08-O0.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case08-O1.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case09-O0.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case09-O1.out",
+      "bytes": 3,
+      "sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case10-O0.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case10-O1.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case11-O0.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case11-O1.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case12-O0.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case12-O1.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case13-O0.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case13-O1.out",
+      "bytes": 3,
+      "sha256": "54183f4323f377b737433a1e98229ead0fdc686f93bab057ecb612daa94002b5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case14-O0.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case14-O1.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case15-O0.out",
+      "bytes": 3,
+      "sha256": "6e2ae11dad0616f66bbb2b6e6556f580bb987fd911d7132aa6bee2bfc7cc7b52"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case15-O1.out",
+      "bytes": 3,
+      "sha256": "6e2ae11dad0616f66bbb2b6e6556f580bb987fd911d7132aa6bee2bfc7cc7b52"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case16-O0.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S03Case16-O1.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy01-O0.out",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy01-O1.out",
+      "bytes": 2,
+      "sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy02-O0.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy02-O1.out",
+      "bytes": 3,
+      "sha256": "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy03-O0.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy03-O1.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy04-O0.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy04-O1.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy05-O0.out",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy05-O1.out",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy06-O0.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy06-O1.out",
+      "bytes": 3,
+      "sha256": "a9742eb8ee320e006666aef25ae9aeed948247f3125c9cafa7cf97b7e7467dd5"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy07-O0.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy07-O1.out",
+      "bytes": 3,
+      "sha256": "3840bc236ee03aacbb1ef7d5108ddfa347c59f10b68d4174affbb53140f31273"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy08-O0.out",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy08-O1.out",
+      "bytes": 3,
+      "sha256": "040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy09-O0.out",
+      "bytes": 3,
+      "sha256": "4c82a221b575ce7fe118b2e8cdf0764bf4ef570a3017e80b6d3438af9095f376"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy09-O1.out",
+      "bytes": 3,
+      "sha256": "4c82a221b575ce7fe118b2e8cdf0764bf4ef570a3017e80b6d3438af9095f376"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy10-O0.out",
+      "bytes": 3,
+      "sha256": "826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy10-O1.out",
+      "bytes": 3,
+      "sha256": "826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy11-O0.out",
+      "bytes": 3,
+      "sha256": "69a9cd8a9e12b122cdf59392131bf6c83e7360c2f745921e76f48a16f1cc541a"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy11-O1.out",
+      "bytes": 3,
+      "sha256": "69a9cd8a9e12b122cdf59392131bf6c83e7360c2f745921e76f48a16f1cc541a"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy12-O0.out",
+      "bytes": 3,
+      "sha256": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy12-O1.out",
+      "bytes": 3,
+      "sha256": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy13-O0.out",
+      "bytes": 3,
+      "sha256": "877a8799041017f1719854e4e295c6dca56cd1cf1b1914d1bfed9281f7fc2686"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy13-O1.out",
+      "bytes": 3,
+      "sha256": "877a8799041017f1719854e4e295c6dca56cd1cf1b1914d1bfed9281f7fc2686"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy14-O0.out",
+      "bytes": 3,
+      "sha256": "826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c"
+    },
+    {
+      "path": "oracle/0007/expected/S04Lazy14-O1.out",
+      "bytes": 3,
+      "sha256": "826b6832e45ba17d625debc95ae8554e148550b00c05b47fa8f7be1c555bc83c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply01-O0.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply01-O1.out",
+      "bytes": 3,
+      "sha256": "238903180cc104ec2c5d8b3f20c5bc61b389ec0a967df8cc208cdc7cd454174f"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply02-O0.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply02-O1.out",
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply03-O0.out",
+      "bytes": 3,
+      "sha256": "32c2643e0dc65524c9f1f6f9f00937322fd68d59986bc381d9ff2285d23e353d"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply03-O1.out",
+      "bytes": 3,
+      "sha256": "32c2643e0dc65524c9f1f6f9f00937322fd68d59986bc381d9ff2285d23e353d"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply04-O0.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply04-O1.out",
+      "bytes": 3,
+      "sha256": "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply05-O0.out",
+      "bytes": 3,
+      "sha256": "f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply05-O1.out",
+      "bytes": 3,
+      "sha256": "f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply06-O0.out",
+      "bytes": 3,
+      "sha256": "673650f936cb3b0a2f93ce09d81be10748b1b203c19e8176b4eefc1964a0cf3a"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply06-O1.out",
+      "bytes": 3,
+      "sha256": "673650f936cb3b0a2f93ce09d81be10748b1b203c19e8176b4eefc1964a0cf3a"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply07-O0.out",
+      "bytes": 3,
+      "sha256": "6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply07-O1.out",
+      "bytes": 3,
+      "sha256": "6f3e559bbd93fa2f9b25cbd9b5f348a4b20c902d8e6498de5c28d73df8e2f571"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply08-O0.out",
+      "bytes": 3,
+      "sha256": "8e37bed9dff3949ffd23ae638260dff869f5cc26e551f2a9e5e289a8888949fa"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply08-O1.out",
+      "bytes": 3,
+      "sha256": "8e37bed9dff3949ffd23ae638260dff869f5cc26e551f2a9e5e289a8888949fa"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply09-O0.out",
+      "bytes": 3,
+      "sha256": "6950980e3aca96f4dc400eb2e47cc5c343e0d3f483a4e70adcae1d7e6bb22d9c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply09-O1.out",
+      "bytes": 3,
+      "sha256": "6950980e3aca96f4dc400eb2e47cc5c343e0d3f483a4e70adcae1d7e6bb22d9c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply10-O0.out",
+      "bytes": 3,
+      "sha256": "7ea9844ae84eccbf55e8330640865e36c43521e45a1baec24233327aab7e6595"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply10-O1.out",
+      "bytes": 3,
+      "sha256": "7ea9844ae84eccbf55e8330640865e36c43521e45a1baec24233327aab7e6595"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply11-O0.out",
+      "bytes": 3,
+      "sha256": "979b894f2d91bf199766571d58024f020d1a44a417da5f48e1fa1cdf554a14f5"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply11-O1.out",
+      "bytes": 3,
+      "sha256": "979b894f2d91bf199766571d58024f020d1a44a417da5f48e1fa1cdf554a14f5"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply12-O0.out",
+      "bytes": 3,
+      "sha256": "6950980e3aca96f4dc400eb2e47cc5c343e0d3f483a4e70adcae1d7e6bb22d9c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply12-O1.out",
+      "bytes": 3,
+      "sha256": "6950980e3aca96f4dc400eb2e47cc5c343e0d3f483a4e70adcae1d7e6bb22d9c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply13-O0.out",
+      "bytes": 4,
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply13-O1.out",
+      "bytes": 4,
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply14-O0.out",
+      "bytes": 4,
+      "sha256": "03e5575136ba25c6c8e6e4260e7e1ed1072a27472f41a43188f976a580f285b2"
+    },
+    {
+      "path": "oracle/0007/expected/S05Apply14-O1.out",
+      "bytes": 4,
+      "sha256": "03e5575136ba25c6c8e6e4260e7e1ed1072a27472f41a43188f976a580f285b2"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",
@@ -44850,6 +47250,11 @@
       "sha256": "eb737f7d253228e18d656b5e35ac4168a69a9bae40a92473e485d4a2f575ad34"
     },
     {
+      "path": "scripts/goal0007_expected.py",
+      "bytes": 5647,
+      "sha256": "3ddf3039056745af09b2b21a4341a34281735f96c53178827a7193997482dd54"
+    },
+    {
       "path": "scripts/goal0022_expected.py",
       "bytes": 4029,
       "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
@@ -46053,6 +48458,11 @@
       "path": "tests/goal0006/test_corpus_differential.py",
       "bytes": 2685,
       "sha256": "f198a849651f43369ed86c5a45193514eda1396ca63299b46ddefbcf3a4d41df"
+    },
+    {
+      "path": "tests/goal0007/test_corpus_differential.py",
+      "bytes": 2556,
+      "sha256": "76a4ff45f2e47530dee87856c869d2c4ca7b9ba77e933da0742f97ad786ccc7c"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
