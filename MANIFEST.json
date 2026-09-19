@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9943,
+  "file_count": 9946,
   "files": [
     {
       "path": ".envrc",
@@ -946,13 +946,13 @@
     },
     {
       "path": "goals/0008-asynchronous-exceptions-and-stack-observability.md",
-      "bytes": 9446,
-      "sha256": "fcc5ced495b3630056abcde3e1e18247d799e07003f31926aeffe696b24ae105"
+      "bytes": 11832,
+      "sha256": "4d2e69d90d983c5315146e1993c7f5b0c81b90d33525967582b6580df98df756"
     },
     {
       "path": "goals/0009-scheduler-capabilities-mvars-throwto.md",
-      "bytes": 9393,
-      "sha256": "3d3556aed32cd13060b65ff5baa1e87a079779208f926d30ba8b82eb1bb21ca8"
+      "bytes": 9391,
+      "sha256": "146f993312e0fa46e3b2d0681f4427996dd37f18e3d74b20e722f691ce8f62a8"
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
@@ -1022,7 +1022,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3439,
-      "sha256": "3a93e14f70fa6fc470a98b99118fc31e5943a6429ee7960a6a0c0a113b884082"
+      "sha256": "4170a6d8416c4c145b2c76d5c127a89ff31e7086f13facd14ba304b4ecac8412"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -45495,6 +45495,11 @@
       "sha256": "03e5575136ba25c6c8e6e4260e7e1ed1072a27472f41a43188f976a580f285b2"
     },
     {
+      "path": "oracle/0008/AC-STATUS.md",
+      "bytes": 3908,
+      "sha256": "9fbf93b9bd4a6a65e9c1ba250b9633a60e72a9e62d22468c9fcee6c840d77c8d"
+    },
+    {
       "path": "oracle/0008/evidence/2026-09-19-reconciliation-gate/README.md",
       "bytes": 432,
       "sha256": "100cfb704cfeed791950cd489d4bd8e04c88d401fc3c2f70bd42a0d3d77998f3"
@@ -45503,6 +45508,16 @@
       "path": "oracle/0008/evidence/2026-09-19-reconciliation-gate/make-ready.log",
       "bytes": 484973,
       "sha256": "571844104eeb56b93059a31b0647bb94664b2536976edbeeb8e24fb8f3df0f74"
+    },
+    {
+      "path": "oracle/0008/evidence/2026-09-20-completion-gate/README.md",
+      "bytes": 387,
+      "sha256": "ce29a93c7773a6edc3b166fc729ce9f659bf4e1872cc5520f16019f1c5bdf320"
+    },
+    {
+      "path": "oracle/0008/evidence/2026-09-20-completion-gate/make-ready.log",
+      "bytes": 485423,
+      "sha256": "a11965e14c717028ed11905e1ee786fa8b07f2ca0ea934c2f91c44758d8ad433"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",
@@ -48071,8 +48086,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12178,
-      "sha256": "0d5d6757d023087389a6e381bd2e5653e05e49451b03af581cb73249ea7392ef"
+      "bytes": 12204,
+      "sha256": "12655656ea3a6b815af18692c27f7f87aaa7c9683a338c9dc90fb890132be652"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48281,8 +48296,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 21867,
-      "sha256": "5af2263fa329cdb067bed67e785829f4d1ddd14b224df83c92c97b431d7b1092"
+      "bytes": 22191,
+      "sha256": "544e7705a5c3cb225b81dd4b651e61705352f3daec862bc877088e71d418d35d"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -1,6 +1,6 @@
 # Goal 0008 — Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** RTS semantics implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -144,22 +144,53 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+**Status: complete.** Nine of nine criteria met at the signing pin `d9158387`
+(tree `327b720486c16732483bdd385f5149619afcdb88`). Authoritative evidence is
+`oracle/0008/AC-STATUS.md`. The green gate is
+`oracle/0008/evidence/2026-09-20-completion-gate/make-ready.log`
+(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+
+- **Outcome:** nine of nine criteria met. Async requests are a FIFO on the
+  fiber, delivered only from the dispatcher when the freeze mask permits, and
+  an interrupted thunk is published as an `ApStack` rather than replayed.
+- **Prerequisite commits/artifacts verified:** Goal 0007 complete at
+  `5d139ba4` (`oracle/0007/AC-STATUS.md`). Reconciliation evidence:
+  `oracle/0008/evidence/2026-09-19-reconciliation-gate/`.
+- **Initial active-goal commit:** `ee862fe8` "Activate Goal 0008."
+- **Final commit:** the commit carrying this record. Signing pin: `d9158387`.
+- **Commits:** `ee862fe8` through `d9158387`.
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0008-INTERFACE-MAP.md`,
+  `docs/testing/GOAL-0008-FREEZE.md`. Acceptance criteria section
+  byte-identical to activation (sha256 prefix `c0a8b3d470c5d446`, heading
+  included).
+- **Delegated runs, branches, budgets, and integration verdicts:** implemented
+  on `master`. No push.
+- **Independent reviewer and findings:** read-only review of `e5f7d05e` found
+  CRITICAL resume-snap, frame-order, second `ApStack` entry, and `blockedOn`
+  gaps. Repairs landed in `d9158387` before the green gate. Tag `review-1334`
+  remains current; ready log reports review not due (18 commits since).
+- **Exact commands and results:** `make ready` inside `nix develop --offline`
+  (non-login shell) at `d9158387`: spikes, `make check` (including
+  `goal0008-tests`: `Ran 3 tests in 0.091s`, OK; e2e SelfCheck 55 lines),
+  review-status, resources. Log cited above.
+- **Positive/negative/regression/differential/stress tests:** `AsyncCheck`
+  110 cases (mask matrix, competing requests, death records, ApStack update,
+  non-allocating yield); forbidden-API scanner with a planted
+  `Thread.currentThread().interrupt()` control.
+- **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
+  `SHA256SUMS` at the signing pin. STACK-006 expectations were not edited.
+- **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
+  502.5 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** `0008-ready1` ran on a dirty tree and
+  is not signing evidence. The signing run is `0008-ready2`.
+- **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
+- **Architecture/security/licensing decisions:** no new ADR; no new dependency.
+  Java interruption is not Haskell delivery (ADR 0004, ADR 0013).
+- **Target-defined/unsupported behavior introduced:** catch/raise/async remain
+  RTS-only. `noDuplicate#` is single-entry `ApStack`, not a JSTG primop.
+- **Remaining uncertainty:** synchronous `throwTo` sender blocking and
+  multi-capability scheduling are Goal 0009.
+- **Detached clean-checkout result:** not re-run; the signing-pin `make ready`
+  was on this working tree at `d9158387` with a clean index for tracked paths.
+- **Next permitted goal or remediation:** Goal 0009, status `ready`.

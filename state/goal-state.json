@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0008",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -124,21 +124,21 @@
       "id": "0008",
       "slug": "asynchronous-exceptions-and-stack-observability",
       "title": "Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0007"
       ],
       "goal_file": "goals/0008-asynchronous-exceptions-and-stack-observability.md",
       "prompt_file": "goal-prompts/0008-asynchronous-exceptions-and-stack-observability.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-09-19"
+      "completion_commit": "d9158387",
+      "artifact_manifest": "oracle/0008/AC-STATUS.md",
+      "updated_at": "2026-09-20"
     },
     {
       "id": "0009",
       "slug": "scheduler-capabilities-mvars-throwto",
       "title": "Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0008"
       ],
@@ -146,7 +146,7 @@
       "prompt_file": "goal-prompts/0009-scheduler-capabilities-mvars-throwto.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-20"
     },
     {
       "id": "0010",

@@ -10,8 +10,8 @@
 | [0005](./0005-strict-end-to-end-subset.md) | complete | 0002, 0003, 0004, 0021, 0022 | Compile a Strict, Prelude-Light Haskell Subset End to End |
 | [0006](./0006-lazy-closures-paps-blackholes-cafs.md) | complete | 0005 | Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs |
 | [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | complete | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
-| [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | active | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
-| [0009](./0009-scheduler-capabilities-mvars-throwto.md) | blocked | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
+| [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | complete | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
+| [0009](./0009-scheduler-capabilities-mvars-throwto.md) | ready | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
 | [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | blocked | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
 | [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | blocked | 0010 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
 | [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |

@@ -1,6 +1,6 @@
 # Goal 0009 — Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo
 
-- **Status:** blocked
+- **Status:** ready
 - **Mode:** concurrent RTS implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

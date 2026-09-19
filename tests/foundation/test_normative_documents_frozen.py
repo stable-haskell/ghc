@@ -232,7 +232,12 @@ NORMATIVE_DOCS = {
     # 2026-09-19: activation re-pin: status ready->active only. Acceptance
     # criteria byte-identical (sha256 prefix c0a8b3d470c5d446, heading included).
     # Was 86d6f421359016ac (freeze/ready).
-    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "8242cb3b81d9401b",
+    # 2026-09-20: completion (freeze section 7 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # c0a8b3d470c5d446, heading included, at ee862fe8 and here).
+    # Was 8242cb3b81d9401b (activation).
+    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "bfe06bceee4a2aec",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
