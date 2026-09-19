@@ -1,6 +1,6 @@
 # Goal 0007 — Productionize the Explicit Stack and Synchronous Exception Semantics
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** RTS implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

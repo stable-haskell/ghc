@@ -210,11 +210,12 @@ NORMATIVE_DOCS = {
     # Was 55512b1c4bdebd2b (activation).
     "goals/0006-lazy-closures-paps-blackholes-cafs.md": "80a6e8f902cbbc54",
     # 2026-09-19: Goal 0007 freeze and interface map, before activation.
-    # Goal file status is ready; criteria as written. Re-pin on activation
-    # with the acceptance-criteria section byte-identical.
+    # Was 14f8e2e4ac338fa3 (status ready). Activation re-pin: status line
+    # only. Acceptance criteria byte-identical (sha256 prefix e9d2cf57f6969c74,
+    # heading included).
     "docs/testing/GOAL-0007-FREEZE.md": "0ff59cbee749e41c",
     "docs/architecture/GOAL-0007-INTERFACE-MAP.md": "bc0d17daa830e23a",
-    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "14f8e2e4ac338fa3",
+    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "daf31072d9ab7b8a",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

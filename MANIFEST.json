@@ -931,8 +931,8 @@
     },
     {
       "path": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
-      "bytes": 9174,
-      "sha256": "f79a406952ecca706817242b63124aab8dda0a557d0985327b0a79a60c9a1bea"
+      "bytes": 9175,
+      "sha256": "1574e21430f8f00da0ff5506c3e3bc4224653a9d23338fa9145c928493f0edd7"
     },
     {
       "path": "goals/0008-asynchronous-exceptions-and-stack-observability.md",
@@ -1011,8 +1011,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3437,
-      "sha256": "b8dd794db293dc6a48fb49b62af6be1782e09f4e7ded77ca2981fdc8a5530e69"
+      "bytes": 3438,
+      "sha256": "2b93d34a32b2d89ce5437722b04d2f0faa6c28a04cd0ec3b566246adeb5c90b9"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -45551,8 +45551,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12146,
-      "sha256": "f5f29687b0676a4170958dc4aa457ca0d37d3626322a84556313571094ef3572"
+      "bytes": 12149,
+      "sha256": "2e3bf0306b95dc2042647fd047ecf493b05fea9da4b69263125a3874e76337cd"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -45761,8 +45761,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 20707,
-      "sha256": "c5b383adc6774cf12df77c0ac941dca40126ae4ec4b0cbb84eb9ea4dc99471e4"
+      "bytes": 20752,
+      "sha256": "2401a93bce152dab0b1361709f829b580f34d39a113099dd8d83ce241b3744e9"
     },
     {
       "path": "tests/foundation/test_oracle.py",

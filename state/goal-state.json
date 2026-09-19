@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0007",
   "goals": [
     {
       "id": "0000",
@@ -110,7 +110,7 @@
       "id": "0007",
       "slug": "explicit-stack-and-synchronous-exceptions",
       "title": "Productionize the Explicit Stack and Synchronous Exception Semantics",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0006"
       ],

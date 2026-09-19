@@ -9,7 +9,7 @@
 | [0004](./0004-jvm-bytecode-backend-kernel.md) | complete | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |
 | [0005](./0005-strict-end-to-end-subset.md) | complete | 0002, 0003, 0004, 0021, 0022 | Compile a Strict, Prelude-Light Haskell Subset End to End |
 | [0006](./0006-lazy-closures-paps-blackholes-cafs.md) | complete | 0005 | Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs |
-| [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | ready | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
+| [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | active | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
 | [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | blocked | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
 | [0009](./0009-scheduler-capabilities-mvars-throwto.md) | blocked | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
 | [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | blocked | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
