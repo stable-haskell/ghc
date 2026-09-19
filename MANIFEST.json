@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9932,
+  "file_count": 9934,
   "files": [
     {
       "path": ".envrc",
@@ -525,6 +525,11 @@
       "sha256": "5ec8fee1de9dc14e25081edeadb7ac6da23b5d1f622ef18803ea7b89337e777d"
     },
     {
+      "path": "docs/architecture/GOAL-0008-INTERFACE-MAP.md",
+      "bytes": 5323,
+      "sha256": "e81cee6d32dd81964e0392b334cdf9e19df10d1e6d54a2ab730c0a4795dea6ba"
+    },
+    {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
       "bytes": 5495,
       "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
@@ -708,6 +713,11 @@
       "path": "docs/testing/GOAL-0007-FREEZE.md",
       "bytes": 4467,
       "sha256": "a96ed9b96cc50e9ff6d4215fe89272733237b6b9815df3203bb6e00ff1e9014b"
+    },
+    {
+      "path": "docs/testing/GOAL-0008-FREEZE.md",
+      "bytes": 4953,
+      "sha256": "66a9bd63aa4c31bf49d371f7982a7b59746c26e3d82687c56cbf407549416aa9"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -48231,8 +48241,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 21076,
-      "sha256": "95fe89ff52e8f122f909120088cce78510ad6162501d31af91a7350579ea7d01"
+      "bytes": 21667,
+      "sha256": "aa9b770581032085d3ec467bed3b5f5b3348b627fd439f69aec9c7f3812dbd35"
     },
     {
       "path": "tests/foundation/test_oracle.py",

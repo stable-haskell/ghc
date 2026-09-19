@@ -90,6 +90,10 @@ NORMATIVE_FILES = (
     # before activation (GOAL-0007-FREEZE.md section 7).
     "docs/testing/GOAL-0007-FREEZE.md",
     "goals/0007-explicit-stack-and-synchronous-exceptions.md",
+    # 2026-09-19: Goal 0008's freeze and the goal itself, added with the freeze
+    # before activation (GOAL-0008-FREEZE.md section 7).
+    "docs/testing/GOAL-0008-FREEZE.md",
+    "goals/0008-asynchronous-exceptions-and-stack-observability.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -221,6 +225,11 @@ NORMATIVE_DOCS = {
     # a44221554f79fea4, heading included, at 12eeb84d and here).
     # Was daf31072d9ab7b8a (activation).
     "goals/0007-explicit-stack-and-synchronous-exceptions.md": "be2928e95f7d7d8a",
+    # 2026-09-19: Goal 0008 freeze and interface map, before activation.
+    # Goal file status ready; criteria as written.
+    "docs/testing/GOAL-0008-FREEZE.md": "23a2e9e0df6e7eec",
+    "docs/architecture/GOAL-0008-INTERFACE-MAP.md": "382644d37f57215c",
+    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "86d6f421359016ac",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
