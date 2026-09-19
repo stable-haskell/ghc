@@ -2196,8 +2196,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
-      "bytes": 1052,
-      "sha256": "b351191aaf9881334507a80c96ecbf2176f43a698695ecdd05a50fd7dabd980f"
+      "bytes": 1133,
+      "sha256": "5ae893c6547b20d3a04ba291ef55d1d9aa2c005592c8ff147ecda02e5f24cbe2"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",

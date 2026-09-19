@@ -3,7 +3,8 @@ package ghcjvm.rts;
 
 /**
  * UNDERFLOW frame linking stack segments (Goal 0007). The reference under
- * the Info is a {@link Fiber.SavedSegment}. Return and unwind restore it.
+ * the Info is a {@link Fiber.SavedSegment}. {@link Fiber#reserve} spills into
+ * a new segment when the current one is full; return and unwind restore it.
  */
 public final class UnderflowFrame extends Code {
   private UnderflowFrame() {}
