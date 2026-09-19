@@ -67,6 +67,7 @@ public final class AsyncHarness {
     if (!req.markDelivered()) {
       return f.fault("double delivery of " + req);
     }
+    f.clearBlockForAsync();
     f.deliveringAsync = true;
     f.raised = req.exception;
     record("deliver " + req + " at " + site + " mask=" + f.mask);

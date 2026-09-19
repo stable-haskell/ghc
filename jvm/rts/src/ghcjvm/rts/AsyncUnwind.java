@@ -2,20 +2,23 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
  * Asynchronous RAISE walk (Goal 0008 raiseAsync).
  *
- * <p>Frames above each {@code <update>} are packaged into an {@link ApStack}
- * and published as the thunk's indirection so the body is not replayed.
- * Catch and mask frames behave as in the synchronous walk.
+ * <p>Before the walk, the current instruction pointer and live registers are
+ * packaged as a resume snap so they are not unique Java-local state. Frames
+ * above each {@code <update>} become an {@link ApStack} restored bottom-first.
  */
 public final class AsyncUnwind {
   private AsyncUnwind() {}
 
   public static int run(Fiber f) {
     List<ApStack.FrameSnap> accum = new ArrayList<>();
+    // Suspend f.next + live registers first (spike Machine.unwind).
+    accum.add(f.resumeSnap());
     while (f.stackDepthRefs() > 0) {
       Info top = f.peekTopInfo();
       if (top == null || top.code == null) {
@@ -25,18 +28,18 @@ public final class AsyncUnwind {
         return top.code.unwind(f);
       }
       if (top == MaskFrame.frame()) {
-        int st = top.code.unwind(f);
-        if (st != Abi.RAISE) {
-          return st;
-        }
+        // Copy the restore frame into the suspended computation, then apply it
+        // to the exceptional continuation still on the stack below.
+        accum.add(f.snapAndPop(top));
         continue;
       }
       if (top == ThunkUpdate.frame()) {
         f.popR(); // Info
         Object raw = f.popR();
         if (raw instanceof Thunk thunk) {
-          ApStack ap = new ApStack(new ArrayList<>(accum));
-          thunk.publishApStack(ap);
+          List<ApStack.FrameSnap> chunk = new ArrayList<>(accum);
+          Collections.reverse(chunk); // bottom-first
+          thunk.publishApStack(new ApStack(chunk));
           accum.clear();
         }
         continue;
@@ -51,6 +54,9 @@ public final class AsyncUnwind {
       accum.add(f.snapAndPop(top));
     }
     f.deliveringAsync = false;
+    if (f.asyncHarness != null) {
+      f.asyncHarness.noteDeath(f);
+    }
     return f.uncaught();
   }
 }

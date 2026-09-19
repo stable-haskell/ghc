@@ -20,18 +20,18 @@ public final class Dispatcher {
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
+          if (f.checking && f.next != null) {
+            String violation = f.liveExtentViolation(f.next);
+            if (violation != null) {
+              return f.fault("live extent: " + violation);
+            }
+          }
           int delivered = pollAsync(f, "block");
           if (delivered >= 0) {
             status = delivered;
             continue;
           }
           Info i = f.next;
-          if (f.checking) {
-            String violation = f.liveExtentViolation(i);
-            if (violation != null) {
-              return f.fault("live extent: " + violation);
-            }
-          }
           status = i.code.run(i.label, f);
         }
         case Abi.RETURN -> {
@@ -42,6 +42,12 @@ public final class Dispatcher {
           // The scheduler of this version resumes the same fiber.
           f.yields++;
           f.resetFuel();
+          if (f.checking && f.next != null) {
+            String violation = f.liveExtentViolation(f.next);
+            if (violation != null) {
+              return f.fault("live extent: " + violation);
+            }
+          }
           int delivered = pollAsync(f, "yield");
           status = delivered >= 0 ? delivered : Abi.CONTINUE;
         }
@@ -113,6 +119,7 @@ public final class Dispatcher {
     }
     f.deliveringAsync = true;
     f.raised = req.exception;
+    f.clearBlockForAsync();
     return Abi.RAISE;
   }
 }

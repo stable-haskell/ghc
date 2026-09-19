@@ -243,6 +243,15 @@ public final class Fiber {
     return (Info) rs[rsp - 1];
   }
 
+  /** Resume snap for async packaging: current {@link #next} plus live registers. */
+  ApStack.FrameSnap resumeSnap() {
+    long[] words = w.clone();
+    Object[] refs = new Object[r.length + 1];
+    System.arraycopy(r, 0, refs, 0, r.length);
+    refs[r.length] = next;
+    return new ApStack.FrameSnap(AsyncResume.frame(), words, refs);
+  }
+
   public int stackDepthWords() {
     return committedW + wsp;
   }
@@ -310,9 +319,26 @@ public final class Fiber {
     return pending.pollFirst();
   }
 
+  void clearBlockForAsync() {
+    if (blockedOn instanceof Thunk thunk) {
+      thunk.dropWaiterForAsync(this);
+    }
+    blockedOn = null;
+  }
+
   /** Package-private stack peeks for async unwind packaging. */
   Info peekTopInfo() {
     return topInfo();
+  }
+
+  void popFrameSlots(Info info) {
+    popR();
+    for (int i = 0; i < info.refSlots; i++) {
+      popR();
+    }
+    for (int i = 0; i < info.wordSlots; i++) {
+      popW();
+    }
   }
 
   ApStack.FrameSnap snapAndPop(Info info) {

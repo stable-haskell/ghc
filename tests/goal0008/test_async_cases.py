@@ -34,31 +34,43 @@ class AsyncCases(unittest.TestCase):
         self.assertTrue(any(ln.startswith("async-cases ") for ln in r.stdout.splitlines()), r.stdout)
 
 
-class ForbiddenApi(unittest.TestCase):
-    FORBIDDEN = (
+def scan_java(roots) -> list[str]:
+    needles = (
         "Thread.interrupt(",
+        ".interrupt()",
         "Thread.interrupted(",
+        ".interrupted()",
         "Thread.stop(",
+        ".stop(",
         "Thread.suspend(",
+        ".suspend(",
         "Thread.resume(",
+        ".resume(",
     )
+    hits: list[str] = []
+    for root in roots:
+        for path in Path(root).rglob("*.java"):
+            text = path.read_text(encoding="utf-8")
+            for needle in needles:
+                if needle in text:
+                    hits.append(f"{path}:{needle}")
+    return hits
 
+
+class ForbiddenApi(unittest.TestCase):
     def test_rts_and_compiler_forbid_java_interrupt_delivery(self) -> None:
-        roots = [ROOT / "jvm" / "rts" / "src", ROOT / "jvm" / "compiler" / "src"]
-        hits: list[str] = []
-        for root in roots:
-            for path in root.rglob("*.java"):
-                text = path.read_text(encoding="utf-8")
-                for needle in self.FORBIDDEN:
-                    if needle in text:
-                        hits.append(f"{path.relative_to(ROOT)}:{needle}")
+        hits = scan_java([ROOT / "jvm" / "rts" / "src", ROOT / "jvm" / "compiler" / "src"])
         self.assertEqual(hits, [], "forbidden Java interrupt API in production sources: " + "; ".join(hits))
 
     def test_scanner_sees_a_planted_hit(self) -> None:
-        plant = "Thread.interrupt("
-        self.assertIn(plant, self.FORBIDDEN)
-        # Control: the needle list is load-bearing.
-        self.assertTrue(any("interrupt" in n for n in self.FORBIDDEN))
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            plant = Path(td) / "Plant.java"
+            plant.write_text("class Plant { void m() { Thread.currentThread().interrupt(); } }\n", encoding="utf-8")
+            hits = scan_java([td])
+            self.assertTrue(any(".interrupt()" in h or "Thread.interrupt(" in h for h in hits), hits)
+
 
 
 if __name__ == "__main__":

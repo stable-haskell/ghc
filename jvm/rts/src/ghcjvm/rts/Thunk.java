@@ -120,14 +120,7 @@ public final class Thunk {
   public int enter(Fiber f) {
     int s = (int) STATE.getAcquire(this);
     if (s == INDIRECTION) {
-      Object p = payload;
-      if (p instanceof ApStack ap) {
-        f.next = ap.entry();
-        f.r[0] = null;
-        return Abi.CONTINUE;
-      }
-      f.r[0] = p;
-      return Abi.RETURN;
+      return enterIndirectee(f, payload);
     }
     if (s == BLACKHOLE) {
       return parkWaiter(f);
@@ -244,8 +237,7 @@ public final class Thunk {
     if (s == INDIRECTION) {
       dropWaiter(f);
       f.blockedOn = null;
-      f.r[0] = payload;
-      return Abi.RETURN;
+      return enterIndirectee(f, payload);
     }
     if (s == UNEVALUATED) {
       dropWaiter(f);
@@ -260,8 +252,7 @@ public final class Thunk {
     if (again == INDIRECTION) {
       dropWaiter(f);
       f.blockedOn = null;
-      f.r[0] = payload;
-      return Abi.RETURN;
+      return enterIndirectee(f, payload);
     }
     if (again == UNEVALUATED) {
       dropWaiter(f);
@@ -269,6 +260,20 @@ public final class Thunk {
       return Abi.ENTER;
     }
     return Abi.BLOCK;
+  }
+
+  private int enterIndirectee(Fiber f, Object p) {
+    if (p instanceof ApStack ap) {
+      f.next = ap.entry();
+      f.r[0] = null;
+      return Abi.CONTINUE;
+    }
+    f.r[0] = p;
+    return Abi.RETURN;
+  }
+
+  void dropWaiterForAsync(Fiber f) {
+    dropWaiter(f);
   }
 
   private void dropWaiter(Fiber f) {

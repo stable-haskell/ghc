@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Resume frame packaged into an {@link ApStack} so {@code Fiber.next} and
+ * live registers are not left only in Java locals during async unwind.
+ */
+public final class AsyncResume extends Code {
+  private AsyncResume() {}
+
+  private static final AsyncResume CODE = new AsyncResume();
+  private static final Info FRAME =
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<async-resume>", 0, 0, Abi.REGISTER_CAPACITY, Abi.REGISTER_CAPACITY + 1);
+
+  public static Info frame() {
+    return FRAME;
+  }
+
+  @Override
+  public int run(int label, Fiber f) {
+    f.popR();
+    Object next = f.popR();
+    Object[] regs = new Object[Abi.REGISTER_CAPACITY];
+    for (int i = Abi.REGISTER_CAPACITY - 1; i >= 0; i--) {
+      regs[i] = f.popR();
+    }
+    for (int i = Abi.REGISTER_CAPACITY - 1; i >= 0; i--) {
+      f.w[i] = f.popW();
+    }
+    System.arraycopy(regs, 0, f.r, 0, regs.length);
+    if (next instanceof Info info) {
+      f.next = info;
+      return Abi.CONTINUE;
+    }
+    return f.fault("async resume without an Info");
+  }
+
+  @Override
+  public int unwind(Fiber f) {
+    f.popFrameSlots(FRAME);
+    return Abi.RAISE;
+  }
+
+  @Override
+  public Info info(int label) {
+    return FRAME;
+  }
+}

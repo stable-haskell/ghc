@@ -14,6 +14,7 @@ public final class ApStack {
   /** Captured frames, bottom-first (restored in order). */
   private final List<FrameSnap> frames;
   private final Info entry;
+  private boolean entered;
 
   public ApStack(List<FrameSnap> frames) {
     this.frames = List.copyOf(frames);
@@ -44,6 +45,10 @@ public final class ApStack {
   private final class Enter extends Code {
     @Override
     public int run(int label, Fiber f) {
+      if (entered) {
+        return f.fault("ApStack entered twice");
+      }
+      entered = true;
       for (FrameSnap snap : frames) {
         if (!f.reserve(snap.words.length, snap.refs.length + 1)) {
           return f.reserveFailed();
