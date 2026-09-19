@@ -1,6 +1,6 @@
 # Goal 0007 — Productionize the Explicit Stack and Synchronous Exception Semantics
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** RTS implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -145,22 +145,62 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+**Status: complete.** Nine of nine criteria met at the signing pin `5d139ba4`
+(tree `7e1f8d2217aa5d8a8c67d634886820b53fdbcd72`). Authoritative evidence is
+`oracle/0007/AC-STATUS.md`. The green gate is
+`oracle/0007/evidence/2026-09-19-completion-gate/make-ready.log`
+(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+
+- **Outcome:** nine of nine criteria met. Segmented stacks spill through
+  `UnderflowFrame`, synchronous `RAISE` unwinds every frame kind, logical
+  `stackOverflow` is catchable from `reserve`, and the 80-program differential
+  corpus matches native stdout at `-O0` and `-O1`, as cited in
+  `oracle/0007/AC-STATUS.md`.
+- **Prerequisite commits/artifacts verified:** Goal 0006 complete at
+  `184075da` (`oracle/0006/AC-STATUS.md`). Reconciliation evidence:
+  `oracle/0007/evidence/2026-09-19-reconciliation-gate/`.
+- **Initial active-goal commit:** `12eeb84d` "Activate Goal 0007."
+- **Final commit:** the commit carrying this record. Signing pin: `5d139ba4`.
+- **Commits:** `12eeb84d` through `5d139ba4`.
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0007-INTERFACE-MAP.md`,
+  `docs/testing/GOAL-0007-FREEZE.md`. Acceptance criteria section
+  byte-identical to activation (sha256 prefix `a44221554f79fea4`, heading
+  included).
+- **Delegated runs, branches, budgets, and integration verdicts:** stack and
+  corpus slices integrated onto `master` after worktree gates. No push.
+- **Independent reviewer and findings:** adversarial review of the pre-repair
+  tip found CRITICAL codegen `FAULT` on failed `reserve` (must `RAISE`), plus
+  catch/`raised` and uncaught-summary gaps. Repairs in `9e02ec9b` /
+  `5d139ba4`. Tag `review-1334` remains current; ready log reports review not
+  due (11 commits since).
+- **Exact commands and results:** `make ready` inside `nix develop --offline`
+  (non-login shell) at `5d139ba4`: spikes, `make check` (including
+  `goal0007-tests`: 80 programs, `Ran 2 tests in 105.678s`, OK;
+  `goal0006-tests` OK; e2e SelfCheck 55 lines), review-status, resources.
+  Log cited above.
+- **Positive/negative/regression/differential/stress tests:** SelfCheck 55
+  lines including RAISE-through-underflow and AC3 limit-bypass control;
+  `tests/goal0007/test_corpus_differential.py`; Goal 0005/0006 suites green
+  in the same `make check`.
+- **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
+  `SHA256SUMS` at the signing pin.
+- **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
+  508.9 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** earlier ready attempts on pre-repair
+  tips (ready3–ready5) are superseded by this signing-pin gate after the
+  RAISE/codegen repair. Non-login `bash -c` used throughout to keep the FFI
+  clang path inside the Nix shell.
+- **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
+- **Architecture/security/licensing decisions:** no new ADR; no new dependency.
+  Haskell exceptions remain `HsException`, not `Throwable`.
+- **Target-defined/unsupported behavior introduced:** catch/raise are RTS-only
+  in this goal (no Haskell `catch` in the differential corpus). Oversized
+  single `reserve` may grow one segment past `INITIAL_STACK` while still
+  respecting the profile limit.
+- **Remaining uncertainty:** asynchronous delivery and three-state masking are
+  Goal 0008. Multi-capability scheduling and synchronous `throwTo` rendezvous
+  are Goal 0009.
+- **Detached clean-checkout result:** not re-run; the signing-pin `make ready`
+  was on this working tree at `5d139ba4` with a clean index for tracked paths.
+- **Next permitted goal or remediation:** Goal 0008, status `ready`.

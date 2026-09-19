@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0007",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -110,21 +110,21 @@
       "id": "0007",
       "slug": "explicit-stack-and-synchronous-exceptions",
       "title": "Productionize the Explicit Stack and Synchronous Exception Semantics",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0006"
       ],
       "goal_file": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
       "prompt_file": "goal-prompts/0007-explicit-stack-and-synchronous-exceptions.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
+      "completion_commit": "5d139ba4",
+      "artifact_manifest": "oracle/0007/AC-STATUS.md",
       "updated_at": "2026-09-19"
     },
     {
       "id": "0008",
       "slug": "asynchronous-exceptions-and-stack-observability",
       "title": "Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0007"
       ],
@@ -132,7 +132,7 @@
       "prompt_file": "goal-prompts/0008-asynchronous-exceptions-and-stack-observability.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-19"
     },
     {
       "id": "0009",

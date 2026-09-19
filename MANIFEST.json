@@ -931,13 +931,13 @@
     },
     {
       "path": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
-      "bytes": 9175,
-      "sha256": "1574e21430f8f00da0ff5506c3e3bc4224653a9d23338fa9145c928493f0edd7"
+      "bytes": 11991,
+      "sha256": "14af77d972bb375913e317e2db8f87bd541ad58b8922e88a0a473c7d17c6b33e"
     },
     {
       "path": "goals/0008-asynchronous-exceptions-and-stack-observability.md",
-      "bytes": 9447,
-      "sha256": "8faaaa3ed8fe5954da99b9f01bd071681e5d83d9c8739d5bc112089584b01ab5"
+      "bytes": 9445,
+      "sha256": "6aaa33e282e9642f683d2ecdf8581e78eaba6ea53a45969c33d8ce0c8b66a1f1"
     },
     {
       "path": "goals/0009-scheduler-capabilities-mvars-throwto.md",
@@ -1012,7 +1012,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3438,
-      "sha256": "2b93d34a32b2d89ce5437722b04d2f0faa6c28a04cd0ec3b566246adeb5c90b9"
+      "sha256": "2ef7920ebc18909731b6cfda61358586642daf92fb75adae31a19f2f7f70b53b"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -48006,8 +48006,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12149,
-      "sha256": "2e3bf0306b95dc2042647fd047ecf493b05fea9da4b69263125a3874e76337cd"
+      "bytes": 12175,
+      "sha256": "455117ef3c5e6fd7243e71849d199639ea9f67fc738dafd222cd333c6a787ed4"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48216,8 +48216,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 20752,
-      "sha256": "2401a93bce152dab0b1361709f829b580f34d39a113099dd8d83ce241b3744e9"
+      "bytes": 21076,
+      "sha256": "95fe89ff52e8f122f909120088cce78510ad6162501d31af91a7350579ea7d01"
     },
     {
       "path": "tests/foundation/test_oracle.py",

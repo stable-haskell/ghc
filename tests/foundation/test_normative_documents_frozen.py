@@ -211,11 +211,16 @@ NORMATIVE_DOCS = {
     "goals/0006-lazy-closures-paps-blackholes-cafs.md": "80a6e8f902cbbc54",
     # 2026-09-19: Goal 0007 freeze and interface map, before activation.
     # Was 14f8e2e4ac338fa3 (status ready). Activation re-pin: status line
-    # only. Acceptance criteria byte-identical (sha256 prefix e9d2cf57f6969c74,
+    # only. Acceptance criteria byte-identical (sha256 prefix a44221554f79fea4,
     # heading included).
     "docs/testing/GOAL-0007-FREEZE.md": "0ff59cbee749e41c",
     "docs/architecture/GOAL-0007-INTERFACE-MAP.md": "bc0d17daa830e23a",
-    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "daf31072d9ab7b8a",
+    # 2026-09-19: completion (freeze section 7 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # a44221554f79fea4, heading included, at 12eeb84d and here).
+    # Was daf31072d9ab7b8a (activation).
+    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "be2928e95f7d7d8a",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
