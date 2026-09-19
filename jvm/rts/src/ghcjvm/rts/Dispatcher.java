@@ -58,6 +58,12 @@ public final class Dispatcher {
         case Abi.FAULT -> {
           return Abi.FAULT;
         }
+        case Abi.RAISE -> {
+          if (f.stackDepthRefs() == 0) {
+            return f.uncaught();
+          }
+          status = f.topInfo().code.unwind(f);
+        }
         default -> {
           return f.fault("status " + status + " is not implemented by this ABI version");
         }

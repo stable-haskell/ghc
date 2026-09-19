@@ -43,7 +43,14 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Pap",
       "ghcjvm/rts/Apply",
       "ghcjvm/rts/ApplyFrame",
-      "ghcjvm/rts/CafRegistry");
+      "ghcjvm/rts/CafRegistry",
+      "ghcjvm/rts/HsException",
+      "ghcjvm/rts/CatchFrame",
+      "ghcjvm/rts/MaskFrame",
+      "ghcjvm/rts/UnderflowFrame",
+      "ghcjvm/rts/ProfileFrame",
+      "ghcjvm/rts/CaptureFrame",
+      "ghcjvm/rts/StackCapture");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

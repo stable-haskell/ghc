@@ -21,4 +21,21 @@ public abstract class Code {
 
   /** The descriptor of block {@code label}. */
   public abstract Info info(int label);
+
+  /**
+   * Pop this frame during {@link Abi#RAISE}. The default pops the Info and
+   * its declared slots and keeps unwinding. A handler returns
+   * {@link Abi#CONTINUE} with {@code f.next} set.
+   */
+  public int unwind(Fiber f) {
+    Info i = f.topInfo();
+    f.popR();
+    for (int k = 0; k < i.wordSlots; k++) {
+      f.popW();
+    }
+    for (int k = 0; k < i.refSlots; k++) {
+      f.popR();
+    }
+    return Abi.RAISE;
+  }
 }

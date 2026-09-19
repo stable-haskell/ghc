@@ -24,6 +24,12 @@ public final class Stop extends Code {
   }
 
   @Override
+  public int unwind(Fiber f) {
+    f.popR();
+    return f.uncaught();
+  }
+
+  @Override
   public Info info(int label) {
     throw new IllegalArgumentException("the stop frame's Info depends on its results; use Stop.frame");
   }

@@ -156,6 +156,25 @@ public final class Thunk {
     return state;
   }
 
+  /**
+   * Synchronous unwind of an UPDATE frame (Goal 0007). CAS
+   * {@link #BLACKHOLE} back to {@link #UNEVALUATED} and wake waiters so they
+   * retry enter. A lost CAS means the thunk was already published.
+   */
+  public void revertBlackhole() {
+    if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
+      return;
+    }
+    @SuppressWarnings("unchecked")
+    List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
+    if (ws != null) {
+      for (Fiber w : ws) {
+        w.blockedOn = null;
+        w.r[0] = this;
+      }
+    }
+  }
+
   /** Litmus L4: owner-death revert BLACKHOLE → UNEVALUATED (ADR 0013). */
   boolean revertOwnerDeathForTest() {
     return STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED);

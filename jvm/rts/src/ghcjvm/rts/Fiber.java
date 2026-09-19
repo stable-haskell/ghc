@@ -52,6 +52,12 @@ public final class Fiber {
   /** When set, the dispatcher checks the live extent before every block. */
   public final boolean checking;
 
+  /** 0 unmasked, 1 masked. Restored by mask and catch frames, not by a Java local. */
+  public int mask;
+
+  /** The exception being unwound, or null. Not a {@link Throwable}. */
+  public HsException raised;
+
   private String fault;
 
   public Fiber(long fuel, int stackLimit, boolean checking) {
@@ -159,6 +165,26 @@ public final class Fiber {
     return Abi.FAULT;
   }
 
+  /** Start a synchronous unwind. Does not throw. */
+  public int raise(HsException ex) {
+    raised = ex;
+    return Abi.RAISE;
+  }
+
+  /**
+   * End an unwind that found no handler. Keeps a stack-limit message if
+   * {@link #reserve} already recorded one.
+   */
+  public int uncaught() {
+    String tag = raised == null ? "none" : raised.tag();
+    if (fault == null) {
+      fault = "uncaught " + tag;
+    } else if (!fault.contains("uncaught")) {
+      fault = fault + "; uncaught " + tag;
+    }
+    return Abi.FAULT;
+  }
+
   public String faultMessage() {
     return fault;
   }
@@ -191,5 +217,35 @@ public final class Fiber {
     }
     rhw = rsp;
     return null;
+  }
+
+  /**
+   * Deterministic frame trace (Goal 0007). One line per explicit frame,
+   * top first: {@code name wordSlots w refSlots r}. No identity hashes.
+   */
+  public String stackSummary() {
+    StringBuilder sb = new StringBuilder();
+    int r = rsp;
+    int w = wsp;
+    while (r > 0) {
+      Object top = rs[r - 1];
+      if (!(top instanceof Info info) || info.code == null) {
+        break;
+      }
+      r--;
+      if (r < info.refSlots || w < info.wordSlots) {
+        break;
+      }
+      sb.append(info.name)
+          .append(' ')
+          .append(info.wordSlots)
+          .append('w')
+          .append(info.refSlots)
+          .append('r')
+          .append('\n');
+      r -= info.refSlots;
+      w -= info.wordSlots;
+    }
+    return sb.toString();
   }
 }

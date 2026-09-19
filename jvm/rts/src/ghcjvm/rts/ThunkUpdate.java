@@ -20,6 +20,16 @@ public final class ThunkUpdate extends Code {
   }
 
   @Override
+  public int unwind(Fiber f) {
+    f.popR();
+    Object raw = f.popR();
+    if (raw instanceof Thunk thunk) {
+      thunk.revertBlackhole();
+    }
+    return Abi.RAISE;
+  }
+
+  @Override
   public int run(int label, Fiber f) {
     Object result = f.r[0];
     f.popR(); // this Info

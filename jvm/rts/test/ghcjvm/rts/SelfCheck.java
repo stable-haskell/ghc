@@ -50,6 +50,7 @@ public final class SelfCheck {
     shapes();
     linkOrder();
     thunkEnter();
+    syncFrames();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -172,6 +173,18 @@ public final class SelfCheck {
     check("loader: Apply is on the runtime allowlist", apply == null, String.valueOf(apply));
     String applyFrame = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.ApplyFrame")));
     check("loader: ApplyFrame is on the runtime allowlist", applyFrame == null, String.valueOf(applyFrame));
+    boolean framesOk = true;
+    StringBuilder bad = new StringBuilder();
+    for (String cn : new String[] {
+        "HsException", "CatchFrame", "MaskFrame", "UnderflowFrame", "ProfileFrame", "CaptureFrame", "StackCapture"
+    }) {
+      String rej = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts." + cn)));
+      if (rej != null) {
+        framesOk = false;
+        bad.append(cn).append('=').append(rej).append(';');
+      }
+    }
+    check("loader: Goal 0007 frames are on the runtime allowlist", framesOk, bad.toString());
   }
 
   private static boolean refused(String text) {
@@ -462,6 +475,120 @@ public final class SelfCheck {
     check("apply: ApplyFrame.word exists",
         ApplyFrame.word() != null && ApplyFrame.word().kind == Abi.RETURN_POINT,
         String.valueOf(ApplyFrame.word()));
+  }
+
+  private static void syncFrames() {
+    TakesException handler = new TakesException();
+    handler.self = Info.block(handler, 0, Abi.FUNCTION, "handler", 0, 1, 0, 0);
+    Fiber caught = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    caught.pushInfo(Stop.frame(0, 0));
+    caught.mask = 1;
+    CatchFrame.push(caught, handler.self, 0);
+    caught.next = new Raiser(new HsException(HsException.USER, "payload")).self;
+    int caughtStatus = Dispatcher.run(caught);
+    check("catch: unwind delivers the exception and restores the mask",
+        caughtStatus == Abi.DONE && handler.saw && handler.maskSeen == 0 && caught.mask == 0,
+        "status " + caughtStatus + " saw=" + handler.saw + " mask=" + handler.maskSeen);
+
+    Fiber masked = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    masked.pushInfo(Stop.frame(0, 0));
+    masked.mask = 1;
+    MaskFrame.push(masked, 0);
+    masked.next = new Raiser(new HsException(HsException.USER, null)).self;
+    int maskStatus = Dispatcher.run(masked);
+    check("mask: unwind restores the previous mask",
+        maskStatus == Abi.FAULT && masked.mask == 0 && masked.faultMessage().contains("uncaught user"),
+        "status " + maskStatus + " mask=" + masked.mask + " " + masked.faultMessage());
+
+    Thunk thunk = new Thunk(Info.block(new Done(), 0, Abi.THUNK, "t", 0, 0, 0, 0));
+    check("update: claim succeeds", thunk.tryClaimForTest(), "claim");
+    Fiber update = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    update.pushInfo(Stop.frame(0, 0));
+    update.reserve(0, 2);
+    update.pushR(thunk);
+    update.pushInfo(ThunkUpdate.frame());
+    update.next = new Raiser(new HsException(HsException.USER, null)).self;
+    int updateStatus = Dispatcher.run(update);
+    check("update: unwind reverts the black hole",
+        updateStatus == Abi.FAULT && thunk.stateAcquire() == Thunk.UNEVALUATED,
+        "status " + updateStatus + " state=" + thunk.stateAcquire());
+
+    Fiber overflow = new Fiber(Abi.DEFAULT_FUEL, 4, false);
+    overflow.pushInfo(Stop.frame(0, 0));
+    overflow.reserve(0, 8);
+    overflow.next = new Raiser(new HsException(HsException.STACK_OVERFLOW, null)).self;
+    int overflowStatus = Dispatcher.run(overflow);
+    String overflowMsg = String.valueOf(overflow.faultMessage());
+    check("overflow: uncaught stackOverflow keeps the stack-limit message",
+        overflowStatus == Abi.FAULT
+            && overflowMsg.contains("stack limit exceeded")
+            && overflowMsg.contains("uncaught stackOverflow"),
+        overflowMsg);
+
+    Fiber trace = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    trace.pushInfo(Stop.frame(0, 1));
+    CaptureFrame.push(trace);
+    ProfileFrame.push(trace, "Main.hs:1");
+    String first = StackCapture.format(trace);
+    String second = StackCapture.format(trace);
+    check("capture: two walks are identical and name the frames",
+        first.equals(second)
+            && first.contains("<profile> 0w1r\n")
+            && first.contains("<capture> 0w0r\n")
+            && first.contains("<stop> 0w0r\n")
+            && !first.contains("@"),
+        first);
+
+    Fiber apply = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    apply.pushInfo(Stop.frame(0, 0));
+    apply.reserve(1, 1);
+    apply.pushW(99);
+    apply.pushInfo(ApplyFrame.word());
+    apply.next = new Raiser(new HsException(HsException.USER, null)).self;
+    int applyStatus = Dispatcher.run(apply);
+    check("apply: unwind pops the surplus argument and does not apply it",
+        applyStatus == Abi.FAULT && apply.stackDepthWords() == 0 && apply.w[0] == 0,
+        "status " + applyStatus + " words=" + apply.stackDepthWords() + " w0=" + apply.w[0]);
+  }
+
+  /** Returns {@link Abi#RAISE}. */
+  private static final class Raiser extends Code {
+    private final HsException ex;
+    private final Info self;
+
+    Raiser(HsException ex) {
+      this.ex = ex;
+      this.self = Info.block(this, 0, Abi.FUNCTION, "raise", 0, 0, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return f.raise(ex);
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Sees the exception in {@code r[0]} and the restored mask. */
+  private static final class TakesException extends Code {
+    Info self;
+    boolean saw;
+    int maskSeen = -1;
+
+    @Override
+    public int run(int label, Fiber f) {
+      saw = f.r[0] instanceof HsException ex && HsException.USER.equals(ex.tag());
+      maskSeen = f.mask;
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
   }
 
   /** Returns {@link Abi#ENTER}; {@code r[0]} already holds the target. */
