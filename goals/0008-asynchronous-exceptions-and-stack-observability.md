@@ -1,6 +1,6 @@
 # Goal 0008 — Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** RTS semantics implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

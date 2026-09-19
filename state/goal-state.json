@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0008",
   "goals": [
     {
       "id": "0000",
@@ -124,7 +124,7 @@
       "id": "0008",
       "slug": "asynchronous-exceptions-and-stack-observability",
       "title": "Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0007"
       ],

@@ -229,7 +229,10 @@ NORMATIVE_DOCS = {
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0008-FREEZE.md": "23a2e9e0df6e7eec",
     "docs/architecture/GOAL-0008-INTERFACE-MAP.md": "382644d37f57215c",
-    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "86d6f421359016ac",
+    # 2026-09-19: activation re-pin: status ready->active only. Acceptance
+    # criteria byte-identical (sha256 prefix c0a8b3d470c5d446, heading included).
+    # Was 86d6f421359016ac (freeze/ready).
+    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "8242cb3b81d9401b",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
