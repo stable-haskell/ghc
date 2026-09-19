@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9936,
+  "file_count": 9942,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 20870,
-      "sha256": "f41fe173564e650e4fc6b1fe20a1dac05e579b794bef07c18281d98375027196"
+      "bytes": 21166,
+      "sha256": "9a00f9f9244e9cfc005d49c7e9f8fc31a87ffd75a184323cf92d62134dd5970e"
     },
     {
       "path": "README.md",
@@ -2091,8 +2091,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
-      "bytes": 3009,
-      "sha256": "8967b926e27ea649bc8454eb068d312d549c49866841390ca2180c32741bf747"
+      "bytes": 3236,
+      "sha256": "1a3ab3daca84b156233fd90c668b9f4b6ee2f94e989b87fbddf8cdd7e64302d1"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/ApStack.java",
+      "bytes": 1672,
+      "sha256": "5e211803f8ccb042872e92a474a9488e57006351a51ddde2ed86abe0ec17475f"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Apply.java",
@@ -2103,6 +2108,21 @@
       "path": "jvm/rts/src/ghcjvm/rts/ApplyFrame.java",
       "bytes": 1377,
       "sha256": "e941b6b0032d58fa1075fa758ec4de948fdd2c5063ae8726eaf844c708484f8e"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/AsyncHarness.java",
+      "bytes": 2102,
+      "sha256": "7d9072377d90b7220d069c69ff3d3ecfcebde15153246e6cf2892886138768bf"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/AsyncReq.java",
+      "bytes": 1053,
+      "sha256": "686965261b4df11fa74feb6cebfa92c93e015a8dcfc03a2eef75155910266cd3"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/AsyncUnwind.java",
+      "bytes": 1533,
+      "sha256": "f0f6d31a899cc21db43e2d4791f65a78b99ab11f842d92591b484ab6eea11573"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
@@ -2116,8 +2136,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CatchFrame.java",
-      "bytes": 1208,
-      "sha256": "28580e6daddcbcd1f04334b0d9adbd62f381d3d675bc16b61374dac18e2fabed"
+      "bytes": 1267,
+      "sha256": "3688ef6c6dbca2dae4222d827f1a339c95624d58d388307bc1ae632a9e817523"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Code.java",
@@ -2131,13 +2151,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-      "bytes": 2307,
-      "sha256": "519cfaafa02b9146f7a0bdfe43f2448da341a15c09ddc0cf7926d5ec3ab5f612"
+      "bytes": 3731,
+      "sha256": "15ce2a1d19a75facf9b79e2ceccb2605cc8103897d66f100364f35157aed1c94"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 10675,
-      "sha256": "f767b51eb60f1cfef4e28831fea6efd5ad5325024832e9f380d616eac02b2b4b"
+      "bytes": 12182,
+      "sha256": "c3698194bda3876186df10ce6d7da2400ff64663c4d62c4a8b80882b17420c93"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
@@ -2161,8 +2181,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 7249,
-      "sha256": "e07e359d11883fb2cda5f904e53b2d1bcf8f8347b076dff4255e15a5af49b352"
+      "bytes": 7306,
+      "sha256": "90d60f249f4e1e42b5d02d7e6f98b9da65335e6ab33d630c086a7ab51bb5fefb"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
@@ -2196,13 +2216,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 8269,
-      "sha256": "942430c432fcbd056718dc133cb1fd4fafca93c38f39558d2927fe1cd53df424"
+      "bytes": 8676,
+      "sha256": "61055e92b0a52ce1ad3e9c400a76a22765f7f337f278f8e67ed5bf8bf3f35d72"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
-      "bytes": 1239,
-      "sha256": "6a52b8aefb96ecb6843b09948fad4dc5c407b46af336a620757687855389afa9"
+      "bytes": 1422,
+      "sha256": "8b8b998cda6b549cfa1659f2ec9ac59811c3f4dbcfd9fb902bb022d9ba87fe92"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
@@ -2213,6 +2233,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
       "bytes": 940,
       "sha256": "a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/AsyncCheck.java",
+      "bytes": 10419,
+      "sha256": "807add706027f5f356c94b6f98b0da4965c53ec81c5fa7fb86c3df614f81b6ca"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/LitmusCheck.java",
@@ -48513,6 +48538,11 @@
       "path": "tests/goal0007/test_corpus_differential.py",
       "bytes": 2556,
       "sha256": "76a4ff45f2e47530dee87856c869d2c4ca7b9ba77e933da0742f97ad786ccc7c"
+    },
+    {
+      "path": "tests/goal0008/test_async_cases.py",
+      "bytes": 2270,
+      "sha256": "8c5678745683ab3126c3d12a13c174a76431c00be1ec6df7430ce0b1f11f9158"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

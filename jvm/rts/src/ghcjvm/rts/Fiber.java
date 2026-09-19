@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.ArrayDeque;
 import java.util.Arrays;
 
 /**
@@ -15,6 +16,9 @@ import java.util.Arrays;
  * <p>Live extent: at every safe point, reference slots above the stack pointer
  * and registers that hold no current argument or result are null. Popping and
  * {@link #takeR} clear the slot they read.
+ *
+ * <p>Pending async requests (Goal 0008) are a FIFO deque delivered only at
+ * semantic safe points when {@link #mask} permits.
  */
 public final class Fiber {
   /** Word-lane registers. */
@@ -59,11 +63,28 @@ public final class Fiber {
   /** When set, the dispatcher checks the live extent before every block. */
   public final boolean checking;
 
-  /** 0 unmasked, 1 masked. Restored by mask and catch frames, not by a Java local. */
+  /**
+   * Masking state: {@link Abi#UNMASKED}, {@link Abi#MASKED_INTERRUPTIBLE}, or
+   * {@link Abi#MASKED_UNINTERRUPTIBLE}. Restored by mask and catch frames.
+   */
   public int mask;
 
   /** The exception being unwound, or null. Not a {@link Throwable}. */
   public HsException raised;
+
+  /** True while an asynchronous delivery is unwinding (raiseAsync). */
+  public boolean deliveringAsync;
+
+  /**
+   * When set, the next dispatcher safe-point poll skips delivery so a catch
+   * handler runs with the exception before another request is considered.
+   */
+  public boolean skipAsyncPoll;
+
+  /** Optional harness that records delivery events; null in production runs. */
+  public AsyncHarness asyncHarness;
+
+  private final ArrayDeque<AsyncReq> pending = new ArrayDeque<>();
 
   private String fault;
 
@@ -268,8 +289,43 @@ public final class Fiber {
 
   /** Start a synchronous unwind. Does not throw. */
   public int raise(HsException ex) {
+    deliveringAsync = false;
     raised = ex;
     return Abi.RAISE;
+  }
+
+  void enqueueAsync(AsyncReq req) {
+    pending.addLast(req);
+  }
+
+  boolean hasPendingAsync() {
+    return !pending.isEmpty();
+  }
+
+  int pendingAsyncCount() {
+    return pending.size();
+  }
+
+  AsyncReq pollAsync() {
+    return pending.pollFirst();
+  }
+
+  /** Package-private stack peeks for async unwind packaging. */
+  Info peekTopInfo() {
+    return topInfo();
+  }
+
+  ApStack.FrameSnap snapAndPop(Info info) {
+    long[] words = new long[info.wordSlots];
+    Object[] refs = new Object[info.refSlots];
+    popR(); // Info
+    for (int i = info.refSlots - 1; i >= 0; i--) {
+      refs[i] = popR();
+    }
+    for (int i = info.wordSlots - 1; i >= 0; i--) {
+      words[i] = popW();
+    }
+    return new ApStack.FrameSnap(info, words, refs);
   }
 
   /**

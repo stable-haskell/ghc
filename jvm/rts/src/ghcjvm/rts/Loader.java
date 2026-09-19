@@ -50,7 +50,9 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/UnderflowFrame",
       "ghcjvm/rts/ProfileFrame",
       "ghcjvm/rts/CaptureFrame",
-      "ghcjvm/rts/StackCapture");
+      "ghcjvm/rts/StackCapture",
+      "ghcjvm/rts/ApStack",
+      "ghcjvm/rts/AsyncReq");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

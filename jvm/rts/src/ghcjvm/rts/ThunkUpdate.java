@@ -21,6 +21,10 @@ public final class ThunkUpdate extends Code {
 
   @Override
   public int unwind(Fiber f) {
+    if (f.deliveringAsync) {
+      // Async packaging is owned by AsyncUnwind; this path is sync-only.
+      return f.fault("UPDATE sync unwind entered during async delivery");
+    }
     f.popR();
     Object raw = f.popR();
     if (raw instanceof Thunk thunk) {

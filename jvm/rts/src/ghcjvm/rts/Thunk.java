@@ -105,13 +105,28 @@ public final class Thunk {
   }
 
   /**
+   * Publish an {@link ApStack} as the thunk result after asynchronous
+   * interruption (Goal 0008). Waiters wake exactly once; the body is not
+   * reverted to {@link #UNEVALUATED}.
+   */
+  public void publishApStack(ApStack ap) {
+    publish(ap);
+  }
+
+  /**
    * Enter this thunk on {@code f}. Convention: the thunk reference is in
    * {@code f.r[0]} on {@link Abi#ENTER}. Returns the next dispatcher status.
    */
   public int enter(Fiber f) {
     int s = (int) STATE.getAcquire(this);
     if (s == INDIRECTION) {
-      f.r[0] = payload;
+      Object p = payload;
+      if (p instanceof ApStack ap) {
+        f.next = ap.entry();
+        f.r[0] = null;
+        return Abi.CONTINUE;
+      }
+      f.r[0] = p;
       return Abi.RETURN;
     }
     if (s == BLACKHOLE) {

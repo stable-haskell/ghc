@@ -39,6 +39,8 @@ public final class CatchFrame extends Code {
     f.mask = (int) f.popW();
     f.r[0] = f.raised;
     f.raised = null;
+    f.deliveringAsync = false;
+    f.skipAsyncPoll = true;
     f.next = handler;
     return Abi.CONTINUE;
   }
