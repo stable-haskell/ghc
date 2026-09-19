@@ -43,7 +43,7 @@ public final class Apply {
   /** Force {@code thunk}, then apply the word argument to the result. */
   private static int enterThenApplyWord(Fiber f, Thunk thunk, long w) {
     if (!f.reserve(1, 2)) {
-      return Abi.FAULT;
+      return f.reserveFailed();
     }
     f.pushW(w);
     f.pushInfo(ApplyFrame.word());
@@ -54,7 +54,7 @@ public final class Apply {
   /** Force {@code thunk}, then apply the reference argument to the result. */
   private static int enterThenApplyRef(Fiber f, Thunk thunk, Object arg) {
     if (!f.reserve(0, 3)) {
-      return Abi.FAULT;
+      return f.reserveFailed();
     }
     f.pushR(arg);
     f.pushInfo(ApplyFrame.ref());

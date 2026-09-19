@@ -187,7 +187,7 @@ public final class Thunk {
 
   private int beginEvaluation(Fiber f) {
     if (!f.reserve(0, 2)) {
-      return Abi.FAULT;
+      return f.reserveFailed();
     }
     f.pushR(this);
     f.pushInfo(ThunkUpdate.frame());

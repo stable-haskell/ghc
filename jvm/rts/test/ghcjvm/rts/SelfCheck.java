@@ -515,15 +515,49 @@ public final class SelfCheck {
 
     Fiber overflow = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     overflow.pushInfo(Stop.frame(0, 0));
-    overflow.reserve(0, 8);
-    overflow.next = new Raiser(new HsException(HsException.STACK_OVERFLOW, null)).self;
+    TakesException ovHandler = new TakesException();
+    ovHandler.expectTag = HsException.STACK_OVERFLOW;
+    ovHandler.self = Info.block(ovHandler, 0, Abi.FUNCTION, "ov-handler", 0, 1, 0, 0);
+    CatchFrame.push(overflow, ovHandler.self, 0);
+    overflow.next = new Reserver(8).self;
     int overflowStatus = Dispatcher.run(overflow);
-    String overflowMsg = String.valueOf(overflow.faultMessage());
+    check("overflow: catch observes stackOverflow from reserve",
+        overflowStatus == Abi.DONE && ovHandler.saw,
+        "status " + overflowStatus + " saw=" + ovHandler.saw + " " + overflow.faultMessage());
+
+    Fiber uncaughtOv = new Fiber(Abi.DEFAULT_FUEL, 4, false);
+    uncaughtOv.pushInfo(Stop.frame(0, 0));
+    uncaughtOv.next = new Reserver(8).self;
+    int uncaughtStatus = Dispatcher.run(uncaughtOv);
+    String uncaughtMsg = String.valueOf(uncaughtOv.faultMessage());
     check("overflow: uncaught stackOverflow keeps the stack-limit message",
-        overflowStatus == Abi.FAULT
-            && overflowMsg.contains("stack limit exceeded")
-            && overflowMsg.contains("uncaught stackOverflow"),
-        overflowMsg);
+        uncaughtStatus == Abi.FAULT
+            && uncaughtMsg.contains("stack limit exceeded")
+            && uncaughtMsg.contains("uncaught stackOverflow"),
+        uncaughtMsg);
+
+    Fiber segments = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    segments.pushInfo(Stop.frame(0, 0));
+    boolean spilled = false;
+    for (int i = 0; i < Abi.INITIAL_STACK + 8; i++) {
+      long framesBefore = segments.framesPushed;
+      if (!segments.reserve(0, 1)) {
+        check("segment: fill without overflow", false, segments.faultMessage());
+        break;
+      }
+      if (segments.framesPushed > framesBefore) {
+        spilled = true;
+        break;
+      }
+      segments.pushR("pad");
+    }
+    check("segment: filling spills into a second segment",
+        spilled && segments.segmentCount() >= 2,
+        "spilled=" + spilled + " count=" + segments.segmentCount());
+    int restored = UnderflowFrame.frame().code.run(0, segments);
+    check("segment: underflow restores the previous segment",
+        restored == Abi.RETURN && segments.segmentCount() == 1,
+        "status " + restored + " count=" + segments.segmentCount());
 
     Fiber trace = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     trace.pushInfo(Stop.frame(0, 1));
@@ -577,12 +611,37 @@ public final class SelfCheck {
     Info self;
     boolean saw;
     int maskSeen = -1;
+    String expectTag = HsException.USER;
 
     @Override
     public int run(int label, Fiber f) {
-      saw = f.r[0] instanceof HsException ex && HsException.USER.equals(ex.tag());
+      saw = f.r[0] instanceof HsException ex && expectTag.equals(ex.tag());
       maskSeen = f.mask;
       return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Calls {@link Fiber#reserve} for {@code refs} slots and returns the failure status. */
+  private static final class Reserver extends Code {
+    private final int refs;
+    private final Info self;
+
+    Reserver(int refs) {
+      this.refs = refs;
+      this.self = Info.block(this, 0, Abi.FUNCTION, "reserve", 0, 0, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (f.reserve(0, refs)) {
+        return f.fault("reserve unexpectedly succeeded");
+      }
+      return f.reserveFailed();
     }
 
     @Override

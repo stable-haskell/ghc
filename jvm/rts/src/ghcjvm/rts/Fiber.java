@@ -6,9 +6,11 @@ import java.util.Arrays;
 /**
  * One Haskell thread's machine state (ADR 0012 section 2).
  *
- * <p>Registers carry arguments and results; the explicit stack carries frames.
- * Both have a word lane ({@code long}) and a reference lane ({@code Object}).
- * {@code Float#} and {@code Double#} travel in the word lane as raw bits.
+ * <p>Registers carry arguments and results; the explicit stack carries frames
+ * in segments of {@link Abi#INITIAL_STACK} slots per lane, linked by
+ * {@link UnderflowFrame} (Goal 0007). Both lanes are {@code long} and
+ * {@code Object}. {@code Float#} and {@code Double#} travel in the word lane
+ * as raw bits.
  *
  * <p>Live extent: at every safe point, reference slots above the stack pointer
  * and registers that hold no current argument or result are null. Popping and
@@ -30,6 +32,9 @@ public final class Fiber {
    * every later push raises it past the slot it writes.
    */
   private int rhw;
+  /** Slots used in previous segments (not counting the current one). */
+  private int committedW;
+  private int committedR;
 
   /** The Info to run next. */
   public Info next;
@@ -73,23 +78,67 @@ public final class Fiber {
   // ---------------------------------------------------------------- stack
 
   /**
+   * A previous segment saved under an {@link UnderflowFrame}. Package-private
+   * so the underflow frame can restore it.
+   */
+  static final class SavedSegment {
+    final long[] ws;
+    final Object[] rs;
+    final int wsp;
+    final int rsp;
+    final int rhw;
+
+    SavedSegment(long[] ws, Object[] rs, int wsp, int rsp, int rhw) {
+      this.ws = ws;
+      this.rs = rs;
+      this.wsp = wsp;
+      this.rsp = rsp;
+      this.rhw = rhw;
+    }
+  }
+
+  /**
    * Make room for {@code words} word slots and {@code refs} reference slots.
-   * Returns false, and records the stack-limit fault, when the limit would be
-   * passed. A block that gets false returns {@link Abi#FAULT}.
+   * Spills into a new segment when the current one is full. Returns false and
+   * raises {@link HsException#STACK_OVERFLOW} when the logical limit would be
+   * passed. A block that gets false should return {@link Abi#RAISE} when
+   * {@link #raised} is non-null, otherwise {@link Abi#FAULT}.
    */
   public boolean reserve(int words, int refs) {
-    int needW = wsp + words;
-    int needR = rsp + refs;
-    if (needW > stackLimit || needR > stackLimit) {
+    int totalW = committedW + wsp + words;
+    int totalR = committedR + rsp + refs;
+    if (totalW > stackLimit || totalR > stackLimit) {
       fault =
           "stack limit exceeded: "
               + stackLimit
               + " slots per lane (word "
-              + needW
+              + totalW
               + ", reference "
-              + needR
+              + totalR
               + ")";
+      raised = new HsException(HsException.STACK_OVERFLOW, null);
       return false;
+    }
+    int needW = wsp + words;
+    int needR = rsp + refs;
+    int seg = Abi.INITIAL_STACK;
+    if (needW <= ws.length && needR <= rs.length) {
+      return true;
+    }
+    // Spill when this segment cannot hold the request within INITIAL_STACK, and
+    // a fresh segment (plus the underflow frame) can. Otherwise grow.
+    if ((needW > seg || needR > seg)
+        && words <= seg
+        && refs + 2 <= seg
+        && (wsp > 0 || rsp > 0)
+        && ws.length <= seg
+        && rs.length <= seg) {
+      spillSegment();
+      needW = wsp + words;
+      needR = rsp + refs;
+      if (needW <= ws.length && needR <= rs.length) {
+        return true;
+      }
     }
     if (needW > ws.length) {
       ws = Arrays.copyOf(ws, grow(ws.length, needW));
@@ -98,6 +147,32 @@ public final class Fiber {
       rs = Arrays.copyOf(rs, grow(rs.length, needR));
     }
     return true;
+  }
+
+  private void spillSegment() {
+    SavedSegment prev = new SavedSegment(ws, rs, wsp, rsp, rhw);
+    committedW += wsp;
+    committedR += rsp;
+    ws = new long[Abi.INITIAL_STACK];
+    rs = new Object[Abi.INITIAL_STACK];
+    wsp = 0;
+    rsp = 0;
+    rhw = 0;
+    rs[rsp++] = prev;
+    rs[rsp++] = UnderflowFrame.frame();
+    rhw = rsp;
+    framesPushed++;
+  }
+
+  /** Restore the segment under an underflow frame (Goal 0007). */
+  void restoreSegment(SavedSegment prev) {
+    committedW -= prev.wsp;
+    committedR -= prev.rsp;
+    ws = prev.ws;
+    rs = prev.rs;
+    wsp = prev.wsp;
+    rsp = prev.rsp;
+    rhw = prev.rhw;
   }
 
   private int grow(int current, int needed) {
@@ -141,11 +216,30 @@ public final class Fiber {
   }
 
   public int stackDepthWords() {
-    return wsp;
+    return committedW + wsp;
   }
 
   public int stackDepthRefs() {
-    return rsp;
+    return committedR + rsp;
+  }
+
+  /** How many underflow links are below the current segment tip. */
+  int segmentCount() {
+    int n = 1;
+    Object[] walkR = rs;
+    int walkRsp = rsp;
+    while (walkRsp > 0) {
+      Object top = walkR[walkRsp - 1];
+      if (!(top instanceof Info info) || info != UnderflowFrame.frame()) {
+        break;
+      }
+      walkRsp--;
+      SavedSegment prev = (SavedSegment) walkR[walkRsp - 1];
+      n++;
+      walkR = prev.rs;
+      walkRsp = prev.rsp;
+    }
+    return n;
   }
 
   // ------------------------------------------------------------ registers
@@ -169,6 +263,14 @@ public final class Fiber {
   public int raise(HsException ex) {
     raised = ex;
     return Abi.RAISE;
+  }
+
+  /**
+   * Status to return after a failed {@link #reserve}: {@link Abi#RAISE} when
+   * a stack overflow was raised, otherwise {@link Abi#FAULT}.
+   */
+  public int reserveFailed() {
+    return raised != null ? Abi.RAISE : Abi.FAULT;
   }
 
   /**
@@ -222,13 +324,17 @@ public final class Fiber {
   /**
    * Deterministic frame trace (Goal 0007). One line per explicit frame,
    * top first: {@code name wordSlots w refSlots r}. No identity hashes.
+   * Walks underflow links into previous segments.
    */
   public String stackSummary() {
     StringBuilder sb = new StringBuilder();
-    int r = rsp;
-    int w = wsp;
+    summarize(sb, ws, rs, wsp, rsp);
+    return sb.toString();
+  }
+
+  private static void summarize(StringBuilder sb, long[] words, Object[] refs, int w, int r) {
     while (r > 0) {
-      Object top = rs[r - 1];
+      Object top = refs[r - 1];
       if (!(top instanceof Info info) || info.code == null) {
         break;
       }
@@ -243,9 +349,13 @@ public final class Fiber {
           .append(info.refSlots)
           .append('r')
           .append('\n');
+      if (info == UnderflowFrame.frame()) {
+        SavedSegment prev = (SavedSegment) refs[r - 1];
+        summarize(sb, prev.ws, prev.rs, prev.wsp, prev.rsp);
+        return;
+      }
       r -= info.refSlots;
       w -= info.wordSlots;
     }
-    return sb.toString();
   }
 }

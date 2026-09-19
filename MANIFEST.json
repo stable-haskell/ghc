@@ -2086,8 +2086,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Apply.java",
-      "bytes": 2689,
-      "sha256": "f1d966f70fa362b8803849803980343447e4f9d25d66f3cb2c1e24caaa8d491f"
+      "bytes": 2705,
+      "sha256": "2b0ba8c9e754d90e3639bf7f01efe18b8de2ece30431da11d6ff176628b66186"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ApplyFrame.java",
@@ -2126,8 +2126,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 6960,
-      "sha256": "93634893ea76fca690a6a3dbeab84740bfa6f013f22e5c2fefd588f9a9368d70"
+      "bytes": 10254,
+      "sha256": "1c6539beb8c5de7f7449240cd217935884dc18229a3fb2d9c50a39e87a7d0940"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
@@ -2186,8 +2186,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 8261,
-      "sha256": "717960910ed04065509d17120e0b680b7a88608c5d07b621f530cee8f5709acf"
+      "bytes": 8269,
+      "sha256": "942430c432fcbd056718dc133cb1fd4fafca93c38f39558d2927fe1cd53df424"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -2196,8 +2196,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
-      "bytes": 959,
-      "sha256": "8a2940ca5f2069bfc7d0f1c6cf512ff0dc4ffd2c7b31c740ef6afe85d015fef3"
+      "bytes": 1052,
+      "sha256": "b351191aaf9881334507a80c96ecbf2176f43a698695ecdd05a50fd7dabd980f"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
@@ -2216,8 +2216,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 25762,
-      "sha256": "3e884273e3ad659a9a43e52a5a79f58c71170abdd3a4b4832a73f07bd9d63131"
+      "bytes": 27955,
+      "sha256": "3a0b552a18b6abe6173e7ef8239ba9abd27656ecfab86baff9a139e097ce32ae"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -45662,7 +45662,7 @@
     {
       "path": "tests/e2e/test_runtime.py",
       "bytes": 2446,
-      "sha256": "75790efae6815b631bbbc0f2b8e21677f0c5831468a35beae5050205ed078cb1"
+      "sha256": "846da49bca4f1657655d7874be03bd3ca543baab5cfe67cb01f869820593b592"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

@@ -2,9 +2,8 @@
 package ghcjvm.rts;
 
 /**
- * UNDERFLOW frame. The reference under the Info is the previous chunk link.
- * Segment allocation is not yet performed by {@link Fiber}; this frame is
- * the shape the linker will push when a chunk fills.
+ * UNDERFLOW frame linking stack segments (Goal 0007). The reference under
+ * the Info is a {@link Fiber.SavedSegment}. Return and unwind restore it.
  */
 public final class UnderflowFrame extends Code {
   private UnderflowFrame() {}
@@ -16,19 +15,25 @@ public final class UnderflowFrame extends Code {
     return FRAME;
   }
 
-  public static void push(Fiber f, Object previousChunk) {
-    if (!f.reserve(0, 2)) {
-      throw new IllegalStateException(f.faultMessage());
-    }
-    f.pushR(previousChunk);
-    f.pushInfo(FRAME);
-  }
-
   @Override
   public int run(int label, Fiber f) {
     f.popR();
-    f.popR();
+    Object raw = f.popR();
+    if (!(raw instanceof Fiber.SavedSegment prev)) {
+      return f.fault("UNDERFLOW without a SavedSegment");
+    }
+    f.restoreSegment(prev);
     return Abi.RETURN;
+  }
+
+  @Override
+  public int unwind(Fiber f) {
+    f.popR();
+    Object raw = f.popR();
+    if (raw instanceof Fiber.SavedSegment prev) {
+      f.restoreSegment(prev);
+    }
+    return Abi.RAISE;
   }
 
   @Override
