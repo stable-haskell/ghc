@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0006",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -96,21 +96,21 @@
       "id": "0006",
       "slug": "lazy-closures-paps-blackholes-cafs",
       "title": "Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0005"
       ],
       "goal_file": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
       "prompt_file": "goal-prompts/0006-lazy-closures-paps-blackholes-cafs.goal",
-      "completion_commit": null,
-      "artifact_manifest": null,
-      "updated_at": "2026-09-18"
+      "completion_commit": "184075da",
+      "artifact_manifest": "oracle/0006/AC-STATUS.md",
+      "updated_at": "2026-09-19"
     },
     {
       "id": "0007",
       "slug": "explicit-stack-and-synchronous-exceptions",
       "title": "Productionize the Explicit Stack and Synchronous Exception Semantics",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0006"
       ],
@@ -118,7 +118,7 @@
       "prompt_file": "goal-prompts/0007-explicit-stack-and-synchronous-exceptions.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-19"
     },
     {
       "id": "0008",

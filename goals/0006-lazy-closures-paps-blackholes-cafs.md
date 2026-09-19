@@ -1,6 +1,6 @@
 # Goal 0006 — Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** runtime and codegen implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -144,22 +144,63 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+**Status: complete.** Nine of nine criteria met at the signing pin `184075da`
+(tree `7ee1261507cfcca3505db3c12c0ed4b821ca1a7d`). Authoritative evidence is
+`oracle/0006/AC-STATUS.md`. The green gate is
+`oracle/0006/evidence/2026-09-19-completion-gate/make-ready.log`
+(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+
+- **Outcome:** nine of nine criteria met. Sharing, single evaluation under
+  contenders, PAP under/oversaturation, black-hole parking, CAF cells without
+  `<clinit>`, ADR 0013 litmus L1–L5, and 102 differential programs are cited
+  in `oracle/0006/AC-STATUS.md`.
+- **Prerequisite commits/artifacts verified:** Goal 0005 complete at
+  `a1fe744e` (`oracle/0005/AC-STATUS.md`). Reconciliation evidence:
+  `oracle/0006/evidence/2026-09-18-reconciliation-gate/`.
+- **Initial active-goal commit:** `c57a339d` "Activate Goal 0006."
+- **Final commit:** the commit carrying this record. Signing pin: `184075da`.
+- **Commits:** `c57a339d` through `184075da`.
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0006-INTERFACE-MAP.md`,
+  `docs/testing/GOAL-0006-FREEZE.md`, ADR 0013. Goal 0005 freeze §14
+  Revisions 3–4 moved N01/N02; pin `91527fbc78717045`.
+- **Delegated runs, branches, budgets, and integration verdicts:** thunk and
+  PAP slices integrated onto `master` after worktree gates; corpus differential
+  `GATE_DONE exit=0` before integration. No push.
+- **Independent reviewer and findings:** periodic review
+  `oracle/0006/evidence/2026-09-19-periodic-review-af4fa09e/` (0 CRITICAL,
+  6 HIGH, not fit to tag). Repair re-review
+  `oracle/0006/evidence/2026-09-19-periodic-review-eb73bde1/`. HIGHs closed
+  before the green `make check` at tree `4ec7f93a`. Tag `review-1334`.
+- **Exact commands and results:** `make ready` inside `nix develop --offline`
+  (non-login shell) at `184075da`: spikes, `make check` (including
+  `goal0006-tests`: 102 programs, `Ran 2 tests in 169.345s`, OK), review-status
+  (1 commit since `review-1334`, not due), resources. Log cited above.
+- **Positive/negative/regression/differential/stress tests:** SelfCheck 41
+  lines; litmus L1–L5 including concurrent L3 and L5 `<clinit>` plant;
+  `tests/goal0006/test_corpus_differential.py`; Goal 0005 corpus and e2e still
+  green in the same `make check`.
+- **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
+  `SHA256SUMS` at the signing pin (9431 files after the preceding re-pin).
+- **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
+  672.5 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** first `make ready` used a login shell
+  and resolved `clang` to `/usr/bin/clang` (FFI artifact mismatch). Rerun with
+  non-login `bash -c` passed. One `d9c-attribution-probe-check` failure
+  (`test_identity_verification_failure_enriches_exact_proc`) on an earlier
+  `make check` of the same tree passed on retry and in the green ready gate.
+- **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
+- **Architecture/security/licensing decisions:** ADR 0013 accepted (operator
+  D1, 2026-09-18). No new dependency.
+- **Target-defined/unsupported behavior introduced:** non-tail oversaturated
+  calls of local known functions still fail closed at codegen. A bottom CAF
+  is present and reachable from a dead `case` branch (`L01Bottom01`) and is
+  not entered on the success path. CAF evaluation failure is black-hole park,
+  not a separate poison/retry state.
+- **Remaining uncertainty:** selector-thunk shortening (ADR 0013 L6) is
+  optional and not separately implemented. Multi-capability scheduling is
+  Goal 0009. Full segmented-stack productionization of UPDATE/APPLY is
+  Goal 0007.
+- **Detached clean-checkout result:** not re-run; the signing-pin `make ready`
+  was on this working tree at `184075da` with a clean index.
+- **Next permitted goal or remediation:** Goal 0007, status `ready`.

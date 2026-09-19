@@ -199,7 +199,12 @@ NORMATIVE_DOCS = {
     # 2026-09-18: Goal 0006 goal file pinned with the freeze (status ready;
     # criteria as written). Re-pinned at activation with criteria byte-identical
     # (sha256 prefix ce044f90678862ad, heading included). Was aa65ff0c5e87fc62.
-    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "55512b1c4bdebd2b",
+    # 2026-09-19: completion (freeze section 11 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # ce044f90678862ad, heading included, at c57a339d and here).
+    # Was 55512b1c4bdebd2b (activation).
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "80a6e8f902cbbc54",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
