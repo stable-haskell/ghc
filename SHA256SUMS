@@ -8920,6 +8920,9 @@ d66c796f19d44c86775e7bb5b812b8593239c116d00da7502e1c78ad00b28599  oracle/0007/co
 6541ab9bb6e31beea43af8bf41b401962a9e52924732b39183b90c57500ebb5a  oracle/0007/corpus/S05Apply14/CATEGORY
 f0ed21b4dcf266fde3ac26c0edb10f1385220a9b5a8bcb7411947adbed9d3d3d  oracle/0007/corpus/S05Apply14/Main.hs
 37aca7b2057154455d913f86b0bb321aee481856ca7873f4a3a8d64b09983440  oracle/0007/corpus/S05Apply14/S05Apply14.hs
+5400b97cad54f4e1820ae7cb98876a0f8bc9bbc9b78e1adc8d19bbd3f9b8a2d0  oracle/0007/evidence/2026-09-19-corpus-gate/README.md
+59fc7a5bf730fb3360f435f06cd955f18015af18980b736eaea36b9f55f7aa60  oracle/0007/evidence/2026-09-19-corpus-gate/goal0007-tests.log
+c494c342e2bce77cf0c6e4a4bbbe5a33346b9d1cd5017fbfb171ab87e59eedb5  oracle/0007/evidence/2026-09-19-corpus-gate/native-expected-check.log
 c23f8b950d4f3417af0166b3d3bdb51af6e70e368104803994f684c3a99dffad  oracle/0007/evidence/2026-09-19-reconciliation-gate/README.md
 4a2552f15599d83c8aad4d837efed9a20d5070c8b687f15232f61fbdff0da358  oracle/0007/evidence/2026-09-19-reconciliation-gate/make-ready.log
 f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56  oracle/0007/expected/S01Deep01-O0.out
