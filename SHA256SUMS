@@ -9090,6 +9090,8 @@ f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c  oracle/0007/ex
 39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c  oracle/0007/expected/S05Apply13-O1.out
 03e5575136ba25c6c8e6e4260e7e1ed1072a27472f41a43188f976a580f285b2  oracle/0007/expected/S05Apply14-O0.out
 03e5575136ba25c6c8e6e4260e7e1ed1072a27472f41a43188f976a580f285b2  oracle/0007/expected/S05Apply14-O1.out
+100cfb704cfeed791950cd489d4bd8e04c88d401fc3c2f70bd42a0d3d77998f3  oracle/0008/evidence/2026-09-19-reconciliation-gate/README.md
+571844104eeb56b93059a31b0647bb94664b2536976edbeeb8e24fb8f3df0f74  oracle/0008/evidence/2026-09-19-reconciliation-gate/make-ready.log
 35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md
 29f7e8343fbb9a6bc4b9417737e7ab7f701c0b43d3a5500e1be3c73240988aa9  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
 2dd8b26e61596f2c3d119dbcfa9ae25ea981e4cca562eeda29dea1ef328c90e7  oracle/0021/evidence/2026-09-10-completion-gate/REPORT.md
