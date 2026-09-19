@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9929,
+  "file_count": 9932,
   "files": [
     {
       "path": ".envrc",
@@ -43015,6 +43015,11 @@
       "sha256": "aa67a169b0bba217aa0aa88a65346920c84c42447c36ba5f7ea65f422c1fe5d8"
     },
     {
+      "path": "oracle/0007/AC-STATUS.md",
+      "bytes": 3696,
+      "sha256": "7381b933bfa7e3da9b2fe2e670016cc85bdf9675207b8067d32eb505afe0341f"
+    },
+    {
       "path": "oracle/0007/corpus/S01Deep01/ARGS",
       "bytes": 2,
       "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
@@ -44613,6 +44618,16 @@
       "path": "oracle/0007/corpus/S05Apply14/S05Apply14.hs",
       "bytes": 332,
       "sha256": "37aca7b2057154455d913f86b0bb321aee481856ca7873f4a3a8d64b09983440"
+    },
+    {
+      "path": "oracle/0007/evidence/2026-09-19-completion-gate/README.md",
+      "bytes": 387,
+      "sha256": "f5f15c0f4e8daae03e33da81097a8174983808f4b8fe2d37b510972e0bf41597"
+    },
+    {
+      "path": "oracle/0007/evidence/2026-09-19-completion-gate/make-ready.log",
+      "bytes": 484868,
+      "sha256": "8cba81a1b60e51f034eea71e062433a4be01ee292cb207a774970be3e709ce46"
     },
     {
       "path": "oracle/0007/evidence/2026-09-19-corpus-gate/README.md",
