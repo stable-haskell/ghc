@@ -15,12 +15,14 @@ public final class MaskFrame extends Code {
     return FRAME;
   }
 
-  public static void push(Fiber f, int previousMask) {
+  /** Returns false when reserve fails (raised is set). */
+  public static boolean push(Fiber f, int previousMask) {
     if (!f.reserve(1, 1)) {
-      throw new IllegalStateException(f.faultMessage());
+      return false;
     }
     f.pushW(previousMask);
     f.pushInfo(FRAME);
+    return true;
   }
 
   @Override

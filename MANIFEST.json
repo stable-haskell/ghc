@@ -2051,8 +2051,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 83153,
-      "sha256": "79cd3b019aa086100a5c4b9fb2e94362d8cc63102cfb3fbbb91f2db58320daf2"
+      "bytes": 83507,
+      "sha256": "a23329c7d5f75e1695c4d47c1391d01a5c2f2d3e6848c62f726f9d50b8adc1e7"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2101,13 +2101,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CaptureFrame.java",
-      "bytes": 763,
-      "sha256": "760f74c62787eb7b2fa38226c2add6d567b7f33155c7a31aea9a6df1a7780fd9"
+      "bytes": 805,
+      "sha256": "b2eef9fc6bc0f82d286fa6449832453cf512bddc707df637e3d72cdc02e20b7f"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CatchFrame.java",
-      "bytes": 1145,
-      "sha256": "639b0ce0483b1f6f20f854a28462c1e38e2f98b54ce09373b2cdda99c848ba83"
+      "bytes": 1208,
+      "sha256": "28580e6daddcbcd1f04334b0d9adbd62f381d3d675bc16b61374dac18e2fabed"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Code.java",
@@ -2126,8 +2126,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 10254,
-      "sha256": "1c6539beb8c5de7f7449240cd217935884dc18229a3fb2d9c50a39e87a7d0940"
+      "bytes": 10675,
+      "sha256": "f767b51eb60f1cfef4e28831fea6efd5ad5325024832e9f380d616eac02b2b4b"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
@@ -2161,8 +2161,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
-      "bytes": 949,
-      "sha256": "9795b56368cde3f8565c3c0eef24fe98668ede77ac5d23405819deb29f7bb696"
+      "bytes": 991,
+      "sha256": "4d61e1a065dc16c0486291d1e61576bd5eef13d767b619d7b83dc82a4272562d"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
@@ -2171,8 +2171,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ProfileFrame.java",
-      "bytes": 858,
-      "sha256": "7949667dd39f0dfb6aaf25df664dc37778c4ff8640605c5edf9fe5a14a57df66"
+      "bytes": 900,
+      "sha256": "efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/StackCapture.java",
@@ -2216,8 +2216,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 27955,
-      "sha256": "3a0b552a18b6abe6173e7ef8239ba9abd27656ecfab86baff9a139e097ce32ae"
+      "bytes": 29485,
+      "sha256": "64d810e1bee988fbb06ee6e61509de40f491191414b69c92448bc9269491b3bb"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -48081,8 +48081,8 @@
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2446,
-      "sha256": "846da49bca4f1657655d7874be03bd3ca543baab5cfe67cb01f869820593b592"
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",

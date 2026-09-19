@@ -1101,7 +1101,8 @@ final class Codegen {
       cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
       Label ok = cb.newLabel();
       cb.ifne(ok);
-      cb.ldc(Abi.FAULT);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
       cb.ireturn();
       cb.labelBinding(ok);
       for (Ident v : saved) {
@@ -1158,7 +1159,8 @@ final class Codegen {
       cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
       Label ok = cb.newLabel();
       cb.ifne(ok);
-      cb.ldc(Abi.FAULT);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
       cb.ireturn();
       cb.labelBinding(ok);
       cb.aload(1);
@@ -1213,7 +1215,8 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
     Label ok = cb.newLabel();
     cb.ifne(ok);
-    cb.ldc(Abi.FAULT);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -1262,7 +1265,8 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
     Label ok = cb.newLabel();
     cb.ifne(ok);
-    cb.ldc(Abi.FAULT);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {
@@ -1471,7 +1475,8 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
     Label ok = cb.newLabel();
     cb.ifne(ok);
-    cb.ldc(Abi.FAULT);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
     cb.ireturn();
     cb.labelBinding(ok);
     for (Ident v : saved) {

@@ -54,6 +54,8 @@ public final class Fiber {
   public Object blockedOn;
 
   private final int stackLimit;
+  /** Test-only: skip the logical limit so a negative control can grow past it. */
+  private boolean limitDisabledForTest;
   /** When set, the dispatcher checks the live extent before every block. */
   public final boolean checking;
 
@@ -73,6 +75,11 @@ public final class Fiber {
     this.fuelReset = fuel;
     this.stackLimit = stackLimit;
     this.checking = checking;
+  }
+
+  /** Goal 0007 freeze AC3 negative control: grow past the logical limit. */
+  void disableLimitForTest() {
+    limitDisabledForTest = true;
   }
 
   // ---------------------------------------------------------------- stack
@@ -107,7 +114,7 @@ public final class Fiber {
   public boolean reserve(int words, int refs) {
     int totalW = committedW + wsp + words;
     int totalR = committedR + rsp + refs;
-    if (totalW > stackLimit || totalR > stackLimit) {
+    if (!limitDisabledForTest && (totalW > stackLimit || totalR > stackLimit)) {
       fault =
           "stack limit exceeded: "
               + stackLimit
@@ -279,10 +286,15 @@ public final class Fiber {
    */
   public int uncaught() {
     String tag = raised == null ? "none" : raised.tag();
+    String summary = stackSummary();
+    String base = "uncaught " + tag;
+    if (!summary.isEmpty()) {
+      base = base + "\n" + summary;
+    }
     if (fault == null) {
-      fault = "uncaught " + tag;
+      fault = base;
     } else if (!fault.contains("uncaught")) {
-      fault = fault + "; uncaught " + tag;
+      fault = fault + "; " + base;
     }
     return Abi.FAULT;
   }

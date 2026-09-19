@@ -522,8 +522,8 @@ public final class SelfCheck {
     overflow.next = new Reserver(8).self;
     int overflowStatus = Dispatcher.run(overflow);
     check("overflow: catch observes stackOverflow from reserve",
-        overflowStatus == Abi.DONE && ovHandler.saw,
-        "status " + overflowStatus + " saw=" + ovHandler.saw + " " + overflow.faultMessage());
+        overflowStatus == Abi.DONE && ovHandler.saw && overflow.raised == null,
+        "status " + overflowStatus + " saw=" + ovHandler.saw + " raised=" + overflow.raised);
 
     Fiber uncaughtOv = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     uncaughtOv.pushInfo(Stop.frame(0, 0));
@@ -535,6 +535,37 @@ public final class SelfCheck {
             && uncaughtMsg.contains("stack limit exceeded")
             && uncaughtMsg.contains("uncaught stackOverflow"),
         uncaughtMsg);
+
+    Fiber bypass = new Fiber(Abi.DEFAULT_FUEL, 4, false);
+    bypass.disableLimitForTest();
+    check("overflow negative: disabling the limit allows growth past it (host SO remains Main's fault path)",
+        bypass.reserve(0, 64) && bypass.raised == null,
+        bypass.faultMessage());
+
+    Fiber throughSeg = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
+    throughSeg.pushInfo(Stop.frame(0, 0));
+    TakesException segHandler = new TakesException();
+    segHandler.expectTag = HsException.USER;
+    segHandler.self = Info.block(segHandler, 0, Abi.FUNCTION, "seg-handler", 0, 1, 0, 0);
+    CatchFrame.push(throughSeg, segHandler.self, 0);
+    boolean spilledForRaise = false;
+    for (int i = 0; i < Abi.INITIAL_STACK; i++) {
+      long fp = throughSeg.framesPushed;
+      if (!ProfileFrame.push(throughSeg, "pad")) {
+        check("segment raise: unexpected overflow while spilling", false, throughSeg.faultMessage());
+        break;
+      }
+      if (throughSeg.framesPushed > fp + 1) {
+        spilledForRaise = true;
+        break;
+      }
+    }
+    check("segment raise: spill before raise", spilledForRaise, "spilled=" + spilledForRaise);
+    throughSeg.next = new Raiser(new HsException(HsException.USER, null)).self;
+    int throughStatus = Dispatcher.run(throughSeg);
+    check("segment: RAISE through underflow reaches catch",
+        throughStatus == Abi.DONE && segHandler.saw && throughSeg.raised == null,
+        "status " + throughStatus + " saw=" + segHandler.saw);
 
     Fiber segments = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
     segments.pushInfo(Stop.frame(0, 0));

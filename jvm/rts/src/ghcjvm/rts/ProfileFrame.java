@@ -15,12 +15,14 @@ public final class ProfileFrame extends Code {
     return FRAME;
   }
 
-  public static void push(Fiber f, Object label) {
+  /** Returns false when reserve fails (raised is set). */
+  public static boolean push(Fiber f, Object label) {
     if (!f.reserve(0, 2)) {
-      throw new IllegalStateException(f.faultMessage());
+      return false;
     }
     f.pushR(label);
     f.pushInfo(FRAME);
+    return true;
   }
 
   @Override

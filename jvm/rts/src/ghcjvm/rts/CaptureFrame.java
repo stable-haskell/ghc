@@ -12,11 +12,13 @@ public final class CaptureFrame extends Code {
     return FRAME;
   }
 
-  public static void push(Fiber f) {
+  /** Returns false when reserve fails (raised is set). */
+  public static boolean push(Fiber f) {
     if (!f.reserve(0, 1)) {
-      throw new IllegalStateException(f.faultMessage());
+      return false;
     }
     f.pushInfo(FRAME);
+    return true;
   }
 
   @Override

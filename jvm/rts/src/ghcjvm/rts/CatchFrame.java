@@ -16,13 +16,15 @@ public final class CatchFrame extends Code {
     return FRAME;
   }
 
-  public static void push(Fiber f, Info handler, int savedMask) {
+  /** Returns false when reserve fails (raised is set). */
+  public static boolean push(Fiber f, Info handler, int savedMask) {
     if (!f.reserve(1, 2)) {
-      throw new IllegalStateException(f.faultMessage());
+      return false;
     }
     f.pushW(savedMask);
     f.pushR(handler);
     f.pushInfo(FRAME);
+    return true;
   }
 
   @Override
@@ -36,6 +38,7 @@ public final class CatchFrame extends Code {
     Info handler = (Info) f.popR();
     f.mask = (int) f.popW();
     f.r[0] = f.raised;
+    f.raised = null;
     f.next = handler;
     return Abi.CONTINUE;
   }
