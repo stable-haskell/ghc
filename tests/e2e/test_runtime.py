@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import procgroup  # noqa: E402  -- scripts/procgroup.py: a timeout ends the whole process group
 RTS_CLASSES = ROOT / ".build" / "jvm" / "rts"
 TEST_CLASSES = ROOT / ".build" / "jvm" / "rts-test"
-EXPECTED_CHECKS = 54
+EXPECTED_CHECKS = 55
 
 
 def java() -> str:
