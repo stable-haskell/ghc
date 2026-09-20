@@ -102,6 +102,9 @@ NORMATIVE_FILES = (
     # before activation (GOAL-0010-FREEZE.md section 6).
     "docs/testing/GOAL-0010-FREEZE.md",
     "goals/0010-stm-sparks-timers-nio-bound-threads.md",
+    # 2026-09-20: Goal 0011 freeze and the goal itself, before activation.
+    "docs/testing/GOAL-0011-FREEZE.md",
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -272,6 +275,12 @@ NORMATIVE_DOCS = {
     # 18686a1b774463dc, heading included, at daabe52c and here).
     # Was d4b59ef012156142 (activation).
     "goals/0010-stm-sparks-timers-nio-bound-threads.md": "44e50670adca76e2",
+    # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
+    # Goal file status ready; criteria as written.
+    "docs/testing/GOAL-0011-FREEZE.md": "0f891ff509625fdc",
+    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "455cee1880a9e12f",
+    "docs/architecture/GOAL-0011-MEMORDER.md": "f872edcdabd28e3d",
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "f0a71acda2b80c95",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

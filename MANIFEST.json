@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9976,
+  "file_count": 9981,
   "files": [
     {
       "path": ".envrc",
@@ -540,6 +540,16 @@
       "sha256": "064b2c19c014e1c9741393750f3bccc28e778707c4f6d443b3cef3aedc609882"
     },
     {
+      "path": "docs/architecture/GOAL-0011-INTERFACE-MAP.md",
+      "bytes": 1705,
+      "sha256": "9a6d5ba7d47d28c395fce756c04927eb9e13a6276c1be895a36789d7f651cfd3"
+    },
+    {
+      "path": "docs/architecture/GOAL-0011-MEMORDER.md",
+      "bytes": 1016,
+      "sha256": "65949d7aadd0d48afa4fd2a69cee0f4b14ade62afd90db8ca0f0efbd29fabc85"
+    },
+    {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
       "bytes": 5495,
       "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
@@ -738,6 +748,11 @@
       "path": "docs/testing/GOAL-0010-FREEZE.md",
       "bytes": 4080,
       "sha256": "51b2114bfe088d19f3b948edfb6793acdeb4ac5cb9376e487f77e98673adde88"
+    },
+    {
+      "path": "docs/testing/GOAL-0011-FREEZE.md",
+      "bytes": 2509,
+      "sha256": "da4d897780c03940e6eb6400e6bff69a00744f8f23af6d49a1092693d12f7228"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -45655,6 +45670,16 @@
       "sha256": "1e55192ea67b68373d60343255d77e5ec26345e7d0f3d4428f6b855e5054bda9"
     },
     {
+      "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log",
+      "bytes": 486313,
+      "sha256": "fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt",
+      "bytes": 1312,
+      "sha256": "10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e"
+    },
+    {
       "path": "oracle/0021/AC-STATUS.md",
       "bytes": 14215,
       "sha256": "35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90"
@@ -48431,8 +48456,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 24375,
-      "sha256": "f085eeaba77438218f04484f408cf89f31eedead1a129b8e160ff8cfb307f88c"
+      "bytes": 24976,
+      "sha256": "724899589c21c1e535911d61684dbb6c10ea8e50adb691ff897de59cfbe15004"
     },
     {
       "path": "tests/foundation/test_oracle.py",
