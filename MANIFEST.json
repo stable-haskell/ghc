@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9946,
+  "file_count": 9950,
   "files": [
     {
       "path": ".envrc",
@@ -530,6 +530,11 @@
       "sha256": "e81cee6d32dd81964e0392b334cdf9e19df10d1e6d54a2ab730c0a4795dea6ba"
     },
     {
+      "path": "docs/architecture/GOAL-0009-INTERFACE-MAP.md",
+      "bytes": 1883,
+      "sha256": "8518578f13aad6524de7d12c1256aab87935a67779a1aab6c1c00d3eaaff75f7"
+    },
+    {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
       "bytes": 5495,
       "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
@@ -718,6 +723,11 @@
       "path": "docs/testing/GOAL-0008-FREEZE.md",
       "bytes": 4953,
       "sha256": "66a9bd63aa4c31bf49d371f7982a7b59746c26e3d82687c56cbf407549416aa9"
+    },
+    {
+      "path": "docs/testing/GOAL-0009-FREEZE.md",
+      "bytes": 2709,
+      "sha256": "d0ca57140e5966d8104124e65e39c080fc7793d5fa766fa21371e4c8bd7571c1"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -45518,6 +45528,16 @@
       "path": "oracle/0008/evidence/2026-09-20-completion-gate/make-ready.log",
       "bytes": 485423,
       "sha256": "a11965e14c717028ed11905e1ee786fa8b07f2ca0ea934c2f91c44758d8ad433"
+    },
+    {
+      "path": "oracle/0009/evidence/2026-09-20-reconciliation-gate/README.md",
+      "bytes": 382,
+      "sha256": "955b6d1878a1d0f8f91ee921c1b6fe35fccf662345a96a908d84e562f8653fc9"
+    },
+    {
+      "path": "oracle/0009/evidence/2026-09-20-reconciliation-gate/make-ready.log",
+      "bytes": 485397,
+      "sha256": "022de16d9434be0bf754e1f9f35163c1c48124960a99fa37b1dcc3f9a2344f88"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",

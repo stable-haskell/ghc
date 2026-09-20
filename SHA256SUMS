@@ -103,6 +103,7 @@ a8f37af07f4dd5992ecc5b5eab29fe41861ac592ab754dac10bb6988eacbc559  docs/architect
 b20cff65cf816026b72b803f50ec4794fedc690dd9bf1c8b55fd2a2958bf692e  docs/architecture/GOAL-0006-INTERFACE-MAP.md
 5ec8fee1de9dc14e25081edeadb7ac6da23b5d1f622ef18803ea7b89337e777d  docs/architecture/GOAL-0007-INTERFACE-MAP.md
 e81cee6d32dd81964e0392b334cdf9e19df10d1e6d54a2ab730c0a4795dea6ba  docs/architecture/GOAL-0008-INTERFACE-MAP.md
+8518578f13aad6524de7d12c1256aab87935a67779a1aab6c1c00d3eaaff75f7  docs/architecture/GOAL-0009-INTERFACE-MAP.md
 db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1  docs/architecture/GOAL-0022-INTERFACE-MAP.md
 2389d06e4ac537ab48cba00562dcce3f8aa3d891b627a61d2e70cea61f41b2ce  docs/architecture/INVARIANTS.md
 edacdc98ac1e0085efcf078b3cfa642e2fd9df8d238b7f084d1ae79579ebb2d0  docs/architecture/JSTG-V1-DESIGN.md
@@ -141,6 +142,7 @@ c459b95e3d55daaf98602963ceba259154bd6503eec76a76daf8153b55f26c04  docs/testing/G
 ca706fab52f5689b304feac5cae3ae870072506724dbde61f1aa601d3ae43b2a  docs/testing/GOAL-0006-FREEZE.md
 a96ed9b96cc50e9ff6d4215fe89272733237b6b9815df3203bb6e00ff1e9014b  docs/testing/GOAL-0007-FREEZE.md
 66a9bd63aa4c31bf49d371f7982a7b59746c26e3d82687c56cbf407549416aa9  docs/testing/GOAL-0008-FREEZE.md
+d0ca57140e5966d8104124e65e39c080fc7793d5fa766fa21371e4c8bd7571c1  docs/testing/GOAL-0009-FREEZE.md
 dbf32c64ebd082cfb05607f4f742699cf82130d8d14330994846f1f518ce59f1  docs/testing/ORACLE-POLICY.md
 774f6bf10d5a200c4fb8068225dd96e7853ce4c3ebe2d0991e5808cc2f78d1bf  docs/testing/RISK-REGISTER.md
 af3770c606020fd9ad7fd78e440ab1f0e0c4599b44441c5126e9c413f52b0a81  flake.lock
@@ -9101,6 +9103,8 @@ f4ccd05b3271c386ee55d9876c7450012a3b361e5065c09dc22075e38b3cc35c  oracle/0007/ex
 571844104eeb56b93059a31b0647bb94664b2536976edbeeb8e24fb8f3df0f74  oracle/0008/evidence/2026-09-19-reconciliation-gate/make-ready.log
 ce29a93c7773a6edc3b166fc729ce9f659bf4e1872cc5520f16019f1c5bdf320  oracle/0008/evidence/2026-09-20-completion-gate/README.md
 a11965e14c717028ed11905e1ee786fa8b07f2ca0ea934c2f91c44758d8ad433  oracle/0008/evidence/2026-09-20-completion-gate/make-ready.log
+955b6d1878a1d0f8f91ee921c1b6fe35fccf662345a96a908d84e562f8653fc9  oracle/0009/evidence/2026-09-20-reconciliation-gate/README.md
+022de16d9434be0bf754e1f9f35163c1c48124960a99fa37b1dcc3f9a2344f88  oracle/0009/evidence/2026-09-20-reconciliation-gate/make-ready.log
 35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md
 29f7e8343fbb9a6bc4b9417737e7ab7f701c0b43d3a5500e1be3c73240988aa9  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
 2dd8b26e61596f2c3d119dbcfa9ae25ea981e4cca562eeda29dea1ef328c90e7  oracle/0021/evidence/2026-09-10-completion-gate/REPORT.md
