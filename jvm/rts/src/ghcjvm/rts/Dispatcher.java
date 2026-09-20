@@ -39,9 +39,13 @@ public final class Dispatcher {
           status = Abi.CONTINUE;
         }
         case Abi.YIELD -> {
-          // The scheduler of this version resumes the same fiber.
+          // The scheduler of this version resumes the same fiber, unless the
+          // fiber has asked to return the capability (Goal 0009).
           f.yields++;
           f.resetFuel();
+          if (f.yieldToScheduler) {
+            return Abi.YIELD;
+          }
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {

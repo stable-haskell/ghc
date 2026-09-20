@@ -51,6 +51,17 @@ public final class Fiber {
   /** Frames pushed so far; a test observable. */
   public long framesPushed;
 
+  /** Scheduler identity (Goal 0009). Zero until a scheduler assigns one. */
+  public int id;
+  /** Capability index. */
+  public int capId;
+  /** When set, {@link Abi#YIELD} returns to the scheduler instead of resuming. */
+  public boolean yieldToScheduler;
+  /** Test/handshake: fiber still inside an accelerator frame. */
+  public boolean inAccelerator;
+  /** Owning scheduler, or null. */
+  public Scheduler scheduler;
+
   /**
    * When non-null, this fiber is parked on a black-hole wait (Goal 0006
    * deterministic harness). Cleared when woken.

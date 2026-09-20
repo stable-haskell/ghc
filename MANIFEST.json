@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9950,
+  "file_count": 9955,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 21166,
-      "sha256": "9a00f9f9244e9cfc005d49c7e9f8fc31a87ffd75a184323cf92d62134dd5970e"
+      "bytes": 21467,
+      "sha256": "829dcfcd37cb21718b43cb634f28f27f871e0f34624885c95b855b2e843694f6"
     },
     {
       "path": "README.md",
@@ -2145,6 +2145,11 @@
       "sha256": "0371ff9395a2e1a57a7a3becf2f2c97ed306f6811b852d480568a02a6211a0b5"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/Capability.java",
+      "bytes": 389,
+      "sha256": "70b890c51ea0bb96f646685ec6dc42cc69631ca54d15fad393ba69b8d7c793dc"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/CaptureFrame.java",
       "bytes": 805,
       "sha256": "b2eef9fc6bc0f82d286fa6449832453cf512bddc707df637e3d72cdc02e20b7f"
@@ -2200,6 +2205,11 @@
       "sha256": "1fbb1555e39b8ae35fbd7075ba733bccfbc22e8eba9e1545ad220a68687aadbb"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
+      "bytes": 4133,
+      "sha256": "e218388118548ba5a1fe9f03186d8ec1f48c3418d5d14b12b9a26f4296b68e58"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
       "bytes": 4739,
       "sha256": "0b97a7dfcdb615ee2428972328d2b4831091785d8915dc5b2163ff2600937ea9"
@@ -2218,6 +2228,11 @@
       "path": "jvm/rts/src/ghcjvm/rts/ProfileFrame.java",
       "bytes": 900,
       "sha256": "efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
+      "bytes": 4586,
+      "sha256": "feee547c8a45e1dfc07913bdd27315a21cedc9c7e0ae44059d9c4bcb52be1b21"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/StackCapture.java",
@@ -2263,6 +2278,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/LiveExtentScan.java",
       "bytes": 4023,
       "sha256": "6fb72a3f6de7011d03ab1d0248c47845ca306c87c1f2c104a49e9abe1b0a603a"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/SchedCheck.java",
+      "bytes": 4898,
+      "sha256": "cc817cffb054c6c8290b9ea45370bc6394e954fe4079bd6645455d2b7a2970e4"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
@@ -48583,6 +48603,11 @@
       "path": "tests/goal0008/test_async_cases.py",
       "bytes": 2562,
       "sha256": "961a712495d9565fd33c7e3f87ce9d19d0293c4beb86711e206f7f884b2aba6e"
+    },
+    {
+      "path": "tests/goal0009/test_sched.py",
+      "bytes": 1222,
+      "sha256": "449b8d956b80e79acd3d08fd342f179736664a2d9bb0c0d92b3aaaac89575961"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
