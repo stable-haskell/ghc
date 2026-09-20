@@ -976,8 +976,8 @@
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
-      "bytes": 8972,
-      "sha256": "128cdc50df4278823ddeda19d7fe3459db42bb44a8604d1ec339380056edb727"
+      "bytes": 8973,
+      "sha256": "1143e09dbc68a8b9756bb2cb6e0159203f0c00c6847066b3bdb4b8547bc03001"
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
@@ -1041,8 +1041,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3440,
-      "sha256": "54de5fa6e1de9db45d668f5f5b5aeabd942f16de59b6d6765133b9b6b1600521"
+      "bytes": 3441,
+      "sha256": "6379f7e800bdcee10c69bea979c2ddf8d4c4436f91bdfa5f07121df9dd4b3507"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -48161,8 +48161,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12233,
-      "sha256": "ccd1f423c4af28af027aa046d49eff3dbab1ee54c6665bc12d04b0caa32964e4"
+      "bytes": 12236,
+      "sha256": "9f23a194932ea25637dc684cc8bd0cfd2326b33fd1de6292d516d46ecc04d951"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48371,8 +48371,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 23938,
-      "sha256": "59ed9a95fb557aae09032791c1f807b124f5bdf24afcbf84c21d8d79f36cfb82"
+      "bytes": 24043,
+      "sha256": "7bec56a408d3f6537bb33acb4ba6a7a3a728e3bb3da2da98750b3d8116a5a1df"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0010",
   "goals": [
     {
       "id": "0000",
@@ -152,7 +152,7 @@
       "id": "0010",
       "slug": "stm-sparks-timers-nio-bound-threads",
       "title": "Implement STM, Sparks, Timers, NIO I/O, and Bound Threads",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0009"
       ],
