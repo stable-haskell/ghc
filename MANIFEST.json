@@ -2151,8 +2151,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/BoundThread.java",
-      "bytes": 2701,
-      "sha256": "a8cdc621d30acc0d4caacb34052b5c202092401564b8354bd257e73dae6ccdc1"
+      "bytes": 2862,
+      "sha256": "104383a57c93e2d141fd4257d6d97995ae8c2ed3d18bff4bd2b4148bd4603c98"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",

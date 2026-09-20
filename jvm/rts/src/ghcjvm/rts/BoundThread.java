@@ -57,7 +57,9 @@ public final class BoundThread {
       throw new IllegalStateException("bound thread failed to start");
     }
     if (!done.await(30, TimeUnit.SECONDS)) {
-      t.interrupt();
+      // Do not use Java thread interruption (Goal 0008). Detach as daemon so
+      // tests can end without treating host interruption as Haskell delivery.
+      t.setDaemon(true);
       throw new IllegalStateException("bound thread timed out");
     }
     t.join(5_000);
