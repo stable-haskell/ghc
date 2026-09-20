@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Classified wait-edge descriptor (Goal 0010). Goal 0012 consumes these during
+ * the HRP fixed point; this type only records cancel-safe metadata.
+ */
+public final class WaitEdge {
+  public enum Kind {
+    STM_RETRY,
+    TIMER,
+    NIO,
+    BOUND_PARK,
+    MVAR // Goal 0009 structures may later adopt this; reserved
+  }
+
+  public enum EdgeClass {
+    /** Resource → waiter; traced only when the resource is independently marked. */
+    RESOURCE_TO_WAITER,
+    /** Physical field that must not justify semantic liveness alone. */
+    ADMIN_ONLY
+  }
+
+  public enum State {
+    BLOCKED,
+    AWAKE,
+    CANCELLED
+  }
+
+  public final Kind kind;
+  public final EdgeClass edgeClass;
+  public final Object resource;
+  public final Fiber waiter;
+  public final long cancelToken;
+  private volatile State state;
+
+  public WaitEdge(Kind kind, EdgeClass edgeClass, Object resource, Fiber waiter, long cancelToken) {
+    this.kind = kind;
+    this.edgeClass = edgeClass;
+    this.resource = resource;
+    this.waiter = waiter;
+    this.cancelToken = cancelToken;
+    this.state = State.BLOCKED;
+  }
+
+  public State state() {
+    return state;
+  }
+
+  /** CAS BLOCKED → AWAKE. Returns false if already awake or cancelled. */
+  public boolean tryAwake() {
+    synchronized (this) {
+      if (state != State.BLOCKED) {
+        return false;
+      }
+      state = State.AWAKE;
+      return true;
+    }
+  }
+
+  /** CAS BLOCKED → CANCELLED. Returns false if already settled. */
+  public boolean tryCancel() {
+    synchronized (this) {
+      if (state != State.BLOCKED) {
+        return false;
+      }
+      state = State.CANCELLED;
+      return true;
+    }
+  }
+}

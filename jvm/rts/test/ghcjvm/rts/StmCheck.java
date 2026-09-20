@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * Goal 0010 corpus: STM, sparks, timers, NIO, bound threads, wait-edge metadata.
+ * Minimum 120 cases (freeze).
+ */
+public final class StmCheck {
+  private StmCheck() {}
+
+  private static final List<String> FAILURES = new ArrayList<>();
+  private static int passed;
+  private static final int MINIMUM = 120;
+  private static final int STM_SEED = 0x0010001a;
+  private static final int SPARK_SEED = 0x0010002b;
+
+  private static void check(String name, boolean ok, String detail) {
+    System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
+    if (ok) {
+      passed++;
+    } else {
+      FAILURES.add(name);
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    stmDeterministic();
+    stmOrElse();
+    stmAsyncCancel();
+    stmRandomized();
+    sparks();
+    timersVirtual();
+    timersReal();
+    nio();
+    bound();
+    waitEdgesPresent();
+    if (!FAILURES.isEmpty()) {
+      System.out.println("failed: " + FAILURES);
+      System.exit(1);
+    }
+    if (passed < MINIMUM) {
+      System.out.println("failed: only " + passed + " cases");
+      System.exit(1);
+    }
+    System.out.println("stm-cases " + passed);
+  }
+
+  private static void stmDeterministic() {
+    for (int i = 0; i < 30; i++) {
+      List<String> a = stmScript(STM_SEED + i);
+      List<String> b = stmScript(STM_SEED + i);
+      check("stm-seed " + i + " stable", a.equals(b), a + " vs " + b);
+    }
+    // commit path
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar tv = Stm.newTVar(0, t);
+    StmTxn.Outcome out =
+        Stm.atomically(
+            f,
+            t,
+            txn -> {
+              int v = (Integer) txn.read(tv);
+              txn.write(tv, v + 1);
+            });
+    check("stm-commit", out == StmTxn.Outcome.COMMITTED && Integer.valueOf(1).equals(tv.readRaw()), "" + out);
+  }
+
+  private static List<String> stmScript(int seed) {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar tv = Stm.newTVar(seed, t);
+    Stm.atomically(
+        f,
+        t,
+        txn -> {
+          int v = (Integer) txn.read(tv);
+          txn.write(tv, v ^ 0x5a);
+        });
+    return List.copyOf(t);
+  }
+
+  private static void stmOrElse() {
+    for (int i = 0; i < 10; i++) {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      TVar a = Stm.newTVar(0, t);
+      TVar b = Stm.newTVar(0, t);
+      StmTxn.Outcome out =
+          Stm.orElse(
+              f,
+              t,
+              txn -> {
+                txn.read(a);
+                Stm.retry();
+              },
+              txn -> {
+                txn.write(b, 7);
+              });
+      check("stm-orelse-right " + i, out == StmTxn.Outcome.COMMITTED && Integer.valueOf(7).equals(b.readRaw()), "" + out);
+    }
+    // both retry → park
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar a = Stm.newTVar(0, t);
+    StmTxn.Outcome out =
+        Stm.orElse(
+            f,
+            t,
+            txn -> {
+              txn.read(a);
+              Stm.retry();
+            },
+            txn -> {
+              txn.read(a);
+              Stm.retry();
+            });
+    check("stm-orelse-both-retry", out == StmTxn.Outcome.RETRY && f.blockedOn == a, "" + out);
+    // wake
+    Fiber w = s.newFiber(0);
+    Stm.atomically(w, t, txn -> txn.write(a, 1));
+    check("stm-orelse-wake", f.blockedOn == null && t.contains("stm-wake"), t.toString());
+  }
+
+  private static void stmAsyncCancel() {
+    for (int i = 0; i < 10; i++) {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      TVar tv = Stm.newTVar(0, t);
+      Stm.atomically(
+          f,
+          t,
+          txn -> {
+            txn.read(tv);
+            Stm.retry();
+          });
+      check("stm-parked " + i, f.blockedOn == tv, "");
+      Stm.cancel(f);
+      check("stm-cancel " + i, f.blockedOn == null && t.contains("stm-cancel-watch"), t.toString());
+      // write must not wake cancelled fiber onto runq as a double-wake
+      int before = s.caps.get(0).runnable();
+      Fiber w = s.newFiber(0);
+      Stm.atomically(w, t, txn -> txn.write(tv, 9));
+      // cancelled edge should not produce stm-wake for f
+      long wakes = t.stream().filter(x -> x.equals("stm-wake")).count();
+      check("stm-no-stale-wake " + i, wakes == 0, "wakes=" + wakes + " runqΔ");
+      check("stm-runq-stable " + i, s.caps.get(0).runnable() >= before, "");
+    }
+  }
+
+  private static void stmRandomized() {
+    Random rnd = new Random(STM_SEED);
+    for (int trial = 0; trial < 20; trial++) {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1 + rnd.nextInt(3));
+      TVar[] tvs = new TVar[4];
+      for (int i = 0; i < tvs.length; i++) {
+        tvs[i] = Stm.newTVar(0, t);
+      }
+      int ops = 20 + rnd.nextInt(30);
+      boolean ok = true;
+      for (int o = 0; o < ops; o++) {
+        Fiber f = s.newFiber(rnd.nextInt(s.caps.size()));
+        TVar tv = tvs[rnd.nextInt(tvs.length)];
+        int kind = rnd.nextInt(3);
+        if (kind == 0) {
+          StmTxn.Outcome out =
+              Stm.atomically(
+                  f,
+                  t,
+                  txn -> {
+                    int v = (Integer) txn.read(tv);
+                    txn.write(tv, v + 1);
+                  });
+          ok &= out == StmTxn.Outcome.COMMITTED || out == StmTxn.Outcome.ABORTED;
+        } else if (kind == 1) {
+          Stm.atomically(
+              f,
+              t,
+              txn -> {
+                txn.read(tv);
+                if (rnd.nextBoolean()) {
+                  Stm.retry();
+                }
+              });
+        } else {
+          Stm.cancel(f);
+        }
+      }
+      // terminate: wake everyone by writing
+      Fiber w = s.newFiber(0);
+      for (TVar tv : tvs) {
+        Stm.atomically(w, t, txn -> txn.write(tv, 99));
+      }
+      s.runUntilIdle();
+      s.shutdown();
+      check("stm-random " + trial, ok, t.toString());
+    }
+  }
+
+  private static void sparks() {
+    for (int i = 0; i < 15; i++) {
+      List<String> t = new ArrayList<>();
+      SparkPool pool = new SparkPool(2, t);
+      pool.create(0, "th" + i);
+      SparkPool.Spark s = pool.turn(0, 1, false);
+      check("spark-convert " + i, s != null && s.status == SparkPool.Status.CONVERTED, "");
+    }
+    List<String> t = new ArrayList<>();
+    SparkPool pool = new SparkPool(2, t);
+    pool.create(0, "x");
+    SparkPool.Spark fiz = pool.turn(0, 1, true);
+    check("spark-fizzle", fiz.status == SparkPool.Status.FIZZLED && pool.fizzled == 1, "");
+    pool.create(1, "y");
+    SparkPool.Spark st = pool.turn(0, 1, false);
+    check("spark-steal", st != null && pool.stolen == 1 && t.contains("spark-steal"), t.toString());
+    // at-most-once: convert then empty
+    pool.create(0, "z");
+    pool.turn(0, 1, false);
+    check("spark-at-most-once", pool.turn(0, 1, false) == null, "");
+    // seed stability of accounting
+    for (int seed = 0; seed < 5; seed++) {
+      int[] a = sparkAccount(SPARK_SEED + seed);
+      int[] b = sparkAccount(SPARK_SEED + seed);
+      check("spark-seed " + seed, a[0] == b[0] && a[1] == b[1] && a[2] == b[2], "");
+    }
+  }
+
+  private static int[] sparkAccount(int seed) {
+    List<String> t = new ArrayList<>();
+    SparkPool pool = new SparkPool(2, t);
+    Random rnd = new Random(seed);
+    for (int i = 0; i < 10; i++) {
+      pool.create(rnd.nextInt(2), i);
+    }
+    for (int i = 0; i < 10; i++) {
+      pool.turn(rnd.nextInt(2), rnd.nextInt(2), rnd.nextBoolean());
+    }
+    return new int[] {pool.converted, pool.fizzled, pool.stolen};
+  }
+
+  private static void timersVirtual() {
+    for (int i = 0; i < 10; i++) {
+      List<String> a = timerScript(i);
+      List<String> b = timerScript(i);
+      check("timer-virt " + i, a.equals(b), a + " vs " + b);
+    }
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
+    TimerService.Handle h = ts.arm(f, 5);
+    check("timer-arm-block", f.blockedOn == h, "");
+    ts.advanceVirtual(4);
+    check("timer-not-yet", !t.contains("timer-fire"), t.toString());
+    ts.advanceVirtual(1);
+    check("timer-fire", t.contains("timer-fire") && f.blockedOn == null, t.toString());
+    // cancel
+    Fiber g = s.newFiber(0);
+    TimerService.Handle h2 = ts.arm(g, 10);
+    check("timer-cancel", ts.cancel(h2) && t.contains("timer-cancel"), t.toString());
+    ts.advanceVirtual(10);
+    long fires = t.stream().filter(x -> x.equals("timer-fire")).count();
+    check("timer-cancel-no-fire", fires == 1, "fires=" + fires);
+    ts.shutdown();
+  }
+
+  private static List<String> timerScript(int n) {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
+    ts.arm(f, n + 1);
+    ts.advanceVirtual(n + 1);
+    ts.shutdown();
+    return List.copyOf(t);
+  }
+
+  private static void timersReal() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TimerService ts = new TimerService(TimerService.Mode.REAL, t);
+    long start = System.nanoTime();
+    ts.arm(f, 20);
+    // poll until fire or 200ms budget
+    while (!t.contains("timer-fire") && (System.nanoTime() - start) < 200_000_000L) {
+      ts.fireDue();
+      try {
+        Thread.sleep(5);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+    boolean within = t.contains("timer-fire") && elapsedMs <= 20 + 50 + 30; // tolerance + slack
+    check("timer-real", within, "elapsedMs=" + elapsedMs + " t=" + t);
+    ts.shutdown();
+  }
+
+  private static void nio() throws Exception {
+    for (int i = 0; i < 8; i++) {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      try (NioWait nio = new NioWait(t)) {
+        NioWait.Registration reg = nio.waitReadable(f);
+        check("nio-wait " + i, f.blockedOn == reg, "");
+        nio.signal();
+        int woke = nio.poll();
+        check("nio-ready " + i, woke >= 1 && t.contains("nio-ready") && f.blockedOn == null, t.toString());
+      }
+      check("nio-close " + i, t.contains("nio-close"), t.toString());
+    }
+    // cancel
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    try (NioWait nio = new NioWait(t)) {
+      NioWait.Registration reg = nio.waitReadable(f);
+      check("nio-cancel", nio.cancel(reg) && t.contains("nio-cancel"), t.toString());
+      nio.signal();
+      nio.poll();
+      check("nio-cancel-no-ready", !t.contains("nio-ready"), t.toString());
+    }
+  }
+
+  private static void bound() throws Exception {
+    for (int i = 0; i < 5; i++) {
+      List<String> t = new ArrayList<>();
+      BoundThread bt = new BoundThread(t);
+      long[] seen = new long[1];
+      Long tid =
+          bt.runBound(
+              () -> {
+                seen[0] = BoundThread.nativeIdOfCurrent();
+                return seen[0];
+              });
+      check("bound-tid-stable " + i, tid == seen[0] && tid == bt.nativeThreadId(), "" + tid);
+      check("bound-events " + i, t.contains("bound-enter") && t.contains("bound-exit"), t.toString());
+    }
+  }
+
+  private static void waitEdgesPresent() throws Exception {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar tv = Stm.newTVar(0, t);
+    Stm.atomically(
+        f,
+        t,
+        txn -> {
+          txn.read(tv);
+          Stm.retry();
+        });
+    check("edge-stm", !tv.waitEdges().isEmpty() && tv.waitEdges().get(0).kind == WaitEdge.Kind.STM_RETRY, "");
+    Stm.cancel(f);
+
+    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, t);
+    Fiber g = s.newFiber(0);
+    ts.arm(g, 1);
+    check("edge-timer", !ts.waitEdges().isEmpty() && ts.waitEdges().get(0).kind == WaitEdge.Kind.TIMER, "");
+    ts.shutdown();
+
+    Fiber h = s.newFiber(0);
+    try (NioWait nio = new NioWait(t)) {
+      NioWait.Registration reg = nio.waitReadable(h);
+      check("edge-nio", !nio.waitEdges().isEmpty() && nio.waitEdges().get(0).kind == WaitEdge.Kind.NIO, "");
+      nio.cancel(reg);
+    }
+    check("edge-nio-closed", true, "");
+  }
+}

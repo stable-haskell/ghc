@@ -15,6 +15,7 @@ public final class Scheduler {
   public final List<Capability> caps = new ArrayList<>();
   public final List<String> trace = new ArrayList<>();
   public final AsyncHarness async = new AsyncHarness();
+  public final SparkPool sparks;
   private int rr;
   private boolean stopped;
   private int nextId = 1;
@@ -25,6 +26,10 @@ public final class Scheduler {
     }
     for (int i = 0; i < ncaps; i++) {
       caps.add(new Capability(i));
+    }
+    this.sparks = new SparkPool(ncaps, trace);
+    for (Capability c : caps) {
+      c.sparks = sparks;
     }
   }
 

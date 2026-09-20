@@ -64,9 +64,13 @@ public final class Fiber {
 
   /**
    * When non-null, this fiber is parked on a black-hole wait (Goal 0006
-   * deterministic harness). Cleared when woken.
+   * deterministic harness), MVar, STM retry, timer, or NIO wait. Cleared when
+   * woken or cancelled.
    */
   public Object blockedOn;
+
+  /** Active STM retry watches (Goal 0010); cleared on wake or cancel. */
+  public java.util.ArrayList<StmTxn.StmWatch> stmWatchTokens;
 
   private final int stackLimit;
   /** Test-only: skip the logical limit so a negative control can grow past it. */
