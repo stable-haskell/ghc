@@ -11,8 +11,8 @@
 | [0006](./0006-lazy-closures-paps-blackholes-cafs.md) | complete | 0005 | Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs |
 | [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | complete | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
 | [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | complete | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
-| [0009](./0009-scheduler-capabilities-mvars-throwto.md) | active | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
-| [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | blocked | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
+| [0009](./0009-scheduler-capabilities-mvars-throwto.md) | complete | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
+| [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | ready | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
 | [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | blocked | 0010 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
 | [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |
 | [0013](./0013-primop-completeness-and-boot-libraries.md) | blocked | 0012 | Complete the Selected Primop Surface and Bootstrap GHC Boot Libraries |

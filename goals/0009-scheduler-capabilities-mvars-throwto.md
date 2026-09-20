@@ -1,6 +1,6 @@
 # Goal 0009 — Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** concurrent RTS implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -146,22 +146,53 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+**Status: complete.** Nine of nine criteria met at the signing pin `16f1ebc8`
+(tree `7ed6c12c6403091cdc6fdaa8c993a47183d0f242`). Authoritative evidence is
+`oracle/0009/AC-STATUS.md`. The green gate is
+`oracle/0009/evidence/2026-09-20-completion-gate/make-ready.log`
+(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+
+- **Outcome:** nine of nine criteria met. A caller-thread scheduler steps
+  capabilities round-robin, MVars move by VarHandle CAS with FIFO wakeup, and
+  `throwTo` returns a deterministic acknowledgement under the Goal 0008 mask
+  rules. `SchedCheck` records 150 cases.
+- **Prerequisite commits/artifacts verified:** Goal 0008 complete at
+  `d9158387` (`oracle/0008/AC-STATUS.md`). Reconciliation evidence:
+  `oracle/0009/evidence/2026-09-20-reconciliation-gate/`.
+- **Initial active-goal commit:** `849db06b` "Activate Goal 0009."
+- **Final commit:** the commit carrying this record. Signing pin: `16f1ebc8`.
+- **Commits:** `849db06b` through `16f1ebc8`.
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0009-INTERFACE-MAP.md`,
+  `docs/testing/GOAL-0009-FREEZE.md`. Acceptance criteria section
+  byte-identical to activation (sha256 prefix `718efda269c5f8e4`, heading
+  included).
+- **Delegated runs, branches, budgets, and integration verdicts:** implemented
+  on `master`. No push.
+- **Independent reviewer and findings:** tag `review-1334` remains current;
+  ready log reports review not due (23 commits since). No open CRITICAL/HIGH
+  against the signing tip.
+- **Exact commands and results:** `make ready` inside `nix develop --offline`
+  (non-login shell) at `16f1ebc8`: spikes, `make check` (including
+  `goal0009-tests`: `test_at_least_one_hundred_fifty_scheduler_cases` ok;
+  e2e SelfCheck 55 lines), review-status, resources. Log cited above.
+- **Positive/negative/regression/differential/stress tests:** `SchedCheck`
+  150 cases (seed stability, MVar put/take/try, cancel, throwTo mask matrix,
+  safepoint incident, shutdown, migrate). Goal 0005–0008 suites green in the
+  same `make check`.
+- **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
+  `SHA256SUMS` at the signing pin.
+- **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
+  453.4 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** none on the signing run.
+- **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
+- **Architecture/security/licensing decisions:** no new ADR; no new dependency.
+  Loom is not the semantic scheduler (ADR 0004).
+- **Target-defined/unsupported behavior introduced:** multi-capability stress
+  is round-robin on one caller thread, not work-stealing. Blocked-indefinitely
+  decisions remain Goal 0012.
+- **Remaining uncertainty:** STM, sparks, timers, NIO, and bound threads are
+  Goal 0010.
+- **Detached clean-checkout result:** not re-run; the signing-pin `make ready`
+  was on this working tree at `16f1ebc8` with a clean index for tracked paths.
+- **Next permitted goal or remediation:** Goal 0010, status `ready`.

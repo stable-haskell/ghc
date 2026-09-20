@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9955,
+  "file_count": 9958,
   "files": [
     {
       "path": ".envrc",
@@ -961,13 +961,13 @@
     },
     {
       "path": "goals/0009-scheduler-capabilities-mvars-throwto.md",
-      "bytes": 9392,
-      "sha256": "1472b77a8ab6a002a0950787f7167b8577c3a3924d109745a8c103ce40f01504"
+      "bytes": 11589,
+      "sha256": "7f98644b4db57bbf2ccdae423dd37d651d7751b1c3575abfdb782db42ecb5d06"
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
-      "bytes": 8974,
-      "sha256": "59d2e036fccb72342b8713f63f3a463b2facf1f6f7333d9366c8df5320a9d7c9"
+      "bytes": 8972,
+      "sha256": "128cdc50df4278823ddeda19d7fe3459db42bb44a8604d1ec339380056edb727"
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
@@ -1032,7 +1032,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 3440,
-      "sha256": "5469dfa2c9c76a562445ced150c73d4463d2056712c16fb4a9ffc0f106fd02a6"
+      "sha256": "54de5fa6e1de9db45d668f5f5b5aeabd942f16de59b6d6765133b9b6b1600521"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -45550,6 +45550,21 @@
       "sha256": "a11965e14c717028ed11905e1ee786fa8b07f2ca0ea934c2f91c44758d8ad433"
     },
     {
+      "path": "oracle/0009/AC-STATUS.md",
+      "bytes": 3461,
+      "sha256": "abf4fdc79f4a5cc84900dea6fe5ef2a20e203010cc80f03a76a319e82d7868b3"
+    },
+    {
+      "path": "oracle/0009/evidence/2026-09-20-completion-gate/README.md",
+      "bytes": 387,
+      "sha256": "ff4297e49e462a95d6025ef25509e42b9d57981bd2ee490356455e7bf99a3a4f"
+    },
+    {
+      "path": "oracle/0009/evidence/2026-09-20-completion-gate/make-ready.log",
+      "bytes": 485817,
+      "sha256": "cb1ac961554209631011209e3767590acc307459854821643cb4ca8a3ee5c971"
+    },
+    {
       "path": "oracle/0009/evidence/2026-09-20-reconciliation-gate/README.md",
       "bytes": 382,
       "sha256": "955b6d1878a1d0f8f91ee921c1b6fe35fccf662345a96a908d84e562f8653fc9"
@@ -48126,8 +48141,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12207,
-      "sha256": "1b8d27310e014742f5317c8d7f57265483c450fe91367ed599f89bbd762fb7be"
+      "bytes": 12233,
+      "sha256": "ccd1f423c4af28af027aa046d49eff3dbab1ee54c6665bc12d04b0caa32964e4"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48336,8 +48351,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 22960,
-      "sha256": "2302aa08c09b7415e63c7466ef40a42dae733c115daa455ff766b1d4110b9292"
+      "bytes": 23284,
+      "sha256": "ebb2eff4d8ce5172f9c3b0e82c34eaf4c135c16984642c0d021e5e14bc708e8b"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -1,6 +1,6 @@
 # Goal 0010 — Implement STM, Sparks, Timers, NIO I/O, and Bound Threads
 
-- **Status:** blocked
+- **Status:** ready
 - **Mode:** concurrent RTS and IO implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
