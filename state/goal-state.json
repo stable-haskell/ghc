@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0010",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
@@ -152,13 +152,13 @@
       "id": "0010",
       "slug": "stm-sparks-timers-nio-bound-threads",
       "title": "Implement STM, Sparks, Timers, NIO I/O, and Bound Threads",
-      "status": "active",
+      "status": "complete",
       "depends_on": [
         "0009"
       ],
       "goal_file": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
       "prompt_file": "goal-prompts/0010-stm-sparks-timers-nio-bound-threads.goal",
-      "completion_commit": null,
+      "completion_commit": "e9c52b3f",
       "artifact_manifest": null,
       "updated_at": "2026-09-20"
     },
@@ -166,7 +166,7 @@
       "id": "0011",
       "slug": "primitive-memory-arrays-atomics-addresses",
       "title": "Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0010"
       ],

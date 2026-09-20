@@ -1,6 +1,6 @@
 # Goal 0010 — Implement STM, Sparks, Timers, NIO I/O, and Bound Threads
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** concurrent RTS and IO implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -146,22 +146,53 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+**Status: complete.** Nine of nine criteria met at the signing pin `e9c52b3f`
+(tree `d239d5f8c2a690e3d687231e71a168da0fb08cc3`). Authoritative evidence is
+`oracle/0010/AC-STATUS.md`. The green gate is
+`oracle/0010/evidence/2026-09-20-completion-gate/make-ready.log`
+(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+
+- **Outcome:** nine of nine criteria met. STM validate/commit/retry/orElse with
+  an independent Python reference model; SparkPool work-stealing; virtual/real
+  TimerService; NIO pipe waits; BoundThread native tid helper; WaitEdge metadata
+  for Goal 0012. `StmCheck` records 182 cases.
+- **Prerequisite commits/artifacts verified:** Goal 0009 complete at
+  `16f1ebc8` (`oracle/0009/AC-STATUS.md`). Reconciliation evidence:
+  `oracle/0010/evidence/2026-09-20-reconciliation-gate/`.
+- **Initial active-goal commit:** `daabe52c` "Activate Goal 0010."
+- **Final commit:** the commit carrying this record. Signing pin: `e9c52b3f`.
+- **Commits:** `71fa7d47` through `e9c52b3f`.
+- **Interfaces and protected paths reconciled:**
+  `docs/architecture/GOAL-0010-INTERFACE-MAP.md`,
+  `docs/testing/GOAL-0010-FREEZE.md`. Acceptance criteria section
+  byte-identical to activation (sha256 prefix `18686a1b774463dc`, heading
+  included).
+- **Delegated runs, branches, budgets, and integration verdicts:** implemented
+  on `master` (prep worktree `jvm-ghc-wt-0010`). No push.
+- **Independent reviewer and findings:** tag `review-1334` remains current;
+  ready log reports review not due. No open CRITICAL/HIGH against the signing tip.
+- **Exact commands and results:** `make ready` inside `nix develop --offline`
+  (non-login shell) at `e9c52b3f`: spikes, `make check` (including
+  `goal0010-tests`: `test_at_least_one_hundred_twenty_stm_cases` ok),
+  review-status, resources. Log cited above.
+- **Positive/negative/regression/differential/stress tests:** `StmCheck` 182
+  cases; reference model unit test; Goal 0005–0009 suites green in the same
+  `make check`.
+- **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
+  `SHA256SUMS` at the signing pin.
+- **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
+  125.7 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** BoundThread initially used a forbidden
+  Java interrupt API; fixed before signing (`e9c52b3f`). Earlier ready attempts
+  hit unrelated flaky d9c probes under concurrent foreign-tree load.
+- **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
+- **Architecture/security/licensing decisions:** no new ADR; FFM/NIO only;
+  Loom is not the semantic scheduler (ADR 0004).
+- **Target-defined/unsupported behavior introduced:** multi-capability STM
+  stress remains one-caller-thread stepping; BlockedIndefinitelyOnSTM delivery
+  is Goal 0012.
+- **Remaining uncertainty:** Goal 0011 memory substrate; Goal 0012 HRP
+  classification over WaitEdge descriptors.
+- **Detached clean-checkout result:** signing-pin `make ready` on this working
+  tree at `e9c52b3f` with a clean index for tracked paths.
+- **Next permitted goal or remediation:** Goal 0011, status `ready`.

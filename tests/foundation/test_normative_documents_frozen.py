@@ -264,9 +264,14 @@ NORMATIVE_DOCS = {
     "docs/testing/GOAL-0010-FREEZE.md": "2e903807df9932ca",
     "docs/architecture/GOAL-0010-INTERFACE-MAP.md": "008666b55b6122d9",
     # 2026-09-20: activation re-pin: status ready->active only. Acceptance
-# criteria byte-identical (sha256 prefix 18686a1b774463dc, heading included).
-# Was b1ea8d50e3161b62 (freeze/ready).
-    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "d4b59ef012156142",
+    # criteria byte-identical (sha256 prefix 18686a1b774463dc, heading included).
+    # Was b1ea8d50e3161b62 (freeze/ready).
+    # 2026-09-20: completion (freeze section 6 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # 18686a1b774463dc, heading included, at daabe52c and here).
+    # Was d4b59ef012156142 (activation).
+    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "44e50670adca76e2",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
