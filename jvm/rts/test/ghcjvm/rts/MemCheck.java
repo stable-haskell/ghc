@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Goal 0011 corpus: arrays, byte arrays, atomics, addresses, stable handles. */
+public final class MemCheck {
+  private MemCheck() {}
+
+  private static final List<String> FAILURES = new ArrayList<>();
+  private static int passed;
+  private static final int MINIMUM = 100;
+  private static final int SEED = 0x00110011;
+
+  private static void check(String name, boolean ok, String detail) {
+    System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
+    if (ok) {
+      passed++;
+    } else {
+      FAILURES.add(name);
+    }
+  }
+
+  public static void main(String[] args) {
+    mutVars();
+    arrays();
+    byteArrays();
+    endianBounds();
+    atomics();
+    nativeSeg();
+    profiles();
+    stables();
+    if (!FAILURES.isEmpty()) {
+      System.out.println("failed: " + FAILURES);
+      System.exit(1);
+    }
+    if (passed < MINIMUM) {
+      System.out.println("failed: only " + passed + " cases");
+      System.exit(1);
+    }
+    System.out.println("mem-cases " + passed);
+  }
+
+  private static void mutVars() {
+    for (int i = 0; i < 20; i++) {
+      MutVar m = new MutVar(i);
+      check("mut-read " + i, Integer.valueOf(i).equals(m.read()), "");
+      m.write(i + 1);
+      check("mut-write " + i, Integer.valueOf(i + 1).equals(m.read()), "");
+      check("mut-cas " + i, m.cas(i + 1, i + 2) && Integer.valueOf(i + 2).equals(m.read()), "");
+    }
+  }
+
+  private static void arrays() {
+    for (int i = 0; i < 15; i++) {
+      HsArray a = new HsArray(8);
+      a.write(0, "x" + i);
+      int javaLen = a.capacity();
+      a.shrink(4);
+      check("arr-shrink-logical " + i, a.length() == 4 && a.capacity() == javaLen, "");
+      HsArray f = a.freeze();
+      boolean threw = false;
+      try {
+        f.write(0, "no");
+      } catch (IllegalStateException e) {
+        threw = true;
+      }
+      check("arr-freeze " + i, f.isFrozen() && threw && "x".concat(Integer.toString(i)).equals(f.read(0)), "");
+    }
+  }
+
+  private static void byteArrays() {
+    for (int i = 0; i < 10; i++) {
+      ByteArray b = new ByteArray(16);
+      b.writeInt8(0, (byte) (i + 1));
+      int cap = b.capacity();
+      b.shrink(8);
+      check("ba-shrink " + i, b.length() == 8 && b.capacity() == cap, "");
+      ByteArray f = b.freeze();
+      boolean threw = false;
+      try {
+        f.writeInt8(0, (byte) 9);
+      } catch (IllegalStateException e) {
+        threw = true;
+      }
+      check("ba-freeze " + i, threw && f.readInt8(0) == (byte) (i + 1), "");
+    }
+  }
+
+  private static void endianBounds() {
+    ByteArray b = new ByteArray(16);
+    b.writeInt32(0, 0x01020304, ByteOrder.BIG_ENDIAN);
+    check("be-i32", b.readInt32(0, ByteOrder.BIG_ENDIAN) == 0x01020304, "");
+    b.writeInt32(4, 0x01020304, ByteOrder.LITTLE_ENDIAN);
+    check("le-i32", b.readInt32(4, ByteOrder.LITTLE_ENDIAN) == 0x01020304, "");
+    b.writeInt64(0, 0x0102030405060708L, ByteOrder.BIG_ENDIAN);
+    check("be-i64", b.readInt64(0, ByteOrder.BIG_ENDIAN) == 0x0102030405060708L, "");
+    boolean threw = false;
+    try {
+      b.readInt32(14, ByteOrder.BIG_ENDIAN);
+    } catch (IndexOutOfBoundsException e) {
+      threw = true;
+    }
+    check("bounds-i32", threw, "");
+  }
+
+  private static void atomics() {
+    for (int i = 0; i < 15; i++) {
+      MutVar m = new MutVar(0);
+      boolean ok = true;
+      for (int t = 0; t < 50; t++) {
+        Object cur = m.read();
+        ok &= m.cas(cur, (Integer) cur + 1);
+      }
+      check("atomic-cas-loop " + i, ok && Integer.valueOf(50).equals(m.read()), "" + m.read());
+    }
+  }
+
+  private static void nativeSeg() {
+    for (int i = 0; i < 8; i++) {
+      try (NativeSegment seg = new NativeSegment(32)) {
+        seg.setByte(0, (byte) (40 + i));
+        check("seg-rw " + i, seg.getByte(0) == (byte) (40 + i), "");
+        Addr a = seg.addr(0);
+        check("seg-addr " + i, a.profile == Addr.Profile.NATIVE && a.asNativeOffset() == 0, "");
+      }
+    }
+    NativeSegment seg = new NativeSegment(8);
+    seg.close();
+    boolean threw = false;
+    try {
+      seg.getByte(0);
+    } catch (IllegalStateException e) {
+      threw = true;
+    }
+    check("seg-uaf", threw, "");
+  }
+
+  private static void profiles() {
+    Addr p = Addr.pure(SEED);
+    check("pure-token", p.asPureToken() == SEED, "");
+    boolean threw = false;
+    try {
+      p.asNativeOffset();
+    } catch (IllegalStateException e) {
+      threw = true;
+    }
+    check("pure-reject-native", threw, "");
+    try (NativeSegment seg = new NativeSegment(4)) {
+      Addr n = seg.addr(2);
+      boolean bad = false;
+      try {
+        n.asPureToken();
+      } catch (IllegalStateException e) {
+        bad = true;
+      }
+      check("native-reject-pure", bad, "");
+    }
+  }
+
+  private static void stables() {
+    StableTable t = new StableTable();
+    Object o = new Object();
+    StableTable.StablePtr sp = t.mkPtr(o);
+    check("sptr-deref", t.deRef(sp.id) == o, "");
+    t.free(sp.id);
+    boolean stale = false;
+    try {
+      t.deRef(sp.id);
+    } catch (IllegalStateException e) {
+      stale = true;
+    }
+    check("sptr-stale", stale, "");
+    StableTable.StableName a = t.mkName(o);
+    StableTable.StableName b = t.mkName(o);
+    StableTable.StableName c = t.mkName(new Object());
+    check("sname-same", a.equals(b) && a == b, "");
+    check("sname-diff", !a.equals(c), "");
+    for (int i = 0; i < 10; i++) {
+      Object x = new Object();
+      check("sname-loop " + i, t.mkName(x).equals(t.mkName(x)), "");
+    }
+  }
+}

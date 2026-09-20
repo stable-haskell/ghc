@@ -11,6 +11,7 @@ public final class WaitEdge {
     TIMER,
     NIO,
     BOUND_PARK,
+    STABLE_PTR,
     MVAR // Goal 0009 structures may later adopt this; reserved
   }
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9981,
+  "file_count": 9989,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 21759,
-      "sha256": "3b9d0c86e45474cca9535c566be6f77a9c31abf241ec6f79271945bb09f2fc62"
+      "bytes": 22062,
+      "sha256": "f3301119ffaee7246925884c6306f507a26091249f725de0ef23da795337a88d"
     },
     {
       "path": "README.md",
@@ -2130,6 +2130,11 @@
       "sha256": "1a3ab3daca84b156233fd90c668b9f4b6ee2f94e989b87fbddf8cdd7e64302d1"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/Addr.java",
+      "bytes": 1242,
+      "sha256": "89a6a87bfa8e9ea4a3c069382030db23c7e05af522f77506d2a8926b70b989e7"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/ApStack.java",
       "bytes": 1799,
       "sha256": "74ab82965ab178ff8506df871fa0331f05d10d12376e0a8e90a8312c907abef4"
@@ -2168,6 +2173,11 @@
       "path": "jvm/rts/src/ghcjvm/rts/BoundThread.java",
       "bytes": 2862,
       "sha256": "104383a57c93e2d141fd4257d6d97995ae8c2ed3d18bff4bd2b4148bd4603c98"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/ByteArray.java",
+      "bytes": 3349,
+      "sha256": "b7850c4f856657f2b067048a3509a4dd593f0c3687c0fc9a00cae2b51eead59c"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CafRegistry.java",
@@ -2210,6 +2220,11 @@
       "sha256": "ebe91e59cbbe86a9ebb9f77783ef33d22a22bdcc595f9ada1f4f268b1b08c205"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/HsArray.java",
+      "bytes": 1876,
+      "sha256": "b245db27f05cbaf5de16c2f3b44e3c1370affba6dd6d5dcdb98422d169f30b15"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
       "bytes": 760,
       "sha256": "5b10e6df889562bc5194cd433f8aad765e44953f16070fd18c83320463dd573c"
@@ -2250,6 +2265,16 @@
       "sha256": "4d61e1a065dc16c0486291d1e61576bd5eef13d767b619d7b83dc82a4272562d"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/MutVar.java",
+      "bytes": 836,
+      "sha256": "a51dd8612c54a71f28edb754514c2da502c168990d9100910f7188546a8dd7bc"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/NativeSegment.java",
+      "bytes": 1291,
+      "sha256": "420827bd4852d6c3f4046f08cfddf3a1ba8879d448da7271c43449aa82e05f75"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/NioWait.java",
       "bytes": 4129,
       "sha256": "500b7b9174ae8520d2f9ff4f5e26739c0502829cd720fbf8aeb028523b6d887a"
@@ -2273,6 +2298,11 @@
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
       "bytes": 2253,
       "sha256": "0d5f9cd81d6bb7d1d4789575466c01247ecde4bf1c711f50fe6265983eaf1d39"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/StableTable.java",
+      "bytes": 2276,
+      "sha256": "4661ba37a16a63142c97b8ff61b981a40bb8725ea7813722e499d84cddcb149b"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/StackCapture.java",
@@ -2321,8 +2351,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/WaitEdge.java",
-      "bytes": 1715,
-      "sha256": "6c4aa5c601a74b1bac9f92f1f750dd881118cfb777f8a2af1ae2ed20275f8264"
+      "bytes": 1731,
+      "sha256": "1efbe9eea22b9824a9fb1b71bbc2a2eb6c245e158fd99b073ece95da40b214f3"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/AbiReport.java",
@@ -2343,6 +2373,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/LiveExtentScan.java",
       "bytes": 4023,
       "sha256": "6fb72a3f6de7011d03ab1d0248c47845ca306c87c1f2c104a49e9abe1b0a603a"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/MemCheck.java",
+      "bytes": 5593,
+      "sha256": "009bd4126f6dcf64fccf392f2557871b6fa6aab7e3632f0fa9a971edd4469e4d"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SchedCheck.java",
@@ -48738,6 +48773,11 @@
       "path": "tests/goal0010/test_stm.py",
       "bytes": 2219,
       "sha256": "4e5b7d7345e3adfc00121329854fc882893a859903af35cf885eb30c415928bb"
+    },
+    {
+      "path": "tests/goal0011/test_mem.py",
+      "bytes": 1241,
+      "sha256": "c9c719524d11435a0234faa1955326c4eae914d932b91d5d456526a8f10882a4"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
