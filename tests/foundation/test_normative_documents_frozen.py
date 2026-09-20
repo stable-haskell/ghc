@@ -249,7 +249,12 @@ NORMATIVE_DOCS = {
     # 2026-09-20: activation re-pin: status ready->active only. Acceptance
     # criteria byte-identical (sha256 prefix 718efda269c5f8e4, heading included).
     # Was 11a8452eeda3af98 (freeze/ready).
-    "goals/0009-scheduler-capabilities-mvars-throwto.md": "82b8f47527ffd397",
+    # 2026-09-20: completion (freeze section 6 re-pin). Only "Status:
+    # active"->"complete" and the completion record changed; the "Acceptance
+    # criteria" section is byte-identical to activation (sha256 prefix
+    # 718efda269c5f8e4, heading included, at 849db06b and here).
+    # Was 82b8f47527ffd397 (activation).
+    "goals/0009-scheduler-capabilities-mvars-throwto.md": "fd486b62a8ee2cc9",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
