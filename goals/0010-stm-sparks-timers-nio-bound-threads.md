@@ -1,6 +1,6 @@
 # Goal 0010 — Implement STM, Sparks, Timers, NIO I/O, and Bound Threads
 
-- **Status:** complete
+- **Status:** active
 - **Mode:** concurrent RTS and IO implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -146,7 +146,12 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-**Status: complete.** Nine of nine criteria met at the signing pin `e9c52b3f`
+**Status: REMEDIATION (active).** Prior signing at `e9c52b3f` is **voided** by
+`oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md`
+(4 CRITICAL / 11 HIGH). Re-opened 2026-09-21. Prior text retained below for
+audit:
+
+~~Prior claim: Nine of nine criteria met at the signing pin `e9c52b3f`~~
 (tree `d239d5f8c2a690e3d687231e71a168da0fb08cc3`). Authoritative evidence is
 `oracle/0010/AC-STATUS.md`. The green gate is
 `oracle/0010/evidence/2026-09-20-completion-gate/make-ready.log`

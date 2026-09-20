@@ -32,7 +32,7 @@ compatibility; performance-first lock-free designs without a reference model.
 | Timer virtual | deterministic; same seed → equal fire order | this freeze |
 | Timer real | declared tolerance ±50 ms; no flaky assertions tighter | this freeze |
 | NIO | JDK NIO only; pipe/socketpair fixtures; cancel/close no leak | this freeze |
-| Bound thread | stable native OS tid for the bound scope; helper is test-visible | this freeze |
+| Bound thread | stable JVM carrier thread id (`Thread.threadId()`) for the bound scope; helper is test-visible. OS gettid deferred to an FFM route | this freeze (H6 revision 2026-09-21) |
 | Reachability | every wait structure exposes `WaitEdge` (map §3) | this freeze |
 | Threads | no leftover non-daemon threads after shutdown/leak tests | this freeze |
 | Scheduler carrier | Goal 0009 round-robin on caller thread remains default; bound threads are the only dedicated platform carriers this goal adds | this freeze |
@@ -47,7 +47,7 @@ Do not retune these after a failing run.
 - AC4: spark create/convert/fizzle and steal preserve at-most-once evaluation.
 - AC5: virtual-time timer tests are deterministic; real-timer checks use the ±50 ms tolerance only.
 - AC6: NIO wait/unblock/cancel/close leave zero leaked selectors/channels/non-daemon threads.
-- AC7: bound actions report a stable native tid for the promised scope via the helper.
+- AC7: bound actions report a stable JVM carrier thread id for the promised scope via the helper (not OS gettid).
 - AC8: every new wait structure exposes a complete `WaitEdge` descriptor.
 - AC9: no open CRITICAL or HIGH from the review that covers this goal's diff.
 

@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0011 — interface and path map
 
-Reconciliation gate step 5. Prerequisite Goal 0010 is complete at signing pin
-`e9c52b3f` (`oracle/0010/AC-STATUS.md`). This map changes no acceptance criterion.
-`docs/testing/GOAL-0011-FREEZE.md` is the bar once activated.
+Reconciliation gate step 5. **SUPERSEDED 2026-09-21:** the prior claim that
+Goal 0010 is complete at `e9c52b3f` is voided by adversarial review; Goal 0010
+is again `active` under remediation. This map changes no acceptance criterion.
+`docs/testing/GOAL-0011-FREEZE.md` is the bar once Goal 0011 is activated.
 
 ## 1. Protected
 

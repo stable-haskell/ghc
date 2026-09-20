@@ -264,26 +264,20 @@ NORMATIVE_DOCS = {
     "goals/0009-scheduler-capabilities-mvars-throwto.md": "fd486b62a8ee2cc9",
     # 2026-09-20: Goal 0010 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
-    "docs/testing/GOAL-0010-FREEZE.md": "2e903807df9932ca",
+    "docs/testing/GOAL-0010-FREEZE.md": "905c3b20057c5f04",
     "docs/architecture/GOAL-0010-INTERFACE-MAP.md": "008666b55b6122d9",
-    # 2026-09-20: activation re-pin: status ready->active only. Acceptance
-    # criteria byte-identical (sha256 prefix 18686a1b774463dc, heading included).
-    # Was b1ea8d50e3161b62 (freeze/ready).
-    # 2026-09-20: completion (freeze section 6 re-pin). Only "Status:
-    # active"->"complete" and the completion record changed; the "Acceptance
-    # criteria" section is byte-identical to activation (sha256 prefix
-    # 18686a1b774463dc, heading included, at daabe52c and here).
-    # Was d4b59ef012156142 (activation).
-    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "44e50670adca76e2",
+    # 2026-09-21: remediation reopen (adversarial REVIEW voided prior signing).
+    # Status complete→active; completion record marked REMEDIATION. AC section
+    # byte-identical (sha256 prefix 18686a1b774463dc).
+    # Was 44e50670adca76e2 (voided completion).
+    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "e16aa6fc2bfcf400",
     # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0011-FREEZE.md": "0f891ff509625fdc",
-    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "455cee1880a9e12f",
+    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "70dcf8f568d1683f",
     "docs/architecture/GOAL-0011-MEMORDER.md": "f872edcdabd28e3d",
-    # 2026-09-20: activation re-pin: status ready->active only. Acceptance
-    # criteria byte-identical (sha256 prefix e2d0fe089f9f2ec3, heading included).
-    # Was f0a71acda2b80c95 (freeze/ready).
-    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b83f6252c3ba2432",
+    # 2026-09-21: parked ready after 0010 reopen (was active b83f6252c3ba2432).
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "f0a71acda2b80c95",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
