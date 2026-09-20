@@ -9139,6 +9139,7 @@ e1cf752984d39b930dc28002542dcd074705e074e7dfbbbd5e1c5fe603cf7dc9  oracle/0010/ev
 bdbdb3847ddf7ba3ee04d2cb61f71bcc4c3a8ff87ba796345e5ca648824556d0  oracle/0010/evidence/2026-09-20-completion-gate/sidecar.txt
 81c829ec36cdcbfc5b66b9538ec277f50932fc6d4ad24b7e70a70bf32a1fbddb  oracle/0010/evidence/2026-09-20-reconciliation-gate/make-ready.log
 1e55192ea67b68373d60343255d77e5ec26345e7d0f3d4428f6b855e5054bda9  oracle/0010/evidence/2026-09-20-reconciliation-gate/sidecar.txt
+4b45e137e967d553c7fd5b725a3a4331a9c2b17713eb6e1f10a4e915f5c3dafa  oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out
 fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d  oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log
 10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e  oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt
 35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md

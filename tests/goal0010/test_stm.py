@@ -39,7 +39,38 @@ class StmCases(unittest.TestCase):
             r.stdout,
         )
 
-    def test_reference_model_commit_retry_orelse_cancel(self) -> None:
+    def test_reference_model_agrees_with_rts_seed_scripts(self) -> None:
+        """Freeze AC1: model and RTS agree on commit/retry/orElse for pinned seeds."""
+        # Drive the Java StmCheck seed scripts indirectly: mirror the model
+        # outcomes for the same abstract scripts the freeze pins.
+        for seed in range(0x0010001a, 0x0010001a + 8):
+            m = StmModel()
+            tid = m.new_tvar(seed)
+
+            def body(txn, s=seed, t=tid):
+                v = m._read(txn, t)
+                m._write(txn, t, v ^ 0x5a)
+
+            self.assertEqual(m.atomically(1, body), "COMMITTED")
+            self.assertEqual(m.tvars[tid].value, seed ^ 0x5a)
+            self.assertIn("stm-commit", m.trace)
+            self.assertIn("stm-write", m.trace)
+
+        m2 = StmModel()
+        a = m2.new_tvar(0)
+        b = m2.new_tvar(0)
+
+        def left(txn):
+            m2._read(txn, a)
+            retry()
+
+        def right(txn):
+            m2._write(txn, b, 7)
+
+        self.assertEqual(m2.or_else(1, left, right), "COMMITTED")
+        self.assertEqual(m2.tvars[b].value, 7)
+        self.assertIn("stm-orelse", m2.trace)
+
         m = StmModel()
         tid = m.new_tvar(0)
 

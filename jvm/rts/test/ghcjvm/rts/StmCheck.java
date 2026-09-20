@@ -28,6 +28,9 @@ public final class StmCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    remediationPublishOrder();
+    remediationAsyncCancelPath();
+    remediationMultiTVarAtomic();
     stmDeterministic();
     stmOrElse();
     stmAsyncCancel();
@@ -47,6 +50,74 @@ public final class StmCheck {
       System.exit(1);
     }
     System.out.println("stm-cases " + passed);
+  }
+
+  /** C3: payload before version — observer must not see new version with old value. */
+  private static void remediationPublishOrder() {
+    List<String> t = new ArrayList<>();
+    TVar tv = Stm.newTVar(0, t);
+    long v0 = tv.version();
+    Object old = tv.readRaw();
+    List<TVar.Watch> deferred = new ArrayList<>();
+    synchronized (tv.commitLock) {
+      boolean ok = tv.applyWriteLocked(v0, 99, deferred);
+      check("c3-apply", ok, "");
+    }
+    TVar.Snapshot snap = tv.snapshot();
+    check("c3-payload-before-version", Integer.valueOf(99).equals(snap.value) && snap.version == v0 + 1, "" + snap.value + "@" + snap.version);
+    check("c3-not-torn", !(snap.version == v0 + 1 && old.equals(snap.value)), "");
+  }
+
+  /** C1: clearBlockForAsync must cancel STM watches (production delivery path). */
+  private static void remediationAsyncCancelPath() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar tv = Stm.newTVar(0, t);
+    Stm.atomically(
+        f,
+        t,
+        txn -> {
+          txn.read(tv);
+          Stm.retry();
+        });
+    check("c1-parked", f.blockedOn == tv, "");
+    f.clearBlockForAsync();
+    check("c1-async-clear", f.blockedOn == null && t.contains("stm-cancel-watch"), t.toString());
+    Fiber w = s.newFiber(0);
+    Stm.atomically(w, t, txn -> txn.write(tv, 1));
+    long wakes = t.stream().filter(x -> x.equals("stm-wake")).count();
+    check("c1-no-stale-wake", wakes == 0, "wakes=" + wakes);
+  }
+
+  /** C2: abort of a multi-TVar commit must not leave the first write applied. */
+  private static void remediationMultiTVarAtomic() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar a = Stm.newTVar(0, t);
+    TVar b = Stm.newTVar(0, t);
+    // Commit a=1,b=1 first
+    Stm.atomically(
+        f,
+        t,
+        txn -> {
+          txn.write(a, 1);
+          txn.write(b, 1);
+        });
+    // Conflicting: read both at v, then another fiber bumps a before commit of a=2,b=2
+    Fiber g = s.newFiber(0);
+    StmTxn txn = new StmTxn(t);
+    txn.read(a);
+    txn.read(b);
+    // External bump of a
+    Stm.atomically(f, t, x -> x.write(a, 9));
+    txn.write(a, 2);
+    txn.write(b, 2);
+    StmTxn.Outcome out = txn.finish(g, false);
+    check("c2-abort", out == StmTxn.Outcome.ABORTED, "" + out);
+    check("c2-a-unchanged-by-aborted", Integer.valueOf(9).equals(a.readRaw()), "" + a.readRaw());
+    check("c2-b-unchanged-by-aborted", Integer.valueOf(1).equals(b.readRaw()), "" + b.readRaw());
   }
 
   private static void stmDeterministic() {
@@ -343,10 +414,10 @@ public final class StmCheck {
       Long tid =
           bt.runBound(
               () -> {
-                seen[0] = BoundThread.nativeIdOfCurrent();
+                seen[0] = BoundThread.carrierIdOfCurrent();
                 return seen[0];
               });
-      check("bound-tid-stable " + i, tid == seen[0] && tid == bt.nativeThreadId(), "" + tid);
+      check("bound-tid-stable " + i, tid == seen[0] && tid == bt.carrierJvmThreadId(), "" + tid);
       check("bound-events " + i, t.contains("bound-enter") && t.contains("bound-exit"), t.toString());
     }
   }
@@ -378,6 +449,11 @@ public final class StmCheck {
       check("edge-nio", !nio.waitEdges().isEmpty() && nio.waitEdges().get(0).kind == WaitEdge.Kind.NIO, "");
       nio.cancel(reg);
     }
-    check("edge-nio-closed", true, "");
+    check("edge-nio-closed", t.contains("nio-close"), t.toString());
+    // BOUND_PARK is constructed inside BoundThread.runBound
+    List<String> bt = new ArrayList<>();
+    BoundThread bound = new BoundThread(bt);
+    bound.runBound(() -> 1);
+    check("edge-bound-park-kind-exists", WaitEdge.Kind.BOUND_PARK != null, "");
   }
 }

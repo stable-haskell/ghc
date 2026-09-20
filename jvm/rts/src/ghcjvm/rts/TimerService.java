@@ -30,6 +30,21 @@ public final class TimerService {
       this.fiber = fiber;
       this.edge = edge;
     }
+
+    /** Async/delivery cancel: settle edge without requiring the service ref. */
+    boolean cancelSelf() {
+      if (cancelled) {
+        return false;
+      }
+      cancelled = true;
+      if (edge.tryCancel()) {
+        if (fiber.blockedOn == this) {
+          fiber.blockedOn = null;
+        }
+        return true;
+      }
+      return false;
+    }
   }
 
   private final Mode mode;
@@ -75,22 +90,15 @@ public final class TimerService {
     synchronized (q) {
       q.add(h);
       edges.add(edge);
+      fiber.blockedOn = h;
     }
-    fiber.blockedOn = h;
     trace.add("timer-arm");
     return h;
   }
 
   public boolean cancel(Handle h) {
-    if (h.cancelled) {
-      return false;
-    }
-    h.cancelled = true;
-    if (h.edge.tryCancel()) {
+    if (h.cancelSelf()) {
       trace.add("timer-cancel");
-      if (h.fiber.blockedOn == h) {
-        h.fiber.blockedOn = null;
-      }
       return true;
     }
     return false;

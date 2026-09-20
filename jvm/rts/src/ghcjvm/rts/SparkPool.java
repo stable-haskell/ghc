@@ -45,7 +45,9 @@ public final class SparkPool {
 
   public Spark create(int cap, Object thunk) {
     Spark s = new Spark(thunk, cap);
-    local.get(cap).addLast(s);
+    synchronized (local.get(cap)) {
+      local.get(cap).addLast(s);
+    }
     created++;
     trace.add("spark-create");
     return s;
@@ -56,9 +58,14 @@ public final class SparkPool {
    * {@code alreadyEvaluated} true ⇒ fizzle without running.
    */
   public Spark turn(int cap, int victim, boolean alreadyEvaluated) {
-    Spark s = local.get(cap).pollFirst();
+    Spark s;
+    synchronized (local.get(cap)) {
+      s = local.get(cap).pollFirst();
+    }
     if (s == null && victim != cap) {
-      s = local.get(victim).pollLast(); // steal from the other end
+      synchronized (local.get(victim)) {
+        s = local.get(victim).pollLast();
+      }
       if (s != null) {
         stolen++;
         trace.add("spark-steal");

@@ -2,13 +2,19 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * One STM transaction (Goal 0010). Nested {@code orElse} creates child
  * transactions that share the outer log on success and discard on left-retry.
+ *
+ * <p>Commit locks TVars in identity-hash order, revalidates, applies all writes
+ * (payload-before-version) with deferred wakeups, then wakes — no partial
+ * publish on abort (adversarial C2/C3/H2).
  */
 public final class StmTxn {
   public enum Outcome {
@@ -23,7 +29,7 @@ public final class StmTxn {
   private final Map<TVar, Object> writes = new IdentityHashMap<>();
   private final List<TVar> readOrder = new ArrayList<>();
   private boolean retryRequested;
-  private static long nextToken = 1L;
+  private static final AtomicLong NEXT_TOKEN = new AtomicLong(1L);
 
   public StmTxn(List<String> trace) {
     this(null, trace);
@@ -55,12 +61,10 @@ public final class StmTxn {
 
   public void write(TVar tv, Object value) {
     if (!reads.containsKey(tv) && !writes.containsKey(tv)) {
-      // Ensure a version base for validate even on write-only.
       reads.put(tv, tv.snapshot());
       readOrder.add(tv);
     }
     writes.put(tv, value);
-    // write event recorded at commit time on the TVar
   }
 
   public void requestRetry() {
@@ -71,13 +75,11 @@ public final class StmTxn {
     return retryRequested;
   }
 
-  /** Merge a successful child into this parent (orElse arm committed locally). */
   public void mergeChild(StmTxn child) {
     mergeReads(child);
     writes.putAll(child.writes);
   }
 
-  /** Union read sets only (both arms retried). */
   public void mergeReads(StmTxn child) {
     for (Map.Entry<TVar, TVar.Snapshot> e : child.reads.entrySet()) {
       if (!reads.containsKey(e.getKey())) {
@@ -87,77 +89,119 @@ public final class StmTxn {
     }
   }
 
-  /**
-   * Validate read versions. On success apply writes. On retry, register watches
-   * for {@code fiber} and return {@link Outcome#RETRY}.
-   */
   public Outcome finish(Fiber fiber, boolean asRetry) {
     if (asRetry || retryRequested) {
       return parkRetry(fiber);
     }
-    // Validate
-    for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
-      if (e.getKey().version() != e.getValue().version) {
-        trace.add("stm-abort");
-        return Outcome.ABORTED;
+    List<TVar> locked = lockOrder();
+    List<TVar.Watch> deferred = new ArrayList<>();
+    return commitUnderLocks(fiber, locked, deferred);
+  }
+
+  private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
+    return lockRec(locked, 0, deferred);
+  }
+
+  private Outcome lockRec(List<TVar> locked, int i, List<TVar.Watch> deferred) {
+    if (i == locked.size()) {
+      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
+        if (e.getKey().version() != e.getValue().version) {
+          trace.add("stm-abort");
+          return Outcome.ABORTED;
+        }
       }
+      for (TVar tv : locked) {
+        if (!writes.containsKey(tv)) {
+          continue;
+        }
+        TVar.Snapshot base = reads.get(tv);
+        long expect = base == null ? tv.version() : base.version;
+        if (!tv.applyWriteLocked(expect, writes.get(tv), deferred)) {
+          trace.add("stm-abort");
+          return Outcome.ABORTED;
+        }
+      }
+      trace.add("stm-commit");
+      TVar.wakeDeferred(deferred, trace);
+      return Outcome.COMMITTED;
     }
-    // Commit writes — one-capability deterministic order follows readOrder then extras
-    List<TVar> order = new ArrayList<>(readOrder);
+    synchronized (locked.get(i).commitLock) {
+      return lockRec(locked, i + 1, deferred);
+    }
+  }
+
+  private List<TVar> lockOrder() {
+    IdentityHashMap<TVar, Boolean> set = new IdentityHashMap<>();
+    for (TVar tv : readOrder) {
+      set.put(tv, Boolean.TRUE);
+    }
     for (TVar tv : writes.keySet()) {
-      if (!order.contains(tv)) {
-        order.add(tv);
-      }
+      set.put(tv, Boolean.TRUE);
     }
-    for (TVar tv : order) {
-      if (!writes.containsKey(tv)) {
-        continue;
-      }
-      TVar.Snapshot base = reads.get(tv);
-      long expect = base == null ? tv.version() : base.version;
-      if (!tv.commitWrite(expect, writes.get(tv))) {
-        trace.add("stm-abort");
-        return Outcome.ABORTED;
-      }
-    }
-    trace.add("stm-commit");
-    return Outcome.COMMITTED;
+    List<TVar> order = new ArrayList<>(set.keySet());
+    order.sort(Comparator.comparingInt(System::identityHashCode));
+    return order;
   }
 
   private Outcome parkRetry(Fiber fiber) {
-    long token = nextToken++;
-    // Watch every TVar in the read set (GHC watches the read set of the retrying txn).
-    for (TVar tv : readOrder) {
-      WaitEdge edge =
-          new WaitEdge(
-              WaitEdge.Kind.STM_RETRY,
-              WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-              tv,
-              fiber,
-              token);
-      tv.watch(fiber, edge);
+    if (readOrder.isEmpty()) {
+      // Boundary: empty-read-set retry — abort rather than park forever (M9).
+      trace.add("stm-retry");
+      trace.add("stm-abort");
+      return Outcome.ABORTED;
+    }
+    List<TVar> locked = lockOrder();
+    return parkUnderLocks(fiber, locked, 0);
+  }
+
+  private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked, int i) {
+    if (i == locked.size()) {
+      // H3: revalidate before watch registration
+      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
+        if (e.getKey().version() != e.getValue().version) {
+          trace.add("stm-abort");
+          return Outcome.ABORTED;
+        }
+      }
+      long token = NEXT_TOKEN.getAndIncrement();
       if (fiber.stmWatchTokens == null) {
         fiber.stmWatchTokens = new ArrayList<>();
       }
-      fiber.stmWatchTokens.add(new StmWatch(tv, token));
+      for (TVar tv : readOrder) {
+        WaitEdge edge =
+            new WaitEdge(
+                WaitEdge.Kind.STM_RETRY,
+                WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+                tv,
+                fiber,
+                token);
+        tv.watch(fiber, edge);
+        fiber.stmWatchTokens.add(new StmWatch(tv, token));
+      }
+      return Outcome.RETRY;
     }
-    // If read set empty, still mark retry (pathological); tests avoid this.
-    if (readOrder.isEmpty()) {
-      trace.add("stm-retry");
+    synchronized (locked.get(i).commitLock) {
+      return parkUnderLocks(fiber, locked, i + 1);
     }
-    return Outcome.RETRY;
   }
 
-  /** Cancel all STM watches for a fiber (async exception / cancel). */
   public static void cancelWatches(Fiber fiber) {
-    if (fiber.stmWatchTokens == null) {
+    clearWatchesOnWake(fiber);
+  }
+
+  /** Remove all registered STM watches (async cancel or successful wake). */
+  public static void clearWatchesOnWake(Fiber fiber) {
+    if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
       return;
     }
-    for (StmWatch w : fiber.stmWatchTokens) {
+    List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
+    fiber.stmWatchTokens.clear();
+    for (StmWatch w : copy) {
       w.tvar.cancelWatch(fiber, w.token);
     }
-    fiber.stmWatchTokens.clear();
-    fiber.blockedOn = null;
+    if (fiber.blockedOn instanceof TVar) {
+      fiber.blockedOn = null;
+    }
   }
 
   public static final class StmWatch {

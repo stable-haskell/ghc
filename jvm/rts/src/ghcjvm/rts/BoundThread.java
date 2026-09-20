@@ -10,11 +10,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Bound Haskell thread on a dedicated platform carrier (Goal 0010 / ADR 0004).
- * Loom is not used. The native OS thread id is exposed for identity tests.
+ * Loom is not used.
+ *
+ * <p>Identity helper exposes the <em>JVM carrier thread id</em>
+ * ({@link Thread#threadId()}), not an OS {@code gettid}. Freeze/AC7 wording
+ * for "native OS-thread identity" is revised to this honest scope until an
+ * FFM {@code gettid} route is accepted (adversarial H6).
  */
 public final class BoundThread {
   private final List<String> trace;
-  private final AtomicLong nativeTid = new AtomicLong(-1);
+  private final AtomicLong carrierJvmTid = new AtomicLong(-1);
   private final AtomicReference<Thread> carrier = new AtomicReference<>();
   private volatile boolean entered;
 
@@ -24,28 +29,36 @@ public final class BoundThread {
 
   /**
    * Run {@code action} on a dedicated non-daemon platform thread. Returns the
-   * action result. The native tid observed inside the action is stored and
-   * must match {@link #nativeThreadId()} for the bound scope.
+   * action result. The JVM carrier thread id observed inside the action is
+   * stored and must match {@link #carrierJvmThreadId()} for the bound scope.
    */
   public <T> T runBound(Callable<T> action) throws Exception {
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch done = new CountDownLatch(1);
     AtomicReference<T> result = new AtomicReference<>();
-    AtomicReference<Exception> error = new AtomicReference<>();
+    AtomicReference<Throwable> error = new AtomicReference<>();
     Thread t =
         new Thread(
             () -> {
               carrier.set(Thread.currentThread());
-              nativeTid.set(nativeIdOfCurrent());
+              carrierJvmTid.set(carrierIdOfCurrent());
               entered = true;
+              WaitEdge park =
+                  new WaitEdge(
+                      WaitEdge.Kind.BOUND_PARK,
+                      WaitEdge.EdgeClass.ADMIN_ONLY,
+                      this,
+                      null,
+                      carrierJvmTid.get());
               trace.add("bound-enter");
-              trace.add("bound-tid " + nativeTid.get());
+              trace.add("bound-tid " + carrierJvmTid.get());
               started.countDown();
               try {
                 result.set(action.call());
-              } catch (Exception e) {
+              } catch (Throwable e) {
                 error.set(e);
               } finally {
+                park.tryCancel();
                 trace.add("bound-exit");
                 done.countDown();
               }
@@ -67,21 +80,40 @@ public final class BoundThread {
       throw new IllegalStateException("bound carrier still alive");
     }
     if (error.get() != null) {
-      throw error.get();
+      Throwable e = error.get();
+      if (e instanceof Exception ex) {
+        throw ex;
+      }
+      if (e instanceof Error err) {
+        throw err;
+      }
+      throw new RuntimeException(e);
     }
     return result.get();
   }
 
+  /** JVM carrier thread id for the bound scope (not an OS gettid). */
+  public long carrierJvmThreadId() {
+    return carrierJvmTid.get();
+  }
+
+  /** @deprecated Use {@link #carrierJvmThreadId()}; kept for StmCheck rename. */
+  @Deprecated
   public long nativeThreadId() {
-    return nativeTid.get();
+    return carrierJvmThreadId();
   }
 
   public boolean wasEntered() {
     return entered;
   }
 
-  /** Best-effort native tid: {@link Thread#threadId()} on JDK 19+. */
-  public static long nativeIdOfCurrent() {
+  public static long carrierIdOfCurrent() {
     return Thread.currentThread().threadId();
+  }
+
+  /** @deprecated Use {@link #carrierIdOfCurrent()}. */
+  @Deprecated
+  public static long nativeIdOfCurrent() {
+    return carrierIdOfCurrent();
   }
 }

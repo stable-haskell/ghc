@@ -122,8 +122,14 @@ public final class Scheduler {
       return ack;
     }
     if (AsyncHarness.deliverable(target)) {
+      boolean wasBlocked = target.blockedOn != null;
       int st = async.tryDeliver(target, "throwto");
       if (st == Abi.RAISE) {
+        // H4: a fiber blocked on STM/NIO/timer must re-enter the run queue to
+        // unwind; clearBlockForAsync already ran inside tryDeliver.
+        if (wasBlocked || target.blockedOn == null) {
+          ready(target);
+        }
         trace.add("throwto-ack " + sender.id + " delivered");
         return "delivered";
       }

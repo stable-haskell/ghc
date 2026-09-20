@@ -335,10 +335,23 @@ public final class Fiber {
   }
 
   void clearBlockForAsync() {
-    if (blockedOn instanceof Thunk thunk) {
+    Object block = blockedOn;
+    if (block instanceof Thunk thunk) {
       thunk.dropWaiterForAsync(this);
+    } else if (block instanceof TVar) {
+      Stm.cancel(this);
+    } else if (block instanceof NioWait.Registration reg) {
+      if (reg.cancelSelf()) {
+        // trace is on the NioWait; best-effort settle only
+      }
+    } else if (block instanceof TimerService.Handle h) {
+      h.cancelSelf();
+    } else {
+      Stm.cancel(this);
     }
-    blockedOn = null;
+    if (blockedOn == block) {
+      blockedOn = null;
+    }
   }
 
   /** Package-private stack peeks for async unwind packaging. */

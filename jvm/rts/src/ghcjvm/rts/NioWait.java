@@ -27,6 +27,20 @@ public final class NioWait implements AutoCloseable {
       this.fiber = fiber;
       this.edge = edge;
     }
+
+    boolean cancelSelf() {
+      if (settled) {
+        return false;
+      }
+      if (!edge.tryCancel()) {
+        return false;
+      }
+      settled = true;
+      if (fiber.blockedOn == this) {
+        fiber.blockedOn = null;
+      }
+      return true;
+    }
   }
 
   private final Selector selector;
@@ -61,8 +75,8 @@ public final class NioWait implements AutoCloseable {
     synchronized (regs) {
       regs.add(reg);
       edges.add(edge);
+      fiber.blockedOn = reg;
     }
-    fiber.blockedOn = reg;
     trace.add("nio-wait");
     return reg;
   }
@@ -112,18 +126,11 @@ public final class NioWait implements AutoCloseable {
   }
 
   public boolean cancel(Registration reg) {
-    if (reg.settled) {
-      return false;
+    if (reg.cancelSelf()) {
+      trace.add("nio-cancel");
+      return true;
     }
-    if (!reg.edge.tryCancel()) {
-      return false;
-    }
-    reg.settled = true;
-    if (reg.fiber.blockedOn == reg) {
-      reg.fiber.blockedOn = null;
-    }
-    trace.add("nio-cancel");
-    return true;
+    return false;
   }
 
   public List<WaitEdge> waitEdges() {

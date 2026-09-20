@@ -8,7 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * TVar (Goal 0010). Versioned cell published by {@link VarHandle}. Retry
+ * TVar (Goal 0010). Versioned cell published by {@link VarHandle}. Payload is
+ * written before the version bump (ADR 0013 L1 / {@link Thunk#publish}). Retry
  * watchers are FIFO; cancel removes exactly once.
  */
 public final class TVar {
@@ -23,6 +24,9 @@ public final class TVar {
       throw new ExceptionInInitializerError(e);
     }
   }
+
+  /** Commit/park serialization (not the publish VarHandles). */
+  final Object commitLock = new Object();
 
   private long version = 1L;
   private Object value;
@@ -43,41 +47,48 @@ public final class TVar {
     return VALUE.getAcquire(this);
   }
 
-  /** Snapshot for a transaction read. */
+  /** Snapshot: value then version (acquire), recheck value — no torn new-ver/old-val. */
   public Snapshot snapshot() {
-    // Order: version, value, version again — detect mid-write races in one-cap
-    // mode this is overkill; kept for multi-cap stress.
-    long v1 = (long) VERSION.getAcquire(this);
     Object val = VALUE.getAcquire(this);
-    long v2 = (long) VERSION.getAcquire(this);
-    if (v1 != v2) {
-      // Rare torn read under concurrent writers; re-sample.
-      v1 = (long) VERSION.getAcquire(this);
+    long ver = (long) VERSION.getAcquire(this);
+    Object val2 = VALUE.getAcquire(this);
+    if (val != val2) {
       val = VALUE.getAcquire(this);
+      ver = (long) VERSION.getAcquire(this);
     }
-    return new Snapshot(v1, val);
+    return new Snapshot(ver, val);
   }
 
   /**
-   * Commit a write if {@code expectedVersion} still matches. Wakes all current
-   * watchers whose edge CAS to AWAKE succeeds.
+   * Apply a write under {@link #commitLock}: payload then version, drain watchers
+   * into {@code deferred} without readying (caller wakes after all commits).
    */
-  public boolean commitWrite(long expectedVersion, Object newValue) {
-    if (!VERSION.compareAndSet(this, expectedVersion, expectedVersion + 1)) {
+  boolean applyWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
+    long cur = (long) VERSION.getAcquire(this);
+    if (cur != expectedVersion) {
       return false;
     }
     VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
     trace.add("stm-write");
-    wakeAll();
+    synchronized (watchers) {
+      while (!watchers.isEmpty()) {
+        deferred.add(watchers.pollFirst());
+      }
+    }
     return true;
   }
 
+  /**
+   * Register a retry watch under {@link #commitLock}. Sets {@code blockedOn}
+   * inside the watchers lock (H11).
+   */
   public void watch(Fiber f, WaitEdge edge) {
     synchronized (watchers) {
       watchers.addLast(new Watch(f, edge));
       edges.add(edge);
+      f.blockedOn = this;
     }
-    f.blockedOn = this;
     trace.add("stm-retry");
   }
 
@@ -100,28 +111,33 @@ public final class TVar {
     return false;
   }
 
-  /** All live wait edges for Goal 0012 / tests. */
+  /** Live BLOCKED edges only (pruned view for Goal 0012). */
   public List<WaitEdge> waitEdges() {
     synchronized (watchers) {
-      return List.copyOf(edges);
+      List<WaitEdge> live = new ArrayList<>();
+      for (WaitEdge e : edges) {
+        if (e.state() == WaitEdge.State.BLOCKED) {
+          live.add(e);
+        }
+      }
+      return List.copyOf(live);
     }
   }
 
-  private void wakeAll() {
-    List<Watch> toWake = new ArrayList<>();
-    synchronized (watchers) {
-      while (!watchers.isEmpty()) {
-        toWake.add(watchers.pollFirst());
-      }
-    }
-    for (Watch w : toWake) {
+  static void wakeDeferred(List<Watch> deferred, List<String> trace) {
+    for (Watch w : deferred) {
       if (!w.edge.tryAwake()) {
         continue;
       }
-      w.fiber.blockedOn = null;
+      Fiber f = w.fiber;
+      if (f.blockedOn != null) {
+        f.blockedOn = null;
+      }
+      // Drop all STM watches for this fiber (H1): a wake settles the retry.
+      StmTxn.clearWatchesOnWake(f);
       trace.add("stm-wake");
-      if (w.fiber.scheduler != null) {
-        w.fiber.scheduler.ready(w.fiber);
+      if (f.scheduler != null) {
+        f.scheduler.ready(f);
       }
     }
   }
@@ -136,7 +152,7 @@ public final class TVar {
     }
   }
 
-  private static final class Watch {
+  static final class Watch {
     final Fiber fiber;
     final WaitEdge edge;
 
