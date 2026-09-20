@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9958,
+  "file_count": 9962,
   "files": [
     {
       "path": ".envrc",
@@ -535,6 +535,11 @@
       "sha256": "8518578f13aad6524de7d12c1256aab87935a67779a1aab6c1c00d3eaaff75f7"
     },
     {
+      "path": "docs/architecture/GOAL-0010-INTERFACE-MAP.md",
+      "bytes": 3693,
+      "sha256": "064b2c19c014e1c9741393750f3bccc28e778707c4f6d443b3cef3aedc609882"
+    },
+    {
       "path": "docs/architecture/GOAL-0022-INTERFACE-MAP.md",
       "bytes": 5495,
       "sha256": "db720ab25e263cfd24747f4ffb8d26c3bd6915b39b9f0d59c69598e5c6c308b1"
@@ -728,6 +733,11 @@
       "path": "docs/testing/GOAL-0009-FREEZE.md",
       "bytes": 2709,
       "sha256": "d0ca57140e5966d8104124e65e39c080fc7793d5fa766fa21371e4c8bd7571c1"
+    },
+    {
+      "path": "docs/testing/GOAL-0010-FREEZE.md",
+      "bytes": 4080,
+      "sha256": "51b2114bfe088d19f3b948edfb6793acdeb4ac5cb9376e487f77e98673adde88"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -45575,6 +45585,16 @@
       "sha256": "022de16d9434be0bf754e1f9f35163c1c48124960a99fa37b1dcc3f9a2344f88"
     },
     {
+      "path": "oracle/0010/evidence/2026-09-20-reconciliation-gate/make-ready.log",
+      "bytes": 485843,
+      "sha256": "81c829ec36cdcbfc5b66b9538ec277f50932fc6d4ad24b7e70a70bf32a1fbddb"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-20-reconciliation-gate/sidecar.txt",
+      "bytes": 3055,
+      "sha256": "1e55192ea67b68373d60343255d77e5ec26345e7d0f3d4428f6b855e5054bda9"
+    },
+    {
       "path": "oracle/0021/AC-STATUS.md",
       "bytes": 14215,
       "sha256": "35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90"
@@ -48351,8 +48371,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 23284,
-      "sha256": "ebb2eff4d8ce5172f9c3b0e82c34eaf4c135c16984642c0d021e5e14bc708e8b"
+      "bytes": 23938,
+      "sha256": "59ed9a95fb557aae09032791c1f807b124f5bdf24afcbf84c21d8d79f36cfb82"
     },
     {
       "path": "tests/foundation/test_oracle.py",
