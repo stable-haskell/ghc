@@ -996,8 +996,8 @@
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
-      "bytes": 9474,
-      "sha256": "0e5b97104edeb46b4bdff65775757b0f77a2e184b9c2d97c39ba42c4d211eb76"
+      "bytes": 9475,
+      "sha256": "d23ea26d1cb93463265cb9a501935d2b8736d2a694baf2c598586239bc8eff0a"
     },
     {
       "path": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3441,
-      "sha256": "04aa0921aa8190da661e0ee494826079c26b0af8011f3d0b22c098e885af98c4"
+      "bytes": 3442,
+      "sha256": "aaf9fec14336dc064624e123befce8f39341555b61c01356cfed6e12376d5dd9"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -48246,8 +48246,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12240,
-      "sha256": "a385b7068776a1acfe022c1ee1ecdc5614363b8702dc9c8e61256a80954c6d4b"
+      "bytes": 12243,
+      "sha256": "79cf676c145f6e945aa429c75a53b45c237e9326b88b58d65425f76b4a58aac8"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48456,8 +48456,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 24976,
-      "sha256": "724899589c21c1e535911d61684dbb6c10ea8e50adb691ff897de59cfbe15004"
+      "bytes": 25176,
+      "sha256": "f72d433abe799b4b92f4acf607c7cdaa6bf39c032836b94d222736d26ce58def"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -280,7 +280,10 @@ NORMATIVE_DOCS = {
     "docs/testing/GOAL-0011-FREEZE.md": "0f891ff509625fdc",
     "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "455cee1880a9e12f",
     "docs/architecture/GOAL-0011-MEMORDER.md": "f872edcdabd28e3d",
-    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "f0a71acda2b80c95",
+    # 2026-09-20: activation re-pin: status ready->active only. Acceptance
+    # criteria byte-identical (sha256 prefix e2d0fe089f9f2ec3, heading included).
+    # Was f0a71acda2b80c95 (freeze/ready).
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b83f6252c3ba2432",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
