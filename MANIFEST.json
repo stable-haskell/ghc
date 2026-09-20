@@ -961,8 +961,8 @@
     },
     {
       "path": "goals/0009-scheduler-capabilities-mvars-throwto.md",
-      "bytes": 9391,
-      "sha256": "146f993312e0fa46e3b2d0681f4427996dd37f18e3d74b20e722f691ce8f62a8"
+      "bytes": 9392,
+      "sha256": "1472b77a8ab6a002a0950787f7167b8577c3a3924d109745a8c103ce40f01504"
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
@@ -1031,8 +1031,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3439,
-      "sha256": "4170a6d8416c4c145b2c76d5c127a89ff31e7086f13facd14ba304b4ecac8412"
+      "bytes": 3440,
+      "sha256": "5469dfa2c9c76a562445ced150c73d4463d2056712c16fb4a9ffc0f106fd02a6"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -2166,13 +2166,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-      "bytes": 4012,
-      "sha256": "6bca0561c26df114da2704c44bcc1145fdf5c6a5af62b3588f2d3cebba3d7b86"
+      "bytes": 4168,
+      "sha256": "0817ae5b473c310f108819da6183aa15cd0920116fa6362416c015d069cde4a2"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 12854,
-      "sha256": "c1fbd768f7437f4f18c89fb38ccb4d10e0d2285d8e4d86b6468a7c8f88ff9015"
+      "bytes": 13278,
+      "sha256": "09623f2c06b4592627864a3b6a98bda7d9e32a83300c86d39e98dca75f91c4c2"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
@@ -48106,8 +48106,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12204,
-      "sha256": "12655656ea3a6b815af18692c27f7f87aaa7c9683a338c9dc90fb890132be652"
+      "bytes": 12207,
+      "sha256": "1b8d27310e014742f5317c8d7f57265483c450fe91367ed599f89bbd762fb7be"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48316,8 +48316,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 22760,
-      "sha256": "2197d72ea4c83ccbe530f664d5f6bb6a451dce361a1dc3170a4712097e8826a2"
+      "bytes": 22960,
+      "sha256": "2302aa08c09b7415e63c7466ef40a42dae733c115daa455ff766b1d4110b9292"
     },
     {
       "path": "tests/foundation/test_oracle.py",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0009",
   "goals": [
     {
       "id": "0000",
@@ -138,7 +138,7 @@
       "id": "0009",
       "slug": "scheduler-capabilities-mvars-throwto",
       "title": "Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0008"
       ],

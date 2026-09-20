@@ -246,7 +246,10 @@ NORMATIVE_DOCS = {
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0009-FREEZE.md": "6665b76c32570668",
     "docs/architecture/GOAL-0009-INTERFACE-MAP.md": "1f9a2f76d1d7048f",
-    "goals/0009-scheduler-capabilities-mvars-throwto.md": "11a8452eeda3af98",
+    # 2026-09-20: activation re-pin: status ready->active only. Acceptance
+    # criteria byte-identical (sha256 prefix 718efda269c5f8e4, heading included).
+    # Was 11a8452eeda3af98 (freeze/ready).
+    "goals/0009-scheduler-capabilities-mvars-throwto.md": "82b8f47527ffd397",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
