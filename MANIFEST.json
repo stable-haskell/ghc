@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10005,
+  "file_count": 10034,
   "files": [
     {
       "path": ".envrc",
@@ -635,6 +635,11 @@
       "sha256": "b0884336e86d52c7da73a248384362da27351dfb883e80ad61d36d2f4a0340ad"
     },
     {
+      "path": "docs/research/CODEBASE-REVIEW-2026-09-21.md",
+      "bytes": 33521,
+      "sha256": "03367e0103bd4f2234842fd265a1e7d6eae0b9dfe2955950cd8bb41214008d61"
+    },
+    {
       "path": "docs/research/GOAL-0006-GROUNDWORK-JSTG-GAP-ANALYSIS.md",
       "bytes": 19973,
       "sha256": "ff2bbe6b4aeb56a19a3011474a466fb0d921677d43ce60ee494b434ed288bc06"
@@ -663,6 +668,71 @@
       "path": "docs/research/SOURCE-REGISTER.md",
       "bytes": 3026,
       "sha256": "c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/01-compiler-codegen.md",
+      "bytes": 35129,
+      "sha256": "1b4c8b580b998c2582c2742eda443b64b997d406e090a513b0f4eba025e2d249"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/02-admission-primops.md",
+      "bytes": 32079,
+      "sha256": "869ddca8d6e8d3068ec84669ee2c07075405d3fada449eb7f6df7ad61e04850b"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/03-rts-core.md",
+      "bytes": 54024,
+      "sha256": "70cccf026a2851a836c3a7f7958e36ccdeef5a4fdacc72e24b77300d9c9c0324"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/04-rts-concurrency.md",
+      "bytes": 43382,
+      "sha256": "4b414372e716dfc350b65790b7d36d037d0f70e71a7a7403d77674985141d434"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/05-rts-memory-goal0011.md",
+      "bytes": 46312,
+      "sha256": "b858348c464255b8faf7285351fcbe0af21202aa79659911cfcf0f9f30cbfb00"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/06-frontend-jstg.md",
+      "bytes": 52713,
+      "sha256": "0debd5f110e8d9f1484b23f45fcf52bcf78ca216f8eafb13219d4b0838916c71"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/07-pipeline-test-integrity.md",
+      "bytes": 36996,
+      "sha256": "155e5a9385b5899dd613df10d712428fdab42ff6fc33427c7356a64a8e4baff4"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/08-infra.md",
+      "bytes": 59655,
+      "sha256": "a08668b564fb5f1591ab8cc034df5168ece43ca3af98a03f6c160e0fb8a3e036"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/09-roadmap-parallelism.md",
+      "bytes": 67561,
+      "sha256": "6c9f1ed6f5bc562c2771804634476bac8589c93554d9fa79a7c26c8e07324d94"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/repro/Probe.java",
+      "bytes": 3412,
+      "sha256": "2f7d29903adb6cc55920c02b657519e224f8c8c2144d18ced84a594e5b2ed275"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/repro/R3RecFun.hs",
+      "bytes": 286,
+      "sha256": "4e1f03b05dee4e7ec73b4ec65fd2d899b54ab678f2a41a003d56746314618e95"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/repro/Repro.java",
+      "bytes": 5006,
+      "sha256": "f5d38bae9d5462462c50567ab73dc3160f8012e296037cb9bd770c259cab3487"
+    },
+    {
+      "path": "docs/research/review-2026-09-21/xref-table.md",
+      "bytes": 16016,
+      "sha256": "6b0b4df0fd62df47c831a3120ffa14fc9469e0bcc0fd42f1c408085fee1e154b"
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
@@ -42180,6 +42250,11 @@
       "sha256": "9df87ba6ebb5b61f9a08426291ec498df7c168aa1b73e2ec2da3b1041c32d8ee"
     },
     {
+      "path": "oracle/0006/evidence/2026-09-19-periodic-review-repair-eb368e59/REPORT.md",
+      "bytes": 12583,
+      "sha256": "9df87ba6ebb5b61f9a08426291ec498df7c168aa1b73e2ec2da3b1041c32d8ee"
+    },
+    {
       "path": "oracle/0006/expected/L01Bottom01-O0.out",
       "bytes": 2,
       "sha256": "06e9d52c1720fca412803e3b07c4b228ff113e303f4c7ab94665319d832bbfb7"
@@ -45700,9 +45775,29 @@
       "sha256": "05f4ee812ccf24006d9208a0782249abe8c033345815a7ae02f4f9a92b76b989"
     },
     {
+      "path": "oracle/0010/evidence/2026-09-20-completion-gate/make-ready-fail-d9c.log",
+      "bytes": 277922,
+      "sha256": "da8ef4754ee0517709b82d05ce62c116960353ec74b1925080445d6757cae742"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-20-completion-gate/make-ready-fail-interrupt.log",
+      "bytes": 476808,
+      "sha256": "bd3872e8942f0eba23c1e0721b1463695e8305ad36476e49e8a5639afc51547c"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-20-completion-gate/make-ready-fail-pgroup.log",
+      "bytes": 247488,
+      "sha256": "adbbf46fa1e21b8e8e14515b85d22d3414972f4b9e4de56fc59738b19cdff0e7"
+    },
+    {
       "path": "oracle/0010/evidence/2026-09-20-completion-gate/make-ready.log",
       "bytes": 486295,
       "sha256": "e1cf752984d39b930dc28002542dcd074705e074e7dfbbbd5e1c5fe603cf7dc9"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-20-completion-gate/sidecar-fail-d9c.txt",
+      "bytes": 774,
+      "sha256": "af7f84aed6d4093afb4f2d9908fdf6c6e674ad70010c9e942f17204f94ce60f6"
     },
     {
       "path": "oracle/0010/evidence/2026-09-20-completion-gate/sidecar.txt",
@@ -45718,6 +45813,36 @@
       "path": "oracle/0010/evidence/2026-09-20-reconciliation-gate/sidecar.txt",
       "bytes": 3055,
       "sha256": "1e55192ea67b68373d60343255d77e5ec26345e7d0f3d4428f6b855e5054bda9"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/REVIEW.md",
+      "bytes": 17719,
+      "sha256": "517ff0bf2895c320ecd10b070035c4cb7abffadb22302943687ac8c798a63d9a"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/reviewer-1-stm-jmm.md",
+      "bytes": 11964,
+      "sha256": "6b6a4fba07883839d1d0e06b121ede767e3136a02536494dbf7e63fe6b112d2b"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/reviewer-2-scheduler-wait-lifecycle.md",
+      "bytes": 15063,
+      "sha256": "43ae856ec0876e06038ca802fecd6cfc5a792ea81a4753948631ff28788004fa"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/reviewer-3-test-integrity.md",
+      "bytes": 13537,
+      "sha256": "48dbe371436e045d5a48a06c5f045c176a1638dc0fac3020a61e434449bfe9c3"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/reviewer-4-evidence-gate.md",
+      "bytes": 14828,
+      "sha256": "7cab06da4aaae7743ab15ca2d6134c4b10da1c2fd50e9551b9bafa1bc5ad1925"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-adversarial-review-remediation/reviewer-5-process-invariants.md",
+      "bytes": 15633,
+      "sha256": "fc8c9a577ca2cb967853b0a23d0bb41b2d32d9987fb3e04c76df61dba7d6cd57"
     },
     {
       "path": "oracle/0010/evidence/2026-09-21-h10-m1-m3-m6/NOTES.md",
@@ -45770,6 +45895,21 @@
       "sha256": "c00af030fc6bf668e2518486afc2ee227b62128fd38aaf373550f4f46da0d1b4"
     },
     {
+      "path": "oracle/0011/evidence/2026-09-20-completion-gate/make-ready-fail-ffi-spike.log",
+      "bytes": 486703,
+      "sha256": "b33085290b730474380aea2ec1c734f4c2b92cb4f971c96602e8f98f70934e9f"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-20-completion-gate/make-ready.log",
+      "bytes": 277888,
+      "sha256": "08d66bf702a8dfc85154b1785efd66fe3344a117b3bf4da27d6107a4d403264b"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-20-completion-gate/sidecar.txt",
+      "bytes": 1431,
+      "sha256": "690446ebee032457d19e271d8bd2b98e0d44f7e18cbe8af458496d5910185c0d"
+    },
+    {
       "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log",
       "bytes": 486313,
       "sha256": "fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d"
@@ -45778,6 +45918,11 @@
       "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt",
       "bytes": 1312,
       "sha256": "10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-21-completion-gate/make-ready.log",
+      "bytes": 486669,
+      "sha256": "8442ac6d5bd51e2f1c3a299b8ec0c3019d80e4478e8a9a2b6101c22c5318f49e"
     },
     {
       "path": "oracle/0011/evidence/2026-09-21-memcheck/memcheck.out",
