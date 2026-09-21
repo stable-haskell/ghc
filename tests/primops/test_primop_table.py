@@ -186,6 +186,47 @@ class PrimopTableTests(unittest.TestCase):
             finally:
                 gen.candidate_sources = original  # type: ignore[assignment]
 
+    def test_vector_bytearray_rows_not_marked_implemented(self) -> None:
+        """AR-6 / AS-5: name collision must not flag Vec*ByteArrayOp rows."""
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
+        source = gen.resolve_source(pin, require=True)
+        assert source is not None
+        text = source.read_text(encoding="utf-8")
+        colliding = {"indexArray#", "readArray#", "writeArray#"}
+        rows = gen.parse_primops(text, target_defined=set(), implemented=colliding)
+        by_internal = {r.internal_name: r for r in rows}
+        for internal in (
+            "IndexArrayOp",
+            "ReadArrayOp",
+            "WriteArrayOp",
+        ):
+            self.assertTrue(by_internal[internal].implemented, internal)
+            self.assertFalse(gen.is_vector_row(by_internal[internal].vector), internal)
+        for internal in (
+            "VecIndexByteArrayOp",
+            "VecReadByteArrayOp",
+            "VecWriteByteArrayOp",
+        ):
+            self.assertFalse(
+                by_internal[internal].implemented,
+                f"{internal} must stay unimplemented under Array name collision",
+            )
+            self.assertTrue(gen.is_vector_row(by_internal[internal].vector), internal)
+        vector_impl = [r for r in rows if r.implemented and gen.is_vector_row(r.vector)]
+        self.assertEqual(vector_impl, [])
+
+    def test_implemented_count_matches_names_file(self) -> None:
+        names = [
+            ln.strip()
+            for ln in (ROOT / "primops" / "implemented-names.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if ln.strip()
+        ]
+        self.assertEqual(len(names), gen.IMPLEMENTED_COUNT)
+        self.assertEqual(len(names), 265)
+        self.assertEqual(len(set(names)), 265)
+
 
 if __name__ == "__main__":
     unittest.main()

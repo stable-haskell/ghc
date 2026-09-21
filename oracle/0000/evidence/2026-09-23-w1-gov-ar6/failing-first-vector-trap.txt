@@ -1,0 +1,12 @@
+OLD predicate simulation: implemented = (name in colliding)
+colliding = ['indexArray#', 'readArray#', 'writeArray#']
+ReadArrayOp	name=readArray#	vector=[]	old=True	new=True
+WriteArrayOp	name=writeArray#	vector=[]	old=True	new=True
+IndexArrayOp	name=indexArray#	vector=[]	old=True	new=True
+VecIndexByteArrayOp	name=indexArray#	vector=ALL_VECTOR_TYPES	old=True	new=False
+VecReadByteArrayOp	name=readArray#	vector=ALL_VECTOR_TYPES	old=True	new=False
+VecWriteByteArrayOp	name=writeArray#	vector=ALL_VECTOR_TYPES	old=True	new=False
+OLD would mark vector-implemented count = 3
+NEW marks vector-implemented count = 0
+PRODUCTION parse with colliding set: vector-implemented = []
+PRODUCTION parse scalar Array implemented = [('ReadArrayOp', 'readArray#'), ('WriteArrayOp', 'writeArray#'), ('IndexArrayOp', 'indexArray#')]

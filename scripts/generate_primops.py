@@ -617,8 +617,18 @@ def stg_call_arity(
     return ops + [normalize_rep(fn_ops[0])], list(fn_res)
 
 
-# Distinct names in Primops.java / implemented-names.txt (W1.10 = 240 + 7).
-IMPLEMENTED_COUNT = 247
+# Distinct names in Primops.java / implemented-names.txt (W1.12 = 247 + 18 Array).
+IMPLEMENTED_COUNT = 265
+
+
+def is_vector_row(vector: str) -> bool:
+    """True for unexpanded SIMD/vector table rows (share external names with Array).
+
+    AR-6 / AS-5: ``implemented=(name in implemented)`` must not mark
+    ``Vec{Index,Read,Write}ByteArrayOp`` rows when ``indexArray#`` /
+    ``readArray#`` / ``writeArray#`` are implemented (scalar Array ops).
+    """
+    return bool(vector) and vector not in ("[]",)
 
 
 def extract_type_and_attrs(body_lines: list[str]) -> tuple[str, str, dict[str, str]]:
@@ -771,7 +781,9 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
                 can_fail_warning=can_fail_warning,
                 effect_class=effect,
                 target_defined=(name in target_defined),
-                implemented=(name in implemented),
+                # Scalar rows only: vector ByteArray rows share external names
+                # with Array# index/read/write (AR-6 / generate_primops.py:774).
+                implemented=(name in implemented and not is_vector_row(vector)),
                 vector=vector,
                 type_sig=type_sig,
             )
@@ -1282,8 +1294,12 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     if extra_flags:
         die(f"internal implemented flag inconsistency: {extra_flags[:10]}")
     impl_rows = [r for r in rows if r.implemented]
-    # Duplicate external names: implemented flag is by name, so both rows mark implemented.
-    # Count distinct implemented names.
+    # Vector rows must never be flagged implemented via name collision (AR-6).
+    vector_impl = [r for r in impl_rows if is_vector_row(r.vector)]
+    if vector_impl:
+        sample = [(r.internal_name, r.name, r.vector) for r in vector_impl[:5]]
+        die(f"vector rows must not be marked implemented: {sample}")
+    # Count distinct implemented names (scalar rows only after the vector trap).
     if len({r.name for r in impl_rows}) != IMPLEMENTED_COUNT:
         die(
             f"expected {IMPLEMENTED_COUNT} distinct implemented names in table, "

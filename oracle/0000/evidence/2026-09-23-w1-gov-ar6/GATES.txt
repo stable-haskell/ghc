@@ -1,0 +1,25 @@
+# W1.GOV-AR6 gates
+date: 2026-09-23T09:29:16Z
+
+## unittest tests.primops.test_primop_table
+Ran 12 tests in 0.984s
+OK
+exit=0
+
+## make primops-check
+check_primops: 265 implemented names map exactly (table+saturation-rule arity/results match Primops.java)
+check_primops: byte-identical regeneration OK (8 artefacts)
+check_primops: PASS
+exit=0
+
+## make compiler-test
+ok spec: 265 production rows
+ok AR-6 names gate: count 265
+ok AR-6 names gate: names == Primops.names()
+ok AR-6 names gate: names == specs keys
+ok AR-6 names gate: specs arity/results == Spec
+ok AR-6 vector trap: indexArray# Vec* not implemented
+ok AR-6 vector trap: readArray# Vec* not implemented
+ok AR-6 vector trap: writeArray# Vec* not implemented
+ok AR-6 vector trap: zero vector implemented rows
+exit=0

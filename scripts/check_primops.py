@@ -103,6 +103,16 @@ def check_mapping(table_path: Path) -> None:
             "implemented flags disagree with implemented-names.txt: "
             f"extra={sorted(flagged - names)[:5]} missing={sorted(names - flagged)[:5]}"
         )
+    # AR-6: vector ByteArray rows must never inherit the Array name flag.
+    vector_impl = [
+        r for r in rows
+        if r["implemented"] and gen.is_vector_row(r.get("vector") or "[]")
+    ]
+    if vector_impl:
+        sample = [
+            f"{r['internal_name']}/{r['name']}" for r in vector_impl[:5]
+        ]
+        die(f"vector rows marked implemented (AR-6 trap): {sample}")
     print(
         f"check_primops: {gen.IMPLEMENTED_COUNT} implemented names map exactly "
         "(table+saturation-rule arity/results match Primops.java)"

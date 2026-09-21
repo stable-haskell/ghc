@@ -31,7 +31,7 @@ Distinct external names: **762**.
 | `PIN.json` | Flake/manifest pin, sha256, expected row counts, how to obtain the source |
 | `vendor/primops.txt.pp` | Checked-in copy of the pinned file (offline regen) |
 | `target_defined.json` | D5 target-defined marker names and 11 edge rows |
-| `implemented-names.txt` | The 247 names currently in `Primops.java` |
+| `implemented-names.txt` | The 265 names currently in `Primops.java` |
 | `implemented-specs.tsv` | `name arity results` dumped from `Primops.Spec` |
 | `generated/` | Table, stubs, skeletons, doc rows (checked in) |
 
@@ -73,5 +73,7 @@ python3 scripts/check_primops.py
 
 `Admission` / `Primops.java` are **not** rewritten in this work package.
 `generated/compiler-stubs/` and `generated/rts-stubs/` are refusing skeletons
-for a future dual-read. The 247 implemented names are gated to match
-`Primops.java` exactly.
+for a future dual-read. The 265 implemented names are gated to match
+`Primops.java` exactly (CompilerAbiCheck AR-6 names gate). Vector ByteArray
+rows that share external names with Array# (`indexArray#` / `readArray#` /
+`writeArray#`) stay unimplemented in the table.

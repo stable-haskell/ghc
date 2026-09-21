@@ -23,12 +23,18 @@ andI#
 andWord16#
 andWord32#
 andWord8#
+casArray#
+casSmallArray#
 castDoubleToWord64#
 castFloatToWord32#
 castWord32ToFloat#
 castWord64ToDouble#
 catch#
 chr#
+cloneMutableArray#
+cloneSmallMutableArray#
+copyMutableArray#
+copySmallMutableArray#
 divideFloat#
 double2Int#
 eqChar#
@@ -44,6 +50,8 @@ eqWord64#
 eqWord8#
 fabsDouble#
 fabsFloat#
+freezeArray#
+freezeSmallArray#
 geChar#
 geFloat#
 geInt16#
@@ -67,6 +75,8 @@ gtWord16#
 gtWord32#
 gtWord64#
 gtWord8#
+indexArray#
+indexSmallArray#
 int16ToInt#
 int16ToWord16#
 int2Double#
@@ -132,6 +142,8 @@ negateInt16#
 negateInt32#
 negateInt64#
 negateInt8#
+newArray#
+newSmallArray#
 not#
 not64#
 notI#
@@ -169,6 +181,8 @@ quotWord64#
 quotWord8#
 raise#
 raiseIO#
+readArray#
+readSmallArray#
 remInt#
 remInt16#
 remInt32#
@@ -224,6 +238,8 @@ uncheckedShiftRLWord16#
 uncheckedShiftRLWord32#
 uncheckedShiftRLWord8#
 unmaskAsyncExceptions#
+unsafeFreezeArray#
+unsafeFreezeSmallArray#
 word16ToInt16#
 word16ToWord#
 word2Double#
@@ -239,6 +255,8 @@ wordToWord16#
 wordToWord32#
 wordToWord64#
 wordToWord8#
+writeArray#
+writeSmallArray#
 xor#
 xor64#
 xorI#

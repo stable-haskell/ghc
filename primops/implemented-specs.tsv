@@ -23,12 +23,18 @@ andI#	2	1
 andWord16#	2	1
 andWord32#	2	1
 andWord8#	2	1
+casArray#	5	3
+casSmallArray#	5	3
 castDoubleToWord64#	1	1
 castFloatToWord32#	1	1
 castWord32ToFloat#	1	1
 castWord64ToDouble#	1	1
 catch#	3	2
 chr#	1	1
+cloneMutableArray#	4	2
+cloneSmallMutableArray#	4	2
+copyMutableArray#	6	1
+copySmallMutableArray#	6	1
 divideFloat#	2	1
 double2Int#	1	1
 eqChar#	2	1
@@ -44,6 +50,8 @@ eqWord64#	2	1
 eqWord8#	2	1
 fabsDouble#	1	1
 fabsFloat#	1	1
+freezeArray#	4	2
+freezeSmallArray#	4	2
 geChar#	2	1
 geFloat#	2	1
 geInt16#	2	1
@@ -67,6 +75,8 @@ gtWord16#	2	1
 gtWord32#	2	1
 gtWord64#	2	1
 gtWord8#	2	1
+indexArray#	2	1
+indexSmallArray#	2	1
 int16ToInt#	1	1
 int16ToWord16#	1	1
 int2Double#	1	1
@@ -132,6 +142,8 @@ negateInt16#	1	1
 negateInt32#	1	1
 negateInt64#	1	1
 negateInt8#	1	1
+newArray#	3	2
+newSmallArray#	3	2
 not#	1	1
 not64#	1	1
 notI#	1	1
@@ -169,6 +181,8 @@ quotWord64#	2	1
 quotWord8#	2	1
 raise#	1	1
 raiseIO#	2	2
+readArray#	3	2
+readSmallArray#	3	2
 remInt#	2	1
 remInt16#	2	1
 remInt32#	2	1
@@ -224,6 +238,8 @@ uncheckedShiftRLWord16#	2	1
 uncheckedShiftRLWord32#	2	1
 uncheckedShiftRLWord8#	2	1
 unmaskAsyncExceptions#	2	2
+unsafeFreezeArray#	2	2
+unsafeFreezeSmallArray#	2	2
 word16ToInt16#	1	1
 word16ToWord#	1	1
 word2Double#	1	1
@@ -239,6 +255,8 @@ wordToWord16#	1	1
 wordToWord32#	1	1
 wordToWord64#	1	1
 wordToWord8#	1	1
+writeArray#	4	1
+writeSmallArray#	4	1
 xor#	2	1
 xor64#	2	1
 xorI#	2	1

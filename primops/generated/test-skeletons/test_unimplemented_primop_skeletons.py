@@ -114,38 +114,20 @@ UNIMPLEMENTED = [
     "fmsubDouble#",
     "fnmaddDouble#",
     "fnmsubDouble#",
-    "newArray#",
-    "readArray#",
-    "writeArray#",
     "sizeofArray#",
     "sizeofMutableArray#",
-    "indexArray#",
-    "unsafeFreezeArray#",
     "unsafeThawArray#",
     "copyArray#",
-    "copyMutableArray#",
     "cloneArray#",
-    "cloneMutableArray#",
-    "freezeArray#",
     "thawArray#",
-    "casArray#",
-    "newSmallArray#",
     "shrinkSmallMutableArray#",
-    "readSmallArray#",
-    "writeSmallArray#",
     "sizeofSmallArray#",
     "sizeofSmallMutableArray#",
     "getSizeofSmallMutableArray#",
-    "indexSmallArray#",
-    "unsafeFreezeSmallArray#",
     "unsafeThawSmallArray#",
     "copySmallArray#",
-    "copySmallMutableArray#",
     "cloneSmallArray#",
-    "cloneSmallMutableArray#",
-    "freezeSmallArray#",
     "thawSmallArray#",
-    "casSmallArray#",
     "newByteArray#",
     "newPinnedByteArray#",
     "newAlignedPinnedByteArray#",
@@ -495,6 +477,9 @@ UNIMPLEMENTED = [
     "quot#",
     "rem#",
     "negate#",
+    "indexArray#",
+    "readArray#",
+    "writeArray#",
     "indexOffAddr#",
     "readOffAddr#",
     "writeOffAddr#",
@@ -532,7 +517,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 515)
+        self.assertEqual(len(UNIMPLEMENTED), 500)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1146,24 +1131,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_newArray_(self) -> None:
-        self.fail(
-            'primop newArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readArray_(self) -> None:
-        self.fail(
-            'primop readArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeArray_(self) -> None:
-        self.fail(
-            'primop writeArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_sizeofArray_(self) -> None:
         self.fail(
             'primop sizeofArray# still lacks differential evidence; '
@@ -1173,18 +1140,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_sizeofMutableArray_(self) -> None:
         self.fail(
             'primop sizeofMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexArray_(self) -> None:
-        self.fail(
-            'primop indexArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeFreezeArray_(self) -> None:
-        self.fail(
-            'primop unsafeFreezeArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1200,27 +1155,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_copyMutableArray_(self) -> None:
-        self.fail(
-            'primop copyMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_cloneArray_(self) -> None:
         self.fail(
             'primop cloneArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_cloneMutableArray_(self) -> None:
-        self.fail(
-            'primop cloneMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_freezeArray_(self) -> None:
-        self.fail(
-            'primop freezeArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1230,33 +1167,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_casArray_(self) -> None:
-        self.fail(
-            'primop casArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newSmallArray_(self) -> None:
-        self.fail(
-            'primop newSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_shrinkSmallMutableArray_(self) -> None:
         self.fail(
             'primop shrinkSmallMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readSmallArray_(self) -> None:
-        self.fail(
-            'primop readSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeSmallArray_(self) -> None:
-        self.fail(
-            'primop writeSmallArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1278,18 +1191,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexSmallArray_(self) -> None:
-        self.fail(
-            'primop indexSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeFreezeSmallArray_(self) -> None:
-        self.fail(
-            'primop unsafeFreezeSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_unsafeThawSmallArray_(self) -> None:
         self.fail(
             'primop unsafeThawSmallArray# still lacks differential evidence; '
@@ -1302,39 +1203,15 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_copySmallMutableArray_(self) -> None:
-        self.fail(
-            'primop copySmallMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_cloneSmallArray_(self) -> None:
         self.fail(
             'primop cloneSmallArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_cloneSmallMutableArray_(self) -> None:
-        self.fail(
-            'primop cloneSmallMutableArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_freezeSmallArray_(self) -> None:
-        self.fail(
-            'primop freezeSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_thawSmallArray_(self) -> None:
         self.fail(
             'primop thawSmallArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_casSmallArray_(self) -> None:
-        self.fail(
-            'primop casSmallArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -3429,6 +3306,24 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_negate_(self) -> None:
         self.fail(
             'primop negate# still lacks differential evidence; '
+            'see primops/generated/doc-rows.md'
+        )
+
+    def test_unimplemented_indexArray_(self) -> None:
+        self.fail(
+            'primop indexArray# still lacks differential evidence; '
+            'see primops/generated/doc-rows.md'
+        )
+
+    def test_unimplemented_readArray_(self) -> None:
+        self.fail(
+            'primop readArray# still lacks differential evidence; '
+            'see primops/generated/doc-rows.md'
+        )
+
+    def test_unimplemented_writeArray_(self) -> None:
+        self.fail(
+            'primop writeArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

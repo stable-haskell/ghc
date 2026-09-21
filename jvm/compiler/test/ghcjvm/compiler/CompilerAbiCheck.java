@@ -31,9 +31,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * W0.8 / W1.10 compiler ABI freeze checks: Spec inventory digest, PR-3 / PR-7,
@@ -73,6 +75,7 @@ public final class CompilerAbiCheck {
     arrayFamilySpecs();
     arrayOutOfIntExact();
     sizeLimitPreCheck();
+    implementedNamesMatchPrimops();
     return FAILURES.size();
   }
 
@@ -109,6 +112,111 @@ public final class CompilerAbiCheck {
     check("spec: shift count is INT",
         shift.argReps().equals(List.of(Rep.INT, Rep.INT)),
         String.valueOf(shift.argReps()));
+  }
+
+  /**
+   * AR-6 names gate: {@code primops/implemented-names.txt} and
+   * {@code implemented-specs.tsv} must equal production {@link Primops#names()}
+   * (excluding {@code __test_*}), including arity/results.
+   */
+  private static void implementedNamesMatchPrimops() {
+    Path namesPath = Path.of("primops/implemented-names.txt");
+    Path specsPath = Path.of("primops/implemented-specs.tsv");
+    if (!Files.isRegularFile(namesPath)) {
+      namesPath = Path.of("../primops/implemented-names.txt");
+      specsPath = Path.of("../primops/implemented-specs.tsv");
+    }
+    if (!Files.isRegularFile(namesPath) || !Files.isRegularFile(specsPath)) {
+      check("AR-6 names gate: inventory files present", false, "missing names/specs");
+      return;
+    }
+    try {
+      Set<String> fromFile = new LinkedHashSet<>();
+      for (String line : Files.readAllLines(namesPath, StandardCharsets.UTF_8)) {
+        String n = line.trim();
+        if (!n.isEmpty()) {
+          fromFile.add(n);
+        }
+      }
+      Map<String, int[]> fromSpecs = new LinkedHashMap<>();
+      for (String line : Files.readAllLines(specsPath, StandardCharsets.UTF_8)) {
+        if (line.isBlank()) {
+          continue;
+        }
+        String[] parts = line.split("\t");
+        if (parts.length != 3) {
+          check("AR-6 names gate: specs row shape", false, line);
+          continue;
+        }
+        fromSpecs.put(parts[0], new int[] {Integer.parseInt(parts[1]), Integer.parseInt(parts[2])});
+      }
+      Set<String> fromPrimops = new LinkedHashSet<>();
+      for (String n : Primops.names()) {
+        if (!n.startsWith("__test_")) {
+          fromPrimops.add(n);
+        }
+      }
+      check("AR-6 names gate: count 265",
+          fromFile.size() == 265 && fromPrimops.size() == 265 && fromSpecs.size() == 265,
+          "file=" + fromFile.size() + " primops=" + fromPrimops.size()
+              + " specs=" + fromSpecs.size());
+      TreeSet<String> onlyFile = new TreeSet<>(fromFile);
+      onlyFile.removeAll(fromPrimops);
+      TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
+      onlyPrimops.removeAll(fromFile);
+      check("AR-6 names gate: names == Primops.names()",
+          onlyFile.isEmpty() && onlyPrimops.isEmpty(),
+          "only-file=" + onlyFile + " only-primops=" + onlyPrimops);
+      check("AR-6 names gate: names == specs keys",
+          fromFile.equals(fromSpecs.keySet()),
+          "names/specs key mismatch");
+      List<String> arityMismatches = new ArrayList<>();
+      for (String n : fromPrimops) {
+        int[] want = fromSpecs.get(n);
+        if (want == null) {
+          continue;
+        }
+        Primops.Spec s = Primops.spec(n);
+        if (s.arity() != want[0] || s.results() != want[1]) {
+          arityMismatches.add(
+              n + ": file=" + want[0] + "/" + want[1]
+                  + " Spec=" + s.arity() + "/" + s.results());
+        }
+      }
+      check("AR-6 names gate: specs arity/results == Spec",
+          arityMismatches.isEmpty(),
+          arityMismatches.isEmpty() ? "" : String.join("; ", arityMismatches.subList(
+              0, Math.min(5, arityMismatches.size()))));
+
+      // Table vector rows for colliding Array names stay unimplemented.
+      Path table = Path.of("primops/generated/table.jsonl");
+      if (!Files.isRegularFile(table)) {
+        table = Path.of("../primops/generated/table.jsonl");
+      }
+      if (!Files.isRegularFile(table)) {
+        check("AR-6 vector trap: table.jsonl present", false, "missing");
+        return;
+      }
+      int vectorImpl = 0;
+      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
+        String name = jsonStringField(line, "name");
+        String vector = jsonStringField(line, "vector");
+        boolean implemented = line.contains("\"implemented\":true");
+        if (implemented && vector != null && !vector.equals("[]") && !vector.isEmpty()) {
+          vectorImpl++;
+        }
+        if (("readArray#".equals(name) || "writeArray#".equals(name)
+                || "indexArray#".equals(name))
+            && vector != null && vector.contains("VECTOR")) {
+          check("AR-6 vector trap: " + name + " Vec* not implemented",
+              !implemented, "vector=" + vector);
+        }
+      }
+      check("AR-6 vector trap: zero vector implemented rows", vectorImpl == 0,
+          "count=" + vectorImpl);
+    } catch (Exception e) {
+      check("AR-6 names gate", false, e.toString());
+    }
   }
 
   private static void specNarrowWide() {
