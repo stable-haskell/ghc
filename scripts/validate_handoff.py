@@ -184,28 +184,51 @@ if state_path.exists():
     if ids != expected_ids:
         errors.append(f"expected consecutive goals 0000-{max_id:04d}, got {ids}")
     active = [g for g in goals if g.get("status") == "active"]
-    if len(active) > 1:
-        errors.append("more than one active goal")
-    # 2026-09-04: dependency-order gate for active goals. Previously the only
-    # thing preventing a goal being activated ahead of its dependencies was an
-    # `assertIsNone(state["active_goal"])` in tests/foundation/test_goal_graph.py,
-    # which was a snapshot that held only while no goal after 0020 had started.
-    # Generalising it there would have left NOTHING checking dependency order,
-    # so the invariant moves here, where it guards the whole graph rather than
-    # one goal: active_goal must name the active goal, and an active goal's
-    # dependencies must all be complete.
-    expected_active = active[0]["id"] if active else None
-    if state.get("active_goal") != expected_active:
-        errors.append(
-            f"active_goal {state.get('active_goal')!r} does not name the "
-            f"active goal {expected_active!r}"
-        )
+    active_ids = {g["id"] for g in active}
+    # ADR 0014 / operator D9: several goals may be active at once. When
+    # state["active_goals"] is present it must match the active set exactly.
+    # Otherwise keep the historical single-active rule.
+    declared = state.get("active_goals")
+    if declared is not None:
+        declared_ids = set(declared)
+        if declared_ids != active_ids:
+            errors.append(
+                f"active_goals {sorted(declared_ids)} does not match "
+                f"active statuses {sorted(active_ids)}"
+            )
+        preferred = state.get("active_goal")
+        if preferred is not None and preferred not in active_ids:
+            errors.append(
+                f"active_goal {preferred!r} is not among active goals "
+                f"{sorted(active_ids)}"
+            )
+    else:
+        if len(active) > 1:
+            errors.append("more than one active goal")
+        # 2026-09-04: dependency-order gate for active goals. Previously the only
+        # thing preventing a goal being activated ahead of its dependencies was an
+        # `assertIsNone(state["active_goal"])` in tests/foundation/test_goal_graph.py,
+        # which was a snapshot that held only while no goal after 0020 had started.
+        # Generalising it there would have left NOTHING checking dependency order,
+        # so the invariant moves here, where it guards the whole graph rather than
+        # one goal: active_goal must name the active goal, and an active goal's
+        # dependencies must all be complete.
+        expected_active = active[0]["id"] if active else None
+        if state.get("active_goal") != expected_active:
+            errors.append(
+                f"active_goal {state.get('active_goal')!r} does not name the "
+                f"active goal {expected_active!r}"
+            )
+    # Dependencies of an active goal must be complete, or themselves active
+    # (wave-plan parallel remediation: e.g. 0010 active while 0023 is active).
     for g in active:
         for dep in g.get("depends_on", []):
-            if by_id.get(dep, {}).get("status") != "complete":
-                errors.append(
-                    f"active goal {g['id']} depends on incomplete {dep}"
-                )
+            st = by_id.get(dep, {}).get("status")
+            if st == "complete" or dep in active_ids:
+                continue
+            errors.append(
+                f"active goal {g['id']} depends on incomplete {dep}"
+            )
     for g in goals:
         for dep in g.get("depends_on", []):
             if dep not in by_id:

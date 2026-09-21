@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0024 — Primop calling ABI, BLOCK resume, generated table, and family corpora
 
 - **Status:** active
@@ -64,6 +63,17 @@ slice.
 - Per-family conformance corpora under `conformance/` with census.
 - D5 profile section and D6 limit enforcement.
 - Completion record listing every in-scope ledger id closed or still open.
+
+## Implementation sequence
+
+See wave-plan Goal 0024 WPs (W0.5/W0.6/W0.8 inputs; Wave 1 ABI, BLOCK resume,
+and per-family corpora) in `goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal`.
+
+## Multi-agent decomposition
+
+File-disjoint WPs under ADR 0014. Single owners of `Spec`, Codegen ABI core,
+and Admission primop rules live in W0.8 / Goal 0024 compiler slices. No WP
+edits frozen oracle expected outputs (INV-TEST-001).
 
 ## Acceptance criteria
 

@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0023 — Unify RTS wait/wake ownership
 
 - **Status:** active

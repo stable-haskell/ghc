@@ -308,6 +308,34 @@ Goal 0024 (compiler + primops; builds on W0.8, W0.5, W0.6):
 
 ### Wave 3 — Goals 0013, 0014, 0015
 
+**MILESTONE HELLO.** WP **W3.4a** is the first thing Wave 3 ships:
+`main = putStrLn "Hello JVM!"` with the **real Prelude**, compiled through the
+**real pipeline** from the pinned `ghc-internal` and `base`. Not a stub Prelude.
+Not a special-cased Hello RTS path. Executable evidence is a native-GHC
+differential of that program's stdout.
+
+HELLO prerequisites (carry this checklist in `coord/STATUS.md` from Wave 1
+onward; every row must be integrated before W3.4a starts):
+
+| WP | Role for Hello |
+|---|---|
+| W0.3 | build layout / `worktree-bootstrap` |
+| W0.5 | generated primop table |
+| W0.6 | conformance harness |
+| W0.7 | RTS interface freeze |
+| W0.8 | compiler ABI freeze |
+| W0.9 | JSTG V3 contract (reader + contract) |
+| W1.1 | wait/wake harness + reference model (Goal 0023) |
+| W1.2 | ownership core / `postToOwner` (Goal 0023) |
+| W1.10 | primop calling ABI + `BLOCK` resume (Goal 0024) |
+| W1.16 | numeric families A/B/C as Prelude requires |
+| W1.20 | rts-link hardening |
+| W2.6 | FFM scalar/struct downcalls if the Hello I/O edge needs them |
+| W3.2 | `ghc-prim` and core `GHC.Internal.*` sufficient for Prelude |
+| W3.4 | JVM device-layer interface freeze (FD/NIO/`putStrLn` thin slice) |
+
+Then **W3.4a** runs. After Hello is green, continue the rest of Wave 3 below.
+
 - Revise Goal 0013's criteria per D7 BEFORE activation (goal revision commit with
   rationale; the operator has approved this specific revision).
 - **Goal 0013** (module `bootlibs`, flake input pinned by rev and hash, patch set
@@ -317,7 +345,8 @@ Goal 0024 (compiler + primops; builds on W0.8, W0.5, W0.6):
   prims)**, **W3.3 bignum-native, GHC.Internal.Float, numeric show/read**,
   **W3.4 JVM device layer** (FD I/O on NIO, encodings, errno shim, GHC.Event on
   the 0023 NIO wait) — the longest single package: split it by module family
-  across subagents behind one frozen device-layer interface, **W3.5 separate
+  across subagents behind one frozen device-layer interface; **W3.4a Hello**
+  ships first against that freeze (see MILESTONE HELLO above), **W3.5 separate
   compilation and interface files ADR plus the linking model**, **W3.6 base
   closure and at least 200 programs through the conformance runner**.
 - **Goal 0014** in parallel where interfaces are frozen: **W3.7 TH protocol and

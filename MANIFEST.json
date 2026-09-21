@@ -1016,8 +1016,8 @@
     },
     {
       "path": "goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal",
-      "bytes": 22753,
-      "sha256": "3c9a0e0e23daba448965bf22003c20fcaaeed73ae8d87ea9ca0d64b8711648c7"
+      "bytes": 24121,
+      "sha256": "e563636ac63f03f6b3926fabf7fb6e7a53f9b617c0fde5de3b106aec55fb20b5"
     },
     {
       "path": "goal-prompts/ORCHESTRATOR.goal",
@@ -1166,13 +1166,13 @@
     },
     {
       "path": "goals/0023-unify-rts-wait-wake-ownership.md",
-      "bytes": 9333,
-      "sha256": "06baf3e79072f1b43b205ec2304251da12806af99a8c384ac3199f2a6317c7b6"
+      "bytes": 9288,
+      "sha256": "d32698bca9e639bde55693d4fe0cec5e922bb4db2c88a0f1f2ae538b0c69a3b4"
     },
     {
       "path": "goals/0024-primop-abi-block-resume-and-families.md",
-      "bytes": 4333,
-      "sha256": "b19c5c54a0aee88643d0cd0f79ed7d9549190054cd7e4e96bd725be7ddcf3955"
+      "bytes": 4709,
+      "sha256": "47e190ab66232b5e5895c9097ac86e4158159c3fa21bfce86e4d3e576772ce32"
     },
     {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
@@ -48556,8 +48556,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 16380,
-      "sha256": "03eee2cedc81ff5082765b1ec9db4e7bbec08d8c90272887a829734d03c375f6"
+      "bytes": 17489,
+      "sha256": "1d502ac5720eaa43bcb6178ad2c34ca2139e9e5a84d4e527e347f78db0a5abee"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
@@ -49441,8 +49441,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 26577,
-      "sha256": "f06f925e23b485394c612b638b1adef7ad0ef5a62b05bd75118d989ca1aca6c4"
+      "bytes": 26789,
+      "sha256": "160310bd13050c5da5368b3e38ff221d7e7689f5e2404f9dd19dcd92fe31a83a"
     },
     {
       "path": "tests/foundation/test_oracle.py",

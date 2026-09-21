@@ -303,9 +303,13 @@ NORMATIVE_DOCS = {
     "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b4f35652e588ab01",
     # 2026-09-22: Goals 0023/0024 freeze and goal files at W0.1 activation.
     "docs/testing/GOAL-0023-FREEZE.md": "33ca81d663696d62",
-    "goals/0023-unify-rts-wait-wake-ownership.md": "26ed1091e40b2a53",
+    # 2026-09-22: drop leading SPDX so title-ID check matches other goals.
+    # Was 26ed1091e40b2a53.
+    "goals/0023-unify-rts-wait-wake-ownership.md": "9e2300732251e5ec",
     "docs/testing/GOAL-0024-FREEZE.md": "ee1f236af2a8caf1",
-    "goals/0024-primop-abi-block-resume-and-families.md": "846a7df9c50e517b",
+    # 2026-09-22: add Implementation sequence / Multi-agent headings; drop SPDX.
+    # Was 846a7df9c50e517b.
+    "goals/0024-primop-abi-block-resume-and-families.md": "b9bf56b5fcc34f98",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
