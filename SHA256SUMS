@@ -529,7 +529,7 @@ bdeac931b43d898cbce874bb7782921c0dc7947f2f0f9bb5132719385736bc22  oracle/0000/ev
 7a5b39ab5ff85e1ed4f2db8c46b4af32e6bf50319000e6d357973ba1435f9e5b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-CC-MM.txt
 8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt
 2c620998d85b0d9fd0c054c1190197df17194d357838237c280cf773d505723c  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/CAPTURE-TRANSCRIPT.md
-2c7d2e7d502e4be3dabe740bf7774873e0db810bea809e4e6fa4ab6c292ae13c  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md
+a96fc53e6bd49c25a9f40bd530625afbcd57e5e8a8de55f21e524ddad52561c9  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md
 1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/ARGS
 056b8725422f75d9640e66acd2d62e0d95c6b7c3f8221e132927957a3ad323ec  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/Main.hs
 f869621042a08ff1d2fafbd252fbe91112ad90fcc6276c207bef300f0825c0c0  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/R3RecFun.hs
@@ -540,8 +540,10 @@ f869621042a08ff1d2fafbd252fbe91112ad90fcc6276c207bef300f0825c0c0  oracle/0000/ev
 90d7ec0f0acef104d8b6252794295f661a0149634868d02a1ae0c358099638f5  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/R3RecFun-O1.out
 f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O0.out
 f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out
-da04a4fd0a2a5c52be8ccb5ff368b2acec269d7ad526d54faf175c6028fcd014  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt
-2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail.txt
+5bdbddd91782429c1a27faf5908c9698fee293361eade5d7b1dc4ce1a1f53229  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt
+2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail-historical.txt
+cc4ef8c71ffbbe2b702111eb5d85084d544e8bc40a7edb2f26e8b5735564b6e8  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail-seal.txt
+00d54db0409f918b279f2cfabd8a9a2f0a481f1364d5ec66086d2f7b9029a12b  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail.txt
 9d2a396f8319e2bdf902f2235ff92c386deca0a5c4ee7867dc37c082c9184c74  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md
 aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt
 ae71faef9692653030157910d798b05f25a8ac93a332114e7a9849a8f7f6c700  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/NOTES.md

@@ -1,6 +1,7 @@
-test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) ... ok
+test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) ... goal0000-seal-wall-s=9.301
+ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 1.812s
+Ran 1 test in 9.309s
 
 OK

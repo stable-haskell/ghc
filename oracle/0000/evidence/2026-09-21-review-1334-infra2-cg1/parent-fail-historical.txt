@@ -1,0 +1,37 @@
+test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) ... 
+======================================================================
+FAIL: test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) (level='-O0')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/goal0000/test_cg1_rec_mut_capture.py", line 66, in test_builds_verifies_and_matches_native
+    self.assertEqual(
+AssertionError: 5 != 0 : -O0 build failed:
+ghc-jvm-frontend: wrote 1 documents: RecMutCapture
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm: load failed: hs/main/RecMutCapture: fails verification: Bad local variable type in hs/main/RecMutCapture::b1(Fiber) @41 (reference_check is not assignable from bogus_type)
+
+
+
+======================================================================
+FAIL: test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) (level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/goal0000/test_cg1_rec_mut_capture.py", line 66, in test_builds_verifies_and_matches_native
+    self.assertEqual(
+AssertionError: 5 != 0 : -O1 build failed:
+ghc-jvm-frontend: wrote 1 documents: RecMutCapture
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm: load failed: hs/main/RecMutCapture: fails verification: Bad local variable type in hs/main/RecMutCapture::b1(Fiber) @41 (reference_check is not assignable from bogus_type)
+
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.596s
+
+FAILED (failures=2)

@@ -1,11 +1,17 @@
-test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) ... 
+test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) ... 
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O0') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O1') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O0') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O1') ... FAIL
+goal0000-seal-wall-s=5.712
+
 ======================================================================
-FAIL: test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) (level='-O0')
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O0')
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/goal0000/test_cg1_rec_mut_capture.py", line 66, in test_builds_verifies_and_matches_native
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 151, in test_builds_verifies_matches_native_and_emits_seal
     self.assertEqual(
-AssertionError: 5 != 0 : -O0 build failed:
+AssertionError: 5 != 0 : RecMutCapture -O0 build failed:
 ghc-jvm-frontend: wrote 1 documents: RecMutCapture
 ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule3#0: top-level string literal (Addr#) is not supported
 ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule1#0: top-level string literal (Addr#) is not supported
@@ -16,12 +22,12 @@ ghc-jvm: load failed: hs/main/RecMutCapture: fails verification: Bad local varia
 
 
 ======================================================================
-FAIL: test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) (level='-O1')
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O1')
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/goal0000/test_cg1_rec_mut_capture.py", line 66, in test_builds_verifies_and_matches_native
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 151, in test_builds_verifies_matches_native_and_emits_seal
     self.assertEqual(
-AssertionError: 5 != 0 : -O1 build failed:
+AssertionError: 5 != 0 : RecMutCapture -O1 build failed:
 ghc-jvm-frontend: wrote 1 documents: RecMutCapture
 ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule2: top-level string literal (Addr#) is not supported
 ghc-jvm-compiler: RecMutCapture: refused RecMutCapture.$trModule4: top-level string literal (Addr#) is not supported
@@ -31,7 +37,39 @@ ghc-jvm: load failed: hs/main/RecMutCapture: fails verification: Bad local varia
 
 
 
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O0')
 ----------------------------------------------------------------------
-Ran 1 test in 1.596s
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 151, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertEqual(
+AssertionError: 5 != 0 : R3RecFun -O0 build failed:
+ghc-jvm-frontend: wrote 1 documents: R3RecFun
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm: load failed: hs/main/R3RecFun: fails verification: Bad local variable type in hs/main/R3RecFun::b1(Fiber) @41 (reference_check is not assignable from bogus_type)
 
-FAILED (failures=2)
+
+
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 151, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertEqual(
+AssertionError: 5 != 0 : R3RecFun -O1 build failed:
+ghc-jvm-frontend: wrote 1 documents: R3RecFun
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm: load failed: hs/main/R3RecFun: fails verification: Bad local variable type in hs/main/R3RecFun::b1(Fiber) @41 (reference_check is not assignable from bogus_type)
+
+
+
+----------------------------------------------------------------------
+Ran 1 test in 5.718s
+
+FAILED (failures=4)

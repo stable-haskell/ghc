@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10096,
+  "file_count": 10098,
   "files": [
     {
       "path": ".envrc",
@@ -2661,8 +2661,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md",
-      "bytes": 1230,
-      "sha256": "2c7d2e7d502e4be3dabe740bf7774873e0db810bea809e4e6fa4ab6c292ae13c"
+      "bytes": 2402,
+      "sha256": "a96fc53e6bd49c25a9f40bd530625afbcd57e5e8a8de55f21e524ddad52561c9"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/ARGS",
@@ -2716,13 +2716,23 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt",
-      "bytes": 176,
-      "sha256": "da04a4fd0a2a5c52be8ccb5ff368b2acec269d7ad526d54faf175c6028fcd014"
+      "bytes": 296,
+      "sha256": "5bdbddd91782429c1a27faf5908c9698fee293361eade5d7b1dc4ce1a1f53229"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail-historical.txt",
+      "bytes": 2696,
+      "sha256": "2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail-seal.txt",
+      "bytes": 52974,
+      "sha256": "cc4ef8c71ffbbe2b702111eb5d85084d544e8bc40a7edb2f26e8b5735564b6e8"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail.txt",
-      "bytes": 2696,
-      "sha256": "2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff"
+      "bytes": 6595,
+      "sha256": "00d54db0409f918b279f2cfabd8a9a2f0a481f1364d5ec66086d2f7b9029a12b"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md",
