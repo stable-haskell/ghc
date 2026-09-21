@@ -5,13 +5,14 @@ package ghcjvm.rts;
  * Runtime re-enter {@link Info} for RC-2 option A (W0.7).
  *
  * <p>On run, returns {@link Abi#ENTER} with {@code f.r[0]} already holding the
- * wait target (or a wait-kind-specific register convention documented per
- * {@link Blocker}). Word and reference frame slots are zero.
+ * wait target (normative register convention for every {@link Blocker} resume
+ * through this frame). {@code refArgs=1} so checking-mode live-extent accepts
+ * {@code r[0]}; word args and frame slots are zero.
  */
 public final class ReEnter extends Code implements ResumePoint {
   private static final ReEnter CODE = new ReEnter();
   private static final Info FRAME =
-      Info.block(CODE, 0, Abi.RETURN_POINT, "<re-enter>", 0, 0, 0, 0);
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<re-enter>", 0, 1, 0, 0);
 
   private ReEnter() {}
 
