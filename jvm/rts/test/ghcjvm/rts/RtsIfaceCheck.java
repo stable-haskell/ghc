@@ -27,6 +27,10 @@ public final class RtsIfaceCheck {
    * Mechanical pin of the frozen SPI surface (F7-10 / F7R-4). Includes method
    * descriptors, Message record components, and park/reEnter/drainInbox SPI
    * signatures. Bump deliberately when the W0.7 surface changes.
+   *
+   * <p>Mutation expectations: M1 {@code MessageHandOffComplete.payloadSlot}
+   * {@code Object}→{@code int} must turn the pin red; M3 {@code Fiber.park}
+   * return type {@code Object}→{@code WaitEdge} must turn the pin red (F7D-4).
    */
   static final String IFACE_INVENTORY_PIN =
       "Blocker.cancel(ghcjvm.rts.Fiber,java.lang.Object)=ghcjvm.rts.CancelResult;"
@@ -827,22 +831,22 @@ public final class RtsIfaceCheck {
         + "CancelResult.values="
         + Arrays.toString(CancelResult.values())
         + ";"
-        + "Capability.drainInbox()=void;"
-        + "Fiber.park(ghcjvm.rts.Fiber,ghcjvm.rts.Blocker,ghcjvm.rts.WaitEdge)=java.lang.Object;"
+        + methodOf(Capability.class, "drainInbox")
+        + methodOf(Fiber.class, "park", Fiber.class, Blocker.class, WaitEdge.class)
         + "FiberState.values="
         + Arrays.toString(FiberState.values())
         + ";"
-        + "Info.reEnter()=ghcjvm.rts.Info;"
+        + methodOf(Info.class, "reEnter")
         + "Interruptibility.values="
         + Arrays.toString(Interruptibility.values())
         + ";"
         + "Message.permits="
         + names
         + ";"
-        + "Message.target()=ghcjvm.rts.Fiber;"
+        + methodOf(Message.class, "target")
         + records
-        + "ReEnter.frame()=ghcjvm.rts.Info;"
-        + "ReEnter.isReEnter(ghcjvm.rts.Info)=boolean;"
+        + methodOf(ReEnter.class, "frame")
+        + methodOf(ReEnter.class, "isReEnter", Info.class)
         + methodsOf(ResumePoint.class)
         + methodsOf(Stack.class)
         + "WaitEdge.EdgeClass.values="
@@ -873,6 +877,27 @@ public final class RtsIfaceCheck {
       sb.append(sorted[i].getName()).append(':').append(sorted[i].getType().getName());
     }
     sb.append("];");
+    return sb.toString();
+  }
+
+  /** One named method's descriptor, in the same shape as {@link #methodsOf}. */
+  private static String methodOf(Class<?> type, String name, Class<?>... params) {
+    Method m;
+    try {
+      m = type.getDeclaredMethod(name, params);
+    } catch (NoSuchMethodException e) {
+      return type.getSimpleName() + "." + name + "=MISSING;";
+    }
+    StringBuilder sb = new StringBuilder();
+    sb.append(type.getSimpleName()).append('.').append(m.getName()).append('(');
+    Class<?>[] ps = m.getParameterTypes();
+    for (int i = 0; i < ps.length; i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append(ps[i].getName());
+    }
+    sb.append(")=").append(m.getReturnType().getName()).append(';');
     return sb.toString();
   }
 
