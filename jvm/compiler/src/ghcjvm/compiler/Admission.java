@@ -500,9 +500,13 @@ public final class Admission {
         }
         case LetE let -> {
           Map<String, Local> inner = new HashMap<>(env);
+          // R-2: register every binder's reps before funValueCapacity, so a
+          // mutual fun-value group is not refused solely because of bind order.
           for (Bind b : let.binds()) {
             reps(b.binder().reps(), "let binder");
             localReps.put(b.binder().id().key(), b.binder().reps());
+          }
+          for (Bind b : let.binds()) {
             if (let.noEscape() && b.rhs() instanceof Closure cl) {
               inner.put(b.binder().id().key(), Local.JOIN);
               joinArity.put(b.binder().id().key(), cl.args().size());
