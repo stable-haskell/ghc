@@ -11,7 +11,7 @@
         "-O0",
         "{modules}"
       ],
-      "diagnostic": "N05Raise.entry is refused: primop raise# is not supported",
+      "diagnostic": "divZeroException from unit ghc-internal is not in the program",
       "phase": "link",
       "status": 5,
       "tool": "build"
@@ -27,7 +27,7 @@
         "-O1",
         "{modules}"
       ],
-      "diagnostic": "N05Raise.entry is refused: primop raise# is not supported",
+      "diagnostic": "divZeroException from unit ghc-internal is not in the program",
       "phase": "link",
       "status": 5,
       "tool": "build"
