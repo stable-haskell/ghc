@@ -547,6 +547,7 @@ public final class CompilerAbiCheck {
         String.valueOf(vl.refusal()));
 
     exceptionFamilyMatchesTable();
+    bytearrayFamilyMatchesTable();
   }
 
   /** W1.12 Array#/SmallArray# Spec rows: State# void + LIFTED payloads; table×Spec. */
@@ -821,6 +822,52 @@ public final class CompilerAbiCheck {
           seen.containsAll(want), "seen=" + seen);
     } catch (Exception e) {
       check("table cross-check", false, e.toString());
+    }
+  }
+
+  /** W1.13: ByteArray-family Spec arity/results vs TABLE×saturation rule. */
+  private static void bytearrayFamilyMatchesTable() {
+    Path table = Path.of("primops/generated/table.jsonl");
+    if (!Files.isRegularFile(table)) {
+      table = Path.of("../primops/generated/table.jsonl");
+    }
+    if (!Files.isRegularFile(table)) {
+      check("ba table cross-check: table.jsonl present", false, "missing");
+      return;
+    }
+    Set<String> want = new HashSet<>();
+    for (String n : Primops.names()) {
+      if (Primops.isByteArrayFamily(n)) {
+        want.add(n);
+      }
+    }
+    Set<String> seen = new HashSet<>();
+    try {
+      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
+        String name = jsonStringField(line, "name");
+        if (name == null || !want.contains(name) || seen.contains(name)) {
+          continue;
+        }
+        seen.add(name);
+        List<String> ops = jsonStringArrayField(line, "operand_reps");
+        List<String> res = jsonStringArrayField(line, "result_reps");
+        if (ops == null || res == null) {
+          check("ba table×Spec: " + name + " parse", false, "missing arrays");
+          continue;
+        }
+        int[] call = stgCallArity(ops, res);
+        Primops.Spec s = Primops.spec(name);
+        check("ba table×Spec: " + name + " arity",
+            s.arity() == call[0],
+            "spec=" + s.arity() + " table+rule=" + call[0]);
+        check("ba table×Spec: " + name + " results",
+            s.results() == call[1],
+            "spec=" + s.results() + " table+rule=" + call[1]);
+      }
+      check("ba table×Spec: all ByteArray names in TABLE",
+          seen.containsAll(want), "missing=" + (want.size() - seen.size()));
+    } catch (Exception e) {
+      check("ba table cross-check", false, e.toString());
     }
   }
 

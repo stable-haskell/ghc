@@ -780,6 +780,8 @@ public final class Primops {
     registerExceptionFamily();
     // W1.12 Array# / SmallArray# corpus ops (Goal 0011).
     registerArrayFamily();
+    // W1.13 ByteArray# / MutableByteArray# corpus ops (Goal 0011).
+    registerByteArrayFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -1028,5 +1030,996 @@ public final class Primops {
     SPECS.put("indexSmallArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
         List.of(Rep.LIFTED), indexArr));
+
+  private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
+  private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
+  private static final MethodTypeDesc MT_J_BA = MethodTypeDesc.of(CD_BA, CD_long);
+  private static final MethodTypeDesc MT_JJ_BA = MethodTypeDesc.of(CD_BA, CD_long, CD_long);
+  private static final MethodTypeDesc MT_O_J = MethodTypeDesc.of(CD_long, CD_Object);
+  private static final MethodTypeDesc MT_O_BA = MethodTypeDesc.of(CD_BA, CD_Object);
+  private static final MethodTypeDesc MT_OJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long);
+  private static final MethodTypeDesc MT_OJ_BA = MethodTypeDesc.of(CD_BA, CD_Object, CD_long);
+  private static final MethodTypeDesc MT_OJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long);
+  private static final MethodTypeDesc MT_OJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
+  private static final MethodTypeDesc MT_OJJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long, CD_long);
+  private static final MethodTypeDesc MT_OJOJJ_V = MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_Object, CD_long, CD_long);
+  private static final MethodTypeDesc MT_OJOJJ_J = MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_Object, CD_long, CD_long);
+
+  private static final java.util.Set<String> BYTEARRAY_FAMILY = java.util.Set.of(
+      "newByteArray#",
+      "newPinnedByteArray#",
+      "newAlignedPinnedByteArray#",
+      "isMutableByteArrayPinned#",
+      "isByteArrayPinned#",
+      "isByteArrayWeaklyPinned#",
+      "isMutableByteArrayWeaklyPinned#",
+      "shrinkMutableByteArray#",
+      "resizeMutableByteArray#",
+      "unsafeFreezeByteArray#",
+      "unsafeThawByteArray#",
+      "sizeofByteArray#",
+      "sizeofMutableByteArray#",
+      "getSizeofMutableByteArray#",
+      "indexCharArray#",
+      "indexWideCharArray#",
+      "indexIntArray#",
+      "indexWordArray#",
+      "indexFloatArray#",
+      "indexDoubleArray#",
+      "indexInt8Array#",
+      "indexWord8Array#",
+      "indexInt16Array#",
+      "indexWord16Array#",
+      "indexInt32Array#",
+      "indexWord32Array#",
+      "indexInt64Array#",
+      "indexWord64Array#",
+      "indexWord8ArrayAsChar#",
+      "indexWord8ArrayAsWideChar#",
+      "indexWord8ArrayAsInt#",
+      "indexWord8ArrayAsWord#",
+      "indexWord8ArrayAsFloat#",
+      "indexWord8ArrayAsDouble#",
+      "indexWord8ArrayAsInt16#",
+      "indexWord8ArrayAsWord16#",
+      "indexWord8ArrayAsInt32#",
+      "indexWord8ArrayAsWord32#",
+      "indexWord8ArrayAsInt64#",
+      "indexWord8ArrayAsWord64#",
+      "readCharArray#",
+      "readWideCharArray#",
+      "readIntArray#",
+      "readWordArray#",
+      "readFloatArray#",
+      "readDoubleArray#",
+      "readInt8Array#",
+      "readWord8Array#",
+      "readInt16Array#",
+      "readWord16Array#",
+      "readInt32Array#",
+      "readWord32Array#",
+      "readInt64Array#",
+      "readWord64Array#",
+      "readWord8ArrayAsChar#",
+      "readWord8ArrayAsWideChar#",
+      "readWord8ArrayAsInt#",
+      "readWord8ArrayAsWord#",
+      "readWord8ArrayAsFloat#",
+      "readWord8ArrayAsDouble#",
+      "readWord8ArrayAsInt16#",
+      "readWord8ArrayAsWord16#",
+      "readWord8ArrayAsInt32#",
+      "readWord8ArrayAsWord32#",
+      "readWord8ArrayAsInt64#",
+      "readWord8ArrayAsWord64#",
+      "writeCharArray#",
+      "writeWideCharArray#",
+      "writeIntArray#",
+      "writeWordArray#",
+      "writeFloatArray#",
+      "writeDoubleArray#",
+      "writeInt8Array#",
+      "writeWord8Array#",
+      "writeInt16Array#",
+      "writeWord16Array#",
+      "writeInt32Array#",
+      "writeWord32Array#",
+      "writeInt64Array#",
+      "writeWord64Array#",
+      "writeWord8ArrayAsChar#",
+      "writeWord8ArrayAsWideChar#",
+      "writeWord8ArrayAsInt#",
+      "writeWord8ArrayAsWord#",
+      "writeWord8ArrayAsFloat#",
+      "writeWord8ArrayAsDouble#",
+      "writeWord8ArrayAsInt16#",
+      "writeWord8ArrayAsWord16#",
+      "writeWord8ArrayAsInt32#",
+      "writeWord8ArrayAsWord32#",
+      "writeWord8ArrayAsInt64#",
+      "writeWord8ArrayAsWord64#",
+      "compareByteArrays#",
+      "copyByteArray#",
+      "copyMutableByteArray#",
+      "copyMutableByteArrayNonOverlapping#",
+      "setByteArray#"
+  );
+
+  public static boolean isByteArrayFamily(String name) {
+    return BYTEARRAY_FAMILY.contains(name);
+  }
+
+  private static void registerByteArrayFamily() {
+    SPECS.put("newByteArray#", new Spec(2, 2,
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.lload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "newByteArray", MT_J_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("newPinnedByteArray#", new Spec(2, 2,
+        List.of(Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.lload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "newPinnedByteArray", MT_J_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("newAlignedPinnedByteArray#", new Spec(3, 2,
+        List.of(Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.lload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "newAlignedPinnedByteArray", MT_JJ_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("isMutableByteArrayPinned#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "isPinned", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("isByteArrayPinned#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "isPinned", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("isByteArrayWeaklyPinned#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("isMutableByteArrayWeaklyPinned#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "isWeaklyPinned", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("shrinkMutableByteArray#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "shrink", MT_OJ_V);
+        }));
+    SPECS.put("resizeMutableByteArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "resize", MT_OJ_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("unsafeFreezeByteArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "freeze", MT_O_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("unsafeThawByteArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "thaw", MT_O_BA);
+          cb.astore(r[0]);
+        }));
+    SPECS.put("sizeofByteArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("sizeofMutableByteArray#", new Spec(1, 1,
+        List.of(Rep.UNLIFTED), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("getSizeofMutableByteArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+
+          cb.invokestatic(CD_BA_OPS, "sizeof", MT_O_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexCharArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWideCharArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexIntArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWordArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexFloatArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexDoubleArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexInt8Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT8),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt8", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD8),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord8", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexInt16Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord16Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexInt32Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord32Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexInt64Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord64Array#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsChar#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsWideChar#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWideChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsInt#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsWord#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsFloat#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.FLOAT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsDouble#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.DOUBLE),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsInt16#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsWord16#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsInt32#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsWord32#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsInt64#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("indexWord8ArrayAsWord64#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readCharArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWideCharArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWideChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readIntArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWordArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readFloatArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexFloatBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readDoubleArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexDoubleBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readInt8Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT8),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt8", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD8),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord8", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readInt16Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord16Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readInt32Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord32Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readInt64Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexInt64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord64Array#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "indexWord64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsChar#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsWideChar#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWideChar", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsInt#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsWord#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsFloat#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.FLOAT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asFloatBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsDouble#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.DOUBLE),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asDoubleBits", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsInt16#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsWord16#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD16),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord16", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsInt32#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsWord32#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD32),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord32", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsInt64#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asInt64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("readWord8ArrayAsWord64#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD64),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+
+          cb.invokestatic(CD_BA_OPS, "asWord64", MT_OJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("writeCharArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeChar", MT_OJJ_V);
+        }));
+    SPECS.put("writeWideCharArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWideChar", MT_OJJ_V);
+        }));
+    SPECS.put("writeIntArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeInt", MT_OJJ_V);
+        }));
+    SPECS.put("writeWordArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWord", MT_OJJ_V);
+        }));
+    SPECS.put("writeFloatArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeFloatBits", MT_OJJ_V);
+        }));
+    SPECS.put("writeDoubleArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeDoubleBits", MT_OJJ_V);
+        }));
+    SPECS.put("writeInt8Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeInt8", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD8, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWord8", MT_OJJ_V);
+        }));
+    SPECS.put("writeInt16Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeInt16", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord16Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWord16", MT_OJJ_V);
+        }));
+    SPECS.put("writeInt32Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeInt32", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord32Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWord32", MT_OJJ_V);
+        }));
+    SPECS.put("writeInt64Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeInt64", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord64Array#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeWord64", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsChar#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsChar", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsWideChar#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsWideChar", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsInt#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsInt", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsWord#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsWord", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsFloat#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.FLOAT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsFloatBits", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsDouble#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.DOUBLE, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsDoubleBits", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsInt16#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsInt16", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsWord16#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD16, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsWord16", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsInt32#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsInt32", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsWord32#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD32, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsWord32", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsInt64#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsInt64", MT_OJJ_V);
+        }));
+    SPECS.put("writeWord8ArrayAsWord64#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD64, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+
+          cb.invokestatic(CD_BA_OPS, "writeAsWord64", MT_OJJ_V);
+        }));
+    SPECS.put("compareByteArrays#", new Spec(5, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT), List.of(Rep.INT),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.aload(a[2]);
+          cb.lload(a[3]);
+          cb.lload(a[4]);
+
+          cb.invokestatic(CD_BA_OPS, "compare", MT_OJOJJ_J);
+          cb.lstore(r[0]);
+        }));
+    SPECS.put("copyByteArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.aload(a[2]);
+          cb.lload(a[3]);
+          cb.lload(a[4]);
+
+          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
+        }));
+    SPECS.put("copyMutableByteArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.aload(a[2]);
+          cb.lload(a[3]);
+          cb.lload(a[4]);
+
+          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
+        }));
+    SPECS.put("copyMutableByteArrayNonOverlapping#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.aload(a[2]);
+          cb.lload(a[3]);
+          cb.lload(a[4]);
+
+          cb.invokestatic(CD_BA_OPS, "copy", MT_OJOJJ_V);
+        }));
+    SPECS.put("setByteArray#", new Spec(5, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.lload(a[1]);
+          cb.lload(a[2]);
+          cb.lload(a[3]);
+
+          cb.invokestatic(CD_BA_OPS, "set", MT_OJJJ_V);
+        }));
   }
 }
