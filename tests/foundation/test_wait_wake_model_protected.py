@@ -15,9 +15,10 @@ Three complementary guards:
 
 3. Behavioral MVar scenarios — executable GHC PrimOps schedules over
    ``WaitWakeRef`` (readers-then-taker, ``mvar_read`` LIFO, try* fail-without
-   park, FULL⇒empty wait queues). Digest re-pin alone is not sufficient:
-   a wrong ``mvar_put`` / ``mvar_read`` that keeps the digest table updated
-   still goes RED here (W1.GOV-MR10-G1).
+   park, FULL⇒empty wait queues, take-from-FULL FIFO putter refill). Digest
+   re-pin alone is not sufficient: a wrong ``mvar_put`` / ``mvar_read`` /
+   ``mvar_take`` that keeps the digest table updated still goes RED here
+   (W1.GOV-MR10-G1 / GV-3).
 """
 from __future__ import annotations
 
@@ -266,6 +267,37 @@ class WaitWakeMVarSemanticsTests(unittest.TestCase):
         self.assertEqual(m.mvars["mv"].take_q, [])
         self.assertEqual(m.mvars["mv"].read_q, [])
         self.assertEqual(m.fibers[taker].reg, "cycle")
+        m.check_all()
+
+    def test_take_from_full_refills_first_putter_fifo(self) -> None:
+        """takeMVar on FULL with blocked putters: refill FIRST putter (FIFO); stay FULL."""
+        m = self._fresh(4)
+        filler, p1, p2, taker = 0, 1, 2, 3
+        m.mvar_put(filler, "mv", "V1")
+        self.assertEqual(m.mvars["mv"].cell, "V1")
+
+        m.mvar_put(p1, "mv", "V2")  # parks; put_q tail FIFO
+        m.mvar_put(p2, "mv", "V3")
+        self.assertEqual(m.mvars["mv"].put_q, [(p1, "V2"), (p2, "V3")])
+        self.assertEqual(m.fibers[p1].state, self.FiberState.BLOCKED)
+        self.assertEqual(m.fibers[p2].state, self.FiberState.BLOCKED)
+
+        m.mvar_take(taker, "mv")
+        self.assertEqual(m.fibers[taker].reg, "V1")
+        self.assertEqual(m.mvars["mv"].cell, "V2", "refill from first putter")
+        self.assertEqual(m.mvars["mv"].put_q, [(p2, "V3")])
+        self.assertEqual(m.mvars["mv"].take_q, [])
+        self.assertEqual(m.mvars["mv"].read_q, [])
+
+        m.drain_all()
+        self.assertEqual(m.fibers[p1].state, self.FiberState.READY)
+
+        m.mvar_take(taker, "mv")
+        self.assertEqual(m.fibers[taker].reg, "V2")
+        self.assertEqual(m.mvars["mv"].cell, "V3")
+        self.assertEqual(m.mvars["mv"].put_q, [])
+        m.drain_all()
+        self.assertEqual(m.fibers[p2].state, self.FiberState.READY)
         m.check_all()
 
 
