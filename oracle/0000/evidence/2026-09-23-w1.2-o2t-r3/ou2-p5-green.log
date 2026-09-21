@@ -1,0 +1,17 @@
+ok OU-2 P5: take BLOCK
+ok OU-2 P5: taker BLOCKED
+ok OU-2 P5: put CONTINUE
+ok OU-2 P5: hand-off posted undrained
+ok OU-2 P5: taker still BLOCKED pre-drain
+ok OU-2 P5: A blocked (LOST deferred)
+ok OU-2 P5: A deferred present
+ok OU-2 P5: A still blockedOn
+ok OU-2 P5: B throwTo no IllegalStateException
+ok OU-2 P5: B blocked ack
+ok OU-2 P5: raised is A's E1
+ok OU-2 P5: A acked (blockedOn cleared)
+ok OU-2 P5: B waits pending
+ok OU-2 P5: trace acks A
+ok OU-2 P5: after drain READY with E1
+ownership-ok 32
+EXIT=0

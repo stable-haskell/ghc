@@ -646,13 +646,19 @@ public final class Scheduler implements Waker {
       boolean wasBlocked = target.blockedOn != null;
       int st = async.tryDeliver(target, "throwto");
       if (st == Abi.RAISE) {
-        if (wasBlocked || target.blockedOn == null) {
+        // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+        // hand-off/wake is in flight — do not call ready(); the owner drain
+        // enqueues. Throw only when ready refuses a truly stranded state
+        // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
+        boolean linkedPendingWake =
+            target.state == FiberState.BLOCKED || target.waitToken != null;
+        if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
           if (!ready(target)) {
-            // Bound owner refused — loud; do not silently strand.
             throw new IllegalStateException(
                 "ready refused after throwTo deliver fiber=" + target.id);
           }
         }
+        // Always run sender ack bookkeeping (even on deferred LOST RAISE).
         AsyncReq raised = async.lastRaised();
         Fiber acked = raised != null && raised.sender != null ? raised.sender : null;
         if (acked != null) {
