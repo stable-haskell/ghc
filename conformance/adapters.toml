@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Legacy Goal 0005..0007 corpora, discovered as conformance features without
+# copying sources or editing oracle/*/expected (INV-TEST-001).
+# observes = ["value"] is intentional: these programs print integers and cannot
+# honestly claim sharing/exception observation (TI-8 / TI-5).
+
+[[adapter]]
+feature = "strict"
+oracle_goal = "0005"
+owner_goal = "0005"
+corpus_rel = "oracle/0005/corpus"
+expected_rel = "oracle/0005/expected"
+category_prefix = "P"
+oracle_mode = "stdout"
+observes = ["value"]
+opt_levels = ["-O0", "-O1"]
+timeout_s = 600
+
+[[adapter]]
+feature = "laziness"
+oracle_goal = "0006"
+owner_goal = "0006"
+corpus_rel = "oracle/0006/corpus"
+expected_rel = "oracle/0006/expected"
+category_prefix = "L"
+oracle_mode = "stdout"
+observes = ["value"]
+opt_levels = ["-O0", "-O1"]
+timeout_s = 600
+
+[[adapter]]
+feature = "stack"
+oracle_goal = "0007"
+owner_goal = "0007"
+corpus_rel = "oracle/0007/corpus"
+expected_rel = "oracle/0007/expected"
+category_prefix = "S"
+oracle_mode = "stdout"
+observes = ["value"]
+opt_levels = ["-O0", "-O1"]
+timeout_s = 600

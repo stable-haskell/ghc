@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+owner_goal = "w0.6"
+opt_levels = ["-O0"]
+args = "7"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value", "arith"]
