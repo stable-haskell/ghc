@@ -1,0 +1,31 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-23T04:22:09Z",
+  "case": "bytearray/ByteArrayResizeShrink",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "w1.13",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "b36880716e143c9f9ad8ef92e96ff37404194860f756cbf1e4708c4f51501700",
+  "target": "conformance/bytearray/ByteArrayResizeShrink/expected/ByteArrayResizeShrink-O0.out"
+}
