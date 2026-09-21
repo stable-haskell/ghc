@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -65,15 +66,107 @@ public final class MemCheck {
       int javaLen = a.capacity();
       a.shrink(4);
       check("arr-shrink-logical " + i, a.length() == 4 && a.capacity() == javaLen, "");
-      HsArray f = a.freeze();
-      boolean threw = false;
-      try {
-        f.write(0, "no");
-      } catch (IllegalStateException e) {
-        threw = true;
-      }
-      check("arr-freeze " + i, f.isFrozen() && threw && "x".concat(Integer.toString(i)).equals(f.read(0)), "");
+      // freezeCopy: independent storage; mutate original must not affect copy.
+      HsArray copied = a.freezeCopy();
+      a.write(0, "mutated" + i);
+      check("arr-freezeCopy-isol " + i,
+          copied.isFrozen()
+              && "x".concat(Integer.toString(i)).equals(copied.read(0))
+              && ("mutated" + i).equals(a.read(0)),
+          "");
     }
+    // MM-8: unsafeFreeze aliases this; write/shrink through mutable name succeed.
+    HsArray m = HsArray.newFilled(4, "init");
+    check("arr-newFilled-init", "init".equals(m.read(0)) && "init".equals(m.read(3)), "");
+    HsArray frozen = m.unsafeFreeze();
+    check("arr-unsafeFreeze-id", frozen == m && m.isFrozen(), "");
+    m.write(1, "post");
+    check("arr-unsafeFreeze-write", "post".equals(frozen.read(1)), "");
+    m.shrink(2);
+    check("arr-unsafeFreeze-shrink", frozen.length() == 2 && m.length() == 2, "");
+    HsArray thawed = m.unsafeThaw();
+    check("arr-unsafeThaw-id", thawed == m && !m.isFrozen(), "");
+    // Distinct indices must not collapse to slot 0.
+    HsArray idx = HsArray.newFilled(3, Integer.valueOf(0));
+    idx.write(1, Integer.valueOf(11));
+    idx.write(2, Integer.valueOf(22));
+    check("arr-index-distinct",
+        Integer.valueOf(0).equals(idx.read(0))
+            && Integer.valueOf(11).equals(idx.read(1))
+            && Integer.valueOf(22).equals(idx.read(2)),
+        "");
+    // freezeSlice copies; later write on source not visible on freeze.
+    HsArray src = HsArray.newFilled(3, Integer.valueOf(0));
+    src.write(0, Integer.valueOf(1));
+    HsArray slice = src.freezeSlice(0, 3);
+    src.write(0, Integer.valueOf(9));
+    check("arr-freezeSlice-isol",
+        slice.isFrozen()
+            && Integer.valueOf(1).equals(slice.read(0))
+            && Integer.valueOf(9).equals(src.read(0)),
+        "");
+    // AS-4: freeze/clone at non-zero offset + partial length.
+    HsArray wide = ints(7, 1, 8, 9);
+    HsArray partFreeze = wide.freezeSlice(1, 2);
+    wide.write(1, Integer.valueOf(99));
+    check("arr-freezeSlice-offset",
+        partFreeze.length() == 2
+            && Integer.valueOf(1).equals(partFreeze.read(0))
+            && Integer.valueOf(8).equals(partFreeze.read(1))
+            && Integer.valueOf(99).equals(wide.read(1)),
+        Arrays.toString(snapshot(partFreeze)));
+    HsArray partClone = ints(10, 20, 30, 40).cloneSlice(1, 2);
+    check("arr-cloneSlice-offset",
+        partClone.length() == 2
+            && Integer.valueOf(20).equals(partClone.read(0))
+            && Integer.valueOf(30).equals(partClone.read(1)),
+        Arrays.toString(snapshot(partClone)));
+    // copyTo overlap both directions (memmove): [0,1,2,3,4]
+    HsArray fwd = ints(0, 1, 2, 3, 4);
+    fwd.copyTo(fwd, 0, 1, 4);
+    check("arr-copyTo-overlap-fwd", Arrays.equals(snapshot(fwd), new int[] {0, 0, 1, 2, 3}),
+        Arrays.toString(snapshot(fwd)));
+    HsArray bwd = ints(0, 1, 2, 3, 4);
+    bwd.copyTo(bwd, 1, 0, 4);
+    check("arr-copyTo-overlap-bwd", Arrays.equals(snapshot(bwd), new int[] {1, 2, 3, 4, 4}),
+        Arrays.toString(snapshot(bwd)));
+    // cloneSlice independence
+    HsArray base = ints(10, 20, 30);
+    HsArray cl = base.cloneSlice(0, 3);
+    base.write(0, Integer.valueOf(99));
+    check("arr-clone-isol",
+        Integer.valueOf(10).equals(cl.read(0)) && Integer.valueOf(99).equals(base.read(0)),
+        "");
+    // casArray# identity: equal payloads, distinct boxes → CAS must fail.
+    // Avoid Integer cache (−128..127): valueOf(1) would yield the same box.
+    Integer boxA = Integer.valueOf(200);
+    Integer boxB = Integer.valueOf(200);
+    check("arr-cas-distinct-boxes", boxA != boxB && boxA.equals(boxB), "");
+    HsArray cell = HsArray.newFilled(1, boxA);
+    Object prev = cell.compareAndExchange(0, boxB, Integer.valueOf(9));
+    check("arr-cas-identity-fail",
+        prev == boxA && Integer.valueOf(200).equals(cell.read(0)),
+        String.valueOf(cell.read(0)));
+    Object prevOk = cell.compareAndExchange(0, boxA, Integer.valueOf(9));
+    check("arr-cas-identity-ok",
+        prevOk == boxA && Integer.valueOf(9).equals(cell.read(0)),
+        String.valueOf(cell.read(0)));
+  }
+
+  private static HsArray ints(int... xs) {
+    HsArray a = new HsArray(xs.length);
+    for (int i = 0; i < xs.length; i++) {
+      a.write(i, Integer.valueOf(xs[i]));
+    }
+    return a;
+  }
+
+  private static int[] snapshot(HsArray a) {
+    int[] out = new int[a.length()];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = (Integer) a.read(i);
+    }
+    return out;
   }
 
   private static void byteArrays() {

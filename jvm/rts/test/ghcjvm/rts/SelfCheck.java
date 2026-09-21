@@ -186,7 +186,7 @@ public final class SelfCheck {
     boolean framesOk = true;
     StringBuilder bad = new StringBuilder();
     for (String cn : new String[] {
-        "HsException", "CatchFrame", "MaskFrame", "UnderflowFrame", "ProfileFrame", "CaptureFrame", "StackCapture"
+        "HsException", "HsArray", "CatchFrame", "MaskFrame", "UnderflowFrame", "ProfileFrame", "CaptureFrame", "StackCapture"
     }) {
       String rej = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts." + cn)));
       if (rej != null) {
@@ -194,7 +194,7 @@ public final class SelfCheck {
         bad.append(cn).append('=').append(rej).append(';');
       }
     }
-    check("loader: Goal 0007 frames are on the runtime allowlist", framesOk, bad.toString());
+    check("loader: Goal 0007/0011 frames are on the runtime allowlist", framesOk, bad.toString());
   }
 
   private static boolean refused(String text) {

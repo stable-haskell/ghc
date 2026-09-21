@@ -1,18 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 
 /**
- * Object array with logical length (Goal 0011). Freeze yields an immutable
- * view; shrink changes logical length only — never {@code Object[].length}.
+ * Object array with logical length (Goal 0011 / W1.12). Covers {@code Array#},
+ * {@code MutableArray#}, {@code SmallArray#}, and {@code SmallMutableArray#}.
+ *
+ * <p>MM-8: {@link #unsafeFreeze()} returns {@code this} (same closure). The
+ * {@code frozen} flag is informational for {@link #isFrozen()} / unsafeThaw
+ * round-trips; it does <em>not</em> trap later writes or shrinks through the
+ * mutable name — matching native GHC, where {@code unsafeFreezeArray#} only
+ * changes the info pointer. {@link #freezeCopy()} / {@link #freezeSlice(int,int)}
+ * are the copying {@code freezeArray#} paths.
+ *
+ * <p>{@link #copyTo} uses {@link System#arraycopy} (memmove overlap semantics)
+ * for same-array copies required by {@code copyMutableArray#}.
+ *
+ * <p>Element access uses {@link VarHandle} array-element modes (plain get/set /
+ * compareAndExchange for the single-capability harness).
  */
 public final class HsArray {
+  private static final VarHandle ELEM;
+
+  static {
+    try {
+      ELEM = MethodHandles.arrayElementVarHandle(Object[].class);
+    } catch (Exception e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   private final Object[] payload;
   private int logical;
-  private final boolean frozen;
+  private boolean frozen;
 
   public HsArray(int capacity) {
+    if (capacity < 0) {
+      throw new IllegalArgumentException("capacity " + capacity);
+    }
     this.payload = new Object[capacity];
     this.logical = capacity;
     this.frozen = false;
@@ -22,6 +50,15 @@ public final class HsArray {
     this.payload = payload;
     this.logical = logical;
     this.frozen = frozen;
+  }
+
+  /** {@code newArray#} / {@code newSmallArray#}: allocate and fill with {@code init}. */
+  public static HsArray newFilled(int n, Object init) {
+    HsArray a = new HsArray(n);
+    for (int i = 0; i < n; i++) {
+      ELEM.set(a.payload, i, init);
+    }
+    return a;
   }
 
   public int length() {
@@ -38,39 +75,99 @@ public final class HsArray {
 
   public Object read(int i) {
     bounds(i);
-    return payload[i];
+    return ELEM.get(payload, i);
   }
 
+  /**
+   * Write element. Not guarded by {@link #frozen}: after {@link #unsafeFreeze()}
+   * the mutable name still refers to this closure (MM-8 / GHC).
+   */
   public void write(int i, Object v) {
-    if (frozen) {
-      throw new IllegalStateException("frozen");
-    }
     bounds(i);
-    payload[i] = v;
+    ELEM.set(payload, i, v);
   }
 
+  /**
+   * Shrink logical length. Not guarded by {@link #frozen} (MM-8): a shrink
+   * after {@link #unsafeFreeze()} is visible through the same closure.
+   */
   public void shrink(int newLogical) {
-    if (frozen) {
-      throw new IllegalStateException("frozen");
-    }
     if (newLogical < 0 || newLogical > payload.length) {
       throw new IndexOutOfBoundsException("shrink " + newLogical);
     }
     logical = newLogical;
   }
 
-  /** Immutable view sharing the same payload (identity of payload preserved). */
-  public HsArray freeze() {
-    return new HsArray(payload, logical, true);
+  /**
+   * {@code unsafeFreezeArray#} / {@code unsafeFreezeSmallArray#}: same closure
+   * (MM-8 alias). Sets the informational frozen flag; does not trap later writes.
+   */
+  public HsArray unsafeFreeze() {
+    frozen = true;
+    return this;
   }
 
-  /** Defensive copy freeze. */
+  /**
+   * {@code unsafeThawArray#} / {@code unsafeThawSmallArray#}: clear informational
+   * frozen flag on the same closure.
+   */
+  public HsArray unsafeThaw() {
+    frozen = false;
+    return this;
+  }
+
+  /**
+   * Full defensive copy freeze ({@code freezeArray#} over the whole logical
+   * range). Prefer {@link #freezeSlice(int, int)} for the primop shape.
+   */
   public HsArray freezeCopy() {
     return new HsArray(Arrays.copyOf(payload, logical), logical, true);
   }
 
+  /**
+   * {@code freezeArray#} / {@code freezeSmallArray#}: copy {@code [offset, offset+n)}
+   * into a fresh frozen array.
+   */
+  public HsArray freezeSlice(int offset, int n) {
+    HsArray c = cloneSlice(offset, n);
+    c.frozen = true;
+    return c;
+  }
+
   public HsArray cloneArray() {
     return new HsArray(Arrays.copyOf(payload, payload.length), logical, false);
+  }
+
+  /** Slice clone into a fresh mutable array ({@code cloneMutableArray#} shape). */
+  public HsArray cloneSlice(int offset, int n) {
+    if (offset < 0 || n < 0 || offset > logical || n > logical - offset) {
+      throw new IndexOutOfBoundsException("cloneSlice " + offset + "," + n);
+    }
+    Object[] copy = new Object[n];
+    System.arraycopy(payload, offset, copy, 0, n);
+    return new HsArray(copy, n, false);
+  }
+
+  /**
+   * {@code copyMutableArray#} / {@code copyArray#} helper. Same-array regions may
+   * overlap; {@link System#arraycopy} supplies memmove semantics.
+   */
+  public void copyTo(HsArray dest, int srcOff, int destOff, int n) {
+    if (srcOff < 0 || destOff < 0 || n < 0
+        || srcOff > logical || n > logical - srcOff
+        || destOff > dest.logical || n > dest.logical - destOff) {
+      throw new IndexOutOfBoundsException("copyTo");
+    }
+    System.arraycopy(payload, srcOff, dest.payload, destOff, n);
+  }
+
+  /**
+   * {@code casArray#} / {@code casSmallArray#}: pointer-equality CAS at index.
+   * Returns the previous value (VarHandle compareAndExchange).
+   */
+  public Object compareAndExchange(int i, Object expect, Object update) {
+    bounds(i);
+    return ELEM.compareAndExchange(payload, i, expect, update);
   }
 
   private void bounds(int i) {

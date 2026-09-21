@@ -47,6 +47,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ApplyFrame",
       "ghcjvm/rts/CafRegistry",
       "ghcjvm/rts/HsException",
+      "ghcjvm/rts/HsArray",
       "ghcjvm/rts/CatchFrame",
       "ghcjvm/rts/MaskFrame",
       "ghcjvm/rts/UnderflowFrame",
