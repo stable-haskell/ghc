@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -215,6 +216,65 @@ class AtomicReplaceDirTests(unittest.TestCase):
         self.assertIn("mkstemp", install)
         self.assertNotIn('final.name + ".building"', install)
         self.assertNotIn("with_suffix(\".jar.tmp\")", install)
+
+    def test_install_nix_loud_offline_fallback_contract(self) -> None:
+        """GATE attempt 3 / option (c): offline unrealisable → LOUD *-fast."""
+        install = (ROOT / "scripts" / "jvm_module_install_nix.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--offline", install)
+        self.assertIn("W0.3 STOPGAP", install)
+        self.assertIn("jvm_module_build_fast.py", install)
+        self.assertIn("W0.3-NIX-OFFLINE-FALLBACK-", install)
+        self.assertIn("CalledProcessError", install)
+        self.assertIn("FileNotFoundError", install)
+
+    def test_install_nix_falls_back_when_nix_build_fails(self) -> None:
+        """Failing-first: a failed offline nix build must invoke *-fast + marker."""
+        import importlib.util
+        import io
+        from unittest import mock
+
+        path = ROOT / "scripts" / "jvm_module_install_nix.py"
+        spec = importlib.util.spec_from_file_location("jvm_module_install_nix_ut", path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        with tempfile.TemporaryDirectory(prefix="w03-fallback-") as td:
+            env_before = os.environ.get("BUILD_ROOT")
+            os.environ["BUILD_ROOT"] = td
+            try:
+                spec.loader.exec_module(mod)
+
+                def boom(*_a, **_k):
+                    raise subprocess.CalledProcessError(1, ["nix", "build"])
+
+                fast_calls: list[list[str]] = []
+
+                def fake_run(cmd, *a, **k):
+                    if cmd and Path(str(cmd[0])).name.startswith("python") and len(cmd) >= 3:
+                        if "jvm_module_build_fast" in str(cmd[1]):
+                            fast_calls.append(list(cmd))
+                            # Pretend fast builder succeeded without compiling.
+                            return mock.Mock(returncode=0)
+                    raise AssertionError(f"unexpected subprocess.run: {cmd!r}")
+
+                buf = io.StringIO()
+                with mock.patch.object(mod, "nix_build", side_effect=boom):
+                    with mock.patch.object(mod.subprocess, "run", side_effect=fake_run):
+                        with mock.patch.object(mod.sys, "stdout", buf):
+                            with mock.patch.object(mod.sys, "stderr", buf):
+                                rc = mod.main(["rts"])
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(fast_calls), 1)
+                self.assertEqual(fast_calls[0][-1], "rts")
+                marker = Path(td) / "W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt"
+                self.assertTrue(marker.is_file(), marker)
+                self.assertIn("W0.3 STOPGAP", buf.getvalue())
+            finally:
+                if env_before is None:
+                    os.environ.pop("BUILD_ROOT", None)
+                else:
+                    os.environ["BUILD_ROOT"] = env_before
 
     def test_compiler_test_runs_compiler_abi_check_not_test_f(self) -> None:
         """B3R-4 / B3-11: compiler-test must run CompilerAbiCheck."""

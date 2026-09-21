@@ -113,6 +113,37 @@ class PrimopTableTests(unittest.TestCase):
                 self.fail(proc.stdout + proc.stderr)
             self.assertIn("PASS", proc.stdout)
 
+    def test_tmpdir_sibling_prefix_is_not_inside_tree(self) -> None:
+        """GATE attempt 3: ``jvm-ghc-gates/...`` must not match ``jvm-ghc``."""
+        sibling = ROOT.parent / f"{ROOT.name}-gates-primops-boundary-test"
+        sibling.mkdir(exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="primops-sib-", dir=str(sibling)) as td:
+                env = os.environ.copy()
+                env["TMPDIR"] = td
+                proc = subprocess.run(
+                    [sys.executable, str(CHECK)],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    "sibling TMPDIR under *-gates must not trip the tree fence:\n"
+                    + proc.stdout
+                    + proc.stderr,
+                )
+                self.assertIn("PASS", proc.stdout)
+                self.assertNotIn("inside the worktree", proc.stderr)
+        finally:
+            # leave empty sibling dir if we created it; ignore if non-empty
+            try:
+                sibling.rmdir()
+            except OSError:
+                pass
+
     def test_fail_closed_without_pin(self) -> None:
         """P5-3: resolving with no matching source must fail (not succeed)."""
         pin = json.loads(PIN.read_text(encoding="utf-8"))

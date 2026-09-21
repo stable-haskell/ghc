@@ -48751,8 +48751,8 @@
     },
     {
       "path": "scripts/check_primops.py",
-      "bytes": 5432,
-      "sha256": "f8b6ac8dc385616605bcbf203aab6453bcaf7377c5dc8e085fe76cf242d1fae9"
+      "bytes": 5654,
+      "sha256": "0a88492d3b7e6d16465963769da37815aeb7640913f61e2df40426d49b3d8523"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -48896,8 +48896,8 @@
     },
     {
       "path": "scripts/jvm_module_install_nix.py",
-      "bytes": 3868,
-      "sha256": "4fc5baea11d6a23b6bca3d20748185fb76b55959f5a7c9bb489898c6f14fcede"
+      "bytes": 6046,
+      "sha256": "9587547618506b7cd5a7ee75012de6f1f0310c7d7f02c237800cf3954f4f665e"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -49786,8 +49786,8 @@
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 9670,
-      "sha256": "93ea459ee8a0433f083cc09c3df7e5db644d583829b13042045c4a9ec999e043"
+      "bytes": 12607,
+      "sha256": "de7e09a3da77af427df382be70ba1d3ed96571ac4abc663163fea25095c9ef7f"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
@@ -50221,8 +50221,8 @@
     },
     {
       "path": "tests/primops/test_primop_table.py",
-      "bytes": 7173,
-      "sha256": "a76dcbe5b23868063e39007a8af21ebbd9bc9776ff98785f9439b91ac80c428b"
+      "bytes": 8429,
+      "sha256": "09252a2240c751c706ee3f17661ed320cd53d1e9c20bcc3ca56d181060e9a20d"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
@@ -51061,8 +51061,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
-      "bytes": 24427,
-      "sha256": "709848f00b4b3c926dc0447845db650b21f53208d580e9e15e3235ddc45881fc"
+      "bytes": 24621,
+      "sha256": "d7d4bca8466a79fc99254aef4ba9f86b63edfec0116129d2b88f08b32ffa5049"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev43_first_realization_070000Z.py",

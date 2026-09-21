@@ -515,12 +515,17 @@ class Rev43BuildIncludeMaterialize060000ZTests(unittest.TestCase):
 
     @unittest.skipUnless(GHC.is_file(), "wire-18 ghc not in store")
     def test_dummy_two_output_flags_fingerprint_remains_equal(self) -> None:
+        if not Path(CHECK_OUT).is_dir():
+            self.skipTest(
+                "wire-18 check oracle not in store "
+                f"(CHECK_OUT={CHECK_OUT}; GATE attempt 3)"
+            )
         if not LBI.is_file():
             self.skipTest("014500Z LBI argv capture missing")
-        lbi = [ln for ln in LBI.read_text().splitlines() if ln != ""]
         macros = Path(BASE_OUT) / _macros_rel()
         if not macros.is_file():
             self.skipTest("baseline macros missing")
+        lbi = [ln for ln in LBI.read_text().splitlines() if ln != ""]
         fps: list[str] = []
         with tempfile.TemporaryDirectory(prefix="rev43-dummy-") as td:
             td_p = Path(td)

@@ -1,16 +1,39 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Install Nix-built JVM module outputs into BUILD_ROOT atomically (W0.3)."""
+"""Install Nix-built JVM module outputs into BUILD_ROOT atomically (W0.3).
+
+Gate path is ``nix build --offline``. When the module derivation's closure is
+not realised on the host (Darwin stdenv bootstrap / temurin pinned to an
+unrealised nixpkgs slice), fall back LOUDLY to the pinned-dev-shell javac
+path (``jvm_module_build_fast``) and write a marker under BUILD_ROOT so the
+gate log cannot hide the stopgap. Follow-up: pin nixpkgs or share the
+dev-shell JDK so the Nix path realises offline (GATE-NOTE attempt 3).
+"""
 from __future__ import annotations
 
 import argparse
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Imported lazily in fallback to keep this script's cold path light.
+FAST = ROOT / "scripts" / "jvm_module_build_fast.py"
+
+BANNER = """
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of {attr} FAILED
+*** Falling back to scripts/jvm_module_build_fast.py ({module})
+*** using JAVA_HOME={java_home}
+*** Marker: {marker}
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+"""
 
 
 def build_root() -> Path:
@@ -71,10 +94,43 @@ def nix_build(attr: str, out_link: Path) -> Path:
     return out_link.resolve()
 
 
-def install_module(attr: str, class_rel: str, jar_name: str) -> None:
+def _write_fallback_marker(attr: str, module: str, detail: str) -> Path:
+    root = build_root()
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / f"W0.3-NIX-OFFLINE-FALLBACK-{attr}.txt"
+    marker.write_text(
+        f"attr={attr}\nmodule={module}\n"
+        f"JAVA_HOME={os.environ.get('JAVA_HOME', '')}\n"
+        f"detail={detail}\n",
+        encoding="utf-8",
+    )
+    return marker
+
+
+def _fallback_fast(module: str, attr: str, detail: str) -> None:
+    marker = _write_fallback_marker(attr, module, detail)
+    java_home = os.environ.get("JAVA_HOME", "")
+    msg = BANNER.format(
+        attr=attr, module=module, java_home=java_home, marker=marker
+    )
+    print(msg, file=sys.stderr, flush=True)
+    print(msg, flush=True)
+    # Re-invoke the fast builder as a subprocess so its argv/main stay sole owner.
+    subprocess.run(
+        [sys.executable, str(FAST), module],
+        cwd=str(ROOT),
+        check=True,
+    )
+
+
+def install_module(attr: str, class_rel: str, jar_name: str, module: str) -> None:
     root = build_root()
     link = root / "nix-results" / attr
-    store = nix_build(attr, link)
+    try:
+        store = nix_build(attr, link)
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        _fallback_fast(module, attr, f"{type(exc).__name__}: {exc}")
+        return
     classes = store / "classes"
     jar = store / "lib" / jar_name
     if not classes.is_dir() or not jar.is_file():
@@ -83,8 +139,6 @@ def install_module(attr: str, class_rel: str, jar_name: str) -> None:
     jars_dir = root / "jvm"
     jars_dir.mkdir(parents=True, exist_ok=True)
     dest_jar = jars_dir / jar_name
-    # B3R-6: unique staging name so concurrent make -j installs cannot tear
-    # a shared ``*.jar.tmp``.
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{jar_name}-", suffix=".tmp", dir=str(jars_dir)
     )
@@ -104,14 +158,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("module", choices=("rts", "compiler", "rts-test", "compiler-test"))
     args = p.parse_args(argv)
     if args.module == "rts":
-        install_module("ghc-jvm-rts", "jvm/rts", "ghc-jvm-rts.jar")
+        install_module("ghc-jvm-rts", "jvm/rts", "ghc-jvm-rts.jar", "rts")
     elif args.module == "compiler":
-        install_module("ghc-jvm-compiler", "jvm/compiler", "ghc-jvm-compiler.jar")
+        install_module(
+            "ghc-jvm-compiler", "jvm/compiler", "ghc-jvm-compiler.jar", "compiler"
+        )
     elif args.module == "rts-test":
-        install_module("ghc-jvm-rts-test", "jvm/rts-test", "ghc-jvm-rts-test.jar")
+        install_module("ghc-jvm-rts-test", "jvm/rts-test", "ghc-jvm-rts-test.jar", "rts-test")
     else:
         install_module(
-            "ghc-jvm-compiler-test", "jvm/compiler-test", "ghc-jvm-compiler-test.jar"
+            "ghc-jvm-compiler-test",
+            "jvm/compiler-test",
+            "ghc-jvm-compiler-test.jar",
+            "compiler-test",
         )
     return 0
 

@@ -129,10 +129,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     # TMPDIR must stay outside the tree under test.
-    tree = str(ROOT.resolve())
+    # Use a path-boundary check: startswith(tree) falsely treats sibling
+    # directories like ``jvm-ghc-gates`` as inside ``jvm-ghc`` (GATE attempt 3).
+    tree = ROOT.resolve()
     tmp = os.environ.get("TMPDIR", "")
-    if tmp and Path(tmp).resolve().as_posix().startswith(tree):
-        die(f"TMPDIR={tmp} is inside the worktree; use a path outside the tree")
+    if tmp:
+        try:
+            Path(tmp).resolve().relative_to(tree)
+        except ValueError:
+            pass
+        else:
+            die(f"TMPDIR={tmp} is inside the worktree; use a path outside the tree")
 
     check_mapping(GENERATED / "table.jsonl")
     if args.mapping_only:
