@@ -105,7 +105,7 @@ class PolymorphicResult(unittest.TestCase):
     def native(self, src: Path, level: str) -> bytes:
         work = self.base / f"native-{src.name}{level}"
         shutil.copytree(src, work)
-        b = procgroup.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"], cwd=work,
+        b = procgroup.run([str(oracle_ghc()), "--make", level, "-threaded", "-outputdir", "out", "-o", "prog", "Main.hs"], cwd=work,
                           timeout=TIMEOUT)
         self.assertEqual(b.returncode, 0, b.stderr[-2000:])
         r = procgroup.run([str(work / "prog"), ARG], cwd=work, timeout=TIMEOUT, text=False)

@@ -295,7 +295,7 @@ class Native(unittest.TestCase):
         build.mkdir()
         for src in (CORPUS / "P07TwoArgs").glob("*.hs"):
             shutil.copy(src, build / src.name)
-        r = procgroup.run([str(capture.oracle_ghc()), "--make", "-O1", "-outputdir", "out", "-o", "prog", "Main.hs"],
+        r = procgroup.run([str(capture.oracle_ghc()), "--make", "-O1", "-threaded", "-outputdir", "out", "-o", "prog", "Main.hs"],
                           cwd=build, timeout=TIMEOUT)
         if r.returncode != 0:
             raise AssertionError(r.stderr[-3000:])

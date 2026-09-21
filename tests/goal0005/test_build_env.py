@@ -102,7 +102,7 @@ class BuildEnvironment(unittest.TestCase):
         """Control."""
         work = self.base / "native-inherited"
         shutil.copytree(self.src, work)
-        b = procgroup.run([str(oracle_ghc()), "--make", "-O0", "-outputdir", "o", "-o", "prog", "Main.hs"], cwd=work,
+        b = procgroup.run([str(oracle_ghc()), "--make", "-O0", "-threaded", "-outputdir", "o", "-o", "prog", "Main.hs"], cwd=work,
                           timeout=TIMEOUT)
         self.assertEqual(b.returncode, 0, b.stderr[-2000:])
         r = procgroup.run([str(work / "prog"), "41"], cwd=work, timeout=TIMEOUT)

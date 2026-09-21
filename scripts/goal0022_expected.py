@@ -46,7 +46,7 @@ def native_output(program: Path, level: str) -> bytes:
         work = Path(tmp)
         for src in program.glob("*.hs"):
             shutil.copy(src, work / src.name)
-        build = procgroup.run([str(oracle_ghc()), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
+        build = procgroup.run([str(oracle_ghc()), "--make", level, "-threaded", "-outputdir", "out", "-o", "prog", "Main.hs"],
                               cwd=work, timeout=TIMEOUT)
         if build.returncode != 0:
             raise RuntimeError(f"{program.name} {level}: oracle build failed:\n{build.stderr}")
