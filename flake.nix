@@ -44,6 +44,10 @@
             inherit cabal-src;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
+          jvmModules = import ./nix/jvm-modules.nix {
+            inherit (pkgs) lib stdenvNoCC;
+            jdk = pkgs.temurin-bin-25;
+          };
         in
         {
           ghc-src = ghc-src;
@@ -52,6 +56,9 @@
           hackage-security-src = hackage-security-src;
           hpc-bin-src = hpc-bin-src;
           jdk = pkgs.temurin-bin-25;
+          ghc-jvm-rts = jvmModules.ghc-jvm-rts;
+          ghc-jvm-compiler = jvmModules.ghc-jvm-compiler;
+          ghc-jvm-rts-test = jvmModules.ghc-jvm-rts-test;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
           native-ghc = pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
