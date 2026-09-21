@@ -29,6 +29,7 @@ public final class RtsIfaceCheck {
     parkRequiresResume();
     parkTokenIsEdge();
     blockerCancelLost();
+    blockerCancelRemoved();
     blockerNotInterruptible();
     wakerMessageShape();
     reEnterEnter();
@@ -75,6 +76,28 @@ public final class RtsIfaceCheck {
     }
     check("park: refuses without f.next", threw, "expected IllegalStateException");
 
+    // Canonical RC-2 miss shape: caller wait FUNCTION with non-null code in f.next.
+    Code waitFn =
+        new Code() {
+          @Override
+          public int run(int label, Fiber fiber) {
+            return Abi.BLOCK;
+          }
+
+          @Override
+          public Info info(int label) {
+            return Info.block(this, 0, Abi.FUNCTION, "caller-wait", 0, 0, 0, 0);
+          }
+        };
+    f.next = waitFn.info(0);
+    boolean refusedFunction = false;
+    try {
+      Fiber.park(f, b, edge);
+    } catch (IllegalStateException e) {
+      refusedFunction = e.getMessage() != null && e.getMessage().contains("ResumePoint");
+    }
+    check("park: refuses wait FUNCTION in f.next", refusedFunction, "expected IllegalStateException");
+
     f.next = ReEnter.frame();
     Object token = Fiber.park(f, b, edge);
     check("park: returns edge token", token == edge, "token");
@@ -112,6 +135,18 @@ public final class RtsIfaceCheck {
     check("cancel: LOST leaves blockedOn", f.blockedOn == b, "cleared");
     check("cancel: LOST leaves waitToken", f.waitToken == edge, "cleared token");
     check("cancel: LOST result observed", last.get() == CancelResult.LOST, "got " + last.get());
+  }
+
+  private static void blockerCancelRemoved() {
+    StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.REMOVED);
+    Fiber f = new Fiber(8, 64, false);
+    f.next = ReEnter.frame();
+    WaitEdge edge =
+        new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "rm", f, 7L);
+    Fiber.park(f, b, edge);
+    f.clearBlockForAsync();
+    check("cancel: REMOVED clears blockedOn", f.blockedOn == null, "left " + f.blockedOn);
+    check("cancel: REMOVED clears waitToken", f.waitToken == null, "left " + f.waitToken);
   }
 
   private static void blockerNotInterruptible() {
@@ -222,6 +257,37 @@ public final class RtsIfaceCheck {
     good.next = ok.info(0);
     int okStatus = Dispatcher.run(good);
     check("dispatcher: park+ReEnter returns BLOCK", okStatus == Abi.BLOCK, "status " + okStatus);
+
+    // Canonical RC-2 miss: wait FUNCTION (non-null code) left in f.next after park.
+    // Park legally with ReEnter, then restore the caller wait FUNCTION so checking
+    // mode must FAULT — hasResumeNext must not treat Abi.FUNCTION as a ResumePoint.
+    Fiber miss = new Fiber(8, 64, true);
+    WaitEdge missEdge =
+        new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "z", miss, 6L);
+    Code waitLeft =
+        new Code() {
+          @Override
+          public int run(int label, Fiber fiber) {
+            Info waitFunction = Info.block(this, 0, Abi.FUNCTION, "caller-wait", 0, 0, 0, 0);
+            fiber.next = ReEnter.frame();
+            Fiber.park(fiber, b, missEdge);
+            fiber.next = waitFunction;
+            return Abi.BLOCK;
+          }
+
+          @Override
+          public Info info(int label) {
+            return Info.block(this, 0, Abi.FUNCTION, "plant-function-miss", 0, 0, 0, 0);
+          }
+        };
+    miss.next = waitLeft.info(0);
+    int missStatus = Dispatcher.run(miss);
+    check(
+        "dispatcher: checking faults wait FUNCTION left after park (RC-2)",
+        missStatus == Abi.FAULT
+            && miss.faultMessage() != null
+            && miss.faultMessage().contains("ResumePoint"),
+        "status " + missStatus + " msg " + miss.faultMessage());
   }
 
   private static void fiberImplementsStack() {

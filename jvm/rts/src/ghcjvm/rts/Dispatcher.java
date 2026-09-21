@@ -14,8 +14,8 @@ package ghcjvm.rts;
  * <p>W0.7: {@link Fiber#park} is the sole {@link Abi#BLOCK} entry. After
  * {@code park} returns until this method returns {@link Abi#BLOCK}, the parking
  * carrier must not read or write Fiber fields (WE-1). Owner inbox drain
- * ({@link #drainOwnerInbox}) happens only at these safe points, never under an
- * object lock (WE-3 / WD-4); Goal 0023 wires the inbox.
+ * ({@link #drainOwnerInbox}) call sites are reserved for Goal 0023 at these
+ * safe points, never under an object lock (WE-3 / WD-4).
  */
 public final class Dispatcher {
   private Dispatcher() {}
@@ -124,12 +124,16 @@ public final class Dispatcher {
     }
   }
 
-  /** True when {@code next} can serve as an RC-2 resume descriptor. */
-  private static boolean hasResumeNext(Info next) {
+  /**
+   * True when {@code next} can serve as an RC-2 resume descriptor: runtime
+   * {@link ReEnter} or a compiler {@link Abi#RETURN_POINT} with non-null code.
+   * Ordinary {@link Abi#FUNCTION} Infos are never resume currency (freeze §3.1).
+   */
+  static boolean hasResumeNext(Info next) {
     if (next == null || next.code == null) {
       return false;
     }
-    return ReEnter.isReEnter(next) || next.kind == Abi.RETURN_POINT || next.kind == Abi.FUNCTION;
+    return ReEnter.isReEnter(next) || next.kind == Abi.RETURN_POINT;
   }
 
   /** Returns RAISE when delivered, else -1. Never uses Java interruption. */

@@ -317,16 +317,18 @@ public final class Fiber implements Stack {
    * Sole legal {@link Abi#BLOCK} entry (W0.7 / WE-1 / RC-2).
    *
    * <p>Called by the owning capability while holding the blocker's guard.
-   * Precondition: fiber is {@link FiberState#RUNNING}; registers, explicit
-   * stack, and {@link #next} already hold every live Haskell value
-   * (INV-STACK-003), including a {@link ResumePoint} in {@code next}. Allocates
-   * / binds the cancel token ({@link WaitEdge} object identity, WE-9), records
-   * {@link FiberState#BLOCKED}, sets {@link #blockedOn} and {@link #waitToken}.
-   * Linking into the blocker queue remains the caller's responsibility under
-   * the same guard until Goal 0023 owns the full protocol. Returns the token
-   * while the guard is still held; the caller releases the guard after return
-   * and must not touch Fiber fields until {@link Dispatcher#run} returns
-   * {@link Abi#BLOCK}.
+   * Precondition: fiber is conceptually {@link FiberState#RUNNING} (state
+   * storage is Goal 0023); registers, explicit stack, and {@link #next}
+   * already hold every live Haskell value (INV-STACK-003), including a
+   * {@link ResumePoint} in {@code next} ({@link ReEnter} or compiler
+   * {@link Abi#RETURN_POINT}). Allocates / binds the cancel token
+   * ({@link WaitEdge} object identity, WE-9), conceptually transitions toward
+   * {@link FiberState#BLOCKED} (storage deferred to Goal 0023), and sets
+   * {@link #blockedOn} and {@link #waitToken}. Linking into the blocker queue
+   * remains the caller's responsibility under the same guard until Goal 0023
+   * owns the full protocol. Returns the token while the guard is still held;
+   * the caller releases the guard after return and must not touch Fiber fields
+   * until {@link Dispatcher#run} returns {@link Abi#BLOCK}.
    *
    * @return cancel token (the {@code edge} object)
    */
@@ -334,7 +336,7 @@ public final class Fiber implements Stack {
     if (fiber == null || blocker == null || edge == null) {
       throw new NullPointerException("park(fiber, blocker, edge)");
     }
-    if (fiber.next == null) {
+    if (!Dispatcher.hasResumeNext(fiber.next)) {
       throw new IllegalStateException("park requires ResumePoint in f.next (RC-2 / INV-STACK-003)");
     }
     if (edge.waiter != fiber) {
