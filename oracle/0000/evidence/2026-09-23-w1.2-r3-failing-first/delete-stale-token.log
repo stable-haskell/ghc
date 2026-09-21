@@ -1,0 +1,141 @@
+ok wake-site: MVar.take parks BLOCK
+ok wake-site: MVar.take BLOCKED
+ok wake-site: MVar.put posted handoff
+ok wake-site: owner handoff READY
+ok wake-site: owner cleared blockedOn
+ok wake-site: unlinked from takeQ
+ok wake-site: bare ready leaves BLOCKED
+ok wake-site: bare ready not on runq
+ok F7D-1r2: parked
+ok F7D-1r2: woke and ran
+ok O2-3: RUNNING wake is noop not READY
+ok O2-3: blockedOn preserved
+ok O2R-1: non-BLOCKED wake is noop
+ok O2R-1: noop traced
+ok O2R-1: empty take BLOCKs
+ok O2R-1: still BLOCKED
+ok O2R-1: linked
+ok O2R-1: r[0] untouched
+ok D1: lost-wakeup closed (20000 races)
+ok D1: deterministic taker blocked on RtsLock
+ok D1: deterministic put CONTINUE
+ok D1: deterministic no throw
+ok D1: deterministic re-check CONTINUE
+ok O2R-2: parked on A
+ok O2R-2: woke from A
+ok O2R-2: parked on B
+FAIL O2R-2: stale A refused: got READY
+ok O2R-2: still on B
+FAIL O2R-2: stale counted: before=0 after=0
+ok O2R-3: pool ok
+ok O2R-3: no exception
+ok O2R-3: no null trace entries
+ok O2R-3: ops ran
+ok O2R-4: parked
+ok O2R-4: not enqueued
+ok O2R-4: still BLOCKED
+ok O2R-4: refuse traced
+ok O2R-5: timer parked
+ok O2R-5: timer posted closed
+ok O2R-5: timer not stranded BLOCKED
+ok O2R-5: nio parked
+ok O2R-5: nio posted closed
+ok O2R-5: nio not stranded BLOCKED
+ok O2R-5: exception tag RESOURCE_CLOSED
+ok O2R-6: FIFO order
+ok O2R-8: parked on TVar
+ok O2R-8: blockedOn retained
+ok O2R-11: take BLOCK
+ok O2R-11: READY with value
+ok O2R-11: value in r[0]
+ok O2R-11: Dispatcher DONE
+ok O2R-11: value survived
+ok O2T-3: missing resume faults loudly
+ok O2T-3: first step parks
+ok O2T-3: woken READY
+ok O2T-3: second step DONE
+ok O2T-3: body re-entered with value
+ok O2R-13: waitEpoch deleted
+ok O2R-1: wakeCredits deleted
+ok O2-6: parked before shutdown
+ok O2-6: shutdown DONE
+ok O2-10: message on cap1
+ok O2-10: still BLOCKED after foreign drain
+ok O2-10: message still on cap1
+ok O2-10: owner drain READY
+ok mut-M2: safe-point drain repark BLOCK
+ok mut-M2: parked twice
+ok mut-M5: first wake READY
+ok mut-M5: reparks
+FAIL mut-M5: stale refused still BLOCKED: got READY trace=[spawn 1 cap=0, post MessageWakeup 1, wakeup 1, post MessageWakeup 1, wakeup 1]
+FAIL mut-M5: stale traced: trace=[spawn 1 cap=0, post MessageWakeup 1, wakeup 1, post MessageWakeup 1, wakeup 1]
+FAIL mut-M5: stale counted: count=0
+ok mut-M1: first step parks
+ok mut-M1: step drain applies wake
+ok mut-M1: wakeup applied traced
+ok mut-unlock: production never strands
+ok mut-foreign-ready: ready not public
+ok mut-foreign-ready: parked
+ok mut-foreign-ready: joined
+ok mut-foreign-ready: no throw
+ok mut-foreign-ready: production not on runq
+ok mut-foreign-ready: still BLOCKED
+ok O2T-2: foreign ready joined
+ok O2T-2: foreign ready no throw
+ok O2T-2: foreign ready did not enqueue RUNNING
+ok O2T-2: foreign refuse traced
+ok O2T-2: owner ready enqueues
+ok O2T-2: timer BLOCKED
+ok O2T-2: timer dequeued
+ok O2T-2: nio BLOCKED
+ok O2T-2: nio dequeued
+ok O2T-2: tvar BLOCKED
+ok O2T-2: tvar dequeued
+ok O2T-2: foreign throwTo blocked ack
+ok O2T-2: foreign throwTo posted
+ok O2T-2: after arm still BLOCKED
+ok O2T-2: after arm dequeued
+ok O2T-2: step after arm did not die
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok phases: takeNext package
+ok phases: resumeStm package
+ok phases: runOne package
+ok phases: step uses phases
+failed: [O2R-2: stale A refused, O2R-2: stale counted, mut-M5: stale refused still BLOCKED, mut-M5: stale traced, mut-M5: stale counted]
