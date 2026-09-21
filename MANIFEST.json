@@ -49031,8 +49031,8 @@
     },
     {
       "path": "tests/foundation/test_java_test_classes_are_gated.py",
-      "bytes": 2600,
-      "sha256": "5d3dec33427f76ad74cb573f8ff0c05f36cb312d463f7b676c9a5e1c43648f3f"
+      "bytes": 6472,
+      "sha256": "faaabc1efe79ddda628ac6f630963d6ab86131b52a255e56e66c789e80852344"
     },
     {
       "path": "tests/foundation/test_leases.py",
