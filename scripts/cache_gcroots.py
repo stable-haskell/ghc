@@ -105,6 +105,15 @@ def protected_targets(cache_real: Path, auto: Path, *, cache_lexical: Path | Non
     except OSError as e:
         raise SystemExit(f"REFUSE: cannot list {auto}: {e}") from e
     for link in entries:
+        if not link.is_symlink():
+            # I2-12: a stray regular file cannot name a path under .cache.
+            # Skipping it keeps `make clean` usable; a readlink error on a
+            # real symlink still refuses below.
+            print(
+                f"warning: skipping non-symlink gcroots auto entry {link}",
+                file=sys.stderr,
+            )
+            continue
         try:
             raw = os.readlink(link)
         except OSError as e:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,8 +71,12 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             self.assertFalse((repo / ".cache").exists() or (repo / ".cache").is_symlink())
             self.assertTrue(precious.exists(), "followed symlink and deleted target")
 
-    def test_unreadable_auto_entry_fails_closed(self) -> None:
-        """IF-3: cannot classify → delete nothing, exit non-zero."""
+    def test_nonsymlink_auto_entry_is_skipped_and_clean_continues(self) -> None:
+        """I2-12: a stray non-symlink must not brick clean.
+
+        Predecessor failure is this behaviour, not a missing module: the
+        parent refuses the whole run and leaves the disposable directory.
+        """
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / "repo"
             auto = Path(td) / "auto"
@@ -81,11 +86,41 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             cache.mkdir()
             victim = cache / "would-delete"
             victim.mkdir()
-            bad = auto / "bad"
-            bad.mkdir()  # not a symlink — readlink fails
+            (auto / "stray").write_text("not a root\n", encoding="utf-8")
             r = run_clean(repo, auto)
-            self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertTrue(victim.exists(), "partial delete after enumeration failure")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("skipping non-symlink", r.stderr)
+            self.assertFalse(victim.exists(), "clean did not proceed past the stray entry")
+
+    def test_readlink_error_on_a_symlink_still_refuses(self) -> None:
+        """IF-3 still holds for a symlink that cannot be read."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import cache_gcroots
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            auto = Path(td) / "auto"
+            repo.mkdir()
+            auto.mkdir()
+            cache = repo / ".cache"
+            cache.mkdir()
+            link = auto / "root"
+            link.symlink_to(cache / "missing")
+            real_readlink = os.readlink
+
+            def boom(path):
+                if Path(path) == link:
+                    raise OSError("denied")
+                return real_readlink(path)
+
+            orig = cache_gcroots.os.readlink
+            cache_gcroots.os.readlink = boom
+            try:
+                with self.assertRaises(SystemExit) as cm:
+                    cache_gcroots.protected_targets(cache.resolve(), auto)
+            finally:
+                cache_gcroots.os.readlink = orig
+            self.assertIn("REFUSE", str(cm.exception))
 
     def test_missing_auto_dir_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
