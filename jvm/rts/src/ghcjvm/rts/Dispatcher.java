@@ -11,26 +11,15 @@ package ghcjvm.rts;
  * <p>Goal 0008: at each safe point (block boundary and after {@link Abi#YIELD}),
  * at most one pending async request may be delivered when the mask permits.
  *
- * <p>W0.7: {@link Fiber#park} is the sole {@link Abi#BLOCK} entry. After
+ * <p>W0.7: {@link Fiber#park} is the sole {@link Abi#BLOCK} entry once Goal 0023
+ * migrates producers (legacy sites may still return BLOCK directly). After
  * {@code park} returns until this method returns {@link Abi#BLOCK}, the parking
- * carrier must not read or write Fiber fields (WE-1). Owner inbox drain
- * ({@link #drainOwnerInbox}) call sites are reserved for Goal 0023 at these
- * safe points, never under an object lock (WE-3 / WD-4).
+ * carrier must not read or write Fiber fields (WE-1). Owner inbox drain is
+ * {@link Capability#drainInbox()} at the named safe points below, never under
+ * {@link RtsLock#LOCK} (WE-3 / WD-4).
  */
 public final class Dispatcher {
   private Dispatcher() {}
-
-  /**
-   * Owner inbox drain placeholder (WE-3). W0.7 freezes the call-site rule:
-   * semantic safe points only, not under a shared-object lock. No-op until
-   * Goal 0023.
-   */
-  static void drainOwnerInbox(Fiber f) {
-    if (f == null) {
-      throw new NullPointerException("fiber");
-    }
-    // Goal 0023: apply queued Message values for f's owning capability.
-  }
 
   /** Run until the fiber is done or faults. Returns DONE or FAULT. */
   public static int run(Fiber f) {
@@ -38,6 +27,7 @@ public final class Dispatcher {
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
+          drainAtSafePoint(f);
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {
@@ -64,6 +54,7 @@ public final class Dispatcher {
           if (f.yieldToScheduler) {
             return Abi.YIELD;
           }
+          drainAtSafePoint(f);
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {
@@ -90,6 +81,7 @@ public final class Dispatcher {
         case Abi.BLOCK -> {
           // Fiber parked. After Fiber.park, this arm must not mutate wait-state
           // fields on the parking carrier (WE-1). pollAsync may deliver async.
+          drainAtSafePoint(f);
           if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
             return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)");
           }
@@ -125,6 +117,22 @@ public final class Dispatcher {
   }
 
   /**
+   * Capability inbox drain at a named safe point (WE-3). No-op when the fiber
+   * has no scheduler; body stays empty until Goal 0023.
+   */
+  static void drainAtSafePoint(Fiber f) {
+    Scheduler s = f.scheduler;
+    if (s == null) {
+      return;
+    }
+    int id = f.capId;
+    if (id < 0 || id >= s.caps.size()) {
+      return;
+    }
+    s.caps.get(id).drainInbox();
+  }
+
+  /**
    * True when {@code next} can serve as an RC-2 resume descriptor: runtime
    * {@link ReEnter} or a compiler {@link Abi#RETURN_POINT} with non-null code.
    * Ordinary {@link Abi#FUNCTION} Infos are never resume currency (freeze §3.1).
@@ -136,7 +144,19 @@ public final class Dispatcher {
     return ReEnter.isReEnter(next) || next.kind == Abi.RETURN_POINT;
   }
 
-  /** Returns RAISE when delivered, else -1. Never uses Java interruption. */
+  /**
+   * Async delivery at a semantic safe point (Goal 0008 / WE-5 / F7-4).
+   *
+   * <ul>
+   *   <li>{@link CancelResult#REMOVED} (won) — raise now
+   *   <li>{@link CancelResult#LOST} — queue for the <em>next</em> safe point;
+   *       wait not undone
+   *   <li>{@link CancelResult#NOT_INTERRUPTIBLE} — leave the request pending;
+   *       no unwind
+   * </ul>
+   *
+   * <p>Returns RAISE when delivered, else -1. Never uses Java interruption.
+   */
   private static int pollAsync(Fiber f, String site) {
     if (f.skipAsyncPoll) {
       f.skipAsyncPoll = false;
@@ -145,6 +165,10 @@ public final class Dispatcher {
     if (f.asyncHarness != null) {
       return f.asyncHarness.tryDeliver(f, site);
     }
+    // Deferred LOST delivery: raise as for READY, without re-cancelling.
+    if (f.deferredAsync != null) {
+      return raiseDeferred(f, site);
+    }
     if (!AsyncHarness.deliverable(f)) {
       return -1;
     }
@@ -152,12 +176,48 @@ public final class Dispatcher {
     if (req == null) {
       return -1;
     }
+    CancelResult result = f.clearBlockForAsync();
+    return applyCancelResult(f, req, result, site);
+  }
+
+  /** Package-private for {@link AsyncHarness}; same three-way outcome. */
+  static int applyCancelResult(Fiber f, AsyncReq req, CancelResult result, String site) {
+    switch (result) {
+      case REMOVED -> {
+        if (!req.markDelivered()) {
+          return f.fault("double delivery of " + req);
+        }
+        f.deliveringAsync = true;
+        f.raised = req.exception;
+        return Abi.RAISE;
+      }
+      case LOST -> {
+        // Do not mark delivered; raise at the next safe point (WE-5).
+        f.deferredAsync = req;
+        return -1;
+      }
+      case NOT_INTERRUPTIBLE -> {
+        // Leave the one-shot request pending; do not unwind.
+        f.enqueueAsync(req);
+        return -1;
+      }
+      default -> {
+        return f.fault("unknown CancelResult " + result + " at " + site);
+      }
+    }
+  }
+
+  private static int raiseDeferred(Fiber f, String site) {
+    AsyncReq req = f.deferredAsync;
+    f.deferredAsync = null;
+    if (req == null) {
+      return -1;
+    }
     if (!req.markDelivered()) {
-      return f.fault("double delivery of " + req);
+      return f.fault("double delivery of deferred " + req + " at " + site);
     }
     f.deliveringAsync = true;
     f.raised = req.exception;
-    f.clearBlockForAsync();
     return Abi.RAISE;
   }
 }

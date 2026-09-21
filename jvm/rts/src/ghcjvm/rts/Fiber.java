@@ -69,19 +69,34 @@ public final class Fiber implements Stack {
   public Scheduler scheduler;
 
   /**
+   * Named run state (W0.7). {@link #park} writes {@link FiberState#BLOCKED};
+   * owner wake/cancel apply write {@link FiberState#READY} (or DONE). Storage
+   * refinement (atomicity under which guard) is Goal 0023 / W1.2; the field
+   * exists so park performs the WE-1 transition now.
+   */
+  public FiberState state = FiberState.RUNNING;
+
+  /**
    * When non-null, this fiber is parked on a black-hole wait (Goal 0006
    * deterministic harness), MVar, STM retry, timer, or NIO wait. Cleared when
-   * woken or cancelled. After W0.7, only {@link #park} / owner cancel apply may
-   * write this; foreign carriers must not clear it (use {@link Waker}).
+   * woken or cancelled. After W0.7, writers are {@link #park}, owner cancel
+   * apply, and owner wake apply; foreign carriers must not clear it (use
+   * {@link Waker}).
    */
   public Object blockedOn;
 
   /**
    * Cancel token from the last {@link #park} (typically the {@link WaitEdge}
    * object). Null when not parked via {@code park}. Goal 0023 migrates legacy
-   * producers onto this field.
+   * producers onto this field. Cleared by owner cancel (REMOVED) or owner wake.
    */
   public Object waitToken;
+
+  /**
+   * Async request deferred after {@link CancelResult#LOST}: raise at the
+   * <em>next</em> safe point without undoing the hand-off (WE-5 / F7-4).
+   */
+  AsyncReq deferredAsync;
 
   /** Active STM retry watches (Goal 0010); cleared on wake or cancel. */
   public java.util.ArrayList<StmTxn.StmWatch> stmWatchTokens;
@@ -314,20 +329,20 @@ public final class Fiber implements Stack {
   }
 
   /**
-   * Sole legal {@link Abi#BLOCK} entry (W0.7 / WE-1 / RC-2).
+   * Sole legal {@link Abi#BLOCK} entry once Goal 0023 migrates producers
+   * (W0.7 / WE-1 / RC-2). Legacy sites may still return {@link Abi#BLOCK}
+   * directly until that migration.
    *
-   * <p>Called by the owning capability while holding the blocker's guard.
-   * Precondition: fiber is conceptually {@link FiberState#RUNNING} (state
-   * storage is Goal 0023); registers, explicit stack, and {@link #next}
+   * <p>Called by the owning capability while holding the blocker's guard
+   * ({@link RtsLock#LOCK} for D2's first implementation). Precondition: fiber
+   * is {@link FiberState#RUNNING}; registers, explicit stack, and {@link #next}
    * already hold every live Haskell value (INV-STACK-003), including a
    * {@link ResumePoint} in {@code next} ({@link ReEnter} or compiler
-   * {@link Abi#RETURN_POINT}). Allocates / binds the cancel token
-   * ({@link WaitEdge} object identity, WE-9), conceptually transitions toward
-   * {@link FiberState#BLOCKED} (storage deferred to Goal 0023), and sets
-   * {@link #blockedOn} and {@link #waitToken}. Linking into the blocker queue
-   * remains the caller's responsibility under the same guard until Goal 0023
-   * owns the full protocol. Returns the token while the guard is still held;
-   * the caller releases the guard after return and must not touch Fiber fields
+   * {@link Abi#RETURN_POINT}). Binds the cancel token ({@link WaitEdge} object
+   * identity, WE-9), transitions {@link #state} to {@link FiberState#BLOCKED},
+   * sets {@link #blockedOn} / {@link #waitToken}, and links via
+   * {@link Blocker#link}. Returns the token while the guard is still held; the
+   * caller releases the guard after return and must not touch Fiber fields
    * until {@link Dispatcher#run} returns {@link Abi#BLOCK}.
    *
    * @return cancel token (the {@code edge} object)
@@ -342,8 +357,13 @@ public final class Fiber implements Stack {
     if (edge.waiter != fiber) {
       throw new IllegalArgumentException("WaitEdge.waiter must be the parking fiber");
     }
+    if (fiber.state != FiberState.RUNNING) {
+      throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
+    }
+    blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;
+    fiber.state = FiberState.BLOCKED;
     return edge;
   }
 
@@ -411,8 +431,11 @@ public final class Fiber implements Stack {
    * wait producers implement {@link Blocker} (Goal 0023). W0.7 freezes the
    * {@link Blocker} SPI; this instanceof chain is retained only for pre-park
    * producers and must not grow new arms.
+   *
+   * @return cancel outcome for {@link Blocker} waits; {@link CancelResult#REMOVED}
+   *     for legacy non-Blocker clears
    */
-  void clearBlockForAsync() {
+  CancelResult clearBlockForAsync() {
     Object block = blockedOn;
     if (block instanceof Blocker blocker) {
       CancelResult result = blocker.cancel(this, waitToken);
@@ -421,9 +444,12 @@ public final class Fiber implements Stack {
           blockedOn = null;
         }
         waitToken = null;
+        if (state == FiberState.BLOCKED) {
+          state = FiberState.READY;
+        }
       }
-      // LOST / NOT_INTERRUPTIBLE: leave wait state; owner delivers as READY.
-      return;
+      // LOST / NOT_INTERRUPTIBLE: leave wait state; see Dispatcher.pollAsync.
+      return result;
     }
     if (block instanceof Thunk thunk) {
       thunk.dropWaiterForAsync(this);
@@ -441,6 +467,7 @@ public final class Fiber implements Stack {
     if (blockedOn == block) {
       blockedOn = null;
     }
+    return CancelResult.REMOVED;
   }
 
   /** Package-private stack peeks for async unwind packaging. */

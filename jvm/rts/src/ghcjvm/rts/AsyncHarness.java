@@ -10,6 +10,10 @@ import java.util.List;
  *
  * <p>Records enqueue / deliver / mask / death events. Does not use Java
  * interruption. Full concurrent sender scheduling is Goal 0009.
+ *
+ * <p>W0.7: delivery respects {@link CancelResult} three-way (F7-4): REMOVED
+ * raises now; LOST defers to the next safe point; NOT_INTERRUPTIBLE leaves the
+ * request pending.
  */
 public final class AsyncHarness {
   public static final int UNMASKED = 0;
@@ -39,6 +43,9 @@ public final class AsyncHarness {
 
   /** True when the fiber's mask permits delivery now. */
   public static boolean deliverable(Fiber f) {
+    if (f.deferredAsync != null) {
+      return true;
+    }
     if (!f.hasPendingAsync()) {
       return false;
     }
@@ -57,6 +64,17 @@ public final class AsyncHarness {
    * a request was installed into {@link Fiber#raised}, else -1.
    */
   public int tryDeliver(Fiber f, String site) {
+    if (f.deferredAsync != null) {
+      AsyncReq req = f.deferredAsync;
+      f.deferredAsync = null;
+      if (!req.markDelivered()) {
+        return f.fault("double delivery of deferred " + req);
+      }
+      f.deliveringAsync = true;
+      f.raised = req.exception;
+      record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+      return Abi.RAISE;
+    }
     if (!deliverable(f)) {
       return -1;
     }
@@ -64,14 +82,16 @@ public final class AsyncHarness {
     if (req == null) {
       return -1;
     }
-    if (!req.markDelivered()) {
-      return f.fault("double delivery of " + req);
+    CancelResult result = f.clearBlockForAsync();
+    int status = Dispatcher.applyCancelResult(f, req, result, site);
+    if (status == Abi.RAISE) {
+      record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
+    } else if (result == CancelResult.LOST) {
+      record("defer-lost " + req + " at " + site);
+    } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
+      record("keep-pending " + req + " at " + site);
     }
-    f.clearBlockForAsync();
-    f.deliveringAsync = true;
-    f.raised = req.exception;
-    record("deliver " + req + " at " + site + " mask=" + f.mask);
-    return Abi.RAISE;
+    return status;
   }
 
   public void noteDeath(Fiber f) {
