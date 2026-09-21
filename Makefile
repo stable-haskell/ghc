@@ -194,6 +194,7 @@ goal0005-bundles: ## Goal 0005 freeze §12 in CI form: a replayed reproduction b
 goal0000-tests: ## Periodic-review / CG-1 suites under tests/goal0000/ (builds the frontend and JARs first; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/goal0000 -v
+	@java -cp .build/jvm/rts:.build/jvm/rts-test ghcjvm.rts.PapUnsafeSharingEnvTest
 
 goal0006-tests: ## Goal 0006 suites under tests/goal0006/: lazy/PAP differential corpus (builds the frontend and JARs first; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm

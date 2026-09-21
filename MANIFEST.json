@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10090,
+  "file_count": 10094,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 22543,
-      "sha256": "0f9a79038b1507395ee9ad4df5e9d38f16b5edb32ac373eadbce48435567c56b"
+      "bytes": 22624,
+      "sha256": "a4393e9a1d20c953d12252006ada93fd9db02a599c84dd68a6d2c05643e1d048"
     },
     {
       "path": "README.md",
@@ -2768,6 +2768,16 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt",
       "bytes": 4051,
       "sha256": "907a6e03328c01c0cb192f8f5ce17851768d6470b4b953b9a221ccbf27d61c77"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-5/NOTES.md",
+      "bytes": 505,
+      "sha256": "ce5a561474a7066456587a312e59a8ee859e23b0c97514180753015c9dd36e5c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-5/invert-fail.txt",
+      "bytes": 987,
+      "sha256": "cb1afaf74566847fe466176a22193d26731d752bcfdeda5b92409ffad1da364b"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -48965,6 +48975,11 @@
       "sha256": "d01f8948ee04f8f94be892cbf9981f0330270bc7dbe06ae40a751637d7857be1"
     },
     {
+      "path": "tests/foundation/test_java_test_classes_are_gated.py",
+      "bytes": 2600,
+      "sha256": "5d3dec33427f76ad74cb573f8ff0c05f36cb312d463f7b676c9a5e1c43648f3f"
+    },
+    {
       "path": "tests/foundation/test_leases.py",
       "bytes": 6425,
       "sha256": "01c78ecd62e39707cd52ffccd73a302dca20ed6fe49ea96e9f5cdbfe4ad72991"
@@ -49053,6 +49068,11 @@
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
       "bytes": 9121,
       "sha256": "aeeed775ab24c801a2a282c50fd52c9f7343ff2b2f24f0272cd1d011bc3974e6"
+    },
+    {
+      "path": "tests/goal0000/test_pap_unsafe_sharing_env.py",
+      "bytes": 1344,
+      "sha256": "0bdd9b4afa731d78e8028d9fc550718c888ddcfe8813d7a03acf363aca2bbcad"
     },
     {
       "path": "tests/goal0005/SandboxProbe.java",
