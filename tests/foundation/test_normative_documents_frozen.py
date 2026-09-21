@@ -187,6 +187,10 @@ NORMATIVE_DOCS = {
     # 2026-09-14: Goal 0022's interface and path map (reconciliation gate
     # step 5), pinned the day it lands.
     "docs/architecture/GOAL-0022-INTERFACE-MAP.md": "15de3dfe513b68dd",
+    # 2026-09-22: W0.7 RTS interface freeze (GOAL-0023), pinned with W0.7-r2
+    # tip b0531aca in the same batch step (F7R-6 / F7D). Digest at that tip
+    # (foundation _normalise + sha256[:16]): 15ce66a0ddf8befa.
+    "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md": "15ce66a0ddf8befa",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.
