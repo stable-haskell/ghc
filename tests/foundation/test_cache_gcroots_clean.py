@@ -29,6 +29,8 @@ class CacheGcrootsCleanTests(unittest.TestCase):
         text = (ROOT / "Makefile").read_text(encoding="utf-8")
         self.assertIn("cache_gcroots.py", text)
         self.assertNotIn("\trm -rf .cache\n", text)
+        phony = next(line for line in text.splitlines() if line.startswith(".PHONY:"))
+        self.assertIn("protect-gcroots", phony.split())
 
     def test_nested_auto_root_survives_clean(self) -> None:
         """IF-1: a root deeper than a direct child of .cache must be kept."""

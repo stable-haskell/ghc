@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 22624,
-      "sha256": "a4393e9a1d20c953d12252006ada93fd9db02a599c84dd68a6d2c05643e1d048"
+      "bytes": 22640,
+      "sha256": "794bd6fedd60fb7c8438db0ead0f3e6aa7f8043d52982aeea8b8c39bcb931eff"
     },
     {
       "path": "README.md",
@@ -48966,8 +48966,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 10032,
-      "sha256": "88e34a8d825ec10513fe34aca7aa2c529930feb594168501c3ca43765ad89676"
+      "bytes": 10175,
+      "sha256": "cefc3357afc075ef3e8df1dfc3b65afe904a6e38f0104d300799c7682b38b0df"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",
