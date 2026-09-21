@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.VarHandle;
+
 /**
  * A partial application (Goal 0006; ADR 0013).
  *
- * <p>Payload is immutable after construction (final fields, safe publication).
- * {@link #fun} is the {@link Info} of the function being applied; {@link #words}
- * and {@link #refs} hold already-captured arguments in lane order with
+ * <p>Ordinary PAPs clone their env arrays at construction; payload is then
+ * immutable and published by final-field freeze (JLS 17.5 / ADR 0013 §3).
+ *
+ * <p>Recursive escaping local fun values use {@link #unsafeSharingEnv} so
+ * siblings can share env array <em>references</em> while elements are filled
+ * after the constructor returns. That path does <em>not</em> get JLS 17.5
+ * freeze of the payload: codegen must finish every element store and then
+ * call {@link #seal()} (a {@link VarHandle#releaseFence()}) before the PAP
+ * group escapes the constructing carrier. See the ADR 0013 amendment
+ * proposal for the recursive-group row.
+ *
+ * <p>{@link #fun} is the {@link Info} of the function being applied; {@link
+ * #words} and {@link #refs} hold already-captured arguments in lane order with
  * representations in {@link #argReps}. {@link #arityLeft} is how many further
  * arguments are required before the function can enter.
  *
@@ -36,14 +48,25 @@ public final class Pap {
   /**
    * Construct a PAP over caller-owned env arrays whose <em>elements</em> may
    * still be filled before the PAP escapes (recursive escaping local fun
-   * values). The array <em>references</em> are final (ADR 0013 §3); only
-   * slots are written, and codegen must complete every {@code aastore}/{@code
-   * lastore}/{@code bastore} before the PAP is published beyond the
-   * constructing carrier.
+   * values). The array <em>references</em> are final; only slots are written.
+   * Callers must complete every {@code aastore}/{@code lastore}/{@code
+   * bastore} and then {@link #seal()} before publishing the PAP beyond the
+   * constructing carrier. Generated code is the only intended caller
+   * (Loader allowlist is class-granular — IF-10b); hand-written RTS code
+   * should prefer the cloning constructor.
    */
-  public static Pap sharingEnv(
+  public static Pap unsafeSharingEnv(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
     return new Pap(info, fun, words, refs, argReps, arityLeft, false);
+  }
+
+  /**
+   * Release fence after the last env-element store of a recursive PAP group
+   * (ADR 0013 amendment proposal). Makes prior stores visible to a carrier
+   * that subsequently synchronizes-with this fence.
+   */
+  public static void seal() {
+    VarHandle.releaseFence();
   }
 
   private Pap(

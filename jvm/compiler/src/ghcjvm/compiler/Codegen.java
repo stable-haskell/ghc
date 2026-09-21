@@ -88,7 +88,7 @@ final class Codegen {
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
   /** Recursive group: Pap over shared env arrays (elements filled after ctor). */
-  static final MethodTypeDesc MT_PAP_SHARING_ENV =
+  static final MethodTypeDesc MT_PAP_UNSAFE_SHARING_ENV =
       MethodTypeDesc.of(
           CD_PAP,
           CD_INFO,
@@ -97,6 +97,7 @@ final class Codegen {
           CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(),
           CD_int);
+  static final MethodTypeDesc MT_PAP_SEAL = MethodTypeDesc.of(CD_void);
   static final MethodTypeDesc MT_PAP_OF_FUNCTION = MethodTypeDesc.of(CD_PAP, CD_INFO);
   static final MethodTypeDesc MT_PAP_DESCRIPTOR = MethodTypeDesc.of(CD_INFO, CD_String);
   static final MethodTypeDesc MT_APPLY_WORD =
@@ -828,7 +829,7 @@ final class Codegen {
       cb.ldc(nw + nr);
       cb.newarray(java.lang.classfile.TypeKind.BYTE);
       cb.ldc(arityLeft);
-      cb.invokestatic(CD_PAP, "sharingEnv", MT_PAP_SHARING_ENV);
+      cb.invokestatic(CD_PAP, "unsafeSharingEnv", MT_PAP_UNSAFE_SHARING_ENV);
       cb.astore(p.slot().slot());
     }
     LocalFunctions known = m.known;
@@ -904,6 +905,9 @@ final class Codegen {
         cb.bastore();
       }
     }
+    // I2-2: JLS 17.5 does not freeze post-ctor element stores; one release
+    // fence after the last store of the group (ADR 0013 amendment proposal).
+    m.cb.invokestatic(CD_PAP, "seal", MT_PAP_SEAL);
   }
 
   /** The lifted free variables of {@code fn} that occupy a slot; a zero-width one carries nothing. */
