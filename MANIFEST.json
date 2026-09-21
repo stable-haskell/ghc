@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10231,
+  "file_count": 10239,
   "files": [
     {
       "path": ".envrc",
@@ -2256,18 +2256,23 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 26112,
-      "sha256": "8f4e105da0885cda20f6a7deb82e633fdc3ecb9f59fa4347fa402b5a3c28f474"
+      "bytes": 27999,
+      "sha256": "f8e1b69272b14b524e879bb1ea79e98af33074defcc9fdb136cb7ecfa19d2428"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 84836,
-      "sha256": "d898b16f4ef1c6e898b3b0cb0654c3c3e7e92391f54d31304f9d060b2e10265d"
+      "bytes": 85022,
+      "sha256": "41532bb403bccd8a70010f9f35ce8319cf4f7b6aa0090339c0bd1e64e45647c8"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
+      "bytes": 3467,
+      "sha256": "cd699c3aaeca05fe40f0e8c36df87d75efb0315a57e985ee0bdf72f8a7153a01"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
-      "bytes": 4751,
-      "sha256": "50a4cada1fb2582510206c422e30923725cabb7847afe678ad97a92fdde02603"
+      "bytes": 9219,
+      "sha256": "11c253818191f7212478f07e99d4bf11bd219cdc0dba78817adbd13f68b22487"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/LocalFunctions.java",
@@ -2286,8 +2291,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
-      "bytes": 15230,
-      "sha256": "02726f06ea625d30d8bd79e6e74cb422a77345152091d79a5e216840371a296a"
+      "bytes": 20610,
+      "sha256": "2d9159c5935f3cc601cdc0e9c23b07d15e273f1a01378a452340486b40243c84"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -3243,6 +3248,31 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.6-independent-review/REVIEW.md",
       "bytes": 31264,
       "sha256": "4de87c7b4c3e2d8e1325b83c667a98880c495537f635312ae590ff4ca18ed955"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.9-independent-review/REVIEW.md",
+      "bytes": 24506,
+      "sha256": "2abfaf11b5a8c3dc6d9b80a31c48ba5b7e165893e2d79b50b2191c3f22f6b903"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.9-jstg-fe235-r2/W0.3-GATE-WIRING.md",
+      "bytes": 776,
+      "sha256": "0414901ea0ea3a3f68c67834d92a6aed1dee73faa8fbce398f28a468768eb2c6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.9-r2-independent-review/REVIEW.md",
+      "bytes": 33372,
+      "sha256": "fdcfd47139756823b16ad95ba87307959d795dc1016a77506459ed4b333a9d4f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.9-r2-repair/EVIDENCE.md",
+      "bytes": 1710,
+      "sha256": "83c48ed27bb4142ccb603a91e6911ee7f9e918a929074ce704525cd999215f6b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md",
+      "bytes": 1146,
+      "sha256": "67c7ed13ae0c82befd8abf5b88348ab5b6ebbe76e427af630db21b557bb9f8e2"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -49978,6 +50008,16 @@
       "path": "tests/goal0011/test_mem.py",
       "bytes": 1241,
       "sha256": "c9c719524d11435a0234faa1955326c4eae914d932b91d5d456526a8f10882a4"
+    },
+    {
+      "path": "tests/jstg_reader/ReaderFe235Harness.java",
+      "bytes": 27304,
+      "sha256": "bc450acd412a9b77a08e765f376810081a6eb4a1f24b85eb2972ac3d7779b392"
+    },
+    {
+      "path": "tests/jstg_reader/test_reader_fe235.py",
+      "bytes": 3582,
+      "sha256": "ae4f8b8a91d999c5098dede6d2c8111312ec4fee3f7c2ce9d194f31b0e54fd22"
     },
     {
       "path": "tests/primops/__init__.py",
