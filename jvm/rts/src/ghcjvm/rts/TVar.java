@@ -109,16 +109,13 @@ public final class TVar {
         if (w.fiber == f && w.edge.cancelToken == token) {
           it.remove();
           if (w.edge.tryCancel()) {
-            trace.add("stm-cancel-watch");
-          }
-          pruneEdgesLocked();
-          if (f.blockedOn == this) {
-            f.blockedOn = null;
-            f.waitToken = null;
-            if (f.state == FiberState.BLOCKED) {
-              f.state = FiberState.READY;
+            synchronized (RtsLock.LOCK) {
+              trace.add("stm-cancel-watch");
             }
           }
+          pruneEdgesLocked();
+          // Do not clear blockedOn here (Addition B.2); owner applyWake or
+          // cancelWatches (async cancel) owns that write.
           return true;
         }
       }
@@ -150,22 +147,20 @@ public final class TVar {
       }
       Fiber f = w.fiber;
       // Drop all STM watches for this fiber (H1): a wake settles the retry.
+      // clearWatchesOnWake must not clear blockedOn (Addition B.2).
       StmTxn.clearWatchesOnWake(f);
       if (w.edge.resource instanceof TVar tv) {
         tv.pruneDeadEdges();
       }
-      trace.add("stm-wake");
-      Object token = f.waitToken != null ? f.waitToken : w.edge;
-      if (f.scheduler != null) {
-        // Do not clear blockedOn (foreign illegal); owner applyWake does.
-        synchronized (RtsLock.LOCK) {
-          f.scheduler.postToOwner(f, new MessageWakeup(f, token));
-        }
-      } else {
-        if (f.blockedOn != null) {
-          f.blockedOn = null;
-        }
+      synchronized (RtsLock.LOCK) {
+        trace.add("stm-wake");
       }
+      // Decision 5: token is the link-time edge, not a read of f.waitToken.
+      Object token = w.edge;
+      if (f.scheduler != null) {
+        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
+      }
+      // No foreign blockedOn clear.
     }
   }
 

@@ -187,9 +187,21 @@ public final class StmTxn {
 
   public static void cancelWatches(Fiber fiber) {
     clearWatchesOnWake(fiber);
+    // Async cancel path: owner-side clear of the STM park (not a foreign wake).
+    if (fiber.blockedOn instanceof TVar) {
+      fiber.blockedOn = null;
+      fiber.waitToken = null;
+      if (fiber.state == FiberState.BLOCKED) {
+        fiber.state = FiberState.READY;
+      }
+    }
   }
 
-  /** Remove all registered STM watches (async cancel or successful wake). */
+  /**
+   * Remove all registered STM watches (async cancel or successful wake).
+   * Does <em>not</em> clear {@link Fiber#blockedOn} — that is owner
+   * {@code applyWake} work (Addition B.2 / O2R-8).
+   */
   public static void clearWatchesOnWake(Fiber fiber) {
     if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
       return;
@@ -198,9 +210,6 @@ public final class StmTxn {
     fiber.stmWatchTokens.clear();
     for (StmWatch w : copy) {
       w.tvar.cancelWatch(fiber, w.token);
-    }
-    if (fiber.blockedOn instanceof TVar) {
-      fiber.blockedOn = null;
     }
   }
 

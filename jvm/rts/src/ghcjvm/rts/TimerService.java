@@ -12,6 +12,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * mode uses {@link System#nanoTime()} with test tolerances declared in the
  * freeze (±50 ms). REAL mode is driven by {@link #fireDue()} from the
  * scheduler ingress or test harness — no private driver thread.
+ *
+ * <p>W1.2 Decision 2: close/shutdown never clears {@code blockedOn} from a
+ * foreign thread; unsettled waiters receive {@link MessageBlockedIndefinitely}
+ * with {@link HsException#RESOURCE_CLOSED} via {@link Waker#postToOwner}.
  */
 public final class TimerService {
   public enum Mode {
@@ -33,19 +37,13 @@ public final class TimerService {
       this.edge = edge;
     }
 
-    /** Async/delivery cancel: settle edge without requiring the service ref. */
+    /** Async/delivery cancel: settle edge without clearing blockedOn. */
     boolean cancelSelf() {
       if (cancelled) {
         return false;
       }
       cancelled = true;
-      if (edge.tryCancel()) {
-        if (fiber.blockedOn == this) {
-          fiber.blockedOn = null;
-        }
-        return true;
-      }
-      return false;
+      return edge.tryCancel();
     }
   }
 
@@ -98,7 +96,9 @@ public final class TimerService {
         fiber.state = FiberState.BLOCKED;
       }
     }
-    trace.add("timer-arm");
+    synchronized (RtsLock.LOCK) {
+      trace.add("timer-arm");
+    }
     return h;
   }
 
@@ -113,7 +113,9 @@ public final class TimerService {
     synchronized (q) {
       pruneEdgesLocked();
     }
-    trace.add("timer-cancel");
+    synchronized (RtsLock.LOCK) {
+      trace.add("timer-cancel");
+    }
     postWake(h);
     return true;
   }
@@ -135,7 +137,9 @@ public final class TimerService {
       if (!h.edge.tryAwake()) {
         continue;
       }
-      trace.add("timer-fire");
+      synchronized (RtsLock.LOCK) {
+        trace.add("timer-fire");
+      }
       postWake(h);
       n++;
     }
@@ -147,31 +151,43 @@ public final class TimerService {
 
   private void postWake(Handle h) {
     Fiber f = h.fiber;
-    Object token = f.waitToken != null ? f.waitToken : h.edge;
+    Object token = h.edge;
     if (f.scheduler != null) {
-      synchronized (RtsLock.LOCK) {
-        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
-      }
-    } else {
-      if (f.blockedOn == h) {
-        f.blockedOn = null;
-      }
+      f.scheduler.postToOwner(f, new MessageWakeup(f, token));
     }
+    // No foreign blockedOn clear (Decision 2).
   }
 
+  /**
+   * Tear down: post {@link HsException#RESOURCE_CLOSED} for every unsettled
+   * waiter via {@link Waker#postToOwner}; never clear {@code blockedOn} here.
+   */
   public void shutdown() {
+    List<Handle> pending = new ArrayList<>();
     synchronized (q) {
       for (Iterator<Handle> it = q.iterator(); it.hasNext(); ) {
         Handle h = it.next();
         h.cancelled = true;
         h.edge.tryCancel();
-        if (h.fiber.blockedOn == h) {
-          h.fiber.blockedOn = null;
-        }
+        pending.add(h);
         it.remove();
       }
       pruneEdgesLocked();
     }
+    for (Handle h : pending) {
+      postClosed(h);
+    }
+  }
+
+  private void postClosed(Handle h) {
+    Fiber f = h.fiber;
+    if (f.scheduler == null) {
+      return;
+    }
+    f.scheduler.postToOwner(
+        f,
+        new MessageBlockedIndefinitely(
+            f, new HsException(HsException.RESOURCE_CLOSED, null)));
   }
 
   /** Live BLOCKED edges only (M3). */

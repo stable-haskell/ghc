@@ -3,7 +3,14 @@ package ghcjvm.rts;
 
 import java.util.ArrayDeque;
 
-/** One scheduler capability (Goal 0009/0010). The carrier thread is not semantic. */
+/**
+ * One scheduler capability (Goal 0009/0010). The carrier thread is not semantic.
+ *
+ * <p><b>Ownership (W1.2 Addition A):</b> at most one carrier thread may run
+ * this capability at a time ({@link Scheduler#stepCapability}). A second
+ * concurrent carrier breaks the post-park drain safety argument and requires
+ * an ADR.
+ */
 public final class Capability {
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();

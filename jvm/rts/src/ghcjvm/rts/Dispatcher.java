@@ -148,7 +148,9 @@ public final class Dispatcher {
     if (next == null || next.code == null) {
       return false;
     }
-    return ReEnter.isReEnter(next) || next.kind == Abi.RETURN_POINT;
+    return ReEnter.isReEnter(next)
+        || ContinueResume.isContinueResume(next)
+        || next.kind == Abi.RETURN_POINT;
   }
 
   /**

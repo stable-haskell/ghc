@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * MVar (Goal 0009 / W1.2). Empty/full, FIFO single wakeup for take/put, read does
  * not consume. State moves by {@link VarHandle} CAS. Blocking uses
- * {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
+ * {@link Fiber#park}; wakes go through {@link Waker#postToOwner}. Wait queues
+ * store {@link Waiter} records carrying the link-time token (Decision 5).
  */
 public final class MVar implements Blocker {
   private static final VarHandle STATE;
@@ -25,15 +26,26 @@ public final class MVar implements Blocker {
     }
   }
 
+  /** Queued waiter with the token observed at link time (Decision 5). */
+  static final class Waiter {
+    final Fiber fiber;
+    final WaitEdge edge;
+
+    Waiter(Fiber fiber, WaitEdge edge) {
+      this.fiber = fiber;
+      this.edge = edge;
+    }
+  }
+
   private int state = EMPTY;
   private Object value;
-  private final ArrayDeque<Fiber> takeQ = new ArrayDeque<>();
-  private final ArrayDeque<Fiber> putQ = new ArrayDeque<>();
-  private final ArrayDeque<Fiber> readQ = new ArrayDeque<>();
+  private final ArrayDeque<Waiter> takeQ = new ArrayDeque<>();
+  private final ArrayDeque<Waiter> putQ = new ArrayDeque<>();
+  private final ArrayDeque<Waiter> readQ = new ArrayDeque<>();
   private final List<String> trace;
   private final AtomicLong nextEdge = new AtomicLong(1L);
   /** Queue {@link #link} targets under {@link RtsLock#LOCK}. */
-  private ArrayDeque<Fiber> linkingInto;
+  private ArrayDeque<Waiter> linkingInto;
 
   public MVar(List<String> trace) {
     this.trace = trace;
@@ -50,17 +62,30 @@ public final class MVar implements Blocker {
 
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
-    linkingInto.addLast(fiber);
+    linkingInto.addLast(new Waiter(fiber, edge));
   }
 
   @Override
   public CancelResult cancel(Fiber fiber, Object token) {
-    boolean removed = takeQ.remove(fiber) || putQ.remove(fiber) || readQ.remove(fiber);
-    if (!removed) {
+    // Caller holds RtsLock (applyWake / park paths). Match token identity.
+    if (!unlink(takeQ, fiber, token)
+        && !unlink(putQ, fiber, token)
+        && !unlink(readQ, fiber, token)) {
       return CancelResult.LOST;
     }
     trace.add("mvar-cancel");
     return CancelResult.REMOVED;
+  }
+
+  private static boolean unlink(ArrayDeque<Waiter> q, Fiber fiber, Object token) {
+    for (var it = q.iterator(); it.hasNext(); ) {
+      Waiter w = it.next();
+      if (w.fiber == fiber && (token == null || w.edge == token)) {
+        it.remove();
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Put. Blocks the fiber when full. Value to put is {@code f.r[1]}. */
@@ -68,9 +93,11 @@ public final class MVar implements Blocker {
     Object v = f.r[1];
     if (STATE.compareAndSet(this, EMPTY, FULL)) {
       value = v;
-      trace.add("mvar-put");
-      wakeOne(takeQ, v);
-      wakeAll(readQ, v);
+      synchronized (RtsLock.LOCK) {
+        trace.add("mvar-put");
+        wakeOne(takeQ, v);
+        wakeAll(readQ, v);
+      }
       return Abi.CONTINUE;
     }
     return parkOn(f, putQ, "mvar-block-put");
@@ -81,16 +108,18 @@ public final class MVar implements Blocker {
       Object v = value;
       value = null;
       f.r[0] = v;
-      trace.add("mvar-take");
-      Fiber putter = putQ.pollFirst();
-      if (putter != null) {
-        Object pv = putter.r[1];
-        if (STATE.compareAndSet(this, EMPTY, FULL)) {
-          value = pv;
-          trace.add("mvar-put");
+      synchronized (RtsLock.LOCK) {
+        trace.add("mvar-take");
+        Waiter putter = putQ.pollFirst();
+        if (putter != null) {
+          Object pv = putter.fiber.r[1];
+          if (STATE.compareAndSet(this, EMPTY, FULL)) {
+            value = pv;
+            trace.add("mvar-put");
+          }
+          trace.add("mvar-wake-put");
+          postHandOff(putter, pv);
         }
-        trace.add("mvar-wake-put");
-        postHandOff(putter, pv);
       }
       return Abi.CONTINUE;
     }
@@ -100,7 +129,9 @@ public final class MVar implements Blocker {
   public int read(Fiber f) {
     if ((int) STATE.getAcquire(this) == FULL) {
       f.r[0] = value;
-      trace.add("mvar-read");
+      synchronized (RtsLock.LOCK) {
+        trace.add("mvar-read");
+      }
       return Abi.CONTINUE;
     }
     return parkOn(f, readQ, "mvar-block-read");
@@ -110,13 +141,17 @@ public final class MVar implements Blocker {
     if (STATE.compareAndSet(this, EMPTY, FULL)) {
       value = f.r[1];
       f.w[0] = 1;
-      trace.add("mvar-try-put");
-      wakeOne(takeQ, value);
-      wakeAll(readQ, value);
+      synchronized (RtsLock.LOCK) {
+        trace.add("mvar-try-put");
+        wakeOne(takeQ, value);
+        wakeAll(readQ, value);
+      }
       return Abi.CONTINUE;
     }
     f.w[0] = 0;
-    trace.add("mvar-try-put-fail");
+    synchronized (RtsLock.LOCK) {
+      trace.add("mvar-try-put-fail");
+    }
     return Abi.CONTINUE;
   }
 
@@ -125,38 +160,62 @@ public final class MVar implements Blocker {
       f.r[0] = value;
       value = null;
       f.w[0] = 1;
-      trace.add("mvar-try-take");
+      synchronized (RtsLock.LOCK) {
+        trace.add("mvar-try-take");
+      }
       return Abi.CONTINUE;
     }
     f.w[0] = 0;
-    trace.add("mvar-try-take-fail");
+    synchronized (RtsLock.LOCK) {
+      trace.add("mvar-try-take-fail");
+    }
     return Abi.CONTINUE;
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
   public boolean cancel(Fiber f) {
-    boolean removed = takeQ.remove(f) || putQ.remove(f) || readQ.remove(f);
-    if (f.blockedOn == this) {
-      f.blockedOn = null;
-      f.waitToken = null;
-      if (f.state == FiberState.BLOCKED) {
-        f.state = FiberState.READY;
+    synchronized (RtsLock.LOCK) {
+      boolean removed =
+          unlinkAny(takeQ, f) || unlinkAny(putQ, f) || unlinkAny(readQ, f);
+      if (f.blockedOn == this) {
+        f.blockedOn = null;
+        f.waitToken = null;
+        if (f.state == FiberState.BLOCKED) {
+          f.state = FiberState.READY;
+        }
+      }
+      if (removed) {
+        trace.add("mvar-cancel");
+      }
+      return removed;
+    }
+  }
+
+  private static boolean unlinkAny(ArrayDeque<Waiter> q, Fiber fiber) {
+    for (var it = q.iterator(); it.hasNext(); ) {
+      if (it.next().fiber == fiber) {
+        it.remove();
+        return true;
       }
     }
-    if (removed) {
-      trace.add("mvar-cancel");
-    }
-    return removed;
+    return false;
   }
 
   public int waiters() {
-    return takeQ.size() + putQ.size() + readQ.size();
+    synchronized (RtsLock.LOCK) {
+      return takeQ.size() + putQ.size() + readQ.size();
+    }
   }
 
-  private int parkOn(Fiber f, ArrayDeque<Fiber> q, String traceLine) {
+  /**
+   * Decision 1: hold {@link RtsLock} across check already done by CAS miss →
+   * link → BLOCKED. Resume uses {@link ContinueResume} so a wake that wrote
+   * the value into {@code r[0]} continues rather than ENTERing the value.
+   */
+  private int parkOn(Fiber f, ArrayDeque<Waiter> q, String traceLine) {
     synchronized (RtsLock.LOCK) {
       if (f.next == null || !Dispatcher.hasResumeNext(f.next)) {
-        f.next = ReEnter.frame();
+        f.next = ContinueResume.frame();
       }
       WaitEdge edge =
           new WaitEdge(
@@ -173,18 +232,19 @@ public final class MVar implements Blocker {
       }
       trace.add(traceLine);
       if (f.state != FiberState.BLOCKED) {
-        // Wake credit consumed inside park — not blocked.
-        return Abi.CONTINUE;
+        throw new IllegalStateException("park must BLOCK without wakeCredits");
       }
       if (f.scheduler != null) {
+        // block() takes LOCK again (reentrant) to dequeue.
         f.scheduler.block(f);
       }
       return Abi.BLOCK;
     }
   }
 
-  private void wakeOne(ArrayDeque<Fiber> q, Object v) {
-    Fiber w = q.pollFirst();
+  /** Caller holds {@link RtsLock#LOCK}. */
+  private void wakeOne(ArrayDeque<Waiter> q, Object v) {
+    Waiter w = q.pollFirst();
     if (w == null) {
       return;
     }
@@ -192,31 +252,31 @@ public final class MVar implements Blocker {
     trace.add("mvar-wake");
   }
 
-  private void wakeAll(ArrayDeque<Fiber> q, Object v) {
-    Fiber w;
+  /** Caller holds {@link RtsLock#LOCK}. */
+  private void wakeAll(ArrayDeque<Waiter> q, Object v) {
+    Waiter w;
     while ((w = q.pollFirst()) != null) {
       postHandOff(w, v);
       trace.add("mvar-wake-read");
     }
   }
 
-  /** Foreign wake: write result under lock, post; owner clears blockedOn. */
-  private void postHandOff(Fiber w, Object v) {
-    Object token = w.waitToken;
-    if (token == null) {
-      token = this;
-    }
-    synchronized (RtsLock.LOCK) {
-      w.r[0] = v;
-      if (w.scheduler != null) {
-        w.scheduler.postToOwner(w, new MessageHandOffComplete(w, token, Integer.valueOf(0)));
-      } else {
-        // No owner: settle locally (harness fiber without scheduler).
-        w.blockedOn = null;
-        w.waitToken = null;
-        if (w.state == FiberState.BLOCKED) {
-          w.state = FiberState.READY;
-        }
+  /**
+   * Foreign wake: write result under lock, post with <em>link-time</em> token
+   * (Decision 5). Owner applyWake clears blockedOn and unlinks.
+   */
+  private void postHandOff(Waiter w, Object v) {
+    Fiber fiber = w.fiber;
+    Object token = w.edge;
+    fiber.r[0] = v;
+    if (fiber.scheduler != null) {
+      fiber.scheduler.postToOwner(
+          fiber, new MessageHandOffComplete(fiber, token, Integer.valueOf(0)));
+    } else {
+      fiber.blockedOn = null;
+      fiber.waitToken = null;
+      if (fiber.state == FiberState.BLOCKED) {
+        fiber.state = FiberState.READY;
       }
     }
   }

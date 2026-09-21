@@ -20,6 +20,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>{@code NioWait} is the device surface named {@code NioDevice} in the
  * interface map (alias; single type).
+ *
+ * <p>W1.2 Decision 2: {@link #close} posts {@link MessageBlockedIndefinitely}
+ * with {@link HsException#RESOURCE_CLOSED}; never clears {@code blockedOn} from
+ * a foreign thread.
  */
 public final class NioWait implements AutoCloseable {
   public static final class Registration {
@@ -42,9 +46,7 @@ public final class NioWait implements AutoCloseable {
         return false;
       }
       settled = true;
-      if (fiber.blockedOn == this) {
-        fiber.blockedOn = null;
-      }
+      // Do not clear blockedOn (Decision 2); owner apply does.
       return true;
     }
   }
@@ -92,7 +94,9 @@ public final class NioWait implements AutoCloseable {
         fiber.state = FiberState.BLOCKED;
       }
     }
-    trace.add("nio-wait");
+    synchronized (RtsLock.LOCK) {
+      trace.add("nio-wait");
+    }
     return reg;
   }
 
@@ -153,7 +157,9 @@ public final class NioWait implements AutoCloseable {
           continue;
         }
         chosen.settled = true;
-        trace.add("nio-ready");
+        synchronized (RtsLock.LOCK) {
+          trace.add("nio-ready");
+        }
         postWake(chosen);
         synchronized (regs) {
           pruneEdgesLocked();
@@ -184,21 +190,30 @@ public final class NioWait implements AutoCloseable {
     synchronized (regs) {
       pruneEdgesLocked();
     }
-    trace.add("nio-cancel");
+    synchronized (RtsLock.LOCK) {
+      trace.add("nio-cancel");
+    }
     postWake(reg);
     return true;
   }
 
   private void postWake(Registration reg) {
     Fiber f = reg.fiber;
-    Object token = f.waitToken != null ? f.waitToken : reg.edge;
+    Object token = reg.edge;
     if (f.scheduler != null) {
-      synchronized (RtsLock.LOCK) {
-        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
-      }
-    } else if (f.blockedOn == reg) {
-      f.blockedOn = null;
+      f.scheduler.postToOwner(f, new MessageWakeup(f, token));
     }
+  }
+
+  private void postClosed(Registration reg) {
+    Fiber f = reg.fiber;
+    if (f.scheduler == null) {
+      return;
+    }
+    f.scheduler.postToOwner(
+        f,
+        new MessageBlockedIndefinitely(
+            f, new HsException(HsException.RESOURCE_CLOSED, null)));
   }
 
   /** Live BLOCKED edges only (M3). */
@@ -221,20 +236,24 @@ public final class NioWait implements AutoCloseable {
   @Override
   public void close() throws IOException {
     closed = true;
-    trace.add("nio-close");
+    synchronized (RtsLock.LOCK) {
+      trace.add("nio-close");
+    }
     IOException first = null;
+    List<Registration> pending = new ArrayList<>();
     synchronized (regs) {
       for (Registration reg : regs) {
         if (!reg.settled) {
           reg.edge.tryCancel();
           reg.settled = true;
-          if (reg.fiber.blockedOn == reg) {
-            reg.fiber.blockedOn = null;
-          }
+          pending.add(reg);
         }
       }
       regs.clear();
       pruneEdgesLocked();
+    }
+    for (Registration reg : pending) {
+      postClosed(reg);
     }
     try {
       if (sourceKey != null) {

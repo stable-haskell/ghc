@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -9,15 +10,28 @@ import java.util.List;
  *
  * <p>Implements {@link Waker}: every cross-fiber wake is {@link #postToOwner},
  * applied by the owning capability only. {@link RtsLock#LOCK} guards inbox
- * append and run-queue mutation (O2-2). {@link #step} drains only the capability
- * about to run (O2-10). {@link Fiber#park} is the sole {@link Abi#BLOCK} entry
- * for migrated producers; legacy Thunk black-hole BLOCK is a named residual.
+ * append, run-queue mutation, and shared wait-queue mutation (O2-2 / Decision
+ * 3). {@link #step} / {@link #stepCapability} drain only the capability about
+ * to run (O2-10). {@link Fiber#park} is the sole {@link Abi#BLOCK} entry for
+ * migrated producers; see {@link OwnershipResiduals} for named leftovers.
+ *
+ * <p><b>Ownership table (Addition A):</b> at most <em>one carrier thread per
+ * capability at a time</em>. Wakes are applied only by that owner at named
+ * drain points: (1) after a BLOCK return completes; (2) before the next
+ * dispatch; (3) at DONE. A second carrier per capability breaks the post-park
+ * safety argument and requires an ADR.
  *
  * <p>Not Loom. Not one Java thread per fiber. Java interruption is not delivery.
  */
 public final class Scheduler implements Waker {
+  /**
+   * Shared scheduler trace (Decision 3): one synchronized list so two carriers
+   * cannot corrupt or lose entries. All Scheduler appends also hold
+   * {@link RtsLock#LOCK}; resource classes may append via the synchronized list.
+   */
+  public final List<String> trace = Collections.synchronizedList(new ArrayList<>());
+
   public final List<Capability> caps = new ArrayList<>();
-  public final List<String> trace = new ArrayList<>();
   public final AsyncHarness async = new AsyncHarness();
   public final SparkPool sparks;
   /** All fibers ever spawned (shutdown outcomes; O2-6). */
@@ -29,6 +43,8 @@ public final class Scheduler implements Waker {
   private int rr;
   private boolean stopped;
   private int nextId = 1;
+  /** Decision 5: stale-token wakes refused (counted; test asserts). */
+  int staleWakeRefused;
 
   public Scheduler(int ncaps) {
     if (ncaps < 1) {
@@ -73,14 +89,19 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Enqueue {@code f} on its owning capability run queue. Does not write
-   * {@link FiberState#READY} (F7D-1): owner wake apply is the READY writer.
-   * Refuses {@link FiberState#DONE} (CC-6).
+   * Owner-only enqueue of a READY-eligible fiber (Decision 4). Package-private:
+   * foreign carriers must not call this. Refuses {@link FiberState#DONE} and
+   * {@link FiberState#BLOCKED} (live park). Wake enqueue happens only inside
+   * {@link #applyWake} under the lock.
    */
-  public void ready(Fiber f) {
+  void ready(Fiber f) {
     synchronized (RtsLock.LOCK) {
       if (f.state == FiberState.DONE) {
         trace.add("ready-refuse-done " + f.id);
+        return;
+      }
+      if (f.state == FiberState.BLOCKED || f.waitToken != null) {
+        trace.add("ready-refuse-blocked " + f.id);
         return;
       }
       if (enqueueLocked(f)) {
@@ -155,7 +176,8 @@ public final class Scheduler implements Waker {
 
   /**
    * Apply one inbox message on {@code self}, or forward when {@code target.capId}
-   * no longer names {@code self} (WE-3 migrate rule). Forward prepends (O2-7).
+   * no longer names {@code self} (WE-3 migrate rule). Forward appends at the
+   * tail so successive forwards preserve per-fiber FIFO (Addition B.1 / O2R-6).
    */
   void applyInboxMessage(Capability self, Message msg) {
     Fiber target = msg.target();
@@ -168,7 +190,7 @@ public final class Scheduler implements Waker {
       }
       Capability dest = caps.get(target.capId);
       synchronized (RtsLock.LOCK) {
-        dest.inbox.addFirst(msg);
+        dest.inbox.addLast(msg);
         trace.add(
             "forward " + msg.getClass().getSimpleName() + " " + target.id + " → " + dest.id);
       }
@@ -185,9 +207,9 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Owner-side unpark (F7D-1 / O2-3): wake of a fiber that is not
-   * {@link FiberState#BLOCKED} with a matching token is a no-op (credit for
-   * O2-5). Stale token is refused (O2-4).
+   * Owner-side unpark (F7D-1 / Decision 1/5): wake of a fiber that is not
+   * {@link FiberState#BLOCKED} with a matching token is a pure no-op. Stale
+   * token is refused and counted. Unlink runs under the lock before READY.
    */
   private void applyWake(Fiber fiber, Object token, String kind) {
     synchronized (RtsLock.LOCK) {
@@ -196,14 +218,18 @@ public final class Scheduler implements Waker {
         return;
       }
       if (fiber.state != FiberState.BLOCKED) {
-        // O2-3 / O2-5: not BLOCKED(token) → credit, do not READY a throwTo sender.
-        fiber.wakeCredits++;
-        trace.add(kind + "-credit " + fiber.id + " state=" + fiber.state);
+        // Decision 1: not BLOCKED → no-op (no credits).
+        trace.add(kind + "-noop " + fiber.id + " state=" + fiber.state);
         return;
       }
       if (fiber.waitToken == null || fiber.waitToken != token) {
+        staleWakeRefused++;
         trace.add(kind + "-stale " + fiber.id);
         return;
+      }
+      Object blocker = fiber.blockedOn;
+      if (blocker instanceof Blocker b) {
+        b.cancel(fiber, token);
       }
       if (token instanceof WaitEdge edge) {
         edge.tryAwake();
@@ -236,6 +262,11 @@ public final class Scheduler implements Waker {
         trace.add("blocked-indef-refuse-done " + target.id);
         return;
       }
+      Object blocker = target.blockedOn;
+      Object token = target.waitToken;
+      if (blocker instanceof Blocker b && token != null) {
+        b.cancel(target, token);
+      }
       if (target.state == FiberState.BLOCKED) {
         target.blockedOn = null;
         target.waitToken = null;
@@ -251,6 +282,11 @@ public final class Scheduler implements Waker {
     Fiber target = msg.target();
     synchronized (RtsLock.LOCK) {
       if (target.state == FiberState.BLOCKED) {
+        Object blocker = target.blockedOn;
+        Object token = target.waitToken;
+        if (blocker instanceof Blocker b && token != null) {
+          b.cancel(target, token);
+        }
         target.blockedOn = null;
         target.waitToken = null;
         target.state = FiberState.READY;
@@ -300,8 +336,82 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Run one runnable fiber to its next scheduler status. Returns false when
-   * every run queue is empty.
+   * Run one runnable fiber on {@code capId} only (Addition A / O2R-10). One
+   * carrier must own this capability; do not call concurrently for the same
+   * {@code capId}.
+   *
+   * @return true if a fiber was dispatched or a pending STM retry reblocked
+   */
+  public boolean stepCapability(int capId) {
+    if (stopped) {
+      return false;
+    }
+    if (capId < 0 || capId >= caps.size()) {
+      throw new IllegalArgumentException("capId");
+    }
+    pollIngress();
+    Capability c = caps.get(capId);
+    // Named drain: before the next dispatch.
+    drainOwnerInbox(c);
+    Fiber f;
+    synchronized (RtsLock.LOCK) {
+      f = c.runq.pollFirst();
+    }
+    if (f == null) {
+      return false;
+    }
+    synchronized (RtsLock.LOCK) {
+      trace.add("run " + f.id + " cap=" + c.id);
+    }
+    StmTxn.Outcome resumed = Stm.resumeIfPending(f);
+    if (resumed == StmTxn.Outcome.RETRY) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("block " + f.id);
+      }
+      return true;
+    }
+    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+      ready(f);
+      return true;
+    }
+    f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+    int st = Dispatcher.run(f);
+    // Named drain: after a BLOCK return completes (and at DONE/FAULT).
+    drainOwnerInbox(c);
+    if (st == Abi.YIELD) {
+      ready(f);
+      synchronized (RtsLock.LOCK) {
+        trace.add("yield " + f.id);
+      }
+    } else if (st == Abi.BLOCK) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("block " + f.id);
+      }
+    } else if (st == Abi.DONE) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        trace.add("done " + f.id);
+      }
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+    } else if (st == Abi.FAULT) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        trace.add("fault " + f.id);
+      }
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+    } else {
+      synchronized (RtsLock.LOCK) {
+        trace.add("status " + st + " " + f.id);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Run one runnable fiber to its next scheduler status (round-robin over
+   * capabilities). Returns false when every run queue is empty.
    */
   public boolean step() {
     if (stopped) {
@@ -337,6 +447,8 @@ public final class Scheduler implements Waker {
       }
       f.next = f.next == null ? Stop.frame(0, 0) : f.next;
       int st = Dispatcher.run(f);
+      // Named drain after BLOCK return / before next dispatch opportunity.
+      drainOwnerInbox(c);
       if (st == Abi.YIELD) {
         ready(f);
         synchronized (RtsLock.LOCK) {
@@ -352,12 +464,14 @@ public final class Scheduler implements Waker {
           trace.add("done " + f.id);
         }
         ackThrowers(f, "dead");
+        drainOwnerInbox(c);
       } else if (st == Abi.FAULT) {
         synchronized (RtsLock.LOCK) {
           f.state = FiberState.DONE;
           trace.add("fault " + f.id);
         }
         ackThrowers(f, "dead");
+        drainOwnerInbox(c);
       } else {
         synchronized (RtsLock.LOCK) {
           trace.add("status " + st + " " + f.id);
@@ -378,8 +492,8 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Synchronous throwTo. The sender is recorded as blocked until delivery or
-   * target death. Returns the acknowledgement token.
+   * Synchronous throwTo. Residual: see {@link OwnershipResiduals} (W1.6). The
+   * sender is recorded as blocked until delivery or target death.
    */
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
     AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
