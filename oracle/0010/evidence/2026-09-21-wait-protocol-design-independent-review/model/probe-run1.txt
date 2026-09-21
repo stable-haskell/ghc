@@ -1,0 +1,10 @@
+== P1: park order (link under lock, CAS after) ==
+A note-literal, no pad             casUnderLock=false payloadBeforeCas=false | lostByWaker=45     nullDelivery=241    stranded=11173  delivered=725 directTake=343 puts=1113
+A note-literal, pad=64             casUnderLock=false payloadBeforeCas=false | lostByWaker=3      nullDelivery=3      stranded=9916   delivered=204 directTake=1883 puts=2090
+B CAS under lock, no pad           casUnderLock=true  payloadBeforeCas=false | lostByWaker=9      nullDelivery=1      stranded=8790   delivered=189 directTake=3024 puts=3222
+B CAS under lock, pad=64           casUnderLock=true  payloadBeforeCas=false | lostByWaker=0      nullDelivery=347    stranded=4913   delivered=3578 directTake=3856 puts=7434
+== P2: payload after the token CAS ==
+A payload after CAS, pad=0         casUnderLock=true  payloadBeforeCas=false | lostByWaker=9      nullDelivery=119    stranded=11355  delivered=446 directTake=320 puts=775
+A payload after CAS, pad=32        casUnderLock=true  payloadBeforeCas=false | lostByWaker=10     nullDelivery=510    stranded=6808   delivered=4648 directTake=1054 puts=5712
+B payload before CAS, pad=0        casUnderLock=true  payloadBeforeCas=true  | lostByWaker=9      nullDelivery=0      stranded=9483   delivered=2098 directTake=419 puts=2526
+B payload before CAS, pad=32       casUnderLock=true  payloadBeforeCas=true  | lostByWaker=4      nullDelivery=0      stranded=4174   delivered=4811 directTake=3015 puts=7830

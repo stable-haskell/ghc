@@ -1,0 +1,12 @@
+rounds=4000 takers=4 putters=4
+== P1: note line 59 order (link under lock, CAS after) ==
+A link-then-CAS, pad=0           | lostByWaker=14     nullDelivery=0      delivered=418    cancelled=15088  directTake=494    cellPut=494
+A link-then-CAS, pad=32          | lostByWaker=4      nullDelivery=0      delivered=3416   cancelled=12045  directTake=539    cellPut=539
+A link-then-CAS, pad=256         | lostByWaker=7      nullDelivery=0      delivered=3545   cancelled=10462  directTake=1993   cellPut=1993
+B link+CAS under lock            | lostByWaker=0      nullDelivery=0      delivered=3921   cancelled=7629   directTake=4450   cellPut=4450
+B link+CAS, pad=256              | lostByWaker=0      nullDelivery=0      delivered=12296  cancelled=2249   directTake=1455   cellPut=1455
+== P2: note lines 67/90 (payload written after the winning CAS) ==
+A payload-after-CAS pad=0        | lostByWaker=0      nullDelivery=45     delivered=5299   cancelled=4568   directTake=6133   cellPut=6133
+A payload-after-CAS pad=32       | lostByWaker=0      nullDelivery=543    delivered=10370  cancelled=5007   directTake=623    cellPut=623
+B payload-before-CAS pad=0       | lostByWaker=0      nullDelivery=0      delivered=9750   cancelled=4495   directTake=1755   cellPut=1755
+B payload-before-CAS pad=32      | lostByWaker=0      nullDelivery=0      delivered=1186   cancelled=13868  directTake=946    cellPut=946

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10157,
+  "file_count": 10165,
   "files": [
     {
       "path": ".envrc",
@@ -1133,6 +1133,11 @@
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
       "bytes": 25501,
       "sha256": "9a5d88f87a95647941e753c11e6541ecacafa939d7bc3b492c05d5593eb3ae2a"
+    },
+    {
+      "path": "goals/DRAFT-wait-wake-ownership-r2.md",
+      "bytes": 19092,
+      "sha256": "4c359e151185b7aa4bc7c2fd44dbc8ff73e61a56d52a47bada95b6985c92fef8"
     },
     {
       "path": "goals/DRAFT-wait-wake-ownership.md",
@@ -46473,6 +46478,41 @@
       "path": "oracle/0010/evidence/2026-09-21-resign-gate/sidecar.txt",
       "bytes": 272,
       "sha256": "bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/REVIEW.md",
+      "bytes": 72111,
+      "sha256": "9d4511cc8e279e48f8b1f46883376695f93ac78ae36744f531f39ff7c10cb4a0"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/model/Probe.java",
+      "bytes": 7604,
+      "sha256": "4da6d06c5eaa8d847d1e0ca2ab5b815941e577791262698660681ff28145f9bd"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/model/Probe2.java",
+      "bytes": 6822,
+      "sha256": "1649ab110993d6f4229af9ac9201302e50b7c9ed89bfd8f624ba27feee527e8d"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/model/probe-run1.txt",
+      "bytes": 1480,
+      "sha256": "c9d97719966af7c3c770253edffe12104dbe08018d7f197b4a4204860d59a5c3"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/model/probe2-run1.txt",
+      "bytes": 1403,
+      "sha256": "5a589076665f09b3bcb842d4eae60c266c83780dc5ac7fac87709141d683c9cc"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/model/probe2-run2.txt",
+      "bytes": 1408,
+      "sha256": "51634c900be10d2439c02b2c16957e3c39532cb6ac35da633a22e8a62678fcc3"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r2.md",
+      "bytes": 34218,
+      "sha256": "d0d0376b6f346ecafaec39647b8354358558bcaf330113a235e5a86c9af27deb"
     },
     {
       "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md",
