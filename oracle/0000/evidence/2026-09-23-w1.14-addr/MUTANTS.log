@@ -1,15 +1,21 @@
-# Mutant runs 2026-09-23T04:13Z
+# Mutant runs 2026-09-23T05:25Z (W1.14-r2 AD-1..AD-5)
+
+## addr-signed-compare-rem
+failed: [unsigned-gt-neg1-null, unsigned-lt-neg1-null, unsigned-rem-neg8-5, unsigned-rem-7-neg2, unsigned-le-ge, native-rem-4096-abs, native-rem-4096-vs-offset0]
+
+MUTANT addr-signed-compare-rem: RED as required (FAIL unsigned-gt-neg1-null)
+
+## native-segment-confined-arena
+failed: [mm6-cross-thread-read, mm6-cross-thread-close]
+
+MUTANT native-segment-confined-arena: RED as required (FAIL mm6-cross-thread-read)
+
+## addr-plus-ignored
+failed: [native-plus, native-minus, native-lt, pure-plus-eq, pure-rem, unsigned-gt-neg1-null, unsigned-rem-neg8-5, unsigned-rem-7-neg2, unsigned-le-ge]
+
+MUTANT addr-plus-ignored: RED as required (FAIL native-plus)
 
 ## stable-name-equals-key
-ok sname-loop 8
-ok sname-loop 9
 failed: [sname-eq-payload-diff-id]
 
 MUTANT stable-name-equals-key: RED as required (FAIL sname-eq-payload-diff-id)
-
-## addr-plus-ignored
-ok sname-loop 8
-ok sname-loop 9
-failed: [native-plus, native-minus, native-lt, pure-plus-eq, pure-rem]
-
-MUTANT addr-plus-ignored: RED as required (FAIL native-plus)
