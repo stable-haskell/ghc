@@ -36,7 +36,7 @@ Measured on 2026-09-21 against `master` `4230ecb0` unless a branch tip is named.
 
 ## D2. Activate the wait/wake remediation, and which protocol option
 
-**Question.** After the design review returns, do you activate the draft remediation goal, and which of the three protocol options does it implement?
+**Question.** After the design review of revision 2, do you activate the draft remediation goal, and which protocol option does it implement? Revision 1 listed three options. Revision 2 records a fourth and still chooses none.
 
 **Options.**
 
@@ -54,9 +54,11 @@ Measured on 2026-09-21 against `master` `4230ecb0` unless a branch tip is named.
 
 - FACT. Options note: `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md` on `agent/grok/0010-wait-protocol-design` tip `ef9cdc3c`. Status is "options only".
 - FACT. Draft goal `goals/DRAFT-wait-wake-ownership.md` on that branch is not in `goals/INDEX.md` or `state/goal-state.json` (those files are unchanged from `master` on that branch).
-- FACT. An adversarial review of that note is running. This brief does not pre-empt it.
+- FACT. An adversarial review of revision 1 has returned. It is `oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/REVIEW.md`, committed unchanged on `agent/grok/0010-wait-protocol-design` at `8db72950`. Verdict: acceptable after revisions as a problem statement; not acceptable as a basis for choosing Option 1 as specified.
+- FACT. Revision 2 of the note is `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r2.md`. Revision 2 of the draft is `goals/DRAFT-wait-wake-ownership-r2.md`. Both are on that same commit. Revision 1 of each file is unchanged. Revision 2 chooses nothing. It records Option 4 (owner capability plus messages) and the reviewer's recommendation as input, not as a decision.
+- FACT. A second design review of revision 2 has not yet run. This brief does not select an option.
 
-**Recommendation.** Do not activate in this commit. If the review does not reject option 1, prefer option 1 only with the harness in section (e) of the note landing red-then-green before any `MVar` edit. Option 3 is the default until that review is pasted.
+**Recommendation.** Do not activate in this commit. The earlier sentence that preferred option 1 if the review did not reject it is withdrawn: the review did reject option 1 as specified. The default remains: do not activate until the second review of revision 2 is pasted and you choose an option.
 
 **Blocked until then.** Every edit under `jvm/rts` that parks or wakes a fiber. A repair4 branch. Registration of the draft goal.
 
