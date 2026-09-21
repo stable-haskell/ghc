@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10358,
+  "file_count": 10359,
   "files": [
     {
       "path": ".envrc",
@@ -3761,8 +3761,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-take-recheck.log",
-      "bytes": 4304,
-      "sha256": "e7b1504fc6c72a3af324e96e01611d91516bd176b2e91b6cef179d866cc5a667"
+      "bytes": 4167,
+      "sha256": "9633d57bc382a764486b4edc9cc878870c7aefcaf1631b7a97863aa526c0ff7e"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-take-recheck.rc",
@@ -3783,6 +3783,11 @@
       "path": "oracle/0000/evidence/2026-09-23-w1.2-r3-independent-review/REVIEW.md",
       "bytes": 39519,
       "sha256": "2a3176a338c09fe40e34203979a4c68ce932f6f3e971f48c9235eaf035d58c28"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.2-r3-integrate/rts-mutation-check.log",
+      "bytes": 226,
+      "sha256": "622b483fc64295423402339cf7cc51554a4c8179596b296822dcd90a07d11b22"
     },
     {
       "path": "oracle/0001/contract.json",

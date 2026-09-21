@@ -749,11 +749,12 @@ d822f3317335cc64e489855fa8bc04ec2531ec0f20332986256554bea55dd125  oracle/0000/ev
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-owner-drain.rc
 2bf96ea92a12d401f94e1612b594d2352f10147d82fe48eaa932a9d4dac14d96  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-stale-token.log
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-stale-token.rc
-e7b1504fc6c72a3af324e96e01611d91516bd176b2e91b6cef179d866cc5a667  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-take-recheck.log
+9633d57bc382a764486b4edc9cc878870c7aefcaf1631b7a97863aa526c0ff7e  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-take-recheck.log
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/delete-take-recheck.rc
 2e7392ff34cf6d0924285749bac22868587717043440dbc0e8763bc3eb55e710  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/ready-enqueue-blocked.log
 4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865  oracle/0000/evidence/2026-09-23-w1.2-r3-failing-first/ready-enqueue-blocked.rc
 2a3176a338c09fe40e34203979a4c68ce932f6f3e971f48c9235eaf035d58c28  oracle/0000/evidence/2026-09-23-w1.2-r3-independent-review/REVIEW.md
+622b483fc64295423402339cf7cc51554a4c8179596b296822dcd90a07d11b22  oracle/0000/evidence/2026-09-23-w1.2-r3-integrate/rts-mutation-check.log
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json
