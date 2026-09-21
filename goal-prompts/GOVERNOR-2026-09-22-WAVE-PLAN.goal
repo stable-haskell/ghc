@@ -149,6 +149,17 @@ All coordination files live OUTSIDE the tree, in
   decision. State the fork, the options, your recommendation, and what is blocked.
   Keep every other WP moving while you wait.
 
+### Module-gate hash refresh (B3-17 / operator 2026-09-22)
+
+WP branches still NEVER commit `MANIFEST.json` or `SHA256SUMS` (section 3). That
+makes `make foundation-tests` red on every WP tip until hashes are refreshed.
+**Procedure:** before a module gate, the WP runs `make hashes` locally
+(uncommitted), runs the gate, then restores tracked files with
+`git checkout -- MANIFEST.json SHA256SUMS`. The READY line must state
+`gate run with local uncommitted hash refresh`. The governor regenerates hashes
+in the integration commit. Do not weaken foundation-tests to ignore hash drift
+on WP branches.
+
 ## 6. Integration protocol (linear history, one slice at a time)
 
 1. Only a tip with an INTEGRATE verdict for exactly that tip may integrate.
