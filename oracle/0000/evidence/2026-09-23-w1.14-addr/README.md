@@ -17,7 +17,7 @@
 - Tool capture: `run_conformance.py --capture --features addr` with **`-O0` and `-O1`**, **`-threaded`**.
 - Census: 4 cases / 4 shapes.
 - No `jvm_entry` on this tip (no Spec / no `primops/**` / no `generate_primops.py`).
-- `AddrUnsignedOrdRem` goes **red** under the signed-compare/rem mutant (expected `13`; signed yields `0`/`-3`).
+- Signed-compare/rem mutant goes **RED in MemCheck** (unsigned Q probes; expected corpus fingerprint `13` vs signed `0`/`-3`). **Not** a corpus `--check-jvm` RED: addr cases have no `jvm_entry`, so check-jvm refuses the feature; the corpus kill waits until addr gains a `jvm_entry`.
 
 ## RTS (narrowly related)
 
