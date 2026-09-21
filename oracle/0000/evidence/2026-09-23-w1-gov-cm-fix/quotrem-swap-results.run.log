@@ -1,0 +1,2 @@
+### conformance-mutation numeric/quotrem-swap-results -> rc=1 same=4 DIFFERENT=4 RED-ok
+conformance-mutation-check: 1 mutants RED-ok

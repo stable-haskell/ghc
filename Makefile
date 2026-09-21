@@ -298,8 +298,8 @@ rts-mutation-check: ## Scratch-export RTS mutations; assert named OwnershipCheck
 
 # Family wrong-answer mutants: conformance/mutants/<feature>/<name>.patch
 # (scratch jvm export + --check-jvm; all-same fails). Twin of rts-mutation-check.
-conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT
-	@$(PYTHON) scripts/conformance_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(FEATURE),--feature "$(FEATURE)",) $(if $(ONLY),--only "$(ONLY)",)
+conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT + exit=1
+	@$(PYTHON) scripts/conformance_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(FEATURE),--feature "$(FEATURE)",) $(if $(ONLY),--only "$(ONLY)",) $(if $(ALLOW_EMPTY),--allow-empty,)
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
 compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)

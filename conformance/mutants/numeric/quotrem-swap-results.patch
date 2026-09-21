@@ -1,0 +1,30 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+@@ -593,11 +593,11 @@
+       cb.lload(a[0]);
+       cb.lload(a[1]);
+       cb.ldiv();
+-      cb.lstore(r[0]);
++      cb.lstore(r[1]);
+       cb.lload(a[0]);
+       cb.lload(a[1]);
+       cb.lrem();
+-      cb.lstore(r[1]);
++      cb.lstore(r[0]);
+     }));
+ 
+     // Word#
+@@ -625,11 +625,11 @@
+       cb.lload(a[0]);
+       cb.lload(a[1]);
+       cb.invokestatic(CD_Long, "divideUnsigned", JJ_J);
+-      cb.lstore(r[0]);
++      cb.lstore(r[1]);
+       cb.lload(a[0]);
+       cb.lload(a[1]);
+       cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J);
+-      cb.lstore(r[1]);
++      cb.lstore(r[0]);
+     }));
+ 
+     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not

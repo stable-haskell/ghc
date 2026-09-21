@@ -1,0 +1,10 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+@@ -590,6 +590,7 @@
+     signedCompare(">#", Rep.INT, CodeBuilder::ifgt);
+     signedCompare(">=#", Rep.INT, CodeBuilder::ifge);
+     SPECS.put("quotRemInt#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), (cb, a, r) -> {
++      // CM-3 no-op probe: comment only
+       cb.lload(a[0]);
+       cb.lload(a[1]);
+       cb.ldiv();

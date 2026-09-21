@@ -5,14 +5,23 @@
 Layout (mirrors ``scripts/rts_mutations``)::
 
     conformance/mutants/<feature>/<name>.patch
+    conformance/mutants/<feature>/MIN   # optional integer; default 1 if any
+                                        # patches exist or feature is selected
 
 Each patch is applied to a scratch copy of ``jvm/`` under
 ``BUILD_ROOT/conformance-mutants/<feature>/<name>/``. Production sources are
 never modified. Mutated jars are built into that scratch ``BUILD_ROOT``, then
-``run_conformance.py --check-jvm --features <feature>`` runs. A mutant that
-leaves every case ``same`` **fails** this target; at least one ``DIFFERENT``
-(or a non-zero check-jvm exit with a ``DIFFERENT`` line) is required. The
-check-jvm process exit status is always recorded as ``exit=<rc>``.
+``run_conformance.py --check-jvm --features <feature>`` runs.
+
+A kill requires **both**:
+  - ≥1 check-jvm **result row** on stdout matching
+    ``<case> <level>: DIFFERENT (``
+  - process exit status **1**
+
+All-``same`` (exit 0), exit 0 with DIFFERENT, free-text DIFFERENT in
+previews/stderr, empty filters that match nothing, and zero mutants without
+``--allow-empty`` all **fail**. Patches may only touch
+``jvm/(rts|compiler)/src/**``.
 """
 from __future__ import annotations
 
@@ -22,15 +31,17 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MUTANTS_ROOT = ROOT / "conformance" / "mutants"
 
-# Imported lazily so unit tests can stub without a JDK.
-_DIFFERENT_RE = re.compile(r"\bDIFFERENT\b")
-_SAME_RE = re.compile(r"\bsame\b")
+# Anchored check-jvm result rows on stdout only (CM-2).
+_RESULT_ROW_RE = re.compile(
+    r"^(\S+) (\S+): (same|DIFFERENT) \(", re.M
+)
+_PLUS_HEADER_RE = re.compile(r"^\+\+\+ b/(.+)$", re.M)
+_ALLOW_PATH_RE = re.compile(r"^jvm/(rts|compiler)/src/")
 
 
 def build_root() -> Path:
@@ -64,14 +75,69 @@ def discover_mutants(
     return out
 
 
+def feature_min(feature: str) -> int:
+    """Per-feature minimum mutant count (CM-1). File MIN overrides default 1."""
+    path = MUTANTS_ROOT / feature / "MIN"
+    if path.is_file():
+        text = path.read_text().strip().splitlines()[0].strip()
+        return int(text)
+    return 1
+
+
+def parse_result_rows(stdout: str) -> tuple[int, int]:
+    """Return (same_count, different_count) from check-jvm stdout rows."""
+    same = different = 0
+    for m in _RESULT_ROW_RE.finditer(stdout or ""):
+        if m.group(3) == "same":
+            same += 1
+        else:
+            different += 1
+    return same, different
+
+
 def red_ok(stdout: str, stderr: str, returncode: int) -> bool:
-    """True iff check-jvm output proves at least one case differed."""
-    text = (stdout or "") + (stderr or "")
-    if _DIFFERENT_RE.search(text):
-        return True
-    # Vacuous all-same (rc 0) must fail. REFUSED-only / empty also fail.
-    _ = returncode  # recorded by caller; not sufficient alone
-    return False
+    """True iff ≥1 DIFFERENT result row on stdout AND exit status 1 (CM-2)."""
+    _ = stderr  # stderr must not contribute kill tokens
+    if returncode != 1:
+        return False
+    _, different = parse_result_rows(stdout or "")
+    return different >= 1
+
+
+def red_status(stdout: str, stderr: str, returncode: int) -> str:
+    """Classify outcome for logging: RED-ok / UNEXPECTED / ERROR."""
+    same, different = parse_result_rows(stdout or "")
+    if returncode not in (0, 1):
+        return "ERROR"
+    if "Traceback" in (stderr or "") and different == 0:
+        return "ERROR"
+    if different >= 1 and returncode == 0:
+        return "ERROR"  # inconsistent: DIFFERENT implies check-jvm rc 1
+    if red_ok(stdout, stderr, returncode):
+        return "RED-ok"
+    return "UNEXPECTED"
+
+
+def patch_targets(patch_text: str) -> list[str]:
+    return _PLUS_HEADER_RE.findall(patch_text)
+
+
+def validate_patch(patch: Path) -> None:
+    """Refuse empty patches and paths outside jvm/(rts|compiler)/src (CM-4)."""
+    text = patch.read_text()
+    if not text.strip():
+        raise SystemExit(f"conformance-mutation {patch}: empty patch refused")
+    targets = patch_targets(text)
+    if not targets:
+        raise SystemExit(
+            f"conformance-mutation {patch}: no +++ b/ targets (empty/invalid)"
+        )
+    bad = [t for t in targets if not _ALLOW_PATH_RE.match(t)]
+    if bad:
+        raise SystemExit(
+            f"conformance-mutation {patch}: path allowlist jvm/(rts|compiler)/src "
+            f"refused: {bad}"
+        )
 
 
 def _copy_jvm(dst_jvm: Path) -> None:
@@ -94,7 +160,6 @@ def _apply_patch(export_root: Path, patch: Path) -> None:
 
 def _build_mutated_jars(export_root: Path, mut_build: Path) -> None:
     """Compile rts+compiler jars from the scratch export into mut_build."""
-    # Local import: keeps module importable without javac for pure unit tests.
     scripts_dir = str(ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
@@ -171,6 +236,7 @@ def run_one(
     host_build: Path,
     check_jvm_fn=None,
 ) -> None:
+    validate_patch(patch)
     scratch = host_build / "conformance-mutants" / feature / name
     if scratch.exists():
         shutil.rmtree(scratch)
@@ -185,30 +251,32 @@ def run_one(
         _link_frontend(mut_build, host_build)
         runner = check_jvm_fn or run_check_jvm
         proc = runner(feature, mut_build)
-        out = (proc.stdout or "") + (proc.stderr or "")
-        log_body = out + f"\nexit={proc.returncode}\n"
+        same, different = parse_result_rows(proc.stdout or "")
+        status = red_status(proc.stdout or "", proc.stderr or "", proc.returncode)
+        summary = (
+            f"### conformance-mutation {feature}/{name} -> "
+            f"rc={proc.returncode} same={same} DIFFERENT={different} {status}"
+        )
+        print(summary)
+        log_body = (
+            (proc.stdout or "")
+            + (proc.stderr or "")
+            + f"\n{summary}\nexit={proc.returncode}\n"
+        )
         if evidence is not None:
             evidence.mkdir(parents=True, exist_ok=True)
             (evidence / f"{feature}__{name}.log").write_text(log_body)
             (evidence / f"{feature}__{name}.rc").write_text(
                 str(proc.returncode) + "\n"
             )
-        ok = red_ok(proc.stdout or "", proc.stderr or "", proc.returncode)
-        status = "RED-ok" if ok else "UNEXPECTED"
-        print(
-            f"### conformance-mutation {feature}/{name} -> "
-            f"rc={proc.returncode} {status}"
-        )
-        if not ok:
+        if status != "RED-ok":
             sys.stderr.write(log_body)
-            same_n = len(_SAME_RE.findall(out))
-            diff_n = len(_DIFFERENT_RE.findall(out))
             raise SystemExit(
                 f"conformance-mutation {feature}/{name}: need ≥1 DIFFERENT "
-                f"(saw same={same_n} DIFFERENT={diff_n}); exit={proc.returncode}"
+                f"result row and exit=1 (saw same={same} DIFFERENT={different} "
+                f"exit={proc.returncode} status={status})"
             )
     finally:
-        # Restore = discard scratch (production never patched).
         shutil.rmtree(scratch, ignore_errors=True)
 
 
@@ -217,6 +285,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--evidence", type=Path, help="directory for per-mutant logs")
     p.add_argument("--feature", help="only mutants under this feature")
     p.add_argument("--only", help="only this mutant name (stem)")
+    p.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="permit zero mutants (governor dry-run only; default FAIL)",
+    )
+    p.add_argument(
+        "--require-min",
+        type=int,
+        default=None,
+        help="override minimum mutant count (default: per-feature MIN or 1)",
+    )
     p.add_argument(
         "--list",
         action="store_true",
@@ -231,9 +310,34 @@ def main(argv: list[str] | None = None) -> int:
         print(f"conformance-mutation-check: listed {len(mutants)}")
         return 0
 
+    # CM-1: typo / empty selection fails unless --allow-empty.
     if not mutants:
-        print("conformance-mutation-check: 0 mutants (no patches under conformance/mutants/)")
-        return 0
+        if args.feature is not None or args.only is not None:
+            raise SystemExit(
+                f"conformance-mutation-check: no mutants matched "
+                f"feature={args.feature!r} only={args.only!r} (typo or missing)"
+            )
+        if args.allow_empty:
+            print(
+                "conformance-mutation-check: 0 mutants (--allow-empty); OK"
+            )
+            return 0
+        raise SystemExit(
+            "conformance-mutation-check: 0 mutants under conformance/mutants/ "
+            "(refuse vacuous pass; use --allow-empty only for governor dry-run)"
+        )
+
+    # CM-1: per-feature minimum.
+    by_feat: dict[str, int] = {}
+    for feat, _name, _path in mutants:
+        by_feat[feat] = by_feat.get(feat, 0) + 1
+    for feat, n in by_feat.items():
+        need = args.require_min if args.require_min is not None else feature_min(feat)
+        if n < need:
+            raise SystemExit(
+                f"conformance-mutation-check: feature {feat!r} has {n} mutants, "
+                f"need ≥{need} (see conformance/mutants/{feat}/MIN)"
+            )
 
     evidence = args.evidence
     if evidence is not None and not evidence.is_absolute():
