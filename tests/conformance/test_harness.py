@@ -52,6 +52,75 @@ class ObservesRefusalTests(unittest.TestCase):
             self.lib.refuse_unobservable(case)
         self.assertIn("sharing", str(ctx.exception))
 
+    def test_sharing_source_markers_but_integer_expected_refused(self) -> None:
+        """TI-8 / wave plan: when expected exists, observation must appear in output."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-out-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "ShareClaimSourceOnly"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["sharing"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\n"
+            "import System.IO.Unsafe (unsafePerformIO)\n"
+            "main = print (unsafePerformIO (pure (1 :: Int)))\n",
+            encoding="utf-8",
+        )
+        expected = case_dir / "expected"
+        expected.mkdir()
+        (expected / "ShareClaimSourceOnly-O0.out").write_text("42\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.refuse_unobservable(case)
+        msg = str(ctx.exception)
+        self.assertIn("sharing", msg)
+        self.assertIn("expected output", msg)
+
+    def test_sharing_source_markers_without_expected_still_admitted(self) -> None:
+        """Pre-capture: source evidence admits the case until expected exists."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-pre-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "ShareClaimPreCapture"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["sharing"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\n"
+            "import System.IO.Unsafe (unsafePerformIO)\n"
+            "main = print (unsafePerformIO (pure (1 :: Int)))\n",
+            encoding="utf-8",
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.lib.refuse_unobservable(case)  # must not raise before capture
+
+    def test_sharing_output_marker_accepted_when_expected_exists(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-ok-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "ShareClaimHonest"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["sharing"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\n"
+            "import System.IO.Unsafe (unsafePerformIO)\n"
+            "main = putStrLn \"share = 1\"\n",
+            encoding="utf-8",
+        )
+        expected = case_dir / "expected"
+        expected.mkdir()
+        (expected / "ShareClaimHonest-O0.out").write_text("share = 1\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.lib.refuse_unobservable(case)
+
     def test_value_observation_is_accepted(self) -> None:
         case_dir = ROOT / "conformance" / "harness" / "ValuePrint"
         case = self.lib.parse_test_toml(case_dir, "harness")
@@ -184,6 +253,93 @@ class CaptureRefuseTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(frozen.read_bytes(), b"frozen\n")
         self.assertIn("refusing to replace", buf.getvalue())
+
+    def test_capture_writes_transcript_json(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-cap-tx-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "conformance" / "harness" / "FreshTx"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["value"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text("module Main where\nmain = pure ()\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        payload = b"7\n"
+        # write_transcript shells out to ghc --numeric-version; stub it.
+        with mock.patch.object(self.runner, "capture_bytes", lambda c, level: payload):
+            with mock.patch.object(self.runner.subprocess, "run") as run_mock:
+                run_mock.return_value = mock.Mock(stdout="9.14.1\n", returncode=0)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = self.runner.cmd_capture([case], jobs=1)
+        self.assertEqual(rc, 0)
+        out_path = case.expected_path("-O0")
+        self.assertTrue(out_path.is_file())
+        self.assertEqual(out_path.read_bytes(), payload)
+        tx = case_dir / "transcripts" / "FreshTx-O0.json"
+        self.assertTrue(tx.is_file(), f"missing transcript {tx}")
+        import json
+
+        record = json.loads(tx.read_text(encoding="utf-8"))
+        self.assertEqual(record["case"], "harness/FreshTx")
+        self.assertEqual(record["level"], "-O0")
+        self.assertEqual(record["mode"], "capture")
+        self.assertIn("sha256", record)
+
+
+class AdapterCheckSmokeTests(unittest.TestCase):
+    """Prove adapter --check resolves existing oracle .out without editing them."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.runner = load_module("run_conformance", SCRIPTS / "run_conformance.py")
+        cls.lib = load_module("conformance_lib", SCRIPTS / "conformance_lib.py")
+
+    def test_adapter_check_matches_existing_oracle_out(self) -> None:
+        cases = [
+            c
+            for c in self.lib.discover_all_cases(root=ROOT)
+            if c.feature == "strict" and c.name == "P01Char"
+        ]
+        self.assertEqual(len(cases), 1)
+        case = cases[0]
+        self.assertTrue(case.adapter)
+        expected_paths = [case.expected_path(level) for level in case.opt_levels]
+        self.assertTrue(all(p.is_file() for p in expected_paths))
+        before = {p: p.read_bytes() for p in expected_paths}
+
+        def fake_capture(c, level):
+            return before[c.expected_path(level)]
+
+        buf = io.StringIO()
+        with mock.patch.object(self.runner, "capture_bytes", fake_capture):
+            with contextlib.redirect_stdout(buf):
+                rc = self.runner.cmd_check([case], jobs=1)
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("same", buf.getvalue())
+        for p, payload in before.items():
+            self.assertEqual(p.read_bytes(), payload)
+
+    def test_adapter_check_reports_different_without_mutating(self) -> None:
+        cases = [
+            c
+            for c in self.lib.discover_all_cases(root=ROOT)
+            if c.feature == "strict" and c.name == "P01Char"
+        ]
+        self.assertEqual(len(cases), 1)
+        case = cases[0]
+        expected_paths = [case.expected_path(level) for level in case.opt_levels]
+        before = {p: p.read_bytes() for p in expected_paths}
+        buf = io.StringIO()
+        with mock.patch.object(self.runner, "capture_bytes", lambda c, level: b"not-the-oracle\n"):
+            with contextlib.redirect_stdout(buf):
+                rc = self.runner.cmd_check([case], jobs=1)
+        self.assertEqual(rc, 1)
+        self.assertIn("DIFFERENT", buf.getvalue())
+        for p, payload in before.items():
+            self.assertEqual(p.read_bytes(), payload)
 
 
 class OutsideTmpdirTests(unittest.TestCase):

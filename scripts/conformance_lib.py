@@ -41,6 +41,10 @@ INT_LIT_RE = re.compile(r"(?<![\w'])-?\d+#?")
 
 # Observation kinds and source/output evidence that can make them appear.
 # A case declaring an observation without any matching evidence is refused.
+# When expected output exists and a kind lists non-empty output patterns,
+# those patterns must match the expected output (TI-8 / wave-plan): source-only
+# markers cannot excuse an integer-only (or otherwise silent) oracle stdout.
+# Before capture (no expected files yet), source evidence still admits the case.
 OBSERVATION_EVIDENCE: dict[str, dict[str, tuple[re.Pattern[str], ...]]] = {
     "value": {
         # Integer / printed-value cases: any non-empty program body is enough.
@@ -294,7 +298,20 @@ def expected_blob(case: Case) -> str:
     return "\n".join(parts)
 
 
-def observation_can_appear(kind: str, source: str, output: str, oracle_mode: str, expected_exit: int | None) -> bool:
+def expected_present(case: Case) -> bool:
+    """True when at least one declared opt-level expected file exists."""
+    return any(case.expected_path(level).is_file() for level in case.opt_levels)
+
+
+def observation_can_appear(
+    kind: str,
+    source: str,
+    output: str,
+    oracle_mode: str,
+    expected_exit: int | None,
+    *,
+    expect_present: bool,
+) -> bool:
     if kind not in OBSERVATION_EVIDENCE:
         raise ConformanceError(f"unknown observation {kind!r}")
     spec = OBSERVATION_EVIDENCE[kind]
@@ -302,24 +319,35 @@ def observation_can_appear(kind: str, source: str, output: str, oracle_mode: str
         return True
     if kind == "value":
         return bool(source.strip())
-    for pat in spec["source"]:
-        if pat.search(source):
-            return True
-
-    for pat in spec["output"]:
-        if pat.search(output):
-            return True
-    return False
+    source_hit = any(pat.search(source) for pat in spec["source"])
+    output_hit = any(pat.search(output) for pat in spec["output"])
+    # Wave plan / TI-8: when expected output exists and this kind has output
+    # evidence patterns, the declaration must be able to appear in that output.
+    if expect_present and spec["output"]:
+        return output_hit
+    return source_hit or output_hit
 
 
 def refuse_unobservable(case: Case) -> None:
     source = source_blob(case)
     output = expected_blob(case)
+    present = expected_present(case)
     missing: list[str] = []
     for kind in case.observes:
-        if not observation_can_appear(kind, source, output, case.oracle_mode, case.expected_exit):
+        if not observation_can_appear(
+            kind,
+            source,
+            output,
+            case.oracle_mode,
+            case.expected_exit,
+            expect_present=present,
+        ):
             missing.append(kind)
     if missing:
+        if present:
+            raise ConformanceError(
+                f"{case.case_id}: observes {missing} cannot appear in expected output"
+            )
         raise ConformanceError(
             f"{case.case_id}: observes {missing} cannot appear in source or expected output"
         )

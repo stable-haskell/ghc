@@ -213,7 +213,11 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
             target.write_bytes(payload)
             write_transcript(case, level, target, payload, mode="capture")
             preview = payload.decode("utf-8", "replace").strip()
-            print(f"{target.relative_to(ROOT)}: {preview}")
+            try:
+                shown = target.relative_to(ROOT)
+            except ValueError:
+                shown = target
+            print(f"{shown}: {preview}")
     return 1 if failed else 0
 
 
