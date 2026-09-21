@@ -73,9 +73,42 @@ def gate_target(spike_name: str, makefile: Path) -> str:
     return want
 
 
+# Re-applied from the parent after sanitize_env(). Neither name is on the
+# deny list. They stay out of agent_env.KEEP: only this gate needs them.
+#
+# Survey of spikes/*/Makefile (I4-1):
+#   CC  — ffi/Makefile `CC ?= clang` and `command -v $(CC)`. GNU make's
+#         built-in CC has origin `default`, so `?=` does not assign when CC
+#         is unset. The child then records `command -v cc` (`.../bin/cc`).
+#         Frozen spikes/ffi/results/toolchain.txt records `.../bin/clang`.
+#         compare_spike_artifacts normalises only the store hash, so ready
+#         fails at ffi and the later spikes never run.
+#   CXX — no spike Makefile reads it. Make's built-in CXX is `c++` with the
+#         same default-origin trap, so it is kept beside CC.
+# Already kept by sanitize_env, so not listed here:
+#   JAVA_HOME (KEEP); NIX_CC, NIX_CFLAGS_COMPILE, NIX_LDFLAGS (KEEP_NIX_EXACT);
+#   NIX_*_WRAPPER_TARGET_* (KEEP_NIX_MARKER). ffi and storage read JAVA_HOME;
+#   the clang wrapper reads the NIX_* names.
+# Not passed: AR, LD, and PKG_CONFIG_PATH. No spike Makefile reads them.
+SPIKE_TOOLCHAIN_FROM_PARENT = {
+    "CC": (
+        "ffi records command -v $(CC); an unset CC leaves make's default cc, "
+        "which resolves to bin/cc against the frozen bin/clang"
+    ),
+    "CXX": (
+        "same default-origin trap as CC (built-in c++); no spike Makefile "
+        "reads CXX today"
+    ),
+}
+
+
 def spike_env(dest: Path) -> dict[str, str]:
     """Sanitized child env plus the spike artifact overrides (IN-2)."""
     env = _agent_env().sanitize_env()
+    for name in SPIKE_TOOLCHAIN_FROM_PARENT:
+        val = os.environ.get(name)
+        if val:
+            env[name] = val
     env["SPIKE_ARTIFACT_DIR"] = str(dest.resolve())
     env["RESULTS"] = str(dest.resolve())
     return env

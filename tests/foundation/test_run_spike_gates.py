@@ -149,6 +149,79 @@ class RunSpikeGatesTests(unittest.TestCase):
             code = self.mod.run_one(root, spike, scratch, timeout=1)
             self.assertEqual(code, 124)
 
+    def test_spike_child_cc_matches_parent_and_frozen_toolchain(self):
+        """I4-1: spike_env must keep the dev-shell compiler identity.
+
+        ``spikes/ffi/Makefile`` uses ``CC ?= clang``. GNU make's built-in
+        ``CC`` has origin ``default``, so ``?=`` does not assign when ``CC``
+        is unset and the recipe records ``command -v cc``. The frozen
+        ``toolchain.txt`` records ``.../bin/clang``. ``compare_spike_artifacts``
+        normalises only the store hash, so ``bin/cc`` and ``bin/clang``
+        compare unequal and ``make ready`` stops at ffi.
+        """
+        import os
+        import re
+        import subprocess
+        import tempfile
+
+        parent_cc = os.environ.get("CC")
+        self.assertTrue(parent_cc, "this test must run inside the dev shell, which exports CC")
+        parent = subprocess.run(
+            ["bash", "-c", 'command -v "$CC"'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(parent.returncode, 0, parent.stderr)
+        parent_path = parent.stdout.strip()
+        self.assertTrue(parent_path.endswith("/clang"), parent_path)
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "art"
+            dest.mkdir()
+            env = self.mod.spike_env(dest)
+        self.assertEqual(
+            env.get("CC"),
+            parent_cc,
+            "spike_env dropped CC; ffi would record command -v cc",
+        )
+        if os.environ.get("CXX"):
+            self.assertEqual(env.get("CXX"), os.environ["CXX"])
+        child = subprocess.run(
+            ["bash", "-c", 'command -v "$CC"'],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(child.stdout.strip(), parent_path)
+
+        # spikes/ffi/Makefile:9 `CC ?= clang` does not override an environment
+        # CC, and does not override make's built-in `cc` either. The path the
+        # recipe writes is `command -v` of whichever of those is in force.
+        cc_for_make = env.get("CC") or "cc"
+        recorded = subprocess.run(
+            ["bash", "-c", 'command -v "$CC_FOR_MAKE"'],
+            env={**env, "CC_FOR_MAKE": cc_for_make},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(recorded.returncode, 0, recorded.stderr)
+        frozen = (ROOT / "spikes" / "ffi" / "results" / "toolchain.txt").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(r"(?m)^cc_resolved_path\s+=\s+(\S+)", frozen)
+        self.assertIsNotNone(match, "frozen toolchain.txt has no cc_resolved_path")
+        self.assertEqual(
+            self.cmp.nix_norm(recorded.stdout.strip()),
+            self.cmp.nix_norm(match.group(1)),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

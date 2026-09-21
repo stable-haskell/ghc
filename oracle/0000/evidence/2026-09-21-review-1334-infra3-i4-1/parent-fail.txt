@@ -1,0 +1,17 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3' is dirty
+test_spike_child_cc_matches_parent_and_frozen_toolchain (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_spike_child_cc_matches_parent_and_frozen_toolchain)
+I4-1: spike_env must keep the dev-shell compiler identity. ... FAIL
+
+======================================================================
+FAIL: test_spike_child_cc_matches_parent_and_frozen_toolchain (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_spike_child_cc_matches_parent_and_frozen_toolchain)
+I4-1: spike_env must keep the dev-shell compiler identity.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/foundation/test_run_spike_gates.py", line 184, in test_spike_child_cc_matches_parent_and_frozen_toolchain
+    self.assertEqual(
+AssertionError: None != 'clang' : spike_env dropped CC; ffi would record command -v cc
+
+----------------------------------------------------------------------
+Ran 1 test in 0.060s
+
+FAILED (failures=1)

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10101,
+  "file_count": 10105,
   "files": [
     {
       "path": ".envrc",
@@ -2585,6 +2585,11 @@
       "sha256": "b3d576fea70fe6237c95fb496c3b48917308881f93c125a65c83d24ff3c06358"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra3-final-independent-review/REVIEW.md",
+      "bytes": 39293,
+      "sha256": "ce05a219b417b9c681f416ec799539db6529298cecad57b8c4b806edd1e9c569"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
       "bytes": 1994,
       "sha256": "cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b"
@@ -2813,6 +2818,21 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-5/invert-fail.txt",
       "bytes": 987,
       "sha256": "cb1afaf74566847fe466176a22193d26731d752bcfdeda5b92409ffad1da364b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/NOTES.md",
+      "bytes": 1457,
+      "sha256": "11cf712465f0afae1dffaeafa8842497f1d84b74d4962f597ab66f675194b65f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/fixed-pass.txt",
+      "bytes": 2555,
+      "sha256": "8916ca0236a5afdcda7419f6124a647af02b15f4f6b9511a16a16d11844744b6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/parent-fail.txt",
+      "bytes": 1147,
+      "sha256": "32a6b32f53a19c7225d5364b37b8895607882f45eb7e4c0451baed7c3ffe7d83"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -48146,8 +48166,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 7698,
-      "sha256": "f93ea70b289fe8013a5966a4f8aaa31a19dd9175fb95e8e122fd7fbe1b298b16"
+      "bytes": 9226,
+      "sha256": "54213c7ce33f693fe50b30b174fa8fd3624e363f60473dbe5d4ed5e3ff2d8daa"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
@@ -49061,8 +49081,8 @@
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
-      "bytes": 6922,
-      "sha256": "a0c053d58ae683ebda87ac481d131ee041fec4596959f3aab9d450d4992428b7"
+      "bytes": 9867,
+      "sha256": "898a573a79a55561cf0c0ea17f3920b4541bbdca1cc6bad68be96a537231e0da"
     },
     {
       "path": "tests/foundation/test_runner.py",
