@@ -1,12 +1,13 @@
-warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs' is dirty
-test_timeout_returns_despite_setsid_grandchild (tests.foundation.test_procgroup.SetsidGrandchildDoesNotHangCleanup.test_timeout_returns_despite_setsid_grandchild) ... ok
-test_a_normal_run_returns_output_and_status (tests.foundation.test_procgroup.TimeoutEndsTheProcessGroup.test_a_normal_run_returns_output_and_status) ... ok
-test_a_timeout_kills_the_grandchild (tests.foundation.test_procgroup.TimeoutEndsTheProcessGroup.test_a_timeout_kills_the_grandchild) ... ok
-test_subprocess_run_leaves_the_grandchild (tests.foundation.test_procgroup.TimeoutEndsTheProcessGroup.test_subprocess_run_leaves_the_grandchild)
+test_success_path_raises_when_stdout_exceeds_cap (__main__.CaptureMustNotSilentlyTruncate) ... ok
+test_truncated_streams_cannot_false_pass_a_compare (__main__.CaptureMustNotSilentlyTruncate)
+Two oversize runs must not yield equal clipped strings. ... ok
+test_timeout_returns_despite_setsid_grandchild (__main__.SetsidGrandchildDoesNotHangCleanup) ... ok
+test_a_normal_run_returns_output_and_status (__main__.TimeoutEndsTheProcessGroup) ... ok
+test_a_timeout_kills_the_grandchild (__main__.TimeoutEndsTheProcessGroup) ... ok
+test_subprocess_run_leaves_the_grandchild (__main__.TimeoutEndsTheProcessGroup)
 Control: the defect exists without the helper. ... ok
 
 ----------------------------------------------------------------------
-Ran 4 tests in 5.082s
+Ran 6 tests in 5.217s
 
 OK
-EXIT:0

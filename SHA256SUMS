@@ -540,9 +540,9 @@ df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/ev
 4fbe4596573a4180b297cb481e0438bee0a4e159cb5502d4600695d7a0b5235d  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/NOTES.md
 c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt
 1a4518b1dad40c11408bd13ed30bc6ef0f96ca5195cc686df84fa18d1b73532e  oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md
-c87924cb04d04f7b48b56c8f68f062678d3c198419bd2ea94f2037c096fe7306  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt
+74978f142a829969f46db2bc2e92b4e0b46c151354dbdcf61244f798c845952c  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt
 c96a404c67dfae6565b7957211335611f90499faacd29d501186b8ef43992970  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt
-0983d0084f0f90008b5b26f3865bb947134bf326d37d4a5e84176c7f2fbe4db2  oracle/0000/evidence/2026-09-21-review-1334-repair-in3/fixed-pass.txt
+20fba82663c19e8c66e2d056c6a03dfa2eb300d7f1d16d2a2237383849b0c7b3  oracle/0000/evidence/2026-09-21-review-1334-repair-in3/fixed-pass.txt
 906024ec19c9edd98703dd8b3c80bca5b484b15d5bd82dccebc8e8595c6b2499  oracle/0000/evidence/2026-09-21-review-1334-repair-in3/parent-fail.txt
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
