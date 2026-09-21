@@ -30,9 +30,9 @@ def _require_classpath() -> None:
         BUILD_ROOT / "jvm" / "rts-test" / "ghcjvm" / "rts" / "HarnessSeamDriver.class"
     )
     if not rts.is_file() or not harness.is_file():
-        raise unittest.SkipTest(
+        raise AssertionError(
             f"RTS/harness classes missing under {BUILD_ROOT}/jvm; "
-            "run make rts-test-build-fast first"
+            "run make rts-test-build-fast first (fail, not skip)"
         )
 
 
