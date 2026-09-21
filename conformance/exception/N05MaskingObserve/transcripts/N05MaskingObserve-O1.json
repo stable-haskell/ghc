@@ -1,0 +1,28 @@
+{
+  "args": "7",
+  "captured_at": "2026-09-23T01:18:42Z",
+  "case": "exception/N05MaskingObserve",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O1",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O1",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "w1.10",
+  "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
+  "target": "conformance/exception/N05MaskingObserve/expected/N05MaskingObserve-O1.out"
+}

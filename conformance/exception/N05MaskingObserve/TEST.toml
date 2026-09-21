@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# W1.10-N05: new observing case; N05Masking kept as "now admitted" regression.
+owner_goal = "w1.10"
+opt_levels = ["-O0", "-O1"]
+args = "7"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "N05MaskingObserve.entry"
