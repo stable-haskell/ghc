@@ -114,6 +114,60 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
             self.assertTrue(link.is_symlink())
 
+    def test_root_behind_escaping_symlinked_subdir_refuses(self) -> None:
+        """I2-3: lexical under .cache but resolves outside → non-zero, nothing deleted."""
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            auto = Path(td) / "auto"
+            outside = Path(td) / "outside"
+            store = Path(td) / "store" / "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj-pkg"
+            repo.mkdir()
+            auto.mkdir()
+            outside.mkdir()
+            store.mkdir(parents=True)
+            cache = repo / ".cache"
+            cache.mkdir()
+            victim = cache / "scratch"
+            victim.mkdir()
+            (victim / "x").write_text("y", encoding="utf-8")
+            sub = cache / "sub"
+            sub.symlink_to(outside)
+            oracle = outside / "oracle"
+            oracle.symlink_to(store)
+            # Auto root records the lexical path under .cache.
+            (auto / "r").symlink_to((cache / "sub" / "oracle").absolute())
+            r = run_clean(repo, auto)
+            self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("REFUSE", r.stderr + r.stdout)
+            self.assertTrue(victim.exists(), "partial delete after refusal")
+            self.assertTrue(sub.is_symlink(), "symlink removed despite refusal")
+
+    def test_root_behind_internal_symlinked_subdir_survives(self) -> None:
+        """I2-3: symlink inside .cache that still points under .cache keeps the root."""
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            auto = Path(td) / "auto"
+            store = Path(td) / "store" / "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk-pkg"
+            repo.mkdir()
+            auto.mkdir()
+            store.mkdir(parents=True)
+            cache = repo / ".cache"
+            other = cache / "other"
+            other.mkdir(parents=True)
+            oracle = other / "oracle"
+            oracle.symlink_to(store)
+            sub = cache / "sub"
+            sub.symlink_to(other)
+            plain = cache / "scratch"
+            plain.mkdir()
+            (plain / "x").write_text("y", encoding="utf-8")
+            (auto / "r").symlink_to((cache / "sub" / "oracle").absolute())
+            r = run_clean(repo, auto)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertTrue(sub.is_symlink(), "internal symlink subdir destroyed")
+            self.assertTrue(oracle.is_symlink() or oracle.exists())
+            self.assertFalse(plain.exists(), "disposable scratch survived")
+
 
 if __name__ == "__main__":
     unittest.main()

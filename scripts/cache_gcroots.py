@@ -10,8 +10,14 @@ Symlink safety (IF-2): if ``.cache`` itself is a symlink, refuse to traverse it
 and only remove the link. If the real path of ``.cache`` lies outside the tree,
 refuse entirely (exit non-zero, delete nothing).
 
+Symlinked subdirectory (I2-3): if an auto root is *lexically* under ``.cache``
+but its parent-resolved form lies outside ``.cache``, refuse clean (do not
+silently drop the root and then delete the symlink). Lexical and resolved
+forms that both lie under ``.cache`` are both protected so a symlink *inside*
+``.cache`` that still points under ``.cache`` keeps its root.
+
 Fail-closed (IF-3): any enumeration, resolution, or move error exits non-zero
-and deletes nothing. Unreadable entries are not classified as disposable.
+and deletes nothing further. Unreadable entries are not classified as disposable.
 """
 from __future__ import annotations
 
@@ -61,12 +67,36 @@ def _norm_cache_path(path: Path) -> Path:
     return path.parent.resolve() / path.name
 
 
-def protected_targets(cache_real: Path, auto: Path) -> set[Path]:
+def _lexical_under_cache(target: Path, cache_real: Path) -> Path | None:
+    """If ``target`` names a path under ``.cache``, return it rebased onto ``cache_real``.
+
+    Walks parents until one resolves to ``cache_real``. That tolerates macOS
+    ``/var`` vs ``/private/var`` without resolving symlinks *inside* ``.cache``
+    (I2-3). Returns None when the link text is not under this tree's ``.cache``.
+    """
+    cur = Path(os.path.abspath(os.path.normpath(str(target))))
+    below: list[str] = []
+    while True:
+        try:
+            if cur.resolve() == cache_real:
+                return cache_real.joinpath(*reversed(below)) if below else cache_real
+        except OSError:
+            pass
+        if cur.parent == cur:
+            return None
+        below.append(cur.name)
+        cur = cur.parent
+
+
+def protected_targets(cache_real: Path, auto: Path, *, cache_lexical: Path | None = None) -> set[Path]:
     """Targets of auto GC roots whose link text lies under ``cache_real``.
 
-    Uses the path recorded in the auto root, normalized via the parent directory
-    (so a final store symlink is not followed into ``/nix/store``).
+    A root that is lexically under ``.cache`` but whose parent-resolved form
+    lies outside is a hard refusal (I2-3). Both the lexical path (rebased onto
+    ``cache_real``) and the parent-resolved form are protected when they lie
+    under ``.cache``, so an internal symlink subdirectory does not lose its root.
     """
+    del cache_lexical  # kept for call-site compatibility; canonicalisation uses cache_real
     if not auto.is_dir():
         raise SystemExit(f"REFUSE: cannot enumerate gcroots auto dir {auto}")
     out: set[Path] = set()
@@ -82,15 +112,33 @@ def protected_targets(cache_real: Path, auto: Path) -> set[Path]:
         target = Path(raw)
         if not target.is_absolute():
             target = link.parent / target
+        lexical = _lexical_under_cache(target, cache_real)
+        resolved_under = False
+        normalized: Path | None = None
         try:
             normalized = _norm_cache_path(target)
+            try:
+                normalized.relative_to(cache_real)
+                resolved_under = True
+            except ValueError:
+                resolved_under = False
         except OSError as e:
             raise SystemExit(f"REFUSE: cannot normalize {link} -> {target}: {e}") from e
-        try:
-            normalized.relative_to(cache_real)
-        except ValueError:
-            continue
-        out.add(normalized)
+        if lexical is not None and not resolved_under:
+            raise SystemExit(
+                f"REFUSE: auto root {link} -> {target} is lexically under .cache "
+                f"but resolves outside (symlinked subdirectory on the path); "
+                f"refusing clean so the GC root is not silently orphaned"
+            )
+        if resolved_under and normalized is not None:
+            out.add(normalized)
+        if lexical is not None:
+            out.add(lexical)
+            cur = lexical
+            while cur != cache_real and cur.parent != cur:
+                out.add(cur)
+                cur = cur.parent
+            out.add(cache_real)
     return out
 
 
