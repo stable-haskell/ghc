@@ -79,4 +79,16 @@ rec {
     srcFileset = ../jvm/rts/test;
     classpathDirs = [ "${ghc-jvm-rts}/classes" ];
   };
+
+  # W0.8: CompilerAbiCheck and siblings under jvm/compiler/test. Wired here so
+  # W0.3's Makefile can compile+run them once those sources land (B3R-4).
+  ghc-jvm-compiler-test = mkJavaModule {
+    pname = "ghc-jvm-compiler-test";
+    srcRoot = ../jvm/compiler;
+    srcFileset = ../jvm/compiler/test;
+    classpathDirs = [
+      "${ghc-jvm-rts}/classes"
+      "${ghc-jvm-compiler}/classes"
+    ];
+  };
 }

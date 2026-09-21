@@ -59,6 +59,7 @@
           ghc-jvm-rts = jvmModules.ghc-jvm-rts;
           ghc-jvm-compiler = jvmModules.ghc-jvm-compiler;
           ghc-jvm-rts-test = jvmModules.ghc-jvm-rts-test;
+          ghc-jvm-compiler-test = jvmModules.ghc-jvm-compiler-test;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
           native-ghc = pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
