@@ -13,6 +13,7 @@ export BUILD_ROOT
   compiler-test-build compiler-test-build-fast rts-iface-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
+  rts-wait-litmus check-rts-conc w1.1-r3-evidence \
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
@@ -154,9 +155,9 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
   jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
   bench-check primops-check conformance-check jstg-reader-check \
-  rts-iface-check compiler-test nix-gate-path-check
+  rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test nix-gate-path-check ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test nix-gate-path-check rts-wait-litmus ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -202,7 +203,7 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check ## Handoff / records module gate
 gate-adapter: adapter-tests corpus-phase-check ## patches/ghc adapter + corpus phase gate
 gate-infra: backend-tests foundation-tests progress-report-check supervisor-launch-check ## Foundation / supervisor / backend gate
-gate-jvm: goal0000-tests e2e rts-iface-check compiler-test ## JVM runtime/compiler smoke reachable from check
+gate-jvm: goal0000-tests e2e rts-iface-check compiler-test rts-wait-litmus ## JVM runtime/compiler smoke reachable from check
 gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
 gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
 gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe nix-gate-path-check ## Provenance / bootstrap recipe gate
@@ -295,6 +296,26 @@ rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck) + W1.2 own
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsIfaceCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.OwnershipCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver
+
+# W1.1-r3: A′ owner-step wait/wake harness + RC-4 layer 3. No expectDefect.
+# Closes W0.3m-check-rts-conc-ledger. Donor builds never reachable from check.
+rts-wait-litmus: ## Goal 0023 W1.1-r3 A′ harness + RC-4 (real RTS; invariants)
+	@$(MAKE) --no-print-directory rts-test-build
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver --gate
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Rc4RealThreadLitmus all 400
+	@$(PYTHON) -m unittest discover -s tests/rts_conc -v
+	@n=$$(grep -c 'def test_' tests/rts_conc/test_*.py); \
+	  test "$$n" -ge 9 || { echo "rts-wait-litmus: expected >=9 tests, got '$$n'" >&2; exit 1; }
+
+check-rts-conc: rts-wait-litmus ## Alias: W1.1-r3 concurrency harness module gate
+
+# Non-check: regenerable failing-first / observation evidence (item 22).
+w1.1-r3-evidence: ## Write oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first (NOT a gate)
+	@$(MAKE) --no-print-directory rts-test-build
+	@GHC_JVM_PARENT_SHA=$$(/usr/bin/git rev-parse --short=8 HEAD^ 2>/dev/null || /usr/bin/git rev-parse --short=8 HEAD); \
+	  export GHC_JVM_PARENT_SHA; \
+	  java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver \
+	    --evidence oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first
 
 # W1.2-r3 delta O2T-1: scripted source mutations in BUILD_ROOT/mutants/<name>;
 # never flags in production. Optional EVIDENCE=dir records logs.
