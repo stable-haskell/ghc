@@ -71,10 +71,11 @@ class BuildRootLayoutTests(unittest.TestCase):
     def test_build_root_defaults_relative_then_abspath(self) -> None:
         text = _makefile()
         self.assertRegex(text, r"(?m)^BUILD_ROOT\s*\?=\s*\.build\s*$")
+        # (?m) must lead the pattern: Python 3.11+ rejects mid-alternation
+        # global flags (B3R-1). Makefile uses $(abspath $(BUILD_ROOT)).
         self.assertRegex(
             text,
-            r"(?m)^override BUILD_ROOT\s*:=\s*\$\(abspath \$\$?\(BUILD_ROOT\)\)\s*$"
-            r"|^(?m)^override BUILD_ROOT\s*:=\s*\$\(abspath \$\(BUILD_ROOT\)\)\s*$",
+            r"(?m)^override BUILD_ROOT\s*:=\s*\$\(abspath \$\(BUILD_ROOT\)\)\s*$",
         )
 
     def test_makefile_exports_absolute_build_root(self) -> None:
@@ -206,9 +207,41 @@ class AtomicReplaceDirTests(unittest.TestCase):
         src = (ROOT / "scripts" / "jvm_module_build_fast.py").read_text(encoding="utf-8")
         self.assertIn("mkdtemp", src)
         self.assertNotIn('final.name + ".building"', src)
+        self.assertIn("mkstemp", src)
+        self.assertNotIn('.jar.tmp"', src)
+        self.assertNotIn("with_suffix(\".jar.tmp\")", src)
         install = (ROOT / "scripts" / "jvm_module_install_nix.py").read_text(encoding="utf-8")
         self.assertIn("mkdtemp", install)
+        self.assertIn("mkstemp", install)
         self.assertNotIn('final.name + ".building"', install)
+        self.assertNotIn("with_suffix(\".jar.tmp\")", install)
+
+    def test_compiler_test_runs_compiler_abi_check_not_test_f(self) -> None:
+        """B3R-4 / B3-11: compiler-test must run CompilerAbiCheck."""
+        body = _recipe("compiler-test")
+        self.assertIn("CompilerAbiCheck", body)
+        self.assertNotIn("test -f", body)
+        self.assertIn("compiler-test-build", body)
+        text = _makefile()
+        self.assertRegex(text, r"(?m)^rts-iface-check:")
+        self.assertIn("RtsIfaceCheck", _recipe("rts-iface-check"))
+        check_line = re.search(r"(?m)^check:([^\n#]*)", text)
+        self.assertIsNotNone(check_line)
+        leaves = check_line.group(1).split()
+        self.assertIn("rts-iface-check", leaves)
+        self.assertIn("compiler-test", leaves)
+
+    def test_suite_leaves_are_unguarded(self) -> None:
+        """B3R-3: no fail-open `if [ -d tests/... ]` on suite leaves."""
+        for name in (
+            "bench-check",
+            "primops-check",
+            "conformance-check",
+            "jstg-reader-check",
+        ):
+            body = _recipe(name)
+            self.assertNotIn("if [ -d tests/", body, name)
+            self.assertNotIn("absent", body, name)
 
 
 if __name__ == "__main__":

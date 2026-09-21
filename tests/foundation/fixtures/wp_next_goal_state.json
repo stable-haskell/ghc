@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "work_packages": {
+    "packages": [
+      {"id": "W0.3", "state": "done", "blocks": []},
+      {"id": "W0.4", "state": "blocked", "blocks": ["W0.3"]},
+      {"id": "W0.5", "state": "ready", "blocks": []},
+      {"id": "W1.1", "state": "blocked", "blocks": ["W0.7"]},
+      {"id": "W0.7", "state": "running", "blocks": []}
+    ]
+  }
+}

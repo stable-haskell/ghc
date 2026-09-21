@@ -13,6 +13,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "wp_next.py"
 PY = os.environ.get("PYTHON", "python3")
+# B3R-8: NEXT assertions use a fixture, never the live state/goal-state.json.
+FIXTURE_STATE = (
+    ROOT
+    / "tests"
+    / "foundation"
+    / "fixtures"
+    / "wp_next_goal_state.json"
+)
 
 
 def _run(args: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -36,7 +44,18 @@ class WpNextTests(unittest.TestCase):
         """B3-4: master's schema must exit 0 on state/goal-state.json."""
         r = _run([])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # Do not assert "NEXT": Wave 0 completion correctly prints
+        # "No unblocked work packages." (B3R-8).
+        self.assertIn("---", r.stdout)
+
+    def test_fixture_state_lists_next(self) -> None:
+        """B3R-8: NEXT path is pinned to a fixture, not live state."""
+        self.assertTrue(FIXTURE_STATE.is_file(), FIXTURE_STATE)
+        r = _run([], env={"GHC_JVM_GOAL_STATE": str(FIXTURE_STATE)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("NEXT", r.stdout)
+        self.assertIn("W0.4", r.stdout.split("NEXT", 1)[1])
+        self.assertIn("W0.5", r.stdout.split("NEXT", 1)[1])
 
     def test_absent_work_packages_prints_clear_stub(self) -> None:
         """Do not invent goal status when work_packages is missing."""
