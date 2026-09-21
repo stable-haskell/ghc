@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0011 — interface and path map
 
-Reconciliation gate step 5. **SUPERSEDED 2026-09-21:** the prior claim that
-Goal 0010 is complete at `e9c52b3f` is voided by adversarial review; Goal 0010
-is again `active` under remediation. This map changes no acceptance criterion.
-`docs/testing/GOAL-0011-FREEZE.md` is the bar once Goal 0011 is activated.
+Reconciliation gate step 5. Prerequisite Goal 0010 is complete at re-signing
+tip `9060cffe` (`oracle/0010/AC-STATUS.md`). The 2026-09-21 SUPERSEDED note
+(voided `e9c52b3f`) is retired. This map changes no acceptance criterion.
+`docs/testing/GOAL-0011-FREEZE.md` is the bar.
 
 ## 1. Protected
 
@@ -24,13 +24,13 @@ Goal 0013. Stable-name semantic-death cleanup is Goal 0012.
 | Path | Role |
 |---|---|
 | `MutVar` | Single mutable cell; VarHandle publish |
-| `Array` / `MutableArray` / `SmallArray` | Object arrays; freeze → immutable view; shrink logical length |
-| `ByteArray` / `MutableByteArray` | Payload + logical length/capacity; pin/native state |
-| `Atomics` | VarHandle CAS/getAndAdd/… with documented modes |
+| `HsArray` (Array / MutableArray / SmallArray) | Object arrays; freeze → immutable view; shrink logical length |
+| `ByteArray` / mutable twin | Payload + logical length/capacity; pin/native state |
+| `Atomics` | VarHandle CAS/getAndAdd/… with documented modes (`MutVar` / array cells) |
 | `NativeSegment` | FFM MemorySegment owner scope; pin migration |
 | `Addr` | Native vs pure-profile address; fail-closed cross-profile |
-| `StablePtr` / `StableName` | Tables with root/admin edge classification |
-| `MemOrderTable` | Machine-readable inventory (JSON/Markdown) |
+| `StableTable` (StablePtr / StableName) | Tables with root/admin edge classification |
+| `MemOrder` inventory | `docs/architecture/GOAL-0011-MEMORDER.md` |
 | `MemCheck` | Deterministic corpus for Goal 0011 ACs |
 
 ## 3. Ownership

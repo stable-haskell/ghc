@@ -46,10 +46,11 @@ criteria. `Loader` `<clinit>` ban.
 
 ## 5. Activation
 
-1. Goal 0010 complete at signing pin `e9c52b3f`.
+1. Goal 0010 complete at re-signing tip `9060cffe` (`oracle/0010/AC-STATUS.md`;
+   prior voided tip `e9c52b3f` must not be cited).
 2. `make ready` green after that completion tip. Evidence:
-   `oracle/0011/evidence/2026-09-20-reconciliation-gate/` (`GATE_DONE exit=0`
-   at tip `05f9f4b5`).
+   `oracle/0011/evidence/2026-09-21-reconciliation-gate/` (copies the Goal 0010
+   resign gate at tip `7f2b46c4` / completion `9060cffe`, `GATE_DONE exit=0`).
 3. This freeze and the interface map pinned in
    `tests/foundation/test_normative_documents_frozen.py`.
 4. Dedicated activation commit sets status `active`. No AC edit in that commit.

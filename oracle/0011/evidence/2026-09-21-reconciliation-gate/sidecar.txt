@@ -1,0 +1,4 @@
+prerequisite=0010 complete at 9060cffe (record tip 470c7673)
+resign_gate_source=oracle/0010/evidence/2026-09-21-resign-gate/
+GATE_DONE exit=0
+note=reconciliation for Goal 0011 re-activation after 0010 adversarial remediation

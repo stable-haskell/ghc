@@ -1,6 +1,6 @@
 # Goal 0011 — Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** RTS/primop implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master

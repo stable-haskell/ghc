@@ -541,8 +541,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0011-INTERFACE-MAP.md",
-      "bytes": 1791,
-      "sha256": "0aaa94561165d69b2c67b2948c9c9cc1701017a8f13fca8613ea4233502a030f"
+      "bytes": 1797,
+      "sha256": "48416b92a85fd9ddd0fd4284f7a0be43525b98c656ea40720d308c5db422f2f7"
     },
     {
       "path": "docs/architecture/GOAL-0011-MEMORDER.md",
@@ -751,8 +751,8 @@
     },
     {
       "path": "docs/testing/GOAL-0011-FREEZE.md",
-      "bytes": 2509,
-      "sha256": "da4d897780c03940e6eb6400e6bff69a00744f8f23af6d49a1092693d12f7228"
+      "bytes": 2649,
+      "sha256": "cfb00742f6dafe487204c086f143afa181551dc44a403c2aa789ff1e063803b1"
     },
     {
       "path": "docs/testing/ORACLE-POLICY.md",
@@ -1001,8 +1001,8 @@
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
-      "bytes": 9474,
-      "sha256": "0e5b97104edeb46b4bdff65775757b0f77a2e184b9c2d97c39ba42c4d211eb76"
+      "bytes": 9475,
+      "sha256": "d23ea26d1cb93463265cb9a501935d2b8736d2a694baf2c598586239bc8eff0a"
     },
     {
       "path": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
@@ -1061,8 +1061,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3441,
-      "sha256": "04aa0921aa8190da661e0ee494826079c26b0af8011f3d0b22c098e885af98c4"
+      "bytes": 3442,
+      "sha256": "aaf9fec14336dc064624e123befce8f39341555b61c01356cfed6e12376d5dd9"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -48341,8 +48341,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12262,
-      "sha256": "f9cd385942ae250a3144acb6ae7ea6188f66cd5b6d57f293c1650e211280b6fb"
+      "bytes": 12265,
+      "sha256": "ae7a49c46d7a12d5145fec134152303ffdb646d73e03b5fd1451239fc380cb03"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48551,8 +48551,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 24941,
-      "sha256": "bfd7fcd386ad2537fcc0ff6018019cc3c702b3204619a9bd3c8a5405cef8707f"
+      "bytes": 25091,
+      "sha256": "64b4fb5dc3daa77512d3e159ed30daabc6b474f756152a84eec2f1ed87bdd26c"
     },
     {
       "path": "tests/foundation/test_oracle.py",

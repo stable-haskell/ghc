@@ -275,11 +275,13 @@ NORMATIVE_DOCS = {
     "goals/0010-stm-sparks-timers-nio-bound-threads.md": "bb84ca2b922ba758",
     # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
     # Goal file status ready; criteria as written.
-    "docs/testing/GOAL-0011-FREEZE.md": "0f891ff509625fdc",
-    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "70dcf8f568d1683f",
+    "docs/testing/GOAL-0011-FREEZE.md": "112ea4598093c0bc",
+    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "5600707ffe24493b",
     "docs/architecture/GOAL-0011-MEMORDER.md": "f872edcdabd28e3d",
     # 2026-09-21: parked ready after 0010 reopen (was active b83f6252c3ba2432).
-    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "f0a71acda2b80c95",
+    # 2026-09-21: activation re-pin after 0010 re-sign (status ready→active).
+    # AC section byte-identical. Was f0a71acda2b80c95 (parked ready).
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b83f6252c3ba2432",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.
