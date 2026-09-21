@@ -1,0 +1,15 @@
+# Mutant runs 2026-09-23T04:13Z
+
+## stable-name-equals-key
+ok sname-loop 8
+ok sname-loop 9
+failed: [sname-eq-payload-diff-id]
+
+MUTANT stable-name-equals-key: RED as required (FAIL sname-eq-payload-diff-id)
+
+## addr-plus-ignored
+ok sname-loop 8
+ok sname-loop 9
+failed: [native-plus, native-minus, native-lt, pure-plus-eq, pure-rem]
+
+MUTANT addr-plus-ignored: RED as required (FAIL native-plus)
