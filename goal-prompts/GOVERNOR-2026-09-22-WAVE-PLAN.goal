@@ -1,0 +1,344 @@
+# Governor goal — wave plan through Goal 0015 (operator decisions of 2026-09-22)
+
+This file is your source of truth. Re-read it after every context compaction and
+at the start of every wave. It supersedes `GOVERNOR-0010-THROUGH-0015.goal`.
+Commit it unchanged in work package W0.1.
+
+## 1. Objective
+
+Drive the project to an HONEST completion of Goal 0015, as fast as the machine
+and the review capacity allow, by running file-disjoint work packages in
+parallel. "Honest" means: the definition of done in `AGENTS.md` holds, every
+Haskell-semantics criterion has compiled-Haskell differential evidence against
+native GHC, and no goal is signed while any review of it holds an open CRITICAL
+or HIGH finding.
+
+## 2. Operator decisions (made by the operator on 2026-09-22; record them, do not re-ask)
+
+- **D1.** Void the Goal 0010 signing at `9060cffe`. Goal 0010 returns to `active`
+  and completes through Goal 0023 plus differential evidence. Goal 0011 stays
+  `active`; re-grade `oracle/0011/AC-STATUS.md` honestly (MM-1..MM-7); it completes
+  only with compiler wiring and a differential corpus.
+- **D2.** Wait/wake design: the ownership model of design revision 3 with
+  **Option 4 fiber rules from day one** (each fiber is owned by one capability;
+  every cross-capability effect on a fiber — wake, throwTo, value hand-off
+  completion — is a message through one `postToOwner` funnel, applied by the owner
+  at a semantic safe point) and **one single lock for all shared objects** (MVar,
+  TVar, timer and NIO registries) as the first implementation. Lock granularity is
+  deferred to Goal 0018. Activate the draft as **Goal 0023**.
+- **D3.** One reachability goal before Goal 0012, **Goal 0024**: primop calling
+  ABI (reference lanes, `State#` token, operand and result reps in `Spec`), the
+  `BLOCK` resume point (RC-2), one generated primop table, then the exception,
+  concurrency, STM, and memory primop families, each with a differential corpus.
+  Goals 0006 (AC4), 0007, 0008, 0009 record "evidence owed to Goal 0024".
+- **D4 + D10.** Retire `backend/` (first port `backend/tests/plant`, confirm the
+  two Admission refusals from `0ab58451`/`b2e2d326`, remove the FE-14
+  `boundary.py` coupling). Add `make worktree-bootstrap` that COPIES the untracked
+  gate inputs (never a `.cache` symlink).
+- **D5.** Add the `target_defined` profile section with the 11 measured rows
+  (`02-admission-primops.md`), each pinned by a differential case.
+- **D6.** Class/method/constant-pool limits: pre-check, owner attribution, class
+  sharding. Lives in Goal 0024's compiler slice.
+- **D7.** Bootlib strategy ADR before Goal 0013: `bignum-native`; JVM-native
+  device layer (NIO file I/O, `java.nio.charset`, errno shim) with a short named
+  list of real downcalls; `foreign import prim` partitioned into RTS-intrinsic /
+  target-defined / profile-excluded / refused; revise Goal 0013's criteria
+  (including the pending criterion-94 item) BEFORE activation. Goal order
+  0013 → 0014 → 0015 stays.
+- **D8.** Accept the ADR 0013 amendment for recursive Pap groups after one fresh
+  adversarial review of its text.
+- **D9.** FULL WAVE PLAN. Up to **6 write agents + 3 read-only reviewers**;
+  several goals active at once; "never parallelise across an unfrozen interface"
+  replaces "never parallelise dependent goals"; two-tier gate; per-module
+  manifests and review clocks; one lease file per run. Record as an ADR and
+  amend `AGENTS.md`, `GROK_HANDOFF.md`, `docs/operations/MULTI-AGENT-ORCHESTRATION.md`
+  accordingly (this decision is the operator approval those documents require).
+- **Autonomy.** Drive through. Register and activate goals, accept ADRs that
+  follow these decisions, integrate reviewed branches, sign goals when the
+  definition of done holds. Come back to the operator ONLY for: a changed
+  acceptance criterion beyond what is listed here, a new architectural fork, a
+  stop condition, a resource hard-cap breach, or anything that would weaken a test
+  or an oracle.
+
+## 3. USE SUBAGENTS — as many as the rules allow (operator instruction)
+
+You are the governor. You do not implement; you decompose, delegate, supervise,
+pre-review, and integrate.
+
+- Every work package (WP) that is file-disjoint from the others runs in its OWN
+  subagent, in its OWN worktree and branch `agent/grok/<wp-id>-<slug>`, up to
+  **6 concurrent write subagents**. When one finishes, start the next WP
+  immediately. Never let a slot sit idle while an unblocked WP exists.
+- Read-only subagents are NOT capped by the writer limit. Use them freely and in
+  parallel for: interface maps, reading the pinned GHC source
+  (`.cache/ghc-native/src`), authoring differential corpus programs, capturing
+  native-GHC expected outputs, classifying gate failures, and drafting ADR text.
+- Before you report a WP tip, run up to **3 read-only pre-review subagents** on
+  it with fresh context (one adversarial correctness pass, one test-genuineness
+  pass, one scope/metadata pass). The independent review by the operator side
+  still follows; your pre-review exists to stop wasting a full review round on
+  defects you could have found.
+- Every subagent gets: a fresh context, its worktree, a task manifest with a
+  file ALLOWLIST and a protected-path DENYLIST, the frozen interface it builds
+  against, its module gate command, a budget, and the report schema. No recursive
+  spawning. No subagent merges, rebases master, pushes, edits goal criteria,
+  accepted ADRs, oracle expectations, or marks itself accepted.
+- WP branches NEVER commit `MANIFEST.json` or `SHA256SUMS` until per-module
+  manifests exist (W0.5). You regenerate hashes in the integration commit. This
+  removes the guaranteed conflict between parallel branches.
+- If two WPs need the same file, serialise them or make one the owner and give
+  the other an interface. `Fiber.java`, `Dispatcher.java`, `Abi.java`, `Info.java`,
+  `Codegen.java`'s ABI core (`Values`, `Frames`), `Primops.java`'s `Spec`, the
+  JSTG spec and schema, `Makefile`, and everything under `goals/`, `state/`,
+  `docs/adr/` are single-owner files: exactly one WP at a time may hold each.
+- Heavy jobs (full `make check-report`, `make ready`, `make spikes-build-check`,
+  any Nix or GHC build) run ONE AT A TIME machine-wide, behind a gate lease
+  file, with a wall-clock kill timer, never with TMPDIR or scratch inside the
+  tree under test. Module gates are light and may run in parallel.
+
+## 4. Non-negotiable rules (unchanged)
+
+- No push, no force-push. Author and committer exactly
+  `Moritz Angermann <moritz@zw3rk.com>`. No tool attribution; the commit-msg hook
+  stays installed; subagents commit through the same hook or the commit-tree
+  method. `Goal-0005-Category:` trailer on every commit that touches `jvm/rts` or
+  `jvm/compiler` lowering paths (`none` when not corpus).
+- Failing-first regression for every defect, from the recorded parent commit,
+  plus an adjacent positive and negative case. Preserve the original reproducer.
+- INV-TEST-001/003: no test, oracle, threshold, normaliser, allowlist, or frozen
+  corpus is weakened or extended to get a gate green. Expected outputs come from
+  native GHC through the capture tool, with a transcript, in a commit that
+  precedes the lowering commit.
+- Evidence rules: (1) a Haskell-semantics criterion is met only by compiled
+  Haskell compared with native GHC; (2) case thresholds count DISTINCT structural
+  shapes (census), never files or `ok` lines; (3) a concurrency property needs a
+  test that starts real threads or a controlled-interleaving harness, and it must
+  fail when the ordering primitive is weakened; (4) no test hooks in production
+  classes; (5) every new test class or test module is run by a gate reachable
+  from `check`; (6) a known failure is never excused because the chosen gate does
+  not run it; (7) read every failing test, not the first per target.
+- Documents: tracked `.java/.hs/.py` carry SPDX; tracked Markdown must not state
+  a wrong sum of the form `a + b = n` (describe quoted sums in words); run
+  `make foundation-tests` before any commit on master that adds documents.
+- Two failed implementation attempts for the same architectural reason = STOP
+  that WP, write the design question, and hand it to a fresh adversarial review.
+- Frozen, never integrate: `agent/grok/0010-repair2`, `agent/grok/0010-repair3`,
+  `agent/grok/review-1334-infra`, `-infra2`. Salvage only through the list in the
+  Goal 0023 draft, re-applied on top of the new protocol.
+
+## 5. Protocol with the operator side (the reviewer in the sibling pane)
+
+All coordination files live OUTSIDE the tree, in
+`/Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/` (create it):
+
+- `REVIEW-QUEUE.md` — you APPEND one line per tip that is ready for independent
+  review:
+  `READY | <utc time> | <wp-id> | <branch> | <tip> | <base> | <worktree> | module gate: <cmd> = <result> | pre-review: <n findings fixed> | notes`
+  Do not wait after you append: start the next WP. Several READY lines may be
+  open at once.
+- `verdicts/<wp-id>-<tip8>.md` — the operator side writes the verdict there and
+  pastes a one-line notice into your pane. INTEGRATE → integrate (section 6).
+  INTEGRATE-WITH-FOLLOW-UPS → do the named pre-integration items, append a new
+  READY line for the delta. DO-NOT-INTEGRATE → fix on a NEW branch name (attempts
+  are retained), or stop the WP if this is the second failure for one reason.
+- `STATUS.md` — you REWRITE this file at every WP state change: the wave, every
+  WP with its state (blocked / running / pre-review / READY / in review /
+  integrating / done / stopped), its branch, tip, owner subagent, and what blocks
+  it; the gate lease holder; open operator questions. Keep it short and current.
+- `OPERATOR-QUESTIONS.md` — append a question only for the cases in the Autonomy
+  decision. State the fork, the options, your recommendation, and what is blocked.
+  Keep every other WP moving while you wait.
+
+## 6. Integration protocol (linear history, one slice at a time)
+
+1. Only a tip with an INTEGRATE verdict for exactly that tip may integrate.
+2. If master moved since the branch base: recreate the branch onto master by
+   cherry-pick under a new name (`...-r2`), run its module gate again, and ask
+   for a short delta review ONLY if the cherry-pick had conflicts or the
+   interfaces it builds against changed.
+3. Remove only byte-identical untracked collisions; stop on any difference.
+4. `git merge --ff-only`. Refresh hashes in one integration commit. Run the
+   module gates of every module the slice touches plus `make validate` and
+   `make foundation-tests`.
+5. The FULL gate (`make spikes-build-check`, `make check-report`, all green in
+   the main tree) runs at: every interface-freeze commit, every goal activation
+   and completion, every review tag, and at least once per 25 integrated commits.
+6. Review clocks: per module, 50 commits → that module stops for a review;
+   tree-wide review and tag every 200 commits, at every interface freeze, and at
+   every accepted-ADR change. Plan at 45 and 180.
+
+## 7. The waves
+
+A WP id is `W<wave>.<n>`. "Owner" names the single-owner files it may hold.
+Waves overlap: a WP starts as soon as its inputs are frozen, not when the
+previous wave ends.
+
+### Wave 0 — decisions, freezes, enabling refactors (start all that are independent AT ONCE)
+
+- **W0.1 Decisions record and governance** (governor; owner: `goals/`, `state/`,
+  `docs/adr/`, `AGENTS.md`, `GROK_HANDOFF.md`, orchestration doc). Commit this
+  file. Write `docs/research/OPERATOR-DECISIONS-2026-09-22.md` (the list in
+  section 2, verbatim in substance). ADR "parallel module work" (D9) with the
+  exact replaced sentences. `state/goal-state.json`: `active_goals` array and a
+  `work_packages` graph; `make goal-next` keeps working and `make wp-next` lists
+  every unblocked WP. D1: void the 0010 signing (status reversal commit with the
+  evidence paths), re-grade `oracle/0011/AC-STATUS.md`. Register Goal 0023 from
+  draft r3 with D2's choice written into it, and Goal 0024 (write it from
+  `goals/TEMPLATE.md`; acceptance criteria: the ABI extension, RC-2, the generated
+  table, per-family differential corpora with shape census, D5 rows, D6 limits;
+  non-goals: primop completeness beyond the named families — that stays 0013).
+  Goal graph: 0024 and 0023 before 0010 and 0011 complete; 0012 after both.
+  Freeze documents for 0023 and 0024. FULL gate, then a review tag.
+- **W0.2 ADRs** (read-only drafting subagents in parallel, governor commits):
+  wait/wake ownership (D2; from design r3, with the second review's seven rules,
+  the GHC citations, and your four corrections); bootlib strategy (D7); ADR 0013
+  amendment (D8). Each gets ONE fresh adversarial review by the operator side
+  before it is marked accepted: append a READY line with wp-id `W0.2-<adr>`.
+- **W0.3 Build layout** (owner: `Makefile`, `flake.nix`, `nix/`, `scripts/`
+  build parts). `BUILD_ROOT`; per-module `<module>-build` / `<module>-test` /
+  `check-<module>` targets writing disjoint roots with atomic rename, no
+  `rm -rf .build/jvm`; Java modules built by a Nix derivation with the pinned JDK
+  plus a `*-fast` javac path; `check` composed of `gate-*` units; `ready` depends
+  on the no-fail-fast report; `make worktree-bootstrap` (D10); the gate lease;
+  `make wp-next`. Per-module `MANIFEST.json` with a root index; evidence trees
+  hashed once at freeze and referenced by digest. One lease file per run under
+  `state/leases/`.
+- **W0.4 Retire `backend/`** (D4), after its preconditions; separate WP,
+  separate review.
+- **W0.5 Primop table** (new `primops/`): generate all 585 rows from the pinned
+  `primops.txt.pp` (name, operand reps, result reps, `CanFail`, effect class,
+  target-defined marker); byte-identical regeneration; it generates refusing
+  compiler stubs, refusing RTS stubs, failing test skeletons, and doc rows;
+  `Admission` and `Primops` read it. The 240 implemented rows must map exactly.
+- **W0.6 Conformance harness** (new `conformance/`):
+  `conformance/<feature>/<Case>/TEST.toml`, one runner with `--features`,
+  `--shard k/n`, `--jobs`; `observes = [...]` and refusal of a case whose declared
+  observation cannot appear in its output; `--census` of structural shapes;
+  native-GHC capture with transcripts; the existing 0005..0007 corpora run through
+  it unchanged. Add the GHC testsuite importer (`primops/should_run`,
+  `codeGen/should_run`) with "admitted fraction" as the tracked number.
+- **W0.7 RTS interface freeze** (owner: `Fiber.java`, `Dispatcher.java`,
+  `Abi.java`, `Info.java`; single writer). The SPIs as Java interfaces plus a
+  freeze document: `park`/`ResumePoint` (RC-2), `Waker`/`postToOwner`,
+  `Blocker.cancel(fiber, token)` with interruptibility and the lost-cancel rule,
+  `Stack`. Ownership table of every `Fiber` field. No behaviour change beyond
+  what the interfaces need; module gate plus the FULL gate. Everything in 0023
+  and the blocking half of 0024 builds against this freeze.
+- **W0.8 Compiler ABI freeze** (owner: `Primops.java` `Spec`, `Codegen` ABI core,
+  `Admission` primop rule). `Spec` with reps, reference lanes, `State#`, result
+  shapes incl. unboxed tuples; PR-3, PR-7 closed by construction; the `Codegen`
+  split into `CodegenTypes, Names, ClassEmit, Manifest, FreeVars, Frames, Calls,
+  Closures, Cases, Values` behind one package-private context, behaviour-preserving
+  (byte-identical class output on the whole corpus is the gate); D6 limits and
+  sharding in `ClassEmit`.
+- **W0.9 JSTG V3 contract** (owner: `docs/spec`, `schemas/`, `jstg2/`,
+  `frontend/`, `Reader.java`): first land FE-2, FE-3, FE-5 (the reader refuses
+  what it does not read); then ONE contract document with structured vec reps,
+  `externals.arg_reps`, `externals.foreign`, `constructors.hash`,
+  `interface.units`, tick payloads, and the closed set of future `requires`
+  names; fixtures positive and negative per rule; producer must not emit reserved
+  items yet.
+- **W0.10 Bench baseline** (new `bench/`), measurement only: startup, metaspace,
+  per-phase timers behind a default-off flag, raw samples kept. No optimisation.
+
+### Wave 1 — Goals 0023 and 0024 in parallel (inputs: W0.7, W0.8, W0.5, W0.6)
+
+Goal 0023 (RTS, module `rts-conc`; builds on W0.7):
+- **W1.1 Harness and reference model FIRST**: controlled scheduler behind the
+  `park` and `postToOwner` seams only (no production hooks), bounded-preemption
+  plus seeded-random exploration with replay, an independent reference model
+  that the implementation WPs may not edit (protected path), safety AND liveness
+  invariants (value conservation; no fiber on a run queue twice; no ready of
+  DONE; no armed edge after completion; MVar FIFO and reader priority;
+  exactly-once throwTo ack; every parked fiber whose condition holds becomes
+  READY within the stated bound under a fair schedule), a third layer for
+  lock-interior properties (lock-order checker plus the ADR 0013 memory-order
+  plants, which must FAIL when the ordering primitive is weakened, RC-4). Wire it
+  into `check-rts-conc`. Failing-first against master for every ledger ID.
+- **W1.2 Ownership core** (single owner of the scheduler and fiber state
+  machine): capabilities own fibers; inbox and `postToOwner`; drain at semantic
+  safe points; the single object lock; `ready`/`block` as the only queue mutators;
+  DONE handling; shutdown.
+- Then IN PARALLEL on top of W1.2, one subagent each, disjoint files:
+  **W1.3 MVar** (GHC's exact hand-off: readers first, one taker, MVar stays
+  EMPTY; take refill leaves FULL; CC-1, CC-2, CC-12, R3-1), **W1.4 STM** (TVar,
+  StmTxn, orElse, retry watch sets, total lock order by id, CC-15..18, R2-1, R3-3,
+  R3-4), **W1.5 timers and NIO** (threadDelay, registerDelay, wake credits, close
+  and shutdown; `timeout` is a library-level worker that calls throwTo, not an RTS
+  wait composition), **W1.6 throwTo, masks, async unwind** (FIFO pending queue,
+  per-sender ack, mutual throwTo symmetry break, handler runs masked CC-9/RC-8,
+  lost-cancel rule WE-5), **W1.7 black holes and AP_STACK** (owner identity,
+  multi-waiter resume by claim, `noDuplicate#`, RC-1, RC-3, RC-5, RC-6, RC-7,
+  R3-5, R3-6), **W1.8 sparks and bound threads** (CC-13, spark semantics, the
+  foreign carrier).
+Goal 0024 (compiler + primops; builds on W0.8, W0.5, W0.6):
+- **W1.10 State# and reference-lane emission** end to end with the first family:
+  `catch#`, `raise#`, `raiseIO#`, mask primops; differential corpus with real
+  Haskell `catch`. Pays Goal 0007's debt.
+- Then IN PARALLEL, one subagent per family, each with its own differential
+  corpus under `conformance/`: **W1.11 MutVar# and pointer identity**,
+  **W1.12 Array#/SmallArray#**, **W1.13 ByteArray# (all widths, endianness
+  pinned little-endian in the profile, copy/compare/resize/shrink, pinned)**,
+  **W1.14 Addr#, NativeSegment (shared arena, not confined), StablePtr,
+  StableName (identity map, not equals)**, **W1.15 atomics (VarHandle modes,
+  alignment policy)**, **W1.16 numeric families A/B/C** (overflow and wide
+  arithmetic, bit manipulation, sized quotRem) plus the D5 rows,
+  **W1.17 fork#, yield#, MVar primops, throwTo, myThreadId** (after W1.3, W1.6),
+  **W1.18 STM primops** (after W1.4), **W1.19 delay#, wait primops** (after W1.5).
+  W1.12..W1.15 fix MM-3..MM-12 in the RTS memory classes they own and complete
+  Goal 0011 together.
+- **W1.20 rts-link hardening** (RC-9, RC-10, RC-16, exit contract, malformed
+  manifest tests) — independent, start in Wave 0 if a slot is free.
+- **W1.21 Floating-point family** after a libm-fidelity ADR (fresh review).
+
+### Wave 2 — sign 0010 and 0011; Goal 0012; FFM downcalls early
+
+- Complete and sign 0023, 0024, then 0010 and 0011 (fresh adversarial review of
+  each completion; FULL gate; detached clean-checkout validation through
+  `make worktree-bootstrap`).
+- **Goal 0012** on the frozen trace-descriptor schema: **W2.1 descriptor schema
+  and the unclassified-field build gate** (can start in Wave 1 as soon as W0.7 is
+  frozen), **W2.2 HRP and the independent reference model on the 32-graph spike
+  corpus under all enumeration orders**, **W2.3 Weak#, finalizers, exactly-once**,
+  **W2.4 deadlock / blocked-indefinitely on the 0023 wait edges**, **W2.5 weak,
+  stable, keepAlive primops with differential corpus**.
+- **W2.6 FFM scalar and struct downcalls** (Goal 0015 slice; blocked only by
+  policy before; needs W0.9 foreign records and a Nix-built C test library with
+  hash allowlist). Register the early activation of this slice in the goal graph.
+
+### Wave 3 — Goals 0013, 0014, 0015
+
+- Revise Goal 0013's criteria per D7 BEFORE activation (goal revision commit with
+  rationale; the operator has approved this specific revision).
+- **Goal 0013** (module `bootlibs`, flake input pinned by rev and hash, patch set
+  in-tree under `patches/bootlibs/`): **W3.1 remaining primop families** sharded
+  one subagent per family from the table, **W3.2 ghc-prim and core
+  GHC.Internal.* (Types, Tuple, CString, Prim, Prim.Panic with the RTS-intrinsic
+  prims)**, **W3.3 bignum-native, GHC.Internal.Float, numeric show/read**,
+  **W3.4 JVM device layer** (FD I/O on NIO, encodings, errno shim, GHC.Event on
+  the 0023 NIO wait) — the longest single package: split it by module family
+  across subagents behind one frozen device-layer interface, **W3.5 separate
+  compilation and interface files ADR plus the linking model**, **W3.6 base
+  closure and at least 200 programs through the conformance runner**.
+- **Goal 0014** in parallel where interfaces are frozen: **W3.7 TH protocol and
+  worker skeleton**, **W3.8 interpreter services and GHCi profile**, **W3.9 TH
+  corpus**.
+- **Goal 0015**: **W3.10 upcalls, callbacks, bound threads, safe/unsafe/
+  interruptible transitions on the 0023 scheduler**, **W3.11 CAPI shims and
+  foreign export**, **W3.12 native platform profiles and packaging**, FFI
+  ABI/lifetime/callback tests with a native oracle.
+- Each goal: pre-execution reconciliation, freeze, activation commit, WPs,
+  completion record, fresh adversarial review, FULL gate, sign. Stop after Goal
+  0015 is signed and report.
+
+## 8. First actions now
+
+1. `mkdir -p /Users/angerman/Projects/zw3rk/jvm-ghc-gates/coord/verdicts`; write
+   the first `STATUS.md`.
+2. Start W0.1 yourself (it owns the governance files) and, AT THE SAME TIME,
+   launch subagents for every Wave 0 WP that does not need W0.1's output:
+   W0.3, W0.5, W0.6, W0.9 (its FE-2/3/5 part), W0.10, W1.20, and read-only
+   drafting subagents for the three ADRs of W0.2 and for the W0.7 and W0.8
+   interface maps. That is 6 writers plus the read-only fan-out from the first
+   minute.
+3. Append READY lines as tips become ready. Do not wait for verdicts.

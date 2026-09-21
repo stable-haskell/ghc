@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10173,
+  "file_count": 10175,
   "files": [
     {
       "path": ".envrc",
@@ -670,6 +670,11 @@
       "sha256": "edb6e2e14654f3a23162ccc1767b0cb2fe25cf3c4891cfb63e85a3f42e569795"
     },
     {
+      "path": "docs/research/OPERATOR-DECISIONS-2026-09-22.md",
+      "bytes": 3416,
+      "sha256": "539c976ed85b4ad3cb8557fd682acfff71b320f709363a6dbc7c6501cf4d3d32"
+    },
+    {
       "path": "docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md",
       "bytes": 4776,
       "sha256": "360a68ec7ce3bd3ea6d7aacc0d99a46581af1294a54a99d5cd9d992d79814a51"
@@ -993,6 +998,11 @@
       "path": "goal-prompts/GOVERNOR-0010-THROUGH-0015.goal",
       "bytes": 2784,
       "sha256": "fdac23f67396513d4c40c4443b29d75d03ffce13da94246ad358d2a4da7d5a98"
+    },
+    {
+      "path": "goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal",
+      "bytes": 22753,
+      "sha256": "3c9a0e0e23daba448965bf22003c20fcaaeed73ae8d87ea9ca0d64b8711648c7"
     },
     {
       "path": "goal-prompts/ORCHESTRATOR.goal",
