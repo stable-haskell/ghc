@@ -1,0 +1,3 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.13-bytearray-r2' is dirty
+total_cases=7 total_shapes=7
+bytearray: cases=7 shapes=7

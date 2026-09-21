@@ -1,0 +1,30 @@
+{
+  "feature": "bytearray",
+  "cases": 7,
+  "shapes": 7,
+  "opt_levels": [
+    "-O0",
+    "-O1"
+  ],
+  "rts": "threaded",
+  "case_names": [
+    "ByteArrayChar",
+    "ByteArrayCompare",
+    "ByteArrayCopy",
+    "ByteArrayLEWidths",
+    "ByteArrayPinned",
+    "ByteArrayResizeShrink",
+    "ByteArrayWord8"
+  ],
+  "ba_items": [
+    "BA-1",
+    "BA-2",
+    "BA-3",
+    "BA-4",
+    "BA-5",
+    "BA-7",
+    "BA-8"
+  ],
+  "primops_inventory_on_tip": false,
+  "profile_edit_on_tip": false
+}

@@ -1,0 +1,9 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.13-bytearray-r2' is dirty
+ghc-jvm-frontend: wrote 1 documents: ByteArrayChar
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+BUILD_RC=0
+131596551
+RUN_DONE
