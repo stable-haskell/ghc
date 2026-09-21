@@ -70,8 +70,12 @@ public final class OwnershipCheck {
     mutationForeignReadyPinned();
     o2t2CarrierReadyOwnerCheck();
     o2t2ProducersDequeueUnderLock();
+    o2tD1BindCarrierCas();
+    o2tD2LoopBindingAndUnboundReady();
+    o2t1ThrowToUnboundPostsAndReachesDone();
     realThreadTwoCapValueConservation();
     ownerStepPhasesPresent();
+    ot2PoolLoopUnbindsInFinally();
     MVarCheck.OwnershipCheckHarness sink = (name, ok, detail) -> check(name, ok, detail);
     MVarCheck.putHandOffReadersThenTaker(sink);
     MVarCheck.takeRefillLeavesFull(sink);
@@ -83,12 +87,33 @@ public final class OwnershipCheck {
   }
 
   public static void main(String[] args) {
+    if (args.length >= 2 && "--ot2-stress".equals(args[0])) {
+      int n = Integer.parseInt(args[1]);
+      int fails = 0;
+      for (int i = 0; i < n; i++) {
+        FAILURES.clear();
+        realThreadTwoCapValueConservation();
+        ot2PoolLoopUnbindsInFinally();
+        if (!FAILURES.isEmpty()) {
+          fails++;
+          System.out.println("ot2-stress FAIL iter=" + (i + 1) + " " + FAILURES);
+        } else if ((i + 1) % 10 == 0) {
+          System.out.println("ot2-stress progress " + (i + 1) + "/" + n);
+        }
+      }
+      if (fails != 0) {
+        System.out.println("ot2-stress-failed " + fails + "/" + n);
+        System.exit(1);
+      }
+      System.out.println("ot2-stress-ok " + n + "/" + n);
+      return;
+    }
     int n = run();
     if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 29);
+    System.out.println("ownership-ok " + 32);
     System.out.println("lost-wakeup-fn-bound " + LOST_WAKEUP_FN_BOUND);
     System.out.println("o2t4-fn-bound " + MVarCheck.O2T4_FN_BOUND);
   }
@@ -96,6 +121,7 @@ public final class OwnershipCheck {
   /** O2-1: production wake helpers post; bare ready is not the wake success path. */
   private static void wakeSitesPostToOwner() {
     Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
     MVar m = new MVar(s.trace);
     Fiber waiter = s.newFiber(0);
     waiter.next = ContinueResume.frame();
@@ -119,7 +145,11 @@ public final class OwnershipCheck {
     blocked.next = reparkInfo(b, "bare");
     s.caps.get(0).runq.remove(blocked);
     Dispatcher.run(blocked);
-    s.ready(blocked);
+    boolean refused = !s.ready(blocked);
+    check(
+        "wake-site: bare ready returns false when BLOCKED",
+        refused,
+        "ready returned true");
     check(
         "wake-site: bare ready leaves BLOCKED",
         blocked.state == FiberState.BLOCKED,
@@ -308,13 +338,14 @@ public final class OwnershipCheck {
   /** O2R-4: ready refuses BLOCKED and does not enqueue. */
   private static void o2r4ReadyOwnerOnly() {
     Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
     StubBlocker b = new StubBlocker();
     Fiber f = s.newFiber(0);
     f.next = reparkInfo(b, "o2r4");
     s.caps.get(0).runq.remove(f);
     Dispatcher.run(f);
     check("O2R-4: parked", f.state == FiberState.BLOCKED, "got " + f.state);
-    s.ready(f);
+    check("O2R-4: ready returns false", !s.ready(f), "ready returned true");
     synchronized (RtsLock.LOCK) {
       check("O2R-4: not enqueued", !s.caps.get(0).runq.contains(f), "on runq");
     }
@@ -800,10 +831,363 @@ public final class OwnershipCheck {
     } catch (Throwable t) {
       stepBoom.set(t);
     }
-    check(
-        "O2T-2: step after arm did not die",
+    check("O2T-2: step after arm did not die",
         stepBoom.get() == null,
         String.valueOf(stepBoom.get()));
+    s4.unbindCarrier(0);
+  }
+
+  /**
+   * O2T-D1: two-thread bindCarrier CAS — second binder always faults (reviewer
+   * observed silent double-binds under volatile read-then-write).
+   */
+  private static final int BIND_CAS_RACES = 2000;
+
+  private static void o2tD1BindCarrierCas() {
+    int okRaces = 0;
+    int silentDouble = 0;
+    int otherBad = 0;
+    for (int i = 0; i < BIND_CAS_RACES; i++) {
+      Scheduler s = new Scheduler(1);
+      CountDownLatch start = new CountDownLatch(1);
+      CountDownLatch bothAttempted = new CountDownLatch(2);
+      CountDownLatch release = new CountDownLatch(1);
+      AtomicInteger successes = new AtomicInteger();
+      AtomicInteger faults = new AtomicInteger();
+      AtomicReference<Throwable> unexpected = new AtomicReference<>();
+      Runnable race =
+          () -> {
+            try {
+              start.await();
+              try {
+                s.bindCarrier(0);
+                successes.incrementAndGet();
+              } catch (IllegalStateException e) {
+                if (e.getMessage() != null && e.getMessage().contains("second carrier")) {
+                  faults.incrementAndGet();
+                } else {
+                  unexpected.compareAndSet(null, e);
+                }
+              }
+              bothAttempted.countDown();
+              // Stay alive until peer has attempted bind (CAS vs dead-thread replace).
+              release.await();
+            } catch (Throwable t) {
+              unexpected.compareAndSet(null, t);
+              bothAttempted.countDown();
+            }
+          };
+      Thread t1 = new Thread(race, "bind-a-" + i);
+      Thread t2 = new Thread(race, "bind-b-" + i);
+      t1.start();
+      t2.start();
+      start.countDown();
+      try {
+        if (!bothAttempted.await(5, TimeUnit.SECONDS)) {
+          otherBad++;
+          release.countDown();
+          t1.join(1000);
+          t2.join(1000);
+          continue;
+        }
+        release.countDown();
+        t1.join(5000);
+        t2.join(5000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        check("O2T-D1: interrupted", false, e.toString());
+        return;
+      }
+      if (t1.isAlive() || t2.isAlive()) {
+        otherBad++;
+        continue;
+      }
+      if (unexpected.get() != null) {
+        otherBad++;
+        continue;
+      }
+      if (successes.get() == 1 && faults.get() == 1) {
+        okRaces++;
+      } else if (successes.get() == 2 && faults.get() == 0) {
+        silentDouble++;
+      } else {
+        otherBad++;
+      }
+    }
+    check(
+        "O2T-D1: every race one bind + one loud fault",
+        okRaces == BIND_CAS_RACES && silentDouble == 0 && otherBad == 0,
+        "ok="
+            + okRaces
+            + "/"
+            + BIND_CAS_RACES
+            + " silentDouble="
+            + silentDouble
+            + " otherBad="
+            + otherBad);
+    System.out.println(
+        "o2t-d1-cas-proof ok="
+            + okRaces
+            + "/"
+            + BIND_CAS_RACES
+            + " silentDouble="
+            + silentDouble
+            + " otherBad="
+            + otherBad);
+  }
+
+  /**
+   * O2T-D2: binding stays across stepCapability; unbound ready refuses loudly;
+   * foreign ready between steps refuses while owner remains bound.
+   */
+  private static void o2tD2LoopBindingAndUnboundReady() {
+    Scheduler s = new Scheduler(1);
+    Fiber idle = s.newFiber(0);
+    idle.next = Stop.frame(0, 0);
+    check("O2T-D2: first step", s.stepCapability(0), "no progress");
+    Thread owner = s.caps.get(0).carrier;
+    check(
+        "O2T-D2: carrier still bound after step",
+        owner == Thread.currentThread(),
+        "carrier=" + owner);
+
+    Fiber readyFiber = s.newFiber(0);
+    readyFiber.state = FiberState.READY;
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(0).runq.remove(readyFiber);
+    }
+    AtomicReference<Throwable> boom = new AtomicReference<>();
+    CountDownLatch done = new CountDownLatch(1);
+    Thread foreign =
+        new Thread(
+            () -> {
+              try {
+                s.ready(readyFiber);
+              } catch (Throwable t) {
+                boom.set(t);
+              } finally {
+                done.countDown();
+              }
+            },
+            "foreign-between-steps");
+    foreign.start();
+    try {
+      check("O2T-D2: foreign between steps joined", done.await(5, TimeUnit.SECONDS), "timeout");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    check("O2T-D2: foreign between steps no throw", boom.get() == null, String.valueOf(boom.get()));
+    synchronized (RtsLock.LOCK) {
+      check(
+          "O2T-D2: foreign between steps not enqueued",
+          !s.caps.get(0).runq.contains(readyFiber),
+          "enqueued");
+    }
+    check(
+        "O2T-D2: foreign refuse traced",
+        s.trace.stream().anyMatch(t -> t.equals("ready-refuse-foreign " + readyFiber.id)),
+        "trace=" + s.trace);
+    check(
+        "O2T-D2: still bound after foreign ready",
+        s.caps.get(0).carrier == Thread.currentThread(),
+        "carrier=" + s.caps.get(0).carrier);
+
+    s.unbindCarrier(0);
+    check("O2T-D2: unbound after unbindCarrier", s.caps.get(0).carrier == null, "still bound");
+
+    Scheduler s2 = new Scheduler(1);
+    Fiber unbound = s2.newFiber(0);
+    unbound.state = FiberState.READY;
+    synchronized (RtsLock.LOCK) {
+      s2.caps.get(0).runq.remove(unbound);
+    }
+    boolean unboundOk = s2.ready(unbound);
+    check("O2T-D2: unbound ready returns false", !unboundOk, "ready returned true");
+    synchronized (RtsLock.LOCK) {
+      check("O2T-D2: unbound ready not enqueued", !s2.caps.get(0).runq.contains(unbound), "enqueued");
+    }
+    check(
+        "O2T-D2: unbound ready refuse traced",
+        s2.trace.stream().anyMatch(t -> t.equals("ready-refuse-unbound " + unbound.id)),
+        "trace=" + s2.trace);
+    System.out.println(
+        "o2t-d2-unbound-ready-refuse evidence=ready-refuse-unbound fiber=" + unbound.id);
+  }
+
+  /**
+   * OT-1: throwTo to a fiber on an unbound capability must post MessageThrowTo
+   * (not sync-deliver+ready). After the owner binds and drains, the target
+   * reaches DONE. P1: single unbound cap. P2: bound cap-0 throws to idle cap-1.
+   * Positive: bound owner same-cap delivers and enqueues.
+   */
+  private static void o2t1ThrowToUnboundPostsAndReachesDone() {
+    // P1: unbound cap — post, then bind+drain+run to DONE.
+    Scheduler s1 = new Scheduler(1);
+    Fiber target1 = s1.newFiber(0);
+    Fiber sender1 = s1.newFiber(0);
+    StubBlocker b1 = new StubBlocker();
+    target1.next = reparkInfo(b1, "ot1-p1");
+    synchronized (RtsLock.LOCK) {
+      s1.caps.get(0).runq.remove(target1);
+      s1.caps.get(0).runq.remove(sender1);
+    }
+    Dispatcher.run(target1);
+    check("OT-1 P1: parked", target1.state == FiberState.BLOCKED, "got " + target1.state);
+    String ack1 = s1.throwTo(sender1, target1, new HsException(HsException.USER, "p1"));
+    check("OT-1 P1: unbound throwTo blocked ack", "blocked".equals(ack1), "ack=" + ack1);
+    check(
+        "OT-1 P1: posted MessageThrowTo",
+        s1.trace.stream().anyMatch(t -> t.startsWith("post MessageThrowTo")),
+        "trace=" + s1.trace);
+    synchronized (RtsLock.LOCK) {
+      check("OT-1 P1: not on runq before drain", !s1.caps.get(0).runq.contains(target1), "on runq");
+      check("OT-1 P1: inbox pending", !s1.caps.get(0).inbox.isEmpty(), "inbox empty");
+    }
+    s1.bindCarrier(0);
+    try {
+      target1.next = Stop.frame(0, 0);
+      s1.runUntilIdle();
+    } finally {
+      s1.unbindCarrier(0);
+    }
+    check("OT-1 P1: target DONE after owner drain", target1.state == FiberState.DONE, "got " + target1.state);
+
+    // P2: bound on cap0, target on unbound cap1.
+    Scheduler s2 = new Scheduler(2);
+    s2.bindCarrier(0);
+    Fiber target2 = s2.newFiber(1);
+    Fiber sender2 = s2.newFiber(0);
+    StubBlocker b2 = new StubBlocker();
+    target2.next = reparkInfo(b2, "ot1-p2");
+    synchronized (RtsLock.LOCK) {
+      s2.caps.get(1).runq.remove(target2);
+      s2.caps.get(0).runq.remove(sender2);
+    }
+    Dispatcher.run(target2);
+    check("OT-1 P2: parked on cap1", target2.state == FiberState.BLOCKED, "got " + target2.state);
+    String ack2 = s2.throwTo(sender2, target2, new HsException(HsException.USER, "p2"));
+    check("OT-1 P2: cross-cap unbound ack blocked", "blocked".equals(ack2), "ack=" + ack2);
+    synchronized (RtsLock.LOCK) {
+      check("OT-1 P2: not on either runq", !s2.caps.get(0).runq.contains(target2)
+          && !s2.caps.get(1).runq.contains(target2), "on runq");
+      check("OT-1 P2: inbox1 pending", !s2.caps.get(1).inbox.isEmpty(), "inbox1 empty");
+    }
+    // Cap0 still bound; step cap1 via runCapabilityLoop (unbinds in finally).
+    target2.next = Stop.frame(0, 0);
+    s2.runCapabilityLoop(
+        1,
+        () -> {
+          for (int i = 0; i < 50; i++) {
+            if (!s2.stepCapability(1) && s2.caps.get(1).inbox.isEmpty()) {
+              break;
+            }
+          }
+        });
+    check("OT-1 P2: target DONE after cap1 drain", target2.state == FiberState.DONE, "got " + target2.state);
+    s2.unbindCarrier(0);
+
+    // Positive: bound owner same-cap delivers and enqueues on runq.
+    Scheduler s3 = new Scheduler(1);
+    s3.bindCarrier(0);
+    try {
+      Fiber target3 = s3.newFiber(0);
+      Fiber sender3 = s3.newFiber(0);
+      StubBlocker b3 = new StubBlocker();
+      target3.next = reparkInfo(b3, "ot1-pos");
+      synchronized (RtsLock.LOCK) {
+        s3.caps.get(0).runq.remove(target3);
+        s3.caps.get(0).runq.remove(sender3);
+      }
+      Dispatcher.run(target3);
+      String ack3 = s3.throwTo(sender3, target3, new HsException(HsException.USER, "pos"));
+      check("OT-1 +: bound throwTo delivered", "delivered".equals(ack3), "ack=" + ack3);
+      synchronized (RtsLock.LOCK) {
+        check("OT-1 +: on runq after deliver", s3.caps.get(0).runq.contains(target3), "missing");
+      }
+      target3.next = Stop.frame(0, 0);
+      s3.runUntilIdle();
+      check("OT-1 +: target DONE", target3.state == FiberState.DONE, "got " + target3.state);
+    } finally {
+      s3.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * OT-2: after a pool loop that uses {@link Scheduler#runCapabilityLoop}, both
+   * caps are unbound before settle; a forgetting loop leaves the cap bound and
+   * a foreign bind faults loudly.
+   */
+  private static void ot2PoolLoopUnbindsInFinally() {
+    Scheduler s = new Scheduler(2);
+    CountDownLatch start = new CountDownLatch(1);
+    AtomicReference<Throwable> boom = new AtomicReference<>();
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      for (int cap = 0; cap < 2; cap++) {
+        final int c = cap;
+        pool.execute(
+            () -> {
+              try {
+                start.await();
+                s.runCapabilityLoop(
+                    c,
+                    () -> {
+                      for (int r = 0; r < 20; r++) {
+                        s.stepCapability(c);
+                      }
+                    });
+              } catch (Throwable t) {
+                boom.compareAndSet(null, t);
+              }
+            });
+      }
+      start.countDown();
+      pool.shutdown();
+      check("OT-2: pool terminated", pool.awaitTermination(30, TimeUnit.SECONDS), "timeout");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      check("OT-2: interrupted", false, e.toString());
+      return;
+    }
+    check("OT-2: no pool exception", boom.get() == null, String.valueOf(boom.get()));
+    check("OT-2: cap0 unbound after loop", s.caps.get(0).carrier == null, "bound");
+    check("OT-2: cap1 unbound after loop", s.caps.get(1).carrier == null, "bound");
+
+    // Negative: forget unbind → foreign bind faults.
+    Scheduler s2 = new Scheduler(1);
+    CountDownLatch bound = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Thread sticky =
+        new Thread(
+            () -> {
+              s2.bindCarrier(0);
+              bound.countDown();
+              try {
+                release.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            },
+            "sticky-owner");
+    sticky.start();
+    try {
+      check("OT-2: sticky bound", bound.await(5, TimeUnit.SECONDS), "timeout");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    boolean faulted = false;
+    try {
+      s2.bindCarrier(0);
+    } catch (IllegalStateException e) {
+      faulted = e.getMessage() != null && e.getMessage().contains("second carrier");
+    }
+    release.countDown();
+    try {
+      sticky.join(5000);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    check("OT-2: foreign bind while sticky faults", faulted, "no second-carrier fault");
   }
 
   /**
@@ -997,6 +1381,9 @@ public final class OwnershipCheck {
       }
       check("O2R-10: taker parked", f.state == FiberState.BLOCKED, "id=" + f.id + " state=" + f.state);
     }
+    // O2T-D2 / OT-2: park phase leaves the main thread bound; release before foreign carriers.
+    s.unbindCarrier(0);
+    s.unbindCarrier(1);
 
     // Phase 2: one put per slot via unqueued putters (never on runq).
     AtomicInteger puts = new AtomicInteger();
@@ -1009,7 +1396,7 @@ public final class OwnershipCheck {
       check("O2R-10: put CONTINUE", st == Abi.CONTINUE, "st=" + st);
     }
 
-    // Phase 3: two carriers step concurrently until idle.
+    // Phase 3: two carriers step concurrently until idle (OT-2: unbind in finally).
     CountDownLatch start = new CountDownLatch(1);
     AtomicReference<Throwable> boom = new AtomicReference<>();
     ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -1020,14 +1407,18 @@ public final class OwnershipCheck {
             () -> {
               try {
                 start.await();
-                for (int r = 0; r < 200; r++) {
-                  if (!s.stepCapability(c)) {
-                    s.caps.get(c).drainInbox();
-                    if (!s.stepCapability(c)) {
-                      Thread.yield();
-                    }
-                  }
-                }
+                s.runCapabilityLoop(
+                    c,
+                    () -> {
+                      for (int r = 0; r < 200; r++) {
+                        if (!s.stepCapability(c)) {
+                          s.caps.get(c).drainInbox();
+                          if (!s.stepCapability(c)) {
+                            Thread.yield();
+                          }
+                        }
+                      }
+                    });
               } catch (Throwable t) {
                 boom.compareAndSet(null, t);
               }
@@ -1042,17 +1433,30 @@ public final class OwnershipCheck {
       return;
     }
     check("O2R-10: no carrier exception", boom.get() == null, String.valueOf(boom.get()));
+    check("O2R-10: cap0 unbound after pool", s.caps.get(0).carrier == null, "still bound");
+    check("O2R-10: cap1 unbound after pool", s.caps.get(1).carrier == null, "still bound");
 
-    // Single-threaded settle.
-    for (int i = 0; i < 200; i++) {
-      s.caps.get(0).drainInbox();
-      s.caps.get(1).drainInbox();
-      boolean a = s.stepCapability(0);
-      boolean b = s.stepCapability(1);
-      if (!a && !b) {
-        break;
-      }
-    }
+    // Single-threaded settle (caps unbound; bind per settle step via stepCapability loop API).
+    s.runCapabilityLoop(
+        0,
+        () -> {
+          for (int i = 0; i < 200; i++) {
+            s.caps.get(0).drainInbox();
+            if (!s.stepCapability(0)) {
+              break;
+            }
+          }
+        });
+    s.runCapabilityLoop(
+        1,
+        () -> {
+          for (int i = 0; i < 200; i++) {
+            s.caps.get(1).drainInbox();
+            if (!s.stepCapability(1)) {
+              break;
+            }
+          }
+        });
 
     Set<Fiber> seen = new HashSet<>();
     int dequeued = 0;

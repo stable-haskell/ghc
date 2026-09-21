@@ -2,16 +2,21 @@
 package ghcjvm.rts;
 
 import java.util.ArrayDeque;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
  * One scheduler capability (Goal 0009/0010). The carrier thread is not semantic.
  *
- * <p><b>Ownership (W1.2 Addition A):</b> at most one carrier thread may run
- * this capability at a time ({@link Scheduler#stepCapability}). A second
- * concurrent carrier breaks the post-park drain safety argument and requires
- * an ADR. {@link #carrier} records that thread when the capability loop starts.
+ * <p><b>Ownership (W1.2 Addition A / O2T-D2):</b> at most one carrier thread may
+ * run this capability at a time. Binding is per capability <em>loop</em>, not per
+ * step: {@link Scheduler#bindCarrier} when the carrier starts running this
+ * capability, {@link Scheduler#unbindCarrier(int)} when it stops; between steps
+ * the binding stays. A second concurrent binder faults loudly (O2T-D1 CAS).
  */
 public final class Capability {
+  private static final AtomicReferenceFieldUpdater<Capability, Thread> CARRIER =
+      AtomicReferenceFieldUpdater.newUpdater(Capability.class, Thread.class, "carrier");
+
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
   /** Per-capability spark deque owned by the scheduler's {@link SparkPool}. */
@@ -24,9 +29,9 @@ public final class Capability {
   final ArrayDeque<Message> inbox = new ArrayDeque<>();
 
   /**
-   * Owning carrier thread for this capability (Addition A / O2T-2). Written when
-   * {@link Scheduler#step} / {@link Scheduler#stepCapability} starts work on
-   * this capability; null until first bind. A second distinct carrier throws.
+   * Owning carrier thread for this capability (Addition A / O2T-D1/D2). Bound for
+   * the capability loop via CAS; null when unbound. A second distinct live
+   * carrier throws. Read/written only through {@link #casBind} / {@link #casUnbind}.
    */
   volatile Thread carrier;
 
@@ -35,6 +40,39 @@ public final class Capability {
 
   public Capability(int id) {
     this.id = id;
+  }
+
+  /**
+   * CAS-bind {@code self} as carrier (O2T-D1). Idempotent when already bound to
+   * {@code self}. Replaces a dead prior carrier. Faults if another live thread
+   * owns this capability.
+   */
+  void casBind(Thread self) {
+    for (;;) {
+      Thread prev = carrier;
+      if (prev == self) {
+        return;
+      }
+      if (prev == null) {
+        if (CARRIER.compareAndSet(this, null, self)) {
+          return;
+        }
+        continue;
+      }
+      if (!prev.isAlive()) {
+        if (CARRIER.compareAndSet(this, prev, self)) {
+          return;
+        }
+        continue;
+      }
+      throw new IllegalStateException(
+          "second carrier for capability " + id + " (Addition A)");
+    }
+  }
+
+  /** Clear carrier when {@code self} still owns it (end of capability loop). */
+  void casUnbind(Thread self) {
+    CARRIER.compareAndSet(this, self, null);
   }
 
   public int runnable() {

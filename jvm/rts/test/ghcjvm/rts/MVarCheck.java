@@ -359,6 +359,9 @@ public final class MVarCheck {
       }
       h.check("nxn: taker parked", f.state == FiberState.BLOCKED, "id=" + f.id + " state=" + f.state);
     }
+    // OT-2 / O2T-D2: park phase leaves the main thread bound; release before carriers.
+    s.unbindCarrier(0);
+    s.unbindCarrier(1);
     for (int i = 0; i < n; i++) {
       String v = "P" + i;
       putValues.add(v);
@@ -379,12 +382,16 @@ public final class MVarCheck {
               () -> {
                 try {
                   await(start);
-                  long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-                  while (System.nanoTime() < deadline && takenValues.size() < n) {
-                    s.stepCapability(c);
-                    s.caps.get(c).drainInbox();
-                    Thread.onSpinWait();
-                  }
+                  s.runCapabilityLoop(
+                      c,
+                      () -> {
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                        while (System.nanoTime() < deadline && takenValues.size() < n) {
+                          s.stepCapability(c);
+                          s.caps.get(c).drainInbox();
+                          Thread.onSpinWait();
+                        }
+                      });
                 } catch (Throwable t) {
                   boom.compareAndSet(null, t);
                 }
@@ -396,12 +403,22 @@ public final class MVarCheck {
     for (Thread t : carriers) {
       join(t);
     }
-    for (int i = 0; i < 200 && takenValues.size() < n; i++) {
-      s.stepCapability(0);
-      s.stepCapability(1);
-      s.caps.get(0).drainInbox();
-      s.caps.get(1).drainInbox();
-    }
+    s.runCapabilityLoop(
+        0,
+        () -> {
+          for (int i = 0; i < 200 && takenValues.size() < n; i++) {
+            s.stepCapability(0);
+            s.caps.get(0).drainInbox();
+          }
+        });
+    s.runCapabilityLoop(
+        1,
+        () -> {
+          for (int i = 0; i < 200 && takenValues.size() < n; i++) {
+            s.stepCapability(1);
+            s.caps.get(1).drainInbox();
+          }
+        });
     h.check("nxn: no throw", boom.get() == null, String.valueOf(boom.get()));
     h.check(
         "nxn: taken multiset == put multiset",

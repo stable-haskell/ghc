@@ -15,11 +15,15 @@ import java.util.List;
  * to run (O2-10). {@link Fiber#park} is the sole {@link Abi#BLOCK} entry for
  * migrated producers; see {@link OwnershipResiduals} for named leftovers.
  *
- * <p><b>Ownership table (Addition A):</b> at most <em>one carrier thread per
- * capability at a time</em>. Wakes are applied only by that owner at named
- * drain points: (1) after a BLOCK return completes; (2) before the next
- * dispatch; (3) at DONE. A second carrier per capability breaks the post-park
- * safety argument and requires an ADR.
+ * <p><b>Ownership table (Addition A / O2T-D2):</b> at most <em>one carrier
+ * thread per capability at a time</em>. Binding is per capability <em>loop</em>,
+ * not per step: {@link #bindCarrier} when the carrier starts running a
+ * capability, {@link #unbindCarrier(int)} when it stops; between steps the
+ * binding stays. {@link #ready} with {@code owner == null} refuses (a fiber is
+ * readied only by a bound owner or through the inbox). Wakes are applied only
+ * by that owner at named drain points: (1) after a BLOCK return completes; (2)
+ * before the next dispatch; (3) at DONE. A second carrier per capability is a
+ * CAS hard fault (O2T-D1).
  *
  * <p>Not Loom. Not one Java thread per fiber. Java interruption is not delivery.
  */
@@ -89,59 +93,96 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Owner-only enqueue of a READY-eligible fiber (Decision 4 / O2T-2).
-   * Package-private: foreign carriers must not call this. Refuses when the
-   * calling thread is not the bound {@link Capability#carrier} for
-   * {@code f.capId}, refuses {@link FiberState#DONE}, and refuses
-   * {@link FiberState#BLOCKED} (live park / live token). Wake enqueue happens
-   * only inside {@link #applyWake} under the lock.
+   * Owner-only enqueue of a READY-eligible fiber (Decision 4 / O2T-2 / O2T-D2 /
+   * OT-1). Package-private: foreign carriers must not call this. Refuses when
+   * no carrier is bound ({@code owner == null}), when the calling thread is not
+   * the bound {@link Capability#carrier} for {@code f.capId}, refuses
+   * {@link FiberState#DONE}, and refuses {@link FiberState#BLOCKED} (live park /
+   * live token). Wake enqueue happens only inside {@link #applyWake} under the
+   * lock (inbox path).
+   *
+   * @return {@code true} if the fiber was enqueued (or already on the run
+   *     queue); {@code false} if the call was refused (loud to the caller —
+   *     not a trace-only side channel)
    */
-  void ready(Fiber f) {
+  boolean ready(Fiber f) {
     synchronized (RtsLock.LOCK) {
       Capability c = caps.get(f.capId);
       Thread owner = c.carrier;
-      if (owner != null && owner != Thread.currentThread()) {
+      if (owner == null) {
+        trace.add("ready-refuse-unbound " + f.id);
+        return false;
+      }
+      if (owner != Thread.currentThread()) {
         trace.add("ready-refuse-foreign " + f.id);
-        return;
+        return false;
       }
       if (f.state == FiberState.DONE) {
         trace.add("ready-refuse-done " + f.id);
-        return;
+        return false;
       }
       if (f.state == FiberState.BLOCKED || f.waitToken != null) {
         trace.add("ready-refuse-blocked " + f.id);
-        return;
+        return false;
       }
       if (enqueueLocked(f)) {
         trace.add("ready " + f.id);
       }
+      return true;
     }
   }
 
   /**
-   * Bind {@link Capability#carrier} for {@code capId} to the current thread
-   * for the duration of one owner-step (Addition A). A second live distinct
-   * carrier for the same capability is a hard fault. Package-visible for
-   * tests that exercise foreign {@link #ready}.
+   * Bind {@link Capability#carrier} for {@code capId} to the current thread for
+   * the capability loop (O2T-D1/D2). CAS (not volatile read-then-write): a
+   * second live distinct carrier for the same capability is a hard fault.
+   * Idempotent when already bound to this thread. Package-visible for tests
+   * and harness loops that bind once then step repeatedly.
    */
   void bindCarrier(int capId) {
     if (capId < 0 || capId >= caps.size()) {
       throw new IllegalArgumentException("capId");
     }
-    Capability c = caps.get(capId);
-    Thread self = Thread.currentThread();
-    Thread prev = c.carrier;
-    if (prev != null && prev != self && prev.isAlive()) {
-      throw new IllegalStateException(
-          "second carrier for capability " + capId + " (Addition A)");
-    }
-    c.carrier = self;
+    caps.get(capId).casBind(Thread.currentThread());
   }
 
-  /** Clear carrier if {@code self} still owns it (end of owner-step). */
+  /**
+   * Clear carrier for {@code capId} when the current thread still owns it (end
+   * of capability loop / O2T-D2 / OT-2). Package-visible for harness loops —
+   * every pool/carrier loop must call this in {@code finally}.
+   */
+  void unbindCarrier(int capId) {
+    if (capId < 0 || capId >= caps.size()) {
+      throw new IllegalArgumentException("capId");
+    }
+    caps.get(capId).casUnbind(Thread.currentThread());
+  }
+
+  /** Clear carrier if {@code self} still owns it. */
   private void unbindCarrier(Capability c, Thread self) {
-    if (c.carrier == self) {
-      c.carrier = null;
+    c.casUnbind(self);
+  }
+
+  /** Release any other capabilities still held by {@code self} (RR move). */
+  private void unbindOtherCaps(Capability keep, Thread self) {
+    for (Capability c : caps) {
+      if (c != keep) {
+        c.casUnbind(self);
+      }
+    }
+  }
+
+  /**
+   * Bind {@code capId}, run {@code body}, always unbind in {@code finally}
+   * (OT-2). Preferred entry for pool/carrier loops so a forgotten unbind
+   * cannot leave a live pooled thread as the stuck owner.
+   */
+  void runCapabilityLoop(int capId, Runnable body) {
+    bindCarrier(capId);
+    try {
+      body.run();
+    } finally {
+      unbindCarrier(capId);
     }
   }
 
@@ -290,12 +331,20 @@ public final class Scheduler implements Waker {
     }
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
-      ready(target);
+      if (!ready(target)) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("ready-refuse-after-throwto-msg " + target.id);
+        }
+      }
     } else if (AsyncHarness.deliverable(target)) {
       boolean wasBlocked = target.blockedOn != null;
       int st = async.tryDeliver(target, "throwto-msg");
       if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
-        ready(target);
+        if (!ready(target)) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-after-throwto-msg " + target.id);
+          }
+        }
       }
     }
     synchronized (RtsLock.LOCK) {
@@ -414,7 +463,11 @@ public final class Scheduler implements Waker {
     // Named drain: after a BLOCK return completes (and before next dispatch).
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {
-      ready(f);
+      if (!ready(f)) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("ready-refuse-yield " + f.id);
+        }
+      }
       synchronized (RtsLock.LOCK) {
         trace.add("yield " + f.id);
       }
@@ -444,9 +497,12 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Run one runnable fiber on {@code capId} only (Addition A / O2R-10). One
-   * carrier must own this capability; do not call concurrently for the same
-   * {@code capId}. Sequences the same phases as {@link #step()}.
+   * Run one runnable fiber on {@code capId} only (Addition A / O2R-10 / O2T-D2).
+   * Binds the current thread as carrier for the capability <em>loop</em> and
+   * leaves the binding in place after return (unbind via {@link #unbindCarrier(int)}
+   * when the loop stops — OT-2). Releases any other capability this thread still
+   * holds before binding. Do not call concurrently for the same {@code capId}.
+   * Sequences the same phases as {@link #step()}.
    *
    * @return true if a fiber was dispatched or a pending STM retry reblocked
    */
@@ -459,15 +515,69 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(capId);
     Thread self = Thread.currentThread();
+    unbindOtherCaps(c, self);
     bindCarrier(capId);
-    try {
-      pollIngress();
-      // Named drain: before the next dispatch.
+    pollIngress();
+    // Named drain: before the next dispatch.
+    drainOwnerInbox(c);
+    Fiber f = takeNext(c);
+    if (f == null) {
+      return false;
+    }
+    synchronized (RtsLock.LOCK) {
+      trace.add("run " + f.id + " cap=" + c.id);
+    }
+    StmTxn.Outcome resumed = resumeStm(f);
+    if (resumed == StmTxn.Outcome.RETRY) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("block " + f.id);
+      }
+      return true;
+    }
+    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+      if (!ready(f)) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("ready-refuse-stm " + f.id);
+        }
+      }
+      return true;
+    }
+    runOne(c, f);
+    return true;
+  }
+
+  /**
+   * Run one runnable fiber to its next scheduler status (round-robin over
+   * capabilities). Returns false when every run queue is empty.
+   *
+   * <p>Owner-step phases (task item 8 / WE-17): {@link #pollIngress},
+   * {@link #drainOwnerInbox}, {@link #takeNext}, {@link #resumeStm},
+   * {@link #runOne}. Production {@code step} is the primary caller.
+   *
+   * <p>O2T-D2: binding stays across successful steps on the same capability;
+   * empty caps unbind before the RR continues; other caps held by this thread
+   * are released before binding the next. A later {@code step()} from a
+   * different live thread while this one remains bound faults (OT-5).
+   */
+  public boolean step() {
+    if (stopped) {
+      return false;
+    }
+    pollIngress();
+    Thread self = Thread.currentThread();
+    for (int i = 0; i < caps.size(); i++) {
+      int idx = (rr + i) % caps.size();
+      Capability c = caps.get(idx);
+      unbindOtherCaps(c, self);
+      bindCarrier(c.id);
+      // O2-10: owner-only drain — this capability only.
       drainOwnerInbox(c);
       Fiber f = takeNext(c);
       if (f == null) {
-        return false;
+        unbindCarrier(c, self);
+        continue;
       }
+      rr = (idx + 1) % caps.size();
       synchronized (RtsLock.LOCK) {
         trace.add("run " + f.id + " cap=" + c.id);
       }
@@ -479,61 +589,15 @@ public final class Scheduler implements Waker {
         return true;
       }
       if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
-        ready(f);
+        if (!ready(f)) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-stm " + f.id);
+          }
+        }
         return true;
       }
       runOne(c, f);
       return true;
-    } finally {
-      unbindCarrier(c, self);
-    }
-  }
-
-  /**
-   * Run one runnable fiber to its next scheduler status (round-robin over
-   * capabilities). Returns false when every run queue is empty.
-   *
-   * <p>Owner-step phases (task item 8 / WE-17): {@link #pollIngress},
-   * {@link #drainOwnerInbox}, {@link #takeNext}, {@link #resumeStm},
-   * {@link #runOne}. Production {@code step} is the primary caller.
-   */
-  public boolean step() {
-    if (stopped) {
-      return false;
-    }
-    pollIngress();
-    for (int i = 0; i < caps.size(); i++) {
-      int idx = (rr + i) % caps.size();
-      Capability c = caps.get(idx);
-      Thread self = Thread.currentThread();
-      bindCarrier(c.id);
-      try {
-        // O2-10: owner-only drain — this capability only.
-        drainOwnerInbox(c);
-        Fiber f = takeNext(c);
-        if (f == null) {
-          continue;
-        }
-        rr = (idx + 1) % caps.size();
-        synchronized (RtsLock.LOCK) {
-          trace.add("run " + f.id + " cap=" + c.id);
-        }
-        StmTxn.Outcome resumed = resumeStm(f);
-        if (resumed == StmTxn.Outcome.RETRY) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("block " + f.id);
-          }
-          return true;
-        }
-        if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
-          ready(f);
-          return true;
-        }
-        runOne(c, f);
-        return true;
-      } finally {
-        unbindCarrier(c, self);
-      }
     }
     return false;
   }
@@ -550,8 +614,11 @@ public final class Scheduler implements Waker {
   /**
    * Synchronous throwTo. Residual delivery mechanics: see
    * {@link OwnershipResiduals} (W1.6). Must not bypass {@link #ready}'s owner
-   * check (O2T-2): when the caller is not the bound carrier, enqueue happens
-   * only via {@link #postToOwner} → owner {@link #applyThrowToMessage}.
+   * check (O2T-2 / OT-1): when the target capability has no bound carrier, or
+   * the caller is not that carrier, enqueue happens only via
+   * {@link #postToOwner} → owner {@link #applyThrowToMessage} (inbox until the
+   * owner binds and drains). Never sync-deliver then {@link #ready} on an
+   * unbound cap — that strands READY off every run queue.
    */
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
     AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
@@ -564,9 +631,10 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(target.capId);
     Thread owner = c.carrier;
-    boolean onOwner = owner == null || owner == Thread.currentThread();
+    // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
+    boolean onOwner = owner != null && owner == Thread.currentThread();
     if (!onOwner) {
-      // Foreign carrier: do not call ready(); owner applies at next drain.
+      // Foreign or unbound: do not call ready(); owner applies at next drain.
       postToOwner(target, new MessageThrowTo(target, sender, ex, true));
       sender.blockedOn = target;
       synchronized (RtsLock.LOCK) {
@@ -579,7 +647,11 @@ public final class Scheduler implements Waker {
       int st = async.tryDeliver(target, "throwto");
       if (st == Abi.RAISE) {
         if (wasBlocked || target.blockedOn == null) {
-          ready(target);
+          if (!ready(target)) {
+            // Bound owner refused — loud; do not silently strand.
+            throw new IllegalStateException(
+                "ready refused after throwTo deliver fiber=" + target.id);
+          }
         }
         AsyncReq raised = async.lastRaised();
         Fiber acked = raised != null && raised.sender != null ? raised.sender : null;
