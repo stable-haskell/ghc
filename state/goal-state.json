@@ -158,7 +158,7 @@
       ],
       "goal_file": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
       "prompt_file": "goal-prompts/0010-stm-sparks-timers-nio-bound-threads.goal",
-      "completion_commit": "7f2b46c4",
+      "completion_commit": "9060cffe",
       "artifact_manifest": "oracle/0010/AC-STATUS.md",
       "updated_at": "2026-09-21"
     },
