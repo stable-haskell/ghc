@@ -4,9 +4,10 @@
 
 Fail closed when the pinned ``primops.txt.pp`` is absent or hash-mismatched.
 When present, regenerates into a temporary directory and requires byte-identical
-outputs against ``primops/generated/``. Also checks that the 240 names in
+outputs against ``primops/generated/``. Also checks that the implemented names in
 ``primops/implemented-names.txt`` map exactly onto table rows with matching
-operand/result arity from ``primops/implemented-specs.tsv``.
+operand/result arity from ``primops/implemented-specs.tsv``, compared under the
+STG saturation rule in ``generate_primops.stg_call_arity`` (X10R-1).
 """
 from __future__ import annotations
 
@@ -53,8 +54,8 @@ def load_specs() -> dict[str, tuple[int, int]]:
             continue
         name, arity, results = line.split("\t")
         out[name] = (int(arity), int(results))
-    if len(out) != 240:
-        die(f"expected 240 implemented specs, found {len(out)}")
+    if len(out) != gen.IMPLEMENTED_COUNT:
+        die(f"expected {gen.IMPLEMENTED_COUNT} implemented specs, found {len(out)}")
     return out
 
 
@@ -82,21 +83,30 @@ def check_mapping(table_path: Path) -> None:
         # Prefer a non-vector row when duplicate external names exist.
         candidates = by_name[name]
         row = next((r for r in candidates if r.get("vector") in ("[]", "", None)), candidates[0])
-        got = (len(row["operand_reps"]), len(row["result_reps"]))
+        # X10R-1: compare Spec to table under the saturation rule, not raw type arity.
+        call_ops, call_res = gen.stg_call_arity(row["operand_reps"], row["result_reps"])
+        got = (len(call_ops), len(call_res))
         if got != specs[name]:
-            arity_mismatches.append(f"{name}: table={got} Primops.java={specs[name]} sig={row['type_sig']}")
+            type_got = (len(row["operand_reps"]), len(row["result_reps"]))
+            arity_mismatches.append(
+                f"{name}: table+rule={got} (type={type_got}) "
+                f"Primops.java={specs[name]} sig={row['type_sig']}"
+            )
         if not row["implemented"]:
             arity_mismatches.append(f"{name}: implemented flag false in table")
     if arity_mismatches:
         die("arity/mapping mismatches:\n  " + "\n  ".join(arity_mismatches[:20]))
-    # Exactly 240 distinct implemented names flagged in the table.
+    # Exactly IMPLEMENTED_COUNT distinct implemented names flagged in the table.
     flagged = {r["name"] for r in rows if r["implemented"]}
     if flagged != names:
         die(
             "implemented flags disagree with implemented-names.txt: "
             f"extra={sorted(flagged - names)[:5]} missing={sorted(names - flagged)[:5]}"
         )
-    print("check_primops: 240 implemented names map exactly (arity/results match Primops.java)")
+    print(
+        f"check_primops: {gen.IMPLEMENTED_COUNT} implemented names map exactly "
+        "(table+saturation-rule arity/results match Primops.java)"
+    )
 
 
 def check_regen(tmpdir: Path) -> None:
@@ -124,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--mapping-only",
         action="store_true",
-        help="only check the 240-name mapping (still requires table.jsonl)",
+        help=f"only check the {gen.IMPLEMENTED_COUNT}-name mapping (still requires table.jsonl)",
     )
     args = parser.parse_args(argv)
 

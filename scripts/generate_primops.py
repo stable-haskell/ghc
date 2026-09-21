@@ -556,6 +556,71 @@ def parse_type_sig(sig: str) -> tuple[list[str], list[str]]:
     return operands, results
 
 
+def unwrap_parens(rep: str) -> str:
+    """Strip balanced outer ``(...)`` wrappers; leave ``(# ... #)`` alone."""
+    r = normalize_rep(rep)
+    while r.startswith("(") and not r.startswith("(#") and r.endswith(")"):
+        depth = 0
+        end = -1
+        i = 0
+        while i < len(r):
+            if r.startswith("(#", i):
+                depth += 1
+                i += 2
+                continue
+            if r.startswith("#)", i):
+                depth = max(0, depth - 1)
+                i += 2
+                continue
+            ch = r[i]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+            i += 1
+        if end != len(r) - 1:
+            break
+        r = r[1:-1].strip()
+    return r
+
+
+def stg_call_arity(
+    operand_reps: list[str], result_reps: list[str]
+) -> tuple[list[str], list[str]]:
+    """W1.10 / X10R-1 saturation rule — single definition.
+
+    ``primops.txt.pp`` / ``table.jsonl`` store *declared type* arity. Some
+    exception-family rows (``maskAsyncExceptions#`` and siblings) declare a
+    result that is itself ``State# s -> (# State# s, a #)``. GHC STG saturates
+    that application at the call site:
+
+    - call arity = type arity + one ``State#``
+    - call results = flattened unboxed-tuple result of that function
+
+    ``Primops.Spec`` and ``implemented-specs.tsv`` record the saturated STG
+    call shape. Both levels are correct; this rule is the only reconciliation
+    used by ``scripts/check_primops.py`` and the compiler TABLE×Spec gate.
+    """
+    ops = [normalize_rep(x) for x in operand_reps]
+    res = [normalize_rep(x) for x in result_reps]
+    if len(res) != 1:
+        return ops, res
+    fn = unwrap_parens(res[0])
+    if "->" not in fn:
+        return ops, res
+    fn_ops, fn_res = parse_type_sig(fn)
+    if len(fn_ops) != 1 or not normalize_rep(fn_ops[0]).startswith("State#"):
+        return ops, res
+    return ops + [normalize_rep(fn_ops[0])], list(fn_res)
+
+
+# Distinct names in Primops.java / implemented-names.txt (W1.10 = 240 + 7).
+IMPLEMENTED_COUNT = 247
+
+
 def extract_type_and_attrs(body_lines: list[str]) -> tuple[str, str, dict[str, str]]:
     """Return (category_maybe_empty, type_sig, attrs) from a primop block body."""
     text = "\n".join(strip_line_comment(l) for l in body_lines)
@@ -888,8 +953,8 @@ def load_implemented() -> set[str]:
     if not IMPLEMENTED_NAMES_PATH.is_file():
         die(f"missing {IMPLEMENTED_NAMES_PATH}")
     names = [ln.strip() for ln in IMPLEMENTED_NAMES_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    if len(names) != 240:
-        die(f"expected 240 implemented names, found {len(names)}")
+    if len(names) != IMPLEMENTED_COUNT:
+        die(f"expected {IMPLEMENTED_COUNT} implemented names, found {len(names)}")
     return set(names)
 
 
@@ -1219,8 +1284,11 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     impl_rows = [r for r in rows if r.implemented]
     # Duplicate external names: implemented flag is by name, so both rows mark implemented.
     # Count distinct implemented names.
-    if len({r.name for r in impl_rows}) != 240:
-        die(f"expected 240 distinct implemented names in table, got {len({r.name for r in impl_rows})}")
+    if len({r.name for r in impl_rows}) != IMPLEMENTED_COUNT:
+        die(
+            f"expected {IMPLEMENTED_COUNT} distinct implemented names in table, "
+            f"got {len({r.name for r in impl_rows})}"
+        )
 
     write_table(rows, out_dir)
     write_compiler_stubs(rows, out_dir / "compiler-stubs")

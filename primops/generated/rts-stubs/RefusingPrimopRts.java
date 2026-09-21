@@ -402,16 +402,9 @@ public final class RefusingPrimopRts {
     s.add("atomicModifyMutVar2#");
     s.add("atomicModifyMutVar_#");
     s.add("casMutVar#");
-    s.add("catch#");
-    s.add("raise#");
     s.add("raiseUnderflow#");
     s.add("raiseOverflow#");
     s.add("raiseDivZero#");
-    s.add("raiseIO#");
-    s.add("maskAsyncExceptions#");
-    s.add("maskUninterruptible#");
-    s.add("unmaskAsyncExceptions#");
-    s.add("getMaskingState#");
     s.add("newPromptTag#");
     s.add("prompt#");
     s.add("control0#");

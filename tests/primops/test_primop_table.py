@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""W0.5 primop table: regeneration gate and 240-name mapping."""
+"""W0.5 primop table: regeneration gate and implemented-name mapping."""
 from __future__ import annotations
 
 import json

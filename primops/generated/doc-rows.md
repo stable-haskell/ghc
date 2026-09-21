@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 240. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
+Rows: 765. Implemented: 247. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -635,16 +635,16 @@ Rows: 765. Implemented: 240. CanFail: 112. can_fail_warning: 190. Target-defined
 | 626 | `atomicModifyMutVar2#` | `MutVar# s a, (a -> c), State# s` | `State# s, a, c` | N | — | ReadWriteEffect | N | N | Mutable variables |
 | 627 | `atomicModifyMutVar_#` | `MutVar# s a, (a -> a), State# s` | `State# s, a, a` | N | — | ReadWriteEffect | N | N | Mutable variables |
 | 628 | `casMutVar#` | `MutVar# s a_levpoly, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 629 | `catch#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #) ), (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ), State# RealWorld` | `State# RealWorld, a_reppoly` | N | — | ReadWriteEffect | N | N | Exceptions |
-| 630 | `raise#` | `a_levpoly` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
+| 629 | `catch#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #) ), (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ), State# RealWorld` | `State# RealWorld, a_reppoly` | N | — | ReadWriteEffect | N | Y | Exceptions |
+| 630 | `raise#` | `a_levpoly` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
 | 631 | `raiseUnderflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
 | 632 | `raiseOverflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
 | 633 | `raiseDivZero#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
-| 634 | `raiseIO#` | `a_levpoly, State# RealWorld` | `State# RealWorld, b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
-| 635 | `maskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | N | Exceptions |
-| 636 | `maskUninterruptible#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | N | Exceptions |
-| 637 | `unmaskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | N | Exceptions |
-| 638 | `getMaskingState#` | `State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | N | Exceptions |
+| 634 | `raiseIO#` | `a_levpoly, State# RealWorld` | `State# RealWorld, b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
+| 635 | `maskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
+| 636 | `maskUninterruptible#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
+| 637 | `unmaskAsyncExceptions#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #))` | N | — | ReadWriteEffect | N | Y | Exceptions |
+| 638 | `getMaskingState#` | `State# RealWorld` | `State# RealWorld, Int#` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 639 | `newPromptTag#` | `State# RealWorld` | `State# RealWorld, PromptTag# a` | N | — | ReadWriteEffect | N | N | Continuations |
 | 640 | `prompt#` | `PromptTag# a, (State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Continuations |
 | 641 | `control0#` | `PromptTag# a, (((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, b_reppoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Continuations |

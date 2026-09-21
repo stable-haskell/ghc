@@ -400,16 +400,9 @@ UNIMPLEMENTED = [
     "atomicModifyMutVar2#",
     "atomicModifyMutVar_#",
     "casMutVar#",
-    "catch#",
-    "raise#",
     "raiseUnderflow#",
     "raiseOverflow#",
     "raiseDivZero#",
-    "raiseIO#",
-    "maskAsyncExceptions#",
-    "maskUninterruptible#",
-    "unmaskAsyncExceptions#",
-    "getMaskingState#",
     "newPromptTag#",
     "prompt#",
     "control0#",
@@ -539,7 +532,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 522)
+        self.assertEqual(len(UNIMPLEMENTED), 515)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2869,18 +2862,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_catch_(self) -> None:
-        self.fail(
-            'primop catch# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_raise_(self) -> None:
-        self.fail(
-            'primop raise# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_raiseUnderflow_(self) -> None:
         self.fail(
             'primop raiseUnderflow# still lacks differential evidence; '
@@ -2896,36 +2877,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_raiseDivZero_(self) -> None:
         self.fail(
             'primop raiseDivZero# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_raiseIO_(self) -> None:
-        self.fail(
-            'primop raiseIO# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_maskAsyncExceptions_(self) -> None:
-        self.fail(
-            'primop maskAsyncExceptions# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_maskUninterruptible_(self) -> None:
-        self.fail(
-            'primop maskUninterruptible# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unmaskAsyncExceptions_(self) -> None:
-        self.fail(
-            'primop unmaskAsyncExceptions# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_getMaskingState_(self) -> None:
-        self.fail(
-            'primop getMaskingState# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
