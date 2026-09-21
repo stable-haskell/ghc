@@ -1,0 +1,6 @@
+test_builds_verifies_and_matches_native (__main__.RecursiveEscapingFun) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 1.812s
+
+OK

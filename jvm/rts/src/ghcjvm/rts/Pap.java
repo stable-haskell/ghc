@@ -30,20 +30,47 @@ public final class Pap {
   public final int arityLeft;
 
   public Pap(Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    this(info, fun, words, refs, argReps, arityLeft, true);
+  }
+
+  /**
+   * Construct a PAP over caller-owned env arrays whose <em>elements</em> may
+   * still be filled before the PAP escapes (recursive escaping local fun
+   * values). The array <em>references</em> are final (ADR 0013 §3); only
+   * slots are written, and codegen must complete every {@code aastore}/{@code
+   * lastore}/{@code bastore} before the PAP is published beyond the
+   * constructing carrier.
+   */
+  public static Pap sharingEnv(
+      Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
+    return new Pap(info, fun, words, refs, argReps, arityLeft, false);
+  }
+
+  private Pap(
+      Info info,
+      Info fun,
+      long[] words,
+      Object[] refs,
+      byte[] argReps,
+      int arityLeft,
+      boolean cloneArrays) {
     if (info == null || info.kind != Abi.PAP) {
       throw new IllegalArgumentException("PAP requires a PAP Info");
     }
     if (fun == null || fun.kind != Abi.FUNCTION || arityLeft < 0) {
       throw new IllegalArgumentException("PAP fun must be a FUNCTION Info with non-negative arityLeft");
     }
+    if (argReps == null || words == null || refs == null) {
+      throw new IllegalArgumentException("PAP requires non-null env arrays");
+    }
     if (argReps.length != words.length + refs.length) {
       throw new IllegalArgumentException("argReps length must equal words+refs");
     }
     this.info = info;
     this.fun = fun;
-    this.words = words.clone();
-    this.refs = refs.clone();
-    this.argReps = argReps.clone();
+    this.words = cloneArrays ? words.clone() : words;
+    this.refs = cloneArrays ? refs.clone() : refs;
+    this.argReps = cloneArrays ? argReps.clone() : argReps;
     this.arityLeft = arityLeft;
   }
 

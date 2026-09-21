@@ -87,6 +87,16 @@ final class Codegen {
   static final MethodTypeDesc MT_PAP_INIT =
       MethodTypeDesc.of(CD_void, CD_INFO, CD_INFO, CD_long.arrayType(), CD_OBJECT_ARR,
           java.lang.constant.ConstantDescs.CD_byte.arrayType(), CD_int);
+  /** Recursive group: Pap over shared env arrays (elements filled after ctor). */
+  static final MethodTypeDesc MT_PAP_SHARING_ENV =
+      MethodTypeDesc.of(
+          CD_PAP,
+          CD_INFO,
+          CD_INFO,
+          CD_long.arrayType(),
+          CD_OBJECT_ARR,
+          java.lang.constant.ConstantDescs.CD_byte.arrayType(),
+          CD_int);
   static final MethodTypeDesc MT_PAP_OF_FUNCTION = MethodTypeDesc.of(CD_PAP, CD_INFO);
   static final MethodTypeDesc MT_PAP_DESCRIPTOR = MethodTypeDesc.of(CD_INFO, CD_String);
   static final MethodTypeDesc MT_APPLY_WORD =
@@ -793,6 +803,34 @@ final class Codegen {
       withFree.add(new FunPlan(p.bind(), p.spec(), p.slot(), List.copyOf(free)));
     }
     plans = withFree;
+    // Phase 1 (CG-1): allocate shared env arrays and construct every Pap over
+    // those final array references before any free-ref aload of a sibling.
+    for (FunPlan p : plans) {
+      int nw = 0;
+      int nr = 0;
+      for (Ident v : p.free()) {
+        if (m.locals.get(v.key()).ref()) {
+          nr++;
+        } else {
+          nw++;
+        }
+      }
+      int arityLeft = laneCounts(((Closure) p.bind().rhs()).args())[0]
+          + laneCounts(((Closure) p.bind().rhs()).args())[1];
+      CodeBuilder cb = m.cb;
+      cb.ldc(p.bind().binder().id().pretty() + "/pap");
+      cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
+      infoLoad(p.spec().label).accept(cb);
+      cb.ldc(nw);
+      cb.newarray(java.lang.classfile.TypeKind.LONG);
+      cb.ldc(nr);
+      cb.anewarray(CD_Object);
+      cb.ldc(nw + nr);
+      cb.newarray(java.lang.classfile.TypeKind.BYTE);
+      cb.ldc(arityLeft);
+      cb.invokestatic(CD_PAP, "sharingEnv", MT_PAP_SHARING_ENV);
+      cb.astore(p.slot().slot());
+    }
     LocalFunctions known = m.known;
     Map<String, LocalFn> fnsForBody = new HashMap<>(m.fns);
     for (FunPlan p : plans) {
@@ -830,7 +868,7 @@ final class Codegen {
         }
         expr(cl.body(), new Tail(), fm);
       });
-      // Allocate Pap(funInfo, free words/refs, arityLeft = formals).
+      // Phase 2: fill shared env array elements (siblings already in slots).
       CodeBuilder cb = m.cb;
       List<Ident> words = new ArrayList<>();
       List<Ident> refs = new ArrayList<>();
@@ -844,39 +882,27 @@ final class Codegen {
           reps.add(Abi.REP_INT);
         }
       }
-      int arityLeft = laneCounts(formals)[0] + laneCounts(formals)[1];
-      cb.new_(CD_PAP);
-      cb.dup();
-      cb.ldc(p.bind().binder().id().pretty() + "/pap");
-      cb.invokestatic(CD_PAP, "descriptor", MT_PAP_DESCRIPTOR);
-      infoLoad(spec.label).accept(cb);
-      cb.ldc(words.size());
-      cb.newarray(java.lang.classfile.TypeKind.LONG);
       for (int i = 0; i < words.size(); i++) {
-        cb.dup();
+        cb.aload(p.slot().slot());
+        cb.getfield(CD_PAP, "words", CD_long.arrayType());
         cb.ldc(i);
         cb.lload(envLocals.get(words.get(i).key()).slot());
         cb.lastore();
       }
-      cb.ldc(refs.size());
-      cb.anewarray(CD_Object);
       for (int i = 0; i < refs.size(); i++) {
-        cb.dup();
+        cb.aload(p.slot().slot());
+        cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
         cb.ldc(i);
         cb.aload(envLocals.get(refs.get(i).key()).slot());
         cb.aastore();
       }
-      cb.ldc(reps.size());
-      cb.newarray(java.lang.classfile.TypeKind.BYTE);
       for (int i = 0; i < reps.size(); i++) {
-        cb.dup();
+        cb.aload(p.slot().slot());
+        cb.getfield(CD_PAP, "argReps", java.lang.constant.ConstantDescs.CD_byte.arrayType());
         cb.ldc(i);
         cb.ldc((int) reps.get(i));
         cb.bastore();
       }
-      cb.ldc(arityLeft);
-      cb.invokespecial(CD_PAP, "<init>", MT_PAP_INIT);
-      cb.astore(p.slot().slot());
     }
   }
 

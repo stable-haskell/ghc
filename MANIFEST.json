@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10075,
+  "file_count": 10078,
   "files": [
     {
       "path": ".envrc",
@@ -2171,8 +2171,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 83507,
-      "sha256": "a23329c7d5f75e1695c4d47c1391d01a5c2f2d3e6848c62f726f9d50b8adc1e7"
+      "bytes": 84538,
+      "sha256": "e337421156153888b35c2a2018be712160347169b07c57cc4ef5235be77b5e37"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2356,8 +2356,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
-      "bytes": 4974,
-      "sha256": "dcfc8c0f059e12b0a5a5f49c712e1b9d9c2dd62b08bf023764fe43173c24575c"
+      "bytes": 6022,
+      "sha256": "52e76b809d77bcf65164ca08c4b4343fd61bd2a1ddca34452f56f57195043903"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ProfileFrame.java",
@@ -2636,8 +2636,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md",
-      "bytes": 610,
-      "sha256": "8d4658d27b5442a44db696cb073a37019cbfe46d07441bb62785b74a324a749c"
+      "bytes": 938,
+      "sha256": "c6e9177c2d20b1eaab38844b1b0766f965b84d359c909b9f00033d9d92e25120"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/ARGS",
@@ -2663,6 +2663,16 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out",
       "bytes": 2,
       "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt",
+      "bytes": 176,
+      "sha256": "da04a4fd0a2a5c52be8ccb5ff368b2acec269d7ad526d54faf175c6028fcd014"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail.txt",
+      "bytes": 2696,
+      "sha256": "2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md",
@@ -48978,6 +48988,11 @@
       "path": "tests/foundation/test_validate_handoff_walk.py",
       "bytes": 9362,
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
+    },
+    {
+      "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
+      "bytes": 3161,
+      "sha256": "9da05a6678ab7bcdd1f843f7726dcbb4ee0e4ea73276c1cbe46431d2cf02d442"
     },
     {
       "path": "tests/goal0005/SandboxProbe.java",

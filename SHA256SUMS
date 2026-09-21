@@ -431,7 +431,7 @@ db414aab84acea5dc8532be566d95fc45f9df7547afb407afb8578a98b68b0e8  jstg2/test_dep
 a61a705dba93af7db3fc9b1f3936d09c17aaa36caaccfaf7c848d706e03d209a  jstg2/test_independence.py
 356f7e4300bcfefb53d7d3143034269fc0103adf9b56acfc55df1fbf093d5c93  jstg2/validate.py
 8f4e105da0885cda20f6a7deb82e633fdc3ecb9f59fa4347fa402b5a3c28f474  jvm/compiler/src/ghcjvm/compiler/Admission.java
-a23329c7d5f75e1695c4d47c1391d01a5c2f2d3e6848c62f726f9d50b8adc1e7  jvm/compiler/src/ghcjvm/compiler/Codegen.java
+e337421156153888b35c2a2018be712160347169b07c57cc4ef5235be77b5e37  jvm/compiler/src/ghcjvm/compiler/Codegen.java
 50a4cada1fb2582510206c422e30923725cabb7847afe678ad97a92fdde02603  jvm/compiler/src/ghcjvm/compiler/Jstg.java
 c8e7a35a307b6369c607fe82eea3363fea0964ed41043493fcefbe46b71c54a2  jvm/compiler/src/ghcjvm/compiler/LocalFunctions.java
 82ab2d9cdcc3702f7b917310cbd9dc2982f48a4f0e16aa8b11e7b8984e3671ce  jvm/compiler/src/ghcjvm/compiler/Main.java
@@ -468,7 +468,7 @@ e218388118548ba5a1fe9f03186d8ec1f48c3418d5d14b12b9a26f4296b68e58  jvm/rts/src/gh
 a51dd8612c54a71f28edb754514c2da502c168990d9100910f7188546a8dd7bc  jvm/rts/src/ghcjvm/rts/MutVar.java
 420827bd4852d6c3f4046f08cfddf3a1ba8879d448da7271c43449aa82e05f75  jvm/rts/src/ghcjvm/rts/NativeSegment.java
 6567f80f3ec9780e512f42a16081a12c1db70aa0b5bff9454cfed02690944763  jvm/rts/src/ghcjvm/rts/NioWait.java
-dcfc8c0f059e12b0a5a5f49c712e1b9d9c2dd62b08bf023764fe43173c24575c  jvm/rts/src/ghcjvm/rts/Pap.java
+52e76b809d77bcf65164ca08c4b4343fd61bd2a1ddca34452f56f57195043903  jvm/rts/src/ghcjvm/rts/Pap.java
 efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73  jvm/rts/src/ghcjvm/rts/ProfileFrame.java
 d2554e2e3b7766aa012225ec3d4e7f37ca40f598837d3a41119043ba22a21ffc  jvm/rts/src/ghcjvm/rts/Scheduler.java
 7bbc4ca8fd7ba29a181dfafe0f49b06a67e5137e127a117c1acc654908fc3543  jvm/rts/src/ghcjvm/rts/SparkPool.java
@@ -524,12 +524,14 @@ bd2d498a678b8eda41154f3b2c9b6ff2b35c9907fa81e164274f1ebd9b22480e  oracle/0000/ev
 bdeac931b43d898cbce874bb7782921c0dc7947f2f0f9bb5132719385736bc22  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-2.txt
 7a5b39ab5ff85e1ed4f2db8c46b4af32e6bf50319000e6d357973ba1435f9e5b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-CC-MM.txt
 8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt
-8d4658d27b5442a44db696cb073a37019cbfe46d07441bb62785b74a324a749c  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md
+c6e9177c2d20b1eaab38844b1b0766f965b84d359c909b9f00033d9d92e25120  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md
 1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/ARGS
 015fbe3577693f1540a76a9b765a505331de4d2f3189084af2a63a3414f2b67d  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/Main.hs
 297a32e622a331c06b997f3d9114a4c7d961ee802fbbe4a7fc5a14bc59039336  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/RecMutCapture.hs
 1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O0.out
 1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out
+da04a4fd0a2a5c52be8ccb5ff368b2acec269d7ad526d54faf175c6028fcd014  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt
+2cfde958999f47ae1c24a8faaf912b40bf7880faf65860636c3f41fc66520eff  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/parent-fail.txt
 9d2a396f8319e2bdf902f2235ff92c386deca0a5c4ee7867dc37c082c9184c74  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md
 aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt
 ae71faef9692653030157910d798b05f25a8ac93a332114e7a9849a8f7f6c700  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/NOTES.md
@@ -9793,6 +9795,7 @@ d07e066390d621f7e0d9128fb102e6c90bcc89b6b3defdd24ce37ea75b2aeaaa  tests/foundati
 0d613ff01b76be37791e5aadbf29305781f8a80b23f57ccfeffe76c1fb40fecd  tests/foundation/test_ungated_provenance_pinned.py
 53f7356a786a38d7208d9f02d7a3291589303e1399405cf3333144ae41e50b1c  tests/foundation/test_validate_handoff_root_is_unset_in_gates.py
 7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695  tests/foundation/test_validate_handoff_walk.py
+9da05a6678ab7bcdd1f843f7726dcbb4ee0e4ea73276c1cbe46431d2cf02d442  tests/goal0000/test_cg1_rec_mut_capture.py
 af42ed146368f05d358bbbbc3c05bc597af1b6921bb61badb42ac9bcee6ddbf8  tests/goal0005/SandboxProbe.java
 9788cb86a83b04868cb0abc4cb6da41186eca03a5e6584b92c8589a2352d1342  tests/goal0005/test_ac6_count.py
 fd1bd4e11c83666d6f0b59e42237e26cea317993206e72a935df0978bf438b25  tests/goal0005/test_audit.py
