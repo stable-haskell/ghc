@@ -73,6 +73,7 @@ public final class OwnershipCheck {
     o2tD1BindCarrierCas();
     o2tD2LoopBindingAndUnboundReady();
     o2t1ThrowToUnboundPostsAndReachesDone();
+    ou2DeferredLostThrowToNoThrow();
     realThreadTwoCapValueConservation();
     ownerStepPhasesPresent();
     ot2PoolLoopUnbindsInFinally();
@@ -1109,6 +1110,83 @@ public final class OwnershipCheck {
       check("OT-1 +: target DONE", target3.state == FiberState.DONE, "got " + target3.state);
     } finally {
       s3.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * OU-2 / P5: bound carrier; UNMASKED MVar.take → BLOCK; put hands off
+   * undrained; throwTo A → blocked (LOST deferred); throwTo B must not throw
+   * IllegalStateException; A acked after deferred RAISE while still linked.
+   */
+  private static void ou2DeferredLostThrowToNoThrow() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      MVar m = new MVar(s.trace);
+      Fiber taker = s.newFiber(0);
+      taker.mask = Abi.UNMASKED;
+      taker.next = ContinueResume.frame();
+      taker.scheduler = s;
+      int park = m.take(taker);
+      check("OU-2 P5: take BLOCK", park == Abi.BLOCK, "st=" + park);
+      check("OU-2 P5: taker BLOCKED", taker.state == FiberState.BLOCKED, "got " + taker.state);
+
+      Fiber putter = s.newFiber(0);
+      putter.r[1] = "V";
+      putter.scheduler = s;
+      int putSt = m.put(putter);
+      check("OU-2 P5: put CONTINUE", putSt == Abi.CONTINUE, "st=" + putSt);
+      check(
+          "OU-2 P5: hand-off posted undrained",
+          s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
+          "trace=" + s.trace);
+      check(
+          "OU-2 P5: taker still BLOCKED pre-drain",
+          taker.state == FiberState.BLOCKED && taker.waitToken != null,
+          "state=" + taker.state + " token=" + taker.waitToken);
+
+      Fiber senderA = s.newFiber(0);
+      Fiber senderB = s.newFiber(0);
+      HsException e1 = new HsException(HsException.USER, "E1");
+      HsException e2 = new HsException(HsException.USER, "E2");
+
+      String ackA = s.throwTo(senderA, taker, e1);
+      check("OU-2 P5: A blocked (LOST deferred)", "blocked".equals(ackA), "ackA=" + ackA);
+      check("OU-2 P5: A deferred present", taker.deferredAsync != null, "no deferred");
+      check("OU-2 P5: A still blockedOn", senderA.blockedOn == taker, "A.blockedOn=" + senderA.blockedOn);
+
+      String ackB = null;
+      Throwable boom = null;
+      try {
+        ackB = s.throwTo(senderB, taker, e2);
+      } catch (Throwable t) {
+        boom = t;
+      }
+      check(
+          "OU-2 P5: B throwTo no IllegalStateException",
+          boom == null,
+          boom == null ? "" : boom.toString());
+      check("OU-2 P5: B blocked ack", "blocked".equals(ackB), "ackB=" + ackB);
+      check("OU-2 P5: raised is A's E1", taker.raised == e1, "raised=" + taker.raised);
+      check(
+          "OU-2 P5: A acked (blockedOn cleared)",
+          senderA.blockedOn == null,
+          "A.blockedOn=" + senderA.blockedOn);
+      check(
+          "OU-2 P5: B waits pending",
+          senderB.blockedOn == taker && taker.pendingAsyncCount() == 1,
+          "B.blockedOn=" + senderB.blockedOn + " pending=" + taker.pendingAsyncCount());
+      boolean aAcked =
+          s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));
+      check("OU-2 P5: trace acks A", aAcked, "trace=" + s.trace);
+
+      s.caps.get(0).drainInbox();
+      check(
+          "OU-2 P5: after drain READY with E1",
+          taker.state == FiberState.READY && taker.raised == e1,
+          "state=" + taker.state + " raised=" + taker.raised);
+    } finally {
+      s.unbindCarrier(0);
     }
   }
 

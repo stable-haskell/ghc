@@ -1,0 +1,17 @@
+ok OU-2 P5: take BLOCK
+ok OU-2 P5: taker BLOCKED
+ok OU-2 P5: put CONTINUE
+ok OU-2 P5: hand-off posted undrained
+ok OU-2 P5: taker still BLOCKED pre-drain
+ok OU-2 P5: A blocked (LOST deferred)
+ok OU-2 P5: A deferred present
+ok OU-2 P5: A still blockedOn
+FAIL OU-2 P5: B throwTo no IllegalStateException: java.lang.IllegalStateException: ready refused after throwTo deliver fiber=1
+FAIL OU-2 P5: B blocked ack: ackB=null
+ok OU-2 P5: raised is A's E1
+FAIL OU-2 P5: A acked (blockedOn cleared): A.blockedOn=ghcjvm.rts.Fiber@79fc0f2f
+FAIL OU-2 P5: B waits pending: B.blockedOn=null pending=1
+FAIL OU-2 P5: trace acks A: trace=[spawn 1 cap=0, mvar-block-take, block 1, spawn 2 cap=0, mvar-put, post MessageHandOffComplete 1, mvar-wake, spawn 3 cap=0, spawn 4 cap=0, throwto-block 3 target=1, ready-refuse-blocked 1]
+ok OU-2 P5: after drain READY with E1
+failed: [OU-2 P5: B throwTo no IllegalStateException, OU-2 P5: B blocked ack, OU-2 P5: A acked (blockedOn cleared), OU-2 P5: B waits pending, OU-2 P5: trace acks A]
+EXIT=1
