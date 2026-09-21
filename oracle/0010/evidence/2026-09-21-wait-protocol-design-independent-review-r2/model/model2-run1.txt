@@ -1,0 +1,7 @@
+rounds=1500 jvm=25.0.3
+OPT4_LOST_KEEP     put=6000   taken=6000   lost=0     null=0    dup=0    dblEQ=0    strand=0
+OPT4_LOST_KILL     put=6000   taken=6000   lost=48    null=0    dup=0    dblEQ=0    strand=0
+OPT2_RESUME_FREE   put=6000   taken=6000   lost=0     null=0    dup=0    dblEQ=3    strand=0
+OPT2_RESUME_LOCKED put=6000   taken=6000   lost=0     null=0    dup=0    dblEQ=0    strand=0
+
+[exited with code 0]

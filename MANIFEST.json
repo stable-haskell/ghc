@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10165,
+  "file_count": 10172,
   "files": [
     {
       "path": ".envrc",
@@ -1138,6 +1138,11 @@
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
       "bytes": 19092,
       "sha256": "4c359e151185b7aa4bc7c2fd44dbc8ff73e61a56d52a47bada95b6985c92fef8"
+    },
+    {
+      "path": "goals/DRAFT-wait-wake-ownership-r3.md",
+      "bytes": 22344,
+      "sha256": "bfb51f6050e02b90e0f228030950708f35cecb4632f41488b836f034632fe8a4"
     },
     {
       "path": "goals/DRAFT-wait-wake-ownership.md",
@@ -46480,6 +46485,31 @@
       "sha256": "bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145"
     },
     {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/REVIEW.md",
+      "bytes": 81489,
+      "sha256": "f577736641c14256572032380020b3d58444fd4fc8390e3e00fb2553b2fcb795"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/model/Model.java",
+      "bytes": 13918,
+      "sha256": "8ef3ff0e6dfa5a7a839d002bb8484990eb075d3a0c776d9d6f10449692b36ba0"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/model/Model2.java",
+      "bytes": 7096,
+      "sha256": "76567c4f8ad554792210b3f2808c76cea8be1de70b7cbb2686ee073d6fc6a17a"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/model/model-run1.txt",
+      "bytes": 1036,
+      "sha256": "3a9b7f7b908b77b43c6d5106f856b29d77b0e17d546f8750ca67d29a89bd3ff6"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/model/model2-run1.txt",
+      "bytes": 417,
+      "sha256": "cb605ce75f8cefc49e50bcf809d209746c6ec62744bc543a0bb17a933742e518"
+    },
+    {
       "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/REVIEW.md",
       "bytes": 72111,
       "sha256": "9d4511cc8e279e48f8b1f46883376695f93ac78ae36744f531f39ff7c10cb4a0"
@@ -46513,6 +46543,11 @@
       "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r2.md",
       "bytes": 34218,
       "sha256": "d0d0376b6f346ecafaec39647b8354358558bcaf330113a235e5a86c9af27deb"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r3.md",
+      "bytes": 21475,
+      "sha256": "cf525f90aa89101c61ae07f0bc0273ef2f1d23f1e1f3a8dbd909a1bddddb5502"
     },
     {
       "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md",

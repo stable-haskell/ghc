@@ -1,0 +1,15 @@
+jvm=25.0.3 os=Mac OS X/aarch64 rounds=2000
+
+variant       killer       put   taken   null    dup   lost  rdyDN  dblEQ   inv2  strnd
+OPT2          no          8000    8000      0      0      0      0      6      0      0
+OPT2          yes         8000    8000      0      0      0      0      7      0      0
+OPT2_PLAIN    no          8000    8000      0      0      0      0      2      0      0
+OPT2_PLAIN    yes         8000    8000      0      0      0      0      6      0      0
+OPT4_DROP     no          8000    8000      0      0      0      0      0      0      0
+OPT4_DROP     yes         8000    8000      0      0      0      0      0 702499      0
+OPT4_RETURN   no          8000    8000      0      0      0      0      0      0      0
+OPT4_RETURN   yes         8000    8000      0      0      0      0      0 1210750      0
+OPT4_GHC      no          8000    8000      0      0      0      0      0      0      0
+OPT4_GHC      yes         8000    8000      0      0      0      0      0 2862431      0
+
+[exited with code 0]
