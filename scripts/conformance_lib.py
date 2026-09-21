@@ -39,6 +39,8 @@ LEVELS_DEFAULT = ("-O0", "-O1")
 RTS_THREADED = "threaded"
 RTS_ALLOWED = frozenset({RTS_THREADED})
 ARGS_RE = re.compile(r"-?(0|[1-9][0-9]*)")
+# RT-3: only explicit -N<k> between +RTS … -RTS (bare -N is host-dependent).
+RUNTIME_FLAG_ALLOWLIST_RE = re.compile(r"-N[0-9]+")
 INT64 = (-(2 ** 63), 2 ** 63 - 1)
 PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
 MODULE_RE = re.compile(r"\bmodule\s+\S+")
@@ -134,8 +136,9 @@ class Case:
     # at validate; capture always links with -threaded.
     rts: str = RTS_THREADED
     # Extra argv after the program path / case.args when running the oracle
-    # binary (e.g. ["+RTS", "-N", "-RTS"]). Empty unless the case declares them.
+    # binary (e.g. ["+RTS", "-N2", "-RTS"]). Empty unless the case declares them.
     # BoundThread* / registerDelay cases may return under threaded via this.
+    # Must be exactly +RTS … -RTS with an allowlisted body (RT-3).
     runtime_flags: tuple[str, ...] = ()
 
     @property
@@ -423,19 +426,67 @@ def parse_rts_field(data: dict[str, Any], _case_label: str) -> str:
 
 
 def parse_runtime_flags(data: dict[str, Any], case_label: str) -> tuple[str, ...]:
-    """Optional post-program argv (e.g. +RTS -N -RTS). Declared only when needed."""
-    raw = data.get("runtime_flags", data.get("rts_flags", []))
+    """Optional post-program argv: exactly ``+RTS … -RTS`` with allowlisted body.
+
+    RT-3: drop the undocumented ``rts_flags`` alias; refuse non-string entries;
+    require ``+RTS`` / ``-RTS`` bookends; admit only ``-N<k>`` with explicit k
+    (refuse bare ``-N``, which is host-dependent).
+    """
+    if "rts_flags" in data:
+        raise ConformanceError(
+            f"{case_label}: rts_flags is not admitted; use runtime_flags "
+            f"(+RTS … -RTS allowlist)"
+        )
+    if "runtime_flags" not in data:
+        return ()
+    raw = data.get("runtime_flags")
     if raw is None:
         return ()
     if isinstance(raw, str):
         raise ConformanceError(
             f"{case_label}: runtime_flags must be a TOML array of strings, not a string"
         )
-    flags = tuple(str(x) for x in raw)
-    for flag in flags:
-        if flag == "" or "\x00" in flag:
-            raise ConformanceError(f"{case_label}: invalid runtime_flags entry {flag!r}")
-    return flags
+    if not isinstance(raw, (list, tuple)):
+        raise ConformanceError(
+            f"{case_label}: runtime_flags must be a TOML array of strings"
+        )
+    flags: list[str] = []
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, str):
+            raise ConformanceError(
+                f"{case_label}: runtime_flags[{i}] must be a string, got {entry!r}"
+            )
+        if entry == "" or "\x00" in entry:
+            raise ConformanceError(f"{case_label}: invalid runtime_flags entry {entry!r}")
+        flags.append(entry)
+    validate_runtime_flags_content(tuple(flags), case_label)
+    return tuple(flags)
+
+
+def validate_runtime_flags_content(flags: tuple[str, ...], case_label: str) -> None:
+    """Refuse malformed or non-allowlisted ``runtime_flags`` (RT-3)."""
+    if not flags:
+        return
+    if flags[0] != "+RTS" or flags[-1] != "-RTS":
+        raise ConformanceError(
+            f"{case_label}: runtime_flags must be exactly +RTS … -RTS, got {list(flags)!r}"
+        )
+    if flags.count("+RTS") != 1 or flags.count("-RTS") != 1:
+        raise ConformanceError(
+            f"{case_label}: runtime_flags must contain a single +RTS … -RTS pair, "
+            f"got {list(flags)!r}"
+        )
+    for flag in flags[1:-1]:
+        if flag == "-N":
+            raise ConformanceError(
+                f"{case_label}: bare -N refused (host-dependent); use -N<k> "
+                f"with explicit k (e.g. -N2)"
+            )
+        if not RUNTIME_FLAG_ALLOWLIST_RE.fullmatch(flag):
+            raise ConformanceError(
+                f"{case_label}: runtime_flags entry {flag!r} outside allowlist "
+                f"(admitted: -N<k> with explicit decimal k)"
+            )
 
 
 def parse_test_toml(case_dir: Path, feature: str) -> Case:
@@ -560,6 +611,7 @@ def validate_cases(cases: Sequence[Case]) -> list[str]:
                     f"{sorted(RTS_ALLOWED)} admitted "
                     f"(OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23)"
                 )
+            validate_runtime_flags_content(case.runtime_flags, case.case_id)
             refuse_unobservable(case)
             if case.adapter is None and case.imported is None:
                 if not ARGS_RE.fullmatch(case.args) or not INT64[0] <= int(case.args) <= INT64[1]:

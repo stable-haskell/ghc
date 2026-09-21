@@ -505,6 +505,15 @@ def cmd_check_jvm(cases: list[lib.Case], jobs: int) -> int:
         for mid in missing:
             print(f"REFUSED: {mid}: TEST.toml lacks jvm_entry (required for --check-jvm)", file=sys.stderr)
         return 1
+    # RT-3: JVM side has no runtime_flags semantics yet — refuse rather than ignore.
+    flagged = [c.case_id for c in cases if c.runtime_flags]
+    if flagged:
+        for mid in flagged:
+            print(
+                f"REFUSED: {mid}: runtime_flags not supported under --check-jvm",
+                file=sys.stderr,
+            )
+        return 1
 
     def one(case: lib.Case) -> list[tuple[str, bool, str]]:
         rows: list[tuple[str, bool, str]] = []

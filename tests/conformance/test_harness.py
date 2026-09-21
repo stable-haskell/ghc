@@ -80,13 +80,151 @@ class RtsFlavourTests(unittest.TestCase):
         case_dir = self._write_case(
             Path(tmp.name),
             "WithN",
-            'rts = "threaded"\nruntime_flags = ["+RTS", "-N", "-RTS"]\n',
+            'rts = "threaded"\nruntime_flags = ["+RTS", "-N2", "-RTS"]\n',
         )
         case = self.lib.parse_test_toml(case_dir, "harness")
         self.assertEqual(case.rts, "threaded")
-        self.assertEqual(case.runtime_flags, ("+RTS", "-N", "-RTS"))
+        self.assertEqual(case.runtime_flags, ("+RTS", "-N2", "-RTS"))
         errors = self.lib.validate_cases([case])
         self.assertEqual(errors, [])
+
+    def test_runtime_flags_string_value_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-str-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "FlagsStr",
+            'runtime_flags = "+RTS -N2 -RTS"\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("array of strings", str(ctx.exception))
+
+    def test_runtime_flags_empty_entry_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-empty-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "FlagsEmpty",
+            'runtime_flags = ["+RTS", "", "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("invalid runtime_flags entry", str(ctx.exception))
+
+    def test_runtime_flags_non_string_entry_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-int-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "FlagsInt",
+            'runtime_flags = ["+RTS", 2, "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("must be a string", str(ctx.exception))
+
+    def test_runtime_flags_bare_n_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-baren-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "BareN",
+            'runtime_flags = ["+RTS", "-N", "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("bare -N", str(ctx.exception))
+
+    def test_runtime_flags_outside_allowlist_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-allo-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "BadFlag",
+            'runtime_flags = ["+RTS", "-A64m", "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("outside allowlist", str(ctx.exception))
+
+    def test_runtime_flags_trailing_program_args_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-trail-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "TrailArgs",
+            'runtime_flags = ["+RTS", "-N2", "-RTS", "999"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("+RTS", str(ctx.exception))
+
+    def test_rts_flags_alias_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-alias-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "Alias",
+            'rts_flags = ["+RTS", "-N2", "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("rts_flags", str(ctx.exception))
+
+    def test_runtime_flags_appended_to_run_argv(self) -> None:
+        """G1/RT-3: declared flags must reach the oracle run argv."""
+        import dataclasses
+
+        case_dir = ROOT / "conformance" / "harness" / "ValuePrint"
+        case = dataclasses.replace(
+            self.lib.parse_test_toml(case_dir, "harness"),
+            runtime_flags=("+RTS", "-N2", "-RTS"),
+        )
+        seen: list[list[str]] = []
+
+        class FakeBuild:
+            returncode = 0
+            stderr = ""
+
+        class FakeRecord:
+            ended = None
+            status = 0
+            stdout = b"42\n"
+            stderr = b""
+
+        def fake_run(argv, **kwargs):
+            seen.append(list(argv))
+            return FakeBuild()
+
+        with mock.patch.object(self.runner.procgroup, "run", fake_run):
+            with mock.patch.object(
+                self.runner.jvm_sandbox, "launch", return_value=FakeRecord()
+            ) as launch:
+                with mock.patch.object(
+                    self.runner.lib,
+                    "oracle_ghc",
+                    return_value=Path("/nix/store/fake/bin/ghc"),
+                ):
+                    with mock.patch.object(self.runner.shutil, "copy"):
+                        with mock.patch.object(
+                            self.runner.lib,
+                            "outside_tempdir",
+                            return_value=Path(
+                                tempfile.mkdtemp(prefix="conf-rf-", dir="/tmp")
+                            ),
+                        ) as work_mock:
+                            work = work_mock.return_value
+                            (work / "prog").write_bytes(b"")
+                            try:
+                                cap = self.runner.native_capture(case, "-O0")
+                            finally:
+                                import shutil as _sh
+
+                                _sh.rmtree(work, ignore_errors=True)
+        self.assertEqual(cap.run_argv[-3:], ["+RTS", "-N2", "-RTS"])
+        launch_argv = launch.call_args[0][0]
+        self.assertEqual(launch_argv[-3:], ["+RTS", "-N2", "-RTS"])
 
     def test_transcript_records_rts_and_runtime_flags(self) -> None:
         tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-tx-")
