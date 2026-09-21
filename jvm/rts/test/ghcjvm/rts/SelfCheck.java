@@ -51,6 +51,9 @@ public final class SelfCheck {
     linkOrder();
     thunkEnter();
     syncFrames();
+    if (RtsIfaceCheck.run() != 0) {
+      FAILURES.add("RtsIfaceCheck");
+    }
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);

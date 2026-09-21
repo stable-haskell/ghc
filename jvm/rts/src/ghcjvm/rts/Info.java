@@ -68,6 +68,14 @@ public final class Info {
     return new Info(code, label, Abi.THUNK, name, 0, 0, 0, 0, 0, new byte[0]);
   }
 
+  /**
+   * Runtime re-enter descriptor for RC-2 option A (W0.7). Install into
+   * {@link Fiber#next} before {@link Fiber#park}.
+   */
+  public static Info reEnter() {
+    return ReEnter.frame();
+  }
+
   public int fieldCount() {
     return fieldReps.length;
   }

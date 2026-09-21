@@ -10,9 +10,27 @@ package ghcjvm.rts;
  *
  * <p>Goal 0008: at each safe point (block boundary and after {@link Abi#YIELD}),
  * at most one pending async request may be delivered when the mask permits.
+ *
+ * <p>W0.7: {@link Fiber#park} is the sole {@link Abi#BLOCK} entry. After
+ * {@code park} returns until this method returns {@link Abi#BLOCK}, the parking
+ * carrier must not read or write Fiber fields (WE-1). Owner inbox drain
+ * ({@link #drainOwnerInbox}) happens only at these safe points, never under an
+ * object lock (WE-3 / WD-4); Goal 0023 wires the inbox.
  */
 public final class Dispatcher {
   private Dispatcher() {}
+
+  /**
+   * Owner inbox drain placeholder (WE-3). W0.7 freezes the call-site rule:
+   * semantic safe points only, not under a shared-object lock. No-op until
+   * Goal 0023.
+   */
+  static void drainOwnerInbox(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("fiber");
+    }
+    // Goal 0023: apply queued Message values for f's owning capability.
+  }
 
   /** Run until the fiber is done or faults. Returns DONE or FAULT. */
   public static int run(Fiber f) {
@@ -70,13 +88,17 @@ public final class Dispatcher {
           }
         }
         case Abi.BLOCK -> {
-          // Fiber parked (black-hole wait). Interruptible mask may deliver.
+          // Fiber parked. After Fiber.park, this arm must not mutate wait-state
+          // fields on the parking carrier (WE-1). pollAsync may deliver async.
+          if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
+            return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)");
+          }
           int delivered = pollAsync(f, "block-wait");
           if (delivered >= 0) {
             status = delivered;
             continue;
           }
-          // The Goal 0006 harness / later scheduler resumes it; this run returns BLOCK.
+          // Scheduler resumes it; this run returns BLOCK without rewriting f.next.
           return Abi.BLOCK;
         }
         case Abi.DONE -> {
@@ -100,6 +122,14 @@ public final class Dispatcher {
         }
       }
     }
+  }
+
+  /** True when {@code next} can serve as an RC-2 resume descriptor. */
+  private static boolean hasResumeNext(Info next) {
+    if (next == null || next.code == null) {
+      return false;
+    }
+    return ReEnter.isReEnter(next) || next.kind == Abi.RETURN_POINT || next.kind == Abi.FUNCTION;
   }
 
   /** Returns RAISE when delivered, else -1. Never uses Java interruption. */
