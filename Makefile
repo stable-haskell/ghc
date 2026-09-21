@@ -14,6 +14,7 @@ export BUILD_ROOT
   conformance-mutation-check \
   array-mutation-check \
   rts-wait-litmus check-rts-conc w1.1-r3-evidence \
+  w1.1-r3-mutation-check \
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
@@ -309,13 +310,17 @@ rts-wait-litmus: ## Goal 0023 W1.1-r3 A′ harness + RC-4 (real RTS; invariants)
 
 check-rts-conc: rts-wait-litmus ## Alias: W1.1-r3 concurrency harness module gate
 
-# Non-check: regenerable failing-first / observation evidence (item 22).
-w1.1-r3-evidence: ## Write oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first (NOT a gate)
+# Non-check: regenerable baseline observation evidence (item 22; not failing-first).
+w1.1-r3-evidence: ## Write oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first baseline (NOT a gate)
 	@$(MAKE) --no-print-directory rts-test-build
-	@GHC_JVM_PARENT_SHA=$$(/usr/bin/git rev-parse --short=8 HEAD^ 2>/dev/null || /usr/bin/git rev-parse --short=8 HEAD); \
+	@GHC_JVM_PARENT_SHA=$$(/usr/bin/git rev-parse --short=8 HEAD 2>/dev/null); \
 	  export GHC_JVM_PARENT_SHA; \
 	  java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver \
 	    --evidence oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first
+
+# Non-check: HR-3 production mutants M1..M10 (scratch export); RED next to green baseline.
+w1.1-r3-mutation-check: ## Scratch-export W1.1-r3 M1..M10; assert required RED (NOT a gate)
+	@$(PYTHON) scripts/w11_r3_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(ONLY),--only "$(ONLY)",)
 
 # W1.2-r3 delta O2T-1: scripted source mutations in BUILD_ROOT/mutants/<name>;
 # never flags in production. Optional EVIDENCE=dir records logs.

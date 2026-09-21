@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "DONE",
   "seed": 4,
-  "schedule_signature": "WHEN_DRAIN:1;WHICH_FIBER:0;WHEN_POST:0",
-  "digest": "fb3113ad9a15c5e8186bcd6dda3098dde2008810e0879c1c5e202cc6dbf5b396",
+  "schedule_signature": "",
+  "digest": "881243f7bdc7e3252ba23fbd381bed55f9fcddaa3a027cdb6ec6defae6fe639f",
   "invariant_ok": true,
   "behaviour": "done-clean",
   "detail": "state=DONE onRunq=false inboxEmpty=true noDebt=true",
-  "parent_commit_sha": "66fb6183",
-  "trace": [{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
+  "parent_commit_sha": "d3b3d3f8",
+  "trace": [{"label":"drain","fields":{"cap":0}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
 }

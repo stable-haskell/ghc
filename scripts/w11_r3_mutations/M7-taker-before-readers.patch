@@ -1,0 +1,17 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -181,13 +181,13 @@
+    * then FULL (O2T-4).
+    */
+   private void putIntoEmptyLocked(Object v) {
+-    wakeAll(readQ, v);
+     Waiter taker = takeQ.pollFirst();
+     if (taker != null) {
+       // Hand off without publishing FULL — cell stays EMPTY.
+       trace.add("mvar-put");
+       postHandOff(taker, v);
+       trace.add("mvar-wake");
++      wakeAll(readQ, v);
+       return;
+     }
+     // O2T-4: payload before FULL release.

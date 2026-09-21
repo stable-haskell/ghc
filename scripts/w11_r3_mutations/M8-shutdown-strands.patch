@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -388,9 +388,6 @@
+         target.waitToken = null;
+         target.state = FiberState.READY;
+       }
+-      if (target.state != FiberState.DONE) {
+-        enqueueLocked(target);
+-      }
+       trace.add("shutdown-msg " + target.id);
+     }
+   }

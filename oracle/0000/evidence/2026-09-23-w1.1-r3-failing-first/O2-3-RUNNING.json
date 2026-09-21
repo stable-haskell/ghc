@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "O2-3-RUNNING",
   "seed": 2,
-  "schedule_signature": "WHEN_POST:0;WHEN_DRAIN:0;WHEN_POST:0;WHEN_POST:0",
+  "schedule_signature": "",
   "digest": "5adbd4282c64ac7b9023e0612f8fc8d2632de3093044f9c04252446379892d4a",
   "invariant_ok": true,
   "behaviour": "wake-accounting-ok",
   "detail": "posts=3 applied=1 noop_running=1 mismatch=1 eq=true firstNoop=1",
-  "parent_commit_sha": "66fb6183",
+  "parent_commit_sha": "d3b3d3f8",
   "trace": [{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"wake_noop_running"},{"label":"park","fiber":1,"fields":{"blocker":"o2-running-park","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"wake_mismatch"},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
 }

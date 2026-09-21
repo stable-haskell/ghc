@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -298,7 +298,7 @@
+         trace.add(kind + "-noop " + fiber.id + " state=" + fiber.state);
+         return;
+       }
+-      if (fiber.waitToken == null || fiber.waitToken != token) {
++      if (fiber.waitToken == null) {
+         staleWakeRefused++;
+         trace.add(kind + "-stale " + fiber.id);
+         return;

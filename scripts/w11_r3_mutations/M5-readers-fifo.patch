@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -75,7 +75,7 @@
+   public void link(Fiber fiber, WaitEdge edge) {
+     Waiter w = new Waiter(fiber, edge);
+     if (linkingReader) {
+-      linkingInto.addFirst(w);
++      linkingInto.addLast(w);
+     } else {
+       linkingInto.addLast(w);
+     }

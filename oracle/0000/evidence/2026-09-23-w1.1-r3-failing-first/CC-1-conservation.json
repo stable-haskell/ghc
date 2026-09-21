@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "CC-1-conservation",
   "seed": 6,
-  "schedule_signature": "WHEN_DRAIN:1",
-  "digest": "b6216dd53ff941931622f54bb6101a6a6c97a357a9ef1f563c64c01f43a53e7e",
+  "schedule_signature": "",
+  "digest": "562d7924666f73930ec7ae912ebcc1690da4a84c2adaefdae24dc4e73d5faa8c",
   "invariant_ok": true,
   "behaviour": "conserved",
   "detail": "got=[20, 10] takeBlock=3,3 putSt=0,0 mvTrace=[mvar-block-take, mvar-block-take, mvar-put, mvar-wake, mvar-put, mvar-wake]",
-  "parent_commit_sha": "66fb6183",
-  "trace": [{"label":"drain","fields":{"cap":0}},{"label":"delay_drain"},{"label":"drain","fields":{"cap":0}},{"label":"take","fields":{"got":"[20, 10]"}}]
+  "parent_commit_sha": "d3b3d3f8",
+  "trace": [{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"take","fields":{"got":"[20, 10]"}}]
 }

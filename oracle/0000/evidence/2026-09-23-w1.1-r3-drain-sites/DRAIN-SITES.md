@@ -18,7 +18,7 @@
 
 Owner drain inside CONTINUE/BLOCK is **not** a harness choice. The harness
 chooses **when to re-enter** the dispatcher / call `drainOwnerInbox` between
-posts (`OwnerStepSession.drain` / `drainToFixpoint` / `WHEN_DRAIN` schedule).
+posts (`OwnerStepSession.drain` / `drainToFixpoint`).
 
 ## FACT — named production drain points (W1.2-r3 Decision 1)
 

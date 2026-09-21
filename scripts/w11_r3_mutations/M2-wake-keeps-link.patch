@@ -1,0 +1,10 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -310,7 +310,6 @@
+       if (token instanceof WaitEdge edge) {
+         edge.tryAwake();
+       }
+-      fiber.blockedOn = null;
+       fiber.waitToken = null;
+       fiber.state = FiberState.READY;
+       enqueueLocked(fiber);

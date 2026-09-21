@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Thunk.java
++++ b/jvm/rts/src/ghcjvm/rts/Thunk.java
+@@ -92,7 +92,7 @@
+    */
+   public void publish(Object value) {
+     payload = value;
+-    STATE.setRelease(this, INDIRECTION);
++    STATE.set(this, INDIRECTION);
+     @SuppressWarnings("unchecked")
+     List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
+     if (ws != null) {

@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "lost-wakeup",
   "seed": 3,
-  "schedule_signature": "WHEN_POST:0;WHEN_DRAIN:1;WHICH_FIBER:0;WHEN_DRAIN:1",
-  "digest": "f5b7992f3508f2583a397af6f46081d6a10c1672bf4a53549db72bf1d2c68be6",
+  "schedule_signature": "",
+  "digest": "e2d7cd8627335070f246ee84a38f7759c48a23cb7a1c85d5b89b4d779e27bd7d",
   "invariant_ok": true,
   "behaviour": "quiesced",
   "detail": "pendingWhileBlocked=true stateAfter=DONE inboxEmpty=true onRunq=false",
-  "parent_commit_sha": "66fb6183",
-  "trace": [{"label":"park","fiber":1,"fields":{"blocker":"lost","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}}]
+  "parent_commit_sha": "d3b3d3f8",
+  "trace": [{"label":"park","fiber":1,"fields":{"blocker":"lost","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}}]
 }

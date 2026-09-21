@@ -1,0 +1,65 @@
+W1.1-r3 A′ gate design-pin=ebf0cd604183729d0c99cf703726df662552c38fc8d886d5658155476c8e0647
+residual: W1.1-lock-order-checker DEFERRED (design R6) — not claiming lock-order green
+oracle-refinement: SKIPPED-ORACLE-PENDING declared=9 (governor revision not landed; READY does not claim oracle rows)
+exploration: DEFERRED to W1.1-explore — no exploration self-check; not claiming digests/K
+RESULT id=O2-3-BLOCKED ledger=O2-3 / F7D-1 BLOCKED wake layer=L2 applies=true invariantOk=true behaviour=blocked-wake-repark-ok
+  detail=parked=true ready=true took=true repark=true inboxEmpty=true state=BLOCKED
+  signature=
+  digest=f35c5575af55f62e2e239ec468d869fa351d0e4a8309da2f1cb85b671909c4e2
+  trace=[{"label":"park","fiber":1,"fields":{"blocker":"o2-blocked","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"park","fiber":1,"fields":{"blocker":"o2-blocked-2","state":"BLOCKED","tokenMatch":true}}]
+invariant-hold id=O2-3-BLOCKED behaviour=blocked-wake-repark-ok
+RESULT id=O2-3-RUNNING ledger=O2-3 / F7D-1 RUNNING wake layer=L2 applies=true invariantOk=true behaviour=wake-accounting-ok
+  detail=posts=3 applied=1 noop_running=1 mismatch=1 eq=true firstNoop=1
+  signature=
+  digest=5adbd4282c64ac7b9023e0612f8fc8d2632de3093044f9c04252446379892d4a
+  trace=[{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"wake_noop_running"},{"label":"park","fiber":1,"fields":{"blocker":"o2-running-park","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"wake_mismatch"},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
+invariant-hold id=O2-3-RUNNING behaviour=wake-accounting-ok
+RESULT id=lost-wakeup ledger=Lost-wakeup / inv 12 layer=L2 applies=true invariantOk=true behaviour=quiesced
+  detail=pendingWhileBlocked=true stateAfter=DONE inboxEmpty=true onRunq=false
+  signature=
+  digest=e2d7cd8627335070f246ee84a38f7759c48a23cb7a1c85d5b89b4d779e27bd7d
+  trace=[{"label":"park","fiber":1,"fields":{"blocker":"lost","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}}]
+invariant-hold id=lost-wakeup behaviour=quiesced
+RESULT id=DONE ledger=DONE layer=L2 applies=true invariantOk=true behaviour=done-clean
+  detail=state=DONE onRunq=false inboxEmpty=true noDebt=true
+  signature=
+  digest=881243f7bdc7e3252ba23fbd381bed55f9fcddaa3a027cdb6ec6defae6fe639f
+  trace=[{"label":"drain","fields":{"cap":0}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
+invariant-hold id=DONE behaviour=done-clean
+RESULT id=CC-11-shutdown ledger=CC-11 / R3-14 shutdown-close layer=L2 applies=true invariantOk=false behaviour=shutdown-stranded
+  detail=state=READY onRunq=false
+  signature=
+  digest=85c1606976734f61d3ffbc77a7991d2065bcc3d475218ac408edf597a37dd193
+  trace=[{"label":"park","fiber":1,"fields":{"blocker":"shutdown","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageShutdown"}},{"label":"drain","fields":{"cap":0}}]
+FAIL invariant id=CC-11-shutdown detail=state=READY onRunq=false
+RESULT id=CC-1-conservation ledger=CC-1 / R3-1 conservation layer=L2 applies=true invariantOk=true behaviour=conserved
+  detail=got=[20, 10] takeBlock=3,3 putSt=0,0 mvTrace=[mvar-block-take, mvar-block-take, mvar-put, mvar-wake, mvar-put, mvar-wake]
+  signature=
+  digest=562d7924666f73930ec7ae912ebcc1690da4a84c2adaefdae24dc4e73d5faa8c
+  trace=[{"label":"drain","fields":{"cap":0}},{"label":"drain","fields":{"cap":0}},{"label":"take","fields":{"got":"[20, 10]"}}]
+invariant-hold id=CC-1-conservation behaviour=conserved
+RESULT id=CC-7-runq-twice ledger=CC-7 inv 4 runq twice layer=L2 applies=true invariantOk=true behaviour=once
+  detail=r1=true r2=true runqCount=1
+  signature=
+  digest=8a466db8f84b034819ff7aeafd71b75613aa503ae493fd4105262e5c98700382
+  trace=[{"label":"ready","fiber":1,"fields":{"count":1}}]
+invariant-hold id=CC-7-runq-twice behaviour=once
+RESULT id=CC-2-armed-edge ledger=CC-2 / R2-11 inv 6 armed edge layer=L2 applies=true invariantOk=true behaviour=armed-ok
+  detail=armedWhileBlocked=true cleared=true edge=AWAKE state=READY
+  signature=
+  digest=fb3113ad9a15c5e8186bcd6dda3098dde2008810e0879c1c5e202cc6dbf5b396
+  trace=[{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
+invariant-hold id=CC-2-armed-edge behaviour=armed-ok
+RESULT id=MVar-queue-discipline ledger=MVar queue discipline §5.1 layer=L2 applies=true invariantOk=true behaviour=ghc-queue-ok
+  detail=r0=true r1=true t0=true readersFirst=true lifoReaders=true leftEmpty=true trace=[mvar-block-read, mvar-block-read, mvar-block-take, mvar-wake-read, mvar-wake-read, mvar-put, mvar-wake, mvar-try-take-fail]
+  signature=
+  digest=e1c4b1412fe66b2a7e204647b33a22f311b9158488b5b1c725a017eadd23b124
+  trace=[{"label":"drain","fields":{"cap":0}},{"label":"mvar_queue","fields":{"readersFirst":true}}]
+invariant-hold id=MVar-queue-discipline behaviour=ghc-queue-ok
+appliesWhen skipped=0 declared=0
+min-test-count ran=9 skipped=0 declared=9
+harness-map {O2-3-BLOCKED=L2, O2-3-RUNNING=L2, lost-wakeup=L2, DONE=L2, CC-11-shutdown=L2, CC-1-conservation=L2, CC-7-runq-twice=L2, CC-2-armed-edge=L2, MVar-queue-discipline=L2, RC-4=L3, O2-2=L3, CC-15=L3, CC-16=L3, R3-12=L3}
+OU-8 observation heldBoth=true afterStepCap0 releasedCap1=true cap0Bound=true ou8Counter=1
+OU-8 hold: stepCapability releases other caps (do not assume single-cap bind)
+not-judged: O2-2/CC-15/CC-16/R3-12 (layer 3 / OwnershipCheck); lock-order (residual W1.1-lock-order-checker); TIMER/NIO/STM liveness; throwTo exactly-once; R2-1/R2-2/R3-2/R3-3/R3-5/R3-8; CC-4/5/10; ordered oracle refinement (pending governor)
+FAIL HarnessSeamDriver gate fails=1

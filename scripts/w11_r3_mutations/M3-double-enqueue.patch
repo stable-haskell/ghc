@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -200,9 +200,6 @@
+   /** Caller holds {@link RtsLock#LOCK}. */
+   private boolean enqueueLocked(Fiber f) {
+     Capability c = caps.get(f.capId);
+-    if (c.runq.contains(f)) {
+-      return false;
+-    }
+     c.runq.addLast(f);
+     return true;
+   }

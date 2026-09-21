@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Thunk.java
++++ b/jvm/rts/src/ghcjvm/rts/Thunk.java
+@@ -91,8 +91,8 @@
+    * {@link #INDIRECTION}; waiters are woken exactly once.
+    */
+   public void publish(Object value) {
+-    payload = value;
+     STATE.setRelease(this, INDIRECTION);
++    payload = value;
+     @SuppressWarnings("unchecked")
+     List<Fiber> ws = (List<Fiber>) WAITERS.getAndSet(this, null);
+     if (ws != null) {

@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -430,7 +430,7 @@
+    * sequence (task item 8).
+    */
+   void drainOwnerInbox(Capability c) {
+-    c.drainInbox();
++    if (c == null) c.drainInbox();
+   }
+ 
+   /**

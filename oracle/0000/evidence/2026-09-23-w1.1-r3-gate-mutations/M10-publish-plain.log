@@ -1,0 +1,4 @@
+rc4 correct forbidden=0 n=400 threads=2
+rc4 plant (for FN-bound) forbidden=0 n=400
+rc4 correct FN-bound unavailable (plant hits=0)
+ok rc4 correct path 0/400

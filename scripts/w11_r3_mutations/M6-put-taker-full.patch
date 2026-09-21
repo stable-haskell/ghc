@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -188,6 +188,8 @@
+       trace.add("mvar-put");
+       postHandOff(taker, v);
+       trace.add("mvar-wake");
++      value = v;
++      STATE.setRelease(this, FULL);
+       return;
+     }
+     // O2T-4: payload before FULL release.

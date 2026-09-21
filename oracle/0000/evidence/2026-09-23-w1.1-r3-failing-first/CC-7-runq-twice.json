@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "CC-7-runq-twice",
   "seed": 7,
-  "schedule_signature": "WHEN_DRAIN:1",
-  "digest": "d53cfd24e68f2349d44fc2e9c3e223ab87cf62cdfe1c9a4b3160eca45c211ecb",
+  "schedule_signature": "",
+  "digest": "8a466db8f84b034819ff7aeafd71b75613aa503ae493fd4105262e5c98700382",
   "invariant_ok": true,
   "behaviour": "once",
   "detail": "r1=true r2=true runqCount=1",
-  "parent_commit_sha": "66fb6183",
-  "trace": [{"label":"delay_drain"},{"label":"ready","fiber":1,"fields":{"count":1}}]
+  "parent_commit_sha": "d3b3d3f8",
+  "trace": [{"label":"ready","fiber":1,"fields":{"count":1}}]
 }

@@ -2,11 +2,11 @@
   "schema_version": 1,
   "scenario": "CC-2-armed-edge",
   "seed": 8,
-  "schedule_signature": "WHEN_POST:0;WHEN_DRAIN:1",
-  "digest": "19e617058edcde6cdcee10e57f8a6a82a7b694665fbd16f9cb49dc50e7176d2f",
+  "schedule_signature": "",
+  "digest": "fb3113ad9a15c5e8186bcd6dda3098dde2008810e0879c1c5e202cc6dbf5b396",
   "invariant_ok": true,
   "behaviour": "armed-ok",
   "detail": "armedWhileBlocked=true cleared=true edge=AWAKE state=READY",
-  "parent_commit_sha": "66fb6183",
-  "trace": [{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"delay_drain"},{"label":"drain","fields":{"cap":0}}]
+  "parent_commit_sha": "d3b3d3f8",
+  "trace": [{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
 }

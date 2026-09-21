@@ -1,41 +1,42 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# W1.1-r3 completion record (checklist 10–22)
+# W1.1-r3-gate completion record
 
 **Tip:** frozen at READY in `coord/REVIEW-QUEUE.md` (exact SHA there).  
+**Parent tip (not integrated):** `d3b3d3f8`  
 **Base:** `a895838e`  
 **Design pin:** `coord/tasks/W1.1-DESIGN-r2.md`  
 sha256=`ebf0cd604183729d0c99cf703726df662552c38fc8d886d5658155476c8e0647`
 
-## Checklist evidence
+## Gate-fix (OPERATOR SPLIT A)
+
+| Finding | Status |
+|---|---|
+| HR-1 exploration claim | **REMOVED** — no self-check / `WHEN_*` / `WHICH_FIBER` / `delay_drain` / exploration digest; gate prints `exploration: DEFERRED to W1.1-explore` |
+| HR-2 RC-4 | Matched observer; FN bound on correct arm; plant does not write null; M10 release→plain **RESIDUAL** (ARM64 0-rate) |
+| HR-3 falsifiability | `make w1.1-r3-mutation-check` + `scripts/w11_r3_mutations/M1..M10.patch`; evidence under `oracle/0000/evidence/2026-09-23-w1.1-r3-gate-mutations/` |
+| HR-5 silent skip | Python leaf **fails** when build products missing |
+
+## Checklist evidence (unchanged items)
 
 | # | Item | Evidence |
 |---|---|---|
-| 10 | `appliesWhen` | Measured `Scheduler instanceof Waker`; gate prints `SKIPPED-NOT-APPLICABLE` + reason when false; skipped==declared (0 on this tip) |
-| 11 | No `expectDefect` in CHECKS | `rts-wait-litmus` / `check-rts-conc` recipes; gate asserts invariants only |
-| 12 | Gate vocabulary | Prints `invariant-hold` / `FAIL`; never `ok` for observed defect |
-| 13 | RC-4 | `Rc4RealThreadLitmus all 400`: correct 0; plant+plain detect; global-lock control masks; FN on correct arm; beat 5/10 |
-| 14 | Flakiness | `FLAKE_RERUN_BUDGET=1`; zero green-direction; loud wall fail `GATE_WALL_MS` |
-| 15 | Donor rule | No donor target from `check`; module gate builds test tree only |
-| 16 | Layer assignment | `HarnessClaimedScenarios.harnessMap()`; O2-2/CC-15/CC-16/R3-12 → L3; this harness does **not** judge those, lock-order, TIMER/NIO/STM liveness, throwTo exactly-once, R2-1/2, R3-2/3/5/8, CC-4/5/10, or ordered oracle rows |
-| 17 | Lock-order | **DEFERRED** residual `W1.1-lock-order-checker` (class present, not gated) |
-| 18 | Observation rule | Invariants use fiber state / runq / inbox / token / `wake_noop_running` / `wake_mismatch` from production |
-| 19 | Min test count | Floor = declared 9; asserted in gate + Makefile |
-| 20 | W1.3..W1.8 contract | Documented in gate `not-judged` + this record; family WPs add scenarios only |
-| 21 | Commit hygiene | `Goal-0005-Category: none` on jvm commits; SPDX; author Moritz; W0.3m-check-rts-conc-ledger closed by `rts-wait-litmus` leaf |
-| 22 | Failing-first evidence | `make w1.1-r3-evidence` → `oracle/0000/evidence/2026-09-23-w1.1-r3-failing-first/` (non-check) |
+| 10 | `appliesWhen` | Measured `Scheduler instanceof Waker`; skipped==declared (0) |
+| 11 | No `expectDefect` in CHECKS | `rts-wait-litmus` / `check-rts-conc` |
+| 12 | Gate vocabulary | `invariant-hold` / `FAIL`; never `ok` for observed defect |
+| 13 | RC-4 | Matched OBS_ITERS; FN on correct; plant no-null; M10 residual documented |
+| 14 | Flakiness | `FLAKE_RERUN=1`; zero green-direction; loud wall fail |
+| 15 | Donor rule | No donor from `check` |
+| 16 | Layer assignment | `harnessMap()`; not-judged list printed |
+| 17 | Lock-order | **DEFERRED** `W1.1-lock-order-checker` |
+| 18 | Observation rule | Invariants use RTS state |
+| 19 | Min test count | Floor = declared 9 |
+| 20 | W1.3..W1.8 | Exploration deferred; family WPs add scenarios only |
+| 21 | Commit hygiene | `Goal-0005-Category: none` on jvm commits |
+| 22 | Falsifiability | Baseline table + M1..M10 mutation RED evidence (not “failing-first” green rows) |
 
-## OU-8
+## Residuals / follow-ups
 
-`stepCapability` releases other caps held by the same thread — observed in gate (`--ou8` / embedded). Do not assume single-cap bind for all scenarios.
-
-## Drain sites
-
-See `oracle/0000/evidence/2026-09-23-w1.1-r3-drain-sites/DRAIN-SITES.md` (YIELD non-drain confirmed).
-
-## Oracle refinement
-
-`SKIPPED-ORACLE-PENDING` declared=9 — governor ordered-refinement not landed; READY does **not** claim oracle rows.
-
-## RC-4 numbers (gate sample n=400)
-
-Recorded at READY time in REVIEW-QUEUE notes.
+- Exploration → **W1.1-explore** (design first).
+- HR-4 MVar LIFO / taker FIFO / readers-only put / take-refill.
+- HR-6 replay; HR-7 RTS-emitted trace; HR-8 counted SKIPPED leaf; HR-10..12.
+- M5 GREEN (HR-4); M10 RESIDUAL (HR-2 ARM64).

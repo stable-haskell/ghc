@@ -1,0 +1,5 @@
+rc4 correct forbidden=1 n=400 threads=2
+rc4 plant (for FN-bound) forbidden=1 n=400
+rc4 correct p_hat(plant)=0.0025 FN-bound<=(1-p_hat)^n=3.674e-01
+rc4 correct rerun forbidden=0
+FAIL rc4 correct flake-to-red then green — zero green-direction N/A; still FAIL first red
