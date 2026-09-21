@@ -150,7 +150,7 @@ Minimums count **primary categories** (§7.5) only.
 | P11 | flattened multiple results consumed without allocation | 5, of which 2 return an unboxed sum in source that survives as a multi-value return at both levels |
 | P12 | cross-module linking: calls and constructors across two or more modules; at least one program builds and matches a constructor from another module at both levels (Goal 0022 R2) | 5 |
 
-### 7.3 Negative corpus: at least 26 cases
+### 7.3 Negative corpus: at least 25 cases
 
 A **negative case** is a triple (program, mutation, argv). The mutation is
 frozen with the case: none, or a named script that alters a built JAR or a
@@ -160,7 +160,9 @@ mutation runs the compiler or the validator directly, because the driver
 regenerates every document. `EXPECT` names, per level, the tool, its argv, the
 exit status, the phase and a diagnostic substring that includes the reason and,
 wherever the tool reports one, the refused identity. **A case counts only if it
-is refused as `EXPECT` states at both levels.**
+is refused as `EXPECT` states at both `-O0` and `-O1`.** (2026-09-23: floor
+was 26; W1.10 supported `catch#` / mask* so N05Catch and N05Masking retired as
+negatives — see `oracle/0000/evidence/2026-09-23-w1.10-n05-retired/`.)
 
 Phases and exit statuses, each documented in `USAGE.md` before a case that uses
 it is frozen: driver `build` — `frontend` 1, `validator` 3, `compiler` 4,

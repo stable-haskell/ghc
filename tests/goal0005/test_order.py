@@ -9,7 +9,7 @@ adding commit is the commit that adds its `EXPECT` (a negative case) or its
 program whose adding commit is not an ancestor of every commit naming its id,
 or that was added in a commit that also changed a lowering path, is uncounted.
 In this repository the counted programs number at least 60 positive and at
-least 26 negative (freeze §7.2, §7.3).
+least 25 negative (freeze §7.2, §7.3).
 
 `order_report(repo)` computes this for any repository, so the controls run it
 on small synthetic repositories: a commit without a trailer, and a commit

@@ -221,7 +221,9 @@ NORMATIVE_DOCS = {
     # Was 3e420157026b5b66 (revision 2). Re-pinned again the same day when §7.8
     # dropped updatable/single-entry from the audit list (was 1a80183118fb89fe).
     # 2026-09-19: Revision 4 moves N02 to Goal 0006 L02; re-pin (was feace6abbe331632).
-    "docs/testing/GOAL-0005-FREEZE.md": "91527fbc78717045",
+    # 2026-09-23: W1.10 retired N05Catch/N05Masking; negative floor 26→25.
+    # Was 91527fbc78717045.
+    "docs/testing/GOAL-0005-FREEZE.md": "4ff3c717332ddb01",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.

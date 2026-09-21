@@ -1031,8 +1031,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 33135,
-      "sha256": "2f2b5f50c52111edd149ed99eb325fa809202077548af7be0f9cfe2bf4e3c4b4"
+      "bytes": 33315,
+      "sha256": "0921ade38ce9fe37e87c280abff965a01f69bd2462ad4500d05fdd7f98ab9688"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -50291,8 +50291,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 28045,
-      "sha256": "a1c126e3847e7c6f11e7905b6478691f5e78abf89284748e0b7534659f38c833"
+      "bytes": 28150,
+      "sha256": "bb3ed6a7baeda143712d0d98a7a5e5f9411f474554f837cf847371697cc32741"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -50432,7 +50432,7 @@
     {
       "path": "tests/goal0005/test_counted_corpus.py",
       "bytes": 4862,
-      "sha256": "559e677055fa747ca6739928084c8850cb56a1cb41218524fb629c5602e2c8f5"
+      "sha256": "d6363bd38cfa471fa722efc1a3e296441e3ee6b669000c8e01f30024d1cb5d26"
     },
     {
       "path": "tests/goal0005/test_declared_floors.py",
@@ -50502,7 +50502,7 @@
     {
       "path": "tests/goal0005/test_order.py",
       "bytes": 10122,
-      "sha256": "1332619bfea328daf508561a1e4fd00b0d7f962b87b85b475379e5136d16a1b1"
+      "sha256": "24937f1b9d129f6e6e0bbd4f3d7df75232a92040a25e8796f61044cc0c06d90e"
     },
     {
       "path": "tests/goal0005/test_polymorphic_result.py",
