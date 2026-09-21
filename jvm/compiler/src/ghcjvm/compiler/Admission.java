@@ -412,9 +412,27 @@ public final class Admission {
             }
             default -> refuse(op.op().k() + " operation " + op.op().name());
           }
+          // PR-3 / PR-7: Spec is the sole arity, result-count, and lane source.
+          Primops.Spec spec = Primops.spec(op.op().name());
+          if (op.args().size() != spec.arity()) {
+            refuse("primop " + op.op().name() + " with " + op.args().size()
+                + " arguments, arity " + spec.arity());
+          }
+          if (op.resultReps().size() != spec.results()) {
+            refuse("primop " + op.op().name() + " with " + op.resultReps().size()
+                + " results, expected " + spec.results());
+          }
           reps(op.resultReps(), "result");
-          for (Arg a : op.args()) {
+          for (int i = 0; i < spec.results(); i++) {
+            if (op.resultReps().get(i).isRef() != spec.resultIsRef(i)) {
+              refuse("primop " + op.op().name() + " result " + i + " expects "
+                  + (spec.resultIsRef(i) ? "reference" : "word") + " lane");
+            }
+          }
+          for (int i = 0; i < op.args().size(); i++) {
+            Arg a = op.args().get(i);
             arg(a, env);
+            primopArgLane(op.op().name(), spec, i, a);
           }
         }
         case CaseE c -> {
@@ -552,10 +570,38 @@ public final class Admission {
           case "number" -> List.of(Rep.scalarNamed(la.lit().type()));
           case "double" -> List.of(Rep.DOUBLE);
           case "float" -> List.of(Rep.FLOAT);
+          case "char" -> List.of(Rep.WORD);
           default -> null;
         };
         case VarArg va -> va.id().isLocal() ? localReps.get(va.id().key()) : List.of(Rep.LIFTED);
       };
+    }
+
+    /**
+     * PR-7: document lane must match Spec for primop argument {@code i}.
+     * Empty reps are zero-width ({@code State#}); today's arithmetic Spec has
+     * no voids, so they are refused here until Goal 0024 extends Spec.
+     */
+    void primopArgLane(String name, Primops.Spec spec, int i, Arg a) throws Refusal {
+      List<Rep> have = argReps(a);
+      if (have == null) {
+        return;
+      }
+      if (have.isEmpty()) {
+        refuse("primop " + name + " argument " + i + " is zero-width");
+        return;
+      }
+      boolean haveRef = have.get(0).isRef();
+      for (Rep r : have) {
+        if (r.isRef() != haveRef) {
+          refuse("primop " + name + " argument " + i + " mixes word and reference lanes");
+          return;
+        }
+      }
+      if (haveRef != spec.argIsRef(i)) {
+        refuse("primop " + name + " argument " + i + " expects "
+            + (spec.argIsRef(i) ? "reference" : "word") + " lane");
+      }
     }
 
     void arg(Arg a, Map<String, Local> env) throws Refusal {

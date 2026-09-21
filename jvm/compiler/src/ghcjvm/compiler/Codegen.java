@@ -65,6 +65,11 @@ import java.util.TreeSet;
  * delivers values to a case and dispatches on its alternatives, and
  * {@link ToBlock} delivers values to a join block. That makes the live
  * variables of a continuation computable, which is what a frame saves.
+ *
+ * <p>W0.8: Values ({@code primop}, deliver, load/store, lanes) and Frames
+ * (call/return/APPLY) are single-owner ABI cores co-located here until the
+ * mechanical split's byte-identical gate; see
+ * {@code docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md}.
  */
 final class Codegen {
   static final ClassDesc CD_CODE = ClassDesc.of("ghcjvm.rts.Code");
@@ -1385,32 +1390,47 @@ final class Codegen {
     deliver(List.of(new Val(l, null)), k, m);
   }
 
+  /**
+   * Lower a primop using {@link Primops.Spec} lanes (W0.8). Word results stay
+   * in {@code long} locals; reference results use {@code Object} locals.
+   * Zero-width Spec positions are reserved for Goal 0024 {@code State#} and
+   * are omitted from emitter slot arrays when present. Admission owns PR-3 /
+   * PR-7 diagnostics; mismatches here are defence in depth.
+   */
   private void primop(OpE op, Cont k, Method m) throws Failure {
     Primops.Spec spec = Primops.spec(op.op().name());
     List<Arg> args = op.args();
     if (args.size() != spec.arity()) {
       throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
     }
-    int[] argSlots = new int[args.size()];
+    int[] argSlots = new int[spec.argSlots()];
+    int ai = 0;
     for (int i = 0; i < args.size(); i++) {
+      // Future void Spec positions skip a slot; today's table has none.
       Val v = argVal(args.get(i), m);
-      if (v.ref()) {
-        throw new Failure("primop " + op.op().name() + " given a reference");
+      boolean wantRef = spec.argIsRef(i);
+      if (v.ref() != wantRef) {
+        throw new Failure("primop " + op.op().name() + " argument " + i + " expects "
+            + (wantRef ? "reference" : "word") + " lane");
       }
       if (v.local() != null) {
-        argSlots[i] = v.local().slot();
+        argSlots[ai++] = v.local().slot();
+      } else if (wantRef) {
+        throw new Failure("primop " + op.op().name() + " argument " + i + " has no reference local");
       } else {
         Local t = m.alloc(false);
         m.cb.ldc(v.word());
         m.cb.lstore(t.slot());
-        argSlots[i] = t.slot();
+        argSlots[ai++] = t.slot();
       }
     }
-    int[] resultSlots = new int[spec.results()];
+    int[] resultSlots = new int[spec.resultSlots()];
     List<Val> results = new ArrayList<>();
+    int ri = 0;
     for (int i = 0; i < spec.results(); i++) {
-      Local r = m.alloc(false);
-      resultSlots[i] = r.slot();
+      boolean ref = spec.resultIsRef(i);
+      Local r = m.alloc(ref);
+      resultSlots[ri++] = r.slot();
       results.add(new Val(r, null));
     }
     spec.emitter().emit(m.cb, argSlots, resultSlots);
