@@ -179,6 +179,7 @@ dfca468642178d441e9a4fa8850845005a9321eb92ff5955a20e275577cbb125  goal-prompts/0
 2bf6802eaafdd7b2becdd9846ea5d897be0a915a040fd189ee29581b8a7d4925  goal-prompts/0020-native-ghc-reproducible-oracle-provenance.goal
 eba895a725b2096548c2bd58759c08e80afea01bdfe8cbdbc90e337cfec733dc  goal-prompts/0021-stranded-defect-repair.goal
 cbbbd6e5cbd25dd4a57530af38e94f7676ee939905c35a2a779711cc69b2f93d  goal-prompts/0022-executable-jstg-and-dispatcher-kernel.goal
+fdac23f67396513d4c40c4443b29d75d03ffce13da94246ad358d2a4da7d5a98  goal-prompts/GOVERNOR-0010-THROUGH-0015.goal
 489e96f63c57e8548f1d4267080cc2b5648a7fe0dc94ede9d69f7fe663af2b7d  goal-prompts/ORCHESTRATOR.goal
 6ce655cfae4c6ddfaa13a43295d854474fddc245dfa875048c09e13f8a536602  goal-prompts/roles/ADVERSARIAL_REVIEWER.goal
 c045038579f655db00f4d70f43a646368677d088639b913c7032370825b253be  goal-prompts/roles/BOUNDED_IMPLEMENTER.goal
@@ -440,7 +441,7 @@ b2eef9fc6bc0f82d286fa6449832453cf512bddc707df637e3d72cdc02e20b7f  jvm/rts/src/gh
 e31b4f3949dffb6476b5e801d36d5ff7cb9dcba1dc4bc9ddeb30daf9081884a1  jvm/rts/src/ghcjvm/rts/Code.java
 c7f06593ddf5faff8ab6a1ad81b904b4d3562c376060c8ebf98c34365b397d19  jvm/rts/src/ghcjvm/rts/Con.java
 0817ae5b473c310f108819da6183aa15cd0920116fa6362416c015d069cde4a2  jvm/rts/src/ghcjvm/rts/Dispatcher.java
-4c5ff170088405f1a341ee19739a28a303533752f6924c0c604bfc645c31a4d4  jvm/rts/src/ghcjvm/rts/Fiber.java
+33ee683e530b5bee83763e4a4999a37ae2694188aff8d756f072bfc0f34ddaf2  jvm/rts/src/ghcjvm/rts/Fiber.java
 b245db27f05cbaf5de16c2f3b44e3c1370affba6dd6d5dcdb98422d169f30b15  jvm/rts/src/ghcjvm/rts/HsArray.java
 5b10e6df889562bc5194cd433f8aad765e44953f16070fd18c83320463dd573c  jvm/rts/src/ghcjvm/rts/HsException.java
 d86928de3501f35c40b30da28295bd92ef2aa4c49b944b07877fb2530f27f614  jvm/rts/src/ghcjvm/rts/Info.java
@@ -455,14 +456,14 @@ a51dd8612c54a71f28edb754514c2da502c168990d9100910f7188546a8dd7bc  jvm/rts/src/gh
 b3f0de95703e524a4d146711f1ac4744c1a24cade07668e1d6946a2c41355531  jvm/rts/src/ghcjvm/rts/NioWait.java
 dcfc8c0f059e12b0a5a5f49c712e1b9d9c2dd62b08bf023764fe43173c24575c  jvm/rts/src/ghcjvm/rts/Pap.java
 efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73  jvm/rts/src/ghcjvm/rts/ProfileFrame.java
-d794d04fe14679f5b6b80ba684c68341e777d2fa3ea7d2f8b79db7755ad2b693  jvm/rts/src/ghcjvm/rts/Scheduler.java
+d385b3bfa4a6f42f227a543d2abb89f90ad7ee32eb1ac68c2b913d7cfb0a8371  jvm/rts/src/ghcjvm/rts/Scheduler.java
 7bbc4ca8fd7ba29a181dfafe0f49b06a67e5137e127a117c1acc654908fc3543  jvm/rts/src/ghcjvm/rts/SparkPool.java
 4661ba37a16a63142c97b8ff61b981a40bb8725ea7813722e499d84cddcb149b  jvm/rts/src/ghcjvm/rts/StableTable.java
 3d2ad24a23ec3e05bb0ee7e16b35c42e424a6f6b41715de62c64a41af149677b  jvm/rts/src/ghcjvm/rts/StackCapture.java
-abec22c4425cb1593afb6634f240170b1c56c386016a26a2bd90b0bd59515096  jvm/rts/src/ghcjvm/rts/Stm.java
+78f9dd7eced54341b2341e21ad13e05fa6e891dcd64d31a5d9fae5bd33d8dcea  jvm/rts/src/ghcjvm/rts/Stm.java
 c99047c7a1da33262fd90792f7698d4ef38b7b733c6bc5b3294d580c3fe4f03a  jvm/rts/src/ghcjvm/rts/StmTxn.java
 99e4c99e432f5a670fc5af345db1f38c9a164320b3906f709604b0fa5bd1dc44  jvm/rts/src/ghcjvm/rts/Stop.java
-95ce2302c28dcf048c2493cf36b426304d6685d22b90065fc6b4d1f69ac45c12  jvm/rts/src/ghcjvm/rts/TVar.java
+cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f  jvm/rts/src/ghcjvm/rts/TVar.java
 fbf8296f6e61cf790fdf0fd5f6152803d821c7c44015c33eaad3b163ff1607c8  jvm/rts/src/ghcjvm/rts/Thunk.java
 8b8b998cda6b549cfa1659f2ec9ac59811c3f4dbcfd9fb902bb022d9ba87fe92  jvm/rts/src/ghcjvm/rts/ThunkUpdate.java
 2f897d8a7039e9c4ae640a506f515bafee661c1e655dbe541da8ff12bc421421  jvm/rts/src/ghcjvm/rts/TimerService.java
@@ -475,7 +476,7 @@ a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165  jvm/rts/test/g
 009bd4126f6dcf64fccf392f2557871b6fa6aab7e3632f0fa9a971edd4469e4d  jvm/rts/test/ghcjvm/rts/MemCheck.java
 cc817cffb054c6c8290b9ea45370bc6394e954fe4079bd6645455d2b7a2970e4  jvm/rts/test/ghcjvm/rts/SchedCheck.java
 64d810e1bee988fbb06ee6e61509de40f491191414b69c92448bc9269491b3bb  jvm/rts/test/ghcjvm/rts/SelfCheck.java
-ae1bf8e56dcc57f8d0b590ded76932e9b35e5313b18f1ee9ef5c837d67d5a41e  jvm/rts/test/ghcjvm/rts/StmCheck.java
+82377b8a725a48282acccc1e49546ee676c14009db31199afd7cb30359701c42  jvm/rts/test/ghcjvm/rts/StmCheck.java
 78b0e7d7be171f19691fcbfe14be87bcb468ee2b5329b481aeabf97fe321d3ae  nix/bootstrap-tools.json
 04e7d5c543d34f805c5f4223cabfe6f8b26c741ed7c439e16e75ed3580360c31  nix/cabal-bootstrap-hackage.nix
 487fbf0d0bef58b3f68a378776bd42bc2949cfabd4975239bb633e7790a8617e  nix/cabal-e1-storedir-wrapper.py
@@ -9139,7 +9140,7 @@ e1cf752984d39b930dc28002542dcd074705e074e7dfbbbd5e1c5fe603cf7dc9  oracle/0010/ev
 bdbdb3847ddf7ba3ee04d2cb61f71bcc4c3a8ff87ba796345e5ca648824556d0  oracle/0010/evidence/2026-09-20-completion-gate/sidecar.txt
 81c829ec36cdcbfc5b66b9538ec277f50932fc6d4ad24b7e70a70bf32a1fbddb  oracle/0010/evidence/2026-09-20-reconciliation-gate/make-ready.log
 1e55192ea67b68373d60343255d77e5ec26345e7d0f3d4428f6b855e5054bda9  oracle/0010/evidence/2026-09-20-reconciliation-gate/sidecar.txt
-4b45e137e967d553c7fd5b725a3a4331a9c2b17713eb6e1f10a4e915f5c3dafa  oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out
+6ab3cb940753c9eb8ff527794efc3e21815d9aa18985865fa96fbc39f9caffe9  oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out
 fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d  oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log
 10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e  oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt
 35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md

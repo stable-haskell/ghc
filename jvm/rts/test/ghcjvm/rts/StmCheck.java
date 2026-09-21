@@ -30,6 +30,7 @@ public final class StmCheck {
   public static void main(String[] args) throws Exception {
     remediationPublishOrder();
     remediationAsyncCancelPath();
+    remediationStmResume();
     remediationMultiTVarAtomic();
     stmDeterministic();
     stmOrElse();
@@ -88,6 +89,30 @@ public final class StmCheck {
     Stm.atomically(w, t, txn -> txn.write(tv, 1));
     long wakes = t.stream().filter(x -> x.equals("stm-wake")).count();
     check("c1-no-stale-wake", wakes == 0, "wakes=" + wakes);
+  }
+
+  /** H7: after retry wake, scheduler resume re-runs the STM body. */
+  private static void remediationStmResume() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar tv = Stm.newTVar(0, t);
+    Stm.atomically(
+        f,
+        t,
+        txn -> {
+          int v = (Integer) txn.read(tv);
+          if (v == 0) {
+            Stm.retry();
+          }
+          txn.write(tv, v + 1);
+        });
+    check("h7-armed", f.stmResumeBody != null && t.contains("stm-resume-armed"), t.toString());
+    Fiber w = s.newFiber(0);
+    Stm.atomically(w, t, txn -> txn.write(tv, 1));
+    check("h7-woke", t.contains("stm-wake"), t.toString());
+    s.step(); // should resume f
+    check("h7-resumed", t.contains("stm-resume") && Integer.valueOf(2).equals(tv.readRaw()), t.toString());
   }
 
   /** C2: abort of a multi-TVar commit must not leave the first write applied. */

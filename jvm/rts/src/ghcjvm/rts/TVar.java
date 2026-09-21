@@ -34,6 +34,12 @@ public final class TVar {
   private final List<String> trace;
   private final List<WaitEdge> edges = new ArrayList<>();
 
+  void pruneDeadEdges() {
+    synchronized (watchers) {
+      pruneEdgesLocked();
+    }
+  }
+
   public TVar(Object initial, List<String> trace) {
     this.value = initial;
     this.trace = trace;
@@ -101,6 +107,7 @@ public final class TVar {
           if (w.edge.tryCancel()) {
             trace.add("stm-cancel-watch");
           }
+          pruneEdgesLocked();
           if (f.blockedOn == this) {
             f.blockedOn = null;
           }
@@ -109,6 +116,10 @@ public final class TVar {
       }
     }
     return false;
+  }
+
+  private void pruneEdgesLocked() {
+    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
   }
 
   /** Live BLOCKED edges only (pruned view for Goal 0012). */
@@ -135,6 +146,9 @@ public final class TVar {
       }
       // Drop all STM watches for this fiber (H1): a wake settles the retry.
       StmTxn.clearWatchesOnWake(f);
+      if (w.edge.resource instanceof TVar tv) {
+        tv.pruneDeadEdges();
+      }
       trace.add("stm-wake");
       if (f.scheduler != null) {
         f.scheduler.ready(f);

@@ -1,0 +1,60 @@
+# Governor resume — Goals 0010…0015 (remediation through FFI)
+
+Copy into `/goal` (or paste as the CreateGoal objective). No time budget.
+
+## Objective
+
+Drive Goals **0010 through 0015** to completion **in order**, without mistakes and without weakening oracles/tests.
+
+## Current state (re-verify on every resume)
+
+- **0010 `active` under remediation.** Prior signing `e9c52b3f` is **VOID** —
+  `oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md`
+  (4 CRITICAL / 11 HIGH).
+- P0 remediation tip ~`90c80b1b` with green
+  `oracle/0010/evidence/2026-09-21-remediation-gate/` (`GATE_DONE exit=0`) and
+  `oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out`
+  (`stm-cases 192`).
+- **0011 `ready`** (freeze/impl parked when 0010 reopened). **0012–0015 `blocked`.**
+
+Do not treat voided `e9c52b3f` as settling evidence.
+
+## Required end state
+
+### 1) Finish Goal 0010
+
+- Close or **explicitly bound** every remaining REVIEW.md HIGH/MEDIUM that blocks AC9,
+  notably: **H7** (STM resume/continuation), fuller **H10** (RTS↔model same-script
+  traces), **M1** (RTS integration / interface-map promises), **M3–M6**
+  (edge retention, timer/NIO lifecycle/leaks).
+- Failing-first regressions where practical.
+- Rewrite `oracle/0010/AC-STATUS.md` from retained **post-remediation** artifacts only (C4).
+- Completion record; mark 0010 `complete`; set 0011 `ready` (not active) after recon.
+
+### 2) Goal 0011
+
+Recon `make ready` → activate (AC byte-identical) → finish MemCheck (≥100) +
+AC-STATUS + completion. Reuse parked surfaces; fix gaps vs freeze/map.
+
+### 3) Goals 0012 → 0013 → 0014 → 0015
+
+Each in order: full pre-execution recon; freeze + interface map; activation commit;
+implementation per goal commit plan; `make check` / `make ready` green; completion
+record; next goal `ready` only after recon. No skipping.
+
+## Standing rules
+
+- Read `AGENTS.md`, accepted ADRs, architecture plan, active goal, nearest AGENTS.
+- No push. No oracle/test/threshold weakening (INV-TEST-001/003).
+- Author exactly `Moritz Angermann <moritz@zw3rk.com>`; strip `Co-authored-by`.
+- `Goal-0005-Category:` trailer on commits touching `jvm/rts` (use `none` when not corpus).
+- Nix-provisioned toolchain only; supervise external processes; obey resource budgets.
+- Cursor: one CreateGoal for this objective; UpdateGoal `complete` **only** when
+  0010–0015 are all verified complete with executable evidence.
+
+## Resume checklist
+
+1. `git log -5 --oneline`; `state/goal-state.json` active/status for 0010–0015.
+2. Read REVIEW.md + current `oracle/0010/AC-STATUS.md`; list still-open findings.
+3. Prefer finishing 0010 re-sign before any 0011 activation commit.
+4. Continue until 0015 completion evidence exists; do not redefine done as “P0 only.”

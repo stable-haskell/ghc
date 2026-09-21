@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 9991,
+  "file_count": 9992,
   "files": [
     {
       "path": ".envrc",
@@ -908,6 +908,11 @@
       "path": "goal-prompts/0022-executable-jstg-and-dispatcher-kernel.goal",
       "bytes": 3609,
       "sha256": "cbbbd6e5cbd25dd4a57530af38e94f7676ee939905c35a2a779711cc69b2f93d"
+    },
+    {
+      "path": "goal-prompts/GOVERNOR-0010-THROUGH-0015.goal",
+      "bytes": 2784,
+      "sha256": "fdac23f67396513d4c40c4443b29d75d03ffce13da94246ad358d2a4da7d5a98"
     },
     {
       "path": "goal-prompts/ORCHESTRATOR.goal",
@@ -2216,8 +2221,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 13872,
-      "sha256": "4c5ff170088405f1a341ee19739a28a303533752f6924c0c604bfc645c31a4d4"
+      "bytes": 14208,
+      "sha256": "33ee683e530b5bee83763e4a4999a37ae2694188aff8d756f072bfc0f34ddaf2"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsArray.java",
@@ -2291,8 +2296,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
-      "bytes": 5019,
-      "sha256": "d794d04fe14679f5b6b80ba684c68341e777d2fa3ea7d2f8b79db7755ad2b693"
+      "bytes": 5398,
+      "sha256": "d385b3bfa4a6f42f227a543d2abb89f90ad7ee32eb1ac68c2b913d7cfb0a8371"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
@@ -2311,8 +2316,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Stm.java",
-      "bytes": 3614,
-      "sha256": "abec22c4425cb1593afb6634f240170b1c56c386016a26a2bd90b0bd59515096"
+      "bytes": 5041,
+      "sha256": "78f9dd7eced54341b2341e21ad13e05fa6e891dcd64d31a5d9fae5bd33d8dcea"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/StmTxn.java",
@@ -2326,8 +2331,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/TVar.java",
-      "bytes": 4505,
-      "sha256": "95ce2302c28dcf048c2493cf36b426304d6685d22b90065fc6b4d1f69ac45c12"
+      "bytes": 4816,
+      "sha256": "cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
@@ -2391,8 +2396,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
-      "bytes": 15685,
-      "sha256": "ae1bf8e56dcc57f8d0b590ded76932e9b35e5313b18f1ee9ef5c837d67d5a41e"
+      "bytes": 16556,
+      "sha256": "82377b8a725a48282acccc1e49546ee676c14009db31199afd7cb30359701c42"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -45711,8 +45716,8 @@
     },
     {
       "path": "oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out",
-      "bytes": 3573,
-      "sha256": "4b45e137e967d553c7fd5b725a3a4331a9c2b17713eb6e1f10a4e915f5c3dafa"
+      "bytes": 3610,
+      "sha256": "6ab3cb940753c9eb8ff527794efc3e21815d9aa18985865fa96fbc39f9caffe9"
     },
     {
       "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log",

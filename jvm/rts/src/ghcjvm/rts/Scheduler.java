@@ -80,6 +80,16 @@ public final class Scheduler {
       }
       rr = (idx + 1) % caps.size();
       trace.add("run " + f.id + " cap=" + c.id);
+      // H7 / M1: STM retry resume before dispatcher (harness ingress).
+      StmTxn.Outcome resumed = Stm.resumeIfPending(f);
+      if (resumed == StmTxn.Outcome.RETRY) {
+        trace.add("block " + f.id);
+        return true;
+      }
+      if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+        c.runq.addLast(f);
+        return true;
+      }
       f.next = f.next == null ? Stop.frame(0, 0) : f.next;
       int st = Dispatcher.run(f);
       if (st == Abi.YIELD) {

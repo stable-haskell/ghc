@@ -4,6 +4,9 @@ ok c3-not-torn
 ok c1-parked
 ok c1-async-clear
 ok c1-no-stale-wake
+ok h7-armed
+ok h7-woke
+ok h7-resumed
 ok c2-abort
 ok c2-a-unchanged-by-aborted
 ok c2-b-unchanged-by-aborted
@@ -190,4 +193,4 @@ ok edge-timer
 ok edge-nio
 ok edge-nio-closed
 ok edge-bound-park-kind-exists
-stm-cases 192
+stm-cases 195

@@ -72,6 +72,15 @@ public final class Fiber {
   /** Active STM retry watches (Goal 0010); cleared on wake or cancel. */
   public java.util.ArrayList<StmTxn.StmWatch> stmWatchTokens;
 
+  /**
+   * Body to re-run after an STM retry wake (H7). Cleared on commit/abort/cancel.
+   * Harness-level resume; Haskell UPDATE-frame STM is a later primop goal.
+   */
+  public java.util.function.Consumer<StmTxn> stmResumeBody;
+
+  /** Trace list paired with {@link #stmResumeBody}. */
+  public java.util.List<String> stmResumeTrace;
+
   private final int stackLimit;
   /** Test-only: skip the logical limit so a negative control can grow past it. */
   private boolean limitDisabledForTest;
