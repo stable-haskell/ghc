@@ -3,6 +3,7 @@
 """W0.5 primop table: regeneration gate and 240-name mapping."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -14,18 +15,87 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "scripts" / "check_primops.py"
 TABLE = ROOT / "primops" / "generated" / "table.jsonl"
 PIN = ROOT / "primops" / "PIN.json"
+MANIFEST = ROOT / "sources" / "manifest.json"
+VENDOR = ROOT / "primops" / "vendor" / "primops.txt.pp"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import generate_primops as gen  # noqa: E402
 
 
 class PrimopTableTests(unittest.TestCase):
     def test_checked_in_table_exists(self) -> None:
         self.assertTrue(TABLE.is_file(), "primops/generated/table.jsonl missing")
         lines = TABLE.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(len(lines), 585)
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
+        self.assertEqual(len(lines), pin["expected_primop_rows"])
 
     def test_pin_present(self) -> None:
         self.assertTrue(PIN.is_file())
         data = PIN.read_text(encoding="utf-8")
         self.assertIn("8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a", data)
+
+    def test_pin_matches_manifest_ghc_src(self) -> None:
+        """P5-4: PIN.json must not drift from sources/manifest.json ghc-src."""
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        ghc = next(s for s in manifest["sources"] if s["id"] == "ghc-src")
+        self.assertEqual(pin["rev"], ghc["rev"])
+        self.assertEqual(pin["origin"], ghc["origin"])
+        self.assertEqual(pin["ref"], ghc["ref"])
+        self.assertEqual(pin["ghc_source_id"], ghc["id"])
+
+    def test_row_count_matches_independent_count(self) -> None:
+        """P5-1: rows == primop lines + AccessOps expansions; corrupt reps gone."""
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
+        text = VENDOR.read_text(encoding="utf-8")
+        independent = gen.independent_expected_row_count(text)
+        self.assertEqual(independent, 765)
+        self.assertEqual(pin["expected_primop_rows"], independent)
+        self.assertEqual(gen.access_ops_expansion_count(), 90)
+        self.assertEqual(len(gen.bytearray_access_ops()), 90)
+        self.assertEqual(len(gen.addr_access_ops()), 90)
+
+        rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), independent)
+        by_name = {r["name"]: r for r in rows}
+        sizeof = by_name["getSizeofMutableByteArray#"]
+        self.assertEqual(
+            sizeof["result_reps"],
+            ["State# s", "Int#"],
+            msg="directive text must not leak into getSizeofMutableByteArray#",
+        )
+        self.assertNotIn("bytearray_access_ops", sizeof["type_sig"])
+        le = by_name["leAddr#"]
+        self.assertEqual(le["result_reps"], ["Int#"])
+        self.assertNotIn("addr_access_ops", le["type_sig"])
+        # Spot-check expanded AccessOps names.
+        self.assertIn("indexCharArray#", by_name)
+        self.assertIn("readWord8ArrayAsInt#", by_name)
+        self.assertIn("writeDoubleOffAddr#", by_name)
+        self.assertEqual(by_name["indexCharArray#"]["effect_class"], "CanFail")
+        self.assertEqual(by_name["readCharArray#"]["can_fail_warning"], "YesWarnCanFail")
+        self.assertTrue(
+            any(r["name"].startswith("indexWord8ArrayAs") for r in rows),
+            "unaligned bytearray AccessOps missing",
+        )
+
+    def test_unknown_toplevel_token_fails_closed(self) -> None:
+        """P5-1: future bare directives must not be swallowed."""
+        text = 'section "X"\nfuture_cpp_directive\nprimop Fake "fake#" GenPrimOp Int# -> Int#\n'
+        with self.assertRaises(SystemExit) as ctx:
+            gen.parse_primops(text, target_defined=set(), implemented=set())
+        self.assertNotEqual(ctx.exception.code, 0)
+
+    def test_can_fail_warning_column_retained(self) -> None:
+        """P5-5: can_fail_warning is a table column, not discarded."""
+        rows = [json.loads(line) for line in TABLE.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(all("can_fail_warning" in r for r in rows))
+        warned = [r for r in rows if r["can_fail_warning"] == "YesWarnCanFail"]
+        self.assertGreaterEqual(len(warned), 71)
+        read_array = next(r for r in rows if r["name"] == "readArray#" and "VECTOR" not in r["type_sig"])
+        self.assertEqual(read_array["can_fail_warning"], "YesWarnCanFail")
+        self.assertEqual(read_array["effect_class"], "ReadWriteEffect")
+        self.assertFalse(read_array["can_fail"])
 
     def test_module_gate(self) -> None:
         # TMPDIR outside the tree under test (project rule).
@@ -44,57 +114,39 @@ class PrimopTableTests(unittest.TestCase):
             self.assertIn("PASS", proc.stdout)
 
     def test_fail_closed_without_pin(self) -> None:
+        """P5-3: resolving with no matching source must fail (not succeed)."""
+        pin = json.loads(PIN.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="primops-nopin-", dir="/tmp") as td:
-            env = os.environ.copy()
-            env["TMPDIR"] = td
-            # Point every candidate away from a matching file.
-            env["PRIMOPS_TXT"] = str(Path(td) / "missing.txt")
-            # Run generate's resolve via check with a monkeypatched root is heavy;
-            # instead invoke generate with PRIMOPS_TXT missing and no vendor by
-            # copying scripts into an isolated view is overkill. Check that the
-            # generator rejects a wrong hash.
-            bad = Path(td) / "bad.txt.pp"
+            td_path = Path(td)
+            bad = td_path / "bad.txt.pp"
             bad.write_text("-- not the pin\n", encoding="utf-8")
-            env["PRIMOPS_TXT"] = str(bad)
-            # Still finds vendor — so override by running resolve logic: expect
-            # vendor to satisfy. This test asserts wrong PRIMOPS_TXT alone does
-            # not poison when vendor matches; separate negative below.
-            proc = subprocess.run(
-                [sys.executable, str(CHECK), "--mapping-only"],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            original = gen.candidate_sources
+
+            def only_bad(_p):
+                return [bad]
+
+            gen.candidate_sources = only_bad  # type: ignore[assignment]
+            try:
+                with self.assertRaises(SystemExit) as ctx:
+                    gen.resolve_source(pin, require=True)
+                self.assertNotEqual(ctx.exception.code, 0)
+            finally:
+                gen.candidate_sources = original  # type: ignore[assignment]
 
     def test_wrong_hash_rejected_when_only_source(self) -> None:
         import hashlib
-        import json
 
         with tempfile.TemporaryDirectory(prefix="primops-badhash-", dir="/tmp") as td:
             td_path = Path(td)
-            # Build a fake tree with only a bad source and a copy of generate.
             pin = json.loads(PIN.read_text(encoding="utf-8"))
             bad = td_path / "primops.txt.pp"
             bad.write_text("primop Fake \"fake#\" GenPrimOp Int# -> Int#\n", encoding="utf-8")
             digest = hashlib.sha256(bad.read_bytes()).hexdigest()
             self.assertNotEqual(digest, pin["sha256"])
-            env = os.environ.copy()
-            env["TMPDIR"] = str(td_path / "tmp")
-            (td_path / "tmp").mkdir()
-            env["PRIMOPS_TXT"] = str(bad)
-            # Hide vendor by running check from a subprocess that sets
-            # GENERATE's candidate list via PRIMOPS_TXT only — vendor still
-            # wins. Call resolve_source directly.
-            sys.path.insert(0, str(ROOT / "scripts"))
-            import generate_primops as gen
-
-            # Temporarily point vendor to missing path via monkeypatch.
             original = gen.candidate_sources
 
-            def only_env(p):
-                return [Path(env["PRIMOPS_TXT"])]
+            def only_env(_p):
+                return [bad]
 
             gen.candidate_sources = only_env  # type: ignore[assignment]
             try:

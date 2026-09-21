@@ -68,8 +68,9 @@ def check_mapping(table_path: Path) -> None:
             f"only-specs={sorted(set(specs) - names)[:5]}"
         )
     rows = [json.loads(line) for line in table_path.read_text(encoding="utf-8").splitlines()]
-    if len(rows) != 585:
-        die(f"table has {len(rows)} rows, expected 585")
+    pin = gen.load_pin()
+    if len(rows) != pin["expected_primop_rows"]:
+        die(f"table has {len(rows)} rows, expected {pin['expected_primop_rows']}")
     by_name: dict[str, list[dict]] = {}
     for row in rows:
         by_name.setdefault(row["name"], []).append(row)

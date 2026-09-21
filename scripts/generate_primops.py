@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the checked-in GHC-JVM primop table from pinned primops.txt.pp.
 
-Reads the pinned GHC ``primops.txt.pp`` (see ``primops/PIN.json``), emits
-585 table rows plus refusing compiler/RTS stubs, failing test skeletons,
-and documentation rows under ``primops/generated/``.
+Reads the pinned GHC ``primops.txt.pp`` (see ``primops/PIN.json``), expands
+``bytearray_access_ops`` / ``addr_access_ops`` via the pinned AccessOps
+algorithm, and emits table rows plus refusing compiler/RTS stubs, failing
+test skeletons, and documentation rows under ``primops/generated/``.
 
 Does not rewrite production ``Primops.java`` or ``Admission.java``.
 """
@@ -25,6 +26,25 @@ TARGET_DEFINED_PATH = ROOT / "primops" / "target_defined.json"
 IMPLEMENTED_NAMES_PATH = ROOT / "primops" / "implemented-names.txt"
 GENERATED = ROOT / "primops" / "generated"
 
+# Top-level genprimopcode tokens we recognise. Anything else fails closed
+# so a future ``#if``-introduced directive cannot be silently skipped.
+KNOWN_TOP_LEVEL = frozenset(
+    {
+        "section",
+        "defaults",
+        "primtype",
+        "primop",
+        "pseudoop",
+        "haddock",
+        "bytearray_access_ops",
+        "addr_access_ops",
+        "thats_all_folks",
+    }
+)
+
+# AccessOps expansion size (AccessOps.hs byteArrayAccessOps / addrAccessOps).
+ACCESS_OPS_PER_DIRECTIVE = 90
+
 
 @dataclass(frozen=True)
 class PrimopRow:
@@ -36,6 +56,7 @@ class PrimopRow:
     operand_reps: list[str]
     result_reps: list[str]
     can_fail: bool
+    can_fail_warning: str
     effect_class: str
     target_defined: bool
     implemented: bool
@@ -49,9 +70,322 @@ class ParseState:
     defaults_effect: str = "NoEffect"
 
 
+@dataclass(frozen=True)
+class _ElementType:
+    """Mirrors AccessOps.hs ``ElementType`` (utils/genprimopcode/AccessOps.hs)."""
+
+    name: str
+    rep_ty: str
+    # width unused for table rows; kept for fidelity to the Haskell source.
+    width: int | None
+
+
+@dataclass(frozen=True)
+class _AccessOpEntry:
+    internal_name: str
+    name: str
+    type_sig: str
+    effect: str
+    can_fail_warning: str
+
+
 def die(msg: str, code: int = 1) -> None:
     print(f"generate_primops: {msg}", file=sys.stderr)
     raise SystemExit(code)
+
+
+# ---------------------------------------------------------------------------
+# AccessOps expansion
+#
+# Algorithm copied from GHC ``utils/genprimopcode/AccessOps.hs`` at the same
+# pin as ``primops/PIN.json`` / ``sources/manifest.json`` ghc-src
+# (rev 2c2ebfa8a18a017f023d3681efc98e6731281abd). Do not hand-write the 180
+# rows — regenerate from these constructors when the pin moves.
+#
+# Citations (AccessOps.hs):
+#   elementTypes           lines 18–44
+#   unalignedElementTypes  lines 46–48
+#   mkIndexByteArrayOp …   lines 77–147
+#   byteArrayAccessOps     lines 150–157
+#   mkIndexOffAddrOp …     lines 161–234
+#   addrAccessOps          lines 237–244
+# ---------------------------------------------------------------------------
+
+def _access_element_types() -> list[_ElementType]:
+    # AccessOps.hs elementTypes (lines 18–44).
+    fixed = [
+        _ElementType("Char", "Char#", 1),
+        _ElementType("WideChar", "Char#", 4),
+        _ElementType("Int", "Int#", None),
+        _ElementType("Word", "Word#", None),
+        _ElementType("Addr", "Addr#", None),
+        _ElementType("Float", "Float#", 4),
+        _ElementType("Double", "Double#", 8),
+        _ElementType("StablePtr", "StablePtr# a", None),
+    ]
+    sized: list[_ElementType] = []
+    for n in (8, 16, 32, 64):
+        sized.append(_ElementType(f"Int{n}", f"Int{n}#", n // 8))
+        sized.append(_ElementType(f"Word{n}", f"Word{n}#", n // 8))
+    return fixed + sized
+
+
+def _access_unaligned_element_types() -> list[_ElementType]:
+    # AccessOps.hs unalignedElementTypes (lines 46–48): drop Int8/Word8.
+    return [e for e in _access_element_types() if e.name not in ("Int8", "Word8")]
+
+
+def _ty_mutable_bytearray_s() -> str:
+    return "MutableByteArray# s"
+
+
+def _ty_state_s() -> str:
+    return "State# s"
+
+
+def _ty_read_res(e: _ElementType) -> str:
+    # readResTy: State# s -> (# State# s, elt #)
+    return f"{_ty_state_s()} -> (# {_ty_state_s()}, {e.rep_ty} #)"
+
+
+def _ty_write_res(e: _ElementType) -> str:
+    # writeResTy: elt -> State# s -> State# s
+    return f"{e.rep_ty} -> {_ty_state_s()} -> {_ty_state_s()}"
+
+
+def _mk_index_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkIndexByteArrayOp (lines 77–87).
+    return _AccessOpEntry(
+        internal_name=f"IndexByteArrayOp_{e.name}",
+        name=f"index{e.name}Array#",
+        type_sig=f"ByteArray# -> Int# -> {e.rep_ty}",
+        effect="CanFail",
+        can_fail_warning="",
+    )
+
+
+def _mk_unaligned_index_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedIndexByteArrayOp (lines 89–99).
+    return _AccessOpEntry(
+        internal_name=f"IndexByteArrayOp_Word8As{e.name}",
+        name=f"indexWord8ArrayAs{e.name}#",
+        type_sig=f"ByteArray# -> Int# -> {e.rep_ty}",
+        effect="CanFail",
+        can_fail_warning="",
+    )
+
+
+def _mk_read_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkReadByteArrayOp (lines 101–111).
+    return _AccessOpEntry(
+        internal_name=f"ReadByteArrayOp_{e.name}",
+        name=f"read{e.name}Array#",
+        type_sig=f"{_ty_mutable_bytearray_s()} -> Int# -> {_ty_read_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_unaligned_read_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedReadByteArrayOp (lines 113–123).
+    return _AccessOpEntry(
+        internal_name=f"ReadByteArrayOp_Word8As{e.name}",
+        name=f"readWord8ArrayAs{e.name}#",
+        type_sig=f"{_ty_mutable_bytearray_s()} -> Int# -> {_ty_read_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_write_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkWriteByteArrayOp (lines 125–135).
+    return _AccessOpEntry(
+        internal_name=f"WriteByteArrayOp_{e.name}",
+        name=f"write{e.name}Array#",
+        type_sig=f"{_ty_mutable_bytearray_s()} -> Int# -> {_ty_write_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_unaligned_write_bytearray(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedWriteByteArrayOp (lines 137–147).
+    return _AccessOpEntry(
+        internal_name=f"WriteByteArrayOp_Word8As{e.name}",
+        name=f"writeWord8ArrayAs{e.name}#",
+        type_sig=f"{_ty_mutable_bytearray_s()} -> Int# -> {_ty_write_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def bytearray_access_ops() -> list[_AccessOpEntry]:
+    # AccessOps.hs byteArrayAccessOps (lines 150–157).
+    ets = _access_element_types()
+    uets = _access_unaligned_element_types()
+    return (
+        [_mk_index_bytearray(e) for e in ets]
+        + [_mk_unaligned_index_bytearray(e) for e in uets]
+        + [_mk_read_bytearray(e) for e in ets]
+        + [_mk_unaligned_read_bytearray(e) for e in uets]
+        + [_mk_write_bytearray(e) for e in ets]
+        + [_mk_unaligned_write_bytearray(e) for e in uets]
+    )
+
+
+def _mk_index_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkIndexOffAddrOp (lines 161–172).
+    return _AccessOpEntry(
+        internal_name=f"IndexOffAddrOp_{e.name}",
+        name=f"index{e.name}OffAddr#",
+        type_sig=f"Addr# -> Int# -> {e.rep_ty}",
+        effect="CanFail",
+        can_fail_warning="",
+    )
+
+
+def _mk_unaligned_index_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedIndexOffAddrOp (lines 174–184).
+    return _AccessOpEntry(
+        internal_name=f"IndexOffAddrOp_Word8As{e.name}",
+        name=f"indexWord8OffAddrAs{e.name}#",
+        type_sig=f"Addr# -> Int# -> {e.rep_ty}",
+        effect="CanFail",
+        can_fail_warning="",
+    )
+
+
+def _mk_read_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkReadOffAddrOp (lines 186–197).
+    return _AccessOpEntry(
+        internal_name=f"ReadOffAddrOp_{e.name}",
+        name=f"read{e.name}OffAddr#",
+        type_sig=f"Addr# -> Int# -> {_ty_read_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_unaligned_read_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedReadOffAddrOp (lines 199–209).
+    return _AccessOpEntry(
+        internal_name=f"ReadOffAddrOp_Word8As{e.name}",
+        name=f"readWord8OffAddrAs{e.name}#",
+        type_sig=f"Addr# -> Int# -> {_ty_read_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_write_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkWriteOffAddrOp (lines 211–222).
+    return _AccessOpEntry(
+        internal_name=f"WriteOffAddrOp_{e.name}",
+        name=f"write{e.name}OffAddr#",
+        type_sig=f"Addr# -> Int# -> {_ty_write_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def _mk_unaligned_write_off_addr(e: _ElementType) -> _AccessOpEntry:
+    # AccessOps.hs mkUnalignedWriteOffAddrOp (lines 224–234).
+    return _AccessOpEntry(
+        internal_name=f"WriteOffAddrOp_Word8As{e.name}",
+        name=f"writeWord8OffAddrAs{e.name}#",
+        type_sig=f"Addr# -> Int# -> {_ty_write_res(e)}",
+        effect="ReadWriteEffect",
+        can_fail_warning="YesWarnCanFail",
+    )
+
+
+def addr_access_ops() -> list[_AccessOpEntry]:
+    # AccessOps.hs addrAccessOps (lines 237–244).
+    ets = _access_element_types()
+    uets = _access_unaligned_element_types()
+    return (
+        [_mk_index_off_addr(e) for e in ets]
+        + [_mk_unaligned_index_off_addr(e) for e in uets]
+        + [_mk_read_off_addr(e) for e in ets]
+        + [_mk_unaligned_read_off_addr(e) for e in uets]
+        + [_mk_write_off_addr(e) for e in ets]
+        + [_mk_unaligned_write_off_addr(e) for e in uets]
+    )
+
+
+def access_ops_expansion_count() -> int:
+    """Independent size of one AccessOps directive (must stay 90)."""
+    n = len(bytearray_access_ops())
+    if n != ACCESS_OPS_PER_DIRECTIVE:
+        die(f"bytearray_access_ops expansion size {n} != {ACCESS_OPS_PER_DIRECTIVE}")
+    n2 = len(addr_access_ops())
+    if n2 != ACCESS_OPS_PER_DIRECTIVE:
+        die(f"addr_access_ops expansion size {n2} != {ACCESS_OPS_PER_DIRECTIVE}")
+    return ACCESS_OPS_PER_DIRECTIVE
+
+
+def independent_expected_row_count(source_text: str) -> int:
+    """``primop `` lines plus AccessOps expansions (not the generator's parse)."""
+    primop_lines = len(re.findall(r"^primop\s+\S+", source_text, re.M))
+    per = access_ops_expansion_count()
+    ba = 0
+    aa = 0
+    for raw in source_text.splitlines():
+        s = strip_line_comment(raw).strip()
+        if s == "bytearray_access_ops":
+            ba += 1
+        elif s == "addr_access_ops":
+            aa += 1
+    return primop_lines + per * (ba + aa)
+
+
+def consume_braced_haddock(lines: list[str], start: int) -> int:
+    """If ``lines[start]`` opens a ``{...}`` haddock, return index after it."""
+    if start >= len(lines):
+        return start
+    s = strip_line_comment(lines[start]).strip()
+    if not s.startswith("{"):
+        return start
+    depth = 0
+    j = start
+    while j < len(lines):
+        chunk = strip_line_comment(lines[j])
+        for ch in chunk:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+        j += 1
+    die(f"unterminated haddock block starting at line {start + 1}")
+    return start  # unreachable
+
+
+def top_level_token(stripped: str) -> str | None:
+    """Return the top-level keyword for a non-empty, non-comment line."""
+    if stripped.startswith("----"):
+        return None  # decorative separator; not a semantic token
+    if stripped.startswith("{"):
+        return "haddock"
+    if stripped.startswith("section "):
+        return "section"
+    if stripped == "defaults":
+        return "defaults"
+    if re.match(r"^primtype\b", stripped):
+        return "primtype"
+    if re.match(r"^pseudoop\b", stripped):
+        return "pseudoop"
+    if re.match(r"^primop\s+\S+", stripped):
+        return "primop"
+    if stripped == "bytearray_access_ops":
+        return "bytearray_access_ops"
+    if stripped == "addr_access_ops":
+        return "addr_access_ops"
+    if stripped == "thats_all_folks":
+        return "thats_all_folks"
+    # First whitespace-delimited word for unknown-token diagnostics.
+    return stripped.split()[0]
 
 
 def load_pin() -> dict:
@@ -326,31 +660,123 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
     rows: list[PrimopRow] = []
     i = 0
     index = 0
+
+    def is_block_terminator(s: str) -> bool:
+        tok = top_level_token(s) if s else None
+        if tok in {
+            "primop",
+            "primtype",
+            "pseudoop",
+            "section",
+            "defaults",
+            "bytearray_access_ops",
+            "addr_access_ops",
+            "thats_all_folks",
+        }:
+            return True
+        if s.startswith("#") or s.startswith("----"):
+            return True
+        return False
+
+    def append_row(
+        *,
+        internal: str,
+        name: str,
+        category: str,
+        type_sig: str,
+        effect: str,
+        can_fail_warning: str,
+        vector: str,
+    ) -> None:
+        nonlocal index
+        if effect not in {"NoEffect", "CanFail", "ReadWriteEffect", "ThrowsException"}:
+            die(f"unknown effect {effect!r} for primop {name}")
+        operands, results = parse_type_sig(type_sig)
+        index += 1
+        rows.append(
+            PrimopRow(
+                index=index,
+                internal_name=internal,
+                name=name,
+                category=category,
+                section=state.section,
+                operand_reps=operands,
+                result_reps=results,
+                can_fail=(effect == "CanFail"),
+                can_fail_warning=can_fail_warning,
+                effect_class=effect,
+                target_defined=(name in target_defined),
+                implemented=(name in implemented),
+                vector=vector,
+                type_sig=type_sig,
+            )
+        )
+
+    def append_access_entries(entries: list[_AccessOpEntry]) -> None:
+        for e in entries:
+            append_row(
+                internal=e.internal_name,
+                name=e.name,
+                category="GenPrimOp",
+                type_sig=e.type_sig,
+                effect=e.effect,
+                can_fail_warning=e.can_fail_warning,
+                vector="[]",
+            )
+
     while i < len(lines):
         raw = lines[i]
         line = strip_line_comment(raw).rstrip()
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
             i += 1
             continue
-        if stripped.startswith("section "):
+        if stripped.startswith("#"):
+            # Consume cpp directives, including backslash-continued #define bodies.
+            # Continuation lines do not start with '#'; leave them inside this skip.
+            # Bare unknown genprimopcode tokens outside cpp still fail closed below.
+            while i < len(lines):
+                cur = lines[i].rstrip()
+                i += 1
+                if not cur.endswith("\\"):
+                    break
+            continue
+        if stripped.startswith("----"):
+            i += 1
+            continue
+
+        tok = top_level_token(stripped)
+        if tok is None:
+            die(f"unrecognised top-level line {i + 1}: {raw!r}")
+        if tok not in KNOWN_TOP_LEVEL:
+            die(
+                f"unknown top-level token {tok!r} at line {i + 1} "
+                f"(fail closed; known={sorted(KNOWN_TOP_LEVEL)})"
+            )
+
+        if tok == "thats_all_folks":
+            break
+
+        if tok == "haddock":
+            i = consume_braced_haddock(lines, i)
+            continue
+
+        if tok == "section":
             m = re.match(r'section\s+"([^"]*)"', stripped)
             state.section = m.group(1) if m else stripped
             i += 1
+            # Optional section documentation on following lines.
+            i = consume_braced_haddock(lines, i)
             continue
-        if stripped == "defaults":
-            # consume default attribute block until blank-ish section break
+
+        if tok == "defaults":
             j = i + 1
             block: list[str] = []
             while j < len(lines):
                 raw_line = lines[j]
                 s = strip_line_comment(raw_line).strip()
-                if s.startswith("section ") or re.match(r"^primop\s+\S+", s) or re.match(r"^primtype\b", s):
+                if is_block_terminator(s):
                     break
-                if s.startswith("----"):
-                    break
-                # Notes after the defaults keys are commentary only; stop once we
-                # leave the attribute list (a non-empty non-attribute line).
                 if s and not re.match(
                     r"^(effect|out_of_line|commutable|code_size|work_free|cheap|strictness|"
                     r"fixity|vector|deprecated_msg|div_like|defined_bits|can_fail_warning)\s*=",
@@ -365,24 +791,49 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
                 state.defaults_effect = attrs["effect"].rstrip(".`")
             i = j
             continue
-        if re.match(r"^primtype\b", stripped):
+
+        if tok == "primtype":
             i += 1
-            # skip attributes belonging to primtype
             while i < len(lines):
                 s = strip_line_comment(lines[i]).strip()
-                if (
-                    not s
-                    or re.match(r"^primop\s+\S+", s)
-                    or re.match(r"^primtype\b", s)
-                    or s.startswith("section ")
-                    or s.startswith("----")
-                    or s.startswith("#")
-                ):
+                if not s:
+                    i += 1
+                    continue
+                if is_block_terminator(s):
                     break
+                if s.startswith("{"):
+                    i = consume_braced_haddock(lines, i)
+                    continue
                 i += 1
             continue
-        if re.match(r"^primop\s+\S+", stripped):
-            # First line: primop Internal "name" [Category] [type...]
+
+        if tok == "pseudoop":
+            # Recognised but not expanded into table rows (not AccessOps surface).
+            i += 1
+            while i < len(lines):
+                s = strip_line_comment(lines[i]).strip()
+                if not s:
+                    i += 1
+                    continue
+                if is_block_terminator(s):
+                    break
+                if s.startswith("{"):
+                    i = consume_braced_haddock(lines, i)
+                    continue
+                i += 1
+            continue
+
+        if tok == "bytearray_access_ops":
+            append_access_entries(bytearray_access_ops())
+            i += 1
+            continue
+
+        if tok == "addr_access_ops":
+            append_access_entries(addr_access_ops())
+            i += 1
+            continue
+
+        if tok == "primop":
             m = re.match(
                 r'primop\s+(\S+)\s+"([^"]+)"\s*(.*)$',
                 stripped,
@@ -395,34 +846,18 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             while j < len(lines):
                 s = strip_line_comment(lines[j]).strip()
                 if not s:
-                    # blank lines inside a block are allowed before `with` / type cont
-                    # Peek ahead: if next non-empty is primop/primtype/section/defaults/#/----, stop
                     k = j + 1
                     while k < len(lines) and not strip_line_comment(lines[k]).strip():
                         k += 1
                     if k >= len(lines):
                         break
                     nxt = strip_line_comment(lines[k]).strip()
-                    if (
-                        re.match(r"^primop\s+\S+", nxt)
-                        or re.match(r"^primtype\b", nxt)
-                        or nxt.startswith("section ")
-                        or nxt.startswith("defaults")
-                        or nxt.startswith("#")
-                        or nxt.startswith("----")
-                    ):
+                    if is_block_terminator(nxt):
                         break
                     body.append("")
                     j += 1
                     continue
-                if (
-                    re.match(r"^primop\s+\S+", s)
-                    or re.match(r"^primtype\b", s)
-                    or s.startswith("section ")
-                    or s.startswith("defaults")
-                    or s.startswith("#")
-                    or s.startswith("----")
-                ):
+                if is_block_terminator(s):
                     break
                 body.append(strip_line_comment(lines[j]))
                 j += 1
@@ -431,34 +866,21 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
             if not category:
                 die(f"missing category for primop {name} at line {i + 1}")
             effect = attrs.get("effect", state.defaults_effect).rstrip(".`")
-            # Normalize known typo/punctuation in source comments attached to values.
-            if effect not in {"NoEffect", "CanFail", "ReadWriteEffect", "ThrowsException"}:
-                # Tolerate trailing punctuation already stripped; otherwise fail closed.
-                die(f"unknown effect {effect!r} for primop {name} at line {i + 1}")
-            operands, results = parse_type_sig(type_sig)
             if category == "Compare" and not type_sig:
                 die(f"Compare primop {name} missing type at line {i + 1}")
-            index += 1
-            rows.append(
-                PrimopRow(
-                    index=index,
-                    internal_name=internal,
-                    name=name,
-                    category=category,
-                    section=state.section,
-                    operand_reps=operands,
-                    result_reps=results,
-                    can_fail=(effect == "CanFail"),
-                    effect_class=effect,
-                    target_defined=(name in target_defined),
-                    implemented=(name in implemented),
-                    vector=attrs.get("vector", "[]"),
-                    type_sig=type_sig,
-                )
+            append_row(
+                internal=internal,
+                name=name,
+                category=category,
+                type_sig=type_sig,
+                effect=effect,
+                can_fail_warning=attrs.get("can_fail_warning", ""),
+                vector=attrs.get("vector", "[]"),
             )
             i = j
             continue
-        i += 1
+
+        die(f"internal error: unhandled token {tok!r} at line {i + 1}")
     return rows
 
 
@@ -502,6 +924,7 @@ def write_table(rows: list[PrimopRow], out_dir: Path) -> None:
         "operand_reps",
         "result_reps",
         "can_fail",
+        "can_fail_warning",
         "effect_class",
         "target_defined",
         "implemented",
@@ -520,6 +943,7 @@ def write_table(rows: list[PrimopRow], out_dir: Path) -> None:
                 json.dumps(row.operand_reps, separators=(",", ":")),
                 json.dumps(row.result_reps, separators=(",", ":")),
                 "true" if row.can_fail else "false",
+                row.can_fail_warning.replace("\t", " "),
                 row.effect_class,
                 "true" if row.target_defined else "false",
                 "true" if row.implemented else "false",
@@ -536,6 +960,7 @@ def write_table(rows: list[PrimopRow], out_dir: Path) -> None:
                 "implemented_count": sum(1 for r in rows if r.implemented),
                 "target_defined_count": sum(1 for r in rows if r.target_defined),
                 "can_fail_count": sum(1 for r in rows if r.can_fail),
+                "can_fail_warning_count": sum(1 for r in rows if r.can_fail_warning),
             },
             indent=2,
             sort_keys=True,
@@ -678,7 +1103,6 @@ def write_test_skeletons(rows: list[PrimopRow], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "test_unimplemented_primop_skeletons.py"
     refused = [r for r in rows if not r.implemented]
-    # Keep skeleton compact: one parameterized module listing names.
     names = []
     seen: set[str] = set()
     for r in refused:
@@ -686,6 +1110,10 @@ def write_test_skeletons(rows: list[PrimopRow], out_dir: Path) -> None:
             continue
         seen.add(r.name)
         names.append(r.name)
+
+    def safe_id(n: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_]", "_", n)
+
     body = [
         "#!/usr/bin/env python3",
         "# SPDX-License-Identifier: Apache-2.0",
@@ -694,6 +1122,7 @@ def write_test_skeletons(rows: list[PrimopRow], out_dir: Path) -> None:
         '"""Each unimplemented primop must eventually gain a differential case.',
         "",
         "These tests fail on purpose until Goal 0024 family WPs implement the op.",
+        "Each primop has a distinct test id so family WPs can flip one at a time.",
         '"""',
         "from __future__ import annotations",
         "",
@@ -711,15 +1140,18 @@ def write_test_skeletons(rows: list[PrimopRow], out_dir: Path) -> None:
         "    def test_count(self) -> None:",
         f"        self.assertEqual(len(UNIMPLEMENTED), {len(names)})",
         "",
-        "    def test_each_still_unimplemented(self) -> None:",
-        "        # Placeholder: replace with conformance runner cases per family.",
-        "        remaining = list(UNIMPLEMENTED)",
-        "        self.assertTrue(remaining, 'skeleton list unexpectedly empty')",
-        "        self.fail(",
-        "            f'{len(remaining)} primops still lack differential evidence; '",
-        "            'see primops/generated/doc-rows.md'",
-        "        )",
-        "",
+    ]
+    for n in names:
+        sid = safe_id(n)
+        body += [
+            f"    def test_unimplemented_{sid}(self) -> None:",
+            f"        self.fail(",
+            f"            'primop {n} still lacks differential evidence; '",
+            f"            'see primops/generated/doc-rows.md'",
+            f"        )",
+            "",
+        ]
+    body += [
         "",
         "if __name__ == '__main__':",
         "    unittest.main()",
@@ -739,17 +1171,19 @@ def write_doc_rows(rows: list[PrimopRow], out_dir: Path) -> None:
         "",
         f"Rows: {len(rows)}. Implemented: {sum(1 for r in rows if r.implemented)}. "
         f"CanFail: {sum(1 for r in rows if r.can_fail)}. "
+        f"can_fail_warning: {sum(1 for r in rows if r.can_fail_warning)}. "
         f"Target-defined: {sum(1 for r in rows if r.target_defined)}.",
         "",
-        "| # | name | operands | results | CanFail | effect | TD | impl | section |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| # | name | operands | results | CanFail | warn | effect | TD | impl | section |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         op = ", ".join(r.operand_reps) if r.operand_reps else "—"
         res = ", ".join(r.result_reps) if r.result_reps else "—"
+        warn = r.can_fail_warning or "—"
         lines.append(
             f"| {r.index} | `{r.name}` | `{op}` | `{res}` | "
-            f"{'Y' if r.can_fail else 'N'} | {r.effect_class} | "
+            f"{'Y' if r.can_fail else 'N'} | {warn} | {r.effect_class} | "
             f"{'Y' if r.target_defined else 'N'} | {'Y' if r.implemented else 'N'} | {r.section} |"
         )
     lines.append("")
@@ -760,6 +1194,13 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     target_defined = load_target_defined()
     implemented = load_implemented()
     text = source.read_text(encoding="utf-8")
+    expected_independent = independent_expected_row_count(text)
+    if expected_independent != pin["expected_primop_rows"]:
+        die(
+            f"PIN expected_primop_rows={pin['expected_primop_rows']} drifts from "
+            f"independent count {expected_independent} "
+            f"(primop lines + AccessOps expansions)"
+        )
     rows = parse_primops(text, target_defined=target_defined, implemented=implemented)
     expected = pin["expected_primop_rows"]
     if len(rows) != expected:

@@ -1,14 +1,34 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Primop table (W0.5)
 
-Single source of truth for the GHC 9.14 primop surface on GHC-JVM. Generated
-from the pinned `primops.txt.pp` (see `PIN.json`).
+Checked-in declaration surface for GHC 9.14 primops on GHC-JVM, generated from
+the pinned `primops.txt.pp` (see `PIN.json`). This is the table family work
+packages consume; it is **not** yet a complete expansion of every
+`genprimopcode` construct.
+
+## What is / is not expanded
+
+| Construct | Status |
+|---|---|
+| `primop` entries | Parsed into table rows |
+| `bytearray_access_ops` / `addr_access_ops` | Expanded via the pinned `AccessOps.hs` algorithm (90 + 90 = 180 rows) |
+| `thats_all_folks` | Recognised end marker |
+| `primtype` | Recognised and skipped (types are not rows) |
+| `defaults` / `section` | Tracked for effect defaults and section labels |
+| `pseudoop` | Recognised and skipped (not table rows; six in this pin) |
+| Section/primtype `{...}` haddock | Recognised and skipped |
+| `#define` (backslash-continued) | Recognised and skipped (vector macros left unexpanded) |
+| Vector/`VECTOR` tokens inside `primop` bodies | Left as written in the source type (no SIMD expansion) |
+| Unknown top-level tokens | **Fail closed** (including future bare directives) |
+
+Expected rows: **765** = 585 explicit `primop` lines + 180 AccessOps expansions.
+Distinct external names: **762**.
 
 ## Layout
 
 | path | role |
 |---|---|
-| `PIN.json` | Flake/manifest pin, sha256, how to obtain the source |
+| `PIN.json` | Flake/manifest pin, sha256, expected row counts, how to obtain the source |
 | `vendor/primops.txt.pp` | Checked-in copy of the pinned file (offline regen) |
 | `target_defined.json` | D5 target-defined marker names and 11 edge rows |
 | `implemented-names.txt` | The 240 names currently in `Primops.java` |
@@ -17,15 +37,21 @@ from the pinned `primops.txt.pp` (see `PIN.json`).
 
 ## Row fields
 
-Each of the 585 rows carries: `name`, `operand_reps`, `result_reps`,
-`can_fail`, `effect_class`, `target_defined`, plus `internal_name`,
+Each row carries: `name`, `operand_reps`, `result_reps`, `can_fail`,
+`can_fail_warning`, `effect_class`, `target_defined`, plus `internal_name`,
 `category`, `section`, `implemented`, `vector`, and `type_sig`.
+
+`can_fail` is true only when `effect = CanFail`. Ops with
+`can_fail_warning = YesWarnCanFail` (e.g. `readArray#`) keep
+`effect_class = ReadWriteEffect` and `can_fail = false`, matching GHC’s
+separation of effect vs warning flag.
 
 ## Module gate
 
 ```bash
 export TMPDIR=/tmp/jvm-ghc-primops   # must be outside the worktree
 python3 scripts/check_primops.py
+python3 -m unittest discover -s tests/primops -v
 ```
 
 Fails closed if no `primops.txt.pp` matching `PIN.json` sha256 is found among:
