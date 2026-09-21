@@ -552,6 +552,7 @@ df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/ev
 4fbe4596573a4180b297cb481e0438bee0a4e159cb5502d4600695d7a0b5235d  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/NOTES.md
 c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt
 8d591815e5e7a2e47fb797ea749abddf01706e55b8cf9738a3559528b75c2948  oracle/0000/evidence/2026-09-21-review-1334-infra3-goal0000-timing/NOTES.md
+35d0dd8616cfa7e64c80e5aaee267f101d8de68f9cc9d5899c514253194989fc  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-13/NOTES.md
 36e0ae955577950653aa9afd388424219b56c1d89599fa354c2647deff3aa6c2  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md
 72d9f4af063f19bede8d25bec32cf9983e11ebeadf715e68ab4cf16f898d813e  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail-field-stores.txt
 907a6e03328c01c0cb192f8f5ce17851768d6470b4b953b9a221ccbf27d61c77  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt
@@ -9623,7 +9624,7 @@ c3569ca36f09b7b37254f089fbb2469a4d66e70cc8584693435df064fbf24fe0  scripts/review
 a408d651f1d041b6351a5c8383c99e40aa46ffe012cb2cdf010f2f522898c0d3  scripts/run_agent.py
 a296ff9c068220c7a751caf6c7d7c1f8e68e68b2a46a31ce45c6734afeb3b38c  scripts/run_oracle_0001.py
 9b5b2b7837b3030044ffe66f22864c99cfeed0d195a3daf43c7a2f5b266906bd  scripts/run_oracle_smoke.py
-227a1f4e6162d6f1f788455b7af6e75f9004a46760fc264bc790607a578685ff  scripts/run_spike_gates.py
+f93ea70b289fe8013a5966a4f8aaa31a19dd9175fb95e8e122fd7fbe1b298b16  scripts/run_spike_gates.py
 95e6495f1ce9c4b270c9fff5326193883b98cd2bfae8717f0c3ff033e1f934ad  scripts/supervise_nix_realization.py
 654380dd53779f395020dcfaf8c4cdab3d248bcfb1baf4fccd3255c3d013ab5f  scripts/update_hashes.py
 03eee2cedc81ff5082765b1ec9db4e7bbec08d8c90272887a829734d03c375f6  scripts/validate_handoff.py

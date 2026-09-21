@@ -140,7 +140,10 @@ def run_one(repo: Path, spike: Path, scratch: Path, *, timeout: float | None = N
     if errs:
         for e in errs:
             print(e, file=sys.stderr)
-        print(f"SPIKE ARTIFACT MISMATCH: {name}", file=sys.stderr)
+        print(
+            f"SPIKE ARTIFACT MISMATCH: {name} (elapsed={elapsed:.1f}s)",
+            file=sys.stderr,
+        )
         return 2
     print(
         f"{name}: gate passed; artifacts match under documented normalisation "

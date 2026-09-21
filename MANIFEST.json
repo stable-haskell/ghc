@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10098,
+  "file_count": 10099,
   "files": [
     {
       "path": ".envrc",
@@ -2773,6 +2773,11 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-goal0000-timing/NOTES.md",
       "bytes": 1189,
       "sha256": "8d591815e5e7a2e47fb797ea749abddf01706e55b8cf9738a3559528b75c2948"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-13/NOTES.md",
+      "bytes": 1745,
+      "sha256": "35d0dd8616cfa7e64c80e5aaee267f101d8de68f9cc9d5899c514253194989fc"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md",
@@ -48131,8 +48136,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 7638,
-      "sha256": "227a1f4e6162d6f1f788455b7af6e75f9004a46760fc264bc790607a578685ff"
+      "bytes": 7698,
+      "sha256": "f93ea70b289fe8013a5966a4f8aaa31a19dd9175fb95e8e122fd7fbe1b298b16"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
