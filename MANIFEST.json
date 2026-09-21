@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10277,
+  "file_count": 10278,
   "files": [
     {
       "path": ".envrc",
@@ -49933,6 +49933,11 @@
       "path": "tests/foundation/test_ungated_provenance_pinned.py",
       "bytes": 3721,
       "sha256": "0d613ff01b76be37791e5aadbf29305781f8a80b23f57ccfeffe76c1fb40fecd"
+    },
+    {
+      "path": "tests/foundation/test_validate_fenced_code_not_links.py",
+      "bytes": 1910,
+      "sha256": "58a40172f8c4c31c353a1bc6c9497247b400b822f74f72ace8c2f7dc78e628e2"
     },
     {
       "path": "tests/foundation/test_validate_handoff_root_is_unset_in_gates.py",
