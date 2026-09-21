@@ -65,12 +65,17 @@ class ProcessGroupNotReapedError(RuntimeError):
 
 
 def _size(data) -> int:
+    """Captured size in bytes. Text mode counts UTF-8 bytes, not characters."""
     if data is None:
         return 0
-    if isinstance(data, bytes):
+    if isinstance(data, (bytes, bytearray)):
         return len(data)
-    # Character budget for text mode (I2-11): avoid encoding the whole string.
-    return len(data)
+    # A character is at least one byte. Skip the encode once the character
+    # count already exceeds the cap; otherwise the byte length is what the
+    # cap and the error message both name (I3-7).
+    if len(data) > MAX_CAPTURE_BYTES:
+        return len(data)
+    return len(data.encode("utf-8"))
 
 
 def _accept(data, *, text: bool, stream: str, timed_out: bool = False):

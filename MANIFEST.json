@@ -48081,8 +48081,8 @@
     },
     {
       "path": "scripts/procgroup.py",
-      "bytes": 5923,
-      "sha256": "454b17829f7e2aec049bd3136e16e57225cfa0d6f42f6bcfb0c3907ab3870f94"
+      "bytes": 6216,
+      "sha256": "6e739c428eb55771955d64a96c32d6a77ef916ada6406212069ab2d3cfccfbc7"
     },
     {
       "path": "scripts/resources.py",
@@ -49021,8 +49021,8 @@
     },
     {
       "path": "tests/foundation/test_procgroup.py",
-      "bytes": 7325,
-      "sha256": "fef40e1dc2665b49278f91ee56e5bfad05eea27e2070e0d38f36cf900feb5911"
+      "bytes": 7962,
+      "sha256": "54d8a7967a4202c40f6fd8fc8e775739b31f8ad3c7ae95f1051e5d90ffe0e9cb"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",

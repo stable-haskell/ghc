@@ -148,6 +148,19 @@ class CaptureMustNotSilentlyTruncate(unittest.TestCase):
         finally:
             procgroup.MAX_CAPTURE_BYTES = old
 
+    def test_text_cap_counts_utf8_bytes_not_characters(self) -> None:
+        """I3-7: three U+00E9 are under a 4-character reading and over 4 bytes."""
+        old = procgroup.MAX_CAPTURE_BYTES
+        procgroup.MAX_CAPTURE_BYTES = 4
+        try:
+            with self.assertRaises(procgroup.CaptureTruncatedError) as cm:
+                procgroup._accept("ééé", text=True, stream="stdout")
+            self.assertEqual(cm.exception.size, len("ééé".encode("utf-8")))
+            self.assertGreater(cm.exception.size, 4)
+            self.assertLess(len("ééé"), 4)
+        finally:
+            procgroup.MAX_CAPTURE_BYTES = old
+
     def test_truncated_streams_cannot_false_pass_a_compare(self) -> None:
         """Two oversize runs must not yield equal clipped strings."""
         old = procgroup.MAX_CAPTURE_BYTES
