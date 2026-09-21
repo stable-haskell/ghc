@@ -55,9 +55,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procgroup  # noqa: E402  -- a timeout ends the whole process group
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND =ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
-COMPILER_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-compiler.jar"
-RTS_JAR = ROOT / ".build" / "jvm" / "ghc-jvm-rts.jar"
+
+
+def _build_root() -> Path:
+    """Absolute BUILD_ROOT. Relative values resolve against the repo root (B3-1).
+
+    The frontend step runs with cwd under a temp tree; a relative tool path
+    then breaks argv[0]. Makefile exports an abspath BUILD_ROOT; this mirrors
+    that resolution when the env is unset or still relative.
+    """
+    raw = os.environ.get("BUILD_ROOT")
+    if raw:
+        p = Path(raw)
+        if not p.is_absolute():
+            p = ROOT / p
+        return p.resolve()
+    return (ROOT / ".build").resolve()
+
+
+FRONTEND = _build_root() / "frontend" / "bin" / "ghc-jvm-frontend"
+COMPILER_JAR = _build_root() / "jvm" / "ghc-jvm-compiler.jar"
+RTS_JAR = _build_root() / "jvm" / "ghc-jvm-rts.jar"
 TIMEOUT = 1800
 TIMED_OUT = 6
 OUTPUT_CAPPED = 7
