@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10088,
+  "file_count": 10090,
   "files": [
     {
       "path": ".envrc",
@@ -2758,6 +2758,16 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt",
       "bytes": 742,
       "sha256": "c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md",
+      "bytes": 1140,
+      "sha256": "765765b1d3e00c4af1f21cabba86fcbcab272b1f8c4ccc943d67ea462979d316"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt",
+      "bytes": 4051,
+      "sha256": "907a6e03328c01c0cb192f8f5ce17851768d6470b4b953b9a221ccbf27d61c77"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -49041,8 +49051,8 @@
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
-      "bytes": 6055,
-      "sha256": "cd1b3431ae6d48368e9d4c8526e7efbab65cda681ddf9716d0612f7806d20a90"
+      "bytes": 9121,
+      "sha256": "aeeed775ab24c801a2a282c50fd52c9f7343ff2b2f24f0272cd1d011bc3974e6"
     },
     {
       "path": "tests/goal0005/SandboxProbe.java",

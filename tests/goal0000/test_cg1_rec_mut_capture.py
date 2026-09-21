@@ -9,6 +9,7 @@ self-recursive reproducer R3RecFun (I2-6) beside the mutual-recursion case.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,53 @@ FIXTURES = (
     ("RecMutCapture", EVIDENCE / "corpus" / "RecMutCapture"),
     ("R3RecFun", EVIDENCE / "corpus" / "R3RecFun"),
 )
+
+
+_METHOD_HEADER = re.compile(r"^  [A-Za-z].*\(")
+_INSN = re.compile(r"^\s+(\d+):\s+(\S+)")
+_STORES = frozenset({"aastore", "lastore", "bastore"})
+
+
+def seal_order_error(disasm: str) -> str | None:
+    """None when the sharing method's only Pap.seal follows its last env store.
+
+    ``str.find`` plus ``min`` is unsound (I3-4): a fence between the word-lane
+    and ref-lane stores still sits after the first store of the class. The
+    check is per method, against the maximum store offset in that method.
+    """
+    methods: list[list[str]] = []
+    cur: list[str] = []
+    for line in disasm.splitlines():
+        if _METHOD_HEADER.match(line) and cur:
+            methods.append(cur)
+            cur = [line]
+        else:
+            cur.append(line)
+    if cur:
+        methods.append(cur)
+    owners = [m for m in methods if any("Pap.unsafeSharingEnv" in ln for ln in m)]
+    if len(owners) != 1:
+        return f"expected one method calling Pap.unsafeSharingEnv, found {len(owners)}"
+    seals: list[int] = []
+    stores: list[int] = []
+    for ln in owners[0]:
+        m = _INSN.match(ln)
+        if not m:
+            continue
+        off = int(m.group(1))
+        op = m.group(2)
+        if "Pap.seal" in ln:
+            seals.append(off)
+        if op in _STORES:
+            stores.append(off)
+    if len(seals) != 1:
+        return f"expected exactly one Pap.seal in the sharing method, found {len(seals)}"
+    if not stores:
+        return "expected env element stores in the sharing method"
+    last = max(stores)
+    if seals[0] <= last:
+        return f"Pap.seal at {seals[0]} does not follow the last store at {last}"
+    return None
 
 
 def javap_jar(jar: Path) -> str:
@@ -107,21 +155,14 @@ class RecursiveEscapingFun(unittest.TestCase):
                             "Method ghcjvm/rts/Pap.seal",
                             disasm,
                         )
-                        seal_at = disasm.find("Pap.seal")
-                        store_idxs = [
-                            i
-                            for i in (
-                                disasm.find("aastore"),
-                                disasm.find("lastore"),
-                                disasm.find("bastore"),
-                            )
-                            if i >= 0
-                        ]
-                        self.assertTrue(store_idxs, "expected env element stores")
-                        self.assertGreater(
-                            seal_at,
-                            min(store_idxs),
-                            "Pap.seal must follow env element stores",
+                        err = seal_order_error(disasm)
+                        self.assertIsNone(err, err)
+                        jstg = out / "jstg"
+                        produced = list(jstg.glob("*.jstg.json"))
+                        self.assertTrue(
+                            produced,
+                            "frontend wrote no JSTG into this build directory; "
+                            "a cached jar would be a silent green",
                         )
                         run = procgroup.run(
                             [
@@ -143,6 +184,43 @@ class RecursiveEscapingFun(unittest.TestCase):
                             encoding="utf-8"
                         )
                         self.assertEqual(run.stdout, expected)
+
+
+class SealOrder(unittest.TestCase):
+    """I3-4: a fence between the two store loops must fail. No JVM required."""
+
+    def test_seal_between_store_lanes_is_rejected(self) -> None:
+        # Measured shape: lastore, then a misplaced seal, then aastore.
+        disasm = "\n".join(
+            [
+                "public class hs.main.R3RecFun {",
+                "  public static int b1(ghcjvm.rts.Fiber);",
+                "    Code:",
+                "      2214: lastore",
+                "      2300: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+                "      2440: aastore",
+                "      2500: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;",
+                "}",
+            ]
+        )
+        err = seal_order_error(disasm)
+        self.assertIsNotNone(err)
+        self.assertIn("2300", err)
+        self.assertIn("2440", err)
+
+    def test_seal_after_the_last_store_is_accepted(self) -> None:
+        disasm = "\n".join(
+            [
+                "  public static int b1(ghcjvm.rts.Fiber);",
+                "    Code:",
+                "      2214: lastore",
+                "      2440: aastore",
+                "      2679: bastore",
+                "      2800: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;",
+                "      2993: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+            ]
+        )
+        self.assertIsNone(seal_order_error(disasm))
 
 
 class Goal0000GateWiring(unittest.TestCase):

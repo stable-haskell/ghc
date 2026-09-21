@@ -549,6 +549,8 @@ b037dcc46d065bb2e6cf54b44d20ac692553d4660af1bf576482664fca606980  oracle/0000/ev
 df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/parent-fail.txt
 4fbe4596573a4180b297cb481e0438bee0a4e159cb5502d4600695d7a0b5235d  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/NOTES.md
 c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt
+765765b1d3e00c4af1f21cabba86fcbcab272b1f8c4ccc943d67ea462979d316  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md
+907a6e03328c01c0cb192f8f5ce17851768d6470b4b953b9a221ccbf27d61c77  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt
 1a4518b1dad40c11408bd13ed30bc6ef0f96ca5195cc686df84fa18d1b73532e  oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md
 74978f142a829969f46db2bc2e92b4e0b46c151354dbdcf61244f798c845952c  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt
 39e46ecf2047387f0e2b7b4a78f0a9e99251a1d984d35b53bc30371c3b59f88b  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt
@@ -9805,7 +9807,7 @@ d07e066390d621f7e0d9128fb102e6c90bcc89b6b3defdd24ce37ea75b2aeaaa  tests/foundati
 0d613ff01b76be37791e5aadbf29305781f8a80b23f57ccfeffe76c1fb40fecd  tests/foundation/test_ungated_provenance_pinned.py
 53f7356a786a38d7208d9f02d7a3291589303e1399405cf3333144ae41e50b1c  tests/foundation/test_validate_handoff_root_is_unset_in_gates.py
 7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695  tests/foundation/test_validate_handoff_walk.py
-cd1b3431ae6d48368e9d4c8526e7efbab65cda681ddf9716d0612f7806d20a90  tests/goal0000/test_cg1_rec_mut_capture.py
+aeeed775ab24c801a2a282c50fd52c9f7343ff2b2f24f0272cd1d011bc3974e6  tests/goal0000/test_cg1_rec_mut_capture.py
 af42ed146368f05d358bbbbc3c05bc597af1b6921bb61badb42ac9bcee6ddbf8  tests/goal0005/SandboxProbe.java
 9788cb86a83b04868cb0abc4cb6da41186eca03a5e6584b92c8589a2352d1342  tests/goal0005/test_ac6_count.py
 fd1bd4e11c83666d6f0b59e42237e26cea317993206e72a935df0978bf438b25  tests/goal0005/test_audit.py
