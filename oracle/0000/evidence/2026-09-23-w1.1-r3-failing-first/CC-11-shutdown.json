@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenario": "CC-11-shutdown",
+  "seed": 5,
+  "schedule_signature": "WHEN_POST:0;WHEN_DRAIN:0",
+  "digest": "85c1606976734f61d3ffbc77a7991d2065bcc3d475218ac408edf597a37dd193",
+  "invariant_ok": true,
+  "behaviour": "shutdown-readied",
+  "detail": "state=READY onRunq=true",
+  "parent_commit_sha": "66fb6183",
+  "trace": [{"label":"park","fiber":1,"fields":{"blocker":"shutdown","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageShutdown"}},{"label":"drain","fields":{"cap":0}}]
+}

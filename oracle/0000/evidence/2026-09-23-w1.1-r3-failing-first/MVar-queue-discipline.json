@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenario": "MVar-queue-discipline",
+  "seed": 9,
+  "schedule_signature": "WHEN_DRAIN:1",
+  "digest": "d1020e0e9245c47f03c77128325b08600c4e70a9325dc7d2757b0a35287bb9a4",
+  "invariant_ok": true,
+  "behaviour": "ghc-queue-ok",
+  "detail": "r0=true r1=true t0=true readersFirst=true lifoReaders=true leftEmpty=true trace=[mvar-block-read, mvar-block-read, mvar-block-take, mvar-wake-read, mvar-wake-read, mvar-put, mvar-wake, mvar-try-take-fail]",
+  "parent_commit_sha": "66fb6183",
+  "trace": [{"label":"delay_drain"},{"label":"drain","fields":{"cap":0}},{"label":"mvar_queue","fields":{"readersFirst":true}}]
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenario": "DONE",
+  "seed": 4,
+  "schedule_signature": "WHEN_DRAIN:1;WHICH_FIBER:0;WHEN_POST:0",
+  "digest": "fb3113ad9a15c5e8186bcd6dda3098dde2008810e0879c1c5e202cc6dbf5b396",
+  "invariant_ok": true,
+  "behaviour": "done-clean",
+  "detail": "state=DONE onRunq=false inboxEmpty=true noDebt=true",
+  "parent_commit_sha": "66fb6183",
+  "trace": [{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}}]
+}

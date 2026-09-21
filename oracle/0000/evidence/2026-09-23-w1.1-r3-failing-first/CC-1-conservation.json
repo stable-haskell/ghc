@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenario": "CC-1-conservation",
+  "seed": 6,
+  "schedule_signature": "WHEN_DRAIN:1",
+  "digest": "b6216dd53ff941931622f54bb6101a6a6c97a357a9ef1f563c64c01f43a53e7e",
+  "invariant_ok": true,
+  "behaviour": "conserved",
+  "detail": "got=[20, 10] takeBlock=3,3 putSt=0,0 mvTrace=[mvar-block-take, mvar-block-take, mvar-put, mvar-wake, mvar-put, mvar-wake]",
+  "parent_commit_sha": "66fb6183",
+  "trace": [{"label":"drain","fields":{"cap":0}},{"label":"delay_drain"},{"label":"drain","fields":{"cap":0}},{"label":"take","fields":{"got":"[20, 10]"}}]
+}

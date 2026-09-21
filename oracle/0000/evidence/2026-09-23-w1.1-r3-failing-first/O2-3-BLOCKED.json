@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenario": "O2-3-BLOCKED",
+  "seed": 1,
+  "schedule_signature": "WHEN_POST:0;WHEN_DRAIN:0",
+  "digest": "f35c5575af55f62e2e239ec468d869fa351d0e4a8309da2f1cb85b671909c4e2",
+  "invariant_ok": true,
+  "behaviour": "blocked-wake-repark-ok",
+  "detail": "parked=true ready=true took=true repark=true inboxEmpty=true state=BLOCKED",
+  "parent_commit_sha": "66fb6183",
+  "trace": [{"label":"park","fiber":1,"fields":{"blocker":"o2-blocked","state":"BLOCKED","tokenMatch":true}},{"label":"post","fiber":1,"fields":{"kind":"MessageWakeup"}},{"label":"drain","fields":{"cap":0}},{"label":"park","fiber":1,"fields":{"blocker":"o2-blocked-2","state":"BLOCKED","tokenMatch":true}}]
+}
