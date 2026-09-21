@@ -6,6 +6,11 @@ capability; every cross-capability effect is a message through ``postToOwner``,
 applied by the owner at a drain / semantic safe point. Shared objects share one
 logical RTS object lock in this model (D2 first implementation).
 
+FACT: MVar ops follow GHC ``PrimOps.cmm`` (MR-10): put-into-empty wakes all
+queued readers then at most one taker (EMPTY after taker, FULL otherwise);
+take refill from a putter leaves FULL; ``mvar_read`` head-inserts (LIFO among
+readers). Separate take/put/read queues are equivalent to GHC's single queue.
+
 HYPOTHESIS surface for layer-2 differential: a layer-2 RTS trace for a schedule
 id must be one of the traces this model allows for that id (inclusion).
 
@@ -360,46 +365,55 @@ class WaitWakeRef:
             if f.fid in ws:
                 ws.remove(f.fid)
 
-    # ---- MVar operations (under one object lock, id=hash name) ------------
+    # ---- MVar operations (GHC PrimOps.cmm under one object lock) -----------
+    #
+    # Separate take/put/read queues are equivalent to GHC's single queue where
+    # readers are head-inserted (LIFO among readers) and takers/putters are
+    # tail FIFO. Put-into-empty serves all readers, then at most one taker;
+    # leaves EMPTY if a taker was served, else FULL. Take refill from a putter
+    # leaves FULL (PerformPut). Readers observe without consuming.
 
     def mvar_put(self, fid: int, name: str, value: Any) -> None:
         """Put under object lock; wake via postToOwner (no foreign fiber write)."""
         mv = self.mvars[name]
         lock_id = 1 + abs(hash(name)) % 1000
         self.acquire(lock_id)
+        handoff: Optional[tuple[int, int, Any]] = None  # (tid, token, value)
         try:
             self.put_values.append(value)
-            if mv.take_q:
-                tid = mv.take_q.pop(0)
-                t = self.fibers[tid]
-                assert t.state == FiberState.BLOCKED
-                # FIFO hand-off: payload travels in the message (Option 4).
-                self.in_flight.append(value)
-                tok = t.token
-                # Drain readQ on transition toward empty→handed (inv 8 partial).
-                mv.read_q.clear()
-            else:
-                if mv.cell is None:
-                    mv.cell = value
-                    # FULL: drain readQ (inv 8).
-                    for rid in list(mv.read_q):
-                        rf = self.fibers[rid]
-                        if rf.state == FiberState.BLOCKED:
-                            self.in_flight.append(value)
-                            self.postToOwner(
-                                rid, Message(MsgKind.WAKEUP, rid, value=value, token=rf.token)
-                            )
-                    mv.read_q.clear()
-                    self._emit("mvar_fill", fid, name=name, value=value)
-                    return
-                # cell full: park putter
+            if mv.cell is not None:
+                # FULL: park putter (tail FIFO).
                 edge = WaitEdge(EdgeKind.MVAR, name, fid, 0)
                 mv.put_q.append((fid, value))
                 self.park(fid, f"mvar:{name}:put", edge)
                 return
+            # EMPTY: serve all readers, then at most one taker (GHC putMVarzh).
+            readers = list(mv.read_q)
+            mv.read_q.clear()
+            for rid in readers:
+                rf = self.fibers[rid]
+                if rf.state == FiberState.BLOCKED:
+                    # Readers observe without consuming the put value.
+                    self.postToOwner(
+                        rid, Message(MsgKind.WAKEUP, rid, value=value, token=rf.token)
+                    )
+            if mv.take_q:
+                tid = mv.take_q.pop(0)
+                t = self.fibers[tid]
+                assert t.state == FiberState.BLOCKED
+                self.in_flight.append(value)
+                handoff = (tid, t.token, value)
+                # Cell stays EMPTY after a taker hand-off.
+                self._emit("mvar_put_handoff", fid, name=name, value=value, taker=tid)
+            else:
+                mv.cell = value
+                self._emit("mvar_fill", fid, name=name, value=value)
+                return
         finally:
             self.release(lock_id)
-        self.postToOwner(tid, Message(MsgKind.WAKEUP, tid, value=value, token=tok))
+        if handoff is not None:
+            tid, tok, v = handoff
+            self.postToOwner(tid, Message(MsgKind.WAKEUP, tid, value=v, token=tok))
 
     def mvar_take(self, fid: int, name: str) -> None:
         mv = self.mvars[name]
@@ -410,7 +424,8 @@ class WaitWakeRef:
                 v = mv.cell
                 mv.cell = None
                 self.take_values.append(v)
-                # refill from put_q if any
+                # Refill from put_q if any — leave FULL (GHC PerformPut).
+                # When the cell was FULL, takeQ/readQ must be empty.
                 if mv.put_q:
                     pfid, pv = mv.put_q.pop(0)
                     mv.cell = pv
@@ -419,15 +434,6 @@ class WaitWakeRef:
                         self.postToOwner(
                             pfid, Message(MsgKind.WAKEUP, pfid, value=None, token=pf.token)
                         )
-                    # FULL again: drain readQ
-                    for rid in list(mv.read_q):
-                        rf = self.fibers[rid]
-                        if rf.state == FiberState.BLOCKED:
-                            self.in_flight.append(pv)
-                            self.postToOwner(
-                                rid, Message(MsgKind.WAKEUP, rid, value=pv, token=rf.token)
-                            )
-                    mv.read_q.clear()
                 f = self.fibers[fid]
                 f.reg = v
                 self._emit("mvar_take_imm", fid, name=name, value=v)
@@ -435,6 +441,103 @@ class WaitWakeRef:
             edge = WaitEdge(EdgeKind.MVAR, name, fid, 0)
             mv.take_q.append(fid)
             self.park(fid, f"mvar:{name}:take", edge)
+        finally:
+            self.release(lock_id)
+
+    def mvar_read(self, fid: int, name: str) -> None:
+        """readMVar: observe without consuming; LIFO among readers (head-insert)."""
+        mv = self.mvars[name]
+        lock_id = 1 + abs(hash(name)) % 1000
+        self.acquire(lock_id)
+        try:
+            if mv.cell is not None:
+                f = self.fibers[fid]
+                f.reg = mv.cell
+                self._emit("mvar_read_imm", fid, name=name, value=mv.cell)
+                return
+            edge = WaitEdge(EdgeKind.MVAR, name, fid, 0)
+            mv.read_q.insert(0, fid)  # GHC: readers head-inserted
+            self.park(fid, f"mvar:{name}:read", edge)
+        finally:
+            self.release(lock_id)
+
+    def mvar_try_put(self, fid: int, name: str, value: Any) -> bool:
+        """tryPutMVar: same hand-off as put when EMPTY; else False without parking."""
+        mv = self.mvars[name]
+        lock_id = 1 + abs(hash(name)) % 1000
+        self.acquire(lock_id)
+        handoff: Optional[tuple[int, int, Any]] = None
+        try:
+            if mv.cell is not None:
+                self._emit("mvar_try_put_fail", fid, name=name)
+                return False
+            self.put_values.append(value)
+            readers = list(mv.read_q)
+            mv.read_q.clear()
+            for rid in readers:
+                rf = self.fibers[rid]
+                if rf.state == FiberState.BLOCKED:
+                    self.postToOwner(
+                        rid, Message(MsgKind.WAKEUP, rid, value=value, token=rf.token)
+                    )
+            if mv.take_q:
+                tid = mv.take_q.pop(0)
+                t = self.fibers[tid]
+                assert t.state == FiberState.BLOCKED
+                self.in_flight.append(value)
+                handoff = (tid, t.token, value)
+                self._emit("mvar_try_put_handoff", fid, name=name, value=value, taker=tid)
+            else:
+                mv.cell = value
+                self._emit("mvar_try_put", fid, name=name, value=value)
+                return True
+        finally:
+            self.release(lock_id)
+        if handoff is not None:
+            tid, tok, v = handoff
+            self.postToOwner(tid, Message(MsgKind.WAKEUP, tid, value=v, token=tok))
+        return True
+
+    def mvar_try_take(self, fid: int, name: str) -> bool:
+        """tryTakeMVar: same refill as take when FULL; else False without parking."""
+        mv = self.mvars[name]
+        lock_id = 1 + abs(hash(name)) % 1000
+        self.acquire(lock_id)
+        try:
+            if mv.cell is None:
+                self._emit("mvar_try_take_fail", fid, name=name)
+                return False
+            v = mv.cell
+            mv.cell = None
+            self.take_values.append(v)
+            if mv.put_q:
+                pfid, pv = mv.put_q.pop(0)
+                mv.cell = pv
+                pf = self.fibers[pfid]
+                if pf.state == FiberState.BLOCKED:
+                    self.postToOwner(
+                        pfid, Message(MsgKind.WAKEUP, pfid, value=None, token=pf.token)
+                    )
+            f = self.fibers[fid]
+            f.reg = v
+            self._emit("mvar_try_take", fid, name=name, value=v)
+            return True
+        finally:
+            self.release(lock_id)
+
+    def mvar_try_read(self, fid: int, name: str) -> bool:
+        """tryReadMVar: observe when FULL without parking or consuming."""
+        mv = self.mvars[name]
+        lock_id = 1 + abs(hash(name)) % 1000
+        self.acquire(lock_id)
+        try:
+            if mv.cell is None:
+                self._emit("mvar_try_read_fail", fid, name=name)
+                return False
+            f = self.fibers[fid]
+            f.reg = mv.cell
+            self._emit("mvar_try_read", fid, name=name, value=mv.cell)
+            return True
         finally:
             self.release(lock_id)
 
@@ -570,6 +673,20 @@ class WaitWakeRef:
                 t = self.fibers[tid]
                 if t.state != FiberState.BLOCKED:
                     raise InvariantError(f"take_q member not BLOCKED: {tid}")
+            for rid in mv.read_q:
+                r = self.fibers[rid]
+                if r.state != FiberState.BLOCKED:
+                    raise InvariantError(f"read_q member not BLOCKED: {rid}")
+            for pfid, _ in mv.put_q:
+                p = self.fibers[pfid]
+                if p.state != FiberState.BLOCKED:
+                    raise InvariantError(f"put_q member not BLOCKED: {pfid}")
+            # FULL implies no take/read waiters (they would have been served).
+            if mv.cell is not None and (mv.take_q or mv.read_q):
+                raise InvariantError(
+                    f"FULL MVar {mv.name} still has take/read waiters "
+                    f"(take={mv.take_q} read={mv.read_q})"
+                )
 
         # Inv 6: no armed edge after DONE
         for f in self.fibers.values():
@@ -605,6 +722,10 @@ class WaitWakeRef:
         k, res = f.edge.kind, f.edge.resource
         if k == EdgeKind.MVAR:
             mv = self.mvars[res]
+            if any(i == f.fid for i, _ in mv.put_q):
+                # Putter proceeds when the cell is empty (take drained it).
+                return mv.cell is None
+            # Taker or reader: proceeds when FULL or a putter will refill.
             return mv.cell is not None or bool(mv.put_q)
         if k == EdgeKind.BLACKHOLE:
             return self.blackholes[res].published

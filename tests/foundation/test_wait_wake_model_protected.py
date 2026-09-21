@@ -31,7 +31,7 @@ MODEL_DIGESTS: dict[str, str] = {
         "a7c114f5d84af230d6a5e05ece872da7851dedcc747dc52ef1fe222f16f8b02e"
     ),
     "oracle/0010/model/wait_wake_ref.py": (
-        "75970f4fdbf2569c1444d016e8875c1439e3b84fdb8b7b1d01562f09300a0aec"
+        "f9b6aa2db88849142ac673ec569f6ad88ffa282f06dbd6a549bb3c66acf1dad7"
     ),
 }
 
