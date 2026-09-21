@@ -35,6 +35,7 @@ public final class OwnershipCheck {
     parkTwiceViaStepDrain();
     applyWakeNoOpWhenNotBlocked();
     o2r1NoWakeCreditPoison();
+    decision1LostWakeupClosed();
     o2r2TokenInMessageUnlink();
     o2r3TraceTwoThread();
     o2r4ReadyOwnerOnly();
@@ -65,7 +66,7 @@ public final class OwnershipCheck {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 21);
+    System.out.println("ownership-ok " + 22);
   }
 
   /** O2-1: production wake helpers post; bare ready is not the wake success path. */
@@ -105,6 +106,14 @@ public final class OwnershipCheck {
           !s.caps.get(0).runq.contains(blocked),
           "enqueued while BLOCKED");
     }
+  }
+
+  /** Decision 1: concurrent EMPTY-take vs put never strands under re-check. */
+  private static void decision1LostWakeupClosed() {
+    check(
+        "D1: lost-wakeup closed (200 races)",
+        !lostWakeupStrands(false, 200),
+        "stranded taker on FULL MVar");
   }
 
   /** O2R-1: deleted wakeCredits — empty MVar take always BLOCKs. */
@@ -477,39 +486,130 @@ public final class OwnershipCheck {
   }
 
   /**
-   * New mutation pin: check–link–BLOCKED under RtsLock. A concurrent put that
-   * observes the waiter must not race past an unlocked park section.
+   * Addition C unlock pin: production re-check CONTINUEs on FULL; enabling
+   * {@link MVar#bypassRecheckForMutationPin} parks on FULL (pin goes red).
    */
   private static void mutationUnlockCheckLinkBlockedPinned() {
+    // Concurrent races must not strand under production re-check.
+    check(
+        "mut-unlock: production never strands",
+        !lostWakeupStrands(false, 200),
+        "stranded under re-check");
+
+    // Deterministic mutant pin: FULL MVar + takeAfterCasMiss.
     Scheduler s = new Scheduler(1);
     MVar m = new MVar(s.trace);
-    Fiber taker = s.newFiber(0);
-    taker.next = ContinueResume.frame();
-    synchronized (RtsLock.LOCK) {
-      s.caps.get(0).runq.remove(taker);
+    Fiber filler = s.newUnqueuedFiber(0);
+    filler.r[1] = "seed";
+    filler.next = ContinueResume.frame();
+    check("mut-unlock: seed put", m.put(filler) == Abi.CONTINUE && m.isFull(), "");
+
+    Fiber prod = s.newUnqueuedFiber(0);
+    prod.next = ContinueResume.frame();
+    MVar.bypassRecheckForMutationPin = false;
+    int stProd = m.takeAfterCasMiss(prod);
+    check(
+        "mut-unlock: production re-check CONTINUE",
+        stProd == Abi.CONTINUE && "seed".equals(prod.r[0]),
+        "st=" + stProd + " r0=" + prod.r[0]);
+
+    Fiber refill = s.newUnqueuedFiber(0);
+    refill.r[1] = "seed2";
+    refill.next = ContinueResume.frame();
+    m.put(refill);
+    Fiber mutant = s.newUnqueuedFiber(0);
+    mutant.next = ContinueResume.frame();
+    MVar.bypassRecheckForMutationPin = true;
+    try {
+      int stMut = m.takeAfterCasMiss(mutant);
+      check(
+          "mut-unlock: bypass parks on FULL (pin RED if re-check deleted)",
+          stMut == Abi.BLOCK && mutant.state == FiberState.BLOCKED && m.isFull(),
+          "st=" + stMut + " state=" + mutant.state + " full=" + m.isFull());
+    } finally {
+      MVar.bypassRecheckForMutationPin = false;
     }
-    int st = m.take(taker);
-    check("mut-unlock: take BLOCK under lock", st == Abi.BLOCK, "st=" + st);
-    Fiber putter = s.newFiber(0);
-    putter.r[1] = "v";
-    m.put(putter);
-    s.caps.get(0).drainInbox();
-    check("mut-unlock: wake applied", taker.state == FiberState.READY, "got " + taker.state);
-    // Pin: parkOn body is synchronized(RtsLock.LOCK) — documented mutation
-    // removes that lock and a concurrent producer can observe a half-linked
-    // waiter. Assert the lock is what MVar.parkOn uses by requiring BLOCKED
-    // only after return (no CONTINUE-without-value).
-    check("mut-unlock: no CONTINUE without value", taker.r[0] != null || taker.state == FiberState.BLOCKED, "");
   }
 
-  /** New mutation: ready() must refuse foreign enqueue of BLOCKED. */
+  /**
+   * Race EMPTY-take vs put. Returns true if a taker was left BLOCKED on a FULL
+   * MVar (lost wakeup).
+   */
+  private static boolean lostWakeupStrands(boolean bypass, int attempts) {
+    MVar.bypassRecheckForMutationPin = bypass;
+    try {
+      for (int i = 0; i < attempts; i++) {
+        Scheduler s = new Scheduler(1);
+        MVar m = new MVar(s.trace);
+        Fiber taker = s.newUnqueuedFiber(0);
+        taker.next = ContinueResume.frame();
+        CountDownLatch gate = new CountDownLatch(1);
+        AtomicReference<Integer> st = new AtomicReference<>();
+        AtomicReference<Throwable> boom = new AtomicReference<>();
+        Thread t =
+            new Thread(
+                () -> {
+                  try {
+                    gate.countDown();
+                    st.set(Integer.valueOf(m.take(taker)));
+                  } catch (Throwable e) {
+                    boom.set(e);
+                  }
+                },
+                "lost-wakeup-take");
+        t.start();
+        try {
+          gate.await();
+          Thread.yield();
+          Fiber putter = s.newUnqueuedFiber(0);
+          putter.r[1] = "v";
+          putter.next = ContinueResume.frame();
+          m.put(putter);
+          t.join(5000);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return false;
+        }
+        if (boom.get() != null) {
+          continue;
+        }
+        s.caps.get(0).drainInbox();
+        if (taker.state == FiberState.BLOCKED
+            && m.isFull()
+            && st.get() != null
+            && st.get().intValue() == Abi.BLOCK) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      MVar.bypassRecheckForMutationPin = false;
+    }
+  }
+
+  /**
+   * Addition C foreign-ready pin: production refuses BLOCKED; enabling
+   * {@link Scheduler#mutationReadyEnqueueBlocked} enqueues (pin goes red).
+   */
   private static void mutationForeignReadyPinned() {
+    try {
+      var ready = Scheduler.class.getDeclaredMethod("ready", Fiber.class);
+      check(
+          "mut-foreign-ready: ready not public",
+          !java.lang.reflect.Modifier.isPublic(ready.getModifiers()),
+          "ready is public");
+    } catch (NoSuchMethodException e) {
+      check("mut-foreign-ready: ready present", false, e.toString());
+    }
+
     Scheduler s = new Scheduler(1);
     StubBlocker b = new StubBlocker();
     Fiber f = s.newFiber(0);
     f.next = reparkInfo(b, "foreign-ready");
     s.caps.get(0).runq.remove(f);
     Dispatcher.run(f);
+    check("mut-foreign-ready: parked", f.state == FiberState.BLOCKED, "got " + f.state);
+
     AtomicReference<Throwable> boom = new AtomicReference<>();
     Thread foreign =
         new Thread(
@@ -530,42 +630,89 @@ public final class OwnershipCheck {
     check("mut-foreign-ready: joined", !foreign.isAlive(), "still running");
     check("mut-foreign-ready: no throw", boom.get() == null, String.valueOf(boom.get()));
     synchronized (RtsLock.LOCK) {
-      check("mut-foreign-ready: not on runq", !s.caps.get(0).runq.contains(f), "enqueued");
+      check("mut-foreign-ready: production not on runq", !s.caps.get(0).runq.contains(f), "enqueued");
     }
     check("mut-foreign-ready: still BLOCKED", f.state == FiberState.BLOCKED, "got " + f.state);
+
+    // Mutant pin: old public-ready behaviour enqueues BLOCKED → would go red for
+    // the production assertion above; prove the mutant path is live.
+    Fiber f2 = s.newFiber(0);
+    f2.next = reparkInfo(b, "foreign-ready-mut");
+    s.caps.get(0).runq.remove(f2);
+    Dispatcher.run(f2);
+    Scheduler.mutationReadyEnqueueBlocked = true;
+    try {
+      s.ready(f2);
+      synchronized (RtsLock.LOCK) {
+        check(
+            "mut-foreign-ready: mutant enqueues BLOCKED (pin RED if refuse deleted)",
+            s.caps.get(0).runq.contains(f2),
+            "mutant did not enqueue");
+      }
+    } finally {
+      Scheduler.mutationReadyEnqueueBlocked = false;
+      synchronized (RtsLock.LOCK) {
+        s.caps.get(0).runq.remove(f2);
+      }
+    }
   }
 
   /**
-   * O2R-10: two capabilities, one carrier each via {@link Scheduler#stepCapability};
-   * value conservation on handed-off MVar values; no dup enqueue; no ready of DONE.
+   * O2R-10: two capabilities, one carrier each. Park takers first (deterministic),
+   * put via unqueued fibers, then concurrent stepCapability. Value conservation
+   * equals taker count; no stranded BLOCKED; no carrier exceptions.
    */
   private static void realThreadTwoCapValueConservation() {
-    final int perCap = 8;
-    final int rounds = 20;
+    final int takersPerCap = 8;
     Scheduler s = new Scheduler(2);
-    MVar[] vars = new MVar[] {new MVar(s.trace), new MVar(s.trace)};
     List<Fiber> takers = new ArrayList<>();
+    List<MVar> slots = new ArrayList<>();
     AtomicInteger delivered = new AtomicInteger();
-    for (int i = 0; i < perCap * 2; i++) {
+    for (int i = 0; i < takersPerCap * 2; i++) {
       int cap = i % 2;
+      MVar slot = new MVar(s.trace);
+      slots.add(slot);
       Fiber f = s.newFiber(cap);
+      final MVar mySlot = slot;
       f.next =
           Info.block(
               new Code() {
                 @Override
                 public int run(int label, Fiber fiber) {
-                  fiber.next = ContinueResume.frame();
-                  int st = vars[fiber.capId].take(fiber);
-                  if (st == Abi.CONTINUE && fiber.r[0] != null) {
-                    delivered.incrementAndGet();
+                  if (label == 1) {
+                    if (fiber.r[0] != null) {
+                      delivered.incrementAndGet();
+                    }
+                    fiber.next = Stop.frame(0, 0);
                     return Abi.DONE;
                   }
-                  return st == Abi.BLOCK ? Abi.BLOCK : Abi.DONE;
+                  Info resume =
+                      Info.block(this, 1, Abi.RETURN_POINT, "taker-resume", 0, 1, 0, 0);
+                  fiber.next = resume;
+                  int st = mySlot.take(fiber);
+                  if (st == Abi.CONTINUE && fiber.r[0] != null) {
+                    delivered.incrementAndGet();
+                    fiber.next = Stop.frame(0, 0);
+                    return Abi.DONE;
+                  }
+                  if (st == Abi.BLOCK) {
+                    return Abi.BLOCK;
+                  }
+                  fiber.next = Stop.frame(0, 0);
+                  return Abi.DONE;
                 }
 
                 @Override
                 public Info info(int label) {
-                  return Info.block(this, 0, Abi.FUNCTION, "taker", 0, 0, 0, 0);
+                  return Info.block(
+                      this,
+                      label,
+                      label == 1 ? Abi.RETURN_POINT : Abi.FUNCTION,
+                      label == 1 ? "taker-resume" : "taker",
+                      0,
+                      label == 1 ? 1 : 0,
+                      0,
+                      0);
                 }
               },
               0,
@@ -577,55 +724,57 @@ public final class OwnershipCheck {
               0);
       takers.add(f);
     }
+
+    // Phase 1 (single-threaded): park every taker on its private empty MVar.
+    for (Fiber f : takers) {
+      int guard = 0;
+      while (f.state != FiberState.BLOCKED && f.state != FiberState.DONE) {
+        if (!s.stepCapability(f.capId)) {
+          break;
+        }
+        if (++guard > 100) {
+          check("O2R-10: park phase stuck", false, "fiber " + f.id + " state=" + f.state);
+          return;
+        }
+      }
+      check("O2R-10: taker parked", f.state == FiberState.BLOCKED, "id=" + f.id + " state=" + f.state);
+    }
+
+    // Phase 2: one put per slot via unqueued putters (never on runq).
+    AtomicInteger puts = new AtomicInteger();
+    for (int i = 0; i < takers.size(); i++) {
+      Fiber taker = takers.get(i);
+      Fiber p = s.newUnqueuedFiber(taker.capId);
+      p.r[1] = Integer.valueOf(puts.incrementAndGet());
+      p.next = ContinueResume.frame();
+      int st = slots.get(i).put(p);
+      check("O2R-10: put CONTINUE", st == Abi.CONTINUE, "st=" + st);
+    }
+
+    // Phase 3: two carriers step concurrently until idle.
     CountDownLatch start = new CountDownLatch(1);
     AtomicReference<Throwable> boom = new AtomicReference<>();
-    AtomicInteger puts = new AtomicInteger();
-    ExecutorService pool = Executors.newFixedThreadPool(3);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
-      pool.execute(
-          () -> {
-            try {
-              start.await();
-              for (int r = 0; r < rounds; r++) {
-                s.stepCapability(0);
-                Thread.yield();
-              }
-            } catch (Throwable t) {
-              boom.set(t);
-            }
-          });
-      pool.execute(
-          () -> {
-            try {
-              start.await();
-              for (int r = 0; r < rounds; r++) {
-                s.stepCapability(1);
-                Thread.yield();
-              }
-            } catch (Throwable t) {
-              boom.set(t);
-            }
-          });
-      pool.execute(
-          () -> {
-            try {
-              start.await();
-              for (int r = 0; r < rounds; r++) {
-                for (int cap = 0; cap < 2; cap++) {
-                  Fiber p = s.newFiber(cap);
-                  synchronized (RtsLock.LOCK) {
-                    s.caps.get(cap).runq.remove(p);
+      for (int cap = 0; cap < 2; cap++) {
+        final int c = cap;
+        pool.execute(
+            () -> {
+              try {
+                start.await();
+                for (int r = 0; r < 200; r++) {
+                  if (!s.stepCapability(c)) {
+                    s.caps.get(c).drainInbox();
+                    if (!s.stepCapability(c)) {
+                      Thread.yield();
+                    }
                   }
-                  p.r[1] = Integer.valueOf(puts.incrementAndGet());
-                  p.next = ContinueResume.frame();
-                  vars[cap].put(p);
                 }
-                Thread.yield();
+              } catch (Throwable t) {
+                boom.compareAndSet(null, t);
               }
-            } catch (Throwable t) {
-              boom.set(t);
-            }
-          });
+            });
+      }
       start.countDown();
       pool.shutdown();
       check("O2R-10: pool terminated", pool.awaitTermination(60, TimeUnit.SECONDS), "timeout");
@@ -635,11 +784,18 @@ public final class OwnershipCheck {
       return;
     }
     check("O2R-10: no carrier exception", boom.get() == null, String.valueOf(boom.get()));
-    // Drain remaining and step to settle.
+
+    // Single-threaded settle.
     for (int i = 0; i < 200; i++) {
-      s.stepCapability(0);
-      s.stepCapability(1);
+      s.caps.get(0).drainInbox();
+      s.caps.get(1).drainInbox();
+      boolean a = s.stepCapability(0);
+      boolean b = s.stepCapability(1);
+      if (!a && !b) {
+        break;
+      }
     }
+
     Set<Fiber> seen = new HashSet<>();
     int dequeued = 0;
     synchronized (RtsLock.LOCK) {
@@ -659,8 +815,15 @@ public final class OwnershipCheck {
     int values = delivered.get();
     check(
         "O2R-10: value conservation",
-        values > 0 && values <= puts.get(),
-        "delivered=" + values + " puts=" + puts.get());
+        values == takers.size() && values == puts.get(),
+        "delivered=" + values + " takers=" + takers.size() + " puts=" + puts.get());
+    int stranded = 0;
+    for (Fiber f : takers) {
+      if (f.state == FiberState.BLOCKED) {
+        stranded++;
+      }
+    }
+    check("O2R-10: no stranded BLOCKED takers", stranded == 0, "stranded=" + stranded);
     int doneOnRunq = 0;
     synchronized (RtsLock.LOCK) {
       for (Fiber f : takers) {

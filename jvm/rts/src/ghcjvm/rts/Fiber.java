@@ -363,9 +363,11 @@ public final class Fiber implements Stack {
     if (fiber.state != FiberState.RUNNING) {
       throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
     }
-    // Decision 1: no wakeCredits. Lost-wakeup is closed by holding RtsLock across
-    // check → link → BLOCKED at the producer; a wake that arrives earlier sees
-    // RUNNING and is a no-op (Addition A: owner applies only at named drains).
+    // Decision 1: no wakeCredits. Lost-wakeup is closed by the producer holding
+    // RtsLock across re-check → link → BLOCKED (see MVar); a wake that arrives
+    // earlier sees RUNNING and is a no-op. Addition A: owner applies only at
+    // named drains on the same carrier. WaitEdge identity is the ABA token
+    // (waitEpoch deleted, Addition B.4).
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;

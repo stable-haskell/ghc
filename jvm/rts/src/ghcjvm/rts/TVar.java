@@ -35,7 +35,7 @@ public final class TVar {
   private final List<WaitEdge> edges = new ArrayList<>();
 
   void pruneDeadEdges() {
-    synchronized (watchers) {
+    synchronized (RtsLock.LOCK) {
       pruneEdgesLocked();
     }
   }
@@ -68,6 +68,7 @@ public final class TVar {
   /**
    * Apply a write under {@link #commitLock}: payload then version, drain watchers
    * into {@code deferred} without readying (caller wakes after all commits).
+   * Watcher-queue drain and trace under {@link RtsLock#LOCK} (Decision 3).
    */
   boolean applyWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
     long cur = (long) VERSION.getAcquire(this);
@@ -76,8 +77,8 @@ public final class TVar {
     }
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
-    trace.add("stm-write");
-    synchronized (watchers) {
+    synchronized (RtsLock.LOCK) {
+      trace.add("stm-write");
       while (!watchers.isEmpty()) {
         deferred.add(watchers.pollFirst());
       }
@@ -87,10 +88,10 @@ public final class TVar {
 
   /**
    * Register a retry watch under {@link #commitLock}. Sets {@code blockedOn}
-   * inside the watchers lock (H11).
+   * and mutates the watcher queue under {@link RtsLock#LOCK} (Decision 3 / H11).
    */
   public void watch(Fiber f, WaitEdge edge) {
-    synchronized (watchers) {
+    synchronized (RtsLock.LOCK) {
       watchers.addLast(new Watch(f, edge));
       edges.add(edge);
       f.blockedOn = this;
@@ -98,20 +99,18 @@ public final class TVar {
       if (f.state == FiberState.RUNNING) {
         f.state = FiberState.BLOCKED;
       }
+      trace.add("stm-retry");
     }
-    trace.add("stm-retry");
   }
 
   public boolean cancelWatch(Fiber f, long token) {
-    synchronized (watchers) {
+    synchronized (RtsLock.LOCK) {
       for (var it = watchers.iterator(); it.hasNext(); ) {
         Watch w = it.next();
         if (w.fiber == f && w.edge.cancelToken == token) {
           it.remove();
           if (w.edge.tryCancel()) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("stm-cancel-watch");
-            }
+            trace.add("stm-cancel-watch");
           }
           pruneEdgesLocked();
           // Do not clear blockedOn here (Addition B.2); owner applyWake or
@@ -129,7 +128,7 @@ public final class TVar {
 
   /** Live BLOCKED edges only (pruned view for Goal 0012). */
   public List<WaitEdge> waitEdges() {
-    synchronized (watchers) {
+    synchronized (RtsLock.LOCK) {
       List<WaitEdge> live = new ArrayList<>();
       for (WaitEdge e : edges) {
         if (e.state() == WaitEdge.State.BLOCKED) {

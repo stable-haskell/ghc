@@ -45,6 +45,11 @@ public final class Scheduler implements Waker {
   private int nextId = 1;
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
+  /**
+   * OwnershipCheck mutation pin (Addition C): when true, {@link #ready} enqueues
+   * even BLOCKED fibers (r2 public-ready defect). Always false in production.
+   */
+  static volatile boolean mutationReadyEnqueueBlocked;
 
   public Scheduler(int ncaps) {
     if (ncaps < 1) {
@@ -96,6 +101,17 @@ public final class Scheduler implements Waker {
    */
   void ready(Fiber f) {
     synchronized (RtsLock.LOCK) {
+      if (mutationReadyEnqueueBlocked) {
+        // Mutant: r2-shaped public ready — refuse only DONE.
+        if (f.state == FiberState.DONE) {
+          trace.add("ready-refuse-done " + f.id);
+          return;
+        }
+        if (enqueueLocked(f)) {
+          trace.add("ready " + f.id);
+        }
+        return;
+      }
       if (f.state == FiberState.DONE) {
         trace.add("ready-refuse-done " + f.id);
         return;
@@ -108,6 +124,26 @@ public final class Scheduler implements Waker {
         trace.add("ready " + f.id);
       }
     }
+  }
+
+  /**
+   * Spawn a RUNNING fiber bound to this scheduler without enqueueing it on any
+   * run queue (safe for foreign putter threads in multi-cap probes).
+   */
+  Fiber newUnqueuedFiber(int cap) {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.id = nextId++;
+    f.capId = cap;
+    f.yieldToScheduler = true;
+    f.asyncHarness = async;
+    f.scheduler = this;
+    f.state = FiberState.RUNNING;
+    f.pushInfo(Stop.frame(0, 0));
+    synchronized (RtsLock.LOCK) {
+      registry.add(f);
+      trace.add("spawn-unqueued " + f.id + " cap=" + cap);
+    }
+    return f;
   }
 
   /**
