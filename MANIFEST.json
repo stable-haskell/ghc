@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10226,
+  "file_count": 10231,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 28814,
-      "sha256": "c8905a2f70a8c4cb4f10f15616fcd25a9c3569473c7171a9f99e5062fcfec455"
+      "bytes": 29537,
+      "sha256": "dd7f69219b06948e614a192ba0b933fccf7e01d32e634dd0f3743707e99c4487"
     },
     {
       "path": "README.md",
@@ -611,8 +611,8 @@
     },
     {
       "path": "docs/operations/BUILD-LAYOUT.md",
-      "bytes": 3334,
-      "sha256": "0ad7e9b1d4c3451caf0d8ab7848a290f1a8fe536ab1ba69e9922d070eef2c211"
+      "bytes": 4221,
+      "sha256": "04eb8bc5d256dd498d09459665a7a2277aa3ebc212e0a46c0b22525332b95c4e"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -901,8 +901,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 4569,
-      "sha256": "d9f91bcd99c91ced333a177b2666ba0132862152750bc066f5861eee76788999"
+      "bytes": 4637,
+      "sha256": "59100f1c7544adff17fb0fc7797122260aebc25a20e184ebbb21e53be011a0ab"
     },
     {
       "path": "frontend/app/Main.hs",
@@ -2606,8 +2606,8 @@
     },
     {
       "path": "nix/jvm-modules.nix",
-      "bytes": 2195,
-      "sha256": "f5690d32d0dcdcdd0ae21b5a9320f1a0af6f7ad0bd52634b5cadb20ebb3320d9"
+      "bytes": 2598,
+      "sha256": "96b6314d69ea7074fa7a659fd1b92cbf2ce73aa5862afc7313b177307f045508"
     },
     {
       "path": "nix/native-ghc.nix",
@@ -3198,6 +3198,26 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.3-independent-review/REVIEW.md",
       "bytes": 41606,
       "sha256": "11e05724df13a2392bb0fe85d7086a734f958f3309aea5bc411adce3681836aa"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.3-r2-independent-review/REVIEW-final.md",
+      "bytes": 51644,
+      "sha256": "eab78e77cfab55ec6369c497171ed4d735808ea4a97cfd5327cdf49459dd9c0d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.3-r2-independent-review/REVIEW.md",
+      "bytes": 52088,
+      "sha256": "80ff3a1755052dc5eb66cd2a7c5f5f9f1bb350f9116a4c4cf43122b56f24ae33"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-followups/FOLLOWUPS.md",
+      "bytes": 1381,
+      "sha256": "4b3264f79dd3ada7f82c2e472455dbfd3e84b356ab986dc025bec26f5c420783"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-independent-review/REVIEW.md",
+      "bytes": 36530,
+      "sha256": "d14173dcb0e80accbaf7dde6ea6827362dc7a6aa2f38c745de6e833244bbf203"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.5-delta-independent-review/REVIEW.md",
@@ -48651,13 +48671,13 @@
     },
     {
       "path": "scripts/jvm_module_build_fast.py",
-      "bytes": 5502,
-      "sha256": "76ce509e9a3a9f5afcde5f444991be9219704022ac912d789b8fdd5cb7934acf"
+      "bytes": 6461,
+      "sha256": "e0cef704d59ad7edf8b58d7a5846d3c1b20493473739d2b2564fd1773190ec74"
     },
     {
       "path": "scripts/jvm_module_install_nix.py",
-      "bytes": 3404,
-      "sha256": "f7cb8637877e16d5ebe2e610e8ba48e2a6f3243e923d7584e44239d303ad6fe8"
+      "bytes": 3868,
+      "sha256": "4fc5baea11d6a23b6bca3d20748185fb76b55959f5a7c9bb489898c6f14fcede"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -48761,8 +48781,8 @@
     },
     {
       "path": "scripts/worktree_bootstrap.py",
-      "bytes": 5303,
-      "sha256": "4b5ea6b360bf563579ed937d8d8dcfc8a58553ef493217746232edbf3e82a26f"
+      "bytes": 10104,
+      "sha256": "14c51d9305c6a3c075d8119f3c785e3b2f16883bf70f7020b104fd750ac5fbc1"
     },
     {
       "path": "scripts/wp_next.py",
@@ -49535,14 +49555,19 @@
       "sha256": "2e9927c3e0c5a4ba930d3c0d0555895576d51683fb0411ba0f9d60aefebee70b"
     },
     {
+      "path": "tests/foundation/fixtures/wp_next_goal_state.json",
+      "bytes": 362,
+      "sha256": "04b13a0d7280c1e57e554d7d4580452b1d4bebb2a0bdadc3b3e6a3cfa63839be"
+    },
+    {
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 13116,
       "sha256": "09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff"
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 8214,
-      "sha256": "ea319b4536a7d7bd14ee754e9ae6e4fa85633f4c163cdeb18c20e2d71739d1bf"
+      "bytes": 9670,
+      "sha256": "93ea459ee8a0433f083cc09c3df7e5db644d583829b13042045c4a9ec999e043"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
@@ -49706,13 +49731,13 @@
     },
     {
       "path": "tests/foundation/test_worktree_bootstrap.py",
-      "bytes": 6242,
-      "sha256": "a84fa02376b0a405846bf246a483a8437693f5062fa48c326da44724d7f0c4a8"
+      "bytes": 14454,
+      "sha256": "ba8b570136588fffa802c93200112de10ff8bfd2cf8309fd3087606d58db1dbb"
     },
     {
       "path": "tests/foundation/test_wp_next.py",
-      "bytes": 4778,
-      "sha256": "3267194732fc9d2b9e37dec3d9f3be1c59cb977db6855546634c6174e19533b9"
+      "bytes": 5563,
+      "sha256": "9d2b81c8367bd2f312cfb3885794ebd1f2ded579c1cf4dcdb892f5144be78d00"
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
