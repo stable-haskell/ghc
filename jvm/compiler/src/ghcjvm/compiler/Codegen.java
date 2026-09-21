@@ -525,9 +525,17 @@ final class Codegen {
 
   private void let(LetE let, Cont k, Method m) throws Failure {
     if (!let.noEscape()) {
+      // R-1: recursive groups mix thunks and fun-values; bind every slot,
+      // allocate every Thunk/Pap, then fill environments so free-variable
+      // aload never sees an uninitialized sibling.
+      if (let.rec()) {
+        preRegisterRecClosures(let, m);
+      }
       localFunctions(let, m);
-      localThunks(let, m);
-      localFunValues(let, m);
+      List<ThunkPlan> thunks = allocateLocalThunks(let, m);
+      List<FunPlan> funs = allocateLocalFunValues(let, m);
+      fillLocalThunkEnvs(thunks, m);
+      fillLocalFunValueEnvs(funs, m);
       for (Bind b : let.binds()) {
         if (b.rhs() instanceof ConRhs con) {
           Local l = m.bind(b.binder());
@@ -608,6 +616,30 @@ final class Codegen {
   }
 
   /**
+   * Allocate a local slot for every thunk and fun-value binder in a recursive
+   * {@code let} before {@link #localThunks} / {@link #localFunValues} analyse
+   * free variables. Known functions stay block-only (no slot).
+   */
+  private void preRegisterRecClosures(LetE let, Method m) throws Failure {
+    for (Bind b : let.binds()) {
+      if (!(b.rhs() instanceof Closure cl)) {
+        continue;
+      }
+      if (m.known.contains(b.binder().id())) {
+        continue;
+      }
+      if (!Admission.isThunkShape(cl) && !Admission.isFunValueShape(cl)) {
+        continue;
+      }
+      String key = b.binder().id().key();
+      if (m.locals.containsKey(key) || m.zeroWidth.contains(key)) {
+        continue;
+      }
+      m.bind(b.binder());
+    }
+  }
+
+  /**
    * Blocks for the local known functions a {@code let} binds (freeze §7.6).
    * Nothing is allocated at run time: each is a block with its own Info, whose
    * parameters are its arguments and then its lifted free variables.
@@ -685,9 +717,12 @@ final class Codegen {
    * Let-bound updatable/single-entry thunks: a THUNK entry block plus a
    * {@link ghcjvm.rts.Thunk} allocated into a local. Free variables are
    * captured in the thunk environment and installed as argument registers on
-   * enter.
+   * enter. Allocation is separated from {@link #fillLocalThunkEnvs} so a
+   * recursive mix with fun-values can construct every Pap first (R-1).
    */
-  private void localThunks(LetE let, Method m) throws Failure {
+  private record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+
+  private List<ThunkPlan> allocateLocalThunks(LetE let, Method m) throws Failure {
     List<Bind> thunks = new ArrayList<>();
     for (Bind b : let.binds()) {
       if (b.rhs() instanceof Closure cl
@@ -697,14 +732,17 @@ final class Codegen {
       }
     }
     if (thunks.isEmpty()) {
-      return;
+      return List.of();
     }
-    record ThunkPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
     List<ThunkPlan> plans = new ArrayList<>();
     // Bind every thunk local first so recursive free refs resolve to slots.
+    // Rec groups may already hold slots from preRegisterRecClosures (R-1).
     for (Bind b : thunks) {
       BlockSpec spec = newBlock(Abi.THUNK, b.binder().id().pretty());
-      Local slot = m.bind(b.binder());
+      Local slot = m.locals.get(b.binder().id().key());
+      if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
+        slot = m.bind(b.binder());
+      }
       plans.add(new ThunkPlan(b, spec, slot, List.of()));
     }
     List<ThunkPlan> withFree = new ArrayList<>();
@@ -759,6 +797,13 @@ final class Codegen {
         }
         expr(cl.body(), new Tail(), tm);
       });
+    }
+    return plans;
+  }
+
+  private void fillLocalThunkEnvs(List<ThunkPlan> plans, Method m) throws Failure {
+    for (ThunkPlan p : plans) {
+      Map<String, Local> envLocals = new HashMap<>(m.locals);
       CodeBuilder cb = m.cb;
       cb.aload(p.slot().slot());
       List<Ident> words = new ArrayList<>();
@@ -790,9 +835,12 @@ final class Codegen {
    * Let-bound re-entrant closures used as values: a FUNCTION entry block whose
    * parameters are free variables then formals, plus a {@link ghcjvm.rts.Pap}
    * capturing the free variables with {@code arityLeft} equal to the formal
-   * count.
+   * count. Allocation (CG-1) is separated from {@link #fillLocalFunValueEnvs}
+   * so mixed recursive groups can construct every Thunk first (R-1).
    */
-  private void localFunValues(LetE let, Method m) throws Failure {
+  private record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
+
+  private List<FunPlan> allocateLocalFunValues(LetE let, Method m) throws Failure {
     List<Bind> funs = new ArrayList<>();
     for (Bind b : let.binds()) {
       if (b.rhs() instanceof Closure cl
@@ -802,13 +850,16 @@ final class Codegen {
       }
     }
     if (funs.isEmpty()) {
-      return;
+      return List.of();
     }
-    record FunPlan(Bind bind, BlockSpec spec, Local slot, List<Ident> free) {}
     List<FunPlan> plans = new ArrayList<>();
+    // Rec groups may already hold slots from preRegisterRecClosures (R-1).
     for (Bind b : funs) {
       BlockSpec spec = newBlock(Abi.FUNCTION, b.binder().id().pretty());
-      Local slot = m.bind(b.binder());
+      Local slot = m.locals.get(b.binder().id().key());
+      if (slot == null && !m.zeroWidth.contains(b.binder().id().key())) {
+        slot = m.bind(b.binder());
+      }
       plans.add(new FunPlan(b, spec, slot, List.of()));
     }
     List<FunPlan> withFree = new ArrayList<>();
@@ -893,6 +944,17 @@ final class Codegen {
         }
         expr(cl.body(), new Tail(), fm);
       });
+    }
+    return plans;
+  }
+
+  private void fillLocalFunValueEnvs(List<FunPlan> plans, Method m) throws Failure {
+    if (plans.isEmpty()) {
+      return;
+    }
+    for (FunPlan p : plans) {
+      Map<String, Local> envLocals = new HashMap<>(m.locals);
+      List<Ident> freeList = p.free();
       // Phase 2: fill shared env array elements (siblings already in slots).
       CodeBuilder cb = m.cb;
       List<Ident> words = new ArrayList<>();
