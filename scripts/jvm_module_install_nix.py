@@ -85,8 +85,13 @@ def nix_build(attr: str, out_link: Path) -> Path:
         "build",
         f".#{attr}",
         "--offline",
+        # Never attempt source builds: if the out path is not already in the
+        # store, fail immediately and take the LOUD *-fast stopgap. With
+        # --max-jobs 1, Darwin hosts without the temurin/stdenv closure spent
+        # tens of minutes bootstrapping stdenv before hitting bmake 404
+        # (GATE attempt 3/4).
         "--max-jobs",
-        "1",
+        "0",
         "-o",
         str(out_link),
     ]

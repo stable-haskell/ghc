@@ -48896,8 +48896,8 @@
     },
     {
       "path": "scripts/jvm_module_install_nix.py",
-      "bytes": 6046,
-      "sha256": "9587547618506b7cd5a7ee75012de6f1f0310c7d7f02c237800cf3954f4f665e"
+      "bytes": 6376,
+      "sha256": "9362b9453e126fa035765202e97e04d00699848062d7ab771c9be928a96f8264"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -49786,8 +49786,8 @@
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 12607,
-      "sha256": "de7e09a3da77af427df382be70ba1d3ed96571ac4abc663163fea25095c9ef7f"
+      "bytes": 12841,
+      "sha256": "c4e5bdb2e08bab544bf1ea763a2598d08a6bc284a11f0786a51439b5a95c7f9e"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",

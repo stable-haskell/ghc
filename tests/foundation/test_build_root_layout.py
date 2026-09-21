@@ -223,12 +223,15 @@ class AtomicReplaceDirTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("--offline", install)
+        self.assertIn('"--max-jobs"', install)
+        self.assertIn('"0"', install)
         self.assertIn("W0.3 STOPGAP", install)
         self.assertIn("jvm_module_build_fast.py", install)
         self.assertIn("W0.3-NIX-OFFLINE-FALLBACK-", install)
         self.assertIn("CalledProcessError", install)
         self.assertIn("FileNotFoundError", install)
-
+        # Must not invite source builds of unrealised stdenv (GATE attempt 4 hang).
+        self.assertNotRegex(install, r'"--max-jobs",\s*\n\s*"1"')
     def test_install_nix_falls_back_when_nix_build_fails(self) -> None:
         """Failing-first: a failed offline nix build must invoke *-fast + marker."""
         import importlib.util
