@@ -666,8 +666,8 @@
     },
     {
       "path": "docs/research/OPERATOR-DECISION-BRIEFS-2026-09-21.md",
-      "bytes": 23408,
-      "sha256": "7075dfe34aad82806ce16471d541af3d372e64763e78326eb736175842d95ea8"
+      "bytes": 23668,
+      "sha256": "edb6e2e14654f3a23162ccc1767b0cb2fe25cf3c4891cfb63e85a3f42e569795"
     },
     {
       "path": "docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md",
@@ -2586,8 +2586,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md",
-      "bytes": 9177,
-      "sha256": "ad0d325ba6ab26e6da2448e5c7265814541e24b80ab093a21e0eb4b37191896f"
+      "bytes": 26337,
+      "sha256": "00f71f294d886a81dfdc280b1739e77cb965964f6f7ab113a5531206e254bb8b"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra-branch-independent-review/REVIEW.md",

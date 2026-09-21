@@ -1,11 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Operator decision briefs — 2026-09-21
 
-This file supersedes nothing. It lists decisions that wait for the operator today. **No decision is made here.** Facts, inferences, and recommendations are labelled. Nothing in this commit edits `goals/`, `state/`, `docs/adr/`, or `AGENTS.md`.
-
-Measured on 2026-09-21 against `master` `4230ecb0` unless a branch tip is named.
-
----
+**Start here.** Master is at `review-1421`: the infra repairs (IN-1, IN-2, IN-3, CG-1, procgroup truncation, gate guards) are integrated, and `make check-report` / `make ready` were green on that tip. Feature work is stopped. Decide D1, D2, and D3 before any further RTS concurrency repair or Goal 0012; decide D7 before Goal 0013 planning. Frozen branches: `agent/grok/0010-repair2`, `agent/grok/0010-repair3`. Wait/wake design revision 3: `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r3.md` and `goals/DRAFT-wait-wake-ownership-r3.md` (not registered).
 
 ## D1. Goal 0010 and Goal 0011 status
 

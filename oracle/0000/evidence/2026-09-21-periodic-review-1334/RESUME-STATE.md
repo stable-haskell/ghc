@@ -116,6 +116,144 @@ Checked at tip `c28383c0` (worktree `jvm-ghc-wt-0010-repair2`) by reading source
 - Then port C5 (`628c73ec` Thunk) and C6 (`4d13939c` MVar hand-off) from `review-1334-repairs` onto repair3, sharing Blocker-cancel.
 - Nothing integrates until a fresh read-only review of the new tip.
 
+## Directive 5 — repair3 `make check-report` (salvage list, 2026-09-21)
+
+Branch `agent/grok/0010-repair3` stays frozen at `27fe23bf7cfe769b47c5481fa7cd56d544e47e3a`. No fix, no commit on that branch.
+
+FACT. Log `/Users/angerman/Projects/zw3rk/jvm-ghc-gates/repair3-check-report-27fe23bf.log`. Start `2026-09-21T08:27:14Z`. Command `nix develop --command make check-report` in `jvm-ghc-wt-0010-repair3`. Per-target logs in `…/repair3-check-report-27fe23bf-logs/`. Result **23/27 passed, 4 failed**. Wall about 2461 s (header start to `e2e` log close). Sentinel.`{o,hi}` and both `Hub.o` files were present; `adapter-tests` passed, so these four failures are not the missing-gitignored-input class.
+
+| Target | First failure | Class |
+|---|---|---|
+| `validate` | `handoff validation FAILED` — `manifest missing file oracle/0010/evidence/2026-09-21-repair3-makecheck/NOTES.md` and `make-check.log`, plus `manifest file_count mismatch` | **REAL** |
+| `foundation-tests` | `test_handoff_validate_passes` — `AssertionError: 1 != 0` with the same three handoff lines. `FAILED (failures=1)` of 188 tests | **REAL** (same cause) |
+| `goal0005-tests` | `test_this_repository_meets_the_order_rule` — nine commits lack a `Goal-0005-Category` trailer; first listed is `2cce8d03` (`Stm.java`). `FAILED (failures=1)` of 201 tests | **REAL** |
+| `e2e` | `test_l1_through_l5_pass_with_plants` — `AssertionError: False is not true : missing: L1 release-publish`. `FAILED (failures=1)` of 56 tests | **REAL** |
+
+Evidence for the classifications:
+
+- **validate / foundation.** FACT. `git ls-files` on the tip lists both evidence files, and they are on disk. `MANIFEST.json` at that tip has `file_count` 10067 and zero entries under `2026-09-21-repair3-makecheck`. The same commit added the evidence and did not regenerate the manifest. Not a missing untracked input.
+- **goal0005.** FACT. The assertion is a commit-message trailer check against RTS edits on the branch. The corpus expected-output lines in that log still printed. Not a missing product.
+- **e2e.** FACT. The failure is the first required label after the test has already required a zero exit, exactly 12 lines, and an `ok ` prefix on every line (`tests/e2e/test_litmus.py`). `LitmusCheck` ran. The same target **passed** on infra2 tip `092f4299` (`infra2-check-report-092f4299.log`), which did not carry repair3's `jvm/rts` edits. Repair3 did change `jvm/rts` (including the thunk publish path the L1 litmus prints). No environmental cause was found. Treat as a real RTS/output mismatch until a later read shows the 12 lines were a different plant.
+
+## Directive 9 — Goal-0005-Category values (not applied)
+
+Prepared 2026-09-21. No commit on `agent/grok/review-1334-infra2` or `agent/grok/0010-repair3`. Infra2 stays at `092f4299` until its delta review is pasted; the later recreation will add these trailers and drop attribution together.
+
+FACT. The rule is `tests/goal0005/test_order.py` (`order_report`), which imports nothing from this repository. It matches freeze `docs/testing/GOAL-0005-FREEZE.md` §7.4.
+
+- Scope: every commit in `git rev-list --reverse <freeze-adding-commit>..HEAD`. The base is the oldest commit that adds `docs/testing/GOAL-0005-FREEZE.md` (`git log --diff-filter=A`, last line). The base itself is not checked.
+- A commit is a lowering commit when any path starts with `jvm/`, `frontend/`, `jstg2/`, `scripts/ghc_jvm.py`, `scripts/goal0005_classify.py`, or `scripts/goal0005_audit.py`. `Makefile`, other `scripts/`, `docs/`, `tests/`, `oracle/` outside the two trees below, `MANIFEST.json`, and `SHA256SUMS` are not lowering paths.
+- A lowering commit must have one or more lines matching `^Goal-0005-Category:\s*(.+)$`. Missing trailer fails, naming the first lowering path.
+- Legal values, as the test implements them: each trailer either contains an id matching `\b[PN]\d{2}\b` (so `P03`, `N01`, and any other two-digit P/N), or the trailer text after the colon, stripped, starts with `none`. Freeze §7.4 adds that a `none` trailer carries a reason on that same line. The test does not require the reason. A reason that itself contains a `Pnn` or `Nnn` token is parsed as naming that id.
+- A named id is legal only if some program already has that id at this commit: its `oracle/0005/corpus/<program>/CATEGORY` is that id, and its adding commit (first `EXPECT` for a negative, first `oracle/0005/expected/<program>-O0.out` for a positive) is an ancestor. Otherwise the test fails with `names <id>, which no committed program has`.
+- Ordering the test enforces is only that ancestor check, plus: a commit that changes both a lowering path and `oracle/0005/corpus/` or `oracle/0005/expected/` makes the programs it touches uncounted (listed, not a failure by itself). None of the commits below touch `oracle/0005/`.
+- If every lowering path is only `scripts/goal0005_classify.py` or `scripts/goal0005_audit.py`, any trailer is enough and ids are not checked. None of the commits below are that case.
+- A non-lowering commit needs no trailer. An existing `none` on one is surplus. The test does not fail it.
+
+INFERENCE. None of these commits implement a §7.2 or §7.3 corpus program. The correct value, where a trailer is required, is `Goal-0005-Category: none — <reason>` with no `Pnn`/`Nnn` token in the reason. Naming a real program id would satisfy the test and would be false.
+
+### `agent/grok/review-1334-infra2` (`master..092f4299`)
+
+| Commit | Lowering paths | Correct trailer |
+|---|---|---|
+| `912bb5c9` procgroup drain | none (`scripts/procgroup.py`, tests, oracle) | Not required. Already `Goal-0005-Category: none` with no reason. Surplus; leave it. |
+| `9c397b4a` spike-gate bounds | none | Not required. Same surplus `none`. |
+| `5aa28474` RC-2 design note | none | Not required. Same surplus `none`. |
+| `99bef206` IF-4 | none | Omit. |
+| `d34b12e9` IF-7/IF-8 | none | Omit. |
+| `fdc0bd70` IN-1 gcroots | none (`scripts/cache_gcroots.py`, `Makefile`) | Omit. |
+| `b5520418` CG-1 fixture | none (oracle/0000 corpus, not oracle/0005) | Omit. |
+| `1f63b199` recursive Pap arrays | `jvm/compiler/.../Codegen.java`, `jvm/rts/.../Pap.java` | **Required, missing.** `none — recursive Pap env arrays, not a corpus category`. This is the gate failure. |
+| `5f45716e` re-capture fixed-pass | none | Omit. |
+| `70861fbb` review and CG-1 fixtures | none | Omit. |
+| `39d06916` Pap.seal | `Codegen.java`, `Pap.java`, `jvm/rts/test/.../PapUnsafeSharingEnvTest.java` | **Required, missing.** `none — releaseFence seal for a recursive Pap group, not a corpus category`. Second gate failure. |
+| `d259a4c2` wire goal0000-tests | none (`Makefile` only) | Omit. |
+| `2a5d28ce` symlink refuse | none | Omit. |
+| `9a7ecb6c` procgroup reap | none | Omit. |
+| `9222ca2d` parent-fail recapture | none | Omit. |
+| `092f4299` manifest refresh | none | Omit. |
+
+### `agent/grok/0010-repair3` (`master..27fe23bf`)
+
+`7b09476b`, `7403c44a`, `18b7a90f`, `cd099a55`, `ff870d95`, `1f3d3e24`, `d3001d1a`, and `4c651d1f` each change `jvm/rts/` and already carry bare `Goal-0005-Category: none`. That is test-legal. Freeze §7.4 asks for a reason; the line has none. Do not rename them to a P/N id.
+
+| Commit | Lowering paths | Correct trailer |
+|---|---|---|
+| `2cce8d03` R2-3 | `jvm/rts/.../Stm.java` | **Required, missing.** `none — orElse rerun counter, not a corpus category`. First name in the gate log. |
+| `80ce23d0` R2-5 | `AsyncHarness.java`, `AsyncReq.java`, `Scheduler.java` | **Required, missing.** `none — throwTo FIFO, not a corpus category`. |
+| `414c0459` R2-6 | `Stm.java` | **Required, missing.** `none — atomicallyValue rerun, not a corpus category`. |
+| `c259ae15` R2-7 | `TVar.java` | **Required, missing.** `none — TVar snapshot under commitLock, not a corpus category`. |
+| `cdd1427a` R2-8 | `jvm/rts/test/.../Repair2Check.java` only | **Required, missing.** The prefix `jvm/` matches even for a test. `none — Repair2Check assertions, not a corpus category`. |
+| `2f738ead` R2-9 | `TVar.java` | **Required, missing.** `none — drop TVar snapshot hooks, not a corpus category`. |
+| `03b26777` R2-10 | `NioWait.java` | **Required, missing.** `none — NIO wake credits, not a corpus category`. |
+| `49e4fad5` R2-12 note | none | Omit. |
+| `a8fd3668` C5 | `HsException.java`, `Thunk.java` | **Required, missing.** `none — black-hole ready and self-entry, not a corpus category`. |
+| `3ead4ba2` C6 | `MVar.java` | **Required, missing.** `none — MVar hand-off, not a corpus category`. |
+| `c2151f57` manifest after C6 | none | Omit. |
+| `27fe23bf` make-check notes | none | Omit. |
+
+The nine **Required, missing** repair3 rows are the nine names in the goal0005 failure. This branch stays frozen; the table is the salvage list.
+
+## Directive 9 — attribution inventory (not rewritten)
+
+FACT. `git log --all --format=%B | grep -ci co-authored-by` prints **31**. That is a line count. **24** lines are a real `Co-authored-by:` trailer. **7** are prose that contains the words (`9ce7031b`, `05f07319`, `74a45b50` on master; `0d72221b` on `agent/cursor/0020-p-det-optp-stage2-make-semantic-review`; three lines in `7ff3934a` on `backup-pre-msgfix`).
+
+FACT. `git log master --format=%B | grep -ciE '^co-authored-by:'` prints **0**. The loose command `grep -ci co-authored-by` on master prints **3**, and all three are the prose lines above. No trailer commit is an ancestor of master.
+
+The 24 trailer commits, none merged to master. Not rewritten in this step, except the two design commits recorded above this file's uncommitted state (old `0cc68b03` / `ef9cdc3c`, backup `refs/backup/attribution-2026-09-21/wait-protocol-design`).
+
+| Commit | Branches that contain it and are ahead of master | Subject |
+|---|---|---|
+| `70861fbb` `39d06916` `d259a4c2` `2a5d28ce` `9a7ecb6c` `9222ca2d` `092f4299` | `agent/grok/review-1334-infra2` only | the seven infra2 commits named in directive 9; do not rewrite until the delta review is pasted |
+| `ca1662e3` | no branch; only `refs/original/refs/heads/agent/grok/review-1334-repairs` | Bound the post-kill drain in procgroup.run. |
+| `f99430fc` `ce447191` | `agent/grok/0006-pap` | Correct Goal 0005 freeze pin; re-pin freeze digest |
+| `03aa6d7c` `90e28fe1` `dcd89ecb` `183ff8e5` `23b54904` `53274a16` `23daf290` | `agent/grok/t-2c685aa081` | Rev45 characterization, materialization, reviews, manifest refreshes |
+| `0ec18681` | `agent/cursor/0020-p-det-optp-stage2-configure` | Propose P-DET-OPTP-STAGE2-CONFIGURE |
+| `c5c7df26` | that configure branch and `agent/cursor/0020-p-det-optp-stage2-make-semantic-review` | Record the 50-commit gate review of 7edd669 |
+| `48588463` `249eea85` `1ea2d831` | `agent/cursor/0020-p-det-optp-stage2-make-semantic-review` | STAGE2-MAKE review, proposal, and 460000Z review |
+
+`agent/grok/operator-briefs-2026-09-21` and `agent/grok/0010-repair3` have no such trailer. `agent/grok/0010-wait-protocol-design` had two; they were rewritten in place under rule 12 and are not in the table above.
+
+## Directive 10 — master was red (Part A)
+
+FACT. `master` was red from `c108784b` (2026-09-21T15:53:50+09:00, "Record the 2026-09-21 source review and hidden completion evidence.") until `7a0f54917ae747bd95af6e7ec7139d8f618e7e43`. The two foundation failures were the wrapped sum in `docs/research/review-2026-09-21/07-pipeline-test-integrity.md` (the checker read a wrapped sum of four and six as one hundred fifty) and missing SPDX headers on `docs/research/review-2026-09-21/repro/R3RecFun.hs` and `repro/Repro.java`. Both files come from `c108784b`. After the sentence rewrite and the two headers, `tests.foundation.test_document_arithmetic` and `tests.foundation.test_spdx_headers` passed (5 tests), then `make foundation-tests` passed (188 tests). The manifest refresh is in the same commit.
+
+FACT. The Goal 0011 log `oracle/0011/evidence/2026-09-20-completion-gate/make-ready-fail-ffi-spike.log` starts `START=2026-09-20T17:15:28Z` and ends `GATE_DONE exit=0`. That run predates `c108784b`. `oracle/0011/evidence/2026-09-21-completion-gate/make-ready.log` also ends `GATE_DONE exit=0`, but that file was added by `c108784b` and has no `INDEX=` / `START=` header, so the artifact itself does not predate the commit that turned master red.
+
+## Directive 11 — files the design reviewer saw move
+
+FACT. The design reviewer of revision 1 reported files changing under the review: three review documents at 20:26 (`docs/research/review-2026-09-21/07-pipeline-test-integrity.md`, `repro/R3RecFun.hs`, `repro/Repro.java`), a new evidence directory at 20:19 (`oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-delta-independent-review/`), and this `RESUME-STATE.md` at 20:22. Those were Part A edits on master, the operator's evidence filing, and the resume append. No gate ran in the main tree in that window.
+
+From this point, do not run a gate in a tree while documents in that tree are being edited.
+
+## Directive 13 — a known failure is not excused by the gate that skips it
+
+FACT. `agent/grok/review-1334-infra3` at `88767fbe` made `make ready` red. `323fab22` replaced the spike-gate child environment with `agent_env.sanitize_env()`, which drops `CC`. Inside `nix develop`, `CC=clang`. Without `CC`, GNU make's built-in `CC` has origin `default`, so `CC ?= clang` in `spikes/ffi/Makefile` does not assign, `command -v cc` resolves to the clang wrapper's `bin/cc`, and the frozen `spikes/ffi/results/toolchain.txt` records `bin/clang`. `compare_spike_artifacts` normalises only the store hash. ffi is third in alphabetical order, so reachability, stack, and storage never ran. The I2-13 note recorded that mismatch and excused it because `make check-report` does not run `spikes-build-check`. `ready` does: `ready: spikes-build-check check ...`.
+
+A known failure is never excused by the fact that the chosen gate does not run it.
+
+The repair is on infra3, not integrated. `51df19f6` keeps `CC` and `CXX` in `spike_env` only (explicit allowlist; `JAVA_HOME` and the `NIX_*` toolchain names already survive `sanitize_env`; `AR`, `LD`, and `PKG_CONFIG_PATH` are not read by any spike Makefile and were not added). Parent-fail and fixed-pass are in `oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/`. `make spikes-build-check` on that commit, timeout 1200s per spike from `323fab22`: classfile 4.4s, deadlock 1.7s, ffi 28.7s, reachability 44.8s, stack 4.6s, storage 40.0s, all six passed. Nothing under `spikes/*/results` was edited.
+
+Follow-ups after that commit, still on infra3: I4-2 (`ea6ac820`), I4-3 (`99a4dd45`), I4-4 (`341a0eb2`), I4-8 (`567125ad`), I4-9 (`0cf0fb28`). Tip `0cf0fb28d5e6ca3501ff7c645b6e95dd4aefb887`. Not integrated. Master stays at 50 since `review-1334`; the closing review tag goes with the integration record.
+
+### Open, not fixed (I4-5, I4-6, I4-7)
+
+- **I4-5.** `procgroup._size` returns `len(data)` (characters) when `len(data) > MAX_CAPTURE_BYTES`, and UTF-8 byte length otherwise, while the error text calls that number bytes. `CaptureTruncatedError.limit` defaults to `MAX_CAPTURE_BYTES` bound at import, so a patched cap still prints 16777216. Surrogates raise `UnicodeEncodeError` instead of `CaptureTruncatedError`.
+- **I4-6.** No test asserts `CaptureTruncatedError.timed_out is True`. `test_timeout_returns_despite_setsid_grandchild` only tolerates the exception.
+- **I4-7.** The 3.501s infra2 goal0000 figure remains unexplained. Do not cite it. The JSTG assertion closes the silent-skip hole; the reviewer's live measurement on `88767fbe` was `goal0000-seal-wall-s=10.258`.
+
+## Directive 15 — confirmation review, open items I5-3 through I5-7
+
+FACT. The confirmation review of `0cf0fb28` is INTEGRATE-WITH-FOLLOW-UPS. I5-1 and I5-2 are the two commits after that tip. Not integrated.
+
+### Open, not fixed (I5-3, I5-4, I5-5, I5-6, I5-7)
+
+- **I5-3.** "Named by a gate" still accepts a mention that does not execute the class: an `echo` of the name on a `check`-reachable recipe, or a whole token in a comment or docstring of any `.py` / `.java` / `.hs` file under a discovered directory. `assertGreater(seen, 0)` is a floor of one against ten entry classes.
+- **I5-4.** `seal_order_error` can name a seal offset from the previous method and a store offset from the current method in one message. The branch still returns an error, so the check does not become permissive.
+- **I5-5.** `_lexical_under_cache` still does `except OSError: pass` while walking parents. A `resolve` failure is classified as not under `.cache`. Reachable essentially only via `ELOOP`. Not touched by the I4-4 or I5-2 handlers.
+- **I5-6.** The original `…-i4-1/parent-fail.txt` and `fixed-pass.txt` still start with nix's dirty-tree warning, and the original parent-fail names no commit. A recapture taken on clean `597a4141` is in `…-i5-6/` and names `88767fbe` for the module and `51df19f6` for the fix. The originals were not rewritten, so this item stays open against them.
+- **I5-7.** `check_reachable_recipes` drops a prerequisite behind a line continuation, a `$(VAR)` prerequisite, and a recipe under a multi-target rule reached by its first name. All three fail toward a false red. Today's `check:` line uses none of them.
+
 ## Directive 17 — gate scratch stays outside the tree
 
 Never place `TMPDIR`, build output, or scratch data of a gate inside the tree that the gate validates. Copy logs in afterwards.

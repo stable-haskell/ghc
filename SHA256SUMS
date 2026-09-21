@@ -130,7 +130,7 @@ ff2bbe6b4aeb56a19a3011474a466fb0d921677d43ce60ee494b434ed288bc06  docs/research/
 aa3c291abb832565d550be369cdb31aef3f81e71d53c10ae0dfcd8a8bd36e4b2  docs/research/GOAL-0006-GROUNDWORK-MEMORY-ORDERING-PLAN.md
 b82daed48f3ba30277263039799ca91758c58c55444799640e3aed407ba901b8  docs/research/GOALS-0006-0013-STALENESS-AUDIT.md
 67edca720242ecd6c1e8a928f16bccd79f510a329474770df357bdc2c8d6d01f  docs/research/OPERATOR-DECISION-BRIEFS-2026-09-16.md
-7075dfe34aad82806ce16471d541af3d372e64763e78326eb736175842d95ea8  docs/research/OPERATOR-DECISION-BRIEFS-2026-09-21.md
+edb6e2e14654f3a23162ccc1767b0cb2fe25cf3c4891cfb63e85a3f42e569795  docs/research/OPERATOR-DECISION-BRIEFS-2026-09-21.md
 360a68ec7ce3bd3ea6d7aacc0d99a46581af1294a54a99d5cd9d992d79814a51  docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 1b4c8b580b998c2582c2742eda443b64b997d406e090a513b0f4eba025e2d249  docs/research/review-2026-09-21/01-compiler-codegen.md
@@ -514,7 +514,7 @@ af1ad03364b49c9a6b29f289a112e7227c0c3705b181b999830364d61d7c7db9  nix/patch-caba
 441a6356af9d43a3c86b534d874bf645205b583deae87fa720ba1da0ed19ea2d  nix/phase0-usagefile-probe.nix
 61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58  nix/tool_paths_out_normalize.py
 abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8  oracle/0000/evidence/2026-09-21-periodic-review-1334/LEDGER.md
-ad0d325ba6ab26e6da2448e5c7265814541e24b80ab093a21e0eb4b37191896f  oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md
+00f71f294d886a81dfdc280b1739e77cb965964f6f7ab113a5531206e254bb8b  oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md
 fc92478bd8d4ab40af3a7f3bbe7eefd082e8f9d5f367e642df8b13e0e9067860  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra-branch-independent-review/REVIEW.md
 f7d09e74e523c7786fde356b666e0cf478111d22fa1ae5de412a944b3e23d6c8  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-branch-independent-review/REVIEW.md
 b3d576fea70fe6237c95fb496c3b48917308881f93c125a65c83d24ff3c06358  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-delta-independent-review/REVIEW.md
