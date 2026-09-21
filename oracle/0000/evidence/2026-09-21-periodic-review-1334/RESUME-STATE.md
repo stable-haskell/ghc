@@ -108,3 +108,8 @@ Checked at tip `c28383c0` (worktree `jvm-ghc-wt-0010-repair2`) by reading source
 | `agent/grok/review-1334-repairs` | `1d9de7d1` | Stacked on c28383c0; **not rewritten**; C5/C6 wait for repair3 |
 
 Infra tip filled in after hash refresh commit.
+
+## repair3 progress
+
+- Tip after H4/M10 redo: 
+- Next: R2-3, R2-5, R2-6, R2-7..R2-10, then port C5/C6 from review-1334-repairs.
