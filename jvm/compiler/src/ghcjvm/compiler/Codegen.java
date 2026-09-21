@@ -248,9 +248,9 @@ final class Codegen {
     }
 
     Local bind(Binder b) throws Failure {
-      if (b.reps().isEmpty()) {
+      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
         zeroWidth.add(b.id().key());
-        return null; // zero-width
+        return null; // zero-width / State#
       }
       if (b.reps().size() > 1) {
         throw new Failure("binder " + b.id() + " has several representations");
@@ -1393,9 +1393,9 @@ final class Codegen {
   /**
    * Lower a primop using {@link Primops.Spec} lanes (W0.8). Word results stay
    * in {@code long} locals; reference results use {@code Object} locals.
-   * Zero-width Spec positions are reserved for Goal 0024 {@code State#} and
-   * are omitted from emitter slot arrays when present. Admission owns PR-3 /
-   * PR-7 diagnostics; mismatches here are defence in depth.
+   * {@link Rep#VOID} / {@code State#} Spec positions are omitted from emitter
+   * slot arrays. Admission owns PR-3 / PR-7 diagnostics; mismatches here are
+   * defence in depth.
    */
   private void primop(OpE op, Cont k, Method m) throws Failure {
     Primops.Spec spec = Primops.spec(op.op().name());
@@ -1406,7 +1406,9 @@ final class Codegen {
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {
-      // Future void Spec positions skip a slot; today's table has none.
+      if (spec.argReps().get(i).isVoid()) {
+        continue;
+      }
       Val v = argVal(args.get(i), m);
       boolean wantRef = spec.argIsRef(i);
       if (v.ref() != wantRef) {
@@ -1428,6 +1430,9 @@ final class Codegen {
     List<Val> results = new ArrayList<>();
     int ri = 0;
     for (int i = 0; i < spec.results(); i++) {
+      if (spec.resultReps().get(i).isVoid()) {
+        continue;
+      }
       boolean ref = spec.resultIsRef(i);
       Local r = m.alloc(ref);
       resultSlots[ri++] = r.slot();
@@ -1625,6 +1630,15 @@ final class Codegen {
     }
     if (t.equals("multi")) {
       Alt alt = c.alts().get(c.alts().size() - 1);
+      int need = 0;
+      for (Binder b : alt.binders()) {
+        if (!(b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid()))) {
+          need++;
+        }
+      }
+      if (need > vals.size()) {
+        throw new Failure("multi alternative needs " + need + " values, got " + vals.size());
+      }
       int vi = 0;
       for (Binder b : alt.binders()) {
         Local l = m.bind(b);

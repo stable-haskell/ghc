@@ -42,11 +42,15 @@ public final class Jstg {
 
   /**
    * Representations (spec section 8). Scalars are interned constants; a
-   * {@code vec:N:E} keeps count and element (FE-2).
+   * {@code vec:N:E} keeps count and element (FE-2). {@link #VOID} is the
+   * zero-width {@code State#} lane for Spec (W0.8); JSTG may still use empty
+   * binder reps for the same meaning.
    */
   public static final class Rep {
     public enum Kind {
-      LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64, ADDR, FLOAT, DOUBLE, VEC
+      LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64, ADDR, FLOAT, DOUBLE, VEC,
+      /** Zero-width {@code State#} / void lane (W0.8 Spec). */
+      VOID
     }
 
     public static final Rep LIFTED = scalar(Kind.LIFTED);
@@ -65,6 +69,8 @@ public final class Jstg {
     public static final Rep ADDR = scalar(Kind.ADDR);
     public static final Rep FLOAT = scalar(Kind.FLOAT);
     public static final Rep DOUBLE = scalar(Kind.DOUBLE);
+    /** Zero-width {@code State#} / void lane (W0.8 Spec). */
+    public static final Rep VOID = scalar(Kind.VOID);
 
     private final Kind kind;
     private final int vecCount;
@@ -103,6 +109,7 @@ public final class Jstg {
         case "addr" -> ADDR;
         case "float" -> FLOAT;
         case "double" -> DOUBLE;
+        case "void" -> VOID;
         default -> throw new IllegalArgumentException("not a scalar representation: " + lower);
       };
     }
@@ -121,6 +128,11 @@ public final class Jstg {
 
     public boolean isRef() {
       return kind == Kind.LIFTED || kind == Kind.UNLIFTED || kind == Kind.BOXED;
+    }
+
+    /** True for zero-width positions omitted from emitter slot arrays. */
+    public boolean isVoid() {
+      return kind == Kind.VOID;
     }
 
     /**

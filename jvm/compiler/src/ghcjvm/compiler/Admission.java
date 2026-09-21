@@ -267,7 +267,7 @@ public final class Admission {
       for (Rep r : reps) {
         switch (r.kind()) {
           case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
-              FLOAT, DOUBLE -> {}
+              FLOAT, DOUBLE, VOID -> {}
           case VEC -> needFeature("vec", what + " representation " + r.diagnosticName() + " is not supported");
           default -> refuse(what + " representation " + r.diagnosticName() + " is not supported");
         }
@@ -424,9 +424,11 @@ public final class Admission {
           }
           reps(op.resultReps(), "result");
           for (int i = 0; i < spec.results(); i++) {
-            if (op.resultReps().get(i).isRef() != spec.resultIsRef(i)) {
-              refuse("primop " + op.op().name() + " result " + i + " expects "
-                  + (spec.resultIsRef(i) ? "reference" : "word") + " lane");
+            Rep have = op.resultReps().get(i);
+            Rep want = spec.resultReps().get(i);
+            if (!Objects.equals(have, want)) {
+              refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
+                  + ", got " + have.name());
             }
           }
           for (int i = 0; i < op.args().size(); i++) {
@@ -442,6 +444,23 @@ public final class Admission {
             case "prim" -> reps(List.of(c.altType().rep()), "case");
             case "alg", "multi", "poly" -> {}
             default -> refuse("alternative type " + c.altType().t());
+          }
+          if (c.scrut() instanceof OpE op && "multi".equals(c.altType().t())
+              && Primops.supported(op.op().name())) {
+            // PR-3: multi alt binder count must match non-void primop results.
+            int want = Primops.spec(op.op().name()).resultSlots();
+            for (Alt alt : c.alts()) {
+              int have = 0;
+              for (Binder b : alt.binders()) {
+                if (!isVoidBinder(b)) {
+                  have++;
+                }
+              }
+              if (have != want) {
+                refuse("primop " + op.op().name() + " multi alternative has " + have
+                    + " binders, expected " + want + " results");
+              }
+            }
           }
           Map<String, Local> inner = new HashMap<>(env);
           inner.put(c.binder().id().key(), Local.VALUE);
@@ -578,12 +597,18 @@ public final class Admission {
     }
 
     /**
-     * PR-7: document lane must match Spec for primop argument {@code i}.
-     * Empty reps are zero-width ({@code State#}); today's arithmetic Spec has
-     * no voids, so they are refused here until Goal 0024 extends Spec.
+     * PR-7: document representation must equal Spec for primop argument {@code i}.
+     * Empty reps or {@link Rep#VOID} match a void Spec position ({@code State#}).
      */
     void primopArgLane(String name, Primops.Spec spec, int i, Arg a) throws Refusal {
       List<Rep> have = argReps(a);
+      Rep want = spec.argReps().get(i);
+      if (want.isVoid()) {
+        if (have != null && !have.isEmpty() && !(have.size() == 1 && have.get(0).isVoid())) {
+          refuse("primop " + name + " argument " + i + " expects void (State#), got " + repNames(have));
+        }
+        return;
+      }
       if (have == null) {
         return;
       }
@@ -591,17 +616,27 @@ public final class Admission {
         refuse("primop " + name + " argument " + i + " is zero-width");
         return;
       }
-      boolean haveRef = have.get(0).isRef();
       for (Rep r : have) {
-        if (r.isRef() != haveRef) {
-          refuse("primop " + name + " argument " + i + " mixes word and reference lanes");
+        if (!Objects.equals(r, have.get(0))) {
+          refuse("primop " + name + " argument " + i + " mixes representations");
           return;
         }
       }
-      if (haveRef != spec.argIsRef(i)) {
-        refuse("primop " + name + " argument " + i + " expects "
-            + (spec.argIsRef(i) ? "reference" : "word") + " lane");
+      if (have.size() != 1 || !Objects.equals(have.get(0), want)) {
+        refuse("primop " + name + " argument " + i + " expects " + want.name()
+            + ", got " + repNames(have));
       }
+    }
+
+    private static List<String> repNames(List<Rep> reps) {
+      return reps.stream().map(Rep::name).toList();
+    }
+
+    private static boolean isVoidBinder(Binder b) {
+      if (b.reps().isEmpty()) {
+        return true;
+      }
+      return b.reps().size() == 1 && b.reps().get(0).isVoid();
     }
 
     void arg(Arg a, Map<String, Local> env) throws Refusal {

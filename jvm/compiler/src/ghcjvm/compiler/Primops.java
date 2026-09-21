@@ -14,7 +14,11 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,9 +40,10 @@ import java.util.function.Consumer;
  * zero-extended, which makes the bit casts identities.
  *
  * <p>W0.8 / Goal 0024 ABI freeze: {@link Spec} carries operand and result
- * representations. Today's rows are word-lane only; reference-lane and
- * zero-width ({@code State#}) positions are admitted later by extending Spec
- * without a second table. Emitter slot arrays omit void positions.
+ * representations. Today's 240 rows are word-lane only; reference-lane and
+ * zero-width ({@code State#} / {@link Rep#VOID}) positions are added by
+ * extending Spec (W1.10+) without a second table. Emitter slot arrays omit
+ * void positions ({@link Spec#argSlots()} / {@link Spec#resultSlots()}).
  */
 public final class Primops {
   private Primops() {}
@@ -56,12 +61,11 @@ public final class Primops {
 
   /**
    * Primop calling contract. {@code arity} / {@code results} count document
-   * positions including future zero-width ({@code State#}) args; {@code
-   * argReps} / {@code resultReps} have the same lengths. A position whose
+   * positions including zero-width ({@code State#} / {@link Rep#VOID}) args;
+   * {@code argReps} / {@code resultReps} have the same lengths. A position whose
    * representation is not a reference is a word-lane slot ({@link Rep#isRef()}
-   * false). Void positions are not yet present in the arithmetic table; when
-   * added they are omitted from the {@link Emitter} slot arrays but still
-   * counted in {@code arity}/{@code results}.
+   * false) unless {@link Rep#isVoid()}. Void positions are omitted from the
+   * {@link Emitter} slot arrays but still counted in {@code arity}/{@code results}.
    */
   public record Spec(int arity, int results, List<Rep> argReps, List<Rep> resultReps, Emitter emitter) {
     public Spec {
@@ -88,16 +92,42 @@ public final class Primops {
       return resultReps.get(i).isRef();
     }
 
-    /** Non-void argument count (equals {@link #arity()} until void positions exist). */
+    /** Non-void argument count (emitter slot array length). */
     public int argSlots() {
-      return arity;
+      int n = 0;
+      for (Rep r : argReps) {
+        if (!r.isVoid()) {
+          n++;
+        }
+      }
+      return n;
     }
 
-    /** Non-void result count (equals {@link #results()} until void positions exist). */
+    /** Non-void result count (emitter slot array length). */
     public int resultSlots() {
-      return results;
+      int n = 0;
+      for (Rep r : resultReps) {
+        if (!r.isVoid()) {
+          n++;
+        }
+      }
+      return n;
     }
   }
+
+  /**
+   * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
+   * row's name, arity, results, or reps requires a freeze-document revision and
+   * a new digest.
+   */
+  public static final String SPEC_ABI = "ghc-jvm-spec-w0.8";
+
+  /**
+   * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
+   * every production Spec row (excludes {@code __test_*} stubs).
+   */
+  public static final String SPEC_INVENTORY_DIGEST =
+      "be51729e984aed28febb597002e93ec5b6f932aac664baee50622e8b09bce554";
 
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
@@ -125,6 +155,59 @@ public final class Primops {
   /** Snapshot of registered primop names (deterministic order for freeze checks). */
   public static List<String> names() {
     return SPECS.keySet().stream().sorted().toList();
+  }
+
+  /**
+   * SHA-256 hex digest of the production Spec inventory. Test stubs named
+   * {@code __test_*} are excluded so in-process gates do not move the pin.
+   */
+  public static String inventoryDigest() {
+    try {
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      for (String name : names()) {
+        if (name.startsWith("__test_")) {
+          continue;
+        }
+        Spec s = SPECS.get(name);
+        String line = name + "|" + s.arity() + "|" + s.results() + "|"
+            + joinReps(s.argReps()) + "|" + joinReps(s.resultReps()) + "\n";
+        md.update(line.getBytes(StandardCharsets.UTF_8));
+      }
+      return HexFormat.of().formatHex(md.digest());
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 required", e);
+    }
+  }
+
+  private static String joinReps(List<Rep> reps) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < reps.size(); i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append(reps.get(i).name());
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Test-only Spec registration. Name must start with {@code __test_}. Caller
+   * must {@link #removeTestSpec(String)} in a finally block.
+   */
+  public static synchronized void putTestSpec(String name, Spec spec) {
+    if (!name.startsWith("__test_")) {
+      throw new IllegalArgumentException("test Spec name must start with __test_: " + name);
+    }
+    Objects.requireNonNull(spec, "spec");
+    SPECS.put(name, spec);
+  }
+
+  /** Removes a Spec previously installed by {@link #putTestSpec}. */
+  public static synchronized void removeTestSpec(String name) {
+    if (!name.startsWith("__test_")) {
+      throw new IllegalArgumentException("test Spec name must start with __test_: " + name);
+    }
+    SPECS.remove(name);
   }
 
   private static void binary(String name, Rep t, Consumer<CodeBuilder> op) {
@@ -420,7 +503,8 @@ public final class Primops {
     unary(lower + bits + "To" + base + "#", t, wide, cb -> {});
     unary(lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", t, other, narrowed(cb -> {}, bits, !signed));
     if (bits < 64) {
-      unary("narrow" + bits + base + "#", wide, t, narrowed(cb -> {}, bits, signed));
+      // GHC / W0.5: narrowNInt# :: Int# -> Int# (and Word# -> Word#); result stays wide.
+      unary("narrow" + bits + base + "#", wide, wide, narrowed(cb -> {}, bits, signed));
     }
   }
 
