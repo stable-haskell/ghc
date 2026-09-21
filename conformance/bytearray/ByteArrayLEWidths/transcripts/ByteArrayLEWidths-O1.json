@@ -1,6 +1,6 @@
 {
   "args": "0",
-  "captured_at": "2026-09-23T04:22:09Z",
+  "captured_at": "2026-09-23T06:00:22Z",
   "case": "bytearray/ByteArrayLEWidths",
   "command": [
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
@@ -26,6 +26,6 @@
   "owner_goal": "w1.13",
   "rts": "threaded",
   "runtime_flags": [],
-  "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
+  "sha256": "40107795812553def1435fc76775cc45c6a39f16ef4def36f200189aff003008",
   "target": "conformance/bytearray/ByteArrayLEWidths/expected/ByteArrayLEWidths-O1.out"
 }

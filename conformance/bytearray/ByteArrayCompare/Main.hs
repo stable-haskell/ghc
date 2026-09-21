@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedTuples #-}
--- | BA-4 / RO-8: every compared byte is written. Fingerprint encodes
--- signum of less / equal / greater (BA-3: always-0 compare mutant fails).
+-- | BB-2: unsigned compare with byte≥0x80 at non-zero offset; equal slice at
+-- offset 3 while bytes at 0 differ (offset-ignoring mutant fails).
 module Main (main) where
 import GHC.Exts
 import GHC.IO (IO(..), unIO)
@@ -17,34 +17,51 @@ signumI# x =
 
 main :: IO ()
 main = IO $ \s0 ->
-  case newByteArray# 4# s0 of
+  case newByteArray# 8# s0 of
     (# s1, a #) ->
-      case newByteArray# 4# s1 of
+      case newByteArray# 8# s1 of
         (# s2, b #) ->
-          case newByteArray# 4# s2 of
+          case newByteArray# 8# s2 of
             (# s3, c #) ->
-              case setByteArray# a 0# 4# 5# s3 of
-                s4 ->
-                  case setByteArray# b 0# 4# 5# s4 of
+              case newByteArray# 8# s3 of
+                (# s4, d #) ->
+                  case setByteArray# a 0# 8# 5# s4 of
                     s5 ->
-                      case setByteArray# c 0# 4# 5# s5 of
+                      case setByteArray# b 0# 8# 5# s5 of
                         s6 ->
-                          case writeWord8Array# c 2# (wordToWord8# 9##) s6 of
+                          case setByteArray# c 0# 8# 5# s6 of
                             s7 ->
-                              case unsafeFreezeByteArray# a s7 of
-                                (# s8, fa #) ->
-                                  case unsafeFreezeByteArray# b s8 of
-                                    (# s9, fb #) ->
-                                      case unsafeFreezeByteArray# c s9 of
-                                        (# s10, fc #) ->
-                                          case compareByteArrays# fa 0# fb 0# 4# of
-                                            eq ->
-                                              case compareByteArrays# fa 0# fc 0# 4# of
-                                                less ->
-                                                  case compareByteArrays# fc 0# fa 0# 4# of
-                                                    greater ->
-                                                      let !fp = I#
-                                                            (signumI# eq
-                                                             +# (signumI# less `uncheckedIShiftL#` 2#)
-                                                             +# (signumI# greater `uncheckedIShiftL#` 4#))
-                                                       in unIO (print fp) s10
+                              case setByteArray# d 0# 8# 5# s7 of
+                                s8 ->
+                                  case writeWord8Array# b 3# (wordToWord8# 0x80##) s8 of
+                                    s9 ->
+                                      case writeWord8Array# c 0# (wordToWord8# 1##) s9 of
+                                        s10 ->
+                                          case writeWord8Array# c 3# (wordToWord8# 0x80##) s10 of
+                                            s11 ->
+                                              case writeWord8Array# d 0# (wordToWord8# 2##) s11 of
+                                                s12 ->
+                                                  case writeWord8Array# d 3# (wordToWord8# 0x80##) s12 of
+                                                    s13 ->
+                                                      case unsafeFreezeByteArray# a s13 of
+                                                        (# s14, fa #) ->
+                                                          case unsafeFreezeByteArray# b s14 of
+                                                            (# s15, fb #) ->
+                                                              case unsafeFreezeByteArray# c s15 of
+                                                                (# s16, fc #) ->
+                                                                  case unsafeFreezeByteArray# d s16 of
+                                                                    (# s17, fd #) ->
+                                                                      case compareByteArrays# fa 0# fa 0# 4# of
+                                                                        eq ->
+                                                                          case compareByteArrays# fa 3# fb 3# 1# of
+                                                                            lessHi ->
+                                                                              case compareByteArrays# fb 3# fa 3# 1# of
+                                                                                greaterHi ->
+                                                                                  case compareByteArrays# fc 3# fd 3# 1# of
+                                                                                    eqOff ->
+                                                                                      let !fp = I#
+                                                                                            (signumI# eq
+                                                                                             +# (signumI# lessHi `uncheckedIShiftL#` 2#)
+                                                                                             +# (signumI# greaterHi `uncheckedIShiftL#` 4#)
+                                                                                             +# (signumI# eqOff `uncheckedIShiftL#` 6#))
+                                                                                       in unIO (print fp) s17

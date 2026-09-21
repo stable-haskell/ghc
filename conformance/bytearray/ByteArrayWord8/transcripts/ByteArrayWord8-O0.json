@@ -1,6 +1,6 @@
 {
   "args": "0",
-  "captured_at": "2026-09-23T04:22:09Z",
+  "captured_at": "2026-09-23T06:00:22Z",
   "case": "bytearray/ByteArrayWord8",
   "command": [
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
