@@ -1,0 +1,17 @@
+test_nonsymlink_auto_entry_is_skipped_and_clean_continues (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nonsymlink_auto_entry_is_skipped_and_clean_continues)
+I2-12: a stray non-symlink must not brick clean. ... FAIL
+
+======================================================================
+FAIL: test_nonsymlink_auto_entry_is_skipped_and_clean_continues (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nonsymlink_auto_entry_is_skipped_and_clean_continues)
+I2-12: a stray non-symlink must not brick clean.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/foundation/test_cache_gcroots_clean.py", line 91, in test_nonsymlink_auto_entry_is_skipped_and_clean_continues
+    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+AssertionError: 2 != 0 : REFUSE: cannot readlink /tmp/nix-shell.8eH1Ph/tmppq3pvf9o/auto/stray: [Errno 22] Invalid argument: '/tmp/nix-shell.8eH1Ph/tmppq3pvf9o/auto/stray'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.063s
+
+FAILED (failures=1)

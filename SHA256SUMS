@@ -553,6 +553,8 @@ df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/ev
 c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt
 8d591815e5e7a2e47fb797ea749abddf01706e55b8cf9738a3559528b75c2948  oracle/0000/evidence/2026-09-21-review-1334-infra3-goal0000-timing/NOTES.md
 35d0dd8616cfa7e64c80e5aaee267f101d8de68f9cc9d5899c514253194989fc  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-13/NOTES.md
+8a7833b2256c9a1bdb715a80ce3a83b8543d0810bafe5c69b1ef6c1cd576d1be  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/NOTES.md
+cdb3f9e27ebbd515c7b5fa1d4b6bc4e755186bba3124c45438340c33f65afa05  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/parent-fail.txt
 36e0ae955577950653aa9afd388424219b56c1d89599fa354c2647deff3aa6c2  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md
 72d9f4af063f19bede8d25bec32cf9983e11ebeadf715e68ab4cf16f898d813e  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail-field-stores.txt
 907a6e03328c01c0cb192f8f5ce17851768d6470b4b953b9a221ccbf27d61c77  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt

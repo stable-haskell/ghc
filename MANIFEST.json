@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10099,
+  "file_count": 10101,
   "files": [
     {
       "path": ".envrc",
@@ -2778,6 +2778,16 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-13/NOTES.md",
       "bytes": 1745,
       "sha256": "35d0dd8616cfa7e64c80e5aaee267f101d8de68f9cc9d5899c514253194989fc"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/NOTES.md",
+      "bytes": 733,
+      "sha256": "8a7833b2256c9a1bdb715a80ce3a83b8543d0810bafe5c69b1ef6c1cd576d1be"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/parent-fail.txt",
+      "bytes": 1188,
+      "sha256": "cdb3f9e27ebbd515c7b5fa1d4b6bc4e755186bba3124c45438340c33f65afa05"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md",
