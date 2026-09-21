@@ -12,7 +12,12 @@ public final class WaitEdge {
     NIO,
     BOUND_PARK,
     STABLE_PTR,
-    MVAR // Goal 0009 structures may later adopt this; reserved
+    /** MVar take/put/read wait (Goal 0009 / WE-9). */
+    MVAR,
+    /** Black-hole update wait (WE-9 / W1.7). */
+    BLACK_HOLE,
+    /** throwTo sender blocked until the target acknowledges (WE-9 / W1.6). */
+    THROWTO_SENDER
   }
 
   public enum EdgeClass {
@@ -32,6 +37,11 @@ public final class WaitEdge {
   public final EdgeClass edgeClass;
   public final Object resource;
   public final Fiber waiter;
+  /**
+   * Legacy long field from Goal 0010. Not the W0.7 / WE-9 protocol token; the
+   * token is {@link WaitEdge} object identity on {@link Fiber#waitToken}. Kept
+   * for existing Goal 0010 edges; new park paths must not compare it.
+   */
   public final long cancelToken;
   private volatile State state;
 
