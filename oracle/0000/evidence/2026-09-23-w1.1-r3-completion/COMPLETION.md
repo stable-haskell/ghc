@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # W1.1-r3 completion record (checklist 10–22)
 
-**Tip:** `b6a0327e33b69bc83f3a083b7d05af3a278c6c0c`  
+**Tip:** frozen at READY in `coord/REVIEW-QUEUE.md` (exact SHA there).  
 **Base:** `a895838e`  
 **Design pin:** `coord/tasks/W1.1-DESIGN-r2.md`  
 sha256=`ebf0cd604183729d0c99cf703726df662552c38fc8d886d5658155476c8e0647`
