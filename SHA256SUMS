@@ -524,6 +524,12 @@ bd2d498a678b8eda41154f3b2c9b6ff2b35c9907fa81e164274f1ebd9b22480e  oracle/0000/ev
 bdeac931b43d898cbce874bb7782921c0dc7947f2f0f9bb5132719385736bc22  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-2.txt
 7a5b39ab5ff85e1ed4f2db8c46b4af32e6bf50319000e6d357973ba1435f9e5b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-CC-MM.txt
 8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt
+8d4658d27b5442a44db696cb073a37019cbfe46d07441bb62785b74a324a749c  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md
+1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/ARGS
+015fbe3577693f1540a76a9b765a505331de4d2f3189084af2a63a3414f2b67d  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/Main.hs
+297a32e622a331c06b997f3d9114a4c7d961ee802fbbe4a7fc5a14bc59039336  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/RecMutCapture.hs
+1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O0.out
+1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2  oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out
 9d2a396f8319e2bdf902f2235ff92c386deca0a5c4ee7867dc37c082c9184c74  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md
 aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt
 ae71faef9692653030157910d798b05f25a8ac93a332114e7a9849a8f7f6c700  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/NOTES.md

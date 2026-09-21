@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10069,
+  "file_count": 10075,
   "files": [
     {
       "path": ".envrc",
@@ -2633,6 +2633,36 @@
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt",
       "bytes": 141,
       "sha256": "8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md",
+      "bytes": 610,
+      "sha256": "8d4658d27b5442a44db696cb073a37019cbfe46d07441bb62785b74a324a749c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/Main.hs",
+      "bytes": 345,
+      "sha256": "015fbe3577693f1540a76a9b765a505331de4d2f3189084af2a63a3414f2b67d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/RecMutCapture.hs",
+      "bytes": 523,
+      "sha256": "297a32e622a331c06b997f3d9114a4c7d961ee802fbbe4a7fc5a14bc59039336"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O0.out",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md",
