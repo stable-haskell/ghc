@@ -1,0 +1,177 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.13-bytearray-r2' is dirty
+rts-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.13-bytearray-r2/.build
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.13-bytearray-r2/.build
+ok mut-read 0
+ok mut-write 0
+ok mut-cas 0
+ok mut-read 1
+ok mut-write 1
+ok mut-cas 1
+ok mut-read 2
+ok mut-write 2
+ok mut-cas 2
+ok mut-read 3
+ok mut-write 3
+ok mut-cas 3
+ok mut-read 4
+ok mut-write 4
+ok mut-cas 4
+ok mut-read 5
+ok mut-write 5
+ok mut-cas 5
+ok mut-read 6
+ok mut-write 6
+ok mut-cas 6
+ok mut-read 7
+ok mut-write 7
+ok mut-cas 7
+ok mut-read 8
+ok mut-write 8
+ok mut-cas 8
+ok mut-read 9
+ok mut-write 9
+ok mut-cas 9
+ok mut-read 10
+ok mut-write 10
+ok mut-cas 10
+ok mut-read 11
+ok mut-write 11
+ok mut-cas 11
+ok mut-read 12
+ok mut-write 12
+ok mut-cas 12
+ok mut-read 13
+ok mut-write 13
+ok mut-cas 13
+ok mut-read 14
+ok mut-write 14
+ok mut-cas 14
+ok mut-read 15
+ok mut-write 15
+ok mut-cas 15
+ok mut-read 16
+ok mut-write 16
+ok mut-cas 16
+ok mut-read 17
+ok mut-write 17
+ok mut-cas 17
+ok mut-read 18
+ok mut-write 18
+ok mut-cas 18
+ok mut-read 19
+ok mut-write 19
+ok mut-cas 19
+ok arr-shrink-logical 0
+ok arr-freeze 0
+ok arr-shrink-logical 1
+ok arr-freeze 1
+ok arr-shrink-logical 2
+ok arr-freeze 2
+ok arr-shrink-logical 3
+ok arr-freeze 3
+ok arr-shrink-logical 4
+ok arr-freeze 4
+ok arr-shrink-logical 5
+ok arr-freeze 5
+ok arr-shrink-logical 6
+ok arr-freeze 6
+ok arr-shrink-logical 7
+ok arr-freeze 7
+ok arr-shrink-logical 8
+ok arr-freeze 8
+ok arr-shrink-logical 9
+ok arr-freeze 9
+ok arr-shrink-logical 10
+ok arr-freeze 10
+ok arr-shrink-logical 11
+ok arr-freeze 11
+ok arr-shrink-logical 12
+ok arr-freeze 12
+ok arr-shrink-logical 13
+ok arr-freeze 13
+ok arr-shrink-logical 14
+ok arr-freeze 14
+ok ba-shrink 0
+ok ba-freeze 0
+ok ba-shrink 1
+ok ba-freeze 1
+ok ba-shrink 2
+ok ba-freeze 2
+ok ba-shrink 3
+ok ba-freeze 3
+ok ba-shrink 4
+ok ba-freeze 4
+ok ba-shrink 5
+ok ba-freeze 5
+ok ba-shrink 6
+ok ba-freeze 6
+ok ba-shrink 7
+ok ba-freeze 7
+ok ba-shrink 8
+ok ba-freeze 8
+ok ba-shrink 9
+ok ba-freeze 9
+ok be-i32
+ok be-i32-bytes
+ok le-i32
+ok le-i32-bytes
+ok be-i64
+ok bounds-i32
+ok freeze-shrink-alias
+ok frozen-unpin-refuse
+ok ba1-P1-writeChar-1byte
+ok ba1-P1b-indexChar
+ok ba1-P1c-asChar
+ok ba1-P1d-writeChar-fits-1
+ok ba1-WideChar-4byte-control
+ok ba8-P5-indexWord32-overflow
+ok atomic-cas-loop 0
+ok atomic-cas-loop 1
+ok atomic-cas-loop 2
+ok atomic-cas-loop 3
+ok atomic-cas-loop 4
+ok atomic-cas-loop 5
+ok atomic-cas-loop 6
+ok atomic-cas-loop 7
+ok atomic-cas-loop 8
+ok atomic-cas-loop 9
+ok atomic-cas-loop 10
+ok atomic-cas-loop 11
+ok atomic-cas-loop 12
+ok atomic-cas-loop 13
+ok atomic-cas-loop 14
+ok seg-rw 0
+ok seg-addr 0
+ok seg-rw 1
+ok seg-addr 1
+ok seg-rw 2
+ok seg-addr 2
+ok seg-rw 3
+ok seg-addr 3
+ok seg-rw 4
+ok seg-addr 4
+ok seg-rw 5
+ok seg-addr 5
+ok seg-rw 6
+ok seg-addr 6
+ok seg-rw 7
+ok seg-addr 7
+ok seg-uaf
+ok pure-token
+ok pure-reject-native
+ok native-reject-pure
+ok sptr-deref
+ok sptr-stale
+ok sname-same
+ok sname-diff
+ok sname-loop 0
+ok sname-loop 1
+ok sname-loop 2
+ok sname-loop 3
+ok sname-loop 4
+ok sname-loop 5
+ok sname-loop 6
+ok sname-loop 7
+ok sname-loop 8
+ok sname-loop 9
+mem-cases 173

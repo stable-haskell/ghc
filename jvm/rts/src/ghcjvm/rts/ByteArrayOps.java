@@ -169,12 +169,12 @@ public final class ByteArrayOps {
   }
 
   public static long indexChar(Object ba, long i) {
-    // Char# is 31-bit Unicode code point; GHC CharArray stores 4-byte code points.
-    return indexWord32(ba, i);
+    // GHC CharArray# / indexCharArray#: 1-byte Latin-1 element (WideChar is 4).
+    return indexWord8(ba, i);
   }
 
   public static void writeChar(Object ba, long i, long v) {
-    writeWord32(ba, i, v);
+    writeWord8(ba, i, v);
   }
 
   public static long indexWideChar(Object ba, long i) {
@@ -268,11 +268,12 @@ public final class ByteArrayOps {
   }
 
   public static long asChar(Object ba, long off) {
-    return asWord32(ba, off);
+    // Word8ArrayAsChar#: 1-byte read at a byte offset (zero-extended).
+    return indexWord8(ba, off);
   }
 
   public static void writeAsChar(Object ba, long off, long v) {
-    writeAsWord32(ba, off, v);
+    writeWord8(ba, off, v);
   }
 
   public static long asWideChar(Object ba, long off) {
@@ -298,7 +299,13 @@ public final class ByteArrayOps {
   }
 
   private static int elem(long i, int width) {
-    long off = i * (long) width;
+    // Refuse silent wrap of index×width (BA-8 / AR-7 sibling).
+    long off;
+    try {
+      off = Math.multiplyExact(i, (long) width);
+    } catch (ArithmeticException e) {
+      throw new IndexOutOfBoundsException("index*width overflow: " + i + "*" + width);
+    }
     return checkSize(off);
   }
 }
