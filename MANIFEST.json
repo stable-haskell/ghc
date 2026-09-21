@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10278,
+  "file_count": 10291,
   "files": [
     {
       "path": ".envrc",
@@ -408,6 +408,46 @@
       "path": "backend/verify/verify.py",
       "bytes": 1365,
       "sha256": "31ea333fff9636369947b40ee1785423fd2fd6627a1ac088cc3765379594ad2b"
+    },
+    {
+      "path": "bench/.gitignore",
+      "bytes": 93,
+      "sha256": "22071bcf41c21b4e2d9fffb4290cb3179c397dbc3e363ee3a9d6888558c80647"
+    },
+    {
+      "path": "bench/README.md",
+      "bytes": 2247,
+      "sha256": "1cf2b1625e55b364a562fa4f1209d71ab328016bf88e231f2eb57c6c3bb5e711"
+    },
+    {
+      "path": "bench/__init__.py",
+      "bytes": 113,
+      "sha256": "4895c8440d5e956a8917f21c0404f0279275d8b476fec1a6622439348e28afa3"
+    },
+    {
+      "path": "bench/harness.py",
+      "bytes": 5490,
+      "sha256": "ca1c4b02d5920efc7ae08df0c109ad8b41fddd340571abf23ff90cb0d2641be0"
+    },
+    {
+      "path": "bench/phase_timers.py",
+      "bytes": 1906,
+      "sha256": "590ee0c513b92e5a3639b780aeb1966f46278bf374f8e810d2c1d0096c3f007a"
+    },
+    {
+      "path": "bench/probe/BenchProbe.java",
+      "bytes": 3369,
+      "sha256": "ed91d49bc790477b4237e6a2957959e277086af73f059c703cd031f3ab51f2c3"
+    },
+    {
+      "path": "bench/samples.py",
+      "bytes": 4733,
+      "sha256": "880bc352d4311bcf620e495a25e9b2cf755577a7692a1a8bd175e7fc27fe9d55"
+    },
+    {
+      "path": "bench/schema/raw-sample.schema.json",
+      "bytes": 1964,
+      "sha256": "43685d0b4fdf83d1b02a4842d252c0470e0bb2765cda8d33ff879aa9596b6ccf"
     },
     {
       "path": "conformance/adapters.toml",
@@ -48740,6 +48780,16 @@
       "sha256": "3948d1789acc904374d3743434cb0a8210d9cbc5e7c9f474547bb4d84857a13b"
     },
     {
+      "path": "scripts/bench_gate.py",
+      "bytes": 1037,
+      "sha256": "fc27c31f138a0f0adb9833b97eb18d4150535cb5bcfba485228f4b440110c32f"
+    },
+    {
+      "path": "scripts/bench_run.py",
+      "bytes": 1991,
+      "sha256": "a0e3c8925825d054521aa08b707a68e64b5574c8920d7dca6695fa9570bc5e76"
+    },
+    {
       "path": "scripts/build_native_ghc.sh",
       "bytes": 6482,
       "sha256": "883769fa5afe6c6ff7dd2e279c8b4f3e92be6da0c7c4e10e614f426da1aa736a"
@@ -49648,6 +49698,21 @@
       "path": "state/goal-state.json",
       "bytes": 14846,
       "sha256": "c94ac90288c9b310c56bc7a0df4a60a08ce83b24cf857453cf3c9d97b648c80b"
+    },
+    {
+      "path": "tests/bench/test_harness_smoke.py",
+      "bytes": 1624,
+      "sha256": "117060bf451115623e787f970ff92f5eaa8b537a2b31e5388884938437d9884c"
+    },
+    {
+      "path": "tests/bench/test_phase_timers_flag_off.py",
+      "bytes": 1845,
+      "sha256": "49e1f2a601c5631f14a536c93cdb290c3ea8b902728bc2e0caabdd430e4a30a1"
+    },
+    {
+      "path": "tests/bench/test_sample_schema.py",
+      "bytes": 2287,
+      "sha256": "828c5a7cfc8cc42274c828d1fa59c03eb92b5ecdf998ea2dc07518d7f8ac9565"
     },
     {
       "path": "tests/conformance/__init__.py",
