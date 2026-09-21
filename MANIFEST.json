@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10049,
+  "file_count": 10054,
   "files": [
     {
       "path": ".envrc",
@@ -2553,6 +2553,11 @@
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/LEDGER.md",
       "bytes": 7539,
       "sha256": "abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md",
+      "bytes": 7028,
+      "sha256": "473be41556d04cdbf2dfbc14a7501c513484d92d9720b90fe9df710f449d5ec0"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
@@ -45953,6 +45958,26 @@
       "path": "oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out",
       "bytes": 3610,
       "sha256": "6ab3cb940753c9eb8ff527794efc3e21815d9aa18985865fa96fbc39f9caffe9"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair2-independent-review/REVIEW.md",
+      "bytes": 31875,
+      "sha256": "9d2bf9513d06e8830d81363eb711ee39a748a04d5b1af06e1bc20f5a8f12f41e"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/BoundThread-parent-h2.java",
+      "bytes": 3911,
+      "sha256": "59c4185e353cb1430c2caa12e80d274cdc6cff98f4befc8c3e8797160a8e36d5"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/Repair2Check-n1.java",
+      "bytes": 11040,
+      "sha256": "0c534b85057ae8a37222ca12572a0c29b3d9c1b0d5094592ecb605b3a8dbcc64"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/TVar-parent-n1.java",
+      "bytes": 4816,
+      "sha256": "cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f"
     },
     {
       "path": "oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log",

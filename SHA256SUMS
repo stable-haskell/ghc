@@ -508,6 +508,7 @@ af1ad03364b49c9a6b29f289a112e7227c0c3705b181b999830364d61d7c7db9  nix/patch-caba
 441a6356af9d43a3c86b534d874bf645205b583deae87fa720ba1da0ed19ea2d  nix/phase0-usagefile-probe.nix
 61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58  nix/tool_paths_out_normalize.py
 abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8  oracle/0000/evidence/2026-09-21-periodic-review-1334/LEDGER.md
+473be41556d04cdbf2dfbc14a7501c513484d92d9720b90fe9df710f449d5ec0  oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md
 cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt
 771f6c2d3159ea7a898f57933abf5089a7b5ef144ef6c8250c666716555dd75f  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-2.txt
 d04eb959f6509ae5580cb5d98e0c983e62fec3eb17c7c820d26c213c938d9800  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-3.txt
@@ -9188,6 +9189,10 @@ f5fbe314741c5e649027650dcaa9380e453868cfe7795c8547ee08988e3b7118  oracle/0010/ev
 1dce9d0981fea7b913f9afb06ed7241760fe9ddef7f8835678cd6f3d038c40d7  oracle/0010/evidence/2026-09-21-remediation-gate/make-ready.log
 6f358e79453fed80b4f055008986891c655d2da14ea1ab0b0cbf6886ab6cb269  oracle/0010/evidence/2026-09-21-remediation-gate/sidecar.txt
 6ab3cb940753c9eb8ff527794efc3e21815d9aa18985865fa96fbc39f9caffe9  oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out
+9d2bf9513d06e8830d81363eb711ee39a748a04d5b1af06e1bc20f5a8f12f41e  oracle/0010/evidence/2026-09-21-repair2-independent-review/REVIEW.md
+59c4185e353cb1430c2caa12e80d274cdc6cff98f4befc8c3e8797160a8e36d5  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/BoundThread-parent-h2.java
+0c534b85057ae8a37222ca12572a0c29b3d9c1b0d5094592ecb605b3a8dbcc64  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/Repair2Check-n1.java
+cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/TVar-parent-n1.java
 b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b  oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log
 bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145  oracle/0010/evidence/2026-09-21-resign-gate/sidecar.txt
 c00af030fc6bf668e2518486afc2ee227b62128fd38aaf373550f4f46da0d1b4  oracle/0011/AC-STATUS.md
