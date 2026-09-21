@@ -46,7 +46,8 @@ import java.util.function.Consumer;
  * representations. W1.10 added the exception family with reference-lane and
  * zero-width ({@code State#} / {@link Rep#VOID}) positions without a second
  * table. W1.12 adds the Array#/SmallArray# family (reference payloads +
- * {@code State#} void). Emitter slot arrays omit void positions
+ * {@code State#} void). W1.11 (re-cut) adds the MutVar / pointer-identity
+ * family on the same inventory. Emitter slot arrays omit void positions
  * ({@link Spec#argSlots()} / {@link Spec#resultSlots()}).
  */
 public final class Primops {
@@ -122,18 +123,18 @@ public final class Primops {
   /**
    * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
    * row's name, arity, results, or reps requires a freeze-document revision and
-   * a new digest. W1.10 extended the inventory with the exception family
-   * (reference lanes + {@code State#} void positions).
+   * a new digest. W1.11 (re-cut onto W1.12) extends the Array inventory with
+   * the MutVar / pointer-identity family.
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.12";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.11";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
    * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
-   * Array-family registration (W1.12).
+   * MutVar-family registration on the W1.12 Array inventory (270 rows).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "4f50a852a624135db066c64a1dac300224ff623f65516f53f244945b905c8d6d";
+      "PLACEHOLDER_RECOMPUTE_AFTER_BUILD______________________________";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -171,6 +172,14 @@ public final class Primops {
       "indexArray#",
       "indexSmallArray#");
 
+  /** MutVar + pointer-identity primops owned by Goal 0024 / W1.11. */
+  private static final java.util.Set<String> MUTVAR_FAMILY = java.util.Set.of(
+      "newMutVar#",
+      "readMutVar#",
+      "writeMutVar#",
+      "casMutVar#",
+      "reallyUnsafePtrEquality#");
+
   /** True for the W1.10 exception-family production rows. */
   public static boolean isExceptionFamily(String name) {
     return EXCEPTION_FAMILY.contains(name);
@@ -179,6 +188,11 @@ public final class Primops {
   /** True for the W1.12 Array#/SmallArray# production rows. */
   public static boolean isArrayFamily(String name) {
     return ARRAY_FAMILY.contains(name);
+  }
+
+  /** True for the W1.11 MutVar-family production rows. */
+  public static boolean isMutVarFamily(String name) {
+    return MUTVAR_FAMILY.contains(name);
   }
 
   /**
@@ -193,6 +207,11 @@ public final class Primops {
       case "newArray#", "newSmallArray#" -> i == 1; // a_levpoly init
       case "writeArray#", "writeSmallArray#" -> i == 2; // a_levpoly value
       case "casArray#", "casSmallArray#" -> i == 2 || i == 3; // old/new
+      case "newMutVar#" -> i == 0; // a_levpoly
+      case "readMutVar#" -> false; // MutVar# is UNLIFTED
+      case "writeMutVar#" -> i == 1; // a_levpoly
+      case "casMutVar#" -> i == 1 || i == 2; // old/new a_levpoly
+      case "reallyUnsafePtrEquality#" -> true; // a_levpoly, b_levpoly
       default -> false;
     };
   }
@@ -209,6 +228,8 @@ public final class Primops {
       case "readArray#", "readSmallArray#" -> i == 1; // a_levpoly
       case "casArray#", "casSmallArray#" -> i == 2; // a_levpoly witness
       case "indexArray#", "indexSmallArray#" -> i == 0; // a_levpoly
+      case "readMutVar#" -> i == 1; // a_levpoly
+      case "casMutVar#" -> i == 2; // a_levpoly witness
       default -> false;
     };
   }
@@ -780,11 +801,15 @@ public final class Primops {
     registerExceptionFamily();
     // W1.12 Array# / SmallArray# corpus ops (Goal 0011).
     registerArrayFamily();
+    // W1.11 MutVar + pointer identity: table arity (no function-result
+    // saturation). MutVar# is UNLIFTED; a_levpoly is LIFTED+argRepPoly.
+    registerMutVarFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
+  private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
   private static final MethodTypeDesc MT_HS_EXCEPTION =
       MethodTypeDesc.of(CD_void, CD_String, CD_Object);
   private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
@@ -804,6 +829,11 @@ public final class Primops {
       MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
   private static final MethodTypeDesc MT_ARRAY_CAX =
       MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_INIT = MethodTypeDesc.of(CD_void, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_READ = MethodTypeDesc.of(CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_WRITE = MethodTypeDesc.of(CD_void, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_CAX =
+      MethodTypeDesc.of(CD_Object, CD_Object, CD_Object);
   /** AR-7 / AS-6: Int# → Java int must not silently truncate via {@code l2i}. */
   private static final MethodTypeDesc MT_TO_INT_EXACT =
       MethodTypeDesc.of(CD_int, CD_long);
@@ -1028,5 +1058,87 @@ public final class Primops {
     SPECS.put("indexSmallArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
         List.of(Rep.LIFTED), indexArr));
+  }
+
+  /**
+   * W1.11 MutVar-family Spec rows. Call shapes match {@code table.jsonl}
+   * under {@code stg_call_arity} (no result-function saturation for this
+   * family). Blocking is not used; RC-2 RETURN_POINT is not required.
+   */
+  private static void registerMutVarFamily() {
+    // newMutVar#: a → State# → (# State#, MutVar# #)
+    SPECS.put("newMutVar#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
+          cb.new_(CD_MUTVAR);
+          cb.dup();
+          cb.aload(a[0]);
+          cb.invokespecial(CD_MUTVAR, "<init>", MT_MUTVAR_INIT);
+          cb.astore(r[0]);
+        }));
+
+    // readMutVar#: MutVar# → State# → (# State#, a #)
+    SPECS.put("readMutVar#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.checkcast(CD_MUTVAR);
+          cb.invokevirtual(CD_MUTVAR, "read", MT_MUTVAR_READ);
+          cb.astore(r[0]);
+        }));
+
+    // writeMutVar#: MutVar# → a → State# → State#
+    SPECS.put("writeMutVar#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.checkcast(CD_MUTVAR);
+          cb.aload(a[1]);
+          cb.invokevirtual(CD_MUTVAR, "write", MT_MUTVAR_WRITE);
+        }));
+
+    // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
+    // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
+    SPECS.put("casMutVar#", new Spec(4, 3,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
+          Label ok = cb.newLabel();
+          Label done = cb.newLabel();
+          cb.aload(a[0]);
+          cb.checkcast(CD_MUTVAR);
+          cb.aload(a[1]);
+          cb.aload(a[2]);
+          cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
+          // stack: prev
+          cb.dup(); // prev, prev
+          cb.aload(a[1]); // prev, prev, expect
+          cb.if_acmpeq(ok);
+          // fail: flag=1, result=prev
+          cb.lconst_1();
+          cb.lstore(r[0]);
+          cb.astore(r[1]);
+          cb.goto_(done);
+          cb.labelBinding(ok);
+          // success: flag=0, result=update (final cell value)
+          cb.pop(); // drop prev
+          cb.lconst_0();
+          cb.lstore(r[0]);
+          cb.aload(a[2]);
+          cb.astore(r[1]);
+          cb.labelBinding(done);
+        }));
+
+    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
+    SPECS.put("reallyUnsafePtrEquality#", new Spec(2, 1,
+        List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), (cb, a, r) -> {
+          Label yes = cb.newLabel();
+          Label done = cb.newLabel();
+          cb.aload(a[0]);
+          cb.aload(a[1]);
+          cb.if_acmpeq(yes);
+          cb.lconst_0();
+          cb.goto_(done);
+          cb.labelBinding(yes);
+          cb.lconst_1();
+          cb.labelBinding(done);
+          cb.lstore(r[0]);
+        }));
   }
 }

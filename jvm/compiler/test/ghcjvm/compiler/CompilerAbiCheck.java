@@ -86,11 +86,11 @@ public final class CompilerAbiCheck {
 
   private static void specInventory() {
     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.12"), Primops.SPEC_ABI);
+    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.11"), Primops.SPEC_ABI);
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         "got " + Primops.inventoryDigest());
-    check("spec: 265 production rows", names.size() == 265, "got " + names.size());
+    check("spec: 270 production rows", names.size() == 270, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
@@ -511,6 +511,7 @@ public final class CompilerAbiCheck {
         vw.refusal() == null, String.valueOf(vw.refusal()));
 
     arrayFamilyMatchesTable();
+    mutVarFamilyMatchesTable();
   }
 
   /**
@@ -664,6 +665,52 @@ public final class CompilerAbiCheck {
           seen.containsAll(want), "seen=" + seen);
     } catch (Exception e) {
       check("array table cross-check", false, e.toString());
+    }
+  }
+
+  /**
+   * Cross-check: MutVar-family Spec arity/results agree with table.jsonl under
+   * {@code stg_call_arity} (no function-result saturation for this family).
+   */
+  private static void mutVarFamilyMatchesTable() {
+    Path table = Path.of("primops/generated/table.jsonl");
+    if (!Files.isRegularFile(table)) {
+      table = Path.of("../primops/generated/table.jsonl");
+    }
+    if (!Files.isRegularFile(table)) {
+      check("mutvar table cross-check: table.jsonl present", false, "missing");
+      return;
+    }
+    Set<String> want = Set.of(
+        "newMutVar#", "readMutVar#", "writeMutVar#", "casMutVar#",
+        "reallyUnsafePtrEquality#");
+    Set<String> seen = new HashSet<>();
+    try {
+      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
+        String name = jsonStringField(line, "name");
+        if (name == null || !want.contains(name) || seen.contains(name)) {
+          continue;
+        }
+        seen.add(name);
+        List<String> ops = jsonStringArrayField(line, "operand_reps");
+        List<String> res = jsonStringArrayField(line, "result_reps");
+        if (ops == null || res == null) {
+          check("table×Spec mutvar: " + name + " parse", false, "missing operand/result arrays");
+          continue;
+        }
+        int[] call = stgCallArity(ops, res);
+        Primops.Spec s = Primops.spec(name);
+        check("table×Spec mutvar: " + name + " arity",
+            s.arity() == call[0],
+            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
+        check("table×Spec mutvar: " + name + " results",
+            s.results() == call[1],
+            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
+      }
+      check("table×Spec: all mutvar names present in TABLE",
+          seen.containsAll(want), "seen=" + seen);
+    } catch (Exception e) {
+      check("mutvar table cross-check", false, e.toString());
     }
   }
 
