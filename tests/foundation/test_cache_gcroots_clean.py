@@ -92,6 +92,41 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             self.assertIn("skipping non-symlink", r.stderr)
             self.assertFalse(victim.exists(), "clean did not proceed past the stray entry")
 
+    def test_unreadable_auto_entry_fails_closed(self) -> None:
+        """I4-4: an lstat error is a refusal, not a skip.
+
+        Path.is_symlink() returns False when lstat raises, which used to
+        classify an unreadable gcroots entry as disposable and continue.
+        """
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import cache_gcroots
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            auto = Path(td) / "auto"
+            repo.mkdir()
+            auto.mkdir()
+            cache = repo / ".cache"
+            cache.mkdir()
+            link = auto / "root"
+            link.symlink_to(cache / "missing")
+            real_lstat = os.lstat
+
+            def boom(path, *args, **kwargs):
+                if Path(path) == link:
+                    raise OSError("denied")
+                return real_lstat(path, *args, **kwargs)
+
+            orig = cache_gcroots.os.lstat
+            cache_gcroots.os.lstat = boom
+            try:
+                with self.assertRaises(SystemExit) as cm:
+                    cache_gcroots.protected_targets(cache.resolve(), auto)
+            finally:
+                cache_gcroots.os.lstat = orig
+            self.assertIn("REFUSE", str(cm.exception))
+            self.assertIn("cannot stat", str(cm.exception))
+
     def test_readlink_error_on_a_symlink_still_refuses(self) -> None:
         """IF-3 still holds for a symlink that cannot be read."""
         sys.path.insert(0, str(ROOT / "scripts"))

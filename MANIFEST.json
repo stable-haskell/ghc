@@ -47986,8 +47986,8 @@
     },
     {
       "path": "scripts/cache_gcroots.py",
-      "bytes": 11175,
-      "sha256": "c8828c2006605c5cf09bf10ff1761745a986a12a7bbf4e65b54a7021e46d4482"
+      "bytes": 11544,
+      "sha256": "d2845e4d8b7cbcfe728e1b0fc26fdca7eab00a7b2be8f7babbae216b26e89bca"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -48966,8 +48966,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 8718,
-      "sha256": "91f8b9f9088d9993d5f40e4ae321f7de9626003ddac57f4e2cdfc234214ed7d0"
+      "bytes": 10032,
+      "sha256": "88e34a8d825ec10513fe34aca7aa2c529930feb594168501c3ca43765ad89676"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -105,7 +106,15 @@ def protected_targets(cache_real: Path, auto: Path, *, cache_lexical: Path | Non
     except OSError as e:
         raise SystemExit(f"REFUSE: cannot list {auto}: {e}") from e
     for link in entries:
-        if not link.is_symlink():
+        try:
+            st = os.lstat(link)
+        except OSError as e:
+            # Path.is_symlink() swallows lstat errors and returns False, which
+            # would skip an unreadable entry and let clean continue (I4-4).
+            raise SystemExit(
+                f"REFUSE: cannot stat gcroots auto entry {link}: {e}"
+            ) from e
+        if not stat.S_ISLNK(st.st_mode):
             # I2-12: a stray regular file cannot name a path under .cache.
             # Skipping it keeps `make clean` usable; a readlink error on a
             # real symlink still refuses below.
