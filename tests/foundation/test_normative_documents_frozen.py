@@ -191,6 +191,9 @@ NORMATIVE_DOCS = {
     # tip b0531aca in the same batch step (F7R-6 / F7D). Digest at that tip
     # (foundation _normalise + sha256[:16]): 15ce66a0ddf8befa.
     "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md": "15ce66a0ddf8befa",
+    # 2026-09-22: W0.8 compiler ABI freeze (GOAL-0024), pinned with W0.8-r3
+    # tip e3a33719 in the same batch step (A8R). Digest: 316386546d2dd72d.
+    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "316386546d2dd72d",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10263,
+  "file_count": 10271,
   "files": [
     {
       "path": ".envrc",
@@ -583,6 +583,11 @@
       "path": "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md",
       "bytes": 11321,
       "sha256": "20b6e5960899d1ce5cdf6a3581331458277557297b47d841de2e133a0b0152fc"
+    },
+    {
+      "path": "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md",
+      "bytes": 8383,
+      "sha256": "ae2d38dccf172396efac73c42e900df8519bb80d87ff61f0bdf20aed02524857"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -2260,14 +2265,19 @@
       "sha256": "356f7e4300bcfefb53d7d3143034269fc0103adf9b56acfc55df1fbf093d5c93"
     },
     {
+      "path": "jvm/compiler/check-abi.sh",
+      "bytes": 980,
+      "sha256": "46b6c75839c9a497f309f8ac95d1b116f057998827f3c86d4638623fe6f7a6b9"
+    },
+    {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 27999,
-      "sha256": "f8e1b69272b14b524e879bb1ea79e98af33074defcc9fdb136cb7ecfa19d2428"
+      "bytes": 31261,
+      "sha256": "9220f6afc2cca9edc7ee3b3103d1d8c0e7f23627fdcd99089b9db8501a52db5b"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 85022,
-      "sha256": "41532bb403bccd8a70010f9f35ce8319cf4f7b6aa0090339c0bd1e64e45647c8"
+      "bytes": 86495,
+      "sha256": "ec1b17fd157c31a1c3ec9370b9b52c80f24f5305b3e85c927131136c4e26fc3b"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
@@ -2276,8 +2286,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
-      "bytes": 9219,
-      "sha256": "11c253818191f7212478f07e99d4bf11bd219cdc0dba78817adbd13f68b22487"
+      "bytes": 9722,
+      "sha256": "e330fac9d27bbeb235825b5a37efe5b212b2aa7456f7837d183eb7bf6e8e7e01"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/LocalFunctions.java",
@@ -2291,13 +2301,18 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 18106,
-      "sha256": "dce06e86515f4063102cd7f5a69f28d47fe5f58ee7fde2a43b16fe2bc51625f8"
+      "bytes": 25653,
+      "sha256": "aa35685ac2889558356baba135854cd81742306cd893858c26cee5aed87caecd"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
       "bytes": 20610,
       "sha256": "2d9159c5935f3cc601cdc0e9c23b07d15e273f1a01378a452340486b40243c84"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
+      "bytes": 12574,
+      "sha256": "90a6f489dcfe4d1ad4d9dd7b3c0b7b2c44caec782796d81f747e0a2b2878ae71"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -3363,6 +3378,31 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.7-r2-independent-review/REVIEW.md",
       "bytes": 58493,
       "sha256": "5c09aaad1386fe310d1e2f622c57d2d583375179a8da4402ac6bcd010d3bf267"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.8-independent-review/REVIEW.md",
+      "bytes": 37417,
+      "sha256": "6c4361c8ba8da93888942d7e972f349a81ac9bf42be9ad37bd33deeeec26e535"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.8-r2-independent-review/REVIEW.md",
+      "bytes": 43267,
+      "sha256": "a45936f00a58c435d63f04baf76c44e2f57868414596bb5e05645876dc3ba373"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.8-r2/CORPUS-BYTE-IDENTITY-RESIDUAL.md",
+      "bytes": 1391,
+      "sha256": "bfc2090624dea961e54cf0ca18c2ef1380af671dc48aa52964f9ff7d483f25a3"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.8-r2/W0.3-OBLIGATION-A8-1-compiler-test.md",
+      "bytes": 678,
+      "sha256": "cd19a142bd9530adbc6825d2c21e4f40330d79c30a1ae72aeea8a567f6bcf446"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.8-r3-independent-review/REVIEW.md",
+      "bytes": 29221,
+      "sha256": "37617222c0650f12b22593d135ac290f80c22b3282b968b438c6469addabb5fd"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.9-independent-review/REVIEW.md",
@@ -49816,8 +49856,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 27459,
-      "sha256": "666a9e78a0a4b6fef0bbe83e5f3a49306cd4affb063700ba677dcc1339b21b12"
+      "bytes": 27688,
+      "sha256": "00c884714151848b46c982c73fd50efac1199625c7aad1efc76ca36c933cda6a"
     },
     {
       "path": "tests/foundation/test_oracle.py",
