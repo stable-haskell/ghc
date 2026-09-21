@@ -1,0 +1,4 @@
+# Local probe class output and accidental sample dumps — never track.
+out/
+*.class
+*.jsonl

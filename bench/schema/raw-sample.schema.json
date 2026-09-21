@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/bench-raw-sample-v1.schema.json",
+  "title": "GHC-JVM bench raw sample v1",
+  "description": "One raw measurement sample. No thresholds, aggregates, or pass/fail verdicts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "sample_id",
+    "kind",
+    "recorded_at_utc",
+    "phases_enabled",
+    "host",
+    "jvm",
+    "argv",
+    "raw"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "sample_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "startup",
+        "metaspace",
+        "phase"
+      ]
+    },
+    "recorded_at_utc": {
+      "type": "string",
+      "minLength": 10
+    },
+    "phases_enabled": {
+      "type": "boolean",
+      "description": "True only when GHCJVM_BENCH_PHASES=1 was set for this run."
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os_name",
+        "os_release",
+        "machine"
+      ],
+      "properties": {
+        "os_name": {
+          "type": "string"
+        },
+        "os_release": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        }
+      }
+    },
+    "jvm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "java_home",
+        "java_version_line"
+      ],
+      "properties": {
+        "java_home": {
+          "type": "string"
+        },
+        "java_version_line": {
+          "type": "string"
+        }
+      }
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "raw": {
+      "type": "object",
+      "description": "Kind-specific raw fields. Keep every repetition; do not summarise here.",
+      "additionalProperties": true
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}
