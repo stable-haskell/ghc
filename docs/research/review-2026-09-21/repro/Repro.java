@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import ghcjvm.rts.*;
 import java.lang.foreign.*;
 import java.lang.invoke.*;

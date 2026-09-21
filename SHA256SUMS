@@ -137,12 +137,12 @@ c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/
 4b414372e716dfc350b65790b7d36d037d0f70e71a7a7403d77674985141d434  docs/research/review-2026-09-21/04-rts-concurrency.md
 b858348c464255b8faf7285351fcbe0af21202aa79659911cfcf0f9f30cbfb00  docs/research/review-2026-09-21/05-rts-memory-goal0011.md
 0debd5f110e8d9f1484b23f45fcf52bcf78ca216f8eafb13219d4b0838916c71  docs/research/review-2026-09-21/06-frontend-jstg.md
-155e5a9385b5899dd613df10d712428fdab42ff6fc33427c7356a64a8e4baff4  docs/research/review-2026-09-21/07-pipeline-test-integrity.md
+2ec9f2ce8612ec7fff3e48fcabf2e64b6aa959ac0ac2b52642a6e0bab4720c2c  docs/research/review-2026-09-21/07-pipeline-test-integrity.md
 a08668b564fb5f1591ab8cc034df5168ece43ca3af98a03f6c160e0fb8a3e036  docs/research/review-2026-09-21/08-infra.md
 6c9f1ed6f5bc562c2771804634476bac8589c93554d9fa79a7c26c8e07324d94  docs/research/review-2026-09-21/09-roadmap-parallelism.md
 2f7d29903adb6cc55920c02b657519e224f8c8c2144d18ced84a594e5b2ed275  docs/research/review-2026-09-21/repro/Probe.java
-4e1f03b05dee4e7ec73b4ec65fd2d899b54ab678f2a41a003d56746314618e95  docs/research/review-2026-09-21/repro/R3RecFun.hs
-f5d38bae9d5462462c50567ab73dc3160f8012e296037cb9bd770c259cab3487  docs/research/review-2026-09-21/repro/Repro.java
+5851d55c1a7f2e64087fe5256a96515f81c317f25976a7386f1e717604f54ecb  docs/research/review-2026-09-21/repro/R3RecFun.hs
+dc1c8ac8ca7e5210ac3488726609e26f13e1d27a2ee8e3df8abf46faf38a5150  docs/research/review-2026-09-21/repro/Repro.java
 6b0b4df0fd62df47c831a3120ffa14fc9469e0bcc0fd42f1c408085fee1e154b  docs/research/review-2026-09-21/xref-table.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 3dba4ecbeb2d2d4b34ed5627c3e05d1cdcd279444b820fa35d19f3221125e5c7  docs/roadmap/INTERFACE-MAP.md

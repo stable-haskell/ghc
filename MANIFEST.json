@@ -701,8 +701,8 @@
     },
     {
       "path": "docs/research/review-2026-09-21/07-pipeline-test-integrity.md",
-      "bytes": 36996,
-      "sha256": "155e5a9385b5899dd613df10d712428fdab42ff6fc33427c7356a64a8e4baff4"
+      "bytes": 37021,
+      "sha256": "2ec9f2ce8612ec7fff3e48fcabf2e64b6aa959ac0ac2b52642a6e0bab4720c2c"
     },
     {
       "path": "docs/research/review-2026-09-21/08-infra.md",
@@ -721,13 +721,13 @@
     },
     {
       "path": "docs/research/review-2026-09-21/repro/R3RecFun.hs",
-      "bytes": 286,
-      "sha256": "4e1f03b05dee4e7ec73b4ec65fd2d899b54ab678f2a41a003d56746314618e95"
+      "bytes": 325,
+      "sha256": "5851d55c1a7f2e64087fe5256a96515f81c317f25976a7386f1e717604f54ecb"
     },
     {
       "path": "docs/research/review-2026-09-21/repro/Repro.java",
-      "bytes": 5006,
-      "sha256": "f5d38bae9d5462462c50567ab73dc3160f8012e296037cb9bd770c259cab3487"
+      "bytes": 5045,
+      "sha256": "dc1c8ac8ca7e5210ac3488726609e26f13e1d27a2ee8e3df8abf46faf38a5150"
     },
     {
       "path": "docs/research/review-2026-09-21/xref-table.md",

@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, NoImplicitPrelude #-}
 module R3RecFun (entry) where
 import GHC.Exts

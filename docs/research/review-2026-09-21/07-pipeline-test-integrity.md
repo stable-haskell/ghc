@@ -201,8 +201,7 @@ private static void cancel() {
     check("cancel " + i, st == Abi.BLOCK && cancelled && twice && m.waiters() == 0 && f.blockedOn == null, …);
 ```
 
-45 (seed) + 40 (mvar) + 30 (throwTo: 3 masks × 2 blocked × **5 identical `n`**)
-+ 25 (cancel) + 4 + 6 = 150. The `n` loop in `throwTos()` varies only the
+The 150 cases are: seed 45, mvar 40, throwTo 30 (3 masks x 2 blocked x 5 identical n), cancel 25, and two further groups of 4 and of 6. The `n` loop in `throwTos()` varies only the
 exception message string `"t" + n`.
 
 **FACT — `MemCheck.java`:**
