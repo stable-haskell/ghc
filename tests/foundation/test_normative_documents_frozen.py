@@ -269,11 +269,10 @@ NORMATIVE_DOCS = {
     # note (adversarial M1/M3 closure). Acceptance criteria unchanged.
     # Was 008666b55b6122d9.
     "docs/architecture/GOAL-0010-INTERFACE-MAP.md": "780596da61eb637f",
-    # 2026-09-21: remediation reopen (adversarial REVIEW voided prior signing).
-    # Status complete→active; completion record marked REMEDIATION. AC section
-    # byte-identical (sha256 prefix 18686a1b774463dc).
-    # Was 44e50670adca76e2 (voided completion).
-    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "e16aa6fc2bfcf400",
+    # 2026-09-21: remediating reopen then re-sign completion. Status
+    # active→complete and completion record only; AC section byte-identical
+    # (sha256 prefix 18686a1b774463dc). Was e16aa6fc2bfcf400 (remediation active).
+    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "bb84ca2b922ba758",
     # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0011-FREEZE.md": "0f891ff509625fdc",

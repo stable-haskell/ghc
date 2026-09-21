@@ -1,6 +1,6 @@
 # Goal 0010 — Implement STM, Sparks, Timers, NIO I/O, and Bound Threads
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** concurrent RTS and IO implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -146,58 +146,67 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-**Status: REMEDIATION (active).** Prior signing at `e9c52b3f` is **voided** by
-`oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md`
-(4 CRITICAL / 11 HIGH). Re-opened 2026-09-21. Prior text retained below for
-audit:
-
-~~Prior claim: Nine of nine criteria met at the signing pin `e9c52b3f`~~
-(tree `d239d5f8c2a690e3d687231e71a168da0fb08cc3`). Authoritative evidence is
-`oracle/0010/AC-STATUS.md`. The green gate is
-`oracle/0010/evidence/2026-09-20-completion-gate/make-ready.log`
+**Status: complete.** Nine of nine criteria met at the re-signing tip after
+adversarial remediation. Prior signing `e9c52b3f` remains **void**; this record
+supersedes it. Authoritative evidence is `oracle/0010/AC-STATUS.md`. The green
+re-sign gate is `oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log`
 (`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
 
 - **Outcome:** nine of nine criteria met. STM validate/commit/retry/orElse with
-  an independent Python reference model; SparkPool work-stealing; virtual/real
-  TimerService; NIO pipe waits; BoundThread native tid helper; WaitEdge metadata
-  for Goal 0012. `StmCheck` records 182 cases.
+  payload-before-version publish, locked multi-TVar commit, deferred wake,
+  async cancel wiring, harness resume (H7), and RTS↔model same-script traces
+  (H10). SparkPool, TimerService (virtual/real via scheduler ingress), NioWait
+  (non-blocking sink, try/finally close), BoundThread JVM carrier tid (H6),
+  WaitEdge metadata with pruned live edges. `StmCheck` records **199** cases
+  at tip `d4e4a5fa` lineage / hash-refresh `7f2b46c4`.
 - **Prerequisite commits/artifacts verified:** Goal 0009 complete at
   `16f1ebc8` (`oracle/0009/AC-STATUS.md`). Reconciliation evidence:
   `oracle/0010/evidence/2026-09-20-reconciliation-gate/`.
 - **Initial active-goal commit:** `daabe52c` "Activate Goal 0010."
-- **Final commit:** the commit carrying this record. Signing pin: `e9c52b3f`.
-- **Commits:** `71fa7d47` through `e9c52b3f`.
+- **Remediation reopen:** `866932da` (void prior signing; park 0011).
+- **Final commit:** the commit carrying this record. Signing tip before this
+  completion commit: `7f2b46c4`.
+- **Commits:** `daabe52c` through this completion (including `90c80b1b`,
+  `c4c74eac`, H10/M* tip, hash refresh).
 - **Interfaces and protected paths reconciled:**
-  `docs/architecture/GOAL-0010-INTERFACE-MAP.md`,
-  `docs/testing/GOAL-0010-FREEZE.md`. Acceptance criteria section
+  `docs/architecture/GOAL-0010-INTERFACE-MAP.md` (M1 §2a),
+  `docs/testing/GOAL-0010-FREEZE.md` (H6 AC7). Acceptance criteria section
   byte-identical to activation (sha256 prefix `18686a1b774463dc`, heading
   included).
 - **Delegated runs, branches, budgets, and integration verdicts:** implemented
-  on `master` (prep worktree `jvm-ghc-wt-0010`). No push.
-- **Independent reviewer and findings:** tag `review-1334` remains current;
-  ready log reports review not due. No open CRITICAL/HIGH against the signing tip.
-- **Exact commands and results:** `make ready` inside `nix develop --offline`
-  (non-login shell) at `e9c52b3f`: spikes, `make check` (including
-  `goal0010-tests`: `test_at_least_one_hundred_twenty_stm_cases` ok),
-  review-status, resources. Log cited above.
-- **Positive/negative/regression/differential/stress tests:** `StmCheck` 182
-  cases; reference model unit test; Goal 0005–0009 suites green in the same
-  `make check`.
+  on `master`. No push.
+- **Independent reviewer and findings:** multipass REVIEW
+  `oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md`
+  drove remediation. Tag `review-1334` remains current; ready log reports
+  review not due (38 commits since). No open CRITICAL/HIGH at re-sign; remaining
+  MEDIUM explicitly bounded in AC-STATUS.
+- **Exact commands and results:** `make ready` inside `nix develop` at
+  `7f2b46c4`: spikes, `make check` (including `goal0010-tests`: both unittest
+  methods ok), review-status, resources. Log cited above.
+- **Positive/negative/regression/differential/stress tests:** `StmCheck` 199
+  cases; `StmTraceDump` + model agreement; Goal 0005–0011 suites green in the
+  same `make check` (0011 corpus present while 0011 stayed parked ready).
 - **Oracle/profile/source/artifact hashes:** handoff `MANIFEST.json` /
-  `SHA256SUMS` at the signing pin.
+  `SHA256SUMS` at `7f2b46c4`; post-remediation evidence under
+  `oracle/0010/evidence/2026-09-21-*`.
 - **CPU/RSS/disk/process/model/log use:** ready log records 32.0 GiB physical,
-  125.7 GiB filesystem free at the end of the gate. One heavy job at a time.
-- **Infrastructure retries/incidents:** BoundThread initially used a forbidden
-  Java interrupt API; fixed before signing (`e9c52b3f`). Earlier ready attempts
-  hit unrelated flaky d9c probes under concurrent foreign-tree load.
+  129.1 GiB filesystem free at the end of the gate. One heavy job at a time.
+- **Infrastructure retries/incidents:** first resign attempt failed validate
+  (stale MANIFEST); fixed by hash refresh `7f2b46c4` then green ready.
 - **Defects and permanent regressions:** none left open as CRITICAL or HIGH.
 - **Architecture/security/licensing decisions:** no new ADR; FFM/NIO only;
-  Loom is not the semantic scheduler (ADR 0004).
+  Loom is not the semantic scheduler (ADR 0004). Bound tid is JVM carrier id
+  until FFM gettid (Goal 0015).
 - **Target-defined/unsupported behavior introduced:** multi-capability STM
   stress remains one-caller-thread stepping; BlockedIndefinitelyOnSTM delivery
-  is Goal 0012.
+  is Goal 0012; REAL timers are polled via `Scheduler.pollIngress` (no private
+  driver thread).
 - **Remaining uncertainty:** Goal 0011 memory substrate; Goal 0012 HRP
   classification over WaitEdge descriptors.
-- **Detached clean-checkout result:** signing-pin `make ready` on this working
-  tree at `e9c52b3f` with a clean index for tracked paths.
-- **Next permitted goal or remediation:** Goal 0011, status `ready`.
+- **Detached clean-checkout result:** signing-tip `make ready` on this working
+  tree at `7f2b46c4` with a clean index for tracked paths required by the gate.
+- **Next permitted goal or remediation:** Goal 0011, status `ready` (not
+  auto-activated).
+
+~~Voided prior claim at `e9c52b3f` (stm-cases 182 / pre-review) retained only
+as historical context; do not cite it as evidence.~~

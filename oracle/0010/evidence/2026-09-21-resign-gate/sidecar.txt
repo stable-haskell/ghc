@@ -1,0 +1,6 @@
+tip=7f2b46c482ce4c1579e8baa8b34170259b2042d3
+GATE_DONE exit=0
+ready: scaffold gates and spike gates passed
+goal0010-tests: test_at_least_one_hundred_twenty_stm_cases ok; test_reference_model_agrees_with_rts_seed_scripts ok
+commits since review: 38
+review gate not yet due

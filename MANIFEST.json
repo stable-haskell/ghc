@@ -996,8 +996,8 @@
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
-      "bytes": 11465,
-      "sha256": "cb575258ac92e263dfa6bbfa40e3f102d5f47e658d25c977a11d4fa599b721df"
+      "bytes": 12152,
+      "sha256": "9290dee9b1ec72522ad4321ae214f0bb71242e98f91ffa01e349809dc965affd"
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
@@ -1061,8 +1061,8 @@
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3439,
-      "sha256": "7103670f895431588434349d0008a0520d747bd51aa8ad1462ff9154c7b695fa"
+      "bytes": 3441,
+      "sha256": "04aa0921aa8190da661e0ee494826079c26b0af8011f3d0b22c098e885af98c4"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -45691,8 +45691,8 @@
     },
     {
       "path": "oracle/0010/AC-STATUS.md",
-      "bytes": 3576,
-      "sha256": "3447424cfd999d5c8462fae3972c2efbff00906a9918362b3506cc6811473782"
+      "bytes": 2925,
+      "sha256": "c6841480126e7fe9bf0497c97a7c81e431c26325cb752cb0c9a9e42c9f0c86c2"
     },
     {
       "path": "oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md",
@@ -48331,8 +48331,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 12240,
-      "sha256": "48e76104f45efb0c9c8172878a5c7bd16d6521b06eb6dadee14b9b881ee014af"
+      "bytes": 12262,
+      "sha256": "8ff5ecfe33b30edcbf8a98a59b6b644f6cb85f0d362ed4ba52add81f10d51e2a"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -48541,8 +48541,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 24975,
-      "sha256": "dc0352ec5e8cbd02a2e1003ed130aef36752cf678f578d8db271695b5accea30"
+      "bytes": 24941,
+      "sha256": "bfd7fcd386ad2537fcc0ff6018019cc3c702b3204619a9bd3c8a5405cef8707f"
     },
     {
       "path": "tests/foundation/test_oracle.py",
