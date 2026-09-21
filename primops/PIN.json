@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "description": "Pinned GHC primops.txt.pp source for the W0.5 primop table.",
+  "ghc_source_id": "ghc-src",
+  "profile_id": "stable-ghc-9.14",
+  "origin": "https://github.com/stable-haskell/ghc",
+  "ref": "stable-ghc-9.14",
+  "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "relative_path": "compiler/GHC/Builtin/primops.txt.pp",
+  "vendor_path": "primops/vendor/primops.txt.pp",
+  "sha256": "8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a",
+  "expected_primop_rows": 585,
+  "expected_distinct_names": 582,
+  "license": "BSD-3-Clause",
+  "obtain": [
+    "Preferred: copy from a worktree that already has the pinned GHC tree at .cache/ghc-native/src/compiler/GHC/Builtin/primops.txt.pp (same rev as sources/manifest.json ghc-src).",
+    "Or: nix develop --offline, then realise flake input ghc-src and copy compiler/GHC/Builtin/primops.txt.pp into primops/vendor/, updating sha256 in this file only when the pin changes.",
+    "Or: git clone --branch stable-ghc-9.14 https://github.com/stable-haskell/ghc and check out rev 2c2ebfa8a18a017f023d3681efc98e6731281abd, then copy the file.",
+    "scripts/generate_primops.py and scripts/check_primops.py fail closed if no source matching this sha256 is found."
+  ]
+}

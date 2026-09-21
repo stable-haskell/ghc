@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "source": "docs/research/review-2026-09-21/02-admission-primops.md PR-8; operator decision D5",
+  "description": "Primops with measured JVM-target-defined edge behaviour. Each name receives target_defined=true in the generated table. Differential cases pinning the edges land with Goal 0024 / D5, not this work package.",
+  "names": [
+    "+##",
+    "chr#",
+    "double2Int#",
+    "quotInt#",
+    "quotInt8#",
+    "quotRemInt#",
+    "quotRemWord#",
+    "quotWord#",
+    "remInt#",
+    "remWord#",
+    "uncheckedIShiftL#",
+    "uncheckedShiftLInt8#"
+  ],
+  "edge_rows": [
+    {"id": "D5-01", "primops": ["quotInt#", "remInt#", "quotWord#", "remWord#", "quotRemInt#", "quotRemWord#"], "edge": "division by zero"},
+    {"id": "D5-02", "primops": ["quotInt#"], "edge": "quotInt# minBound (-1)"},
+    {"id": "D5-03", "primops": ["remInt#"], "edge": "remInt# minBound (-1)"},
+    {"id": "D5-04", "primops": ["quotInt8#"], "edge": "quotInt8# (-128) (-1)"},
+    {"id": "D5-05", "primops": ["double2Int#"], "edge": "double2Int# NaN / out of range"},
+    {"id": "D5-06", "primops": ["uncheckedIShiftL#"], "edge": "uncheckedIShiftL# 1# 64#"},
+    {"id": "D5-07", "primops": ["uncheckedIShiftL#"], "edge": "uncheckedIShiftL# 1# 65#"},
+    {"id": "D5-08", "primops": ["uncheckedShiftLInt8#"], "edge": "uncheckedShiftLInt8# 1#Int8 8#"},
+    {"id": "D5-09", "primops": ["uncheckedIShiftL#"], "edge": "uncheckedIShiftL# 1# (-1#)"},
+    {"id": "D5-10", "primops": ["chr#"], "edge": "chr# (-1#)"},
+    {"id": "D5-11", "primops": ["+##"], "edge": "sNaN payload through +##"}
+  ]
+}

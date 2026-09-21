@@ -1,0 +1,586 @@
+index	internal_name	name	category	section	operand_reps	result_reps	can_fail	effect_class	target_defined	implemented	vector	type_sig
+1	CharGtOp	gtChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+2	CharGeOp	geChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+3	CharEqOp	eqChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+4	CharNeOp	neChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+5	CharLtOp	ltChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+6	CharLeOp	leChar#	Compare	Char#	["Char#","Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Char# -> Int#
+7	OrdOp	ord#	GenPrimOp	Char#	["Char#"]	["Int#"]	false	NoEffect	false	true	[]	Char# -> Int#
+8	Int8ToIntOp	int8ToInt#	GenPrimOp	Int8#	["Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int#
+9	IntToInt8Op	intToInt8#	GenPrimOp	Int8#	["Int#"]	["Int8#"]	false	NoEffect	false	true	[]	Int# -> Int8#
+10	Int8NegOp	negateInt8#	GenPrimOp	Int8#	["Int8#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int8#
+11	Int8AddOp	plusInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
+12	Int8SubOp	subInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
+13	Int8MulOp	timesInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
+14	Int8QuotOp	quotInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true	CanFail	true	true	[]	Int8# -> Int8# -> Int8#
+15	Int8RemOp	remInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true	CanFail	false	true	[]	Int8# -> Int8# -> Int8#
+16	Int8QuotRemOp	quotRemInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#","Int8#"]	true	CanFail	false	false	[]	Int8# -> Int8# -> (# Int8#, Int8# #)
+17	Int8SllOp	uncheckedShiftLInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false	NoEffect	true	true	[]	Int8# -> Int# -> Int8#
+18	Int8SraOp	uncheckedShiftRAInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int# -> Int8#
+19	Int8SrlOp	uncheckedShiftRLInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false	NoEffect	false	true	[]	Int8# -> Int# -> Int8#
+20	Int8ToWord8Op	int8ToWord8#	GenPrimOp	Int8#	["Int8#"]	["Word8#"]	false	NoEffect	false	true	[]	Int8# -> Word8#
+21	Int8EqOp	eqInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+22	Int8GeOp	geInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+23	Int8GtOp	gtInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+24	Int8LeOp	leInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+25	Int8LtOp	ltInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+26	Int8NeOp	neInt8#	Compare	Int8#	["Int8#","Int8#"]	["Int#"]	false	NoEffect	false	true	[]	Int8# -> Int8# -> Int#
+27	Word8ToWordOp	word8ToWord#	GenPrimOp	Word8#	["Word8#"]	["Word#"]	false	NoEffect	false	true	[]	Word8# -> Word#
+28	WordToWord8Op	wordToWord8#	GenPrimOp	Word8#	["Word#"]	["Word8#"]	false	NoEffect	false	true	[]	Word# -> Word8#
+29	Word8AddOp	plusWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+30	Word8SubOp	subWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+31	Word8MulOp	timesWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+32	Word8QuotOp	quotWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true	CanFail	false	true	[]	Word8# -> Word8# -> Word8#
+33	Word8RemOp	remWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true	CanFail	false	true	[]	Word8# -> Word8# -> Word8#
+34	Word8QuotRemOp	quotRemWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#","Word8#"]	true	CanFail	false	false	[]	Word8# -> Word8# -> (# Word8#, Word8# #)
+35	Word8AndOp	andWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+36	Word8OrOp	orWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+37	Word8XorOp	xorWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
+38	Word8NotOp	notWord8#	GenPrimOp	Word8#	["Word8#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Word8#
+39	Word8SllOp	uncheckedShiftLWord8#	GenPrimOp	Word8#	["Word8#","Int#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Int# -> Word8#
+40	Word8SrlOp	uncheckedShiftRLWord8#	GenPrimOp	Word8#	["Word8#","Int#"]	["Word8#"]	false	NoEffect	false	true	[]	Word8# -> Int# -> Word8#
+41	Word8ToInt8Op	word8ToInt8#	GenPrimOp	Word8#	["Word8#"]	["Int8#"]	false	NoEffect	false	true	[]	Word8# -> Int8#
+42	Word8EqOp	eqWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+43	Word8GeOp	geWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+44	Word8GtOp	gtWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+45	Word8LeOp	leWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+46	Word8LtOp	ltWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+47	Word8NeOp	neWord8#	Compare	Word8#	["Word8#","Word8#"]	["Int#"]	false	NoEffect	false	true	[]	Word8# -> Word8# -> Int#
+48	Int16ToIntOp	int16ToInt#	GenPrimOp	Int16#	["Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int#
+49	IntToInt16Op	intToInt16#	GenPrimOp	Int16#	["Int#"]	["Int16#"]	false	NoEffect	false	true	[]	Int# -> Int16#
+50	Int16NegOp	negateInt16#	GenPrimOp	Int16#	["Int16#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int16#
+51	Int16AddOp	plusInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
+52	Int16SubOp	subInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
+53	Int16MulOp	timesInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
+54	Int16QuotOp	quotInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true	CanFail	false	true	[]	Int16# -> Int16# -> Int16#
+55	Int16RemOp	remInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true	CanFail	false	true	[]	Int16# -> Int16# -> Int16#
+56	Int16QuotRemOp	quotRemInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#","Int16#"]	true	CanFail	false	false	[]	Int16# -> Int16# -> (# Int16#, Int16# #)
+57	Int16SllOp	uncheckedShiftLInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int# -> Int16#
+58	Int16SraOp	uncheckedShiftRAInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int# -> Int16#
+59	Int16SrlOp	uncheckedShiftRLInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false	NoEffect	false	true	[]	Int16# -> Int# -> Int16#
+60	Int16ToWord16Op	int16ToWord16#	GenPrimOp	Int16#	["Int16#"]	["Word16#"]	false	NoEffect	false	true	[]	Int16# -> Word16#
+61	Int16EqOp	eqInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+62	Int16GeOp	geInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+63	Int16GtOp	gtInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+64	Int16LeOp	leInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+65	Int16LtOp	ltInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+66	Int16NeOp	neInt16#	Compare	Int16#	["Int16#","Int16#"]	["Int#"]	false	NoEffect	false	true	[]	Int16# -> Int16# -> Int#
+67	Word16ToWordOp	word16ToWord#	GenPrimOp	Word16#	["Word16#"]	["Word#"]	false	NoEffect	false	true	[]	Word16# -> Word#
+68	WordToWord16Op	wordToWord16#	GenPrimOp	Word16#	["Word#"]	["Word16#"]	false	NoEffect	false	true	[]	Word# -> Word16#
+69	Word16AddOp	plusWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+70	Word16SubOp	subWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+71	Word16MulOp	timesWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+72	Word16QuotOp	quotWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true	CanFail	false	true	[]	Word16# -> Word16# -> Word16#
+73	Word16RemOp	remWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true	CanFail	false	true	[]	Word16# -> Word16# -> Word16#
+74	Word16QuotRemOp	quotRemWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#","Word16#"]	true	CanFail	false	false	[]	Word16# -> Word16# -> (# Word16#, Word16# #)
+75	Word16AndOp	andWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+76	Word16OrOp	orWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+77	Word16XorOp	xorWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
+78	Word16NotOp	notWord16#	GenPrimOp	Word16#	["Word16#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Word16#
+79	Word16SllOp	uncheckedShiftLWord16#	GenPrimOp	Word16#	["Word16#","Int#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Int# -> Word16#
+80	Word16SrlOp	uncheckedShiftRLWord16#	GenPrimOp	Word16#	["Word16#","Int#"]	["Word16#"]	false	NoEffect	false	true	[]	Word16# -> Int# -> Word16#
+81	Word16ToInt16Op	word16ToInt16#	GenPrimOp	Word16#	["Word16#"]	["Int16#"]	false	NoEffect	false	true	[]	Word16# -> Int16#
+82	Word16EqOp	eqWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+83	Word16GeOp	geWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+84	Word16GtOp	gtWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+85	Word16LeOp	leWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+86	Word16LtOp	ltWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+87	Word16NeOp	neWord16#	Compare	Word16#	["Word16#","Word16#"]	["Int#"]	false	NoEffect	false	true	[]	Word16# -> Word16# -> Int#
+88	Int32ToIntOp	int32ToInt#	GenPrimOp	Int32#	["Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int#
+89	IntToInt32Op	intToInt32#	GenPrimOp	Int32#	["Int#"]	["Int32#"]	false	NoEffect	false	true	[]	Int# -> Int32#
+90	Int32NegOp	negateInt32#	GenPrimOp	Int32#	["Int32#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int32#
+91	Int32AddOp	plusInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
+92	Int32SubOp	subInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
+93	Int32MulOp	timesInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
+94	Int32QuotOp	quotInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true	CanFail	false	true	[]	Int32# -> Int32# -> Int32#
+95	Int32RemOp	remInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true	CanFail	false	true	[]	Int32# -> Int32# -> Int32#
+96	Int32QuotRemOp	quotRemInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#","Int32#"]	true	CanFail	false	false	[]	Int32# -> Int32# -> (# Int32#, Int32# #)
+97	Int32SllOp	uncheckedShiftLInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int# -> Int32#
+98	Int32SraOp	uncheckedShiftRAInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int# -> Int32#
+99	Int32SrlOp	uncheckedShiftRLInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false	NoEffect	false	true	[]	Int32# -> Int# -> Int32#
+100	Int32ToWord32Op	int32ToWord32#	GenPrimOp	Int32#	["Int32#"]	["Word32#"]	false	NoEffect	false	true	[]	Int32# -> Word32#
+101	Int32EqOp	eqInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+102	Int32GeOp	geInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+103	Int32GtOp	gtInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+104	Int32LeOp	leInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+105	Int32LtOp	ltInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+106	Int32NeOp	neInt32#	Compare	Int32#	["Int32#","Int32#"]	["Int#"]	false	NoEffect	false	true	[]	Int32# -> Int32# -> Int#
+107	Word32ToWordOp	word32ToWord#	GenPrimOp	Word32#	["Word32#"]	["Word#"]	false	NoEffect	false	true	[]	Word32# -> Word#
+108	WordToWord32Op	wordToWord32#	GenPrimOp	Word32#	["Word#"]	["Word32#"]	false	NoEffect	false	true	[]	Word# -> Word32#
+109	Word32AddOp	plusWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+110	Word32SubOp	subWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+111	Word32MulOp	timesWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+112	Word32QuotOp	quotWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true	CanFail	false	true	[]	Word32# -> Word32# -> Word32#
+113	Word32RemOp	remWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true	CanFail	false	true	[]	Word32# -> Word32# -> Word32#
+114	Word32QuotRemOp	quotRemWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#","Word32#"]	true	CanFail	false	false	[]	Word32# -> Word32# -> (# Word32#, Word32# #)
+115	Word32AndOp	andWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+116	Word32OrOp	orWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+117	Word32XorOp	xorWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
+118	Word32NotOp	notWord32#	GenPrimOp	Word32#	["Word32#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Word32#
+119	Word32SllOp	uncheckedShiftLWord32#	GenPrimOp	Word32#	["Word32#","Int#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Int# -> Word32#
+120	Word32SrlOp	uncheckedShiftRLWord32#	GenPrimOp	Word32#	["Word32#","Int#"]	["Word32#"]	false	NoEffect	false	true	[]	Word32# -> Int# -> Word32#
+121	Word32ToInt32Op	word32ToInt32#	GenPrimOp	Word32#	["Word32#"]	["Int32#"]	false	NoEffect	false	true	[]	Word32# -> Int32#
+122	Word32EqOp	eqWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+123	Word32GeOp	geWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+124	Word32GtOp	gtWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+125	Word32LeOp	leWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+126	Word32LtOp	ltWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+127	Word32NeOp	neWord32#	Compare	Word32#	["Word32#","Word32#"]	["Int#"]	false	NoEffect	false	true	[]	Word32# -> Word32# -> Int#
+128	Int64ToIntOp	int64ToInt#	GenPrimOp	Int64#	["Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int#
+129	IntToInt64Op	intToInt64#	GenPrimOp	Int64#	["Int#"]	["Int64#"]	false	NoEffect	false	true	[]	Int# -> Int64#
+130	Int64NegOp	negateInt64#	GenPrimOp	Int64#	["Int64#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int64#
+131	Int64AddOp	plusInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
+132	Int64SubOp	subInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
+133	Int64MulOp	timesInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
+134	Int64QuotOp	quotInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true	CanFail	false	true	[]	Int64# -> Int64# -> Int64#
+135	Int64RemOp	remInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true	CanFail	false	true	[]	Int64# -> Int64# -> Int64#
+136	Int64SllOp	uncheckedIShiftL64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int# -> Int64#
+137	Int64SraOp	uncheckedIShiftRA64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int# -> Int64#
+138	Int64SrlOp	uncheckedIShiftRL64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false	NoEffect	false	true	[]	Int64# -> Int# -> Int64#
+139	Int64ToWord64Op	int64ToWord64#	GenPrimOp	Int64#	["Int64#"]	["Word64#"]	false	NoEffect	false	true	[]	Int64# -> Word64#
+140	Int64EqOp	eqInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+141	Int64GeOp	geInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+142	Int64GtOp	gtInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+143	Int64LeOp	leInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+144	Int64LtOp	ltInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+145	Int64NeOp	neInt64#	Compare	Int64#	["Int64#","Int64#"]	["Int#"]	false	NoEffect	false	true	[]	Int64# -> Int64# -> Int#
+146	Word64ToWordOp	word64ToWord#	GenPrimOp	Word64#	["Word64#"]	["Word#"]	false	NoEffect	false	true	[]	Word64# -> Word#
+147	WordToWord64Op	wordToWord64#	GenPrimOp	Word64#	["Word#"]	["Word64#"]	false	NoEffect	false	true	[]	Word# -> Word64#
+148	Word64AddOp	plusWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+149	Word64SubOp	subWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+150	Word64MulOp	timesWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+151	Word64QuotOp	quotWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true	CanFail	false	true	[]	Word64# -> Word64# -> Word64#
+152	Word64RemOp	remWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true	CanFail	false	true	[]	Word64# -> Word64# -> Word64#
+153	Word64AndOp	and64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+154	Word64OrOp	or64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+155	Word64XorOp	xor64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
+156	Word64NotOp	not64#	GenPrimOp	Word64#	["Word64#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Word64#
+157	Word64SllOp	uncheckedShiftL64#	GenPrimOp	Word64#	["Word64#","Int#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Int# -> Word64#
+158	Word64SrlOp	uncheckedShiftRL64#	GenPrimOp	Word64#	["Word64#","Int#"]	["Word64#"]	false	NoEffect	false	true	[]	Word64# -> Int# -> Word64#
+159	Word64ToInt64Op	word64ToInt64#	GenPrimOp	Word64#	["Word64#"]	["Int64#"]	false	NoEffect	false	true	[]	Word64# -> Int64#
+160	Word64EqOp	eqWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+161	Word64GeOp	geWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+162	Word64GtOp	gtWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+163	Word64LeOp	leWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+164	Word64LtOp	ltWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+165	Word64NeOp	neWord64#	Compare	Word64#	["Word64#","Word64#"]	["Int#"]	false	NoEffect	false	true	[]	Word64# -> Word64# -> Int#
+166	IntAddOp	+#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+167	IntSubOp	-#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+168	IntMulOp	*#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+169	IntMul2Op	timesInt2#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#","Int#"]	false	NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int#, Int# #)
+170	IntMulMayOfloOp	mulIntMayOflo#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	false	[]	Int# -> Int# -> Int#
+171	IntQuotOp	quotInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true	CanFail	true	true	[]	Int# -> Int# -> Int#
+172	IntRemOp	remInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	true	CanFail	true	true	[]	Int# -> Int# -> Int#
+173	IntQuotRemOp	quotRemInt#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	true	CanFail	true	true	[]	Int# -> Int# -> (# Int#, Int# #)
+174	IntAndOp	andI#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+175	IntOrOp	orI#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+176	IntXorOp	xorI#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+177	IntNotOp	notI#	GenPrimOp	Int#	["Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int#
+178	IntNegOp	negateInt#	GenPrimOp	Int#	["Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int#
+179	IntAddCOp	addIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false	NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int# #)
+180	IntSubCOp	subIntC#	GenPrimOp	Int#	["Int#","Int#"]	["Int#","Int#"]	false	NoEffect	false	false	[]	Int# -> Int# -> (# Int#, Int# #)
+181	IntGtOp	>#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+182	IntGeOp	>=#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+183	IntEqOp	==#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+184	IntNeOp	/=#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+185	IntLtOp	<#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+186	IntLeOp	<=#	Compare	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+187	ChrOp	chr#	GenPrimOp	Int#	["Int#"]	["Char#"]	false	NoEffect	true	true	[]	Int# -> Char#
+188	IntToWordOp	int2Word#	GenPrimOp	Int#	["Int#"]	["Word#"]	false	NoEffect	false	true	[]	Int# -> Word#
+189	IntToFloatOp	int2Float#	GenPrimOp	Int#	["Int#"]	["Float#"]	false	NoEffect	false	true	[]	Int# -> Float#
+190	IntToDoubleOp	int2Double#	GenPrimOp	Int#	["Int#"]	["Double#"]	false	NoEffect	false	true	[]	Int# -> Double#
+191	WordToFloatOp	word2Float#	GenPrimOp	Int#	["Word#"]	["Float#"]	false	NoEffect	false	true	[]	Word# -> Float#
+192	WordToDoubleOp	word2Double#	GenPrimOp	Int#	["Word#"]	["Double#"]	false	NoEffect	false	true	[]	Word# -> Double#
+193	IntSllOp	uncheckedIShiftL#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	true	true	[]	Int# -> Int# -> Int#
+194	IntSraOp	uncheckedIShiftRA#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+195	IntSrlOp	uncheckedIShiftRL#	GenPrimOp	Int#	["Int#","Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int# -> Int#
+196	WordAddOp	plusWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+197	WordAddCOp	addWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false	NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Int# #)
+198	WordSubCOp	subWordC#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Int#"]	false	NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Int# #)
+199	WordAdd2Op	plusWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Word# #)
+200	WordSubOp	minusWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+201	WordMulOp	timesWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+202	WordMul2Op	timesWord2#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> (# Word#, Word# #)
+203	WordQuotOp	quotWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true	CanFail	true	true	[]	Word# -> Word# -> Word#
+204	WordRemOp	remWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	true	CanFail	true	true	[]	Word# -> Word# -> Word#
+205	WordQuotRemOp	quotRemWord#	GenPrimOp	Word#	["Word#","Word#"]	["Word#","Word#"]	true	CanFail	true	true	[]	Word# -> Word# -> (# Word#, Word# #)
+206	WordQuotRem2Op	quotRemWord2#	GenPrimOp	Word#	["Word#","Word#","Word#"]	["Word#","Word#"]	true	CanFail	false	false	[]	Word# -> Word# -> Word# -> (# Word#, Word# #)
+207	WordAndOp	and#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+208	WordOrOp	or#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+209	WordXorOp	xor#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Word#
+210	WordNotOp	not#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word#
+211	WordSllOp	uncheckedShiftL#	GenPrimOp	Word#	["Word#","Int#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Int# -> Word#
+212	WordSrlOp	uncheckedShiftRL#	GenPrimOp	Word#	["Word#","Int#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Int# -> Word#
+213	WordToIntOp	word2Int#	GenPrimOp	Word#	["Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Int#
+214	WordGtOp	gtWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+215	WordGeOp	geWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+216	WordEqOp	eqWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+217	WordNeOp	neWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+218	WordLtOp	ltWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+219	WordLeOp	leWord#	Compare	Word#	["Word#","Word#"]	["Int#"]	false	NoEffect	false	true	[]	Word# -> Word# -> Int#
+220	PopCnt8Op	popCnt8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+221	PopCnt16Op	popCnt16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+222	PopCnt32Op	popCnt32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+223	PopCnt64Op	popCnt64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false	NoEffect	false	false	[]	Word64# -> Word#
+224	PopCntOp	popCnt#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+225	Pdep8Op	pdep8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+226	Pdep16Op	pdep16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+227	Pdep32Op	pdep32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+228	Pdep64Op	pdep64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
+229	PdepOp	pdep#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+230	Pext8Op	pext8#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+231	Pext16Op	pext16#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+232	Pext32Op	pext32#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+233	Pext64Op	pext64#	GenPrimOp	Word#	["Word64#","Word64#"]	["Word64#"]	false	NoEffect	false	false	[]	Word64# -> Word64# -> Word64#
+234	PextOp	pext#	GenPrimOp	Word#	["Word#","Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word# -> Word#
+235	Clz8Op	clz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+236	Clz16Op	clz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+237	Clz32Op	clz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+238	Clz64Op	clz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false	NoEffect	false	false	[]	Word64# -> Word#
+239	ClzOp	clz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+240	Ctz8Op	ctz8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+241	Ctz16Op	ctz16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+242	Ctz32Op	ctz32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+243	Ctz64Op	ctz64#	GenPrimOp	Word#	["Word64#"]	["Word#"]	false	NoEffect	false	false	[]	Word64# -> Word#
+244	CtzOp	ctz#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+245	BSwap16Op	byteSwap16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+246	BSwap32Op	byteSwap32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+247	BSwap64Op	byteSwap64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false	NoEffect	false	false	[]	Word64# -> Word64#
+248	BSwapOp	byteSwap#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+249	BRev8Op	bitReverse8#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+250	BRev16Op	bitReverse16#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+251	BRev32Op	bitReverse32#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+252	BRev64Op	bitReverse64#	GenPrimOp	Word#	["Word64#"]	["Word64#"]	false	NoEffect	false	false	[]	Word64# -> Word64#
+253	BRevOp	bitReverse#	GenPrimOp	Word#	["Word#"]	["Word#"]	false	NoEffect	false	false	[]	Word# -> Word#
+254	Narrow8IntOp	narrow8Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int#
+255	Narrow16IntOp	narrow16Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int#
+256	Narrow32IntOp	narrow32Int#	GenPrimOp	Narrowings	["Int#"]	["Int#"]	false	NoEffect	false	true	[]	Int# -> Int#
+257	Narrow8WordOp	narrow8Word#	GenPrimOp	Narrowings	["Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word#
+258	Narrow16WordOp	narrow16Word#	GenPrimOp	Narrowings	["Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word#
+259	Narrow32WordOp	narrow32Word#	GenPrimOp	Narrowings	["Word#"]	["Word#"]	false	NoEffect	false	true	[]	Word# -> Word#
+260	DoubleGtOp	>##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+261	DoubleGeOp	>=##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+262	DoubleEqOp	==##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+263	DoubleNeOp	/=##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+264	DoubleLtOp	<##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+265	DoubleLeOp	<=##	Compare	Double#	["Double#","Double#"]	["Int#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Int#
+266	DoubleMinOp	minDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double#
+267	DoubleMaxOp	maxDouble#	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double#
+268	DoubleAddOp	+##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	true	true	[]	Double# -> Double# -> Double#
+269	DoubleSubOp	-##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Double#
+270	DoubleMulOp	*##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	false	true	[]	Double# -> Double# -> Double#
+271	DoubleDivOp	/##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	true	CanFail	false	true	[]	Double# -> Double# -> Double#
+272	DoubleNegOp	negateDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	true	[]	Double# -> Double#
+273	DoubleFabsOp	fabsDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	true	[]	Double# -> Double#
+274	DoubleToIntOp	double2Int#	GenPrimOp	Double#	["Double#"]	["Int#"]	false	NoEffect	true	true	[]	Double# -> Int#
+275	DoubleToFloatOp	double2Float#	GenPrimOp	Double#	["Double#"]	["Float#"]	false	NoEffect	false	false	[]	Double# -> Float#
+276	DoubleExpOp	expDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+277	DoubleExpM1Op	expm1Double#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+278	DoubleLogOp	logDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	true	CanFail	false	false	[]	Double# -> Double#
+279	DoubleLog1POp	log1pDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	true	CanFail	false	false	[]	Double# -> Double#
+280	DoubleSqrtOp	sqrtDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	true	[]	Double# -> Double#
+281	DoubleSinOp	sinDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+282	DoubleCosOp	cosDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+283	DoubleTanOp	tanDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+284	DoubleAsinOp	asinDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	true	CanFail	false	false	[]	Double# -> Double#
+285	DoubleAcosOp	acosDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	true	CanFail	false	false	[]	Double# -> Double#
+286	DoubleAtanOp	atanDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+287	DoubleSinhOp	sinhDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+288	DoubleCoshOp	coshDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+289	DoubleTanhOp	tanhDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+290	DoubleAsinhOp	asinhDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+291	DoubleAcoshOp	acoshDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+292	DoubleAtanhOp	atanhDouble#	GenPrimOp	Double#	["Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double#
+293	DoublePowerOp	**##	GenPrimOp	Double#	["Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double#
+294	DoubleDecode_2IntOp	decodeDouble_2Int#	GenPrimOp	Double#	["Double#"]	["Int#","Word#","Word#","Int#"]	false	NoEffect	false	false	[]	Double# -> (# Int#, Word#, Word#, Int# #)
+295	DoubleDecode_Int64Op	decodeDouble_Int64#	GenPrimOp	Double#	["Double#"]	["Int64#","Int#"]	false	NoEffect	false	false	[]	Double# -> (# Int64#, Int# #)
+296	CastDoubleToWord64Op	castDoubleToWord64#	GenPrimOp	Double#	["Double#"]	["Word64#"]	false	NoEffect	false	true	[]	Double# -> Word64#
+297	CastWord64ToDoubleOp	castWord64ToDouble#	GenPrimOp	Double#	["Word64#"]	["Double#"]	false	NoEffect	false	true	[]	Word64# -> Double#
+298	FloatGtOp	gtFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+299	FloatGeOp	geFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+300	FloatEqOp	eqFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+301	FloatNeOp	neFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+302	FloatLtOp	ltFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+303	FloatLeOp	leFloat#	Compare	Float#	["Float#","Float#"]	["Int#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Int#
+304	FloatMinOp	minFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float#
+305	FloatMaxOp	maxFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float#
+306	FloatAddOp	plusFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Float#
+307	FloatSubOp	minusFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Float#
+308	FloatMulOp	timesFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	true	[]	Float# -> Float# -> Float#
+309	FloatDivOp	divideFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	true	CanFail	false	true	[]	Float# -> Float# -> Float#
+310	FloatNegOp	negateFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	true	[]	Float# -> Float#
+311	FloatFabsOp	fabsFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	true	[]	Float# -> Float#
+312	FloatToIntOp	float2Int#	GenPrimOp	Float#	["Float#"]	["Int#"]	false	NoEffect	false	false	[]	Float# -> Int#
+313	FloatExpOp	expFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+314	FloatExpM1Op	expm1Float#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+315	FloatLogOp	logFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true	CanFail	false	false	[]	Float# -> Float#
+316	FloatLog1POp	log1pFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true	CanFail	false	false	[]	Float# -> Float#
+317	FloatSqrtOp	sqrtFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+318	FloatSinOp	sinFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+319	FloatCosOp	cosFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+320	FloatTanOp	tanFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+321	FloatAsinOp	asinFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true	CanFail	false	false	[]	Float# -> Float#
+322	FloatAcosOp	acosFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	true	CanFail	false	false	[]	Float# -> Float#
+323	FloatAtanOp	atanFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+324	FloatSinhOp	sinhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+325	FloatCoshOp	coshFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+326	FloatTanhOp	tanhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+327	FloatAsinhOp	asinhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+328	FloatAcoshOp	acoshFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+329	FloatAtanhOp	atanhFloat#	GenPrimOp	Float#	["Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float#
+330	FloatPowerOp	powerFloat#	GenPrimOp	Float#	["Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float#
+331	FloatToDoubleOp	float2Double#	GenPrimOp	Float#	["Float#"]	["Double#"]	false	NoEffect	false	false	[]	Float# -> Double#
+332	FloatDecode_IntOp	decodeFloat_Int#	GenPrimOp	Float#	["Float#"]	["Int#","Int#"]	false	NoEffect	false	false	[]	Float# -> (# Int#, Int# #)
+333	CastFloatToWord32Op	castFloatToWord32#	GenPrimOp	Float#	["Float#"]	["Word32#"]	false	NoEffect	false	true	[]	Float# -> Word32#
+334	CastWord32ToFloatOp	castWord32ToFloat#	GenPrimOp	Float#	["Word32#"]	["Float#"]	false	NoEffect	false	true	[]	Word32# -> Float#
+335	FloatFMAdd	fmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
+336	FloatFMSub	fmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
+337	FloatFNMAdd	fnmaddFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
+338	FloatFNMSub	fnmsubFloat#	GenPrimOp	Fused multiply-add operations	["Float#","Float#","Float#"]	["Float#"]	false	NoEffect	false	false	[]	Float# -> Float# -> Float# -> Float#
+339	DoubleFMAdd	fmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
+340	DoubleFMSub	fmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
+341	DoubleFNMAdd	fnmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
+342	DoubleFNMSub	fnmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false	NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
+343	NewArrayOp	newArray#	GenPrimOp	Arrays	["Int#","a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	Int# -> a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
+344	ReadArrayOp	readArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
+345	WriteArrayOp	writeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s
+346	SizeofArrayOp	sizeofArray#	GenPrimOp	Arrays	["Array# a_levpoly"]	["Int#"]	false	NoEffect	false	false	[]	Array# a_levpoly -> Int#
+347	SizeofMutableArrayOp	sizeofMutableArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly"]	["Int#"]	false	NoEffect	false	false	[]	MutableArray# s a_levpoly -> Int#
+348	IndexArrayOp	indexArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#"]	["a_levpoly"]	true	CanFail	false	false	[]	Array# a_levpoly -> Int# -> (# a_levpoly #)
+349	UnsafeFreezeArrayOp	unsafeFreezeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","State# s"]	["State# s","Array# a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> State# s -> (# State# s, Array# a_levpoly #)
+350	UnsafeThawArrayOp	unsafeThawArray#	GenPrimOp	Arrays	["Array# a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	Array# a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
+351	CopyArrayOp	copyArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#","MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Array# a_levpoly -> Int# -> MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> State# s
+352	CopyMutableArrayOp	copyMutableArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> State# s
+353	CloneArrayOp	cloneArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#","Int#"]	["Array# a_levpoly"]	false	ReadWriteEffect	false	false	[]	Array# a_levpoly -> Int# -> Int# -> Array# a_levpoly
+354	CloneMutableArrayOp	cloneMutableArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","MutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, MutableArray# s a_levpoly #)
+355	FreezeArrayOp	freezeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","Array# a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, Array# a_levpoly #)
+356	ThawArrayOp	thawArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#","Int#","State# s"]	["State# s","MutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	Array# a_levpoly -> Int# -> Int# -> State# s -> (# State# s, MutableArray# s a_levpoly #)
+357	CasArrayOp	casArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
+358	NewSmallArrayOp	newSmallArray#	GenPrimOp	Small Arrays	["Int#","a_levpoly","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	Int# -> a_levpoly -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
+359	ShrinkSmallMutableArrayOp_Char	shrinkSmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> State# s -> State# s
+360	ReadSmallArrayOp	readSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
+361	WriteSmallArrayOp	writeSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s
+362	SizeofSmallArrayOp	sizeofSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly"]	["Int#"]	false	NoEffect	false	false	[]	SmallArray# a_levpoly -> Int#
+363	SizeofSmallMutableArrayOp	sizeofSmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly"]	["Int#"]	false	NoEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int#
+364	GetSizeofSmallMutableArrayOp	getSizeofSmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","State# s"]	["State# s","Int#"]	false	NoEffect	false	false	[]	SmallMutableArray# s a_levpoly -> State# s -> (# State# s, Int# #)
+365	IndexSmallArrayOp	indexSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","Int#"]	["a_levpoly"]	true	CanFail	false	false	[]	SmallArray# a_levpoly -> Int# -> (# a_levpoly #)
+366	UnsafeFreezeSmallArrayOp	unsafeFreezeSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","State# s"]	["State# s","SmallArray# a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> State# s -> (# State# s, SmallArray# a_levpoly #)
+367	UnsafeThawSmallArrayOp	unsafeThawSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallArray# a_levpoly -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
+368	CopySmallArrayOp	copySmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","Int#","SmallMutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	SmallArray# a_levpoly -> Int# -> SmallMutableArray# s a_levpoly -> Int# -> Int# -> State# s -> State# s
+369	CopySmallMutableArrayOp	copySmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","SmallMutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> SmallMutableArray# s a_levpoly -> Int# -> Int# -> State# s -> State# s
+370	CloneSmallArrayOp	cloneSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","Int#","Int#"]	["SmallArray# a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallArray# a_levpoly -> Int# -> Int# -> SmallArray# a_levpoly
+371	CloneSmallMutableArrayOp	cloneSmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
+372	FreezeSmallArrayOp	freezeSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","SmallArray# a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, SmallArray# a_levpoly #)
+373	ThawSmallArrayOp	thawSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","Int#","Int#","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallArray# a_levpoly -> Int# -> Int# -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
+374	CasSmallArrayOp	casSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","a_levpoly","a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> a_levpoly -> a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
+375	NewByteArrayOp_Char	newByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false	ReadWriteEffect	false	false	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
+376	NewPinnedByteArrayOp_Char	newPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false	ReadWriteEffect	false	false	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
+377	NewAlignedPinnedByteArrayOp_Char	newAlignedPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","Int#","State# s"]	["State# s","MutableByteArray# s"]	false	ReadWriteEffect	false	false	[]	Int# -> Int# -> State# s -> (# State# s, MutableByteArray# s #)
+378	MutableByteArrayIsPinnedOp	isMutableByteArrayPinned#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false	NoEffect	false	false	[]	MutableByteArray# s -> Int#
+379	ByteArrayIsPinnedOp	isByteArrayPinned#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false	NoEffect	false	false	[]	ByteArray# -> Int#
+380	ByteArrayIsWeaklyPinnedOp	isByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false	NoEffect	false	false	[]	ByteArray# -> Int#
+381	MutableByteArrayIsWeaklyPinnedOp	isMutableByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false	NoEffect	false	false	[]	MutableByteArray# s -> Int#
+382	ByteArrayContents_Char	byteArrayContents#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Addr#"]	false	NoEffect	false	false	[]	ByteArray# -> Addr#
+383	MutableByteArrayContents_Char	mutableByteArrayContents#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Addr#"]	false	NoEffect	false	false	[]	MutableByteArray# s -> Addr#
+384	ShrinkMutableByteArrayOp_Char	shrinkMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+385	ResizeMutableByteArrayOp_Char	resizeMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","MutableByteArray# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s,MutableByteArray# s #)
+386	UnsafeFreezeByteArrayOp	unsafeFreezeByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","State# s"]	["State# s","ByteArray#"]	false	NoEffect	false	false	[]	MutableByteArray# s -> State# s -> (# State# s, ByteArray# #)
+387	UnsafeThawByteArrayOp	unsafeThawByteArray#	GenPrimOp	Byte Arrays	["ByteArray#","State# s"]	["State# s","MutableByteArray# s"]	false	NoEffect	false	false	[]	ByteArray# -> State# s -> (# State# s, MutableByteArray# s #)
+388	SizeofByteArrayOp	sizeofByteArray#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false	NoEffect	false	false	[]	ByteArray# -> Int#
+389	SizeofMutableByteArrayOp	sizeofMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false	NoEffect	false	false	[]	MutableByteArray# s -> Int#
+390	GetSizeofMutableByteArrayOp	getSizeofMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","State# s"]	["(# State# s, Int# #) bytearray_access_ops"]	false	NoEffect	false	false	[]	MutableByteArray# s -> State# s -> (# State# s, Int# #) bytearray_access_ops
+391	CompareByteArraysOp	compareByteArrays#	GenPrimOp	Byte Arrays	["ByteArray#","Int#","ByteArray#","Int#","Int#"]	["Int#"]	true	CanFail	false	false	[]	ByteArray# -> Int# -> ByteArray# -> Int# -> Int# -> Int#
+392	CopyByteArrayOp	copyByteArray#	GenPrimOp	Byte Arrays	["ByteArray#","Int#","MutableByteArray# s","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
+393	CopyMutableByteArrayOp	copyMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","MutableByteArray# s","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
+394	CopyMutableByteArrayNonOverlappingOp	copyMutableByteArrayNonOverlapping#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","MutableByteArray# s","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
+395	CopyByteArrayToAddrOp	copyByteArrayToAddr#	GenPrimOp	Byte Arrays	["ByteArray#","Int#","Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> Addr# -> Int# -> State# s -> State# s
+396	CopyMutableByteArrayToAddrOp	copyMutableByteArrayToAddr#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Addr# -> Int# -> State# s -> State# s
+397	CopyAddrToByteArrayOp	copyAddrToByteArray#	GenPrimOp	Byte Arrays	["Addr#","MutableByteArray# s","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
+398	CopyAddrToAddrOp	copyAddrToAddr#	GenPrimOp	Byte Arrays	["Addr#","Addr#","Int#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> Int# -> State# RealWorld -> State# RealWorld
+399	CopyAddrToAddrNonOverlappingOp	copyAddrToAddrNonOverlapping#	GenPrimOp	Byte Arrays	["Addr#","Addr#","Int#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> Int# -> State# RealWorld -> State# RealWorld
+400	SetByteArrayOp	setByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> Int# -> State# s -> State# s
+401	SetAddrRangeOp	setAddrRange#	GenPrimOp	Byte Arrays	["Addr#","Int#","Int#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> Int# -> State# RealWorld -> State# RealWorld
+402	AtomicReadByteArrayOp_Int	atomicReadIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Int# #)
+403	AtomicWriteByteArrayOp_Int	atomicWriteIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> State# s
+404	CasByteArrayOp_Int	casIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+405	CasByteArrayOp_Int8	casInt8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int8#","Int8#","State# s"]	["State# s","Int8#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int8# -> Int8# -> State# s -> (# State# s, Int8# #)
+406	CasByteArrayOp_Int16	casInt16Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int16#","Int16#","State# s"]	["State# s","Int16#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int16# -> Int16# -> State# s -> (# State# s, Int16# #)
+407	CasByteArrayOp_Int32	casInt32Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int32#","Int32#","State# s"]	["State# s","Int32#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int32# -> Int32# -> State# s -> (# State# s, Int32# #)
+408	CasByteArrayOp_Int64	casInt64Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int64#","Int64#","State# s"]	["State# s","Int64#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int64# -> Int64# -> State# s -> (# State# s, Int64# #)
+409	FetchAddByteArrayOp_Int	fetchAddIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+410	FetchSubByteArrayOp_Int	fetchSubIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+411	FetchAndByteArrayOp_Int	fetchAndIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+412	FetchNandByteArrayOp_Int	fetchNandIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+413	FetchOrByteArrayOp_Int	fetchOrIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+414	FetchXorByteArrayOp_Int	fetchXorIntArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int#","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> Int# -> State# s -> (# State# s, Int# #)
+415	AddrAddOp	plusAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Addr#"]	false	NoEffect	false	false	[]	Addr# -> Int# -> Addr#
+416	AddrSubOp	minusAddr#	GenPrimOp	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+417	AddrRemOp	remAddr#	GenPrimOp	Addr#	["Addr#","Int#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Int# -> Int#
+418	AddrToIntOp	addr2Int#	GenPrimOp	Addr#	["Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Int#
+419	IntToAddrOp	int2Addr#	GenPrimOp	Addr#	["Int#"]	["Addr#"]	false	NoEffect	false	false	[]	Int# -> Addr#
+420	AddrGtOp	gtAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+421	AddrGeOp	geAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+422	AddrEqOp	eqAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+423	AddrNeOp	neAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+424	AddrLtOp	ltAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int#"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int#
+425	AddrLeOp	leAddr#	Compare	Addr#	["Addr#","Addr#"]	["Int# addr_access_ops"]	false	NoEffect	false	false	[]	Addr# -> Addr# -> Int# addr_access_ops
+426	InterlockedExchange_Addr	atomicExchangeAddrAddr#	GenPrimOp	Addr#	["Addr#","Addr#","State# s"]	["State# s","Addr#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> State# s -> (# State# s, Addr# #)
+427	InterlockedExchange_Word	atomicExchangeWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+428	CasAddrOp_Addr	atomicCasAddrAddr#	GenPrimOp	Addr#	["Addr#","Addr#","Addr#","State# s"]	["State# s","Addr#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> Addr# -> State# s -> (# State# s, Addr# #)
+429	CasAddrOp_Word	atomicCasWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> Word# -> State# s -> (# State# s, Word# #)
+430	CasAddrOp_Word8	atomicCasWord8Addr#	GenPrimOp	Addr#	["Addr#","Word8#","Word8#","State# s"]	["State# s","Word8#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word8# -> Word8# -> State# s -> (# State# s, Word8# #)
+431	CasAddrOp_Word16	atomicCasWord16Addr#	GenPrimOp	Addr#	["Addr#","Word16#","Word16#","State# s"]	["State# s","Word16#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word16# -> Word16# -> State# s -> (# State# s, Word16# #)
+432	CasAddrOp_Word32	atomicCasWord32Addr#	GenPrimOp	Addr#	["Addr#","Word32#","Word32#","State# s"]	["State# s","Word32#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word32# -> Word32# -> State# s -> (# State# s, Word32# #)
+433	CasAddrOp_Word64	atomicCasWord64Addr#	GenPrimOp	Addr#	["Addr#","Word64#","Word64#","State# s"]	["State# s","Word64#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word64# -> Word64# -> State# s -> (# State# s, Word64# #)
+434	FetchAddAddrOp_Word	fetchAddWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+435	FetchSubAddrOp_Word	fetchSubWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+436	FetchAndAddrOp_Word	fetchAndWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+437	FetchNandAddrOp_Word	fetchNandWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+438	FetchOrAddrOp_Word	fetchOrWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+439	FetchXorAddrOp_Word	fetchXorWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> (# State# s, Word# #)
+440	AtomicReadAddrOp_Word	atomicReadWordAddr#	GenPrimOp	Addr#	["Addr#","State# s"]	["State# s","Word#"]	false	ReadWriteEffect	false	false	[]	Addr# -> State# s -> (# State# s, Word# #)
+441	AtomicWriteAddrOp_Word	atomicWriteWordAddr#	GenPrimOp	Addr#	["Addr#","Word#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Word# -> State# s -> State# s
+442	NewMutVarOp	newMutVar#	GenPrimOp	Mutable variables	["a_levpoly","State# s"]	["State# s","MutVar# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# s -> (# State# s, MutVar# s a_levpoly #)
+443	ReadMutVarOp	readMutVar#	GenPrimOp	Mutable variables	["MutVar# s a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutVar# s a_levpoly -> State# s -> (# State# s, a_levpoly #)
+444	WriteMutVarOp	writeMutVar#	GenPrimOp	Mutable variables	["MutVar# s a_levpoly","a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutVar# s a_levpoly -> a_levpoly -> State# s -> State# s
+445	AtomicSwapMutVarOp	atomicSwapMutVar#	GenPrimOp	Mutable variables	["MutVar# s a_levpoly","a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutVar# s a_levpoly -> a_levpoly -> State# s -> (# State# s, a_levpoly #)
+446	AtomicModifyMutVar2Op	atomicModifyMutVar2#	GenPrimOp	Mutable variables	["MutVar# s a","(a -> c)","State# s"]	["State# s","a","c"]	false	ReadWriteEffect	false	false	[]	MutVar# s a -> (a -> c) -> State# s -> (# State# s, a, c #)
+447	AtomicModifyMutVar_Op	atomicModifyMutVar_#	GenPrimOp	Mutable variables	["MutVar# s a","(a -> a)","State# s"]	["State# s","a","a"]	false	ReadWriteEffect	false	false	[]	MutVar# s a -> (a -> a) -> State# s -> (# State# s, a, a #)
+448	CasMutVarOp	casMutVar#	GenPrimOp	Mutable variables	["MutVar# s a_levpoly","a_levpoly","a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MutVar# s a_levpoly -> a_levpoly -> a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
+449	CatchOp	catch#	GenPrimOp	Exceptions	["(State# RealWorld -> (# State# RealWorld, a_reppoly #) )","(b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) )","State# RealWorld"]	["State# RealWorld","a_reppoly"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_reppoly #) ) -> (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ) -> State# RealWorld -> (# State# RealWorld, a_reppoly #)
+450	RaiseOp	raise#	GenPrimOp	Exceptions	["a_levpoly"]	["b_reppoly"]	false	ThrowsException	false	false	[]	a_levpoly -> b_reppoly
+451	RaiseUnderflowOp	raiseUnderflow#	GenPrimOp	Exceptions	["(# #)"]	["b_reppoly"]	false	ThrowsException	false	false	[]	(# #) -> b_reppoly
+452	RaiseOverflowOp	raiseOverflow#	GenPrimOp	Exceptions	["(# #)"]	["b_reppoly"]	false	ThrowsException	false	false	[]	(# #) -> b_reppoly
+453	RaiseDivZeroOp	raiseDivZero#	GenPrimOp	Exceptions	["(# #)"]	["b_reppoly"]	false	ThrowsException	false	false	[]	(# #) -> b_reppoly
+454	RaiseIOOp	raiseIO#	GenPrimOp	Exceptions	["a_levpoly","State# RealWorld"]	["State# RealWorld","b_reppoly"]	false	ThrowsException	false	false	[]	a_levpoly -> State# RealWorld -> (# State# RealWorld, b_reppoly #)
+455	MaskAsyncExceptionsOp	maskAsyncExceptions#	GenPrimOp	Exceptions	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_reppoly #)) -> (State# RealWorld -> (# State# RealWorld, a_reppoly #))
+456	MaskUninterruptibleOp	maskUninterruptible#	GenPrimOp	Exceptions	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_reppoly #)) -> (State# RealWorld -> (# State# RealWorld, a_reppoly #))
+457	UnmaskAsyncExceptionsOp	unmaskAsyncExceptions#	GenPrimOp	Exceptions	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_reppoly #)) -> (State# RealWorld -> (# State# RealWorld, a_reppoly #))
+458	MaskStatus	getMaskingState#	GenPrimOp	Exceptions	["State# RealWorld"]	["State# RealWorld","Int#"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, Int# #)
+459	NewPromptTagOp	newPromptTag#	GenPrimOp	section provides a more thorough explanation.	["State# RealWorld"]	["State# RealWorld","PromptTag# a"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, PromptTag# a #)
+460	PromptOp	prompt#	GenPrimOp	section provides a more thorough explanation.	["PromptTag# a","(State# RealWorld -> (# State# RealWorld, a #))","State# RealWorld"]	["State# RealWorld","a"]	false	ReadWriteEffect	false	false	[]	PromptTag# a -> (State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)
+461	Control0Op	control0#	GenPrimOp	section provides a more thorough explanation.	["PromptTag# a","(((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #))","State# RealWorld"]	["State# RealWorld","b_reppoly"]	false	ReadWriteEffect	false	false	[]	PromptTag# a -> (((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, b_reppoly #)
+462	AtomicallyOp	atomically#	GenPrimOp	STM-accessible Mutable Variables	["(State# RealWorld -> (# State# RealWorld, a_levpoly #) )","State# RealWorld"]	["State# RealWorld","a_levpoly"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_levpoly #) ) -> State# RealWorld -> (# State# RealWorld, a_levpoly #)
+463	RetryOp	retry#	GenPrimOp	STM-accessible Mutable Variables	["State# RealWorld"]	["State# RealWorld","a_levpoly"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, a_levpoly #)
+464	CatchRetryOp	catchRetry#	GenPrimOp	STM-accessible Mutable Variables	["(State# RealWorld -> (# State# RealWorld, a_levpoly #) )","(State# RealWorld -> (# State# RealWorld, a_levpoly #) )"]	["(State# RealWorld -> (# State# RealWorld, a_levpoly #) )"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_levpoly #) ) -> (State# RealWorld -> (# State# RealWorld, a_levpoly #) ) -> (State# RealWorld -> (# State# RealWorld, a_levpoly #) )
+465	CatchSTMOp	catchSTM#	GenPrimOp	STM-accessible Mutable Variables	["(State# RealWorld -> (# State# RealWorld, a_levpoly #) )","(b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )"]	["(State# RealWorld -> (# State# RealWorld, a_levpoly #) )"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_levpoly #) ) -> (b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) ) -> (State# RealWorld -> (# State# RealWorld, a_levpoly #) )
+466	NewTVarOp	newTVar#	GenPrimOp	STM-accessible Mutable Variables	["a_levpoly","State# s"]	["State# s","TVar# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# s -> (# State# s, TVar# s a_levpoly #)
+467	ReadTVarOp	readTVar#	GenPrimOp	STM-accessible Mutable Variables	["TVar# s a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	TVar# s a_levpoly -> State# s -> (# State# s, a_levpoly #)
+468	ReadTVarIOOp	readTVarIO#	GenPrimOp	STM-accessible Mutable Variables	["TVar# s a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	TVar# s a_levpoly -> State# s -> (# State# s, a_levpoly #)
+469	WriteTVarOp	writeTVar#	GenPrimOp	STM-accessible Mutable Variables	["TVar# s a_levpoly","a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	TVar# s a_levpoly -> a_levpoly -> State# s -> State# s
+470	NewMVarOp	newMVar#	GenPrimOp	Synchronized Mutable Variables	["State# s"]	["State# s","MVar# s a_levpoly"]	false	ReadWriteEffect	false	false	[]	State# s -> (# State# s, MVar# s a_levpoly #)
+471	TakeMVarOp	takeMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> State# s -> (# State# s, a_levpoly #)
+472	TryTakeMVarOp	tryTakeMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
+473	PutMVarOp	putMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> a_levpoly -> State# s -> State# s
+474	TryPutMVarOp	tryPutMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","a_levpoly","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> a_levpoly -> State# s -> (# State# s, Int# #)
+475	ReadMVarOp	readMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","State# s"]	["State# s","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> State# s -> (# State# s, a_levpoly #)
+476	TryReadMVarOp	tryReadMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
+477	IsEmptyMVarOp	isEmptyMVar#	GenPrimOp	Synchronized Mutable Variables	["MVar# s a_levpoly","State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	MVar# s a_levpoly -> State# s -> (# State# s, Int# #)
+478	DelayOp	delay#	GenPrimOp	Delay/wait operations	["Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Int# -> State# s -> State# s
+479	WaitReadOp	waitRead#	GenPrimOp	Delay/wait operations	["Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Int# -> State# s -> State# s
+480	WaitWriteOp	waitWrite#	GenPrimOp	Delay/wait operations	["Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Int# -> State# s -> State# s
+481	ForkOp	fork#	GenPrimOp	Concurrency primitives	["(State# RealWorld -> (# State# RealWorld, a_reppoly #))","State# RealWorld"]	["State# RealWorld","ThreadId#"]	false	ReadWriteEffect	false	false	[]	(State# RealWorld -> (# State# RealWorld, a_reppoly #)) -> State# RealWorld -> (# State# RealWorld, ThreadId# #)
+482	ForkOnOp	forkOn#	GenPrimOp	Concurrency primitives	["Int#","(State# RealWorld -> (# State# RealWorld, a_reppoly #))","State# RealWorld"]	["State# RealWorld","ThreadId#"]	false	ReadWriteEffect	false	false	[]	Int# -> (State# RealWorld -> (# State# RealWorld, a_reppoly #)) -> State# RealWorld -> (# State# RealWorld, ThreadId# #)
+483	KillThreadOp	killThread#	GenPrimOp	Concurrency primitives	["ThreadId#","a","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	ThreadId# -> a -> State# RealWorld -> State# RealWorld
+484	YieldOp	yield#	GenPrimOp	Concurrency primitives	["State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> State# RealWorld
+485	MyThreadIdOp	myThreadId#	GenPrimOp	Concurrency primitives	["State# RealWorld"]	["State# RealWorld","ThreadId#"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, ThreadId# #)
+486	LabelThreadOp	labelThread#	GenPrimOp	Concurrency primitives	["ThreadId#","ByteArray#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	ThreadId# -> ByteArray# -> State# RealWorld -> State# RealWorld
+487	IsCurrentThreadBoundOp	isCurrentThreadBound#	GenPrimOp	Concurrency primitives	["State# RealWorld"]	["State# RealWorld","Int#"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, Int# #)
+488	NoDuplicateOp	noDuplicate#	GenPrimOp	Concurrency primitives	["State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	State# s -> State# s
+489	GetThreadLabelOp	threadLabel#	GenPrimOp	Concurrency primitives	["ThreadId#","State# RealWorld"]	["State# RealWorld","Int#","ByteArray#"]	false	NoEffect	false	false	[]	ThreadId# -> State# RealWorld -> (# State# RealWorld, Int#, ByteArray# #)
+490	ThreadStatusOp	threadStatus#	GenPrimOp	Concurrency primitives	["ThreadId#","State# RealWorld"]	["State# RealWorld","Int#","Int#","Int#"]	false	ReadWriteEffect	false	false	[]	ThreadId# -> State# RealWorld -> (# State# RealWorld, Int#, Int#, Int# #)
+491	ListThreadsOp	listThreads#	GenPrimOp	Concurrency primitives	["State# RealWorld"]	["State# RealWorld","Array# ThreadId#"]	false	ReadWriteEffect	false	false	[]	State# RealWorld -> (# State# RealWorld, Array# ThreadId# #)
+492	MkWeakOp	mkWeak#	GenPrimOp	Weak pointers	["a_levpoly","b_levpoly","(State# RealWorld -> (# State# RealWorld, c #))","State# RealWorld"]	["State# RealWorld","Weak# b_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> b_levpoly -> (State# RealWorld -> (# State# RealWorld, c #)) -> State# RealWorld -> (# State# RealWorld, Weak# b_levpoly #)
+493	MkWeakNoFinalizerOp	mkWeakNoFinalizer#	GenPrimOp	Weak pointers	["a_levpoly","b_levpoly","State# RealWorld"]	["State# RealWorld","Weak# b_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> b_levpoly -> State# RealWorld -> (# State# RealWorld, Weak# b_levpoly #)
+494	AddCFinalizerToWeakOp	addCFinalizerToWeak#	GenPrimOp	Weak pointers	["Addr#","Addr#","Int#","Addr#","Weak# b_levpoly","State# RealWorld"]	["State# RealWorld","Int#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> Int# -> Addr# -> Weak# b_levpoly -> State# RealWorld -> (# State# RealWorld, Int# #)
+495	DeRefWeakOp	deRefWeak#	GenPrimOp	Weak pointers	["Weak# a_levpoly","State# RealWorld"]	["State# RealWorld","Int#","a_levpoly"]	false	ReadWriteEffect	false	false	[]	Weak# a_levpoly -> State# RealWorld -> (# State# RealWorld, Int#, a_levpoly #)
+496	FinalizeWeakOp	finalizeWeak#	GenPrimOp	Weak pointers	["Weak# a_levpoly","State# RealWorld"]	["State# RealWorld","Int#","(State# RealWorld -> (# State# RealWorld, b #) )"]	false	ReadWriteEffect	false	false	[]	Weak# a_levpoly -> State# RealWorld -> (# State# RealWorld, Int#, (State# RealWorld -> (# State# RealWorld, b #) ) #)
+497	TouchOp	touch#	GenPrimOp	Weak pointers	["a_levpoly","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# s -> State# s
+498	MakeStablePtrOp	makeStablePtr#	GenPrimOp	Stable pointers and names	["a_levpoly","State# RealWorld"]	["State# RealWorld","StablePtr# a_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# RealWorld -> (# State# RealWorld, StablePtr# a_levpoly #)
+499	DeRefStablePtrOp	deRefStablePtr#	GenPrimOp	Stable pointers and names	["StablePtr# a_levpoly","State# RealWorld"]	["State# RealWorld","a_levpoly"]	false	ReadWriteEffect	false	false	[]	StablePtr# a_levpoly -> State# RealWorld -> (# State# RealWorld, a_levpoly #)
+500	EqStablePtrOp	eqStablePtr#	GenPrimOp	Stable pointers and names	["StablePtr# a_levpoly","StablePtr# a_levpoly"]	["Int#"]	false	ReadWriteEffect	false	false	[]	StablePtr# a_levpoly -> StablePtr# a_levpoly -> Int#
+501	MakeStableNameOp	makeStableName#	GenPrimOp	Stable pointers and names	["a_levpoly","State# RealWorld"]	["State# RealWorld","StableName# a_levpoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# RealWorld -> (# State# RealWorld, StableName# a_levpoly #)
+502	StableNameToIntOp	stableNameToInt#	GenPrimOp	Stable pointers and names	["StableName# a_levpoly"]	["Int#"]	false	NoEffect	false	false	[]	StableName# a_levpoly -> Int#
+503	CompactNewOp	compactNew#	GenPrimOp	Compact normal form	["Word#","State# RealWorld"]	["State# RealWorld","Compact#"]	false	ReadWriteEffect	false	false	[]	Word# -> State# RealWorld -> (# State# RealWorld, Compact# #)
+504	CompactResizeOp	compactResize#	GenPrimOp	Compact normal form	["Compact#","Word#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Compact# -> Word# -> State# RealWorld -> State# RealWorld
+505	CompactContainsOp	compactContains#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","Int#"]	false	NoEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, Int# #)
+506	CompactContainsAnyOp	compactContainsAny#	GenPrimOp	Compact normal form	["a","State# RealWorld"]	["State# RealWorld","Int#"]	false	NoEffect	false	false	[]	a -> State# RealWorld -> (# State# RealWorld, Int# #)
+507	CompactGetFirstBlockOp	compactGetFirstBlock#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false	NoEffect	false	false	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
+508	CompactGetNextBlockOp	compactGetNextBlock#	GenPrimOp	Compact normal form	["Compact#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#","Word#"]	false	NoEffect	false	false	[]	Compact# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr#, Word# #)
+509	CompactAllocateBlockOp	compactAllocateBlock#	GenPrimOp	Compact normal form	["Word#","Addr#","State# RealWorld"]	["State# RealWorld","Addr#"]	false	ReadWriteEffect	false	false	[]	Word# -> Addr# -> State# RealWorld -> (# State# RealWorld, Addr# #)
+510	CompactFixupPointersOp	compactFixupPointers#	GenPrimOp	Compact normal form	["Addr#","Addr#","State# RealWorld"]	["State# RealWorld","Compact#","Addr#"]	false	ReadWriteEffect	false	false	[]	Addr# -> Addr# -> State# RealWorld -> (# State# RealWorld, Compact#, Addr# #)
+511	CompactAdd	compactAdd#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false	ReadWriteEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
+512	CompactAddWithSharing	compactAddWithSharing#	GenPrimOp	Compact normal form	["Compact#","a","State# RealWorld"]	["State# RealWorld","a"]	false	ReadWriteEffect	false	false	[]	Compact# -> a -> State# RealWorld -> (# State# RealWorld, a #)
+513	CompactSize	compactSize#	GenPrimOp	Compact normal form	["Compact#","State# RealWorld"]	["State# RealWorld","Word#"]	false	ReadWriteEffect	false	false	[]	Compact# -> State# RealWorld -> (# State# RealWorld, Word# #)
+514	ReallyUnsafePtrEqualityOp	reallyUnsafePtrEquality#	GenPrimOp	Unsafe pointer equality	["a_levpoly","b_levpoly"]	["Int#"]	true	CanFail	false	false	[]	a_levpoly -> b_levpoly -> Int#
+515	ParOp	par#	GenPrimOp	Parallelism	["a"]	["Int#"]	false	ReadWriteEffect	false	false	[]	a -> Int#
+516	SparkOp	spark#	GenPrimOp	Parallelism	["a","State# s"]	["State# s","a"]	false	ReadWriteEffect	false	false	[]	a -> State# s -> (# State# s, a #)
+517	GetSparkOp	getSpark#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#","a"]	false	ReadWriteEffect	false	false	[]	State# s -> (# State# s, Int#, a #)
+518	NumSparks	numSparks#	GenPrimOp	Parallelism	["State# s"]	["State# s","Int#"]	false	ReadWriteEffect	false	false	[]	State# s -> (# State# s, Int# #)
+519	KeepAliveOp	keepAlive#	GenPrimOp	Controlling object lifetime	["a_levpoly","State# s","(State# s -> b_reppoly)"]	["b_reppoly"]	false	ReadWriteEffect	false	false	[]	a_levpoly -> State# s -> (State# s -> b_reppoly) -> b_reppoly
+520	DataToTagSmallOp	dataToTagSmall#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false	ThrowsException	false	false	[]	a_levpoly -> Int#
+521	DataToTagLargeOp	dataToTagLarge#	GenPrimOp	Tag to enum stuff	["a_levpoly"]	["Int#"]	false	ThrowsException	false	false	[]	a_levpoly -> Int#
+522	TagToEnumOp	tagToEnum#	GenPrimOp	Tag to enum stuff	["Int#"]	["a"]	true	CanFail	false	false	[]	Int# -> a
+523	AddrToAnyOp	addrToAny#	GenPrimOp	Bytecode operations	["Addr#"]	["a_levpoly"]	false	NoEffect	false	false	[]	Addr# -> (# a_levpoly #)
+524	AnyToAddrOp	anyToAddr#	GenPrimOp	Bytecode operations	["a","State# RealWorld"]	["State# RealWorld","Addr#"]	false	NoEffect	false	false	[]	a -> State# RealWorld -> (# State# RealWorld, Addr# #)
+525	MkApUpd0_Op	mkApUpd0#	GenPrimOp	Bytecode operations	["BCO"]	["a"]	false	NoEffect	false	false	[]	BCO -> (# a #)
+526	NewBCOOp	newBCO#	GenPrimOp	Bytecode operations	["ByteArray#","ByteArray#","Array# a","Int#","ByteArray#","State# s"]	["State# s","BCO"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> ByteArray# -> Array# a -> Int# -> ByteArray# -> State# s -> (# State# s, BCO #)
+527	UnpackClosureOp	unpackClosure#	GenPrimOp	Bytecode operations	["a"]	["Addr#","ByteArray#","Array# b"]	false	NoEffect	false	false	[]	a -> (# Addr#, ByteArray#, Array# b #)
+528	ClosureSizeOp	closureSize#	GenPrimOp	Bytecode operations	["a"]	["Int#"]	false	NoEffect	false	false	[]	a -> Int#
+529	GetApStackValOp	getApStackVal#	GenPrimOp	Bytecode operations	["a","Int#"]	["Int#","b"]	false	NoEffect	false	false	[]	a -> Int# -> (# Int#, b #)
+530	GetCCSOfOp	getCCSOf#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false	NoEffect	false	false	[]	a -> State# s -> (# State# s, Addr# #)
+531	GetCurrentCCSOp	getCurrentCCS#	GenPrimOp	Misc	["a","State# s"]	["State# s","Addr#"]	false	NoEffect	false	false	[]	a -> State# s -> (# State# s, Addr# #)
+532	ClearCCSOp	clearCCS#	GenPrimOp	Misc	["(State# s -> (# State# s, a #))","State# s"]	["State# s","a"]	false	NoEffect	false	false	[]	(State# s -> (# State# s, a #)) -> State# s -> (# State# s, a #)
+533	AnnotateStackOp	annotateStack#	GenPrimOp	Annotating call stacks	["b","(State# s -> (# State# s, a_reppoly #))","State# s"]	["State# s","a_reppoly"]	false	NoEffect	false	false	[]	b -> (State# s -> (# State# s, a_reppoly #)) -> State# s -> (# State# s, a_reppoly #)
+534	WhereFromOp	whereFrom#	GenPrimOp	Info Table Origin	["a","Addr#","State# s"]	["State# s","Int#"]	false	NoEffect	false	false	[]	a -> Addr# -> State# s -> (# State# s, Int# #)
+535	TraceEventOp	traceEvent#	GenPrimOp	Etc	["Addr#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> State# s -> State# s
+536	TraceEventBinaryOp	traceBinaryEvent#	GenPrimOp	Etc	["Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
+537	TraceMarkerOp	traceMarker#	GenPrimOp	Etc	["Addr#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> State# s -> State# s
+538	SetThreadAllocationCounter	setThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Int64# -> State# RealWorld -> State# RealWorld
+539	SetOtherThreadAllocationCounter	setOtherThreadAllocationCounter#	GenPrimOp	Etc	["Int64#","ThreadId#","State# RealWorld"]	["State# RealWorld"]	false	ReadWriteEffect	false	false	[]	Int64# -> ThreadId# -> State# RealWorld -> State# RealWorld
+540	VecBroadcastOp	broadcast#	GenPrimOp	SIMD Vectors	["SCALAR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	SCALAR -> VECTOR
+541	VecPackOp	pack#	GenPrimOp	SIMD Vectors	["VECTUPLE"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTUPLE -> VECTOR
+542	VecUnpackOp	unpack#	GenPrimOp	SIMD Vectors	["VECTOR"]	["VECTUPLE"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTUPLE
+543	VecInsertOp	insert#	GenPrimOp	SIMD Vectors	["VECTOR","SCALAR","Int#"]	["VECTOR"]	true	CanFail	false	false	ALL_VECTOR_TYPES	VECTOR -> SCALAR -> Int# -> VECTOR
+544	VecAddOp	plus#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+545	VecSubOp	minus#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+546	VecMulOp	times#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+547	VecDivOp	divide#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true	CanFail	false	false	FLOAT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+548	VecQuotOp	quot#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true	CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+549	VecRemOp	rem#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true	CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+550	VecNegOp	negate#	GenPrimOp	SIMD Vectors	["VECTOR"]	["VECTOR"]	false	NoEffect	false	false	SIGNED_VECTOR_TYPES	VECTOR -> VECTOR
+551	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true	CanFail	false	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
+552	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
+553	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
+554	VecIndexOffAddrOp	indexOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#"]	["VECTOR"]	true	CanFail	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR
+555	VecReadOffAddrOp	readOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","State# s"]	["State# s","VECTOR"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> State# s -> (# State# s, VECTOR #)
+556	VecWriteOffAddrOp	writeOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","VECTOR","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR -> State# s -> State# s
+557	VecIndexScalarByteArrayOp	indexArrayAs#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true	CanFail	false	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
+558	VecReadScalarByteArrayOp	readArrayAs#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
+559	VecWriteScalarByteArrayOp	writeArrayAs#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
+560	VecIndexScalarOffAddrOp	indexOffAddrAs#	GenPrimOp	SIMD Vectors	["Addr#","Int#"]	["VECTOR"]	true	CanFail	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR
+561	VecReadScalarOffAddrOp	readOffAddrAs#	GenPrimOp	SIMD Vectors	["Addr#","Int#","State# s"]	["State# s","VECTOR"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> State# s -> (# State# s, VECTOR #)
+562	VecWriteScalarOffAddrOp	writeOffAddrAs#	GenPrimOp	SIMD Vectors	["Addr#","Int#","VECTOR","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR -> State# s -> State# s
+563	VecFMAdd	fmadd#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	FLOAT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR -> VECTOR
+564	VecFMSub	fmsub#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	FLOAT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR -> VECTOR
+565	VecFNMAdd	fnmadd#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	FLOAT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR -> VECTOR
+566	VecFNMSub	fnmsub#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	FLOAT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR -> VECTOR
+567	VecShuffleOp	shuffle#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR","INTVECTUPLE"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> INTVECTUPLE -> VECTOR
+568	VecMinOp	min#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+569	VecMaxOp	max#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	false	NoEffect	false	false	ALL_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
+570	PrefetchByteArrayOp3	prefetchByteArray3#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
+571	PrefetchMutableByteArrayOp3	prefetchMutableByteArray3#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+572	PrefetchAddrOp3	prefetchAddr3#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
+573	PrefetchValueOp3	prefetchValue3#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	a -> State# s -> State# s
+574	PrefetchByteArrayOp2	prefetchByteArray2#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
+575	PrefetchMutableByteArrayOp2	prefetchMutableByteArray2#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+576	PrefetchAddrOp2	prefetchAddr2#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
+577	PrefetchValueOp2	prefetchValue2#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	a -> State# s -> State# s
+578	PrefetchByteArrayOp1	prefetchByteArray1#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
+579	PrefetchMutableByteArrayOp1	prefetchMutableByteArray1#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+580	PrefetchAddrOp1	prefetchAddr1#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
+581	PrefetchValueOp1	prefetchValue1#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	a -> State# s -> State# s
+582	PrefetchByteArrayOp0	prefetchByteArray0#	GenPrimOp	Prefetch	["ByteArray#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	ByteArray# -> Int# -> State# s -> State# s
+583	PrefetchMutableByteArrayOp0	prefetchMutableByteArray0#	GenPrimOp	Prefetch	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+584	PrefetchAddrOp0	prefetchAddr0#	GenPrimOp	Prefetch	["Addr#","Int#","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	Addr# -> Int# -> State# s -> State# s
+585	PrefetchValueOp0	prefetchValue0#	GenPrimOp	Prefetch	["a","State# s"]	["State# s"]	false	ReadWriteEffect	false	false	[]	a -> State# s -> State# s
