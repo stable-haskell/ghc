@@ -1,0 +1,23 @@
+=== CC-14 ===
+oracle/0010/evidence/2026-09-21-adversarial-review-remediation/REVIEW.md 100000f0000001a ? 1a 4096 4096 975653540 21812507 21812507 898647146 872500280
+2026-09-21 11:49:26 +0900 9060cffe Complete Goal 0010 after adversarial remediation re-sign.
+# Adversarial review — Goal 0010 remediation wave (2026-09-21)
+
+- **Scope:** commits `866932da..7f2b46c4` (HEAD): `90c80b1b` (C1–C3/H1/H4/H6/H8/H11 remediation), `c4c74eac` (H7 retry resume + M3 edge pruning), `061265f0` (H10/M1/M3–M6 closure, AC-STATUS rewrite), `7f2b46c4` (handoff hash refresh). Baseline `866932da` = post-review reopen.
+- **Method:** five concurrent read-only `senior-reviewer` agents, disjoint domains, adversarial mandate ("assume broken"), no builds/tests executed by reviewers, FACT/INFERENCE labeling per INV-TEST-002. Per-domain reports are retained verbatim alongside this file (`reviewer-1-stm-jmm.md` … `reviewer-5-process.md`). Prior review: `oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md`.
+- **Review window:** 2026-09-21 ~11:00–11:31 +09:00.
+
+## Verdict
+
+**DO NOT SIGN. The Goal 0010 gate must remain open.**
+
+The remediation's STM mechanics are real (locked multi-TVar commit with deferred wake, STM-side async cancel, payload-before-version on the primary write path, edge pruning), and the 2026-09-20 evidence-integrity defects (C4) are genuinely corrected: no timestamp fraud recurred, retained run counts reconcile exactly with source, hashes spot-check clean. But the wave **re-broke the async-delivery core in a quieter way**, several closure claims are overstated or false, and AC-STATUS at HEAD asserts 9/9 PASS before any completed gate exists for the final tip. The gate is green because none of the new defect paths has a test.
+
+**Tally: 2 new CRITICAL, 9 new HIGH, 15 MEDIUM, 9 LOW.**
+
+## New findings (consolidated, severity-ranked)
+
+Finding IDs are per-reviewer with lane prefix: STM (reviewer 1), SCHED (2), TEST (3), EV (4), PROC (5).
+
+### CRITICAL
+

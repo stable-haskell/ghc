@@ -1,0 +1,1 @@
+ghc-jvm: load failed: hs/main/R3RecFun: fails verification: Bad local variable type in hs/main/R3RecFun::b1(Fiber) @41 (reference_check is not assignable from bogus_type)

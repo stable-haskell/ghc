@@ -1,0 +1,32 @@
+=== IN-2 ===
+        # script was written to repair.
+        print(f"NO MAKEFILE: {spike}/ -- cannot gate this spike", file=sys.stderr)
+        return 2
+    g = gate_target(name, makefile)
+    dest = scratch / name
+    dest.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["SPIKE_ARTIFACT_DIR"] = str(dest.resolve())
+    cmd = [os.environ.get("MAKE", "make"), "-C", str(spike), g]
+    # ffi/storage Makefiles write through $(RESULTS). Command-line override
+    # does not require editing those trees. Do NOT override OUT: classfile
+    # JvmMain loads generated classes from spike/out, which is gitignored.
+    if name in ("ffi", "storage"):
+        cmd.append(f"RESULTS={dest}")
+    print(f"== {spike.relative_to(repo)}/ ({g}) artifacts->{dest}", flush=True)
+    proc = subprocess.run(cmd, cwd=str(repo), env=env)
+    if proc.returncode != 0:
+        print(
+            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) exit={proc.returncode}",
+            file=sys.stderr,
+        )
+        return proc.returncode
+    cmp_mod = _compare_mod()
+    if name not in cmp_mod.TRACKED:
+        print(f"{name}: no tracked artifacts to compare")
+        return 0
+    errs = cmp_mod.compare_spike(repo, name, dest)
+    if errs:
+        for e in errs:
+            print(e, file=sys.stderr)
+        print(f"SPIKE ARTIFACT MISMATCH: {name}", file=sys.stderr)

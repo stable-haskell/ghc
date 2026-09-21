@@ -1,0 +1,5 @@
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: R3RecFun: refused R3RecFun.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+COMPILER_EXIT:0

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10034,
+  "file_count": 10049,
   "files": [
     {
       "path": ".envrc",
@@ -2548,6 +2548,81 @@
       "path": "nix/tool_paths_out_normalize.py",
       "bytes": 10718,
       "sha256": "61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/LEDGER.md",
+      "bytes": 7539,
+      "sha256": "abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
+      "bytes": 1994,
+      "sha256": "cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-2.txt",
+      "bytes": 631,
+      "sha256": "771f6c2d3159ea7a898f57933abf5089a7b5ef144ef6c8250c666716555dd75f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-3.txt",
+      "bytes": 3088,
+      "sha256": "d04eb959f6509ae5580cb5d98e0c983e62fec3eb17c7c820d26c213c938d9800"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CG-1-compile.log",
+      "bytes": 498,
+      "sha256": "2b73ae1f508b7ca8d2f8eeb8254cb3540a0acca2204118236902373ea23022b1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CG-1-frontend.log",
+      "bytes": 62,
+      "sha256": "56bab4e82fd3957723de33eb66cc0bf6ec7a854c64845fd1619431f774ef12d0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CG-1-run.log",
+      "bytes": 171,
+      "sha256": "d0c897e1601c4de7a1cbce5a0db00edb1b17d6849efe10739d4c9ec8a0fa56b3"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/IN-1.txt",
+      "bytes": 956,
+      "sha256": "1eebb565750c7ae4cd94707d0a4e4d46e81edc4722621d1c129182f4bd96509b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/IN-2.txt",
+      "bytes": 1374,
+      "sha256": "c3fc78f9407b80f0b058dd0070aae093caf1c308fedd0eb030328377173732af"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/IN-3.txt",
+      "bytes": 290,
+      "sha256": "82ee91633d9bcef023ece63e5b5e6c10ef3a251fe99f1931cbb553b82a6cfb9e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/MM-1.txt",
+      "bytes": 33,
+      "sha256": "eff8ec0b3190b4c32f82353bb6ba979e6caa6ed1ae93072abd8c7465523b1ee4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/MM-2.txt",
+      "bytes": 1809,
+      "sha256": "bd2d498a678b8eda41154f3b2c9b6ff2b35c9907fa81e164274f1ebd9b22480e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-2.txt",
+      "bytes": 908,
+      "sha256": "bdeac931b43d898cbce874bb7782921c0dc7947f2f0f9bb5132719385736bc22"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/RC-CC-MM.txt",
+      "bytes": 854,
+      "sha256": "7a5b39ab5ff85e1ed4f2db8c46b4af32e6bf50319000e6d357973ba1435f9e5b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt",
+      "bytes": 141,
+      "sha256": "8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712"
     },
     {
       "path": "oracle/0001/contract.json",

@@ -1,0 +1,22 @@
+=== RC-1 ===
+waiter enter status=3 blockedOn=true runqContains=false
+after publish: blockedOn=null r0=ghcjvm.rts.Thunk@5c647e05 runqContains=false readyTrace=false trace=[spawn 1 cap=0]
+RC-1 VERDICT waiter_not_ready=true
+=== RC-3 ===
+status=3 BLOCK=3 FAULT=9 state=1 blockedOn==self=true fault=null
+RC-3 VERDICT self_park_no_loop=true
+=== CC-1 ===
+take1=3 put=0 take2=0 taker.r0=V second.r0=V full=false
+CC-1 VERDICT duplicated=true
+=== CC-12 ===
+MVar.put:45-46 CAS EMPTY->FULL then value=v (plain field)
+CC-12 VERDICT FULL_published_before_value_write=true
+=== MM-3 ===
+distinct=true equal=true sameName=true ids=1/1
+MM-3 VERDICT equals_collapse=true
+=== MM-4 ===
+after migrateFromPin frozen.read=119 (was 17)
+MM-4 VERDICT frozen_mutated=true
+=== MM-7 ===
+ByteBuffer.wrap default=BIG_ENDIAN host=LITTLE_ENDIAN
+MM-7 VERDICT no_pinned_ghc_byte_order=true

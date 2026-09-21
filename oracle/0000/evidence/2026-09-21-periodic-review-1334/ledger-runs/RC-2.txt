@@ -1,0 +1,10 @@
+=== RC-2 ===
+jvm/rts/src/ghcjvm/rts/Dispatcher.java:42:          // The scheduler of this version resumes the same fiber, unless the
+jvm/rts/src/ghcjvm/rts/Dispatcher.java:72:        case Abi.BLOCK -> {
+jvm/rts/src/ghcjvm/rts/Dispatcher.java:79:          // The Goal 0006 harness / later scheduler resumes it; this run returns BLOCK.
+jvm/rts/src/ghcjvm/rts/Dispatcher.java:80:          return Abi.BLOCK;
+jvm/rts/src/ghcjvm/rts/Scheduler.java:113:      // H7 / M1: STM retry resume before dispatcher (harness ingress).
+jvm/rts/src/ghcjvm/rts/Scheduler.java:114:      StmTxn.Outcome resumed = Stm.resumeIfPending(f);
+jvm/rts/src/ghcjvm/rts/Scheduler.java:115:      if (resumed == StmTxn.Outcome.RETRY) {
+jvm/rts/src/ghcjvm/rts/Scheduler.java:119:      if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+jvm/rts/src/ghcjvm/rts/Scheduler.java:128:      } else if (st == Abi.BLOCK) {

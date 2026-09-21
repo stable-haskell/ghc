@@ -1,0 +1,90 @@
+=== CC-3 ===
+    if (AsyncHarness.deliverable(target)) {
+      boolean wasBlocked = target.blockedOn != null;
+      int st = async.tryDeliver(target, "throwto");
+      if (st == Abi.RAISE) {
+        // H4: a fiber blocked on STM/NIO/timer must re-enter the run queue to
+        // unwind; clearBlockForAsync already ran inside tryDeliver.
+        if (wasBlocked || target.blockedOn == null) {
+          ready(target);
+        }
+        trace.add("throwto-ack " + sender.id + " delivered");
+        return "delivered";
+      }
+    }
+    sender.blockedOn = target;
+    trace.add("throwto-block " + sender.id + " target=" + target.id);
+    return "blocked";
+  }
+
+  /** Release senders blocked on {@code target} once it has died. */
+  public void ackThrowers(Fiber target, String ack) {
+    for (Capability c : caps) {
+      // Senders are not on a run queue while blocked.
+    }
+    trace.add("throwto-release " + target.id + " " + ack);
+  }
+
+  private static boolean targetDone(Fiber f) {
+    return f.faultMessage() != null;
+  }
+
+  /**
+   * Global semantic safepoint. Succeeds only when no fiber is marked in the
+   * accelerator. A failure is a bounded incident, not a partial trace.
+   */
+  public boolean handshake() {
+    for (Capability c : caps) {
+---Dispatcher CONTINUE---
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * The dispatcher loop (ADR 0012 section 2).
+ *
+ * <p>Between two blocks is the only semantic safe point of this ABI version.
+ * The Java stack below a block is this loop, {@link Code#run} and the block,
+ * so its depth does not grow with Haskell recursion (section 4).
+ *
+ * <p>Goal 0008: at each safe point (block boundary and after {@link Abi#YIELD}),
+ * at most one pending async request may be delivered when the mask permits.
+ */
+public final class Dispatcher {
+  private Dispatcher() {}
+
+  /** Run until the fiber is done or faults. Returns DONE or FAULT. */
+  public static int run(Fiber f) {
+    int status = Abi.CONTINUE;
+    while (true) {
+      switch (status) {
+        case Abi.CONTINUE -> {
+          if (f.checking && f.next != null) {
+            String violation = f.liveExtentViolation(f.next);
+            if (violation != null) {
+              return f.fault("live extent: " + violation);
+            }
+          }
+          int delivered = pollAsync(f, "block");
+          if (delivered >= 0) {
+            status = delivered;
+            continue;
+          }
+          Info i = f.next;
+          status = i.code.run(i.label, f);
+        }
+        case Abi.RETURN -> {
+          f.next = f.topInfo();
+          status = Abi.CONTINUE;
+        }
+        case Abi.YIELD -> {
+          // The scheduler of this version resumes the same fiber, unless the
+          // fiber has asked to return the capability (Goal 0009).
+          f.yields++;
+          f.resetFuel();
+          if (f.yieldToScheduler) {
+            return Abi.YIELD;
+          }
+          if (f.checking && f.next != null) {
+            String violation = f.liveExtentViolation(f.next);
+89:          if (f.deliveringAsync) {
+124:    f.deliveringAsync = true;

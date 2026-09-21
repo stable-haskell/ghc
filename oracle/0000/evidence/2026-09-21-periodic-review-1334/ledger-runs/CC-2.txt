@@ -1,0 +1,22 @@
+=== CC-2 ===
+      thunk.dropWaiterForAsync(this);
+    } else if (block instanceof TVar) {
+      Stm.cancel(this);
+    } else if (block instanceof NioWait.Registration reg) {
+      if (reg.cancelSelf()) {
+        // trace is on the NioWait; best-effort settle only
+      }
+    } else if (block instanceof TimerService.Handle h) {
+      h.cancelSelf();
+    } else {
+      Stm.cancel(this);
+    }
+    if (blockedOn == block) {
+      blockedOn = null;
+    }
+  }
+
+  /** Package-private stack peeks for async unwind packaging. */
+  Info peekTopInfo() {
+
+67:   * deterministic harness), MVar, STM retry, timer, or NIO wait. Cleared when

@@ -1,0 +1,13 @@
+=== IN-1 ===
+clean: ## Remove only disposable local scaffold caches
+	rm -rf .cache
+gcroots under .cache:
+25
+gcroots under .gcroots:
+1
+sample:
+lrwxr-xr-x 1 root nixbld 105 Aug 30 19:37 2a2x8i2khi6v4jf0dgqicq8851di8xv8 -> /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-paths-placeholder-cabal-only
+lrwxr-xr-x 1 root nixbld  92 Aug 29 21:31 2xymcrgy67crxgq6sg18b20r8y529p0r -> /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-cg-argv-capture
+lrwxr-xr-x 1 root nixbld  74 Aug 21 01:12 62jkas6kyims0677sm3ycc4cax6l6w19 -> /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-hackage-offline-tarballs
+lrwxr-xr-x 1 root nixbld  90 Aug 31 05:52 6sh3r94mcryzyfrvplgwscmiwmh28zi2 -> /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-t1b-allowlist
+lrwxr-xr-x 1 root nixbld  58 Aug 20 22:20 981avw69lgmwl40nrsp3ikxynpllbglg -> /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/nixpkgs-alex
