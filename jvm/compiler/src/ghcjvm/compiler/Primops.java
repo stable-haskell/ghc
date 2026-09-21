@@ -134,7 +134,7 @@ public final class Primops {
    * MutVar-family registration on the W1.12 Array inventory (270 rows).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "PLACEHOLDER_RECOMPUTE_AFTER_BUILD______________________________";
+      "2bb9d4c870416b1fba012c1ab1e1ee45b0ff03b3ba422cf7a7a28a50cfa86848";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
