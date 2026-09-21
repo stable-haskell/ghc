@@ -1,0 +1,4 @@
+numeric/IntAddWrap: rts='non-threaded' refused; only ['threaded'] admitted (OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23)
+REFUSED: 1 case(s)
+
+exit=1

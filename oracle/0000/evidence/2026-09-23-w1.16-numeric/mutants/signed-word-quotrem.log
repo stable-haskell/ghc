@@ -1,0 +1,40 @@
+=== MUTANT signed-word-quotrem ===
+compiler-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.16-numeric/.build
+ghc-jvm-frontend: wrote 1 documents: Int16Mul
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: Int16Mul
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntAddWrap
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntAddWrap
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: WordQuotRem
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: WordQuotRem
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+numeric/Int16Mul -O0: same (-5536)
+numeric/Int16Mul -O1: same (-5536)
+numeric/IntAddWrap -O0: same (-9223372036854775808)
+numeric/IntAddWrap -O1: same (-9223372036854775808)
+numeric/WordQuotRem -O0: DIFFERENT (-3074457345618258604)
+numeric/WordQuotRem -O1: DIFFERENT (-3074457345618258604)
+exit=1
+MUTANT signed-word-quotrem RED (as required)

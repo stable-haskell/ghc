@@ -1,0 +1,6 @@
+numeric/Int16Mul -O0: same (-5536)
+numeric/Int16Mul -O1: same (-5536)
+numeric/IntAddWrap -O0: same (-9223372036854775808)
+numeric/IntAddWrap -O1: same (-9223372036854775808)
+numeric/WordQuotRem -O0: same (3074457345618258604)
+numeric/WordQuotRem -O1: same (3074457345618258604)
