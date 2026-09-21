@@ -313,6 +313,37 @@ class RtsFlavourTests(unittest.TestCase):
         self.assertIn("-threaded", cap.build_argv)
 
 
+class OracleThreadedLinkGuardTests(unittest.TestCase):
+    """RT-4: every native-oracle ``ghc --make`` path must link ``-threaded``."""
+
+    PATHS = (
+        "scripts/goal0005_expected.py",
+        "scripts/goal0006_expected.py",
+        "scripts/goal0007_expected.py",
+        "scripts/goal0022_expected.py",
+        "tests/goal0005/test_polymorphic_result.py",
+        "tests/goal0005/test_static_chain.py",
+        "tests/goal0005/test_sandbox.py",
+        "tests/goal0005/test_build_env.py",
+        "scripts/run_conformance.py",
+    )
+
+    def test_oracle_make_argv_includes_threaded(self) -> None:
+        import re
+
+        make_re = re.compile(r"""["']--make["']""")
+        threaded_re = re.compile(r"""["']-threaded["']""")
+        missing: list[str] = []
+        for rel in self.PATHS:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            if not make_re.search(text):
+                missing.append(f"{rel}: no --make")
+                continue
+            if not threaded_re.search(text):
+                missing.append(f"{rel}: --make without -threaded")
+        self.assertEqual(missing, [], "native oracle builds must link -threaded:\n" + "\n".join(missing))
+
+
 class ObservesRefusalTests(unittest.TestCase):
     """A case that declares sharing without evidence must be refused."""
 
