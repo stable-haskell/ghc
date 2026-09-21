@@ -47,8 +47,10 @@ def seal_order_error(disasm: str) -> str | None:
     """None when the sharing method's only Pap.seal follows its last env store.
 
     ``str.find`` plus ``min`` is unsound (I3-4): a fence between the word-lane
-    and ref-lane stores still sits after the first store of the class. The
-    check is per method, against the maximum store offset in that method.
+    and ref-lane stores still sits after the first store of the class. Env
+    stores are ``lastore`` / ``aastore`` / ``bastore`` in the window of a
+    ``getfield`` of ``Pap.words``, ``Pap.refs``, or ``Pap.argReps``. Other
+    array stores later in the same method are not the group initialisation.
     """
     methods: list[list[str]] = []
     cur: list[str] = []
@@ -65,7 +67,10 @@ def seal_order_error(disasm: str) -> str | None:
         return f"expected one method calling Pap.unsafeSharingEnv, found {len(owners)}"
     seals: list[int] = []
     stores: list[int] = []
+    window: list[str] = []
     for ln in owners[0]:
+        window.append(ln)
+        window = window[-6:]
         m = _INSN.match(ln)
         if not m:
             continue
@@ -73,7 +78,9 @@ def seal_order_error(disasm: str) -> str | None:
         op = m.group(2)
         if "Pap.seal" in ln:
             seals.append(off)
-        if op in _STORES:
+        if op in _STORES and any(
+            "getfield" in prev and "Field ghcjvm/rts/Pap." in prev for prev in window
+        ):
             stores.append(off)
     if len(seals) != 1:
         return f"expected exactly one Pap.seal in the sharing method, found {len(seals)}"
@@ -196,8 +203,12 @@ class SealOrder(unittest.TestCase):
                 "public class hs.main.R3RecFun {",
                 "  public static int b1(ghcjvm.rts.Fiber);",
                 "    Code:",
+                "      2200: aload_0",
+                "      2204: getfield      #4                  // Field ghcjvm/rts/Pap.words:[J",
                 "      2214: lastore",
                 "      2300: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+                "      2400: aload_0",
+                "      2404: getfield      #5                  // Field ghcjvm/rts/Pap.refs:[Ljava/lang/Object;",
                 "      2440: aastore",
                 "      2500: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;",
                 "}",
@@ -213,11 +224,24 @@ class SealOrder(unittest.TestCase):
             [
                 "  public static int b1(ghcjvm.rts.Fiber);",
                 "    Code:",
+                "      2200: aload_0",
+                "      2204: getfield      #4                  // Field ghcjvm/rts/Pap.words:[J",
                 "      2214: lastore",
+                "      2430: aload_0",
+                "      2434: getfield      #5                  // Field ghcjvm/rts/Pap.refs:[Ljava/lang/Object;",
                 "      2440: aastore",
+                "      2670: aload_0",
+                "      2672: getfield      #6                  // Field ghcjvm/rts/Pap.argReps:[B",
                 "      2679: bastore",
                 "      2800: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;",
                 "      2993: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+                "      3000: nop",
+                "      3001: nop",
+                "      3002: nop",
+                "      3003: nop",
+                "      3004: nop",
+                "      3005: nop",
+                "      3100: lastore",
             ]
         )
         self.assertIsNone(seal_order_error(disasm))

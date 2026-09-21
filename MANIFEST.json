@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10094,
+  "file_count": 10095,
   "files": [
     {
       "path": ".envrc",
@@ -2761,8 +2761,13 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md",
-      "bytes": 1140,
-      "sha256": "765765b1d3e00c4af1f21cabba86fcbcab272b1f8c4ccc943d67ea462979d316"
+      "bytes": 1773,
+      "sha256": "36e0ae955577950653aa9afd388424219b56c1d89599fa354c2647deff3aa6c2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail-field-stores.txt",
+      "bytes": 4043,
+      "sha256": "72d9f4af063f19bede8d25bec32cf9983e11ebeadf715e68ab4cf16f898d813e"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail.txt",
@@ -47931,8 +47936,8 @@
     },
     {
       "path": "scripts/cache_gcroots.py",
-      "bytes": 10780,
-      "sha256": "9d69581ab391df03f4e78272957996c7c5d1dd3dc7083d7e218a20287cb9e60d"
+      "bytes": 11175,
+      "sha256": "c8828c2006605c5cf09bf10ff1761745a986a12a7bbf4e65b54a7021e46d4482"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -48911,8 +48916,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 7403,
-      "sha256": "d4f1de846d740a709f911b4e22da18c504f3f4c93291a0e5f64c041ce22e1f4a"
+      "bytes": 8718,
+      "sha256": "91f8b9f9088d9993d5f40e4ae321f7de9626003ddac57f4e2cdfc234214ed7d0"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",
@@ -49066,8 +49071,8 @@
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
-      "bytes": 9121,
-      "sha256": "aeeed775ab24c801a2a282c50fd52c9f7343ff2b2f24f0272cd1d011bc3974e6"
+      "bytes": 10427,
+      "sha256": "f4bf57337e66e1217a5988e1a3b748188b162a791a4c0f9c2eef6d2027fd599d"
     },
     {
       "path": "tests/goal0000/test_pap_unsafe_sharing_env.py",

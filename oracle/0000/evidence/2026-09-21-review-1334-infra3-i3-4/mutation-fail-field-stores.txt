@@ -1,0 +1,43 @@
+test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) ... 
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O0') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O1') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O0') ... FAIL
+  test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O1') ... FAIL
+
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O0')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 166, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertIsNone(err, err)
+AssertionError: 'Pap.seal at 40 does not follow the last store at 81' is not None : Pap.seal at 40 does not follow the last store at 81
+
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='RecMutCapture', level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 166, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertIsNone(err, err)
+AssertionError: 'Pap.seal at 40 does not follow the last store at 81' is not None : Pap.seal at 40 does not follow the last store at 81
+
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O0')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 166, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertIsNone(err, err)
+AssertionError: 'Pap.seal at 40 does not follow the last store at 81' is not None : Pap.seal at 40 does not follow the last store at 81
+
+======================================================================
+FAIL: test_builds_verifies_matches_native_and_emits_seal (tests.goal0000.test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) (name='R3RecFun', level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/goal0000/test_cg1_rec_mut_capture.py", line 166, in test_builds_verifies_matches_native_and_emits_seal
+    self.assertIsNone(err, err)
+AssertionError: 'Pap.seal at 40 does not follow the last store at 81' is not None : Pap.seal at 40 does not follow the last store at 81
+
+----------------------------------------------------------------------
+Ran 1 test in 9.167s
+
+FAILED (failures=4)
+EXIT:0
