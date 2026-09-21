@@ -1,0 +1,13 @@
+=== RecMix -O0 ===
+ghc-jvm-frontend: wrote 1 documents: RecMix
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+exit=0

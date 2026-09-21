@@ -1,0 +1,7 @@
+=== NATIVE RecFun -O0 arg=3 ===
+[1 of 3] Compiling RecFun           ( RecFun.hs, out/RecFun.o )
+[2 of 3] Compiling Main             ( Main.hs, out/Main.o )
+[3 of 3] Linking prog
+build_exit=0
+1
+run_exit=0

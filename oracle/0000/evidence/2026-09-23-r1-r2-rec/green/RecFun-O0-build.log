@@ -1,0 +1,13 @@
+=== RecFun -O0 ===
+ghc-jvm-frontend: wrote 1 documents: RecFun
+ghc-jvm-compiler: RecFun: refused RecFun.$tc'F1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$tcF1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFun: refused RecFun.$tcF2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFun: refused RecFun.$tcF: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFun: refused RecFun.$tc'F2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+exit=0

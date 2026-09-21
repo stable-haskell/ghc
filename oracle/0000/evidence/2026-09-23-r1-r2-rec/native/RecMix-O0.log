@@ -1,0 +1,7 @@
+=== NATIVE RecMix -O0 arg=7 ===
+[1 of 3] Compiling RecMix           ( RecMix.hs, out/RecMix.o )
+[2 of 3] Compiling Main             ( Main.hs, out/Main.o )
+[3 of 3] Linking prog
+build_exit=0
+12
+run_exit=0
