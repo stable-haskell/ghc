@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10087,
+  "file_count": 10088,
   "files": [
     {
       "path": ".envrc",
@@ -2578,6 +2578,11 @@
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-branch-independent-review/REVIEW.md",
       "bytes": 41247,
       "sha256": "f7d09e74e523c7786fde356b666e0cf478111d22fa1ae5de412a944b3e23d6c8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-delta-independent-review/REVIEW.md",
+      "bytes": 46695,
+      "sha256": "e361ad382a789602910ef33f83731cd19c8abdd1809898e9b4cd88a328b42fbf"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
