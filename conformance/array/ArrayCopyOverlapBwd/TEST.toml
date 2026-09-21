@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+owner_goal = "w1.12"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "ArrayCopyOverlapBwd.entry"
