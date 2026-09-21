@@ -688,6 +688,7 @@ fdcfd47139756823b16ad95ba87307959d795dc1016a77506459ed4b333a9d4f  oracle/0000/ev
 0b35b4fd16ac094aea66294c360721e72b2eea12148dc0edeb44004a7d6354c0  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/NOTES.md
 f02cff43a0fe71e0809e93fbc73ab2c20c4c90393e034de0734243b3bf9dfef6  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-after-fix.txt
 d0bbfe58be5d81414087e0057bf381966bffbd70408db9295128509839eb9870  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-before-fix.txt
+077d968ae1fa35692f3186df1d9cdba3dfb577e6e6f362c8fe1ee29293ed57fc  oracle/0000/evidence/2026-09-22-w1.20-r2-independent-review/REVIEW.md
 db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180  oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md

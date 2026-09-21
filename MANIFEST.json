@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10276,
+  "file_count": 10277,
   "files": [
     {
       "path": ".envrc",
@@ -3453,6 +3453,11 @@
       "path": "oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-before-fix.txt",
       "bytes": 3147,
       "sha256": "d0bbfe58be5d81414087e0057bf381966bffbd70408db9295128509839eb9870"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-r2-independent-review/REVIEW.md",
+      "bytes": 20342,
+      "sha256": "077d968ae1fa35692f3186df1d9cdba3dfb577e6e6f362c8fe1ee29293ed57fc"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md",
