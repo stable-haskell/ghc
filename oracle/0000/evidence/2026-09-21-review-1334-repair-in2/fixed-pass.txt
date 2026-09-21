@@ -1,0 +1,25 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs' is dirty
+test_every_tracked_spike_has_a_named_gate_target (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_every_tracked_spike_has_a_named_gate_target)
+A spike whose gate is not NAMED would have its target guessed. ... ok
+test_gate_target_refuses_an_unnamed_spike (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_an_unnamed_spike) ... ok
+test_gate_target_refuses_when_the_named_target_is_absent (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_gate_target_refuses_when_the_named_target_is_absent)
+Naming a target the Makefile does not declare must fail loudly. ... ok
+test_missing_makefile_is_a_failure_not_a_silent_zero (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_missing_makefile_is_a_failure_not_a_silent_zero) ... ok
+test_reachability_gate_is_verify_not_check (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_reachability_gate_is_verify_not_check)
+`verify` carries negative, crosscheck, crosscheck-control and mutants. ... ok
+test_runner_asserts_the_tracked_spikes_actually_ran (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_asserts_the_tracked_spikes_actually_ran) ... ok
+test_runner_clears_its_scratch_tree (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_clears_its_scratch_tree)
+A spike that stops emitting an artifact must not pass on a stale copy. ... ok
+test_runner_uses_procgroup_and_sanitized_env (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_uses_procgroup_and_sanitized_env)
+IN-2: spike makes must be timed, process-grouped, and credential-free. ... ok
+test_sleeping_spike_fails_the_timeout (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_sleeping_spike_fails_the_timeout) ... == spikes/classfile/ (check) artifacts->/tmp/nix-shell.3CvgwN/tmp2pibmpcu/scratch/classfile timeout=1s
+make: Entering directory '/private/tmp/nix-shell.3CvgwN/tmp2pibmpcu/spikes/classfile'
+sleep 30
+SPIKE GATE FAILED: spikes/classfile/ (check) TimeoutExpired(['make', '-C', '/tmp/nix-shell.3CvgwN/tmp2pibmpcu/spikes/classfile', 'check'], 0.9998888750560582)
+ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.055s
+
+OK
+EXIT:0

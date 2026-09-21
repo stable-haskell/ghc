@@ -81,6 +81,33 @@ class RunSpikeGatesTests(unittest.TestCase):
         self.assertIn("SPIKES NOT RUN", src,
                       "reporting a pass requires knowing the spikes ran")
 
+    def test_runner_uses_procgroup_and_sanitized_env(self):
+        """IN-2: spike makes must be timed, process-grouped, and credential-free."""
+        src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
+        self.assertIn("procgroup", src)
+        self.assertIn("sanitize_env", src)
+        self.assertNotIn("os.environ.copy()", src)
+        self.assertNotIn("subprocess.run(cmd", src)
+
+    def test_sleeping_spike_fails_the_timeout(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spike = root / "spikes" / "classfile"
+            spike.mkdir(parents=True)
+            (spike / "Makefile").write_text(
+                "check:\n\tsleep 30\n", encoding="utf-8"
+            )
+            # Pretend classfile is tracked so GATE_TARGET applies; compare skipped
+            # because TRACKED may not list our temp tree — run_one only compares
+            # when name is in TRACKED, which classfile is.
+            scratch = root / "scratch"
+            # Point the module's compare at a stub that says classfile is untracked
+            # so we only exercise the timeout path.
+            code = self.mod.run_one(root, spike, scratch, timeout=1)
+            self.assertEqual(code, 124)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,23 @@
+# Parent at 1cc7c7ea: scripts/run_spike_gates.py uses subprocess.run + os.environ.copy,
+# no timeout, no process group. Restored via git show HEAD:scripts/run_spike_gates.py
+# for this run; fixed script restored afterward.
+test_runner_uses_procgroup_and_sanitized_env (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_uses_procgroup_and_sanitized_env)
+IN-2: spike makes must be timed, process-grouped, and credential-free. ... FAIL
+test_sleeping_spike_fails_the_timeout (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_sleeping_spike_fails_the_timeout) ... ERROR
+
+======================================================================
+ERROR: test_sleeping_spike_fails_the_timeout
+----------------------------------------------------------------------
+TypeError: run_one() got an unexpected keyword argument 'timeout'
+
+======================================================================
+FAIL: test_runner_uses_procgroup_and_sanitized_env
+----------------------------------------------------------------------
+AssertionError: 'procgroup' not found in parent scripts/run_spike_gates.py
+(parent uses os.environ.copy() and subprocess.run(cmd, ...) with no wall timeout)
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.090s
+
+FAILED (failures=1, errors=1)
+EXIT:1

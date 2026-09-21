@@ -12,20 +12,33 @@ import argparse
 import importlib.util
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
+# Default wall clock per spike gate (make ready must not hang forever).
+DEFAULT_SPIKE_TIMEOUT = 1200
 
-def _compare_mod():
+
+def _load(name: str, rel: str):
     spec = importlib.util.spec_from_file_location(
-        "compare_spike_artifacts",
-        Path(__file__).resolve().parent / "compare_spike_artifacts.py",
+        name, Path(__file__).resolve().parent / rel
     )
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
     return mod
+
+
+def _compare_mod():
+    return _load("compare_spike_artifacts", "compare_spike_artifacts.py")
+
+
+def _procgroup():
+    return _load("procgroup", "procgroup.py")
+
+
+def _agent_env():
+    return _load("agent_env", "agent_env.py")
 
 
 # 2026-09-05 review finding 11. This used to DISCOVER the gate by taking the
@@ -60,7 +73,15 @@ def gate_target(spike_name: str, makefile: Path) -> str:
     return want
 
 
-def run_one(repo: Path, spike: Path, scratch: Path) -> int:
+def spike_env(dest: Path) -> dict[str, str]:
+    """Sanitized child env plus the spike artifact overrides (IN-2)."""
+    env = _agent_env().sanitize_env()
+    env["SPIKE_ARTIFACT_DIR"] = str(dest.resolve())
+    env["RESULTS"] = str(dest.resolve())
+    return env
+
+
+def run_one(repo: Path, spike: Path, scratch: Path, *, timeout: float | None = None) -> int:
     name = spike.name
     makefile = spike / "Makefile"
     if not makefile.is_file():
@@ -73,16 +94,31 @@ def run_one(repo: Path, spike: Path, scratch: Path) -> int:
     g = gate_target(name, makefile)
     dest = scratch / name
     dest.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["SPIKE_ARTIFACT_DIR"] = str(dest.resolve())
+    env = spike_env(dest)
     cmd = [os.environ.get("MAKE", "make"), "-C", str(spike), g]
     # ffi/storage Makefiles write through $(RESULTS). Command-line override
     # does not require editing those trees. Do NOT override OUT: classfile
     # JvmMain loads generated classes from spike/out, which is gitignored.
     if name in ("ffi", "storage"):
         cmd.append(f"RESULTS={dest}")
-    print(f"== {spike.relative_to(repo)}/ ({g}) artifacts->{dest}", flush=True)
-    proc = subprocess.run(cmd, cwd=str(repo), env=env)
+    wall = DEFAULT_SPIKE_TIMEOUT if timeout is None else timeout
+    if timeout is None:
+        raw = os.environ.get("SPIKE_GATE_TIMEOUT")
+        if raw:
+            wall = float(raw)
+    print(
+        f"== {spike.relative_to(repo)}/ ({g}) artifacts->{dest} timeout={wall}s",
+        flush=True,
+    )
+    try:
+        proc = _procgroup().run(cmd, timeout=wall, cwd=str(repo), env=env, capture_output=False)
+    except Exception as exc:
+        # TimeoutExpired and unexpected failures both fail the gate.
+        print(
+            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) {exc!r}",
+            file=sys.stderr,
+        )
+        return 124
     if proc.returncode != 0:
         print(
             f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) exit={proc.returncode}",
@@ -108,6 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", type=Path, default=Path("."))
     p.add_argument("--scratch", type=Path, default=Path(".gate-run"))
     p.add_argument("--only", default="")
+    p.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="wall-clock seconds per spike (default SPIKE_GATE_TIMEOUT or 1200)",
+    )
     args = p.parse_args(argv)
     repo = args.repo.resolve()
     scratch = args.scratch if args.scratch.is_absolute() else repo / args.scratch
@@ -133,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ran: set[str] = set()
     for spike in spikes:
-        code = run_one(repo, spike, scratch)
+        code = run_one(repo, spike, scratch, timeout=args.timeout)
         if code != 0:
             return code
         ran.add(spike.name)
