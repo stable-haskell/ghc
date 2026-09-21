@@ -122,15 +122,15 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
 
-conformance-check: ## Conformance harness + exception/numeric/addr/array validate/census/native; JVM exception+numeric+array (AT-3)
+conformance-check: ## Conformance harness + exception/numeric/addr/array/mutvar validate/census/native; JVM exception+numeric+array+mutvar (AT-3/W1.11)
 	@$(PYTHON) -m unittest discover -s tests/conformance -v
-	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array --no-adapters --jobs 2
+	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,mutvar --no-adapters
+	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,mutvar --no-adapters
+	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,mutvar --no-adapters --jobs 2
 	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
 	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
-	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array --no-adapters --jobs 1
+	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array+mutvar.
+	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,mutvar --no-adapters --jobs 1
 
 # MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
 array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)
