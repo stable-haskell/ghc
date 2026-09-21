@@ -1,0 +1,14 @@
+test_idempotent_second_clean (__main__.CacheGcrootsCleanTests) ... ok
+test_makefile_no_longer_rms_cache (__main__.CacheGcrootsCleanTests) ... ok
+test_missing_auto_dir_fails_closed (__main__.CacheGcrootsCleanTests) ... ok
+test_nested_auto_root_survives_clean (__main__.CacheGcrootsCleanTests)
+IF-1: a root deeper than a direct child of .cache must be kept. ... ok
+test_symlinked_cache_removes_only_the_link (__main__.CacheGcrootsCleanTests)
+IF-2: .cache -> elsewhere must not delete the target tree. ... ok
+test_unreadable_auto_entry_fails_closed (__main__.CacheGcrootsCleanTests)
+IF-3: cannot classify → delete nothing, exit non-zero. ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.359s
+
+OK

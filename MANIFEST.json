@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10065,
+  "file_count": 10069,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 22062,
-      "sha256": "f3301119ffaee7246925884c6306f507a26091249f725de0ef23da795337a88d"
+      "bytes": 22267,
+      "sha256": "ccfeb2ffa6c2e7cd107f61463dd7f8e3dbb924a228bda9fb93d9f1c38591897f"
     },
     {
       "path": "README.md",
@@ -2658,6 +2658,16 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/parent-fail.txt",
       "bytes": 852,
       "sha256": "df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/NOTES.md",
+      "bytes": 463,
+      "sha256": "4fbe4596573a4180b297cb481e0438bee0a4e159cb5502d4600695d7a0b5235d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt",
+      "bytes": 742,
+      "sha256": "c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -47810,6 +47820,11 @@
       "sha256": "883769fa5afe6c6ff7dd2e279c8b4f3e92be6da0c7c4e10e614f426da1aa736a"
     },
     {
+      "path": "scripts/cache_gcroots.py",
+      "bytes": 8465,
+      "sha256": "2f47932697b18afdc71e85473c52e70ea27be4735ff620727060df0d4dc4d197"
+    },
+    {
       "path": "scripts/compare_spike_artifacts.py",
       "bytes": 12266,
       "sha256": "0d6a9f431dc48c7cfddd7275f80cb16211b06ce1d5cb0043ab1a06b888cd7c68"
@@ -48783,6 +48798,11 @@
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 13116,
       "sha256": "09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff"
+    },
+    {
+      "path": "tests/foundation/test_cache_gcroots_clean.py",
+      "bytes": 4838,
+      "sha256": "1e5125bf733d4d3ec0615af56e14c6d3dc91046376879da351c59a9522394eda"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",

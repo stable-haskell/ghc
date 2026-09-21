@@ -274,5 +274,9 @@ goal-next: ## Print the next dependency-satisfied goal
 hashes: ## Regenerate MANIFEST.json and SHA256SUMS
 	@$(PYTHON) scripts/update_hashes.py
 
-clean: ## Remove only disposable local scaffold caches
-	rm -rf .cache
+protect-gcroots: ## List auto-root targets under .cache (IN-1)
+	@$(PYTHON) scripts/cache_gcroots.py protect
+
+clean: ## Remove disposable .cache entries; never destroy Nix GC roots (IN-1)
+	@$(PYTHON) scripts/cache_gcroots.py protect
+	@$(PYTHON) scripts/cache_gcroots.py clean
