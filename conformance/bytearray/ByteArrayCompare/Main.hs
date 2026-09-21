@@ -1,67 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
-{-# LANGUAGE MagicHash, UnboxedTuples #-}
--- | BB-2: unsigned compare with byte≥0x80 at non-zero offset; equal slice at
--- offset 3 while bytes at 0 differ (offset-ignoring mutant fails).
+{-# LANGUAGE MagicHash #-}
+-- | Native oracle driver; body lives in ByteArrayCompare.entry (shared with JVM).
 module Main (main) where
 import GHC.Exts
-import GHC.IO (IO(..), unIO)
-
-signumI# :: Int# -> Int#
-signumI# x =
-  case x <# 0# of
-    1# -> -1#
-    _  ->
-      case x ># 0# of
-        1# -> 1#
-        _  -> 0#
+import ByteArrayCompare (entry)
 
 main :: IO ()
-main = IO $ \s0 ->
-  case newByteArray# 8# s0 of
-    (# s1, a #) ->
-      case newByteArray# 8# s1 of
-        (# s2, b #) ->
-          case newByteArray# 8# s2 of
-            (# s3, c #) ->
-              case newByteArray# 8# s3 of
-                (# s4, d #) ->
-                  case setByteArray# a 0# 8# 5# s4 of
-                    s5 ->
-                      case setByteArray# b 0# 8# 5# s5 of
-                        s6 ->
-                          case setByteArray# c 0# 8# 5# s6 of
-                            s7 ->
-                              case setByteArray# d 0# 8# 5# s7 of
-                                s8 ->
-                                  case writeWord8Array# b 3# (wordToWord8# 0x80##) s8 of
-                                    s9 ->
-                                      case writeWord8Array# c 0# (wordToWord8# 1##) s9 of
-                                        s10 ->
-                                          case writeWord8Array# c 3# (wordToWord8# 0x80##) s10 of
-                                            s11 ->
-                                              case writeWord8Array# d 0# (wordToWord8# 2##) s11 of
-                                                s12 ->
-                                                  case writeWord8Array# d 3# (wordToWord8# 0x80##) s12 of
-                                                    s13 ->
-                                                      case unsafeFreezeByteArray# a s13 of
-                                                        (# s14, fa #) ->
-                                                          case unsafeFreezeByteArray# b s14 of
-                                                            (# s15, fb #) ->
-                                                              case unsafeFreezeByteArray# c s15 of
-                                                                (# s16, fc #) ->
-                                                                  case unsafeFreezeByteArray# d s16 of
-                                                                    (# s17, fd #) ->
-                                                                      case compareByteArrays# fa 0# fa 0# 4# of
-                                                                        eq ->
-                                                                          case compareByteArrays# fa 3# fb 3# 1# of
-                                                                            lessHi ->
-                                                                              case compareByteArrays# fb 3# fa 3# 1# of
-                                                                                greaterHi ->
-                                                                                  case compareByteArrays# fc 3# fd 3# 1# of
-                                                                                    eqOff ->
-                                                                                      let !fp = I#
-                                                                                            (signumI# eq
-                                                                                             +# (signumI# lessHi `uncheckedIShiftL#` 2#)
-                                                                                             +# (signumI# greaterHi `uncheckedIShiftL#` 4#)
-                                                                                             +# (signumI# eqOff `uncheckedIShiftL#` 6#))
-                                                                                       in unIO (print fp) s17
+main = print (I# (entry 0#))
