@@ -191,8 +191,10 @@ public final class MemCheck {
     ByteArray b = new ByteArray(16);
     b.writeInt32(0, 0x01020304, ByteOrder.BIG_ENDIAN);
     check("be-i32", b.readInt32(0, ByteOrder.BIG_ENDIAN) == 0x01020304, "");
-    b.writeInt32(4, 0x01020304, ByteOrder.LITTLE_ENDIAN);
-    check("le-i32", b.readInt32(4, ByteOrder.LITTLE_ENDIAN) == 0x01020304, "");
+    check("be-i32-bytes", b.payload()[0] == 0x01, "" + b.payload()[0]);
+    b.writeInt32(4, 0x01020304); // native LE (MM-7)
+    check("le-i32", b.readInt32(4) == 0x01020304, "");
+    check("le-i32-bytes", b.payload()[4] == 0x04, "" + b.payload()[4]);
     b.writeInt64(0, 0x0102030405060708L, ByteOrder.BIG_ENDIAN);
     check("be-i64", b.readInt64(0, ByteOrder.BIG_ENDIAN) == 0x0102030405060708L, "");
     boolean threw = false;
@@ -202,6 +204,19 @@ public final class MemCheck {
       threw = true;
     }
     check("bounds-i32", threw, "");
+    // MM-8: freeze aliases logical length
+    ByteArray m = new ByteArray(8);
+    m.writeInt8(0, (byte) 7);
+    ByteArray fr = m.freeze();
+    m.shrink(2);
+    check("freeze-shrink-alias", fr.length() == 2 && fr.readInt8(0) == 7, "");
+    boolean pinThrew = false;
+    try {
+      fr.unpin();
+    } catch (IllegalStateException e) {
+      pinThrew = true;
+    }
+    check("frozen-unpin-refuse", pinThrew, "");
   }
 
   private static void atomics() {
