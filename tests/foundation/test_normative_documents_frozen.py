@@ -193,7 +193,9 @@ NORMATIVE_DOCS = {
     "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md": "15ce66a0ddf8befa",
     # 2026-09-22: W0.8 compiler ABI freeze (GOAL-0024), pinned with W0.8-r3
     # tip e3a33719 in the same batch step (A8R). Digest: 316386546d2dd72d.
-    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "316386546d2dd72d",
+    # 2026-09-23: W1.10 integrate (A8-7): SPEC_ABI ghc-jvm-spec-w1.10, 247 rows,
+    # saturation rule; tip after X10R3-A 2852d20a. Was 316386546d2dd72d.
+    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "9ec6fed12ab7b268",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.
@@ -254,7 +256,10 @@ NORMATIVE_DOCS = {
     # Was daf31072d9ab7b8a (activation).
     # 2026-09-22: W0.1 evidence-owed annotation (D1); AC section unchanged.
     # Was be2928e95f7d7d8a (completion).
-    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "7214f7b29922df55",
+    # 2026-09-23: W1.10 integrate — Goal 0007 evidence debt paid by W1.10
+    # compiled-Haskell exception differential (completion-record note only;
+    # AC section unchanged). Was 7214f7b29922df55.
+    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "094303a39c7181c7",
     # 2026-09-19: Goal 0008 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0008-FREEZE.md": "23a2e9e0df6e7eec",

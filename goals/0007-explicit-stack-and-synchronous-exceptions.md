@@ -146,6 +146,8 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 ## Completion record
 
 > **Evidence owed (D1 / 2026-09-22):** Exception delivery and stack-frame behaviour under Goal 0023 ownership + one-lock must be re-proven where 0023 changes interleaving. Differential evidence for exception primops is owed to Goal 0024. Prior signing remains historically complete.
+>
+> **Evidence provided by W1.10 (2026-09-23):** compiled-Haskell exception differential through the real pipeline (`--check-jvm` 8/8; four observing shapes × `-O0`/`-O1`) at integrate tip after X10R3-A `2852d20a059a8b9bb19224bbc8f9758b435cae61` (master integrate names that tip; verdict `coord/verdicts/W1.10-c66df5c0.md`). Goal 0007's compiled-Haskell exception evidence debt is substantially paid by W1.10.
 
 **Status: complete.** Nine of nine criteria met at the signing pin `5d139ba4`
 (tree `7e1f8d2217aa5d8a8c67d634886820b53fdbcd72`). Authoritative evidence is

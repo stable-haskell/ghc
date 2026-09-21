@@ -21,11 +21,15 @@ independent review A8 (tip `e082e0b5` DO-NOT-INTEGRATE) closed by W0.8-r2.
 
 **Behaviour change:** additive Spec fields; Admission refuses arity, result-count,
 multi-alt binder count, and **exact** operand/result `Rep` mismatches; `primop`
-selects word vs reference locals from Spec and skips `VOID` slots. Today's 240
-arithmetic emitters stay word-only and byte-compatible for the existing corpus.
+selects word vs reference locals from Spec and skips `VOID` slots. W0.8 pinned
+240 word-lane arithmetic emitters (byte-compatible for that corpus). **W1.10
+(A8-7)** extended the inventory to **247** production rows (`ghc-jvm-spec-w1.10`),
+adding the exception family (`catch#` / `raise#` / `raiseIO#` / mask* /
+`getMaskingState#`) with reference and `State#`/`VOID` positions; arithmetic
+emitters remain word-only.
 
-**Out of scope for this freeze tip:** exception / MutVar / MVar / STM / array
-emitters (W1.10+); JSTG V3 schema beyond `Rep.VOID` (W0.9); mechanical Codegen
+**Out of scope for the original freeze tip:** MutVar / MVar / STM / array
+emitters (W1.11+); JSTG V3 schema beyond `Rep.VOID` (W0.9); mechanical Codegen
 split (**follow-up WP W0.8b** — see §5); oracle / ADR body edits; Makefile
 `check` wiring for `CompilerAbiCheck` (**W0.3-r3**, A8-1 — see §6).
 
@@ -45,11 +49,14 @@ Spec(arity, results, argReps, resultReps, emitter)
   equivalent to `VOID` at Admission/Codegen.
 - Admitted ≡ implemented: only registered Spec rows are supported.
 - Char# is Spec-classified as `WORD` (no separate Char Rep).
-- Inventory pin: `Primops.SPEC_ABI = "ghc-jvm-spec-w0.8"` and
-  `Primops.SPEC_INVENTORY_DIGEST` (SHA-256 over sorted
-  `name|arity|results|argReps|resultReps` lines). Any production-row change is
-  an ABI change requiring a freeze-document revision and a new digest
-  (`Abi.RTS_ABI` precedent).
+- Inventory pin: `Primops.SPEC_ABI = "ghc-jvm-spec-w1.10"` and
+  `Primops.SPEC_INVENTORY_DIGEST`
+  `51d8f8fd0e08cb909b1fdfb1bea6f24d730dc991897fa604c0c5ff26d85dcd00`
+  (SHA-256 over sorted `name|arity|results|argReps|resultReps` lines; 247
+  production rows). Any further production-row change is an ABI change requiring
+  a freeze-document revision and a new digest (`Abi.RTS_ABI` precedent).
+  Call arity for table↔Spec mapping uses the W0.5/W1.10 **saturation rule**
+  (type arity + one `State#` = STG call arity; unboxed-tuple result flattening).
 
 ### 2.1 Bridge from W0.5 generated table (A8-8)
 
@@ -129,12 +136,14 @@ Goal 0024 **W1.10** may add Spec rows with reference and zero-width positions an
 emitters that use `aload`/`astore`. Admission and `primop` already read Spec
 lanes; no second table.
 
-**A8-7:** There is no longer a gate check that every row is word-lane. The
-inventory digest pins today's 240 word-lane rows. When W1.10 adds the first
-reference-lane production row it **must** revise this freeze document and update
-`SPEC_INVENTORY_DIGEST` in the same commit; that is the authorised removal of the
-old word-only-today pin (replaced by the digest). Test-only `__test_*` stubs do
-not affect the digest.
+**A8-7:** There is no longer a gate check that every row is word-lane. W1.10
+landed the first reference-lane / `VOID` production rows and **revised this
+document** with `SPEC_ABI = ghc-jvm-spec-w1.10` and digest
+`51d8f8fd…d85dcd00` (247 rows) in the integration commit — the authorised
+removal of the old word-only-today / `ghc-jvm-spec-w0.8` / 240-row pin.
+Further family WPs (W1.11+) that add production Spec rows must revise this
+freeze and update `SPEC_INVENTORY_DIGEST` in the same commit. Test-only
+`__test_*` stubs do not affect the digest.
 
 **A8-9:** `CompilerAbiCheck.referenceLaneEmitRun` exercises a `__test_*` stub
 end-to-end so Wave 1 does not inherit an untested reference path.
