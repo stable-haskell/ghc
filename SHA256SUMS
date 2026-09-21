@@ -487,10 +487,10 @@ b245db27f05cbaf5de16c2f3b44e3c1370affba6dd6d5dcdb98422d169f30b15  jvm/rts/src/gh
 560349f4366c4103ada417e68d87b84c4558d6456951f1e9196cdeee262f2278  jvm/rts/src/ghcjvm/rts/Info.java
 f3904e080d5c83c753b870ad251f88bab481b160717942c15e3021ad1e3cef06  jvm/rts/src/ghcjvm/rts/Interruptibility.java
 357f78e6c746c11f4b6537565754d47839fe7e16c41b683346952b0056a45965  jvm/rts/src/ghcjvm/rts/Json.java
-262909498c87c2086f0cb4781ba474f0e5872059642d99c72a94f3266ca5d4e0  jvm/rts/src/ghcjvm/rts/Linker.java
-1fbb1555e39b8ae35fbd7075ba733bccfbc22e8eba9e1545ad220a68687aadbb  jvm/rts/src/ghcjvm/rts/Loader.java
+1e53f7881f6bb3edf2ea6dcae20501972836aa5369f799f88ff4c03571b084ef  jvm/rts/src/ghcjvm/rts/Linker.java
+47344b75e7e77c24c6b2af02aa15b05383617abcbde7c61967e51c3e38fb862a  jvm/rts/src/ghcjvm/rts/Loader.java
 e218388118548ba5a1fe9f03186d8ec1f48c3418d5d14b12b9a26f4296b68e58  jvm/rts/src/ghcjvm/rts/MVar.java
-0b97a7dfcdb615ee2428972328d2b4831091785d8915dc5b2163ff2600937ea9  jvm/rts/src/ghcjvm/rts/Main.java
+6a0bab23268100bd34a894d31a57ae260859a878ba391034aaeeb33f4e9ec31a  jvm/rts/src/ghcjvm/rts/Main.java
 4d61e1a065dc16c0486291d1e61576bd5eef13d767b619d7b83dc82a4272562d  jvm/rts/src/ghcjvm/rts/MaskFrame.java
 964e44b7e17bad77531dcfed7ad5ee50459c41b0dbfeaa294f70d46b68178a50  jvm/rts/src/ghcjvm/rts/Message.java
 b29c5380a8b7daa1e3fc1b09c10921407f14c6b535e850cfdcfa2055ba407acb  jvm/rts/src/ghcjvm/rts/MessageBlackHoleWake.java
@@ -530,7 +530,7 @@ a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165  jvm/rts/test/g
 ebb5ddf1e678d7210454d6a7ea74276807b6bfaba99ae7ddf6e66c269dba65eb  jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java
 df6f03705b80cd68f164316348d883371c91b827233137f9c89dbb80825c6eed  jvm/rts/test/ghcjvm/rts/RtsIfaceCheck.java
 cc817cffb054c6c8290b9ea45370bc6394e954fe4079bd6645455d2b7a2970e4  jvm/rts/test/ghcjvm/rts/SchedCheck.java
-ac7d721307f30387b03bfe54398afc2cc60db431214586be1cfba3bf7e5251b7  jvm/rts/test/ghcjvm/rts/SelfCheck.java
+2d872f12a8727a30243d410028a24b86c06ddf3dcf039de2f375754798431b83  jvm/rts/test/ghcjvm/rts/SelfCheck.java
 f58d76eeaaf4c3c6fb9ae290a33806950d55b6baaff437d44169edfd869bee5f  jvm/rts/test/ghcjvm/rts/StmCheck.java
 0c36d70d4365d5ee3daaf735ede218bdbaca6a6ed0a6680f887fed506fa1a59a  jvm/rts/test/ghcjvm/rts/StmTraceDump.java
 78b0e7d7be171f19691fcbfe14be87bcb468ee2b5329b481aeabf97fe321d3ae  nix/bootstrap-tools.json
@@ -684,6 +684,11 @@ ce1a921e947a33a5417111ed222b8868d71e9dcacdaa61794ce086b78e581f32  oracle/0000/ev
 fdcfd47139756823b16ad95ba87307959d795dc1016a77506459ed4b333a9d4f  oracle/0000/evidence/2026-09-22-w0.9-r2-independent-review/REVIEW.md
 83c48ed27bb4142ccb603a91e6911ee7f9e918a929074ce704525cd999215f6b  oracle/0000/evidence/2026-09-22-w0.9-r2-repair/EVIDENCE.md
 67c7ed13ae0c82befd8abf5b88348ab5b6ebbe76e427af630db21b557bb9f8e2  oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md
+70ba6fe48fb3886e1e698eb932da9156227ed75d40820baacf93fe84334c73b2  oracle/0000/evidence/2026-09-22-w1.20-independent-review/REVIEW.md
+0b35b4fd16ac094aea66294c360721e72b2eea12148dc0edeb44004a7d6354c0  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/NOTES.md
+f02cff43a0fe71e0809e93fbc73ab2c20c4c90393e034de0734243b3bf9dfef6  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-after-fix.txt
+d0bbfe58be5d81414087e0057bf381966bffbd70408db9295128509839eb9870  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-before-fix.txt
+db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180  oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json
@@ -9937,7 +9942,7 @@ f8590dc8cf4c8d951fcbe8e75a1f01fdf1bea9517bc8fe7a18cbef0f894fdd1c  tests/e2e/test
 870240e0cb275344c0e0f8cd8dff31f5e050b8ab3dba66dc015b3e4c0a28de6a  tests/e2e/test_jstg_export.py
 f898b440829a2f50e3f423dc66de9ac846753b69cb79abe53a500c88bd8d9b13  tests/e2e/test_litmus.py
 9115174cd40c929d3084857e12474cd9720bb3009e1b0868828a214f4461b36b  tests/e2e/test_profile.py
-44dc35d6d5ef04f45e43f7139379783d6d64986b9169c9f3efc6da5c3cb0dd82  tests/e2e/test_runtime.py
+5bb92b3acef7435cc1554ea381a30013316c81c8def136d896007fab250d49a8  tests/e2e/test_runtime.py
 a1c2fe6bea01448cbce1667c249ab346ce692c7cc8618b9227616820fb0cd0b7  tests/foundation/UNGATED-PROVENANCE.json
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py
 08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f  tests/foundation/fakes/env_probe.py

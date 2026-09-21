@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10271,
+  "file_count": 10276,
   "files": [
     {
       "path": ".envrc",
@@ -2451,13 +2451,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 15962,
-      "sha256": "262909498c87c2086f0cb4781ba474f0e5872059642d99c72a94f3266ca5d4e0"
+      "bytes": 19845,
+      "sha256": "1e53f7881f6bb3edf2ea6dcae20501972836aa5369f799f88ff4c03571b084ef"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 7338,
-      "sha256": "1fbb1555e39b8ae35fbd7075ba733bccfbc22e8eba9e1545ad220a68687aadbb"
+      "bytes": 8891,
+      "sha256": "47344b75e7e77c24c6b2af02aa15b05383617abcbde7c61967e51c3e38fb862a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
@@ -2466,8 +2466,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
-      "bytes": 4739,
-      "sha256": "0b97a7dfcdb615ee2428972328d2b4831091785d8915dc5b2163ff2600937ea9"
+      "bytes": 5563,
+      "sha256": "6a0bab23268100bd34a894d31a57ae260859a878ba391034aaeeb33f4e9ec31a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
@@ -2666,8 +2666,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 29564,
-      "sha256": "ac7d721307f30387b03bfe54398afc2cc60db431214586be1cfba3bf7e5251b7"
+      "bytes": 41797,
+      "sha256": "2d872f12a8727a30243d410028a24b86c06ddf3dcf039de2f375754798431b83"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -3433,6 +3433,31 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md",
       "bytes": 1146,
       "sha256": "67c7ed13ae0c82befd8abf5b88348ab5b6ebbe76e427af630db21b557bb9f8e2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-independent-review/REVIEW.md",
+      "bytes": 17834,
+      "sha256": "70ba6fe48fb3886e1e698eb932da9156227ed75d40820baacf93fe84334c73b2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/NOTES.md",
+      "bytes": 760,
+      "sha256": "0b35b4fd16ac094aea66294c360721e72b2eea12148dc0edeb44004a7d6354c0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-after-fix.txt",
+      "bytes": 4363,
+      "sha256": "f02cff43a0fe71e0809e93fbc73ab2c20c4c90393e034de0734243b3bf9dfef6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-before-fix.txt",
+      "bytes": 3147,
+      "sha256": "d0bbfe58be5d81414087e0057bf381966bffbd70408db9295128509839eb9870"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md",
+      "bytes": 1155,
+      "sha256": "db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -49701,8 +49726,8 @@
     },
     {
       "path": "tests/e2e/test_runtime.py",
-      "bytes": 2447,
-      "sha256": "44dc35d6d5ef04f45e43f7139379783d6d64986b9169c9f3efc6da5c3cb0dd82"
+      "bytes": 2965,
+      "sha256": "5bb92b3acef7435cc1554ea381a30013316c81c8def136d896007fab250d49a8"
     },
     {
       "path": "tests/foundation/UNGATED-PROVENANCE.json",
