@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10095,
+  "file_count": 10096,
   "files": [
     {
       "path": ".envrc",
@@ -2758,6 +2758,11 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt",
       "bytes": 742,
       "sha256": "c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-goal0000-timing/NOTES.md",
+      "bytes": 1189,
+      "sha256": "8d591815e5e7a2e47fb797ea749abddf01706e55b8cf9738a3559528b75c2948"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md",
@@ -49071,8 +49076,8 @@
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
-      "bytes": 10427,
-      "sha256": "f4bf57337e66e1217a5988e1a3b748188b162a791a4c0f9c2eef6d2027fd599d"
+      "bytes": 10642,
+      "sha256": "7e14fc86a32cda11451d1572e543d28c923d3f33737cf001b6164169675d9d58"
     },
     {
       "path": "tests/goal0000/test_pap_unsafe_sharing_env.py",

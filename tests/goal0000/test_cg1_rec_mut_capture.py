@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -116,6 +117,7 @@ class RecursiveEscapingFun(unittest.TestCase):
     def test_builds_verifies_matches_native_and_emits_seal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
+            t0 = time.perf_counter()
             for name, fixture in FIXTURES:
                 hs = fixture / f"{name}.hs"
                 args = (fixture / "ARGS").read_text(encoding="utf-8").strip()
@@ -191,6 +193,11 @@ class RecursiveEscapingFun(unittest.TestCase):
                             encoding="utf-8"
                         )
                         self.assertEqual(run.stdout, expected)
+            print(
+                f"goal0000-seal-wall-s={time.perf_counter() - t0:.3f}",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 class SealOrder(unittest.TestCase):
