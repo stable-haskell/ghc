@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10836,
+  "file_count": 10901,
   "files": [
     {
       "path": ".envrc",
@@ -5846,6 +5846,331 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.13-bytearray-r4/mutants/bytearray__word64-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/RECORD.md",
+      "bytes": 1092,
+      "sha256": "4db461a58317f904bab7e18903c4bd179b2dd1ac85bcd4bad96f5cf4a0ebe384"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__cas-ignore-expected.log",
+      "bytes": 10446,
+      "sha256": "a178d9912134ab82f187054844cc8e1cd9f78a7914847eb56b743fc8d5590886"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__cas-ignore-expected.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__casArr-fail-returns-expected.log",
+      "bytes": 10459,
+      "sha256": "21e60d6b5854e61017e3ca49682798b3a9decfad449197860ebec4d0582cc04f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__casArr-fail-returns-expected.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__collapse-indices.log",
+      "bytes": 10489,
+      "sha256": "dd8cb4e594c67ac670fab5c2e90b280edefc03fb5c4575ef20ece17f19364a68"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__collapse-indices.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__copyTo-forward-overlap.log",
+      "bytes": 10449,
+      "sha256": "5a4c169419bf6abfc21556efc280da79be6b4890334fa8abbd143dc345b7284b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__copyTo-forward-overlap.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word16-be.log",
+      "bytes": 9045,
+      "sha256": "dfb0d6e6456b78ad613788e0fbf5249b70b70ae5057a8ba0000a388dfee3c351"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word16-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word16-scaled-off.log",
+      "bytes": 9049,
+      "sha256": "b7b6bd4abda443843b8be1e830f926ce4d123e3f79e19c1c5b65486646bc648f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word16-scaled-off.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word32-be.log",
+      "bytes": 9047,
+      "sha256": "bd4321d9ed2659e849a8d22c5bf08c35cfabb3b945e76daa579765fc33087a21"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__as-word32-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__char-4byte.log",
+      "bytes": 9045,
+      "sha256": "c53b91e67924b0951312c6258dcadb519335961b188fd5e26eafc97d78547a65"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__char-4byte.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-bo-uses-ao.log",
+      "bytes": 9055,
+      "sha256": "0eaae3b191b459511f0ce332a136add354216bc2a0c5f178b0f6ee9fb95a76b9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-bo-uses-ao.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-ignore-off.log",
+      "bytes": 9057,
+      "sha256": "73d51da3cf03cadf217cce3302313ec8a5e875481e8358cd97191a2900ec88dc"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-ignore-off.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-len-plus1.log",
+      "bytes": 9056,
+      "sha256": "d8bbc2690102214c58aa5f2e56ff3c8276bbfe21e102e92d8ca9bb1909092ed9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-len-plus1.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-signed.log",
+      "bytes": 9051,
+      "sha256": "dc2e998239c5a82a8b003208a4db930c13a3cdc174cd7fa38405c2c802f78e79"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__compare-signed.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__double-noop.log",
+      "bytes": 9046,
+      "sha256": "91d6dab3358e1a19d89e3a3a9799e92afc3f9e836da3061e9267afebd7c0f173"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__double-noop.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-noop.log",
+      "bytes": 9045,
+      "sha256": "e7f7014a11679d29381252af8f1b08c115f96c63090ae20c8ed1e93e19a1bab7"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-noop.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-width-2.log",
+      "bytes": 9048,
+      "sha256": "b3e2d20b6f6b03ed269241fe04ca56b69d2990a3031a9aca0547622463e379d6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-width-2.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-width-8.log",
+      "bytes": 9048,
+      "sha256": "53dc67c2668a06581c194fc18f99a469d572973ca595c600974ba420c8597e18"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__float-width-8.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-be-sym.log",
+      "bytes": 9045,
+      "sha256": "97255fff4dedd9908f9977d1577b3ea835e6e2420ab0ad4cac78f4d76885c5f8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-be-sym.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-be.log",
+      "bytes": 9041,
+      "sha256": "305ef204de5eb3cf1a2896939171a41bf6f84f5a1978d3ab18862838af08dd7a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-width-4-sym.log",
+      "bytes": 9050,
+      "sha256": "ccf6e54c8349f5132ae09237fc59e6fafa2439005a7eaa72537d13fd6df856a9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-width-4-sym.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-width-4.log",
+      "bytes": 9046,
+      "sha256": "09c5734a47cfe3718e63af7cf779ac4e656c376f4e6fb175ce5700c73ba17668"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int-width-4.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int16-be.log",
+      "bytes": 9043,
+      "sha256": "36fc49b3f33a82587fdce1a5a60c508b254aac1bc0bde5efa6ad390a0ecbfb68"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int16-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int16-width-1.log",
+      "bytes": 9048,
+      "sha256": "f03f6b7dbadbca5003a6af54ed336cc7de5a512d2bddb8e54ca2bf9ba4f1b06c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int16-width-1.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int32-width-2.log",
+      "bytes": 9048,
+      "sha256": "8cb831774b4a6bfbeeb2238d53e091f60cbcbf557f36067c890ba4b0a613fe40"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__int32-width-2.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-be-sym.log",
+      "bytes": 9046,
+      "sha256": "9383d097b8c4a104573bddc8493be870e4e4332a248a7239477409f858dfaac0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-be-sym.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-be.log",
+      "bytes": 9042,
+      "sha256": "3e63bd8ea210921f7fcba8ab9eba7f5b1999c62255412d0336f8500e2670182a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-width-4-sym.log",
+      "bytes": 9051,
+      "sha256": "d44b1beec8e61471132d89356e9c3abd2a4c74637ddf34f84d92f785d02b906c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-width-4-sym.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-width-4.log",
+      "bytes": 9047,
+      "sha256": "bb70fa2aa641cb72cb5e6de3505b3dab9f0519ac468bb14faefede0d8e4a93dd"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word-width-4.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word16-width-1.log",
+      "bytes": 9049,
+      "sha256": "53a3fd2667607623ae899d7cc70fd5f57df0842e13c429ec5c283e471d6e83a4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word16-width-1.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word64-be-sym.log",
+      "bytes": 9048,
+      "sha256": "06311fbb08943cb984080bac8bd15cc6ec928accc5f3d86641b91195a71628d4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word64-be-sym.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word64-be.log",
+      "bytes": 9044,
+      "sha256": "3034f34dd52457c94d6edfe70df9418caa1c71b286bd12181a6ec5896f0dcd59"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/bytearray__word64-be.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/compiler-abi.log",
+      "bytes": 21624,
+      "sha256": "01d32fe5b732ed8e59e81cc4f5b2316cc1506f754144c30325d5be247819f807"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/conformance-mutation-check.log",
+      "bytes": 2659,
+      "sha256": "ba54f79e9029800139188a7d48921a97940b8e6db16f30a6471f69cb12e6aee0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/numeric__quotrem-swap-results.log",
+      "bytes": 4782,
+      "sha256": "8bed4cfe6d1881bdf193f46d37109df31eef8949c3d3a587d15d07897e1a2c16"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/numeric__quotrem-swap-results.rc",
       "bytes": 2,
       "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
     },
