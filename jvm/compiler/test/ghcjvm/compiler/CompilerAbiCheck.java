@@ -285,35 +285,25 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * A8T-2: a foreign OpE on the production {@link Admission} path must not call
-   * {@link Primops#spec(String)} (unchecked throw). Behavioural — not a source grep.
-   * No Features/Admission test-injection seam: {@code ffi} is unsupported, so
-   * {@code needFeature} refuses with a foreign/ffi message without consulting Spec.
+   * A8T-2 structural proof: every {@code Primops.spec(} in the OpE arm must sit
+   * inside {@code case "primop"} (total scan — not only the first occurrence).
+   *
+   * <p>A behavioural foreign→Spec proof is <b>impossible</b> until {@code ffi}
+   * enters {@link Features#SUPPORTED}: today {@code needFeature("ffi")} refuses
+   * first, so an injected bare {@code Primops.spec} after the OpE switch would
+   * never run. The WP that admits {@code ffi} into {@code Features.SUPPORTED}
+   * (foreign-call family; not W1.10) must replace this structural scan with a
+   * behavioural test that reaches Spec on a foreign OpE.
    */
   private static void a8t2ForeignDoesNotCallPrimopsSpec() {
-    try {
-      Op foreign = new Op("foreign", "malloc", null, null, null, null, null);
-      OpE body = new OpE(foreign, List.of(), List.of(Rep.LIFTED));
-      Bind bind = opBody(body, List.of());
-      Doc doc = doc(bind);
-      Verdict v = new Admission(Map.of("M", doc)).admitBind(doc, bind);
-      check("A8T-2: foreign does not throw Primops.spec",
-          v.refusal() != null
-              && (v.refusal().contains("foreign") || v.refusal().contains("ffi")),
-          "refusal=" + v.refusal());
-      // Also structural guard: Spec call lives inside case primop only.
-      a8t2SpecOnlyInsidePrimopCase();
-    } catch (IllegalArgumentException e) {
-      check("A8T-2: foreign does not throw Primops.spec",
-          false, "unchecked: " + e.getMessage());
-    } catch (Throwable t) {
-      check("A8T-2: foreign does not throw Primops.spec",
-          !String.valueOf(t.getMessage()).contains("unsupported primop"),
-          t.toString());
-    }
+    a8t2SpecOnlyInsidePrimopCase();
   }
 
-  /** Structural backup: every Primops.spec in the OpE arm is after case "primop". */
+  /**
+   * Structural backup (X10R3-A): <em>every</em> {@code Primops.spec(} in the OpE
+   * arm is after {@code case "primop"} — a later Spec in {@code case "foreign"}
+   * (or any non-primop arm) must go red even when an earlier primop Spec exists.
+   */
   private static void a8t2SpecOnlyInsidePrimopCase() {
     Path src = admissionSourcePath();
     if (src == null) {
@@ -330,10 +320,31 @@ public final class CompilerAbiCheck {
       }
       String region = text.substring(ope, caseE);
       int primopCase = region.indexOf("case \"primop\"");
-      int firstSpec = region.indexOf("Primops.spec(");
-      check("A8T-2: Primops.spec only after case primop",
-          firstSpec > primopCase,
-          "primopCase=" + primopCase + " firstSpec=" + firstSpec);
+      check("A8T-2: case primop located", primopCase >= 0, "primopCase=" + primopCase);
+      if (primopCase < 0) {
+        return;
+      }
+      int from = 0;
+      int n = 0;
+      boolean allInside = true;
+      int badAt = -1;
+      while (true) {
+        int spec = region.indexOf("Primops.spec(", from);
+        if (spec < 0) {
+          break;
+        }
+        n++;
+        if (spec <= primopCase) {
+          allInside = false;
+          badAt = spec;
+          break;
+        }
+        from = spec + 1;
+      }
+      check("A8T-2: at least one Primops.spec in OpE", n > 0, "count=" + n);
+      check("A8T-2: every Primops.spec after case primop",
+          allInside,
+          "primopCase=" + primopCase + " badAt=" + badAt + " count=" + n);
     } catch (Exception e) {
       check("A8T-2: Admission.java structure", false, e.toString());
     }
