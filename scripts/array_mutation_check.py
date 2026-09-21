@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Apply W1.12 array RTS mutants in scratch exports and assert RED.
 
-Each patch under scripts/array_mutations/<name>.patch is applied into
+MemCheck-only patches under scripts/array_mutations/<name>.patch (AT-1 labelled).
+Corpus value-kill mutants live under conformance/mutants/array/.
+Each MemCheck patch is applied into
 BUILD_ROOT/mutants/array-<name>, built with host javac, and run against
 ghcjvm.rts.MemCheck. The named FAIL needle must appear (or the process must
 exit non-zero with a frozen/IllegalStateException for the write-trap mutant)
@@ -23,11 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # name -> substring that must appear in FAIL / fault output
 MUTANTS: dict[str, str] = {
+    # AT-1: MemCheck-only (corpus faults, not value DIFFERENT). Corpus kills live
+    # under conformance/mutants/array/ + make conformance-mutation-check.
     "ignore-init": "FAIL arr-newFilled-init",
-    "collapse-indices": "FAIL arr-index-distinct",
-    "copyTo-forward-overlap": "FAIL arr-copyTo-overlap-fwd",
     "unsafeFreeze-write-trap": "frozen",
-    "cas-ignore-expected": "FAIL arr-cas-identity-fail",
 }
 
 

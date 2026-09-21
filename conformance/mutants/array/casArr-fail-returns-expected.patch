@@ -1,0 +1,14 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+@@ -940,7 +940,10 @@
+       cb.if_acmpeq(ok);
+       cb.lconst_1();
+       cb.lstore(r[0]);
+-      cb.astore(r[1]);
++      // MUTANT: failure path returns expected instead of actual CAX result
++      cb.pop();
++      cb.aload(a[2]);
++      cb.astore(r[1]);
+       cb.goto_(done);
+       cb.labelBinding(ok);
+       cb.pop();

@@ -1,0 +1,8 @@
+AT1_CM_START 2026-09-23T09:10:53Z tip=c3322823 frontend=ok
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.12-r3-integrate' is dirty
+### conformance-mutation array/cas-ignore-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/casArr-fail-returns-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/collapse-indices -> rc=1 same=2 DIFFERENT=12 RED-ok
+### conformance-mutation array/copyTo-forward-overlap -> rc=1 same=12 DIFFERENT=2 RED-ok
+conformance-mutation-check: 4 mutants RED-ok
+AT1_CM_EXIT:0

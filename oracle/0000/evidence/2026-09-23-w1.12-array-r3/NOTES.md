@@ -34,23 +34,31 @@ corpus → RTS → Spec → wire/mutants.
 
 All transcripts tool-written (no `note` / `repaired_at`); `rts=threaded`.
 
-## AS-1 — named mutants RED (replayable)
+## AS-1 / AT-1 — named mutants RED (replayable)
 
-Patches under `scripts/array_mutations/`; runner
-`scripts/array_mutation_check.py`; target `make array-mutation-check`.
-Each log ends with a real `exit=<rc>` (non-zero). MemCheck needles prove RED.
+### Corpus kills (`conformance/mutants/array/` + `make conformance-mutation-check FEATURE=array`)
+
+| Mutant | Defect | Kill channel |
+|---|---|---|
+| cas-ignore-expected | CAS ignores expected; always stores update | check-jvm DIFFERENT + exit=1 |
+| collapse-indices | read/write always slot 0 | check-jvm DIFFERENT + exit=1 |
+| copyTo-forward-overlap | element loop instead of memmove | check-jvm DIFFERENT + exit=1 |
+| casArr-fail-returns-expected | casArr failure path returns expected | check-jvm DIFFERENT + exit=1 |
+
+Committed CM log: `oracle/0000/evidence/2026-09-23-w1.12-array-r3/at1-conformance-mutation-check.log`.
+
+### MemCheck-only (crash corpus; not CM value kills — labelled AT-1)
+
+Patches under `scripts/array_mutations/`; runner `scripts/array_mutation_check.py`;
+target `make array-mutation-check`. Do **not** claim corpus/CM kills for these.
 
 | Mutant | Defect | Needle |
 |---|---|---|
-| ignore-init | `newFilled` skips init fill | `FAIL arr-newFilled-init` |
-| collapse-indices | read/write always slot 0 | `FAIL arr-index-distinct` |
-| copyTo-forward-overlap | element loop instead of memmove | `FAIL arr-copyTo-overlap-fwd` |
+| ignore-init | `newFilled` skips init fill → NPE / fault | `FAIL arr-newFilled-init` |
 | unsafeFreeze-write-trap | write throws when frozen | `frozen` |
-| cas-ignore-expected | CAS ignores expected; always stores update | `FAIL arr-cas-identity-fail` |
 
 **Replaced** vacuous `cas-value-equality` (`equals`-based CAX is identity on
-closures without `equals` override → all-`same` under ArrayCasIdentity). The
-replacement is catchable by MemCheck and by the corpus fingerprint.
+closures without `equals` override → all-`same` under ArrayCasIdentity).
 
 ## AR-7 / AS-6 — loud out-of-int sizes/indices
 
@@ -73,3 +81,13 @@ Array-family emitters use `Math.toIntExact` (no silent `l2i`).
 5. AR-9 bridge note in TEST.toml.
 6. AR-10 comment fix.
 7. Remaining 14 Array/SmallArray primops.
+
+## AT-1 CM summary (quoted from target)
+
+```
+### conformance-mutation array/cas-ignore-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/casArr-fail-returns-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/collapse-indices -> rc=1 same=2 DIFFERENT=12 RED-ok
+### conformance-mutation array/copyTo-forward-overlap -> rc=1 same=12 DIFFERENT=2 RED-ok
+conformance-mutation-check: 4 mutants RED-ok
+```
