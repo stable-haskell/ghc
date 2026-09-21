@@ -74,10 +74,15 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             self.assertTrue(precious.exists(), "followed symlink and deleted target")
 
     def test_nonsymlink_auto_entry_is_skipped_and_clean_continues(self) -> None:
-        """I2-12: a stray non-symlink must not brick clean.
+        """I2-12 / I4-9: a stray non-symlink is skipped and clean continues.
 
-        Predecessor failure is this behaviour, not a missing module: the
-        parent refuses the whole run and leaves the disposable directory.
+        The expected outcome was inverted on purpose. Parent ``acebed8e``
+        refuses the whole run (exit 2, victim left in place) because
+        ``os.readlink`` on a regular file raises ``EINVAL``. This test
+        expects exit 0, a skip warning, and the disposable directory
+        deleted. That is the specified behaviour for a regular file that
+        cannot name a path under ``.cache``, recorded so a green result is
+        not read as the old fail-closed outcome.
         """
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / "repo"

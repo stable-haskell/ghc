@@ -2786,8 +2786,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/NOTES.md",
-      "bytes": 733,
-      "sha256": "8a7833b2256c9a1bdb715a80ce3a83b8543d0810bafe5c69b1ef6c1cd576d1be"
+      "bytes": 1072,
+      "sha256": "e02b5886bf7b854e9676fc542b4c9f0ea3a5fdc23468ca8c9eec4b640d931d4d"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/parent-fail.txt",
@@ -48966,8 +48966,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 10175,
-      "sha256": "cefc3357afc075ef3e8df1dfc3b65afe904a6e38f0104d300799c7682b38b0df"
+      "bytes": 10525,
+      "sha256": "9cee9ee128569777660ccec8d556bdf56c1f0fe3bd26bb62ac6c56c452ee5e82"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",

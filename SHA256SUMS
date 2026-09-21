@@ -554,7 +554,7 @@ df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/ev
 c9dde7794c6fffb5d845da7c4220434041977455c7d62590e4379053ccb9fc52  oracle/0000/evidence/2026-09-21-review-1334-infra2-in1/fixed-pass.txt
 8d591815e5e7a2e47fb797ea749abddf01706e55b8cf9738a3559528b75c2948  oracle/0000/evidence/2026-09-21-review-1334-infra3-goal0000-timing/NOTES.md
 35d0dd8616cfa7e64c80e5aaee267f101d8de68f9cc9d5899c514253194989fc  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-13/NOTES.md
-8a7833b2256c9a1bdb715a80ce3a83b8543d0810bafe5c69b1ef6c1cd576d1be  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/NOTES.md
+e02b5886bf7b854e9676fc542b4c9f0ea3a5fdc23468ca8c9eec4b640d931d4d  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/NOTES.md
 cdb3f9e27ebbd515c7b5fa1d4b6bc4e755186bba3124c45438340c33f65afa05  oracle/0000/evidence/2026-09-21-review-1334-infra3-i2-14/parent-fail.txt
 36e0ae955577950653aa9afd388424219b56c1d89599fa354c2647deff3aa6c2  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/NOTES.md
 72d9f4af063f19bede8d25bec32cf9983e11ebeadf715e68ab4cf16f898d813e  oracle/0000/evidence/2026-09-21-review-1334-infra3-i3-4/mutation-fail-field-stores.txt
@@ -9790,7 +9790,7 @@ a1c2fe6bea01448cbce1667c249ab346ce692c7cc8618b9227616820fb0cd0b7  tests/foundati
 1bbcef8e738773efd4f23473c758e8faed75640a624d549c21dceac8d8806766  tests/foundation/fakes/success.py
 2e9927c3e0c5a4ba930d3c0d0555895576d51683fb0411ba0f9d60aefebee70b  tests/foundation/fakes/wrong_identity.py
 09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff  tests/foundation/test_0001_contract.py
-cefc3357afc075ef3e8df1dfc3b65afe904a6e38f0104d300799c7682b38b0df  tests/foundation/test_cache_gcroots_clean.py
+9cee9ee128569777660ccec8d556bdf56c1f0fe3bd26bb62ac6c56c452ee5e82  tests/foundation/test_cache_gcroots_clean.py
 53383e01c3212ac4b19d055e314e302609a2c15de20474e210ddcf88336fbd4c  tests/foundation/test_compare_spike_artifacts.py
 eb3c1cd4b0817192de5ec130d71a94f8590b32901367a519d9254eb03fa076e3  tests/foundation/test_corpus_observed_frozen.py
 935514fe591a72ca26ccf5bc4875a211563bd9d4d7407147885c987c6d22ff59  tests/foundation/test_document_arithmetic.py
