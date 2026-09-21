@@ -128,122 +128,25 @@ UNIMPLEMENTED = [
     "copySmallArray#",
     "cloneSmallArray#",
     "thawSmallArray#",
-    "newByteArray#",
-    "newPinnedByteArray#",
-    "newAlignedPinnedByteArray#",
-    "isMutableByteArrayPinned#",
-    "isByteArrayPinned#",
-    "isByteArrayWeaklyPinned#",
-    "isMutableByteArrayWeaklyPinned#",
     "byteArrayContents#",
     "mutableByteArrayContents#",
-    "shrinkMutableByteArray#",
-    "resizeMutableByteArray#",
-    "unsafeFreezeByteArray#",
-    "unsafeThawByteArray#",
-    "sizeofByteArray#",
-    "sizeofMutableByteArray#",
-    "getSizeofMutableByteArray#",
-    "indexCharArray#",
-    "indexWideCharArray#",
-    "indexIntArray#",
-    "indexWordArray#",
     "indexAddrArray#",
-    "indexFloatArray#",
-    "indexDoubleArray#",
     "indexStablePtrArray#",
-    "indexInt8Array#",
-    "indexWord8Array#",
-    "indexInt16Array#",
-    "indexWord16Array#",
-    "indexInt32Array#",
-    "indexWord32Array#",
-    "indexInt64Array#",
-    "indexWord64Array#",
-    "indexWord8ArrayAsChar#",
-    "indexWord8ArrayAsWideChar#",
-    "indexWord8ArrayAsInt#",
-    "indexWord8ArrayAsWord#",
     "indexWord8ArrayAsAddr#",
-    "indexWord8ArrayAsFloat#",
-    "indexWord8ArrayAsDouble#",
     "indexWord8ArrayAsStablePtr#",
-    "indexWord8ArrayAsInt16#",
-    "indexWord8ArrayAsWord16#",
-    "indexWord8ArrayAsInt32#",
-    "indexWord8ArrayAsWord32#",
-    "indexWord8ArrayAsInt64#",
-    "indexWord8ArrayAsWord64#",
-    "readCharArray#",
-    "readWideCharArray#",
-    "readIntArray#",
-    "readWordArray#",
     "readAddrArray#",
-    "readFloatArray#",
-    "readDoubleArray#",
     "readStablePtrArray#",
-    "readInt8Array#",
-    "readWord8Array#",
-    "readInt16Array#",
-    "readWord16Array#",
-    "readInt32Array#",
-    "readWord32Array#",
-    "readInt64Array#",
-    "readWord64Array#",
-    "readWord8ArrayAsChar#",
-    "readWord8ArrayAsWideChar#",
-    "readWord8ArrayAsInt#",
-    "readWord8ArrayAsWord#",
     "readWord8ArrayAsAddr#",
-    "readWord8ArrayAsFloat#",
-    "readWord8ArrayAsDouble#",
     "readWord8ArrayAsStablePtr#",
-    "readWord8ArrayAsInt16#",
-    "readWord8ArrayAsWord16#",
-    "readWord8ArrayAsInt32#",
-    "readWord8ArrayAsWord32#",
-    "readWord8ArrayAsInt64#",
-    "readWord8ArrayAsWord64#",
-    "writeCharArray#",
-    "writeWideCharArray#",
-    "writeIntArray#",
-    "writeWordArray#",
     "writeAddrArray#",
-    "writeFloatArray#",
-    "writeDoubleArray#",
     "writeStablePtrArray#",
-    "writeInt8Array#",
-    "writeWord8Array#",
-    "writeInt16Array#",
-    "writeWord16Array#",
-    "writeInt32Array#",
-    "writeWord32Array#",
-    "writeInt64Array#",
-    "writeWord64Array#",
-    "writeWord8ArrayAsChar#",
-    "writeWord8ArrayAsWideChar#",
-    "writeWord8ArrayAsInt#",
-    "writeWord8ArrayAsWord#",
     "writeWord8ArrayAsAddr#",
-    "writeWord8ArrayAsFloat#",
-    "writeWord8ArrayAsDouble#",
     "writeWord8ArrayAsStablePtr#",
-    "writeWord8ArrayAsInt16#",
-    "writeWord8ArrayAsWord16#",
-    "writeWord8ArrayAsInt32#",
-    "writeWord8ArrayAsWord32#",
-    "writeWord8ArrayAsInt64#",
-    "writeWord8ArrayAsWord64#",
-    "compareByteArrays#",
-    "copyByteArray#",
-    "copyMutableByteArray#",
-    "copyMutableByteArrayNonOverlapping#",
     "copyByteArrayToAddr#",
     "copyMutableByteArrayToAddr#",
     "copyAddrToByteArray#",
     "copyAddrToAddr#",
     "copyAddrToAddrNonOverlapping#",
-    "setByteArray#",
     "setAddrRange#",
     "atomicReadIntArray#",
     "atomicWriteIntArray#",
@@ -517,7 +420,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 500)
+        self.assertEqual(len(UNIMPLEMENTED), 403)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -1215,48 +1118,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_newByteArray_(self) -> None:
-        self.fail(
-            'primop newByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newPinnedByteArray_(self) -> None:
-        self.fail(
-            'primop newPinnedByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newAlignedPinnedByteArray_(self) -> None:
-        self.fail(
-            'primop newAlignedPinnedByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isMutableByteArrayPinned_(self) -> None:
-        self.fail(
-            'primop isMutableByteArrayPinned# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isByteArrayPinned_(self) -> None:
-        self.fail(
-            'primop isByteArrayPinned# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isByteArrayWeaklyPinned_(self) -> None:
-        self.fail(
-            'primop isByteArrayWeaklyPinned# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isMutableByteArrayWeaklyPinned_(self) -> None:
-        self.fail(
-            'primop isMutableByteArrayWeaklyPinned# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_byteArrayContents_(self) -> None:
         self.fail(
             'primop byteArrayContents# still lacks differential evidence; '
@@ -1269,87 +1130,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_shrinkMutableByteArray_(self) -> None:
-        self.fail(
-            'primop shrinkMutableByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_resizeMutableByteArray_(self) -> None:
-        self.fail(
-            'primop resizeMutableByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeFreezeByteArray_(self) -> None:
-        self.fail(
-            'primop unsafeFreezeByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_unsafeThawByteArray_(self) -> None:
-        self.fail(
-            'primop unsafeThawByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sizeofByteArray_(self) -> None:
-        self.fail(
-            'primop sizeofByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_sizeofMutableByteArray_(self) -> None:
-        self.fail(
-            'primop sizeofMutableByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_getSizeofMutableByteArray_(self) -> None:
-        self.fail(
-            'primop getSizeofMutableByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexCharArray_(self) -> None:
-        self.fail(
-            'primop indexCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWideCharArray_(self) -> None:
-        self.fail(
-            'primop indexWideCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexIntArray_(self) -> None:
-        self.fail(
-            'primop indexIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWordArray_(self) -> None:
-        self.fail(
-            'primop indexWordArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexAddrArray_(self) -> None:
         self.fail(
             'primop indexAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexFloatArray_(self) -> None:
-        self.fail(
-            'primop indexFloatArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexDoubleArray_(self) -> None:
-        self.fail(
-            'primop indexDoubleArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1359,93 +1142,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexInt8Array_(self) -> None:
-        self.fail(
-            'primop indexInt8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8Array_(self) -> None:
-        self.fail(
-            'primop indexWord8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexInt16Array_(self) -> None:
-        self.fail(
-            'primop indexInt16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord16Array_(self) -> None:
-        self.fail(
-            'primop indexWord16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexInt32Array_(self) -> None:
-        self.fail(
-            'primop indexInt32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord32Array_(self) -> None:
-        self.fail(
-            'primop indexWord32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexInt64Array_(self) -> None:
-        self.fail(
-            'primop indexInt64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord64Array_(self) -> None:
-        self.fail(
-            'primop indexWord64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsChar_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsWideChar_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsInt_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsInt# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsWord_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsWord# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_indexWord8ArrayAsAddr_(self) -> None:
         self.fail(
             'primop indexWord8ArrayAsAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsFloat_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsDouble_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsDouble# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1455,81 +1154,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_indexWord8ArrayAsInt16_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsInt16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsWord16_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsInt32_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsWord32_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsWord32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsInt64_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsInt64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_indexWord8ArrayAsWord64_(self) -> None:
-        self.fail(
-            'primop indexWord8ArrayAsWord64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readCharArray_(self) -> None:
-        self.fail(
-            'primop readCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWideCharArray_(self) -> None:
-        self.fail(
-            'primop readWideCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readIntArray_(self) -> None:
-        self.fail(
-            'primop readIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWordArray_(self) -> None:
-        self.fail(
-            'primop readWordArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readAddrArray_(self) -> None:
         self.fail(
             'primop readAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readFloatArray_(self) -> None:
-        self.fail(
-            'primop readFloatArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readDoubleArray_(self) -> None:
-        self.fail(
-            'primop readDoubleArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1539,93 +1166,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readInt8Array_(self) -> None:
-        self.fail(
-            'primop readInt8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8Array_(self) -> None:
-        self.fail(
-            'primop readWord8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readInt16Array_(self) -> None:
-        self.fail(
-            'primop readInt16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord16Array_(self) -> None:
-        self.fail(
-            'primop readWord16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readInt32Array_(self) -> None:
-        self.fail(
-            'primop readInt32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord32Array_(self) -> None:
-        self.fail(
-            'primop readWord32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readInt64Array_(self) -> None:
-        self.fail(
-            'primop readInt64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord64Array_(self) -> None:
-        self.fail(
-            'primop readWord64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsChar_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsWideChar_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsInt_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsInt# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsWord_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsWord# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_readWord8ArrayAsAddr_(self) -> None:
         self.fail(
             'primop readWord8ArrayAsAddr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsFloat_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsDouble_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsDouble# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1635,81 +1178,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_readWord8ArrayAsInt16_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsInt16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsWord16_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsInt32_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsWord32_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsWord32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsInt64_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsInt64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readWord8ArrayAsWord64_(self) -> None:
-        self.fail(
-            'primop readWord8ArrayAsWord64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeCharArray_(self) -> None:
-        self.fail(
-            'primop writeCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWideCharArray_(self) -> None:
-        self.fail(
-            'primop writeWideCharArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeIntArray_(self) -> None:
-        self.fail(
-            'primop writeIntArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWordArray_(self) -> None:
-        self.fail(
-            'primop writeWordArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeAddrArray_(self) -> None:
         self.fail(
             'primop writeAddrArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeFloatArray_(self) -> None:
-        self.fail(
-            'primop writeFloatArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeDoubleArray_(self) -> None:
-        self.fail(
-            'primop writeDoubleArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1719,159 +1190,15 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeInt8Array_(self) -> None:
-        self.fail(
-            'primop writeInt8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8Array_(self) -> None:
-        self.fail(
-            'primop writeWord8Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeInt16Array_(self) -> None:
-        self.fail(
-            'primop writeInt16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord16Array_(self) -> None:
-        self.fail(
-            'primop writeWord16Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeInt32Array_(self) -> None:
-        self.fail(
-            'primop writeInt32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord32Array_(self) -> None:
-        self.fail(
-            'primop writeWord32Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeInt64Array_(self) -> None:
-        self.fail(
-            'primop writeInt64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord64Array_(self) -> None:
-        self.fail(
-            'primop writeWord64Array# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsChar_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsWideChar_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsWideChar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsInt_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsInt# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsWord_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsWord# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeWord8ArrayAsAddr_(self) -> None:
         self.fail(
             'primop writeWord8ArrayAsAddr# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_writeWord8ArrayAsFloat_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsFloat# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsDouble_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsDouble# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_writeWord8ArrayAsStablePtr_(self) -> None:
         self.fail(
             'primop writeWord8ArrayAsStablePtr# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsInt16_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsInt16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsWord16_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsWord16# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsInt32_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsInt32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsWord32_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsWord32# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsInt64_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsInt64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeWord8ArrayAsWord64_(self) -> None:
-        self.fail(
-            'primop writeWord8ArrayAsWord64# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_compareByteArrays_(self) -> None:
-        self.fail(
-            'primop compareByteArrays# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyByteArray_(self) -> None:
-        self.fail(
-            'primop copyByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyMutableByteArray_(self) -> None:
-        self.fail(
-            'primop copyMutableByteArray# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_copyMutableByteArrayNonOverlapping_(self) -> None:
-        self.fail(
-            'primop copyMutableByteArrayNonOverlapping# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -1902,12 +1229,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_copyAddrToAddrNonOverlapping_(self) -> None:
         self.fail(
             'primop copyAddrToAddrNonOverlapping# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_setByteArray_(self) -> None:
-        self.fail(
-            'primop setByteArray# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

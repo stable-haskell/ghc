@@ -93,7 +93,7 @@ public final class CompilerAbiCheck {
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         "got " + Primops.inventoryDigest());
-    check("spec: 265 production rows", names.size() == 265, "got " + names.size());
+    check("spec: 362 production rows", names.size() == 362, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
@@ -156,8 +156,8 @@ public final class CompilerAbiCheck {
           fromPrimops.add(n);
         }
       }
-      check("AR-6 names gate: count 265",
-          fromFile.size() == 265 && fromPrimops.size() == 265 && fromSpecs.size() == 265,
+      check("AR-6 names gate: count 362",
+          fromFile.size() == 362 && fromPrimops.size() == 362 && fromSpecs.size() == 362,
           "file=" + fromFile.size() + " primops=" + fromPrimops.size()
               + " specs=" + fromSpecs.size());
       TreeSet<String> onlyFile = new TreeSet<>(fromFile);

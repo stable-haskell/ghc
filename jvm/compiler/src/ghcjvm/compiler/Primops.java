@@ -133,7 +133,7 @@ public final class Primops {
    * Array-family registration (W1.12).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "4f50a852a624135db066c64a1dac300224ff623f65516f53f244945b905c8d6d";
+      "2d7c50d429618ae8959796d87c2a524e061d190edde69dc6e0a583590734a35e";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -1030,6 +1030,7 @@ public final class Primops {
     SPECS.put("indexSmallArray#", new Spec(2, 1,
         List.of(Rep.UNLIFTED, Rep.INT),
         List.of(Rep.LIFTED), indexArr));
+  }
 
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");

@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 265. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
+Rows: 765. Implemented: 362. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -381,122 +381,122 @@ Rows: 765. Implemented: 265. CanFail: 112. can_fail_warning: 190. Target-defined
 | 372 | `freezeSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, Int#, State# s` | `State# s, SmallArray# a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
 | 373 | `thawSmallArray#` | `SmallArray# a_levpoly, Int#, Int#, State# s` | `State# s, SmallMutableArray# s a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Small Arrays |
 | 374 | `casSmallArray#` | `SmallMutableArray# s a_levpoly, Int#, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Small Arrays |
-| 375 | `newByteArray#` | `Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | N | Byte Arrays |
-| 376 | `newPinnedByteArray#` | `Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | N | Byte Arrays |
-| 377 | `newAlignedPinnedByteArray#` | `Int#, Int#, State# s` | `State# s, MutableByteArray# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 378 | `isMutableByteArrayPinned#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 379 | `isByteArrayPinned#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 380 | `isByteArrayWeaklyPinned#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 381 | `isMutableByteArrayWeaklyPinned#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
+| 375 | `newByteArray#` | `Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | Y | Byte Arrays |
+| 376 | `newPinnedByteArray#` | `Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | Y | Byte Arrays |
+| 377 | `newAlignedPinnedByteArray#` | `Int#, Int#, State# s` | `State# s, MutableByteArray# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 378 | `isMutableByteArrayPinned#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 379 | `isByteArrayPinned#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 380 | `isByteArrayWeaklyPinned#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 381 | `isMutableByteArrayWeaklyPinned#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
 | 382 | `byteArrayContents#` | `ByteArray#` | `Addr#` | N | — | NoEffect | N | N | Byte Arrays |
 | 383 | `mutableByteArrayContents#` | `MutableByteArray# s` | `Addr#` | N | — | NoEffect | N | N | Byte Arrays |
-| 384 | `shrinkMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 385 | `resizeMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | N | Byte Arrays |
-| 386 | `unsafeFreezeByteArray#` | `MutableByteArray# s, State# s` | `State# s, ByteArray#` | N | — | NoEffect | N | N | Byte Arrays |
-| 387 | `unsafeThawByteArray#` | `ByteArray#, State# s` | `State# s, MutableByteArray# s` | N | — | NoEffect | N | N | Byte Arrays |
-| 388 | `sizeofByteArray#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 389 | `sizeofMutableByteArray#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 390 | `getSizeofMutableByteArray#` | `MutableByteArray# s, State# s` | `State# s, Int#` | N | — | NoEffect | N | N | Byte Arrays |
-| 391 | `indexCharArray#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | N | Byte Arrays |
-| 392 | `indexWideCharArray#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | N | Byte Arrays |
-| 393 | `indexIntArray#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | N | Byte Arrays |
-| 394 | `indexWordArray#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | N | Byte Arrays |
+| 384 | `shrinkMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 385 | `resizeMutableByteArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, MutableByteArray# s` | N | — | ReadWriteEffect | N | Y | Byte Arrays |
+| 386 | `unsafeFreezeByteArray#` | `MutableByteArray# s, State# s` | `State# s, ByteArray#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 387 | `unsafeThawByteArray#` | `ByteArray#, State# s` | `State# s, MutableByteArray# s` | N | — | NoEffect | N | Y | Byte Arrays |
+| 388 | `sizeofByteArray#` | `ByteArray#` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 389 | `sizeofMutableByteArray#` | `MutableByteArray# s` | `Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 390 | `getSizeofMutableByteArray#` | `MutableByteArray# s, State# s` | `State# s, Int#` | N | — | NoEffect | N | Y | Byte Arrays |
+| 391 | `indexCharArray#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 392 | `indexWideCharArray#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 393 | `indexIntArray#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 394 | `indexWordArray#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 395 | `indexAddrArray#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | N | Byte Arrays |
-| 396 | `indexFloatArray#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | N | Byte Arrays |
-| 397 | `indexDoubleArray#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | N | Byte Arrays |
+| 396 | `indexFloatArray#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 397 | `indexDoubleArray#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 398 | `indexStablePtrArray#` | `ByteArray#, Int#` | `StablePtr# a` | Y | — | CanFail | N | N | Byte Arrays |
-| 399 | `indexInt8Array#` | `ByteArray#, Int#` | `Int8#` | Y | — | CanFail | N | N | Byte Arrays |
-| 400 | `indexWord8Array#` | `ByteArray#, Int#` | `Word8#` | Y | — | CanFail | N | N | Byte Arrays |
-| 401 | `indexInt16Array#` | `ByteArray#, Int#` | `Int16#` | Y | — | CanFail | N | N | Byte Arrays |
-| 402 | `indexWord16Array#` | `ByteArray#, Int#` | `Word16#` | Y | — | CanFail | N | N | Byte Arrays |
-| 403 | `indexInt32Array#` | `ByteArray#, Int#` | `Int32#` | Y | — | CanFail | N | N | Byte Arrays |
-| 404 | `indexWord32Array#` | `ByteArray#, Int#` | `Word32#` | Y | — | CanFail | N | N | Byte Arrays |
-| 405 | `indexInt64Array#` | `ByteArray#, Int#` | `Int64#` | Y | — | CanFail | N | N | Byte Arrays |
-| 406 | `indexWord64Array#` | `ByteArray#, Int#` | `Word64#` | Y | — | CanFail | N | N | Byte Arrays |
-| 407 | `indexWord8ArrayAsChar#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | N | Byte Arrays |
-| 408 | `indexWord8ArrayAsWideChar#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | N | Byte Arrays |
-| 409 | `indexWord8ArrayAsInt#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | N | Byte Arrays |
-| 410 | `indexWord8ArrayAsWord#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | N | Byte Arrays |
+| 399 | `indexInt8Array#` | `ByteArray#, Int#` | `Int8#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 400 | `indexWord8Array#` | `ByteArray#, Int#` | `Word8#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 401 | `indexInt16Array#` | `ByteArray#, Int#` | `Int16#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 402 | `indexWord16Array#` | `ByteArray#, Int#` | `Word16#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 403 | `indexInt32Array#` | `ByteArray#, Int#` | `Int32#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 404 | `indexWord32Array#` | `ByteArray#, Int#` | `Word32#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 405 | `indexInt64Array#` | `ByteArray#, Int#` | `Int64#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 406 | `indexWord64Array#` | `ByteArray#, Int#` | `Word64#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 407 | `indexWord8ArrayAsChar#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 408 | `indexWord8ArrayAsWideChar#` | `ByteArray#, Int#` | `Char#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 409 | `indexWord8ArrayAsInt#` | `ByteArray#, Int#` | `Int#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 410 | `indexWord8ArrayAsWord#` | `ByteArray#, Int#` | `Word#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 411 | `indexWord8ArrayAsAddr#` | `ByteArray#, Int#` | `Addr#` | Y | — | CanFail | N | N | Byte Arrays |
-| 412 | `indexWord8ArrayAsFloat#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | N | Byte Arrays |
-| 413 | `indexWord8ArrayAsDouble#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | N | Byte Arrays |
+| 412 | `indexWord8ArrayAsFloat#` | `ByteArray#, Int#` | `Float#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 413 | `indexWord8ArrayAsDouble#` | `ByteArray#, Int#` | `Double#` | Y | — | CanFail | N | Y | Byte Arrays |
 | 414 | `indexWord8ArrayAsStablePtr#` | `ByteArray#, Int#` | `StablePtr# a` | Y | — | CanFail | N | N | Byte Arrays |
-| 415 | `indexWord8ArrayAsInt16#` | `ByteArray#, Int#` | `Int16#` | Y | — | CanFail | N | N | Byte Arrays |
-| 416 | `indexWord8ArrayAsWord16#` | `ByteArray#, Int#` | `Word16#` | Y | — | CanFail | N | N | Byte Arrays |
-| 417 | `indexWord8ArrayAsInt32#` | `ByteArray#, Int#` | `Int32#` | Y | — | CanFail | N | N | Byte Arrays |
-| 418 | `indexWord8ArrayAsWord32#` | `ByteArray#, Int#` | `Word32#` | Y | — | CanFail | N | N | Byte Arrays |
-| 419 | `indexWord8ArrayAsInt64#` | `ByteArray#, Int#` | `Int64#` | Y | — | CanFail | N | N | Byte Arrays |
-| 420 | `indexWord8ArrayAsWord64#` | `ByteArray#, Int#` | `Word64#` | Y | — | CanFail | N | N | Byte Arrays |
-| 421 | `readCharArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 422 | `readWideCharArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 423 | `readIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 424 | `readWordArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 415 | `indexWord8ArrayAsInt16#` | `ByteArray#, Int#` | `Int16#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 416 | `indexWord8ArrayAsWord16#` | `ByteArray#, Int#` | `Word16#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 417 | `indexWord8ArrayAsInt32#` | `ByteArray#, Int#` | `Int32#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 418 | `indexWord8ArrayAsWord32#` | `ByteArray#, Int#` | `Word32#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 419 | `indexWord8ArrayAsInt64#` | `ByteArray#, Int#` | `Int64#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 420 | `indexWord8ArrayAsWord64#` | `ByteArray#, Int#` | `Word64#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 421 | `readCharArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 422 | `readWideCharArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 423 | `readIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 424 | `readWordArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 425 | `readAddrArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 426 | `readFloatArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 427 | `readDoubleArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 426 | `readFloatArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 427 | `readDoubleArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 428 | `readStablePtrArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 429 | `readInt8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 430 | `readWord8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 431 | `readInt16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 432 | `readWord16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 433 | `readInt32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 434 | `readWord32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 435 | `readInt64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 436 | `readWord64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 437 | `readWord8ArrayAsChar#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 438 | `readWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 439 | `readWord8ArrayAsInt#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 440 | `readWord8ArrayAsWord#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 429 | `readInt8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 430 | `readWord8Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word8#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 431 | `readInt16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 432 | `readWord16Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 433 | `readInt32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 434 | `readWord32Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 435 | `readInt64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 436 | `readWord64Array#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 437 | `readWord8ArrayAsChar#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 438 | `readWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, State# s` | `State# s, Char#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 439 | `readWord8ArrayAsInt#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 440 | `readWord8ArrayAsWord#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 441 | `readWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, State# s` | `State# s, Addr#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 442 | `readWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 443 | `readWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 442 | `readWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, State# s` | `State# s, Float#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 443 | `readWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, State# s` | `State# s, Double#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 444 | `readWord8ArrayAsStablePtr#` | `MutableByteArray# s, Int#, State# s` | `State# s, StablePtr# a` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 445 | `readWord8ArrayAsInt16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 446 | `readWord8ArrayAsWord16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 447 | `readWord8ArrayAsInt32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 448 | `readWord8ArrayAsWord32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 449 | `readWord8ArrayAsInt64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 450 | `readWord8ArrayAsWord64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 451 | `writeCharArray#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 452 | `writeWideCharArray#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 453 | `writeIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 454 | `writeWordArray#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 445 | `readWord8ArrayAsInt16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 446 | `readWord8ArrayAsWord16#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word16#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 447 | `readWord8ArrayAsInt32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 448 | `readWord8ArrayAsWord32#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word32#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 449 | `readWord8ArrayAsInt64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 450 | `readWord8ArrayAsWord64#` | `MutableByteArray# s, Int#, State# s` | `State# s, Word64#` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 451 | `writeCharArray#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 452 | `writeWideCharArray#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 453 | `writeIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 454 | `writeWordArray#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 455 | `writeAddrArray#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 456 | `writeFloatArray#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 457 | `writeDoubleArray#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 456 | `writeFloatArray#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 457 | `writeDoubleArray#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 458 | `writeStablePtrArray#` | `MutableByteArray# s, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 459 | `writeInt8Array#` | `MutableByteArray# s, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 460 | `writeWord8Array#` | `MutableByteArray# s, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 461 | `writeInt16Array#` | `MutableByteArray# s, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 462 | `writeWord16Array#` | `MutableByteArray# s, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 463 | `writeInt32Array#` | `MutableByteArray# s, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 464 | `writeWord32Array#` | `MutableByteArray# s, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 465 | `writeInt64Array#` | `MutableByteArray# s, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 466 | `writeWord64Array#` | `MutableByteArray# s, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 467 | `writeWord8ArrayAsChar#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 468 | `writeWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 469 | `writeWord8ArrayAsInt#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 470 | `writeWord8ArrayAsWord#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 459 | `writeInt8Array#` | `MutableByteArray# s, Int#, Int8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 460 | `writeWord8Array#` | `MutableByteArray# s, Int#, Word8#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 461 | `writeInt16Array#` | `MutableByteArray# s, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 462 | `writeWord16Array#` | `MutableByteArray# s, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 463 | `writeInt32Array#` | `MutableByteArray# s, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 464 | `writeWord32Array#` | `MutableByteArray# s, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 465 | `writeInt64Array#` | `MutableByteArray# s, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 466 | `writeWord64Array#` | `MutableByteArray# s, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 467 | `writeWord8ArrayAsChar#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 468 | `writeWord8ArrayAsWideChar#` | `MutableByteArray# s, Int#, Char#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 469 | `writeWord8ArrayAsInt#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 470 | `writeWord8ArrayAsWord#` | `MutableByteArray# s, Int#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 471 | `writeWord8ArrayAsAddr#` | `MutableByteArray# s, Int#, Addr#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 472 | `writeWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 473 | `writeWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 472 | `writeWord8ArrayAsFloat#` | `MutableByteArray# s, Int#, Float#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 473 | `writeWord8ArrayAsDouble#` | `MutableByteArray# s, Int#, Double#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 474 | `writeWord8ArrayAsStablePtr#` | `MutableByteArray# s, Int#, StablePtr# a, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 475 | `writeWord8ArrayAsInt16#` | `MutableByteArray# s, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 476 | `writeWord8ArrayAsWord16#` | `MutableByteArray# s, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 477 | `writeWord8ArrayAsInt32#` | `MutableByteArray# s, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 478 | `writeWord8ArrayAsWord32#` | `MutableByteArray# s, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 479 | `writeWord8ArrayAsInt64#` | `MutableByteArray# s, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 480 | `writeWord8ArrayAsWord64#` | `MutableByteArray# s, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 481 | `compareByteArrays#` | `ByteArray#, Int#, ByteArray#, Int#, Int#` | `Int#` | Y | — | CanFail | N | N | Byte Arrays |
-| 482 | `copyByteArray#` | `ByteArray#, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 483 | `copyMutableByteArray#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 484 | `copyMutableByteArrayNonOverlapping#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 475 | `writeWord8ArrayAsInt16#` | `MutableByteArray# s, Int#, Int16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 476 | `writeWord8ArrayAsWord16#` | `MutableByteArray# s, Int#, Word16#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 477 | `writeWord8ArrayAsInt32#` | `MutableByteArray# s, Int#, Int32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 478 | `writeWord8ArrayAsWord32#` | `MutableByteArray# s, Int#, Word32#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 479 | `writeWord8ArrayAsInt64#` | `MutableByteArray# s, Int#, Int64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 480 | `writeWord8ArrayAsWord64#` | `MutableByteArray# s, Int#, Word64#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 481 | `compareByteArrays#` | `ByteArray#, Int#, ByteArray#, Int#, Int#` | `Int#` | Y | — | CanFail | N | Y | Byte Arrays |
+| 482 | `copyByteArray#` | `ByteArray#, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 483 | `copyMutableByteArray#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
+| 484 | `copyMutableByteArrayNonOverlapping#` | `MutableByteArray# s, Int#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 485 | `copyByteArrayToAddr#` | `ByteArray#, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 486 | `copyMutableByteArrayToAddr#` | `MutableByteArray# s, Int#, Addr#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 487 | `copyAddrToByteArray#` | `Addr#, MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 488 | `copyAddrToAddr#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 489 | `copyAddrToAddrNonOverlapping#` | `Addr#, Addr#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
-| 490 | `setByteArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
+| 490 | `setByteArray#` | `MutableByteArray# s, Int#, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | Y | Byte Arrays |
 | 491 | `setAddrRange#` | `Addr#, Int#, Int#, State# RealWorld` | `State# RealWorld` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 492 | `atomicReadIntArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, Int#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
 | 493 | `atomicWriteIntArray#` | `MutableByteArray# s, Int#, Int#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Byte Arrays |
