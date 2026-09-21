@@ -9,12 +9,15 @@ import static java.lang.constant.ConstantDescs.CD_float;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
 
+import ghcjvm.compiler.Jstg.Rep;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
@@ -31,17 +34,70 @@ import java.util.function.Consumer;
  * narrowed again; {@code Int64#} and {@code Word64#} are {@code Int#} and
  * {@code Word#}. A {@code Float#} is its raw IEEE-754 binary32 bits,
  * zero-extended, which makes the bit casts identities.
+ *
+ * <p>W0.8 / Goal 0024 ABI freeze: {@link Spec} carries operand and result
+ * representations. Today's rows are word-lane only; reference-lane and
+ * zero-width ({@code State#}) positions are admitted later by extending Spec
+ * without a second table. Emitter slot arrays omit void positions.
  */
 public final class Primops {
   private Primops() {}
 
-  /** Emits code that reads {@code args} slots and writes {@code results} slots. */
+  /**
+   * Emits code that reads {@code args} slots and writes {@code results} slots.
+   * Arrays contain only non-void (non-empty-rep) positions, left to right.
+   * Word-lane slots are {@code long} locals; reference-lane slots are
+   * {@code Object} locals ({@link Spec#argIsRef(int)} / {@link Spec#resultIsRef(int)}).
+   */
   @FunctionalInterface
   public interface Emitter {
     void emit(CodeBuilder cb, int[] args, int[] results);
   }
 
-  public record Spec(int arity, int results, Emitter emitter) {}
+  /**
+   * Primop calling contract. {@code arity} / {@code results} count document
+   * positions including future zero-width ({@code State#}) args; {@code
+   * argReps} / {@code resultReps} have the same lengths. A position whose
+   * representation is not a reference is a word-lane slot ({@link Rep#isRef()}
+   * false). Void positions are not yet present in the arithmetic table; when
+   * added they are omitted from the {@link Emitter} slot arrays but still
+   * counted in {@code arity}/{@code results}.
+   */
+  public record Spec(int arity, int results, List<Rep> argReps, List<Rep> resultReps, Emitter emitter) {
+    public Spec {
+      Objects.requireNonNull(argReps, "argReps");
+      Objects.requireNonNull(resultReps, "resultReps");
+      Objects.requireNonNull(emitter, "emitter");
+      argReps = List.copyOf(argReps);
+      resultReps = List.copyOf(resultReps);
+      if (argReps.size() != arity) {
+        throw new IllegalArgumentException("argReps length " + argReps.size() + " != arity " + arity);
+      }
+      if (resultReps.size() != results) {
+        throw new IllegalArgumentException("resultReps length " + resultReps.size() + " != results " + results);
+      }
+    }
+
+    /** True when Spec marks argument {@code i} as a reference-lane value. */
+    public boolean argIsRef(int i) {
+      return argReps.get(i).isRef();
+    }
+
+    /** True when Spec marks result {@code i} as a reference-lane value. */
+    public boolean resultIsRef(int i) {
+      return resultReps.get(i).isRef();
+    }
+
+    /** Non-void argument count (equals {@link #arity()} until void positions exist). */
+    public int argSlots() {
+      return arity;
+    }
+
+    /** Non-void result count (equals {@link #results()} until void positions exist). */
+    public int resultSlots() {
+      return results;
+    }
+  }
 
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
@@ -66,8 +122,13 @@ public final class Primops {
     return s;
   }
 
-  private static void binary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, (cb, a, r) -> {
+  /** Snapshot of registered primop names (deterministic order for freeze checks). */
+  public static List<String> names() {
+    return SPECS.keySet().stream().sorted().toList();
+  }
+
+  private static void binary(String name, Rep t, Consumer<CodeBuilder> op) {
+    SPECS.put(name, new Spec(2, 1, List.of(t, t), List.of(t), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       op.accept(cb);
@@ -75,17 +136,21 @@ public final class Primops {
     }));
   }
 
-  private static void unary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(1, 1, (cb, a, r) -> {
+  private static void unary(String name, Rep t, Consumer<CodeBuilder> op) {
+    unary(name, t, t, op);
+  }
+
+  private static void unary(String name, Rep in, Rep out, Consumer<CodeBuilder> op) {
+    SPECS.put(name, new Spec(1, 1, List.of(in), List.of(out), (cb, a, r) -> {
       cb.lload(a[0]);
       op.accept(cb);
       cb.lstore(r[0]);
     }));
   }
 
-  /** Shift: the count is a word, the JVM takes an int. */
-  private static void shift(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, (cb, a, r) -> {
+  /** Shift: the count is {@code Int#}; the JVM takes an int. */
+  private static void shift(String name, Rep value, Consumer<CodeBuilder> op) {
+    SPECS.put(name, new Spec(2, 1, List.of(value, Rep.INT), List.of(value), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.l2i();
@@ -106,8 +171,8 @@ public final class Primops {
   }
 
   /** A comparison yielding Int# 1 when {@code branch} jumps and 0 otherwise. */
-  private static void compare(String name, Loader load, BranchOp branch) {
-    SPECS.put(name, new Spec(2, 1, (cb, a, r) -> {
+  private static void compare(String name, Rep arg, Loader load, BranchOp branch) {
+    SPECS.put(name, new Spec(2, 1, List.of(arg, arg), List.of(Rep.INT), (cb, a, r) -> {
       Label yes = cb.newLabel();
       Label done = cb.newLabel();
       load.load(cb, a);
@@ -121,16 +186,16 @@ public final class Primops {
     }));
   }
 
-  private static void signedCompare(String name, BranchOp branch) {
-    compare(name, (cb, a) -> {
+  private static void signedCompare(String name, Rep arg, BranchOp branch) {
+    compare(name, arg, (cb, a) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.lcmp();
     }, branch);
   }
 
-  private static void unsignedCompare(String name, BranchOp branch) {
-    compare(name, (cb, a) -> {
+  private static void unsignedCompare(String name, Rep arg, BranchOp branch) {
+    compare(name, arg, (cb, a) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(CD_Long, "compareUnsigned", JJ_I);
@@ -139,7 +204,7 @@ public final class Primops {
 
   /** {@code nanIsGreater} picks dcmpg, so an unordered result fails a less-than test. */
   private static void doubleCompare(String name, boolean nanIsGreater, BranchOp branch) {
-    compare(name, (cb, a) -> {
+    compare(name, Rep.DOUBLE, (cb, a) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
       cb.lload(a[1]);
@@ -153,7 +218,7 @@ public final class Primops {
   }
 
   private static void doubleBinary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, (cb, a, r) -> {
+    SPECS.put(name, new Spec(2, 1, List.of(Rep.DOUBLE, Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
       cb.lload(a[1]);
@@ -185,11 +250,11 @@ public final class Primops {
     return op.andThen(cb -> narrow(cb, bits, signed));
   }
 
-  private static void order(String name, BranchOp branch, boolean unsigned) {
+  private static void order(String name, Rep arg, BranchOp branch, boolean unsigned) {
     if (unsigned) {
-      unsignedCompare(name, branch);
+      unsignedCompare(name, arg, branch);
     } else {
-      signedCompare(name, branch);
+      signedCompare(name, arg, branch);
     }
   }
 
@@ -208,7 +273,7 @@ public final class Primops {
   }
 
   private static void floatBinary(String name, Consumer<CodeBuilder> op) {
-    SPECS.put(name, new Spec(2, 1, (cb, a, r) -> {
+    SPECS.put(name, new Spec(2, 1, List.of(Rep.FLOAT, Rep.FLOAT), List.of(Rep.FLOAT), (cb, a, r) -> {
       loadFloat(cb, a[0]);
       loadFloat(cb, a[1]);
       op.accept(cb);
@@ -218,7 +283,7 @@ public final class Primops {
 
   /** As {@link #doubleCompare}, with fcmpg and fcmpl. */
   private static void floatCompare(String name, boolean nanIsGreater, BranchOp branch) {
-    compare(name, (cb, a) -> {
+    compare(name, Rep.FLOAT, (cb, a) -> {
       loadFloat(cb, a[0]);
       loadFloat(cb, a[1]);
       if (nanIsGreater) {
@@ -268,6 +333,16 @@ public final class Primops {
     cb.labelBinding(done);
   }
 
+  private static Rep sizedRep(int bits, boolean signed) {
+    return switch (bits) {
+      case 8 -> signed ? Rep.INT8 : Rep.WORD8;
+      case 16 -> signed ? Rep.INT16 : Rep.WORD16;
+      case 32 -> signed ? Rep.INT32 : Rep.WORD32;
+      case 64 -> signed ? Rep.INT64 : Rep.WORD64;
+      default -> throw new IllegalArgumentException("bits " + bits);
+    };
+  }
+
   /**
    * One width of the sized integer primops, named as GHC 9.14 names them:
    * {@code IntN#} when {@code signed}, otherwise {@code WordN#}.
@@ -276,41 +351,44 @@ public final class Primops {
     String base = signed ? "Int" : "Word";
     String type = base + bits;
     String lower = signed ? "int" : "word";
-    binary("plus" + type + "#", narrowed(CodeBuilder::ladd, bits, signed));
-    binary("sub" + type + "#", narrowed(CodeBuilder::lsub, bits, signed));
-    binary("times" + type + "#", narrowed(CodeBuilder::lmul, bits, signed));
+    Rep t = sizedRep(bits, signed);
+    Rep other = sizedRep(bits, !signed);
+    Rep wide = signed ? Rep.INT : Rep.WORD;
+    binary("plus" + type + "#", t, narrowed(CodeBuilder::ladd, bits, signed));
+    binary("sub" + type + "#", t, narrowed(CodeBuilder::lsub, bits, signed));
+    binary("times" + type + "#", t, narrowed(CodeBuilder::lmul, bits, signed));
     if (signed) {
-      binary("quot" + type + "#", narrowed(CodeBuilder::ldiv, bits, true));
-      binary("rem" + type + "#", narrowed(CodeBuilder::lrem, bits, true));
-      unary("negate" + type + "#", narrowed(CodeBuilder::lneg, bits, true));
+      binary("quot" + type + "#", t, narrowed(CodeBuilder::ldiv, bits, true));
+      binary("rem" + type + "#", t, narrowed(CodeBuilder::lrem, bits, true));
+      unary("negate" + type + "#", t, narrowed(CodeBuilder::lneg, bits, true));
     } else if (bits == 64) {
-      binary("quotWord64#", cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
-      binary("remWord64#", cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
+      binary("quotWord64#", t, cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
+      binary("remWord64#", t, cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
     } else {
       // Zero-extended operands are non-negative, so signed division is exact.
-      binary("quot" + type + "#", CodeBuilder::ldiv);
-      binary("rem" + type + "#", CodeBuilder::lrem);
+      binary("quot" + type + "#", t, CodeBuilder::ldiv);
+      binary("rem" + type + "#", t, CodeBuilder::lrem);
     }
     if (bits == 64) {
       String prefix = signed ? "uncheckedIShift" : "uncheckedShift";
-      shift(prefix + "L64#", CodeBuilder::lshl);
-      shift(prefix + "RL64#", CodeBuilder::lushr);
+      shift(prefix + "L64#", t, CodeBuilder::lshl);
+      shift(prefix + "RL64#", t, CodeBuilder::lushr);
       if (signed) {
-        shift(prefix + "RA64#", CodeBuilder::lshr);
+        shift(prefix + "RA64#", t, CodeBuilder::lshr);
       } else {
-        binary("and64#", CodeBuilder::land);
-        binary("or64#", CodeBuilder::lor);
-        binary("xor64#", CodeBuilder::lxor);
-        unary("not64#", cb -> {
+        binary("and64#", t, CodeBuilder::land);
+        binary("or64#", t, CodeBuilder::lor);
+        binary("xor64#", t, CodeBuilder::lxor);
+        unary("not64#", t, cb -> {
           cb.ldc(-1L);
           cb.lxor();
         });
       }
     } else if (signed) {
-      shift("uncheckedShiftL" + type + "#", narrowed(CodeBuilder::lshl, bits, true));
-      shift("uncheckedShiftRA" + type + "#", CodeBuilder::lshr);
+      shift("uncheckedShiftL" + type + "#", t, narrowed(CodeBuilder::lshl, bits, true));
+      shift("uncheckedShiftRA" + type + "#", t, CodeBuilder::lshr);
       // A logical shift sees the N-bit pattern: zero-extend, shift, sign-extend.
-      SPECS.put("uncheckedShiftRL" + type + "#", new Spec(2, 1, (cb, a, r) -> {
+      SPECS.put("uncheckedShiftRL" + type + "#", new Spec(2, 1, List.of(t, Rep.INT), List.of(t), (cb, a, r) -> {
         cb.lload(a[0]);
         narrow(cb, bits, false);
         cb.lload(a[1]);
@@ -320,57 +398,57 @@ public final class Primops {
         cb.lstore(r[0]);
       }));
     } else {
-      shift("uncheckedShiftL" + type + "#", narrowed(CodeBuilder::lshl, bits, false));
-      shift("uncheckedShiftRL" + type + "#", CodeBuilder::lushr);
-      binary("and" + type + "#", CodeBuilder::land);
-      binary("or" + type + "#", CodeBuilder::lor);
-      binary("xor" + type + "#", CodeBuilder::lxor);
-      unary("not" + type + "#", narrowed(cb -> {
+      shift("uncheckedShiftL" + type + "#", t, narrowed(CodeBuilder::lshl, bits, false));
+      shift("uncheckedShiftRL" + type + "#", t, CodeBuilder::lushr);
+      binary("and" + type + "#", t, CodeBuilder::land);
+      binary("or" + type + "#", t, CodeBuilder::lor);
+      binary("xor" + type + "#", t, CodeBuilder::lxor);
+      unary("not" + type + "#", t, narrowed(cb -> {
         cb.ldc(-1L);
         cb.lxor();
       }, bits, false));
     }
     // Canonical IntN# order as signed longs, and so do zero-extended WordN# below 64 bits.
     boolean unsigned = !signed && bits == 64;
-    signedCompare("eq" + type + "#", CodeBuilder::ifeq);
-    signedCompare("ne" + type + "#", CodeBuilder::ifne);
-    order("lt" + type + "#", CodeBuilder::iflt, unsigned);
-    order("le" + type + "#", CodeBuilder::ifle, unsigned);
-    order("gt" + type + "#", CodeBuilder::ifgt, unsigned);
-    order("ge" + type + "#", CodeBuilder::ifge, unsigned);
-    unary(lower + "To" + type + "#", narrowed(cb -> {}, bits, signed));
-    unary(lower + bits + "To" + base + "#", cb -> {});
-    unary(lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", narrowed(cb -> {}, bits, !signed));
+    signedCompare("eq" + type + "#", t, CodeBuilder::ifeq);
+    signedCompare("ne" + type + "#", t, CodeBuilder::ifne);
+    order("lt" + type + "#", t, CodeBuilder::iflt, unsigned);
+    order("le" + type + "#", t, CodeBuilder::ifle, unsigned);
+    order("gt" + type + "#", t, CodeBuilder::ifgt, unsigned);
+    order("ge" + type + "#", t, CodeBuilder::ifge, unsigned);
+    unary(lower + "To" + type + "#", wide, t, narrowed(cb -> {}, bits, signed));
+    unary(lower + bits + "To" + base + "#", t, wide, cb -> {});
+    unary(lower + bits + "To" + (signed ? "Word" : "Int") + bits + "#", t, other, narrowed(cb -> {}, bits, !signed));
     if (bits < 64) {
-      unary("narrow" + bits + base + "#", narrowed(cb -> {}, bits, signed));
+      unary("narrow" + bits + base + "#", wide, t, narrowed(cb -> {}, bits, signed));
     }
   }
 
   static {
     // Int#
-    binary("+#", CodeBuilder::ladd);
-    binary("-#", CodeBuilder::lsub);
-    binary("*#", CodeBuilder::lmul);
-    binary("quotInt#", CodeBuilder::ldiv);
-    binary("remInt#", CodeBuilder::lrem);
-    binary("andI#", CodeBuilder::land);
-    binary("orI#", CodeBuilder::lor);
-    binary("xorI#", CodeBuilder::lxor);
-    unary("negateInt#", CodeBuilder::lneg);
-    unary("notI#", cb -> {
+    binary("+#", Rep.INT, CodeBuilder::ladd);
+    binary("-#", Rep.INT, CodeBuilder::lsub);
+    binary("*#", Rep.INT, CodeBuilder::lmul);
+    binary("quotInt#", Rep.INT, CodeBuilder::ldiv);
+    binary("remInt#", Rep.INT, CodeBuilder::lrem);
+    binary("andI#", Rep.INT, CodeBuilder::land);
+    binary("orI#", Rep.INT, CodeBuilder::lor);
+    binary("xorI#", Rep.INT, CodeBuilder::lxor);
+    unary("negateInt#", Rep.INT, CodeBuilder::lneg);
+    unary("notI#", Rep.INT, cb -> {
       cb.ldc(-1L);
       cb.lxor();
     });
-    shift("uncheckedIShiftL#", CodeBuilder::lshl);
-    shift("uncheckedIShiftRA#", CodeBuilder::lshr);
-    shift("uncheckedIShiftRL#", CodeBuilder::lushr);
-    signedCompare("==#", CodeBuilder::ifeq);
-    signedCompare("/=#", CodeBuilder::ifne);
-    signedCompare("<#", CodeBuilder::iflt);
-    signedCompare("<=#", CodeBuilder::ifle);
-    signedCompare(">#", CodeBuilder::ifgt);
-    signedCompare(">=#", CodeBuilder::ifge);
-    SPECS.put("quotRemInt#", new Spec(2, 2, (cb, a, r) -> {
+    shift("uncheckedIShiftL#", Rep.INT, CodeBuilder::lshl);
+    shift("uncheckedIShiftRA#", Rep.INT, CodeBuilder::lshr);
+    shift("uncheckedIShiftRL#", Rep.INT, CodeBuilder::lushr);
+    signedCompare("==#", Rep.INT, CodeBuilder::ifeq);
+    signedCompare("/=#", Rep.INT, CodeBuilder::ifne);
+    signedCompare("<#", Rep.INT, CodeBuilder::iflt);
+    signedCompare("<=#", Rep.INT, CodeBuilder::ifle);
+    signedCompare(">#", Rep.INT, CodeBuilder::ifgt);
+    signedCompare(">=#", Rep.INT, CodeBuilder::ifge);
+    SPECS.put("quotRemInt#", new Spec(2, 2, List.of(Rep.INT, Rep.INT), List.of(Rep.INT, Rep.INT), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.ldiv();
@@ -382,27 +460,27 @@ public final class Primops {
     }));
 
     // Word#
-    binary("plusWord#", CodeBuilder::ladd);
-    binary("minusWord#", CodeBuilder::lsub);
-    binary("timesWord#", CodeBuilder::lmul);
-    binary("quotWord#", cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
-    binary("remWord#", cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
-    binary("and#", CodeBuilder::land);
-    binary("or#", CodeBuilder::lor);
-    binary("xor#", CodeBuilder::lxor);
-    unary("not#", cb -> {
+    binary("plusWord#", Rep.WORD, CodeBuilder::ladd);
+    binary("minusWord#", Rep.WORD, CodeBuilder::lsub);
+    binary("timesWord#", Rep.WORD, CodeBuilder::lmul);
+    binary("quotWord#", Rep.WORD, cb -> cb.invokestatic(CD_Long, "divideUnsigned", JJ_J));
+    binary("remWord#", Rep.WORD, cb -> cb.invokestatic(CD_Long, "remainderUnsigned", JJ_J));
+    binary("and#", Rep.WORD, CodeBuilder::land);
+    binary("or#", Rep.WORD, CodeBuilder::lor);
+    binary("xor#", Rep.WORD, CodeBuilder::lxor);
+    unary("not#", Rep.WORD, cb -> {
       cb.ldc(-1L);
       cb.lxor();
     });
-    shift("uncheckedShiftL#", CodeBuilder::lshl);
-    shift("uncheckedShiftRL#", CodeBuilder::lushr);
-    signedCompare("eqWord#", CodeBuilder::ifeq);
-    signedCompare("neWord#", CodeBuilder::ifne);
-    unsignedCompare("ltWord#", CodeBuilder::iflt);
-    unsignedCompare("leWord#", CodeBuilder::ifle);
-    unsignedCompare("gtWord#", CodeBuilder::ifgt);
-    unsignedCompare("geWord#", CodeBuilder::ifge);
-    SPECS.put("quotRemWord#", new Spec(2, 2, (cb, a, r) -> {
+    shift("uncheckedShiftL#", Rep.WORD, CodeBuilder::lshl);
+    shift("uncheckedShiftRL#", Rep.WORD, CodeBuilder::lushr);
+    signedCompare("eqWord#", Rep.WORD, CodeBuilder::ifeq);
+    signedCompare("neWord#", Rep.WORD, CodeBuilder::ifne);
+    unsignedCompare("ltWord#", Rep.WORD, CodeBuilder::iflt);
+    unsignedCompare("leWord#", Rep.WORD, CodeBuilder::ifle);
+    unsignedCompare("gtWord#", Rep.WORD, CodeBuilder::ifgt);
+    unsignedCompare("geWord#", Rep.WORD, CodeBuilder::ifge);
+    SPECS.put("quotRemWord#", new Spec(2, 2, List.of(Rep.WORD, Rep.WORD), List.of(Rep.WORD, Rep.WORD), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.lload(a[1]);
       cb.invokestatic(CD_Long, "divideUnsigned", JJ_J);
@@ -416,17 +494,17 @@ public final class Primops {
     // Conversions and Char#: a Char# is a word-lane code point. `chr#` does not
     // range-check, and GHC orders Char# unsigned (StgToCmm/Prim.hs: MO_U_Lt,
     // MO_U_Le, MO_U_Gt, MO_U_Ge), so a Char# with its top bit set sorts above
-    // every code point.
-    unary("int2Word#", cb -> {});
-    unary("word2Int#", cb -> {});
-    unary("chr#", cb -> {});
-    unary("ord#", cb -> {});
-    signedCompare("eqChar#", CodeBuilder::ifeq);
-    signedCompare("neChar#", CodeBuilder::ifne);
-    unsignedCompare("ltChar#", CodeBuilder::iflt);
-    unsignedCompare("leChar#", CodeBuilder::ifle);
-    unsignedCompare("gtChar#", CodeBuilder::ifgt);
-    unsignedCompare("geChar#", CodeBuilder::ifge);
+    // every code point. Spec uses WORD for Char# (no separate Char Rep yet).
+    unary("int2Word#", Rep.INT, Rep.WORD, cb -> {});
+    unary("word2Int#", Rep.WORD, Rep.INT, cb -> {});
+    unary("chr#", Rep.INT, Rep.WORD, cb -> {});
+    unary("ord#", Rep.WORD, Rep.INT, cb -> {});
+    signedCompare("eqChar#", Rep.WORD, CodeBuilder::ifeq);
+    signedCompare("neChar#", Rep.WORD, CodeBuilder::ifne);
+    unsignedCompare("ltChar#", Rep.WORD, CodeBuilder::iflt);
+    unsignedCompare("leChar#", Rep.WORD, CodeBuilder::ifle);
+    unsignedCompare("gtChar#", Rep.WORD, CodeBuilder::ifgt);
+    unsignedCompare("geChar#", Rep.WORD, CodeBuilder::ifge);
 
     // Double#. NaN compares false except under /=.
     doubleBinary("+##", CodeBuilder::dadd);
@@ -439,44 +517,44 @@ public final class Primops {
     doubleCompare("<=##", true, CodeBuilder::ifle);
     doubleCompare(">##", false, CodeBuilder::ifgt);
     doubleCompare(">=##", false, CodeBuilder::ifge);
-    SPECS.put("negateDouble#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("negateDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
       cb.dneg();
       cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
       cb.lstore(r[0]);
     }));
-    SPECS.put("int2Double#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("int2Double#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.DOUBLE), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.l2d();
       cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
       cb.lstore(r[0]);
     }));
-    SPECS.put("double2Int#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("double2Int#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.INT), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
       cb.d2l();
       cb.lstore(r[0]);
     }));
     // Math.sqrt is correctly rounded (its specification); fabs clears the sign bit, as C fabs does.
-    SPECS.put("sqrtDouble#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("sqrtDouble#", new Spec(1, 1, List.of(Rep.DOUBLE), List.of(Rep.DOUBLE), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
       cb.invokestatic(CD_MATH, "sqrt", D_D);
       cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
       cb.lstore(r[0]);
     }));
-    unary("fabsDouble#", cb -> {
+    unary("fabsDouble#", Rep.DOUBLE, cb -> {
       cb.ldc(Long.MAX_VALUE);
       cb.land();
     });
-    SPECS.put("word2Double#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("word2Double#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.DOUBLE), (cb, a, r) -> {
       unsignedToFloating(cb, a[0], true);
       cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
       cb.lstore(r[0]);
     }));
-    unary("castDoubleToWord64#", cb -> {});
-    unary("castWord64ToDouble#", cb -> {});
+    unary("castDoubleToWord64#", Rep.DOUBLE, Rep.WORD64, cb -> {});
+    unary("castWord64ToDouble#", Rep.WORD64, Rep.DOUBLE, cb -> {});
 
     // Float#. NaN compares false except under /=. sqrtFloat# is not lowered.
     floatBinary("plusFloat#", CodeBuilder::fadd);
@@ -489,26 +567,26 @@ public final class Primops {
     floatCompare("leFloat#", true, CodeBuilder::ifle);
     floatCompare("gtFloat#", false, CodeBuilder::ifgt);
     floatCompare("geFloat#", false, CodeBuilder::ifge);
-    SPECS.put("negateFloat#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("negateFloat#", new Spec(1, 1, List.of(Rep.FLOAT), List.of(Rep.FLOAT), (cb, a, r) -> {
       loadFloat(cb, a[0]);
       cb.fneg();
       storeFloat(cb, r[0]);
     }));
-    unary("fabsFloat#", cb -> {
+    unary("fabsFloat#", Rep.FLOAT, cb -> {
       cb.ldc(0x7FFF_FFFFL);
       cb.land();
     });
-    SPECS.put("int2Float#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("int2Float#", new Spec(1, 1, List.of(Rep.INT), List.of(Rep.FLOAT), (cb, a, r) -> {
       cb.lload(a[0]);
       cb.l2f();
       storeFloat(cb, r[0]);
     }));
-    SPECS.put("word2Float#", new Spec(1, 1, (cb, a, r) -> {
+    SPECS.put("word2Float#", new Spec(1, 1, List.of(Rep.WORD), List.of(Rep.FLOAT), (cb, a, r) -> {
       unsignedToFloating(cb, a[0], false);
       storeFloat(cb, r[0]);
     }));
-    unary("castFloatToWord32#", cb -> {});
-    unary("castWord32ToFloat#", cb -> {});
+    unary("castFloatToWord32#", Rep.FLOAT, Rep.WORD32, cb -> {});
+    unary("castWord32ToFloat#", Rep.WORD32, Rep.FLOAT, cb -> {});
 
     // Sized integers: Int8# to Int64#, Word8# to Word64#.
     for (int bits : new int[] {8, 16, 32, 64}) {
