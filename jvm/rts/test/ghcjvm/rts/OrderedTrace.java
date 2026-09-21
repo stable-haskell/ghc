@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * Same-package ordered recorder for layer-2 traces (design-r2 §5.2).
  * Events are comparable to the protected Python model after governor ordered
- * refinement lands; until then the harness emits them for exploration digests.
+ * refinement lands. Not an exploration digest claim (W1.1-explore deferred).
  */
 public final class OrderedTrace {
   public record Event(String label, Integer fiber, Map<String, Object> fields) {}
@@ -92,7 +92,7 @@ public final class OrderedTrace {
     return sb.toString();
   }
 
-  /** SHA-256 of normalized ordered labels (+ fiber) for behaviour digests. */
+  /** SHA-256 of normalized ordered labels (+ fiber); evidence only, not gated. */
   public String digest() {
     StringBuilder norm = new StringBuilder();
     for (Event e : events) {

@@ -190,10 +190,6 @@ public final class HarnessClaimedScenarios {
       Object token = f.waitToken;
       boolean parked = st == Abi.BLOCK && f.state == FiberState.BLOCKED && token != null;
       s.post(f, new MessageWakeup(f, token));
-      // WHEN_DRAIN: alt 0 = drain now; alt 1 = observe delay then drain (distinct digest).
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain", null, OrderedTrace.fields("pending", Boolean.TRUE));
-      }
       s.drain(0);
       boolean ready = f.state == FiberState.READY && s.onRunq(f);
       // takeNext under owner step
@@ -241,9 +237,6 @@ public final class HarnessClaimedScenarios {
     Object badTok = new Object();
     // Post while RUNNING → noop
     s.post(f, new MessageWakeup(f, goodTok));
-    if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-      s.trace.emit("delay_drain");
-    }
     s.drain(0);
     int noop = s.countNoopRunning();
     // Park then stale token → mismatch
@@ -393,9 +386,6 @@ public final class HarnessClaimedScenarios {
       Dispatcher.run(f);
       s.notePark(f, "shutdown");
       s.post(f, new MessageShutdown(f));
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain");
-      }
       s.drain(0);
       boolean ok = f.state == FiberState.READY && s.onRunq(f);
       List<String> bits = List.of("state=" + f.state, "onRunq=" + s.onRunq(f));
@@ -430,10 +420,6 @@ public final class HarnessClaimedScenarios {
     s.bindCap(0);
     try {
       s.drain(0);
-      // Schedule branch for exploration digests.
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain");
-      }
       s.drain(0);
     } finally {
       s.unbindAll();
@@ -476,9 +462,6 @@ public final class HarnessClaimedScenarios {
     try {
       boolean r1 = s.scheduler.ready(f);
       boolean r2 = s.scheduler.ready(f);
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain");
-      }
       // Second ready of already-enqueued READY must not duplicate.
       boolean ok = r1 && s.runqCount(f) == 1;
       List<String> bits =
@@ -539,9 +522,6 @@ public final class HarnessClaimedScenarios {
               && f.state == FiberState.BLOCKED
               && f.waitToken == edge;
       s.post(f, new MessageWakeup(f, f.waitToken));
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain");
-      }
       s.drain(0);
       boolean cleared =
           edge.state() == WaitEdge.State.AWAKE
@@ -589,9 +569,6 @@ public final class HarnessClaimedScenarios {
     mv.put(putter);
     s.bindCap(0);
     try {
-      if (s.schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 1) {
-        s.trace.emit("delay_drain");
-      }
       s.drain(0);
     } finally {
       s.unbindAll();
@@ -646,66 +623,6 @@ public final class HarnessClaimedScenarios {
     return f;
   }
 
-  /**
-   * Exhaustive exploration self-check for a small scenario (bound ≤2).
-   * Returns null on success, else failure detail.
-   */
-  public static String exploreSelfCheck(String id) {
-    if (!appliesWhen(id)) {
-      return null; // skipped scenarios do not fail exploration
-    }
-    Set<String> signatures = new HashSet<>();
-    Set<String> digests = new HashSet<>();
-    // Exhaustive scripts of length 0..2 with alts in {0,1}
-    List<List<Integer>> scripts = new ArrayList<>();
-    scripts.add(List.of());
-    for (int a = 0; a < 2; a++) {
-      scripts.add(List.of(a));
-      for (int b = 0; b < 2; b++) {
-        scripts.add(List.of(a, b));
-      }
-    }
-    int reachable = 0;
-    for (List<Integer> sc : scripts) {
-      try {
-        Outcome o = run(id, 0L, sc);
-        if (!o.applies()) {
-          continue;
-        }
-        reachable++;
-        signatures.add(o.scheduleSignature() == null ? "" : o.scheduleSignature());
-        digests.add(o.digest() == null ? "" : o.digest());
-      } catch (RuntimeException e) {
-        return "explore exception id=" + id + " script=" + sc + " err=" + e;
-      }
-    }
-    int S = signatures.size();
-    int K = digests.size();
-    // Vacuous conjunct: ¬(signatures ≥ S ∧ digests == 1) with S_floor from design.
-    // For exhaustive small scenarios K must equal reachable schedule count when
-    // each script is a distinct decision path — use K >= 1 and not vacuous.
-    boolean vacuous = S >= 2 && K == 1;
-    if (vacuous) {
-      return "FAIL vacuous exploration id="
-          + id
-          + " signatures="
-          + S
-          + " digests="
-          + K
-          + " reachable="
-          + reachable;
-    }
-    if (K < 1 || reachable < 1) {
-      return "FAIL empty exploration id=" + id;
-    }
-    // K_scenario equality to reachable for exhaustive — allow K <= reachable
-    // when some scripts collapse; require K >= min(3, reachable) as measured floor.
-    int floor = Math.min(2, reachable);
-    if (K < floor) {
-      return "FAIL K floor id=" + id + " K=" + K + " floor=" + floor + " reachable=" + reachable;
-    }
-    return null;
-  }
 
   private static Outcome finish(
       String id,

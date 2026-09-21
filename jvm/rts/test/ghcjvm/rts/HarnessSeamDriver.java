@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * W1.1-r3 A′ owner-step driver (grew from the W1.2 seam scaffold).
  *
  * <p>Sequences production phases under a {@link Schedule}, emits an ordered
- * {@link OrderedTrace}, runs claimed §7 scenarios with exploration self-check,
- * and gates invariants (never {@code expectDefect}).
+ * {@link OrderedTrace}, runs claimed §7 scenarios, and gates invariants (never
+ * {@code expectDefect}). Exploration is deferred to W1.1-explore (no claim).
  *
  * <pre>
  *   java … ghcjvm.rts.HarnessSeamDriver           # A′ smoke (rts-iface-check)
@@ -205,6 +205,8 @@ public final class HarnessSeamDriver {
         "oracle-refinement: SKIPPED-ORACLE-PENDING declared="
             + HarnessClaimedScenarios.DECLARED_ORACLE_SKIP
             + " (governor revision not landed; READY does not claim oracle rows)");
+    System.out.println(
+        "exploration: DEFERRED to W1.1-explore — no exploration self-check; not claiming digests/K");
 
     for (String id : HarnessClaimedScenarios.layer2Ids()) {
       if (System.currentTimeMillis() - t0 > GATE_WALL_MS) {
@@ -228,13 +230,6 @@ public final class HarnessSeamDriver {
         fails++;
       } else {
         System.out.println("invariant-hold id=" + id + " behaviour=" + o.behaviour());
-      }
-      String explore = HarnessClaimedScenarios.exploreSelfCheck(id);
-      if (explore != null) {
-        System.out.println(explore);
-        fails++;
-      } else {
-        System.out.println("exploration-self-check id=" + id + " hold");
       }
     }
 
@@ -348,8 +343,9 @@ public final class HarnessSeamDriver {
   }
 
   /**
-   * Failing-first / observation evidence (non-check). Records seed, schedule
-   * signature, decision log, observed state, parent commit SHA.
+   * Baseline observation evidence on the tip (non-check). Not failing-first —
+   * falsifiability is {@code make w1.1-r3-mutation-check}. Records seed,
+   * schedule signature, observed state, tip SHA.
    */
   static void writeEvidence(Path dir) throws Exception {
     Files.createDirectories(dir);
@@ -357,8 +353,9 @@ public final class HarnessSeamDriver {
         System.getenv().getOrDefault("GHC_JVM_PARENT_SHA", "a895838e");
     StringBuilder table = new StringBuilder();
     table.append("<!-- SPDX-License-Identifier: Apache-2.0 -->\n");
-    table.append("# W1.1-r3 evidence (regenerable; NOT a gate assertion)\n\n");
-    table.append("Parent commit SHA: `").append(parent).append("`\n\n");
+    table.append("# W1.1-r3 baseline on tip (regenerable; NOT failing-first / NOT a gate)\n\n");
+    table.append("Falsifiability: `make w1.1-r3-mutation-check` (M1..M10).\n\n");
+    table.append("Tip / parent SHA: `").append(parent).append("`\n\n");
     table.append("Command: `java … ghcjvm.rts.HarnessSeamDriver --evidence ").append(dir).append("`\n\n");
     table.append("| Id | Seed | Signature | InvariantOk | Behaviour | Observed |\n");
     table.append("|---|---|---|---|---|---|\n");

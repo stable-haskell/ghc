@@ -8,14 +8,17 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Real-thread RC-4 / ADR 0013 plant against production {@link Thunk} (layer 3).
  *
  * <p>Same package as {@link Thunk} so ADR 0013 plants are reachable without
- * production hooks. W1.1-r3 gate: matched observer loops across arms; FN bound
- * on the <em>correct</em> arm (must be 0); plant/plain must detect tears;
- * global-lock control rebuilt (must <em>not</em> be treated as ordering proof).
+ * production hooks. W1.1-r3-gate: <em>matched</em> observer (same read count and
+ * access mode) on every arm; FN bound printed for the <em>correct</em> arm;
+ * plant publishes state-before-payload once (never writes {@code payload=null}
+ * itself); plain arm is a control; global-lock control rebuilt (must <em>not</em>
+ * be treated as ordering proof).
  *
  * <p>Modes: {@code correct}, {@code plant}, {@code plain}, {@code global-lock},
- * {@code all}. Mutation is a runnable committed mode ({@code plant}). No
- * single-thread RNG fabrication. Flake policy: zero green-direction tolerance;
- * red arms may re-run once ({@link #FLAKE_RERUN}) before believed.
+ * {@code all}. Production-mutation RED evidence for swap / release→plain is
+ * under {@code make w1.1-r3-mutation-check} (scratch patches). Flake policy:
+ * zero green-direction tolerance; red arms may re-run once ({@link #FLAKE_RERUN})
+ * before believed.
  */
 public final class Rc4RealThreadLitmus {
   public static final int N = 2000;
@@ -23,44 +26,24 @@ public final class Rc4RealThreadLitmus {
   public static final int FLAKE_RERUN = 1;
   /** Gate sample size must beat 5/10 detection at n=400 (design-r2 §8.5). */
   public static final int GATE_N = 400;
+  /** Matched observer iterations across all arms (HR-2). */
+  public static final int OBS_ITERS = 8192;
 
   public static void main(String[] args) throws Exception {
     String mode = args.length > 0 ? args[0] : "all";
     int n = args.length > 1 ? Integer.parseInt(args[1]) : N;
     int fails = 0;
-    if ("all".equals(mode) || "correct".equals(mode)) {
-      int forbidden = runCorrect(n);
-      System.out.println("rc4 correct forbidden=" + forbidden + " n=" + n + " threads=" + THREADS);
-      if (forbidden != 0) {
-        // FN on correct arm: re-run once before believed (red statistical).
-        int retry = runCorrect(n);
-        System.out.println("rc4 correct rerun forbidden=" + retry);
-        if (retry != 0) {
-          System.out.println("FAIL rc4 correct path must be 0 (FN arm)");
-          fails++;
-        } else {
-          System.out.println("FAIL rc4 correct flake-to-red then green — zero green-direction N/A; still FAIL first red");
-          fails++;
-        }
-      } else {
-        System.out.println("ok rc4 correct path 0/" + n);
-      }
-    }
+    int plantHits = -1;
+
+    // Plant before correct so the correct-arm FN bound can use plant p_hat.
     if ("all".equals(mode) || "plant".equals(mode)) {
       int hits = runPlant(n);
       if (hits == 0 && FLAKE_RERUN > 0) {
         hits = runPlant(n);
         System.out.println("rc4 plant rerun after zero hits");
       }
+      plantHits = hits;
       System.out.println("rc4 plant forbidden=" + hits + " n=" + n + " threads=" + THREADS);
-      double pHat = hits / (double) n;
-      double p = Math.max(pHat, 1.0 / n);
-      double fnBound = Math.pow(1.0 - p, n);
-      System.out.println(
-          "rc4 plant p_hat="
-              + String.format("%.4f", pHat)
-              + " FN-bound<=(1-p_hat)^n="
-              + String.format("%.3e", fnBound));
       if (hits == 0) {
         System.out.println("FAIL rc4 plant never observed tear");
         fails++;
@@ -68,20 +51,50 @@ public final class Rc4RealThreadLitmus {
         System.out.println("ok rc4 plant " + hits + "/" + n + " mutant-detected");
       }
     }
+
+    if ("all".equals(mode) || "correct".equals(mode)) {
+      int forbidden = runCorrect(n);
+      System.out.println("rc4 correct forbidden=" + forbidden + " n=" + n + " threads=" + THREADS);
+      // FN bound on the correct arm (item 13 / HR-2), using plant detection rate.
+      if (plantHits < 0 && ("correct".equals(mode))) {
+        // Standalone correct mode: measure plant once for the bound only.
+        plantHits = runPlant(n);
+        System.out.println("rc4 plant (for FN-bound) forbidden=" + plantHits + " n=" + n);
+      }
+      if (plantHits > 0) {
+        double pHat = plantHits / (double) n;
+        double fnBound = Math.pow(1.0 - pHat, n);
+        System.out.println(
+            "rc4 correct p_hat(plant)="
+                + String.format("%.4f", pHat)
+                + " FN-bound<=(1-p_hat)^n="
+                + String.format("%.3e", fnBound));
+      } else {
+        System.out.println("rc4 correct FN-bound unavailable (plant hits=0)");
+      }
+      if (forbidden != 0) {
+        int retry = runCorrect(n);
+        System.out.println("rc4 correct rerun forbidden=" + retry);
+        if (retry != 0) {
+          System.out.println("FAIL rc4 correct path must be 0 (FN arm)");
+          fails++;
+        } else {
+          System.out.println(
+              "FAIL rc4 correct flake-to-red then green — zero green-direction N/A; still FAIL first red");
+          fails++;
+        }
+      } else {
+        System.out.println("ok rc4 correct path 0/" + n);
+      }
+    }
+
     if ("all".equals(mode) || "plain".equals(mode)) {
       int hits = runPlainWeakened(n);
       if (hits == 0 && FLAKE_RERUN > 0) {
         hits = runPlainWeakened(n);
+        System.out.println("rc4 plain rerun after zero hits");
       }
       System.out.println("rc4 plain forbidden=" + hits + " n=" + n + " threads=" + THREADS);
-      double pHat = hits / (double) n;
-      double p = Math.max(pHat, 1.0 / n);
-      double fnBound = Math.pow(1.0 - p, n);
-      System.out.println(
-          "rc4 plain p_hat="
-              + String.format("%.4f", pHat)
-              + " FN-bound<=(1-p_hat)^n="
-              + String.format("%.3e", fnBound));
       if (hits == 0) {
         System.out.println("FAIL rc4 plain weakening must go red");
         fails++;
@@ -116,6 +129,19 @@ public final class Rc4RealThreadLitmus {
     }
   }
 
+  /**
+   * Matched observer: plain state + payload read for {@code OBS_ITERS} spins.
+   * Forbidden: {@link Thunk#INDIRECTION} with null payload (tear / stale).
+   */
+  private static boolean observeTear(Thunk t) {
+    for (int k = 0; k < OBS_ITERS; k++) {
+      if (t.plantStatePlain() == Thunk.INDIRECTION && t.payload() == null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Plant under {@link RtsLock#LOCK} — tears disappear; not an ordering proof. */
   static int runGlobalLockControl(int n) throws InterruptedException {
     AtomicInteger hits = new AtomicInteger();
@@ -130,8 +156,7 @@ public final class Rc4RealThreadLitmus {
               () -> {
                 await(go);
                 synchronized (RtsLock.LOCK) {
-                  t.plantPublishStateBeforePayload(null);
-                  busy(4096);
+                  // Single plant write (no null self-publish).
                   t.plantPublishStateBeforePayload(fresh);
                 }
               },
@@ -140,7 +165,7 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
-                for (int k = 0; k < 8192; k++) {
+                for (int k = 0; k < OBS_ITERS; k++) {
                   synchronized (RtsLock.LOCK) {
                     if (t.plantStatePlain() == Thunk.INDIRECTION && t.payload() == null) {
                       hit.set(1);
@@ -167,7 +192,7 @@ public final class Rc4RealThreadLitmus {
       Thunk t = new Thunk(constInfo(fresh));
       t.tryClaimForTest();
       CountDownLatch go = new CountDownLatch(1);
-      AtomicInteger seenPayloadNull = new AtomicInteger(0);
+      AtomicInteger hit = new AtomicInteger();
       Thread pub =
           new Thread(
               () -> {
@@ -179,13 +204,8 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
-                for (int k = 0; k < 64; k++) {
-                  int st = t.stateAcquire();
-                  Object p = t.payload();
-                  if (st == Thunk.INDIRECTION && (p == null || p != fresh)) {
-                    seenPayloadNull.set(p == null ? 1 : 2);
-                    break;
-                  }
+                if (observeTear(t)) {
+                  hit.set(1);
                 }
               },
               "rc4-obs-" + i);
@@ -194,13 +214,18 @@ public final class Rc4RealThreadLitmus {
       go.countDown();
       pub.join();
       obs.join();
-      if (seenPayloadNull.get() != 0) {
+      if (hit.get() != 0) {
         forbidden.incrementAndGet();
       }
     }
     return forbidden.get();
   }
 
+  /**
+   * ADR 0013 plant: one {@link Thunk#plantPublishStateBeforePayload} of the fresh
+   * value (state before payload). Does <em>not</em> write {@code null} itself;
+   * the tear window is the initial null payload vs release-published state.
+   */
   static int runPlant(int n) throws InterruptedException {
     AtomicInteger hits = new AtomicInteger();
     Object fresh = constCon(7);
@@ -213,9 +238,6 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
-                t.plantPublishStateBeforePayload(null);
-                // Widen the INDIRECTION+null window for the observer.
-                busy(4096);
                 t.plantPublishStateBeforePayload(fresh);
               },
               "rc4-plant-pub-" + i);
@@ -223,11 +245,8 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
-                for (int k = 0; k < 8192; k++) {
-                  if (t.plantStatePlain() == Thunk.INDIRECTION && t.payload() == null) {
-                    hit.set(1);
-                    break;
-                  }
+                if (observeTear(t)) {
+                  hit.set(1);
                 }
               },
               "rc4-plant-obs-" + i);
@@ -242,9 +261,9 @@ public final class Rc4RealThreadLitmus {
   }
 
   /**
-   * Plain weakening of the publication pair (state before payload, no release).
-   * Documented production Thunk.publish mutation is in MUTATION.md; this arm
-   * keeps the gate reproducible without leaving production dirty.
+   * Plain weakening control (state before payload, no release). Matched
+   * observer. Documented production Thunk.publish mutants are scratch patches
+   * under {@code scripts/w11_r3_mutations/}.
    */
   static int runPlainWeakened(int n) throws InterruptedException {
     AtomicInteger hits = new AtomicInteger();
@@ -257,6 +276,8 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
+                // State-before-payload plain order; busy widens the tear window
+                // for the matched observer (does not write null).
                 cell.state = PlainCell.INDIRECTION;
                 busy(4096);
                 cell.payload = fresh;
@@ -266,7 +287,7 @@ public final class Rc4RealThreadLitmus {
           new Thread(
               () -> {
                 await(go);
-                for (int k = 0; k < 8192; k++) {
+                for (int k = 0; k < OBS_ITERS; k++) {
                   int st = cell.state;
                   Object p = cell.payload;
                   if (st == PlainCell.INDIRECTION && p == null) {

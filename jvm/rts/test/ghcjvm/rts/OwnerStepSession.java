@@ -71,16 +71,12 @@ public final class OwnerStepSession {
   public boolean ownerStep(int capId) {
     Capability c = scheduler.caps.get(capId);
     scheduler.pollIngress();
-    // WHEN_DRAIN: whether to drain before takeNext (re-enter drain lever).
-    if (schedule.choose(Schedule.Point.WHEN_DRAIN, 2) == 0) {
-      drain(capId);
-    }
+    // Always drain before takeNext (exploration alternatives deferred to W1.1-explore).
+    drain(capId);
     Fiber f = scheduler.takeNext(c);
     if (f == null) {
       return false;
     }
-    // WHICH_FIBER recorded by taking head; multi-fiber schedules may rotate.
-    schedule.choose(Schedule.Point.WHICH_FIBER, 1);
     synchronized (RtsLock.LOCK) {
       scheduler.trace.add("run " + f.id + " cap=" + c.id);
     }
@@ -155,7 +151,6 @@ public final class OwnerStepSession {
   }
 
   public void post(Fiber fiber, Message message) {
-    schedule.choose(Schedule.Point.WHEN_POST, 1);
     scheduler.postToOwner(fiber, message);
     trace.emit(
         "post",
@@ -201,16 +196,6 @@ public final class OwnerStepSession {
    * {@code wake_noop_running} and {@code wake_mismatch} (design R3).
    */
   public void harvestWakeAccounting() {
-    synchronized (RtsLock.LOCK) {
-      for (String line : scheduler.trace) {
-        if (line.contains("-noop ") && line.contains("state=RUNNING")) {
-          // Dedup by emitting once per matching line via suffix marker.
-          if (!line.endsWith(" #harness")) {
-            // Cannot mutate Concurrent list element easily; count below.
-          }
-        }
-      }
-    }
     int noopRunning = 0;
     int mismatch = scheduler.staleWakeRefused;
     synchronized (RtsLock.LOCK) {
