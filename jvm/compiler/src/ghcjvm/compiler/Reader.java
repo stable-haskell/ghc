@@ -213,7 +213,23 @@ public final class Reader {
         }
         throw new Refused("V8.1: malformed vec representation " + s);
       }
-      return Rep.vec(Integer.parseInt(m.group(1)), m.group(2));
+      // Spec allows an unbounded decimal count; the model stores int (FE-2).
+      // Overflow must be a typed V8.1 Refused, never NumberFormatException (J9R-1).
+      String countText = m.group(1);
+      int count;
+      try {
+        if (countText.length() > 10) {
+          throw new Refused("V8.1: vec count out of range: " + s);
+        }
+        long n = Long.parseLong(countText);
+        if (n > Integer.MAX_VALUE) {
+          throw new Refused("V8.1: vec count out of range: " + s);
+        }
+        count = (int) n;
+      } catch (NumberFormatException e) {
+        throw new Refused("V8.1: vec count out of range: " + s);
+      }
+      return Rep.vec(count, m.group(2));
     }
     return switch (s) {
       case "lifted" -> Rep.LIFTED;

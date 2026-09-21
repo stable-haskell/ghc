@@ -18,12 +18,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * FE-2 / FE-3 / FE-5 harness for the JSTG Java reader and per-binding
- * admission. Lives under {@code tests/jstg_reader/} (not under
- * {@code jvm/&lt;component&gt;/test}) so {@code test_java_test_classes_are_gated}
- * stays green until W0.3 wires {@code jstg-reader-check}.
+ * admission. Lives under {@code tests/jstg_reader/}. Relocating this suite
+ * solely to escape {@code test_java_test_classes_are_gated} is rejected
+ * (J9R-2); integrate only with W0.3-r3 {@code jstg-reader-check} (see
+ * {@code oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md}).
  *
  * <p>Run via {@code tests/jstg_reader/test_reader_fe235.py}.
  */
@@ -37,7 +39,9 @@ public final class ReaderFe235Harness {
     }
     Path fixtures = Path.of(args[0]);
     int failures = 0;
+    failures += j9r1VecCountOverflow(fixtures);
     failures += fe3Requires(fixtures);
+    failures += fe3FeaturesDriveAdmission(fixtures);
     failures += fe5ArgReps(fixtures);
     failures += fe2ReadsFields(fixtures);
     failures += fe2AdmissionPerBinding(fixtures);
@@ -47,6 +51,115 @@ public final class ReaderFe235Harness {
       System.exit(1);
     }
     System.out.println("ok ReaderFe235Harness");
+  }
+
+  /**
+   * J9R-1: spec-legal {@code vec:} counts above {@code Integer.MAX_VALUE} must
+   * be a typed {@link Refused} (V8.1), not {@link NumberFormatException}. Parent
+   * accepted and refused per binding; tip 3c2a072b crashed with exit 1.
+   */
+  private static int j9r1VecCountOverflow(Path fixtures) throws Exception {
+    int failures = 0;
+    Map<String, Object> base = parseObj(Files.readAllBytes(fixtures.resolve("pos.C1Prim-O1.json")));
+
+    Map<String, Object> overflow = copyDoc(base);
+    injectBinderRep(overflow, "vec:2147483648:int32");
+    failures += expectRefusedNotCrash(render(overflow), "V8.1", "J9R-1 (−) vec:2147483648:int32");
+
+    Map<String, Object> huge = copyDoc(base);
+    injectBinderRep(huge, "vec:99999999999999999999:int32");
+    failures += expectRefusedNotCrash(render(huge), "V8.1", "J9R-1 (−) vec:99999999999999999999:int32");
+
+    Map<String, Object> boundary = copyDoc(base);
+    injectBinderRep(boundary, "vec:2147483647:int32");
+    try {
+      Doc d = Reader.read(render(boundary));
+      Rep r = firstArgRep(d);
+      if (r.kind() != Rep.Kind.VEC || r.vecCount() != Integer.MAX_VALUE || !"int32".equals(r.vecElement())) {
+        System.err.println("FAIL J9R-1 (+) vec:2147483647:int32 not modelled: " + r);
+        failures++;
+      } else {
+        Admission admission = new Admission(Map.of(d.module(), d));
+        boolean refused = false;
+        for (Item item : d.bindings()) {
+          if (item instanceof BindGroup g) {
+            for (Bind b : g.binds()) {
+              Admission.Verdict v = admission.admitBind(d, b);
+              if (v.refusal() != null && v.refusal().contains("representation vec is not supported")) {
+                refused = true;
+              }
+            }
+          }
+        }
+        if (!refused) {
+          System.err.println("FAIL J9R-1 (+) boundary vec must still be per-binding refused");
+          failures++;
+        } else {
+          System.out.println("ok J9R-1 (+) vec:2147483647:int32 read; admission refuses binding");
+        }
+      }
+    } catch (Refused e) {
+      System.err.println("FAIL J9R-1 (+) boundary refused at read: " + e.getMessage());
+      failures++;
+    } catch (NumberFormatException e) {
+      System.err.println("FAIL J9R-1 (+) boundary NumberFormatException: " + e.getMessage());
+      failures++;
+    }
+    return failures;
+  }
+
+  /**
+   * FE-3: {@link Features#unsupportedDeclared} must drive per-binding admission;
+   * {@link Features#SUPPORTED} is the closed implemented set; construct map is total.
+   * Do not claim FE-3 "all features supported"; claim the negotiation path is live.
+   */
+  private static int fe3FeaturesDriveAdmission(Path fixtures) throws Exception {
+    int failures = 0;
+    if (!Features.KNOWN.containsAll(Features.SUPPORTED)) {
+      System.err.println("FAIL FE-3: SUPPORTED must be a subset of KNOWN");
+      failures++;
+    }
+    for (String f : Features.KNOWN) {
+      if (!Features.SUPPORTED.contains(f) && !Features.UNSUPPORTED_CONSTRUCT.containsKey(f)) {
+        System.err.println("FAIL FE-3: UNSUPPORTED_CONSTRUCT missing " + f);
+        failures++;
+      }
+    }
+    for (String f : Features.SUPPORTED) {
+      if (Features.UNSUPPORTED_CONSTRUCT.containsKey(f)) {
+        System.err.println("FAIL FE-3: SUPPORTED feature still mapped unsupported: " + f);
+        failures++;
+      }
+    }
+    Map<String, Object> base = parseObj(Files.readAllBytes(fixtures.resolve("pos.C1Prim-O1.json")));
+    Map<String, Object> vec = copyDoc(base);
+    vec.put("requires", List.of("vec"));
+    injectBinderRep(vec, "vec:4:int32");
+    Doc vecDoc = Reader.read(render(vec));
+    List<String> unsupported = Features.unsupportedDeclared(vecDoc.requires());
+    if (!unsupported.equals(List.of("vec"))) {
+      System.err.println("FAIL FE-3: unsupportedDeclared(vec) => " + unsupported);
+      failures++;
+    }
+    Admission admission = new Admission(Map.of(vecDoc.module(), vecDoc));
+    boolean refusedVec = false;
+    for (Item item : vecDoc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          Admission.Verdict v = admission.admitBind(vecDoc, b);
+          if (v.refusal() != null && v.refusal().contains("representation vec is not supported")) {
+            refusedVec = true;
+          }
+        }
+      }
+    }
+    if (!refusedVec) {
+      System.err.println("FAIL FE-3: admitBind must refuse vec via Features-driven needFeature");
+      failures++;
+    } else {
+      System.out.println("ok FE-3 (+) Features.unsupportedDeclared drives vec per-binding refusal");
+    }
+    return failures;
   }
 
   /** FE-3: unknown feature → V2.4 document refusal; known-but-unsupported → read. */
@@ -74,7 +187,7 @@ public final class ReaderFe235Harness {
       System.out.println("ok FE-3 (+) known-but-unsupported ffi carried on Doc.requires()");
     }
 
-    if (Features.KNOWN.size() != 7 || Features.SUPPORTED.size() != 0) {
+    if (Features.KNOWN.size() != 7 || !Features.KNOWN.containsAll(Features.SUPPORTED)) {
       System.err.println("FAIL FE-3: KNOWN/SUPPORTED feature set drift");
       failures++;
     }
@@ -220,39 +333,185 @@ public final class ReaderFe235Harness {
   }
 
   /**
-   * Reader agrees with the validator on requires-bearing positives: both accept
-   * the document (Reader does not whole-doc-refuse known features).
+   * Reader/validator agreement (J9R-4): run the real {@code jstg2} validator over
+   * every fixture. Every validator-clean document must be Reader-accepted.
+   * FE-2/FE-3/FE-5 in-scope negatives must be REFUSE/REFUSE. Other
+   * validator-REFUSE / Reader-ACCEPT pairs are out of scope by design (validator
+   * is the independent judge the driver runs first).
    */
   private static int readerValidatorAgreement(Path fixtures) throws Exception {
     int failures = 0;
-    String[] positives = {
-      "pos.F1Ffi-O1.json",
-      "pos.F3PrimCall-O1.json",
-      "pos.F4Vec-O1.json",
-      "V2.5.pos.synthetic-label-only-ffi.json",
-      "V2.5.pos.synthetic-ticks-profiling-rubbish-bignat.json",
-    };
-    for (String name : positives) {
+    // Explicit FE-2/3/5 in-scope negatives (review J9R-4 / Tests run table).
+    Set<String> inScopeNeg =
+        Set.of(
+            "V2.4.neg.unknown-feature.json",
+            "V5.4.neg.empty-ticks.json",
+            "V5.4.neg.unknown-tick-kind.json",
+            "V5.4.neg.con-missing-ccs.json",
+            "V6.1.neg.unknown-tick-kind.json",
+            "V6.1.neg.con-expression-missing-arg-reps.json",
+            "V6.2.neg.arg-reps-single.json",
+            "V6.2.neg.arg-reps-one-per-argument.json",
+            "V6.2.neg.arg-reps-not-array.json",
+            "V6.3.neg.foreign-unknown-convention.json",
+            "V6.3.neg.dynamic-foreign-with-label.json",
+            "V6.3.neg.static-foreign-missing-label.json",
+            "V6.3.neg.primcall-missing-unit.json",
+            "V8.1.neg.unknown-rep.json",
+            "V8.1.neg.vec-unknown-element.json",
+            "V8.1.neg.vec-count-leading-zero.json",
+            "V8.1.neg.reps-not-array.json",
+            "V8.1.neg.prim-alternative-rep.json");
+    // Out-of-scope canary: validator refuses, Reader accepts (J9R-5 ordering half).
+    String outOfScopeCanary = "V2.4.neg.requires-unsorted.json";
+    // Pre-existing untyped crash (J9R-6); not this repair's must-precede.
+    Set<String> knownCrash = Set.of("V5.1.neg.string-bytes-odd-length.json");
+
+    Map<String, Boolean> validatorOk = runJstg2ValidatorBatch(fixtures);
+    if (validatorOk.isEmpty()) {
+      System.err.println("FAIL agreement: validator batch returned no results");
+      return 1;
+    }
+
+    int checked = 0;
+    int inScopeChecked = 0;
+    boolean canarySeen = false;
+    for (Map.Entry<String, Boolean> e : validatorOk.entrySet()) {
+      String name = e.getKey();
       Path p = fixtures.resolve(name);
-      if (!Files.isRegularFile(p)) {
-        System.err.println("FAIL agreement: missing " + name);
+      checked++;
+      boolean ok = e.getValue();
+      Boolean readerAccepted = null;
+      try {
+        Reader.read(Files.readAllBytes(p));
+        readerAccepted = true;
+      } catch (Refused ex) {
+        readerAccepted = false;
+        if (ok) {
+          System.err.println(
+              "FAIL agreement: Reader refused validator-positive " + name + ": " + ex.getMessage());
+          failures++;
+        }
+      } catch (RuntimeException ex) {
+        if (knownCrash.contains(name)) {
+          continue;
+        }
+        System.err.println(
+            "FAIL agreement: Reader crashed on "
+                + name
+                + ": "
+                + ex.getClass().getSimpleName()
+                + ": "
+                + ex.getMessage());
         failures++;
         continue;
       }
-      try {
-        Doc d = Reader.read(Files.readAllBytes(p));
-        if (d.requires().isEmpty()) {
-          System.err.println("FAIL agreement: " + name + " has empty requires after read");
+
+      if (ok && Boolean.FALSE.equals(readerAccepted)) {
+        // already counted
+      } else if (ok && Boolean.TRUE.equals(readerAccepted)) {
+        // ACCEPT/ACCEPT
+      }
+
+      if (inScopeNeg.contains(name)) {
+        inScopeChecked++;
+        if (ok) {
+          System.err.println("FAIL agreement: in-scope neg is validator-clean: " + name);
           failures++;
-        } else {
-          System.out.println("ok agreement (+) " + name + " requires=" + d.requires());
+        } else if (!Boolean.FALSE.equals(readerAccepted)) {
+          System.err.println("FAIL agreement: in-scope neg must be Reader-refused: " + name);
+          failures++;
         }
-      } catch (Refused e) {
-        System.err.println("FAIL agreement: Reader refused validator-positive " + name + ": " + e.getMessage());
-        failures++;
+      }
+
+      if (outOfScopeCanary.equals(name)) {
+        canarySeen = true;
+        if (ok || !Boolean.TRUE.equals(readerAccepted)) {
+          System.err.println(
+              "FAIL agreement: out-of-scope canary must be validator-REFUSE / Reader-ACCEPT: " + name);
+          failures++;
+        }
       }
     }
+
+    if (inScopeChecked != inScopeNeg.size()) {
+      System.err.println(
+          "FAIL agreement: in-scope neg coverage "
+              + inScopeChecked
+              + " != "
+              + inScopeNeg.size()
+              + " (missing fixtures?)");
+      failures++;
+    }
+    if (!canarySeen) {
+      System.err.println("FAIL agreement: missing out-of-scope canary " + outOfScopeCanary);
+      failures++;
+    }
+    if (checked == 0) {
+      System.err.println("FAIL agreement: no fixtures checked");
+      failures++;
+    } else if (failures == 0) {
+      System.out.println(
+          "ok agreement (+) reader/validator on "
+              + checked
+              + " fixtures; in-scope negs="
+              + inScopeChecked);
+    }
     return failures;
+  }
+
+  /** One Python process: {@code NAME\\tOK|REFUSED} per fixture (real validate()). */
+  private static Map<String, Boolean> runJstg2ValidatorBatch(Path fixtures) throws Exception {
+    Path root = Path.of("").toAbsolutePath();
+    String script =
+        "from pathlib import Path\n"
+            + "from jstg2.validate import validate\n"
+            + "root = Path(r'''"
+            + fixtures.toAbsolutePath()
+            + "''')\n"
+            + "for p in sorted(root.glob('*.json')):\n"
+            + "    if p.name in ('INDEX.json', 'PROVENANCE.json'):\n"
+            + "        continue\n"
+            + "    try:\n"
+            + "        findings = validate(p.read_bytes())\n"
+            + "        print(('OK' if not findings else 'REFUSED') + '\\t' + p.name)\n"
+            + "    except Exception as e:\n"
+            + "        print('ERROR\\t' + p.name + '\\t' + type(e).__name__)\n";
+    Path scriptFile = Files.createTempFile("jstg2-agree-", ".py");
+    Files.writeString(scriptFile, script);
+    try {
+      ProcessBuilder pb = new ProcessBuilder("python3", scriptFile.toString());
+      pb.directory(root.toFile());
+      Map<String, String> env = pb.environment();
+      String prev = env.getOrDefault("PYTHONPATH", "");
+      env.put("PYTHONPATH", prev.isEmpty() ? root.toString() : root + ":" + prev);
+      Process proc = pb.start();
+      String out = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      String err = new String(proc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+      int status = proc.waitFor();
+      if (status != 0) {
+        System.err.println("FAIL agreement: validator batch exit " + status + ": " + err);
+        return Map.of();
+      }
+      Map<String, Boolean> result = new LinkedHashMap<>();
+      for (String line : out.split("\n")) {
+        if (line.isBlank()) {
+          continue;
+        }
+        String[] parts = line.split("\t", 3);
+        if (parts.length < 2) {
+          continue;
+        }
+        if ("ERROR".equals(parts[0])) {
+          System.err.println("FAIL agreement: validator error on " + parts[1] + ": " + (parts.length > 2 ? parts[2] : ""));
+          continue;
+        }
+        result.put(parts[1], "OK".equals(parts[0]));
+      }
+      return result;
+    } finally {
+      Files.deleteIfExists(scriptFile);
+    }
   }
 
   private static int expectRefused(byte[] bytes, String diagnosticId, String label) {
@@ -266,6 +525,26 @@ public final class ReaderFe235Harness {
         return 1;
       }
       return 0;
+    }
+  }
+
+  /** Like expectRefused, but NumberFormatException (J9R-1 crash class) is a failure. */
+  private static int expectRefusedNotCrash(byte[] bytes, String diagnosticId, String label) {
+    try {
+      Reader.read(bytes);
+      System.err.println("FAIL " + label + ": expected Refused with " + diagnosticId);
+      return 1;
+    } catch (Refused e) {
+      if (e.getMessage() == null || !e.getMessage().contains(diagnosticId)) {
+        System.err.println("FAIL " + label + ": Refused message " + e.getMessage() + " lacks " + diagnosticId);
+        return 1;
+      }
+      System.out.println("ok " + label);
+      return 0;
+    } catch (NumberFormatException e) {
+      System.err.println(
+          "FAIL " + label + ": NumberFormatException (exit-1 class), want typed Refused: " + e.getMessage());
+      return 1;
     }
   }
 

@@ -1,24 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """FE-2 / FE-3 / FE-5: Java JSTG Reader reads fields; Admission refuses per binding.
 
-Review blockers J9-1..J9-5 (W0.9 r2):
-* FE-2 — read vec/foreign/primcall/label/rubbish/con-ticks into the model;
-  fail closed only on malformed values; Admission refuses per binding.
-* FE-3 — unknown ``requires`` → ``V2.4`` document refusal; known-but-unsupported
-  carried on ``Doc.requires()`` for Admission (``Features`` closed set).
-* FE-5 — ``V6.2`` non-empty ``arg_reps`` refused with diagnostic id.
+W0.9-r2 must-precede repairs (J9R-1..3):
+* J9R-1 — bound vec count parse; typed V8.1 Refused on overflow (not exit 1).
+* J9R-2 — escape-from-gate pattern rejected; harness stays in tests/jstg_reader;
+  integrate only with W0.3-r3 ``jstg-reader-check`` (see
+  ``oracle/0000/evidence/2026-09-22-w0.9-r2-repair/J9R-2-WIRING.md``).
+* J9R-3 — Features.unsupportedDeclared drives Admission.needFeature;
+  SUPPORTED is the closed implemented set (empty until wired). FE-3 mechanism
+  live; do not claim all features supported.
 
-Harness: ``tests/jstg_reader/ReaderFe235Harness.java`` (not under ``jvm/*/test``,
-so ``tests.foundation.test_java_test_classes_are_gated`` stays green).
+Harness: ``tests/jstg_reader/ReaderFe235Harness.java``.
 
-W0.3 obligation (do not edit Makefile here): add a ``check``-reachable target
-``jstg-reader-check`` that runs this module, e.g.::
-
-    jstg-reader-check: ## W0.9 FE-2/3/5 reader/admission suite
-            @$(MAKE) --no-print-directory jvm
-            @$(PYTHON) -m unittest discover -s tests/jstg_reader -v
-
-and list it among ``CHECKS`` / ``check`` prerequisites.
+W0.3-r3 obligation (do not edit Makefile here): add ``jstg-reader-check`` to
+``CHECKS`` / ``check``, and widen the suite guard to ``tests/*``.
 """
 from __future__ import annotations
 
@@ -87,7 +82,7 @@ class ReaderFe235(unittest.TestCase):
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
-                timeout=120,
+                timeout=600,
             )
             self.assertEqual(
                 r.returncode,

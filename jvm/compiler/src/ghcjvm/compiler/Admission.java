@@ -120,10 +120,9 @@ public final class Admission {
   }
 
   public Verdict admitBind(Doc doc, Bind bind) {
-    // FE-3: Doc.requires() is consulted so known-but-unsupported features stay
-    // per-binding (ADR 0012 §8), not whole-document refusals.
-    Features.unsupportedDeclared(doc.requires());
-    Check c = new Check(doc, bind.binder().id());
+    // FE-3: unsupportedDeclared drives per-binding decisions via needFeature.
+    List<String> unsupported = Features.unsupportedDeclared(doc.requires());
+    Check c = new Check(doc, bind.binder().id(), unsupported);
     try {
       c.reps(bind.binder().reps(), "binder");
       switch (bind.rhs()) {
@@ -168,7 +167,7 @@ public final class Admission {
         case ConRhs con -> {
           c.ccs(con.ccs());
           if (!con.ticks().isEmpty()) {
-            c.refuse("ticks");
+            c.needFeature("ticks", "ticks");
           }
           c.con(con.con());
           for (Arg a : con.args()) {
@@ -219,23 +218,48 @@ public final class Admission {
     final Doc doc;
     /** The top-level binding being admitted. */
     final Ident binding;
+    /**
+     * Result of {@link Features#unsupportedDeclared(List)} for this document.
+     * FE-3: drives {@link #needFeature} so known-but-unsupported constructs
+     * refuse per binding (ADR 0012 §8).
+     */
+    final Set<String> declaredUnsupported;
     final Set<String> refs = new LinkedHashSet<>();
     final Map<String, Integer> joinArity = new HashMap<>();
     final Map<String, List<Rep>> localReps = new HashMap<>();
     LocalFunctions known = LocalFunctions.NONE;
 
-    Check(Doc doc, Ident binding) {
+    Check(Doc doc, Ident binding, List<String> declaredUnsupported) {
       this.doc = doc;
       this.binding = binding;
+      this.declaredUnsupported = Set.copyOf(declaredUnsupported);
     }
 
     void refuse(String why) throws Refusal {
       throw new Refusal(why);
     }
 
+    /**
+     * FE-3 gate: allow the construct only when {@link Features#SUPPORTED}
+     * contains the feature. The {@link #declaredUnsupported} set (from
+     * {@link Features#unsupportedDeclared}) is the live FE-3 input for
+     * features the document declared; undeclared use also refuses.
+     */
+    void needFeature(String feature, String why) throws Refusal {
+      if (Features.isSupported(feature)) {
+        return;
+      }
+      if (declaredUnsupported.contains(feature) || !doc.requires().contains(feature)) {
+        refuse(why);
+        return;
+      }
+      // In requires, not SUPPORTED, yet missing from unsupportedDeclared: table drift.
+      refuse(why);
+    }
+
     void ccs(String ccs) throws Refusal {
       if (ccs.equals("singleton")) {
-        refuse("profiling cost-centre stack");
+        needFeature("profiling", "profiling cost-centre stack");
       }
     }
 
@@ -244,6 +268,7 @@ public final class Admission {
         switch (r.kind()) {
           case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
               FLOAT, DOUBLE -> {}
+          case VEC -> needFeature("vec", what + " representation " + r.diagnosticName() + " is not supported");
           default -> refuse(what + " representation " + r.diagnosticName() + " is not supported");
         }
       }
@@ -306,10 +331,13 @@ public final class Admission {
         case "number" -> {
           switch (l.type()) {
             case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64" -> {}
+            case "bignat" -> needFeature("bignat", "literal of type bignat is not supported");
             default -> refuse("literal of type " + l.type() + " is not supported");
           }
         }
         case "char", "float", "double" -> {}
+        case "rubbish" -> needFeature("rubbish", "literal rubbish is not supported");
+        case "label" -> needFeature("ffi", "literal label is not supported");
         default -> refuse("literal " + l.kind() + " is not supported");
       }
     }
@@ -374,13 +402,15 @@ public final class Admission {
           }
         }
         case OpE op -> {
-          if (!op.op().k().equals("primop")) {
-            // ffi / prim-call are known Features but not SUPPORTED: refuse the
-            // binding (ADR 0012 §8). Diagnostic text is pinned by N03 EXPECT.
-            refuse(op.op().k() + " operation " + op.op().name());
-          }
-          if (!Primops.supported(op.op().name())) {
-            refuse("primop " + op.op().name() + " is not supported");
+          switch (op.op().k()) {
+            case "foreign" -> needFeature("ffi", "foreign operation " + op.op().name());
+            case "primcall" -> needFeature("prim-call", "primcall operation " + op.op().name());
+            case "primop" -> {
+              if (!Primops.supported(op.op().name())) {
+                refuse("primop " + op.op().name() + " is not supported");
+              }
+            }
+            default -> refuse(op.op().k() + " operation " + op.op().name());
           }
           reps(op.resultReps(), "result");
           for (Arg a : op.args()) {
@@ -457,7 +487,7 @@ public final class Admission {
               case ConRhs con -> {
                 ccs(con.ccs());
                 if (!con.ticks().isEmpty()) {
-                  refuse("ticks");
+                  needFeature("ticks", "ticks");
                 }
                 con(con.con());
                 for (Arg a : con.args()) {
@@ -468,7 +498,7 @@ public final class Admission {
           }
           expr(let.body(), inner);
         }
-        case TickE t -> refuse("tick " + t.tick());
+        case TickE t -> needFeature("ticks", "tick " + t.tick());
       }
     }
 
