@@ -27,6 +27,7 @@ castDoubleToWord64#
 castFloatToWord32#
 castWord32ToFloat#
 castWord64ToDouble#
+catch#
 chr#
 divideFloat#
 double2Int#
@@ -54,6 +55,7 @@ geWord16#
 geWord32#
 geWord64#
 geWord8#
+getMaskingState#
 gtChar#
 gtFloat#
 gtInt16#
@@ -102,6 +104,8 @@ ltWord16#
 ltWord32#
 ltWord64#
 ltWord8#
+maskAsyncExceptions#
+maskUninterruptible#
 minusFloat#
 minusWord#
 narrow16Int#
@@ -163,6 +167,8 @@ quotWord16#
 quotWord32#
 quotWord64#
 quotWord8#
+raise#
+raiseIO#
 remInt#
 remInt16#
 remInt32#
@@ -217,6 +223,7 @@ uncheckedShiftRLInt8#
 uncheckedShiftRLWord16#
 uncheckedShiftRLWord32#
 uncheckedShiftRLWord8#
+unmaskAsyncExceptions#
 word16ToInt16#
 word16ToWord#
 word2Double#

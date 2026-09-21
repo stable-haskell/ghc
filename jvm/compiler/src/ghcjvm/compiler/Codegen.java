@@ -80,6 +80,8 @@ final class Codegen {
   static final ClassDesc CD_PAP = ClassDesc.of("ghcjvm.rts.Pap");
   static final ClassDesc CD_APPLY = ClassDesc.of("ghcjvm.rts.Apply");
   static final ClassDesc CD_APPLY_FRAME = ClassDesc.of("ghcjvm.rts.ApplyFrame");
+  static final ClassDesc CD_CATCH_FRAME = ClassDesc.of("ghcjvm.rts.CatchFrame");
+  static final ClassDesc CD_MASK_FRAME = ClassDesc.of("ghcjvm.rts.MaskFrame");
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
@@ -318,7 +320,12 @@ final class Codegen {
       }
     }
     try {
-      return ClassFile.of().build(thisClass, this::buildClass);
+      // D6 / W1.10: refuse oversized method tables before ClassFile.build.
+      String ownerPretty = owner == null ? null : owner.pretty();
+      ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3); // b* + <init> + run + info
+      byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
+      ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
+      return bytes;
     } catch (IllegalArgumentException | IllegalStateException e) {
       throw new Failure(className + ": class emission failed: " + e.getMessage());
     } catch (RuntimeException e) {
@@ -327,6 +334,18 @@ final class Codegen {
       }
       throw e;
     }
+  }
+
+  /**
+   * Conservative constant-pool entry count from a built classfile (u2 at offset 8).
+   * Pre-check after build still attributes the failure to {@link #owner} via
+   * {@link ClassLimits#requirePool}; a true pre-estimate lands with ClassEmit sharding.
+   */
+  private static int estimatePoolEntries(byte[] classFile) {
+    if (classFile.length < 10) {
+      return 0;
+    }
+    return ((classFile[8] & 0xff) << 8) | (classFile[9] & 0xff);
   }
 
   private void buildClass(ClassBuilder clb) {
@@ -1391,17 +1410,34 @@ final class Codegen {
   }
 
   /**
-   * Lower a primop using {@link Primops.Spec} lanes (W0.8). Word results stay
+   * Lower a primop using {@link Primops.Spec} lanes (W0.8 / W1.10). Word results stay
    * in {@code long} locals; reference results use {@code Object} locals.
    * {@link Rep#VOID} / {@code State#} Spec positions are omitted from emitter
    * slot arrays. Admission owns PR-3 / PR-7 diagnostics; mismatches here are
-   * defence in depth.
+   * defence in depth. Control-effect rows ({@code raise#}, {@code catch#})
+   * return an Abi status and skip ordinary delivery.
    */
   private void primop(OpE op, Cont k, Method m) throws Failure {
     Primops.Spec spec = Primops.spec(op.op().name());
     List<Arg> args = op.args();
     if (args.size() != spec.arity()) {
       throw new Failure("primop " + op.op().name() + " with " + args.size() + " arguments");
+    }
+    if ("catch#".equals(op.op().name())) {
+      emitCatch(op, k, m);
+      return;
+    }
+    if ("maskAsyncExceptions#".equals(op.op().name())) {
+      emitMask(op, k, m, Abi.MASKED_INTERRUPTIBLE);
+      return;
+    }
+    if ("maskUninterruptible#".equals(op.op().name())) {
+      emitMask(op, k, m, Abi.MASKED_UNINTERRUPTIBLE);
+      return;
+    }
+    if ("unmaskAsyncExceptions#".equals(op.op().name())) {
+      emitMask(op, k, m, Abi.UNMASKED);
+      return;
     }
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
@@ -1426,6 +1462,13 @@ final class Codegen {
         argSlots[ai++] = t.slot();
       }
     }
+    if (Primops.isControlEffect(op.op().name())) {
+      // raise# / raiseIO#: emitter ireturns Abi.RAISE; no result delivery.
+      ClassLimits.requireMethodCode(
+          owner == null ? op.op().name() : owner.pretty(), 64);
+      spec.emitter().emit(m.cb, argSlots, new int[0]);
+      return;
+    }
     int[] resultSlots = new int[spec.resultSlots()];
     List<Val> results = new ArrayList<>();
     int ri = 0;
@@ -1438,8 +1481,307 @@ final class Codegen {
       resultSlots[ri++] = r.slot();
       results.add(new Val(r, null));
     }
+    ClassLimits.requireMethodCode(
+        owner == null ? op.op().name() : owner.pretty(),
+        32 + argSlots.length * 8 + resultSlots.length * 8);
     spec.emitter().emit(m.cb, argSlots, resultSlots);
     deliver(results, k, m);
+  }
+
+  /**
+   * {@code catch# io handler s}: push {@link ghcjvm.rts.CatchFrame}, enter {@code io},
+   * pop the frame on success; on raise the trampoline applies {@code handler} to the
+   * exception (W1.10 / Goal 0007 frame protocol).
+   *
+   * <p>Stack (bottom→top): optional continuation return frame; handler closure;
+   * CatchFrame; pop-catch return point. Success returns through pop-catch into the
+   * continuation. Raise unwinds pop-catch then CatchFrame, which installs the trampoline.
+   */
+  private void emitCatch(OpE op, Cont k, Method m) throws Failure {
+    Val io = argVal(op.args().get(0), m);
+    Val handler = argVal(op.args().get(1), m);
+    if (!io.ref() || io.local() == null || !handler.ref() || handler.local() == null) {
+      throw new Failure("catch# expects reference-lane io and handler locals");
+    }
+    ClassLimits.requireMethodCode(owner == null ? "catch#" : owner.pretty(), 256);
+
+    int trampoline = catchHandlerTrampoline();
+    int popCatch = catchPopFrame();
+
+    // Non-tail: push the real continuation frame first (results come from IO registers).
+    if (!(k instanceof Tail)) {
+      List<Ident> saved = List.copyOf(freeCont(k, m));
+      List<Rep> results = valueReps(k);
+      int returnLabel = returnBlock(k, saved, results, m);
+      int[] savedLanes = laneCountsOfIdents(saved, m);
+      CodeBuilder cb = m.cb;
+      cb.aload(1);
+      cb.ldc(savedLanes[0]);
+      cb.ldc(savedLanes[1] + 1);
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label ok = cb.newLabel();
+      cb.ifne(ok);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+      cb.ireturn();
+      cb.labelBinding(ok);
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (!l.ref()) {
+          cb.aload(1);
+          cb.lload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        }
+      }
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (l.ref()) {
+          cb.aload(1);
+          cb.aload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        }
+      }
+      cb.aload(1);
+      infoLoad(returnLabel).accept(cb);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    }
+
+    CodeBuilder cb = m.cb;
+    // Handler closure under CatchFrame.
+    cb.aload(1);
+    cb.ldc(0);
+    cb.ldc(1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok0 = cb.newLabel();
+    cb.ifne(ok0);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok0);
+    cb.aload(1);
+    cb.aload(handler.local().slot());
+    cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+
+    // CatchFrame.push(f, trampoline, f.mask)
+    cb.aload(1);
+    infoLoad(trampoline).accept(cb);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "mask", CD_int);
+    cb.invokestatic(CD_CATCH_FRAME, "push",
+        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_INFO, CD_int));
+    Label ok1 = cb.newLabel();
+    cb.ifne(ok1);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok1);
+
+    // pop-catch return point (0 saved slots).
+    cb.aload(1);
+    cb.ldc(0);
+    cb.ldc(1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok2 = cb.newLabel();
+    cb.ifne(ok2);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok2);
+    cb.aload(1);
+    infoLoad(popCatch).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+
+    enterNullary(io.local().slot(), m);
+  }
+
+  /**
+   * {@code maskAsyncExceptions#}/{@code maskUninterruptible#}/{@code unmaskAsyncExceptions#}
+   * {@code action s}: push {@link ghcjvm.rts.MaskFrame} with the previous mask, set
+   * {@code Fiber.mask}, enter {@code action}. MaskFrame restores on return/unwind.
+   */
+  private void emitMask(OpE op, Cont k, Method m, int newMask) throws Failure {
+    Val action = argVal(op.args().get(0), m);
+    if (!action.ref() || action.local() == null) {
+      throw new Failure(op.op().name() + " expects a reference-lane action local");
+    }
+    ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 192);
+
+    if (!(k instanceof Tail)) {
+      List<Ident> saved = List.copyOf(freeCont(k, m));
+      List<Rep> results = valueReps(k);
+      int returnLabel = returnBlock(k, saved, results, m);
+      int[] savedLanes = laneCountsOfIdents(saved, m);
+      CodeBuilder cb = m.cb;
+      cb.aload(1);
+      cb.ldc(savedLanes[0]);
+      cb.ldc(savedLanes[1] + 1);
+      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+      Label ok = cb.newLabel();
+      cb.ifne(ok);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+      cb.ireturn();
+      cb.labelBinding(ok);
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (!l.ref()) {
+          cb.aload(1);
+          cb.lload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+        }
+      }
+      for (Ident v : saved) {
+        Local l = m.local(v);
+        if (l.ref()) {
+          cb.aload(1);
+          cb.aload(l.slot());
+          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+        }
+      }
+      cb.aload(1);
+      infoLoad(returnLabel).accept(cb);
+      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    }
+
+    CodeBuilder cb = m.cb;
+    // MaskFrame.push(f, f.mask); then assign the new mask.
+    cb.aload(1);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "mask", CD_int);
+    cb.invokestatic(CD_MASK_FRAME, "push",
+        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_int));
+    Label okPush = cb.newLabel();
+    cb.ifne(okPush);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(okPush);
+    cb.aload(1);
+    cb.ldc(newMask);
+    cb.putfield(CD_FIBER, "mask", CD_int);
+
+    enterNullary(action.local().slot(), m);
+  }
+
+  /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
+  private void enterNullary(int targetSlot, Method m) {
+    CodeBuilder cb = m.cb;
+    Label thunk = cb.newLabel();
+    Label pap = cb.newLabel();
+    Label info = cb.newLabel();
+    cb.aload(targetSlot);
+    cb.dup();
+    cb.instanceOf(CD_THUNK);
+    cb.ifne(thunk);
+    cb.dup();
+    cb.instanceOf(CD_PAP);
+    cb.ifne(pap);
+    cb.dup();
+    cb.instanceOf(CD_INFO);
+    cb.ifne(info);
+    cb.pop();
+    cb.aload(1);
+    cb.ldc("catch# io is not a function value");
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
+
+    cb.labelBinding(thunk);
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+    cb.swap(); // Object[], thunk
+    cb.iconst_0();
+    cb.swap(); // Object[], 0, thunk
+    cb.aastore();
+    cb.ldc(Abi.ENTER);
+    cb.ireturn();
+
+    cb.labelBinding(pap);
+    cb.checkcast(CD_PAP);
+    cb.dup();
+    cb.getfield(CD_PAP, "arityLeft", CD_int);
+    Label papOk = cb.newLabel();
+    cb.ifeq(papOk);
+    cb.pop();
+    cb.aload(1);
+    cb.ldc("catch# io PAP is not saturated");
+    cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+    cb.ireturn();
+    cb.labelBinding(papOk);
+    cb.getfield(CD_PAP, "fun", CD_INFO);
+    cb.aload(1);
+    cb.swap();
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+
+    cb.labelBinding(info);
+    cb.checkcast(CD_INFO);
+    cb.aload(1);
+    cb.swap();
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    cb.ldc(Abi.CONTINUE);
+    cb.ireturn();
+  }
+
+  /**
+   * Success path for {@code catch#}: discard CatchFrame + handler, {@link Abi#RETURN}
+   * into the continuation frame below (or the caller when catch was tail).
+   */
+  private int catchPopFrame() {
+    BlockSpec spec = newBlock(Abi.RETURN_POINT, "<catch-pop>");
+    spec.wordArgs = 0;
+    spec.refArgs = 0;
+    spec.wordSlots = 0;
+    spec.refSlots = 0;
+    spec.body = cb -> {
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // pop-catch Info
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // CatchFrame
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // trampoline
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
+      cb.pop2(); // mask
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      cb.pop(); // handlerClosure
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+    };
+    return spec.label;
+  }
+
+  /**
+   * Raise path trampoline: exception in {@code f.r[0]}; Haskell handler remains
+   * on the stack under the unwound CatchFrame.
+   */
+  private int catchHandlerTrampoline() {
+    BlockSpec spec = newBlock(Abi.FUNCTION, "<catch-handler>");
+    spec.wordArgs = 0;
+    spec.refArgs = 1;
+    spec.body = cb -> {
+      Method hm = new Method(cb, Map.of(), Map.of(), LocalFunctions.NONE);
+      cb.aload(1);
+      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
+      Local h = hm.alloc(true);
+      cb.astore(h.slot());
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_0();
+      cb.aaload();
+      Local ex = hm.alloc(true);
+      cb.astore(ex.slot());
+      cb.aload(1);
+      cb.aload(h.slot());
+      cb.aload(ex.slot());
+      cb.invokestatic(CD_APPLY, "applyRef", MT_APPLY_REF);
+      cb.ireturn();
+    };
+    return spec.label;
   }
 
   // ============================================================= delivery

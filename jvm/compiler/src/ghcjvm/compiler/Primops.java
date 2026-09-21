@@ -4,10 +4,13 @@ package ghcjvm.compiler;
 import static java.lang.constant.ConstantDescs.CD_Double;
 import static java.lang.constant.ConstantDescs.CD_Long;
 import static java.lang.constant.ConstantDescs.CD_Float;
+import static java.lang.constant.ConstantDescs.CD_Object;
+import static java.lang.constant.ConstantDescs.CD_String;
 import static java.lang.constant.ConstantDescs.CD_double;
 import static java.lang.constant.ConstantDescs.CD_float;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_long;
+import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Jstg.Rep;
 import java.lang.classfile.CodeBuilder;
@@ -40,10 +43,10 @@ import java.util.function.Consumer;
  * zero-extended, which makes the bit casts identities.
  *
  * <p>W0.8 / Goal 0024 ABI freeze: {@link Spec} carries operand and result
- * representations. Today's 240 rows are word-lane only; reference-lane and
- * zero-width ({@code State#} / {@link Rep#VOID}) positions are added by
- * extending Spec (W1.10+) without a second table. Emitter slot arrays omit
- * void positions ({@link Spec#argSlots()} / {@link Spec#resultSlots()}).
+ * representations. W1.10 added the exception family with reference-lane and
+ * zero-width ({@code State#} / {@link Rep#VOID}) positions without a second
+ * table. Emitter slot arrays omit void positions ({@link Spec#argSlots()} /
+ * {@link Spec#resultSlots()}).
  */
 public final class Primops {
   private Primops() {}
@@ -118,16 +121,70 @@ public final class Primops {
   /**
    * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
    * row's name, arity, results, or reps requires a freeze-document revision and
-   * a new digest.
+   * a new digest. W1.10 extended the inventory with the exception family
+   * (reference lanes + {@code State#} void positions).
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w0.8";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.10";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
    * every production Spec row (excludes {@code __test_*} stubs).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "be51729e984aed28febb597002e93ec5b6f932aac664baee50622e8b09bce554";
+      "51d8f8fd0e08cb909b1fdfb1bea6f24d730dc991897fa604c0c5ff26d85dcd00";
+
+  /** Exception-family primops owned by Goal 0024 / W1.10. */
+  private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
+      "catch#",
+      "raise#",
+      "raiseIO#",
+      "maskAsyncExceptions#",
+      "maskUninterruptible#",
+      "unmaskAsyncExceptions#",
+      "getMaskingState#");
+
+  /** True for the W1.10 exception-family production rows. */
+  public static boolean isExceptionFamily(String name) {
+    return EXCEPTION_FAMILY.contains(name);
+  }
+
+  /**
+   * Levity/rep-polymorphic argument position (document lane may be any non-void).
+   * Spec still carries a representative {@link Rep#LIFTED} for inventory.
+   */
+  public static boolean argRepPoly(String name, int i) {
+    return switch (name) {
+      case "raise#" -> i == 0;
+      case "raiseIO#" -> i == 0;
+      case "catch#" -> false; // concrete LIFTED / VOID
+      default -> false;
+    };
+  }
+
+  /**
+   * Rep-polymorphic result position. Void vs non-void still enforced.
+   */
+  public static boolean resultRepPoly(String name, int i) {
+    return switch (name) {
+      case "raise#" -> i == 0;
+      case "raiseIO#" -> i == 1;
+      case "catch#" -> i == 1;
+      case "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#" -> i == 1;
+      default -> false;
+    };
+  }
+
+  /**
+   * Control-effect primops: emitter / Codegen returns an Abi status and must
+   * not fall through to ordinary result delivery.
+   */
+  public static boolean isControlEffect(String name) {
+    return switch (name) {
+      case "raise#", "raiseIO#", "catch#",
+          "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#" -> true;
+      default -> false;
+    };
+  }
 
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
@@ -677,5 +734,64 @@ public final class Primops {
       sized(bits, true);
       sized(bits, false);
     }
+
+    // W1.10 exception family: State# void + reference lanes. Control-effect
+    // rows are emitted by Codegen.primop (status return); emitters here are
+    // the raise/getMaskingState paths that fit the ordinary slot ABI.
+    registerExceptionFamily();
+  }
+
+  private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
+  private static final MethodTypeDesc MT_HS_EXCEPTION =
+      MethodTypeDesc.of(CD_void, CD_String, CD_Object);
+  private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
+
+  /**
+   * W1.10 exception-family Spec rows. {@code State#} is {@link Rep#VOID};
+   * function / exception payloads are {@link Rep#LIFTED} reference lanes.
+   * Polymorphic document lanes are admitted via {@link #argRepPoly}/{@link #resultRepPoly}.
+   */
+  private static void registerExceptionFamily() {
+    Emitter raiseEmit = (cb, a, r) -> {
+      cb.aload(1);
+      cb.new_(CD_HS_EXCEPTION);
+      cb.dup();
+      cb.ldc("user");
+      cb.aload(a[0]);
+      cb.invokespecial(CD_HS_EXCEPTION, "<init>", MT_HS_EXCEPTION);
+      cb.invokevirtual(CD_FIBER, "raise", MT_RAISE);
+      cb.ireturn();
+    };
+    SPECS.put("raise#", new Spec(1, 1, List.of(Rep.LIFTED), List.of(Rep.LIFTED), raiseEmit));
+    SPECS.put("raiseIO#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), raiseEmit));
+
+    // catch#: Codegen owns CatchFrame + trampoline emission.
+    Emitter codegenOwned = (cb, a, r) -> {
+      throw new IllegalStateException("catch# must be emitted by Codegen");
+    };
+    SPECS.put("catch#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), codegenOwned));
+
+    // mask*: STG-saturated shape from primops TABLE type_sig + GHC dump
+    // (action + State# → (# State#, a #)). Codegen owns MaskFrame install.
+    Emitter maskOwned = (cb, a, r) -> {
+      throw new IllegalStateException("mask primop must be emitted by Codegen");
+    };
+    SPECS.put("maskAsyncExceptions#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+    SPECS.put("maskUninterruptible#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+    SPECS.put("unmaskAsyncExceptions#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), maskOwned));
+
+    SPECS.put("getMaskingState#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
+          cb.aload(1);
+          cb.getfield(CD_FIBER, "mask", CD_int);
+          cb.i2l();
+          cb.lstore(r[0]);
+        }));
   }
 }

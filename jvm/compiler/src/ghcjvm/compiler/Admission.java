@@ -61,9 +61,27 @@ import java.util.Set;
 public final class Admission {
   /** The program: module name to document, all in one unit. */
   private final Map<String, Doc> program;
+  /**
+   * Optional test/injection override of {@link Features#SUPPORTED}. Null means
+   * use the production set. Used for behavioural A8T-2 without a production hook.
+   */
+  private final Set<String> supportedOverride;
 
   public Admission(Map<String, Doc> program) {
+    this(program, null);
+  }
+
+  /** Package-visible for compiler tests that inject a temporary feature set. */
+  Admission(Map<String, Doc> program, Set<String> supportedOverride) {
     this.program = Map.copyOf(program);
+    this.supportedOverride = supportedOverride == null ? null : Set.copyOf(supportedOverride);
+  }
+
+  boolean featureSupported(String feature) {
+    if (supportedOverride != null) {
+      return supportedOverride.contains(feature);
+    }
+    return Features.isSupported(feature);
   }
 
   /** A binding's verdict. {@code refusal} is null when admitted. */
@@ -246,7 +264,7 @@ public final class Admission {
      * features the document declared; undeclared use also refuses.
      */
     void needFeature(String feature, String why) throws Refusal {
-      if (Features.isSupported(feature)) {
+      if (Admission.this.featureSupported(feature)) {
         return;
       }
       if (declaredUnsupported.contains(feature) || !doc.requires().contains(feature)) {
@@ -368,6 +386,10 @@ public final class Admission {
       }
       if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
         External e = doc.externals().get(id.key());
+        if (e != null && e.reps().isEmpty()) {
+          // Zero-width State# token (e.g. realWorld#); not a linkable value.
+          return;
+        }
         if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
           String ck = conKeyOfWorker(id);
           Constructor c = doc.constructors().get(ck);
@@ -409,32 +431,46 @@ public final class Admission {
               if (!Primops.supported(op.op().name())) {
                 refuse("primop " + op.op().name() + " is not supported");
               }
+              // A8T-2 / PR-3 / PR-7: Spec is the sole arity, result-count, and
+              // lane source for primops only. foreign/primcall must not call
+              // Primops.spec (unchecked throw once ffi/prim-call is supported).
+              Primops.Spec spec = Primops.spec(op.op().name());
+              if (op.args().size() != spec.arity()) {
+                refuse("primop " + op.op().name() + " with " + op.args().size()
+                    + " arguments, arity " + spec.arity());
+              }
+              // Frontend elides VOID State# from result_reps; Spec still counts them.
+              // Compare non-void lanes only (PR-3 resultSlots ↔ document size).
+              if (op.resultReps().size() != spec.resultSlots()) {
+                refuse("primop " + op.op().name() + " with " + op.resultReps().size()
+                    + " results, expected " + spec.resultSlots() + " non-void");
+              }
+              reps(op.resultReps(), "result");
+              int docIx = 0;
+              for (int i = 0; i < spec.results(); i++) {
+                Rep want = spec.resultReps().get(i);
+                if (want.isVoid()) {
+                  continue;
+                }
+                Rep have = op.resultReps().get(docIx++);
+                if (Primops.resultRepPoly(op.op().name(), i)) {
+                  if (want.isVoid() != have.isVoid()) {
+                    refuse("primop " + op.op().name() + " result " + i + " expects "
+                        + (want.isVoid() ? "void (State#)" : "non-void")
+                        + ", got " + have.name());
+                  }
+                } else if (!Objects.equals(have, want)) {
+                  refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
+                      + ", got " + have.name());
+                }
+              }
+              for (int i = 0; i < op.args().size(); i++) {
+                Arg a = op.args().get(i);
+                arg(a, env);
+                primopArgLane(op.op().name(), spec, i, a);
+              }
             }
             default -> refuse(op.op().k() + " operation " + op.op().name());
-          }
-          // PR-3 / PR-7: Spec is the sole arity, result-count, and lane source.
-          Primops.Spec spec = Primops.spec(op.op().name());
-          if (op.args().size() != spec.arity()) {
-            refuse("primop " + op.op().name() + " with " + op.args().size()
-                + " arguments, arity " + spec.arity());
-          }
-          if (op.resultReps().size() != spec.results()) {
-            refuse("primop " + op.op().name() + " with " + op.resultReps().size()
-                + " results, expected " + spec.results());
-          }
-          reps(op.resultReps(), "result");
-          for (int i = 0; i < spec.results(); i++) {
-            Rep have = op.resultReps().get(i);
-            Rep want = spec.resultReps().get(i);
-            if (!Objects.equals(have, want)) {
-              refuse("primop " + op.op().name() + " result " + i + " expects " + want.name()
-                  + ", got " + have.name());
-            }
-          }
-          for (int i = 0; i < op.args().size(); i++) {
-            Arg a = op.args().get(i);
-            arg(a, env);
-            primopArgLane(op.op().name(), spec, i, a);
           }
         }
         case CaseE c -> {
@@ -592,13 +628,24 @@ public final class Admission {
           case "char" -> List.of(Rep.WORD);
           default -> null;
         };
-        case VarArg va -> va.id().isLocal() ? localReps.get(va.id().key()) : List.of(Rep.LIFTED);
+        case VarArg va -> {
+          if (va.id().isLocal()) {
+            yield localReps.get(va.id().key());
+          }
+          External e = doc.externals().get(va.id().key());
+          if (e != null && e.reps().isEmpty()) {
+            yield List.of(); // void State# token
+          }
+          yield List.of(Rep.LIFTED);
+        }
       };
     }
 
     /**
      * PR-7: document representation must equal Spec for primop argument {@code i}.
      * Empty reps or {@link Rep#VOID} match a void Spec position ({@code State#}).
+     * Levity/rep-polymorphic exception-family args (W1.10) accept any non-void
+     * single lane when {@link Primops#argRepPoly(String, int)}.
      */
     void primopArgLane(String name, Primops.Spec spec, int i, Arg a) throws Refusal {
       List<Rep> have = argReps(a);
@@ -621,6 +668,13 @@ public final class Admission {
           refuse("primop " + name + " argument " + i + " mixes representations");
           return;
         }
+      }
+      if (Primops.argRepPoly(name, i)) {
+        if (have.size() != 1 || have.get(0).isVoid()) {
+          refuse("primop " + name + " argument " + i + " expects a non-void lane, got "
+              + repNames(have));
+        }
+        return;
       }
       if (have.size() != 1 || !Objects.equals(have.get(0), want)) {
         refuse("primop " + name + " argument " + i + " expects " + want.name()
