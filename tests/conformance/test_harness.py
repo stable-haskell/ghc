@@ -336,8 +336,21 @@ class CaptureRefuseTests(unittest.TestCase):
         (case_dir / "Main.hs").write_text("module Main where\nmain = pure ()\n", encoding="utf-8")
         case = self.lib.parse_test_toml(case_dir, "harness")
         payload = b"7\n"
+        real_argv = ["/nix/store/fake/bin/ghc", "--make", "-O0", "-outputdir", "out", "-o", "prog", "Main.hs"]
+
+        def fake_prov(c, level):
+            cap = self.runner.NativeCapture(
+                build_argv=real_argv,
+                build_rc=0,
+                run_argv=["./prog", "1"],
+                run_rc=0,
+                stdout=payload,
+                stderr=b"",
+            )
+            return payload, cap
+
         # write_transcript shells out to ghc --numeric-version; stub it.
-        with mock.patch.object(self.runner, "capture_bytes", lambda c, level: payload):
+        with mock.patch.object(self.runner, "capture_with_provenance", fake_prov):
             with mock.patch.object(self.runner.subprocess, "run") as run_mock:
                 run_mock.return_value = mock.Mock(stdout="9.14.1\n", returncode=0)
                 buf = io.StringIO()
@@ -356,8 +369,69 @@ class CaptureRefuseTests(unittest.TestCase):
         self.assertEqual(record["level"], "-O0")
         self.assertEqual(record["mode"], "capture")
         self.assertIn("sha256", record)
-        self.assertIn("command", record)
-        self.assertIn("exit_code", record)
+        self.assertEqual(record["command"], real_argv)
+        self.assertEqual(record["exit_code"], 0)
+        self.assertNotEqual(
+            record["command"],
+            ["native-ghc", "--make", "-O0", "Main.hs"],
+            "C6D-2: transcript must not carry the fabricated literal command",
+        )
+
+    def test_capture_refuses_fabricated_transcript_command(self) -> None:
+        """C6D-2: write_transcript refuses the old literal native-ghc argv."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-c6d2-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "conformance" / "harness" / "C6d2"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["value"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text("module Main where\nmain = pure ()\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.runner.lib.ConformanceError) as ctx:
+            self.runner.write_transcript(
+                case,
+                "-O0",
+                case.expected_path("-O0"),
+                b"1\n",
+                mode="capture",
+                command=["native-ghc", "--make", "-O0", "Main.hs"],
+                exit_code=0,
+            )
+        self.assertIn("C6D-2", str(ctx.exception))
+
+    def test_check_native_zero_cases_returns_one(self) -> None:
+        """C6D-1: --check-native must refuse an empty selection."""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = self.runner.main(
+                ["--check-native", "--features", "nosuchfeature", "--root", str(ROOT)]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("no cases", buf.getvalue().lower())
+
+    def test_check_jvm_requires_jvm_entry(self) -> None:
+        """--check-jvm refuses cases that lack jvm_entry."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-jvm-entry-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        case_dir = root / "conformance" / "harness" / "NoEntry"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "0"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["value"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text("module Main where\nmain = print (1 :: Int)\n", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = self.runner.main(
+                ["--check-jvm", "--features", "harness", "--no-adapters", "--root", str(root)]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("jvm_entry", buf.getvalue())
 
     def test_capture_refuses_unobservable_and_writes_nothing(self) -> None:
         """C6-1: a case --validate refuses must not be captured or frozen."""
@@ -412,7 +486,21 @@ class CaptureRefuseTests(unittest.TestCase):
             order.append("expected")
             return orig_atomic(path, payload)
 
-        with mock.patch.object(self.runner, "capture_bytes", lambda c, level: b"9\n"):
+        with mock.patch.object(
+            self.runner,
+            "capture_with_provenance",
+            lambda c, level: (
+                b"9\n",
+                self.runner.NativeCapture(
+                    build_argv=["/nix/store/fake/bin/ghc", "--make", "-O0", "-outputdir", "out", "-o", "prog", "Main.hs"],
+                    build_rc=0,
+                    run_argv=["./prog", "1"],
+                    run_rc=0,
+                    stdout=b"9\n",
+                    stderr=b"",
+                ),
+            ),
+        ):
             with mock.patch.object(self.runner.subprocess, "run") as run_mock:
                 run_mock.return_value = mock.Mock(stdout="9.14.1\n", returncode=0)
                 with mock.patch.object(self.runner, "write_transcript", track_tx):
@@ -586,7 +674,7 @@ class RunnerCliTests(unittest.TestCase):
 
     def test_validate_adapters_and_harness(self) -> None:
         rc = self.runner.main(
-            ["--validate", "--features", "strict,laziness,stack,harness", "--root", str(ROOT)]
+            ["--validate", "--features", "strict,laziness,stack,harness,exception", "--root", str(ROOT)]
         )
         self.assertEqual(rc, 0)
 

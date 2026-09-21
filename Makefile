@@ -120,8 +120,10 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
 
-conformance-check: ## Conformance harness unit tests (W0.6)
+conformance-check: ## Conformance harness unit tests (W0.6) + exception feature validate/census
 	@$(PYTHON) -m unittest discover -s tests/conformance -v
+	@$(PYTHON) scripts/run_conformance.py --validate --features exception --no-adapters
+	@$(PYTHON) scripts/run_conformance.py --census --features exception --no-adapters
 
 jstg-reader-check: ## Reader FE-2/3/5 refusal tests (W0.9)
 	@$(MAKE) --no-print-directory jvm

@@ -123,6 +123,9 @@ class Case:
     adapter: str | None = None
     category: str = ""
     imported: str | None = None
+    # JVM differential entry (Module.name). When set, --check-jvm builds all
+    # *.hs except Main.hs via ghc_jvm and runs this Int# entry.
+    jvm_entry: str | None = None
 
     @property
     def case_id(self) -> str:
@@ -130,6 +133,10 @@ class Case:
 
     def hs_sources(self) -> list[Path]:
         return sorted(p for p in self.source_dir.glob("*.hs") if p.is_file())
+
+    def jvm_hs_sources(self) -> list[Path]:
+        """Sources for the JVM path: exclude native-only Main.hs wrappers."""
+        return [p for p in self.hs_sources() if p.name != "Main.hs"]
 
     def expected_path(self, level: str) -> Path:
         suffix = ".status" if self.oracle_mode == "status" else ".out"
@@ -419,6 +426,13 @@ def parse_test_toml(case_dir: Path, feature: str) -> Case:
     if mode not in ("stdout", "status"):
         raise ConformanceError(f"{feature}/{case_dir.name}: oracle_mode must be stdout or status")
     expected_exit = data.get("expected_exit")
+    jvm_entry = data.get("jvm_entry")
+    if jvm_entry is not None:
+        jvm_entry = str(jvm_entry).strip()
+        if not jvm_entry or "." not in jvm_entry:
+            raise ConformanceError(
+                f"{feature}/{case_dir.name}: jvm_entry must be Module.name, got {jvm_entry!r}"
+            )
     return Case(
         feature=feature,
         name=case_dir.name,
@@ -434,6 +448,7 @@ def parse_test_toml(case_dir: Path, feature: str) -> Case:
         expected_exit=int(expected_exit) if expected_exit is not None else None,
         imported=str(data["imported"]) if "imported" in data else None,
         category=str(data.get("category", "")),
+        jvm_entry=jvm_entry,
     )
 
 

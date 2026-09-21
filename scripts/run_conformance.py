@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Conformance runner: validate, census, capture, and native-oracle check.
+"""Conformance runner: validate, census, capture, native-oracle and JVM check.
 
 Usage (inside ``nix develop``)::
 
@@ -8,17 +8,25 @@ Usage (inside ``nix develop``)::
     python3 scripts/run_conformance.py --features strict,laziness --census
     python3 scripts/run_conformance.py --validate --features harness
     python3 scripts/run_conformance.py --check-native --features strict --shard 1/4 --jobs 2
+    python3 scripts/run_conformance.py --check-jvm --features exception --jobs 1
     python3 scripts/run_conformance.py --capture --features harness
 
 ``--check-native`` rebuilds with the pinned native GHC oracle and compares
 stdout/status to frozen expected files. It does **not** run the JVM target.
+
+``--check-jvm`` compiles each case that declares ``jvm_entry`` through
+``ghc_jvm`` (frontend → jstg2 → compiler) and compares launcher stdout to the
+same expected files. Cases without ``jvm_entry`` are refused (not silently
+skipped).
+
 ``--check`` remains as a deprecated alias for ``--check-native``.
 
 Native-GHC capture writes ``expected/`` (or adapter expected roots only when
 explicitly allowed — adapter roots are protected and refuse writes) plus a
 transcript beside the case. Expected oracle trees under ``oracle/*/expected``
 are never overwritten. Capture runs the same admission as ``--validate``
-before any write (C6-1).
+before any write (C6-1). Transcripts record the **real** build argv and run
+exit code (C6D-2).
 """
 from __future__ import annotations
 
@@ -30,11 +38,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conformance_lib as lib  # noqa: E402
+import ghc_jvm  # noqa: E402
 import jvm_sandbox  # noqa: E402
 import procgroup  # noqa: E402
 from agent_env import sanitize_env  # noqa: E402
@@ -50,28 +60,42 @@ def _is_under(path: Path, root: Path) -> bool:
         return False
 
 
-def native_run(case: lib.Case, level: str) -> subprocess.CompletedProcess:
+@dataclass(frozen=True)
+class NativeCapture:
+    """Provenance for one native build+run (C6D-2)."""
+
+    build_argv: list[str]
+    build_rc: int
+    run_argv: list[str]
+    run_rc: int
+    stdout: bytes
+    stderr: bytes
+
+
+def native_capture(case: lib.Case, level: str) -> NativeCapture:
+    """Compile with the pinned oracle GHC and run the binary under the sandbox."""
     work = lib.outside_tempdir(prefix="conf-run-")
     try:
         for src in case.hs_sources():
             shutil.copy(src, work / src.name)
         ghc = lib.oracle_ghc(ROOT)
+        build_argv = [str(ghc), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"]
         build = procgroup.run(
-            [str(ghc), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"],
+            build_argv,
             cwd=work,
             timeout=case.timeout_s,
             env=sanitize_env(),
         )
         if build.returncode != 0:
             raise lib.ConformanceError(
-                f"{case.case_id} {level}: oracle build failed:\n{build.stderr}"
+                f"{case.case_id} {level}: oracle build failed (rc={build.returncode}):\n{build.stderr}"
             )
         prog = work / "prog"
-        argv = [str(prog)]
+        run_argv = [str(prog)]
         if case.args != "":
-            argv.append(case.args)
+            run_argv.append(case.args)
         record = jvm_sandbox.launch(
-            argv,
+            run_argv,
             readable=jvm_sandbox.native_inputs(prog),
             timeout=case.timeout_s,
             cpu_seconds=4 * case.timeout_s,
@@ -81,26 +105,45 @@ def native_run(case: lib.Case, level: str) -> subprocess.CompletedProcess:
             raise lib.ConformanceError(
                 f"{case.case_id} {level}: native run ended by the {record.ended}"
             )
-        return subprocess.CompletedProcess(
-            argv,
-            record.status,
-            record.stdout,
-            record.stderr,
+        return NativeCapture(
+            build_argv=list(build_argv),
+            build_rc=build.returncode,
+            run_argv=list(run_argv),
+            run_rc=record.status,
+            stdout=record.stdout if isinstance(record.stdout, bytes) else record.stdout.encode(),
+            stderr=record.stderr if isinstance(record.stderr, bytes) else record.stderr.encode(),
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def native_run(case: lib.Case, level: str) -> subprocess.CompletedProcess:
+    """Back-compat wrapper: CompletedProcess of the **run** only."""
+    cap = native_capture(case, level)
+    return subprocess.CompletedProcess(cap.run_argv, cap.run_rc, cap.stdout, cap.stderr)
+
+
 def capture_bytes(case: lib.Case, level: str) -> bytes:
-    run = native_run(case, level)
+    cap = native_capture(case, level)
     if case.oracle_mode == "status":
-        return f"{run.returncode}\n".encode()
-    if run.returncode != 0:
+        return f"{cap.run_rc}\n".encode()
+    if cap.run_rc != 0:
         raise lib.ConformanceError(
-            f"{case.case_id} {level}: native run exited {run.returncode}"
+            f"{case.case_id} {level}: native run exited {cap.run_rc}"
         )
-    out = run.stdout
-    return out if isinstance(out, bytes) else out.encode("utf-8")
+    return cap.stdout
+
+
+def capture_with_provenance(case: lib.Case, level: str) -> tuple[bytes, NativeCapture]:
+    """Like capture_bytes, but keeps the real argv / exit for the transcript."""
+    cap = native_capture(case, level)
+    if case.oracle_mode == "status":
+        return f"{cap.run_rc}\n".encode(), cap
+    if cap.run_rc != 0:
+        raise lib.ConformanceError(
+            f"{case.case_id} {level}: native run exited {cap.run_rc}"
+        )
+    return cap.stdout, cap
 
 
 def _oracle_manifest_digest(root: Path = ROOT) -> str:
@@ -123,10 +166,20 @@ def write_transcript(
     """Record capture provenance next to expected output (never under oracle/).
 
     Writes atomically via temp+rename. Returns the transcript path.
+    ``command`` and ``exit_code`` must be the real build argv and run status
+    from ``native_capture`` (C6D-2); fabricated literals are refused.
     """
     if case.adapter is not None:
         raise lib.ConformanceError(f"{case.case_id}: adapter cases have no transcript dir")
     assert case.case_dir is not None
+    if command is None or exit_code is None:
+        raise lib.ConformanceError(
+            f"{case.case_id} {level}: transcript requires real command and exit_code (C6D-2)"
+        )
+    if command == ["native-ghc", "--make", level, "Main.hs"]:
+        raise lib.ConformanceError(
+            f"{case.case_id} {level}: refusing fabricated transcript command (C6D-2)"
+        )
     transcript_dir = case.case_dir / "transcripts"
     transcript_dir.mkdir(parents=True, exist_ok=True)
     ghc = lib.oracle_ghc(ROOT)
@@ -137,14 +190,18 @@ def write_transcript(
         timeout=60,
         env=sanitize_env(),
     )
+    if version.returncode != 0:
+        raise lib.ConformanceError(
+            f"{case.case_id}: ghc --numeric-version failed rc={version.returncode}"
+        )
     record = {
         "case": case.case_id,
         "level": level,
         "mode": mode,
         "oracle_mode": case.oracle_mode,
         "args": case.args,
-        "command": command or [str(ghc), "--make", level, "Main.hs"],
-        "exit_code": 0 if exit_code is None else exit_code,
+        "command": list(command),
+        "exit_code": int(exit_code),
         "ghc": str(ghc),
         "ghc_numeric_version": version.stdout.strip(),
         "oracle_manifest_sha256": _oracle_manifest_digest(ROOT),
@@ -267,10 +324,10 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
     if frozen:
         return 1
 
-    def one(case: lib.Case) -> list[tuple[str, Path, bytes]]:
-        out: list[tuple[str, Path, bytes]] = []
+    def one(case: lib.Case) -> list[tuple[str, Path, bytes, NativeCapture]]:
+        out: list[tuple[str, Path, bytes, NativeCapture]] = []
         for level in case.opt_levels:
-            payload = capture_bytes(case, level)
+            payload, cap = capture_with_provenance(case, level)
             # Re-check observes against the bytes about to be frozen.
             text = payload.decode("utf-8", "replace")
             for kind in case.observes:
@@ -285,7 +342,7 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
                     raise lib.ConformanceError(
                         f"{case.case_id} {level}: captured output cannot evidence observes {[kind]}"
                     )
-            out.append((level, case.expected_path(level), payload))
+            out.append((level, case.expected_path(level), payload, cap))
         return out
 
     failed = 0
@@ -295,7 +352,7 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
             failed += 1
             continue
         assert result is not None
-        for level, target, payload in result:
+        for level, target, payload, cap in result:
             # Transcript first, then expected, both atomic (temp+rename).
             write_transcript(
                 case,
@@ -303,8 +360,8 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
                 target,
                 payload,
                 mode="capture",
-                command=["native-ghc", "--make", level, "Main.hs"],
-                exit_code=0,
+                command=cap.build_argv,
+                exit_code=cap.run_rc,
             )
             _atomic_write_bytes(target, payload)
             preview = payload.decode("utf-8", "replace").strip()
@@ -316,13 +373,117 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
     return 1 if failed else 0
 
 
+def _require_cases(cases: list[lib.Case], mode: str) -> int | None:
+    """C6D-1 / C6-5: every check mode refuses an empty selection."""
+    if not cases:
+        print(f"REFUSED: no cases to {mode} (need at least one)", file=sys.stderr)
+        return 1
+    return None
+
+
 def cmd_check_native(cases: list[lib.Case], jobs: int) -> int:
     """Compare native-GHC oracle output to frozen expected files (no JVM)."""
+    empty = _require_cases(cases, "check-native")
+    if empty is not None:
+        return empty
+
     def one(case: lib.Case) -> list[tuple[str, bool, str]]:
         rows: list[tuple[str, bool, str]] = []
         for level in case.opt_levels:
             target = case.expected_path(level)
             got = capture_bytes(case, level)
+            recorded = target.read_bytes() if target.exists() else None
+            ok = recorded == got
+            preview = got.decode("utf-8", "replace").strip()
+            rows.append((level, ok, preview))
+        return rows
+
+    failed = 0
+    for case, result, exc in lib.map_jobs(cases, one, jobs=jobs):
+        if exc is not None:
+            print(f"{case.case_id}: {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        assert result is not None
+        for level, ok, preview in result:
+            print(f"{case.case_id} {level}: {'same' if ok else 'DIFFERENT'} ({preview})")
+            failed += not ok
+    return 1 if failed else 0
+
+
+def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
+    """Compile via ghc_jvm and run the declared ``jvm_entry`` under the sandbox."""
+    if not case.jvm_entry:
+        raise lib.ConformanceError(f"{case.case_id}: no jvm_entry in TEST.toml")
+    modules = case.jvm_hs_sources()
+    if not modules:
+        raise lib.ConformanceError(f"{case.case_id}: no JVM Haskell sources (need non-Main.hs)")
+    work = lib.outside_tempdir(prefix="conf-jvm-")
+    try:
+        out = work / "out"
+        out.mkdir()
+        ns = argparse.Namespace(
+            out=str(out),
+            entry=case.jvm_entry,
+            opt=level,
+            modules=[str(p) for p in modules],
+            timeout=case.timeout_s,
+            initial_unique=None,
+            unique_increment=None,
+            steps=None,
+        )
+        # Ensure ghc_jvm sees this worktree's BUILD_ROOT.
+        os.environ.setdefault("BUILD_ROOT", str(ROOT / ".build"))
+        rc = ghc_jvm.build(ns)
+        if rc != 0:
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: ghc_jvm build failed with status {rc}"
+            )
+        jar = out / "program.jar"
+        n = case.args if case.args != "" else "0"
+        launcher = [str(jar), case.jvm_entry, n]
+        record = ghc_jvm.launch(
+            [ghc_jvm.RTS_JAR],
+            "ghcjvm.rts.Main",
+            [],
+            launcher,
+            [jar],
+            timeout=case.timeout_s,
+            cpu_seconds=4 * case.timeout_s,
+        )
+        if record.ended is not None:
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: JVM run ended by the {record.ended}"
+            )
+        if case.oracle_mode == "status":
+            return f"{record.status}\n".encode()
+        if record.status != 0:
+            err = record.stderr.decode("utf-8", "replace") if record.stderr else ""
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: JVM run exited {record.status}\n{err}"
+            )
+        out_b = record.stdout if isinstance(record.stdout, bytes) else record.stdout.encode()
+        return out_b
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def cmd_check_jvm(cases: list[lib.Case], jobs: int) -> int:
+    """Compile through ghc_jvm and compare stdout to frozen expected files."""
+    empty = _require_cases(cases, "check-jvm")
+    if empty is not None:
+        return empty
+    missing = [c.case_id for c in cases if not c.jvm_entry]
+    if missing:
+        for mid in missing:
+            print(f"REFUSED: {mid}: TEST.toml lacks jvm_entry (required for --check-jvm)", file=sys.stderr)
+        return 1
+
+    def one(case: lib.Case) -> list[tuple[str, bool, str]]:
+        rows: list[tuple[str, bool, str]] = []
+        for level in case.opt_levels:
+            target = case.expected_path(level)
+            got = jvm_capture_bytes(case, level)
             recorded = target.read_bytes() if target.exists() else None
             ok = recorded == got
             preview = got.decode("utf-8", "replace").strip()
@@ -360,6 +521,11 @@ def main(argv: list[str] | None = None) -> int:
         "--check-native",
         action="store_true",
         help="rebuild with native GHC oracle and compare expected (does not run JVM)",
+    )
+    mode.add_argument(
+        "--check-jvm",
+        action="store_true",
+        help="compile via ghc_jvm and compare expected (requires jvm_entry)",
     )
     mode.add_argument(
         "--check",
@@ -404,6 +570,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_census_json(cases)
     if args.capture:
         return cmd_capture(cases, jobs=args.jobs)
+    if args.check_jvm:
+        return cmd_check_jvm(cases, jobs=args.jobs)
     if args.check_native or args.check:
         return cmd_check_native(cases, jobs=args.jobs)
     return 2
