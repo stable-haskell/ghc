@@ -1,0 +1,63 @@
+mutvar/MutVarCas -O0: DIFFERENT (1109)
+mutvar/MutVarCas -O1: DIFFERENT (1109)
+mutvar/MutVarCasDistinct -O0: DIFFERENT (101303)
+mutvar/MutVarCasDistinct -O1: DIFFERENT (101303)
+mutvar/MutVarRW -O0: same (10)
+mutvar/MutVarRW -O1: same (10)
+mutvar/MutVarSame -O0: same (10)
+mutvar/MutVarSame -O1: same (10)
+ghc-jvm-frontend: wrote 1 documents: MutVarCas
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCas
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCasDistinct
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCasDistinct
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarRW
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarRW
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarSame
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarSame
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+### conformance-mutation mutvar/old-value-on-success -> rc=1 same=4 DIFFERENT=4 RED-ok
+exit=1

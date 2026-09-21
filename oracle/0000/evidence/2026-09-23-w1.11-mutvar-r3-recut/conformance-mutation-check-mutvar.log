@@ -1,0 +1,4 @@
+### conformance-mutation mutvar/fail-returns-expect -> rc=1 same=6 DIFFERENT=2 RED-ok
+### conformance-mutation mutvar/old-value-on-success -> rc=1 same=4 DIFFERENT=4 RED-ok
+### conformance-mutation mutvar/payload-eq -> rc=1 same=6 DIFFERENT=2 RED-ok
+conformance-mutation-check: 3 mutants RED-ok

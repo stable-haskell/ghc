@@ -1,0 +1,183 @@
+ok spec: ABI id
+ok spec: inventory digest
+ok spec: 270 production rows
+ok spec: +# present
+ok spec: quotRemInt# present
+ok spec: +# arity 2
+ok spec: +# results 1
+ok spec: +# argReps INT,INT
+ok spec: +# resultReps INT
+ok spec: quotRemInt# results 2
+ok spec: shift count is INT
+ok spec: narrow8Int# result is wide
+ok spec: narrow16Int# result is wide
+ok spec: narrow32Int# result is wide
+ok spec: narrow8Word# result is wide
+ok spec: narrow16Word# result is wide
+ok spec: narrow32Word# result is wide
+ok spec: void argSlots skips State#
+ok spec: void resultSlots skips State#
+ok admit: +# with two int lits
+ok admit: PR-3 wrong arity
+ok admit: PR-3 wrong result count
+ok admit: PR-3 multi binder count
+ok admit: PR-3 multi one binder control
+ok admit: PR-7 word primop given ref
+ok admit: PR-7 DOUBLE into +#
+ok admit: PR-7 DOUBLE result on +#
+ok admit: PR-7 result rep mismatch
+ok spec: test stub is ref lane
+ok emit+run: reference-lane stub returns same object
+ok A8T-2: OpE arm located
+ok A8T-2: case primop located
+ok A8T-2: at least one Primops.spec in OpE
+ok A8T-2: every Primops.spec after case primop
+ok spec: exception family catch#
+ok spec: exception family raise#
+ok spec: exception family raiseIO#
+ok spec: exception family maskAsyncExceptions#
+ok spec: exception family maskUninterruptible#
+ok spec: exception family unmaskAsyncExceptions#
+ok spec: exception family getMaskingState#
+ok spec: catch# arity 3
+ok spec: catch# State# void arg
+ok spec: catch# ref args
+ok spec: catch# argSlots omits State#
+ok spec: catch# resultSlots omits State#
+ok spec: raise# ref arg
+ok spec: raiseIO# void State#
+ok spec: maskAsyncExceptions# arity 2
+ok spec: maskAsyncExceptions# results 2
+ok spec: maskAsyncExceptions# [LIFTED,VOID]->[VOID,LIFTED]
+ok spec: maskUninterruptible# arity 2
+ok spec: maskUninterruptible# results 2
+ok spec: maskUninterruptible# [LIFTED,VOID]->[VOID,LIFTED]
+ok spec: unmaskAsyncExceptions# arity 2
+ok spec: unmaskAsyncExceptions# results 2
+ok spec: unmaskAsyncExceptions# [LIFTED,VOID]->[VOID,LIFTED]
+ok admit: maskAsyncExceptions# GHC shape
+ok admit: catch# wrong arity
+ok admit: catch# wrong lane on io
+ok table×Spec: catch# arity
+ok table×Spec: catch# results
+ok table×Spec: raise# arity
+ok table×Spec: raise# results
+ok table×Spec: raiseIO# arity
+ok table×Spec: raiseIO# results
+ok table×Spec: maskAsyncExceptions# arity
+ok table×Spec: maskAsyncExceptions# results
+ok table×Spec: maskUninterruptible# arity
+ok table×Spec: maskUninterruptible# results
+ok table×Spec: unmaskAsyncExceptions# arity
+ok table×Spec: unmaskAsyncExceptions# results
+ok table×Spec: getMaskingState# arity
+ok table×Spec: getMaskingState# results
+ok table×Spec: all exception names present in TABLE
+ok spec: array family newArray#
+ok spec: isArrayFamily newArray#
+ok spec: array family readArray#
+ok spec: isArrayFamily readArray#
+ok spec: array family writeArray#
+ok spec: isArrayFamily writeArray#
+ok spec: array family newSmallArray#
+ok spec: isArrayFamily newSmallArray#
+ok spec: array family readSmallArray#
+ok spec: isArrayFamily readSmallArray#
+ok spec: array family writeSmallArray#
+ok spec: isArrayFamily writeSmallArray#
+ok spec: array family copyMutableArray#
+ok spec: isArrayFamily copyMutableArray#
+ok spec: array family copySmallMutableArray#
+ok spec: isArrayFamily copySmallMutableArray#
+ok spec: array family unsafeFreezeArray#
+ok spec: isArrayFamily unsafeFreezeArray#
+ok spec: array family unsafeFreezeSmallArray#
+ok spec: isArrayFamily unsafeFreezeSmallArray#
+ok spec: array family freezeArray#
+ok spec: isArrayFamily freezeArray#
+ok spec: array family freezeSmallArray#
+ok spec: isArrayFamily freezeSmallArray#
+ok spec: array family cloneMutableArray#
+ok spec: isArrayFamily cloneMutableArray#
+ok spec: array family cloneSmallMutableArray#
+ok spec: isArrayFamily cloneSmallMutableArray#
+ok spec: array family casArray#
+ok spec: isArrayFamily casArray#
+ok spec: array family casSmallArray#
+ok spec: isArrayFamily casSmallArray#
+ok spec: array family indexArray#
+ok spec: isArrayFamily indexArray#
+ok spec: array family indexSmallArray#
+ok spec: isArrayFamily indexSmallArray#
+ok spec: newArray# arity 3
+ok spec: newArray# results 2
+ok spec: newArray# State# void arg
+ok spec: newArray# argSlots omits State#
+ok spec: newArray# resultSlots omits State#
+ok spec: newArray# init poly
+ok spec: writeArray# arity 4
+ok spec: writeArray# results 1 void
+ok spec: writeArray# argSlots 3
+ok spec: readArray# result poly
+ok spec: copyMutableArray# arity 6
+ok spec: copyMutableArray# argSlots 5
+ok spec: casArray# results 3
+ok spec: casArray# resultSlots 2
+ok admit: newArray# GHC shape
+ok admit: writeSmallArray# GHC shape
+ok array table×Spec: newArray# arity
+ok array table×Spec: newArray# results
+ok array table×Spec: readArray# arity
+ok array table×Spec: readArray# results
+ok array table×Spec: writeArray# arity
+ok array table×Spec: writeArray# results
+ok array table×Spec: indexArray# arity
+ok array table×Spec: indexArray# results
+ok array table×Spec: unsafeFreezeArray# arity
+ok array table×Spec: unsafeFreezeArray# results
+ok array table×Spec: copyMutableArray# arity
+ok array table×Spec: copyMutableArray# results
+ok array table×Spec: cloneMutableArray# arity
+ok array table×Spec: cloneMutableArray# results
+ok array table×Spec: freezeArray# arity
+ok array table×Spec: freezeArray# results
+ok array table×Spec: casArray# arity
+ok array table×Spec: casArray# results
+ok array table×Spec: newSmallArray# arity
+ok array table×Spec: newSmallArray# results
+ok array table×Spec: readSmallArray# arity
+ok array table×Spec: readSmallArray# results
+ok array table×Spec: writeSmallArray# arity
+ok array table×Spec: writeSmallArray# results
+ok array table×Spec: indexSmallArray# arity
+ok array table×Spec: indexSmallArray# results
+ok array table×Spec: unsafeFreezeSmallArray# arity
+ok array table×Spec: unsafeFreezeSmallArray# results
+ok array table×Spec: copySmallMutableArray# arity
+ok array table×Spec: copySmallMutableArray# results
+ok array table×Spec: cloneSmallMutableArray# arity
+ok array table×Spec: cloneSmallMutableArray# results
+ok array table×Spec: freezeSmallArray# arity
+ok array table×Spec: freezeSmallArray# results
+ok array table×Spec: casSmallArray# arity
+ok array table×Spec: casSmallArray# results
+ok array table×Spec: all array names present in TABLE
+ok table×Spec mutvar: newMutVar# arity
+ok table×Spec mutvar: newMutVar# results
+ok table×Spec mutvar: readMutVar# arity
+ok table×Spec mutvar: readMutVar# results
+ok table×Spec mutvar: writeMutVar# arity
+ok table×Spec mutvar: writeMutVar# results
+ok table×Spec mutvar: casMutVar# arity
+ok table×Spec mutvar: casMutVar# results
+ok table×Spec mutvar: reallyUnsafePtrEquality# arity
+ok table×Spec mutvar: reallyUnsafePtrEquality# results
+ok table×Spec: all mutvar names present in TABLE
+ok AR-7: newArray# 4294967299# faults
+ok AR-7: index 2^32+1 faults
+ok AR-7: newArray# 3# admits
+ok limits: METHOD_CODE_MAX
+ok limits: POOL_MAX
+ok limits: refuse oversized method
+ok limits: admit small method
+ok limits: refuse method count

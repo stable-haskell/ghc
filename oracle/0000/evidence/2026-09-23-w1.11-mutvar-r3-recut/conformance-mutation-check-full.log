@@ -1,0 +1,9 @@
+### conformance-mutation array/cas-ignore-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/casArr-fail-returns-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/collapse-indices -> rc=1 same=2 DIFFERENT=12 RED-ok
+### conformance-mutation array/copyTo-forward-overlap -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation mutvar/fail-returns-expect -> rc=1 same=6 DIFFERENT=2 RED-ok
+### conformance-mutation mutvar/old-value-on-success -> rc=1 same=4 DIFFERENT=4 RED-ok
+### conformance-mutation mutvar/payload-eq -> rc=1 same=6 DIFFERENT=2 RED-ok
+### conformance-mutation numeric/quotrem-swap-results -> rc=1 same=4 DIFFERENT=4 RED-ok
+conformance-mutation-check: 8 mutants RED-ok
