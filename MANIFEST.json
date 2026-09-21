@@ -48976,8 +48976,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 18349,
-      "sha256": "7585f452fd9f9b9162c607cb811e74582650126e3f0086cf4e6397e685388b0b"
+      "bytes": 19020,
+      "sha256": "74e932f226d92e739788ca343b777c6f94a3ae08449b8b514cd9a425b8cf7dd8"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",

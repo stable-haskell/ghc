@@ -304,6 +304,27 @@ _note("goals-heading-parse", time.perf_counter() - _t, f" n_goals={_n_goals}")
 
 # Validate local Markdown links.
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+
+
+def _without_fenced_code(text: str) -> str:
+    """Drop fenced code blocks so Python/regex samples are not false links.
+
+    A character class like ``['\"]([^'\"]+)`` inside a `` ```python `` fence
+    matches ``link_re`` as a markdown link with target ``[^'\"]+``. Oracle
+    reviews ship such samples; ignoring fences keeps validate about real
+    handoff links.
+    """
+    out: list[str] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(line)
+    return "".join(out)
+
+
 _t = time.perf_counter()
 _n_md = 0
 _n_links = 0
@@ -315,7 +336,7 @@ for path in iter_repo_files():
     if _TIMING:
         _n_md += 1
         _t_read = time.perf_counter()
-    text = path.read_text(encoding="utf-8")
+    text = _without_fenced_code(path.read_text(encoding="utf-8"))
     if _TIMING:
         _t_md_read += time.perf_counter() - _t_read
     for raw in link_re.findall(text):
