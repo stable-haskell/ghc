@@ -89,7 +89,7 @@ public final class CompilerAbiCheck {
 
   private static void specInventory() {
     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.12"), Primops.SPEC_ABI);
+    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.13"), Primops.SPEC_ABI);
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         "got " + Primops.inventoryDigest());
