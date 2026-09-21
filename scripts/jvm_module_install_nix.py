@@ -128,6 +128,19 @@ def _fallback_fast(module: str, attr: str, detail: str) -> None:
     )
 
 
+def _clear_fallback_marker(attr: str) -> None:
+    """Remove a stale offline-fallback marker after a successful Nix install.
+
+    Markers are sticky by design while the stopgap is in use, but a later
+    successful ``nix build --offline`` must clear its own attr's marker so
+    ``nix-gate-path-check`` does not stay falsely red (G4).
+    """
+    marker = build_root() / f"W0.3-NIX-OFFLINE-FALLBACK-{attr}.txt"
+    if marker.is_file():
+        marker.unlink()
+        print(f"{attr}: cleared stale fallback marker {marker}")
+
+
 def install_module(attr: str, class_rel: str, jar_name: str, module: str) -> None:
     root = build_root()
     link = root / "nix-results" / attr
@@ -136,6 +149,7 @@ def install_module(attr: str, class_rel: str, jar_name: str, module: str) -> Non
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         _fallback_fast(module, attr, f"{type(exc).__name__}: {exc}")
         return
+    _clear_fallback_marker(attr)
     classes = store / "classes"
     jar = store / "lib" / jar_name
     if not classes.is_dir() or not jar.is_file():

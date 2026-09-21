@@ -198,6 +198,11 @@ class BuildRootLayoutTests(unittest.TestCase):
             "make ready must run conformance-mutation-check so committed "
             "conformance/mutants/** keep killing",
         )
+        self.assertIn(
+            "manifest-fresh-check",
+            prereqs,
+            "make ready must refuse content commits after the last MANIFEST refresh",
+        )
         lines = _makefile().splitlines()
         checks_tokens: list[str] = []
         for i, line in enumerate(lines):

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10599,
+  "file_count": 10606,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 32674,
-      "sha256": "6a893b028363ff58d19d7abcdb83e967c012dd6005948cfae5056c7b75d08e62"
+      "bytes": 32896,
+      "sha256": "280c445c2522925b968c02917d6399af64d0185f4474574ebd7e202baf0428ab"
     },
     {
       "path": "README.md",
@@ -1326,8 +1326,8 @@
     },
     {
       "path": "docs/adr/0014-parallel-module-work.md",
-      "bytes": 3964,
-      "sha256": "d9eed3111a02297d1e746efc1ee64aed06c5d1e8c8ee3a2aafcdfa7431b72887"
+      "bytes": 5327,
+      "sha256": "954b289316e69902782ca56836355705fc74a16a436eb61c03f1b6ff4588bf20"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -1681,8 +1681,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 33688,
-      "sha256": "20ef9d6296fa9d002ad81d99187528955574e91313919cb6defbe3700a2c5aca"
+      "bytes": 35143,
+      "sha256": "a66f6b5b8714146dea31fef52ecc7a67d2a810950d706b2c2078045fe684a5d2"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -4375,9 +4375,29 @@
       "sha256": "acaa6c61f0bcbd0509a6d2381104fb0e50ad75b60deaefe003c59e9ed78ece33"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-23-w1-gov-cm-ready/FIRST-READY-MUTATION-SUMMARY.md",
+      "bytes": 1849,
+      "sha256": "49845473e57fad62c63dc9ca46527c85344d90040ac8f4743c035ec8ae6dc2ec"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-23-w1-gov-cm-ready/NOTES.txt",
       "bytes": 659,
       "sha256": "22fd24dc71acf04d2b47fe0d3c80ae450eb5ebf3142bc24eee55664464926bf6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1-gov-cm-ready/first-ready.log",
+      "bytes": 292666,
+      "sha256": "86fb8e0fcc5325f5f23a2674151fa0f5d7c2e2ef2e0c007a505d601b2b3d3d82"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1-gov-cm-ready/mutation-summary-from-first-ready.txt",
+      "bytes": 486,
+      "sha256": "ad629f24b5c4e9b76af7894fc62f348d87d82d3e157151f6d58f1b2aad906c5b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1-gov-cm-ready/ready-cm-phase.log",
+      "bytes": 966,
+      "sha256": "62dfef37a0310e75ffd8130b48e54c435af37636522d42eb29e71a04a8398d87"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1-gov-test-order/NOTES.md",
@@ -50250,6 +50270,11 @@
       "sha256": "39e2e65502086364f3f67699cfaa26c025428635eb1ac9a2110e73e09f341d78"
     },
     {
+      "path": "scripts/check_manifest_fresh.py",
+      "bytes": 3210,
+      "sha256": "1ab630c0138d080d3980c6beabd20dca2dfd5cdf3703e7ff03ff553ab914c34e"
+    },
+    {
       "path": "scripts/check_primops.py",
       "bytes": 6194,
       "sha256": "4eca0ae54c1ce397a7b8d7b6d2840c7937981a9e6c58ace1b83991cc7b594f09"
@@ -50406,8 +50431,8 @@
     },
     {
       "path": "scripts/jvm_module_install_nix.py",
-      "bytes": 6376,
-      "sha256": "9362b9453e126fa035765202e97e04d00699848062d7ab771c9be928a96f8264"
+      "bytes": 6936,
+      "sha256": "9c6c48ed0857e2bcb097d834c564872f259d8079fb6e27ba0020df809216a4dd"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -50451,8 +50476,8 @@
     },
     {
       "path": "scripts/review_status.py",
-      "bytes": 1912,
-      "sha256": "c3569ca36f09b7b37254f089fbb2469a4d66e70cc8584693435df064fbf24fe0"
+      "bytes": 7704,
+      "sha256": "47eb6d0f7416554f4b863acdceee76684dae0187fb27407cef00978ab5af608d"
     },
     {
       "path": "scripts/rts_mutation_check.py",
@@ -51225,6 +51250,11 @@
       "sha256": "c94ac90288c9b310c56bc7a0df4a60a08ce83b24cf857453cf3c9d97b648c80b"
     },
     {
+      "path": "state/review-stop-waiver.json",
+      "bytes": 1010,
+      "sha256": "58c70b4f2b0f3df41ed3f7f96ab053409af8783bd9f33f43bf9d18b73ec2eda2"
+    },
+    {
       "path": "tests/bench/test_harness_smoke.py",
       "bytes": 1624,
       "sha256": "117060bf451115623e787f970ff92f5eaa8b537a2b31e5388884938437d9884c"
@@ -51381,8 +51411,8 @@
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 14424,
-      "sha256": "c5fca0d7f251c63c0e067c776a8f3be95669d383d7fb10ba6072152357121c8a"
+      "bytes": 14600,
+      "sha256": "df68441be4b06f5c619aeb29541fbcb3f5a88e21fe8476bd9aecb889e652b727"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
@@ -51486,8 +51516,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 28488,
-      "sha256": "5c98364b8137c82caef740579b4d6207797a82e40386e87df9d80146b58b6419"
+      "bytes": 28701,
+      "sha256": "d7c9858ce7f51df2deec8f296e9cdb7e213bc0abe3f188b6e7724aa00719bfc9"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -51503,6 +51533,11 @@
       "path": "tests/foundation/test_procgroup.py",
       "bytes": 7962,
       "sha256": "54d8a7967a4202c40f6fd8fc8e775739b31f8ad3c7ae95f1051e5d90ffe0e9cb"
+    },
+    {
+      "path": "tests/foundation/test_review_status_adr0014.py",
+      "bytes": 4180,
+      "sha256": "0d5c22de5462c29ce81c3b721aaec161fa6d381df5b07e8b7954d6d9dc3a7430"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",

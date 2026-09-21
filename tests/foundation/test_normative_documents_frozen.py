@@ -170,7 +170,8 @@ NORMATIVE_DOCS = {
     "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "255ecb1cf8060716",
     # 2026-09-22: ADR 0014 parallel module work (operator D9), accepted at W0.1.
     # W0.1 correcting commit: parallel_with + interface_freeze_ref prose. Was d9d0e77e843c99da.
-    "docs/adr/0014-parallel-module-work.md": "ea06f0a91d9c8faf",
+    # 2026-09-23: parallel periodic-review waiver note (operator decision). Was ea06f0a91d9c8faf.
+    "docs/adr/0014-parallel-module-work.md": "7f7b73454a19b703",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "649083e9f8a33cc7",
@@ -227,7 +228,9 @@ NORMATIVE_DOCS = {
     # Was 91527fbc78717045.
     # 2026-09-23: W1.10-N05 N05Raise refuse-category footnote; was 4ff3c717332ddb01.
     # 2026-09-23: N05Raise CATEGORY N05→N09 (operator); was 6d23eeec12229e0c.
-    "docs/testing/GOAL-0005-FREEZE.md": "25828b8d1769f344",
+    # 2026-09-23: §14 Revision 5 records floor 26→25 (operator; do not restore 26).
+    # Was 25828b8d1769f344.
+    "docs/testing/GOAL-0005-FREEZE.md": "70c7374529024bdb",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.

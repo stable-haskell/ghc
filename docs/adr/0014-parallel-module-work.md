@@ -73,3 +73,27 @@ of work. Operator decision D9 authorises a full wave plan through Goal 0015.
 - Parallelising across unfrozen Fiber/ABI surfaces (repeat of repair2/repair3).
 - Treating “any active may depend on any active” without an interface freeze
   (rejected; validate requires `parallel_with` + `interface_freeze_ref`).
+
+## Operator note (2026-09-23) — parallel periodic review waiver
+
+**Authority:** `jvm-ghc-gates/coord/verdicts/OPERATOR-DECISION-REVIEW-IN-PARALLEL-2026-09-23.md`
+(facts cross-checked in `coord/reviews/AUDIT-2026-09-23-VERIFY-GOVERNANCE.md`).
+
+**Facts at decision:** master had 154 commits since `review-1421`;
+`scripts/review_status.py` still enforced the pre-ADR tree-wide 50-commit stop, so
+`make ready` could not pass. Under this ADR’s numeric clocks the tree-wide count
+(154 < 200) and per-module code clocks were not exceeded, but a tree-wide review
+was still due by event (this ADR accepted/amended; W0.7 / W0.8 interface freezes)
+with no intervening `review-*` tag.
+
+**Decision:** feature work continues; the overdue periodic review runs **in
+parallel** on a snapshot (`894aa6e5` or the tip at the waiver commit). This is an
+explicit, bounded waiver of `AGENTS.md` rule 5’s “feature work stops” and of this
+ADR’s **event-triggered** review stop only. Machine record:
+`state/review-stop-waiver.json`.
+
+**Scope / expiry:** the waiver expires when the next `review-*` tag after
+`review-1421` is created. Numeric stops (50/module, 200 tree-wide) remain in
+force. No Wave 2 starts before that tag. External audit
+`scratchpad/adversarial_codebase_audit_2026_09_23.md` is **UNTRUSTED** input;
+only operator-confirmed findings become remediation WPs.

@@ -160,14 +160,8 @@ mutation runs the compiler or the validator directly, because the driver
 regenerates every document. `EXPECT` names, per level, the tool, its argv, the
 exit status, the phase and a diagnostic substring that includes the reason and,
 wherever the tool reports one, the refused identity. **A case counts only if it
-is refused as `EXPECT` states at both `-O0` and `-O1`.** (2026-09-23: floor
-was 26; W1.10 supported `catch#` / mask* so N05Catch and N05Masking retired as
-negatives — see `oracle/0000/evidence/2026-09-23-w1.10-n05-retired/`.
-Operator decision 2026-09-23: **N05Raise** primary `CATEGORY` reclassified
-**N05 → N09** (link/load missing `ghc-internal` identity, not unsupported
-primop). Counted programs: **N05 5→4** (N05Atomic, N05Fork, N05MutVar,
-N05Weak); **N09 2→3** (N09DropIdentity, N09OtherAbi, N05Raise). Both remain
-at or above §7.3 minima (N05≥3, N09≥2). Directory name unchanged.)
+is refused as `EXPECT` states at both `-O0` and `-O1`.** (§14 Revision 5:
+floor 26→25 after W1.10; N05Raise `CATEGORY` N05→N09 — do not restore 26.)
 
 Phases and exit statuses, each documented in `USAGE.md` before a case that uses
 it is frozen: driver `build` — `frontend` 1, `validator` 3, `compiler` 4,
@@ -549,3 +543,37 @@ compiler (ARGS=`7`):
 Native oracle capture at both levels matches (`scripts/goal0006_expected.py`).
 Goal 0005 live negatives: 29 (was 33); §7.3 floor 26; remaining category
 minima still met.
+
+### Revision 5 — negative floor 26→25 after W1.10 catch/mask admission (2026-09-23)
+
+**What was learned.** W1.10 admitted `catch#` and the masking primops on the
+shipped path. Two Goal 0005 negatives (`N05Catch`, `N05Masking`) asserted
+“unsupported primop refused”; keeping them as negatives while claiming W1.10
+acceptance would desync `EXPECT` from behaviour. Governor commit `88714cfa`
+lowered the §7.3 total floor from 26 to **25** and adjusted N05Raise’s expect
+text as FULL-gate remediation; operator decision
+`OPERATOR-DECISION-N05-2026-09-23` later **ACCEPTED** that amendment on the
+condition that the retired cases convert to positives (landed as W1.10-N05).
+Unlike Revisions 3–4, the floor cut was not yet a numbered §14 revision
+(governance verification G3). Restoring 26 would contradict the accepted
+operator decision.
+
+**Revision.** On the operator decision of 2026-09-23 (N05 accept; confirmed
+again in `OPERATOR-DECISION-REVIEW-IN-PARALLEL-2026-09-23`):
+
+1. The §7.3 total negative floor is **25** (was 26 at Revision 4). Do **not**
+   restore 26.
+2. `N05Catch` and `N05Masking` are archived under
+   `oracle/0000/evidence/2026-09-23-w1.10-n05-retired/` and converted to
+   positive differential cases (W1.10-N05); they are not Goal 0005 counted
+   negatives.
+3. **N05Raise** primary `CATEGORY` is **N09** (link/load missing `ghc-internal`
+   identity), not unsupported primop. Directory name unchanged. Counted
+   programs: **N05 5→4** (N05Atomic, N05Fork, N05MutVar, N05Weak); **N09 2→3**
+   (N09DropIdentity, N09OtherAbi, N05Raise). Both remain at or above §7.3
+   minima (N05≥3, N09≥2).
+4. Acceptance criteria are unchanged; INV-TEST-003’s operator-reserved path is
+   the authority for this threshold move.
+
+**Measured effect.** Counted Goal 0005 negatives at the Revision 5 pin: **25**
+(equals the floor; zero margin). Per-category minima still met.

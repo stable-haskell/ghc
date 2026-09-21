@@ -19,7 +19,7 @@ export BUILD_ROOT
   check-rts check-compiler check-jstg check-frontend check-infra check-records \
   worktree-bootstrap wp-next \
   bench-check primops-check conformance-check jstg-reader-check \
-  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run d9c-stimulus-gcroot nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check nix-gate-path-check
+  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status manifest-fresh-check goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run d9c-stimulus-gcroot nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check nix-gate-path-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -218,7 +218,7 @@ check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
 check-compiler: compiler-build compiler-test ## Compiler module gate
 
-ready: spikes-build-check check-report conformance-mutation-check review-status resources ## Scaffold + spike gates + conformance mutants (no-fail-fast report; CM builds jars)
+ready: spikes-build-check check-report conformance-mutation-check manifest-fresh-check review-status resources ## Scaffold + spike gates + conformance mutants (no-fail-fast report; CM builds jars)
 	@echo "ready: scaffold gates and spike gates passed"
 
 worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a .cache symlink)
@@ -427,8 +427,11 @@ doctor: ## Report required host commands for bootstrapping
 resources: ## Show conservative resource guidance and current filesystem usage
 	@$(PYTHON) scripts/resources.py
 
-review-status: ## Report commits since the most recent review-* tag when in Git
+review-status: ## ADR 0014 review clocks (per-module 50 / tree 200 / events; honor parallel-review waiver)
 	@$(PYTHON) scripts/review_status.py
+
+manifest-fresh-check: ## Fail if content commits landed after the last MANIFEST.json refresh (ADR 0014 §6)
+	@$(PYTHON) scripts/check_manifest_fresh.py
 
 goal-list: ## List goals and dependency states
 	@$(PYTHON) scripts/next_goal.py --list
