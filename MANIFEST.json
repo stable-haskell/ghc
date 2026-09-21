@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10184,
+  "file_count": 10213,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 22640,
-      "sha256": "794bd6fedd60fb7c8438db0ead0f3e6aa7f8043d52982aeea8b8c39bcb931eff"
+      "bytes": 28814,
+      "sha256": "c8905a2f70a8c4cb4f10f15616fcd25a9c3569473c7171a9f99e5062fcfec455"
     },
     {
       "path": "README.md",
@@ -590,6 +590,11 @@
       "sha256": "662513530c8c243adcd9d44ce139562f692d6423980a751885b54b27b114a8a0"
     },
     {
+      "path": "docs/operations/BUILD-LAYOUT.md",
+      "bytes": 3334,
+      "sha256": "0ad7e9b1d4c3451caf0d8ab7848a290f1a8fe536ab1ba69e9922d070eef2c211"
+    },
+    {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
       "bytes": 2306,
       "sha256": "3c720ebb38d3ef0b3f9fd37750fa1eb2e3023d36dbc2b2ee98db23c69216f42e"
@@ -613,6 +618,11 @@
       "path": "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
       "bytes": 5563,
       "sha256": "7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe"
+    },
+    {
+      "path": "docs/operations/W0.3-MODULE-MANIFEST-FOLLOWUP.md",
+      "bytes": 1522,
+      "sha256": "7b366baa7e89d3e9be27b8c9f4671432d9a063d63ea3d46e6105ca03969bc4c8"
     },
     {
       "path": "docs/policy/JSTG-VERSION-POLICY.md",
@@ -871,8 +881,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 4256,
-      "sha256": "4ee06c9c11410d490ab12ca79ee68dc2f3c9e79752a31b3619e00911da51f348"
+      "bytes": 4569,
+      "sha256": "d9f91bcd99c91ced333a177b2666ba0132862152750bc066f5861eee76788999"
     },
     {
       "path": "frontend/app/Main.hs",
@@ -2575,6 +2585,11 @@
       "sha256": "bd5a21960a08cefa5cc38400ed098364b4ba95e7486d0b2c97448564f5345436"
     },
     {
+      "path": "nix/jvm-modules.nix",
+      "bytes": 2195,
+      "sha256": "f5690d32d0dcdcdd0ae21b5a9320f1a0af6f7ad0bd52634b5cadb20ebb3320d9"
+    },
+    {
       "path": "nix/native-ghc.nix",
       "bytes": 7353,
       "sha256": "99a203c64d900038c8790792f566bc9434bccebbc02853bcf9cadca391ffdd35"
@@ -3158,6 +3173,16 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.1-independent-review/REVIEW.md",
       "bytes": 32429,
       "sha256": "1d43c00821b413ef100cb5fc05bf96adc38dea41dfad4fef494cd43281b71843"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.3-independent-review/REVIEW.md",
+      "bytes": 41606,
+      "sha256": "11e05724df13a2392bb0fe85d7086a734f958f3309aea5bc411adce3681836aa"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.5-independent-review/REVIEW.md",
+      "bytes": 30817,
+      "sha256": "5e5e853e867250d2df4a09f4865fe098ac20141398bc567676c6af700489599a"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -48285,6 +48310,76 @@
       "sha256": "452cb84f3ba611645c56de648a64d6a05680ad2999007e427b65a21a1d7161bf"
     },
     {
+      "path": "primops/PIN.json",
+      "bytes": 1261,
+      "sha256": "b26b23a19ba00f859be1b3e57e4d5bd4195976396ebf0d9271572d80c0d6dd71"
+    },
+    {
+      "path": "primops/README.md",
+      "bytes": 3054,
+      "sha256": "10d028310f94bbbcf076f9f0995c91241954399c44898b81b64b0c940aedfcad"
+    },
+    {
+      "path": "primops/generated/SOURCE_SHA256",
+      "bytes": 65,
+      "sha256": "df951968265467f55494833ad1d5e2745fcaaca129419851bc3d9a8bcac3b08c"
+    },
+    {
+      "path": "primops/generated/compiler-stubs/RefusingPrimopTable.java",
+      "bytes": 102231,
+      "sha256": "10e2e5b7dbffcc592076d501baa16fe275eb63f0a06b9bf06c59342802bda055"
+    },
+    {
+      "path": "primops/generated/doc-rows.md",
+      "bytes": 87236,
+      "sha256": "fef4cb104a14364b0eeb39552e868b231989853357a17d8a075289aa85b57a90"
+    },
+    {
+      "path": "primops/generated/rts-stubs/RefusingPrimopRts.java",
+      "bytes": 16709,
+      "sha256": "1002e0eaff73a0f63e1add4fca4045a1659fc6e0fd5afbe276b002c4412a58e9"
+    },
+    {
+      "path": "primops/generated/table.jsonl",
+      "bytes": 282316,
+      "sha256": "fe5f2fa142ea30d75e1a6df4b47f33f2abe42c7bd15cba416f4cc37d73b815be"
+    },
+    {
+      "path": "primops/generated/table.meta.json",
+      "bytes": 187,
+      "sha256": "4564600a01fbe735aed44c174fb037eb41c24b76a88d5bab003e7a195dd8ae84"
+    },
+    {
+      "path": "primops/generated/table.tsv",
+      "bytes": 133290,
+      "sha256": "f2d13417a0d3573db8daa20b112febc96ebcc14821d9b8d585951906754f5414"
+    },
+    {
+      "path": "primops/generated/test-skeletons/test_unimplemented_primop_skeletons.py",
+      "bytes": 122676,
+      "sha256": "38c33e7f19856c303b2186d2ef55e30d5a6be1a916f0593dce8754375846f249"
+    },
+    {
+      "path": "primops/implemented-names.txt",
+      "bytes": 2669,
+      "sha256": "d1f1308d588e1e66e361b9599abd5db90b7f1350f2d20501de272c6457a8e79e"
+    },
+    {
+      "path": "primops/implemented-specs.tsv",
+      "bytes": 3629,
+      "sha256": "87789538dd6e5ef2216279d73128031992daca18bf92ccf4760e85ecb093867d"
+    },
+    {
+      "path": "primops/target_defined.json",
+      "bytes": 1589,
+      "sha256": "9e773d87ae66d6e27fb12c6cb231b05ca8085345e611842fcf3057944ed75fbd"
+    },
+    {
+      "path": "primops/vendor/primops.txt.pp",
+      "bytes": 180301,
+      "sha256": "8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a"
+    },
+    {
       "path": "profiles/initial-profile.json",
       "bytes": 1397,
       "sha256": "c094308f4fb85967af3b121db0abd5bcb3a2391660cd783e449b71c5225fe114"
@@ -48375,6 +48470,11 @@
       "sha256": "39e2e65502086364f3f67699cfaa26c025428635eb1ac9a2110e73e09f341d78"
     },
     {
+      "path": "scripts/check_primops.py",
+      "bytes": 5432,
+      "sha256": "f8b6ac8dc385616605bcbf203aab6453bcaf7377c5dc8e085fe76cf242d1fae9"
+    },
+    {
       "path": "scripts/compare_spike_artifacts.py",
       "bytes": 12266,
       "sha256": "0d6a9f431dc48c7cfddd7275f80cb16211b06ce1d5cb0043ab1a06b888cd7c68"
@@ -48445,9 +48545,14 @@
       "sha256": "0da8170d937d10128c7684e35277091f908cb9d32dd140a5eee5a85ce97dbcf3"
     },
     {
+      "path": "scripts/generate_primops.py",
+      "bytes": 43331,
+      "sha256": "1cabf667cbc6ee692bb6a7a8964bb7f8cbb71c4249e5cdc420ce8680a65ae047"
+    },
+    {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 19041,
-      "sha256": "78575d9447b4b0a0f878f34d344138ff7936e538a37f0d461cbd4d808556c87d"
+      "bytes": 19569,
+      "sha256": "e19f75f8f39b756dc4848e5a879a94645b73ca3cbe34f674315a78f719686bc8"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -48493,6 +48598,16 @@
       "path": "scripts/goal0022_expected.py",
       "bytes": 4029,
       "sha256": "2bbe2677762fe314fba7bca64e9c4223af24a35667a162e9a7fc069dcdd1739b"
+    },
+    {
+      "path": "scripts/jvm_module_build_fast.py",
+      "bytes": 5502,
+      "sha256": "76ce509e9a3a9f5afcde5f444991be9219704022ac912d789b8fdd5cb7934acf"
+    },
+    {
+      "path": "scripts/jvm_module_install_nix.py",
+      "bytes": 3404,
+      "sha256": "f7cb8637877e16d5ebe2e610e8ba48e2a6f3243e923d7584e44239d303ad6fe8"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -48590,9 +48705,14 @@
       "sha256": "c757388bc6b85dc2f12d7ffa36ebb84d4aad31ead4ecd48d63dc531cfd16b7f2"
     },
     {
+      "path": "scripts/worktree_bootstrap.py",
+      "bytes": 5303,
+      "sha256": "4b5ea6b360bf563579ed937d8d8dcfc8a58553ef493217746232edbf3e82a26f"
+    },
+    {
       "path": "scripts/wp_next.py",
-      "bytes": 1458,
-      "sha256": "42231679cc25dca83eb5ad5c067eb5ee75bbf3a73088add2afc3709a72920ec6"
+      "bytes": 2009,
+      "sha256": "2cb18acbbf2406258c719cc7c512806f8a11cdc53fa6aff80d42023c62527b5f"
     },
     {
       "path": "sources/manifest.json",
@@ -49355,6 +49475,11 @@
       "sha256": "09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff"
     },
     {
+      "path": "tests/foundation/test_build_root_layout.py",
+      "bytes": 8214,
+      "sha256": "ea319b4536a7d7bd14ee754e9ae6e4fa85633f4c163cdeb18c20e2d71739d1bf"
+    },
+    {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
       "bytes": 12282,
       "sha256": "47aaafb3184843c44e90c11d5cf692f9bc4bc917c5bbac20a6f546fd4da03d6c"
@@ -49396,8 +49521,8 @@
     },
     {
       "path": "tests/foundation/test_gate_covers_all_suites.py",
-      "bytes": 8774,
-      "sha256": "3ca40d764f84f2215acfc69ddae28fea1e540a91cd082d3131bb30e266e161b7"
+      "bytes": 12768,
+      "sha256": "cea63d765269f525897e8c0958e9e8750e834cd39b96fa40366c6cc3de9881f6"
     },
     {
       "path": "tests/foundation/test_goal0022_expected.py",
@@ -49513,6 +49638,16 @@
       "path": "tests/foundation/test_validate_parallel_with.py",
       "bytes": 2527,
       "sha256": "c983fc170557ceaa3b36c1892e046fbe498fc04fa5d944c746d6c299992277ea"
+    },
+    {
+      "path": "tests/foundation/test_worktree_bootstrap.py",
+      "bytes": 6242,
+      "sha256": "a84fa02376b0a405846bf246a483a8437693f5062fa48c326da44724d7f0c4a8"
+    },
+    {
+      "path": "tests/foundation/test_wp_next.py",
+      "bytes": 4778,
+      "sha256": "3267194732fc9d2b9e37dec3d9f3be1c59cb977db6855546634c6174e19533b9"
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
@@ -49753,6 +49888,16 @@
       "path": "tests/goal0011/test_mem.py",
       "bytes": 1241,
       "sha256": "c9c719524d11435a0234faa1955326c4eae914d932b91d5d456526a8f10882a4"
+    },
+    {
+      "path": "tests/primops/__init__.py",
+      "bytes": 38,
+      "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "tests/primops/test_primop_table.py",
+      "bytes": 7173,
+      "sha256": "a76dcbe5b23868063e39007a8af21ebbd9bc9776ff98785f9439b91ac80c428b"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
