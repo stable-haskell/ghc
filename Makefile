@@ -1,7 +1,22 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
+# W0.3: per-worktree build outputs. Never share .build across worktrees.
+# Resolve to an absolute path once so exported tool paths survive cwd changes
+# in the frontend step (B3-1). `override` so a CLI-relative BUILD_ROOT is
+# absolutised too.
+BUILD_ROOT ?= .build
+override BUILD_ROOT := $(abspath $(BUILD_ROOT))
+export BUILD_ROOT
 
-.PHONY: oracle-gcroot frontend jvm jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean protect-gcroots source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
+.PHONY: oracle-gcroot frontend frontend-build frontend-test jvm jvm-fast protect-gcroots \
+  rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
+  rts-test-build rts-test-build-fast jstg-build jstg-test \
+  gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
+  gate-bench gate-primops gate-conformance gate-jstg-reader \
+  check-rts check-compiler check-jstg check-frontend check-infra check-records \
+  worktree-bootstrap wp-next \
+  bench-check primops-check conformance-check jstg-reader-check \
+  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -90,20 +105,45 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (347 tests)
 	  (cd patches/ghc/$$d && PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s . -p 'test_*.py') || exit 1; \
 	done
 
+# Wave 0 suite leaves. Targets always exist; when the suite directory is
+# absent the recipe exits 0 (fail-open until that WP lands). When present,
+# discover/check runs and fails closed. See docs/operations/BUILD-LAYOUT.md.
+# Each guard is a single recipe line: a bare `exit 0` on one line does not
+# stop subsequent recipe lines under make.
+bench-check: ## Run measurement-only bench suite (W0.10)
+	@if [ -d tests/bench ]; then $(PYTHON) -m unittest discover -s tests/bench; \
+	else echo "bench-check: tests/bench absent (W0.10 not landed)"; fi
+
+primops-check: ## Primop table regen/mapping gates (W0.5)
+	@if [ -d tests/primops ]; then \
+	  $(PYTHON) -m unittest discover -s tests/primops -v && \
+	  $(PYTHON) scripts/check_primops.py; \
+	else echo "primops-check: tests/primops absent (W0.5 not landed)"; fi
+
+conformance-check: ## Conformance harness unit tests (W0.6)
+	@if [ -d tests/conformance ]; then $(PYTHON) -m unittest discover -s tests/conformance -v; \
+	else echo "conformance-check: tests/conformance absent (W0.6 not landed)"; fi
+
+jstg-reader-check: ## Reader FE-2/3/5 refusal tests (W0.9)
+	@if [ -d tests/jstg_reader ]; then $(PYTHON) -m unittest discover -s tests/jstg_reader -v; \
+	else echo "jstg-reader-check: tests/jstg_reader absent (W0.9 not landed)"; fi
+
 # The checks `check-report` runs. `check` keeps its LITERAL
 # prerequisite list, because tests/foundation/test_gate_covers_all_suites.py
 # parses that line to prove adapter-tests is gated, and a guard must not be
 # bent to fit a refactor. test_check_report_covers_every_check binds the two
-# lists instead, so they cannot drift.
+# lists instead, so they cannot drift. The gate-* units' union must equal
+# this leaf set (B3-5); foundation tests compute that union.
 CHECKS := validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check \
   progress-report-check supervisor-launch-check nix-realization-evaluate-check \
   d9c-attribution-probe-check phase0-ac6-check-unsoundness-check \
   host-link-serial-jobs-check no-live-authorized-check \
   goal-status-consistency-check manifest-inputs-check \
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
-  jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e
+  jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
+  bench-check primops-check conformance-check jstg-reader-check
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -135,8 +175,44 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 	fi; \
 	rm -rf "$$d"
 
-ready: spikes-build-check check review-status resources ## Scaffold AND spike gates
+# Aggregate gates (W0.3). `check` keeps a LITERAL leaf prerequisite list because
+# tests/foundation/test_gate_covers_all_suites.py parses that line; the gate-*
+# targets are the module units agents run, and their union is that list (B3-5).
+gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check ## Handoff / records module gate
+gate-adapter: adapter-tests corpus-phase-check ## patches/ghc adapter + corpus phase gate
+gate-infra: backend-tests foundation-tests progress-report-check supervisor-launch-check ## Foundation / supervisor / backend gate
+gate-jvm: goal0000-tests e2e ## JVM runtime/compiler smoke reachable from check
+gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
+gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
+gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe ## Provenance / bootstrap recipe gate
+gate-bench: bench-check ## Measurement-only bench suite (W0.10)
+gate-primops: primops-check ## Primop table regen/mapping (W0.5)
+gate-conformance: conformance-check ## Conformance harness (W0.6)
+gate-jstg-reader: jstg-reader-check ## JSTG reader FE refusal (W0.9)
+
+check-records: gate-records ## Alias
+check-infra: gate-infra ## Alias
+check-jstg: gate-jstg ## Alias
+check-frontend: frontend-build frontend-test ## Frontend module gate
+check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
+check-compiler: compiler-build compiler-test ## Compiler module gate
+
+ready: spikes-build-check check-report review-status resources ## Scaffold AND spike gates (no-fail-fast report)
 	@echo "ready: scaffold gates and spike gates passed"
+
+worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a .cache symlink)
+	@# GATE_INPUTS (exact; scripts/worktree_bootstrap.py; never whole .cache; never symlink):
+	@#   file patches/ghc/sentinel/build/Sentinel.o
+	@#   file patches/ghc/sentinel/build/Sentinel.hi
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o
+	@#   file .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
+	@#   dir  .cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14
+	@test -n "$(DONOR)" || { echo "worktree-bootstrap: set DONOR=/path/to/donor-tree (or GHC_JVM_DONOR)" >&2; exit 2; }
+	@$(PYTHON) scripts/worktree_bootstrap.py --donor "$(DONOR)" --dest .
+
+wp-next: ## List unblocked work packages from state/goal-state.json (W0.1 schema)
+	@$(PYTHON) scripts/wp_next.py
 
 develop: ## Enter the pinned Nix development shell
 	nix develop
@@ -148,20 +224,51 @@ oracle-gcroot: ## Root the Goal 0020 oracle store path under .gcroots/ (path fro
 	@o=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); \
 	  mkdir -p .gcroots && nix-store --option substitute false --add-root .gcroots/native-ghc-oracle --indirect --realise "$$o"
 
-frontend: ## Build the JSTG v2 frontend against the bound oracle (Goal 0022; --impure only for builtins.storePath)
-	@mkdir -p .build
-	timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+frontend: ## Build the JSTG v2 frontend into $(BUILD_ROOT)/frontend (Goal 0022; --impure only for builtins.storePath)
+	@mkdir -p "$(BUILD_ROOT)"
+	timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "$(BUILD_ROOT)/frontend"
 
-jvm: ## Build the Goal 0022 runtime and compiler JARs under .build/jvm/ (javac --release 25 -Werror, deterministic)
-	@rm -rf .build/jvm && mkdir -p .build/jvm/rts .build/jvm/compiler .build/jvm/rts-test
-	@javac --release 25 -Xlint:all -Werror -d .build/jvm/rts $$(find jvm/rts/src -name '*.java' | LC_ALL=C sort)
-	@javac --release 25 -Xlint:all -Werror -cp .build/jvm/rts -d .build/jvm/compiler $$(find jvm/compiler/src -name '*.java' | LC_ALL=C sort)
-	@javac --release 25 -Xlint:all -Werror -cp .build/jvm/rts -d .build/jvm/rts-test $$(find jvm/rts/test -name '*.java' | LC_ALL=C sort)
-	@# Sorted entries, a fixed date and no manifest: the same sources give
-	@# byte-identical JARs.
-	@cd .build/jvm/rts && jar --create --no-manifest --date=2000-01-01T00:00:00Z --file ../ghc-jvm-rts.jar $$(find . -name '*.class' | LC_ALL=C sort)
-	@cd .build/jvm/compiler && jar --create --no-manifest --date=2000-01-01T00:00:00Z --file ../ghc-jvm-compiler.jar $$(find . -name '*.class' | LC_ALL=C sort)
-	@echo "jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar"
+frontend-build: frontend ## Module-named alias for frontend
+
+frontend-test: ## Frontend smoke: binary exists under BUILD_ROOT
+	@test -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
+
+# Per-module Java builds (W0.3). Nix path is the gate; *-fast is the inner loop.
+# Each target writes only its own subtree under $(BUILD_ROOT)/jvm/ via atomic rename.
+rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling wipe)
+	@$(PYTHON) scripts/jvm_module_build_fast.py rts
+
+compiler-build-fast: ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
+	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
+
+rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
+	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test
+
+rts-build: ## Nix-pinned RTS (temurin-bin-25) installed under $(BUILD_ROOT)/jvm/rts
+	@$(PYTHON) scripts/jvm_module_install_nix.py rts
+
+compiler-build: rts-build ## Nix-pinned compiler installed under $(BUILD_ROOT)/jvm/compiler
+	@$(PYTHON) scripts/jvm_module_install_nix.py compiler
+
+rts-test-build: rts-build ## Nix-pinned RTS test classes under $(BUILD_ROOT)/jvm/rts-test
+	@$(PYTHON) scripts/jvm_module_install_nix.py rts-test
+
+rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck
+
+compiler-test: compiler-build ## Compiler module placeholder (corpus suites live under gate-goals)
+	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
+
+jstg-build: ## JSTG validator is pure Python; nothing to build
+	@true
+
+jstg-test: jstg2-tests ## Alias
+
+jvm-fast: rts-build-fast compiler-build-fast rts-test-build-fast ## Fast host-javac path into $(BUILD_ROOT)/jvm/
+	@echo "jvm-fast: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
+
+jvm: rts-build compiler-build rts-test-build ## Nix-pinned JVM modules under $(BUILD_ROOT)/jvm/ (no shared wipe)
+	@echo "jvm: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
 
 jstg2-tests: ## Goal 0022 AC4: the independent JSTG v2 validator's tests and rule fixtures (run inside nix develop)
 	@$(PYTHON) -m unittest discover -s jstg2 -t . -p "test_*.py" -v
@@ -194,7 +301,7 @@ goal0005-bundles: ## Goal 0005 freeze §12 in CI form: a replayed reproduction b
 goal0000-tests: ## Periodic-review / CG-1 suites under tests/goal0000/ (builds the frontend and JARs first; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/goal0000 -v
-	@java -cp .build/jvm/rts:.build/jvm/rts-test ghcjvm.rts.PapUnsafeSharingEnvTest
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.PapUnsafeSharingEnvTest
 
 goal0006-tests: ## Goal 0006 suites under tests/goal0006/: lazy/PAP differential corpus (builds the frontend and JARs first; run inside nix develop)
 	@$(MAKE) --no-print-directory frontend jvm
