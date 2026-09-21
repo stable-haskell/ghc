@@ -84,13 +84,120 @@ File-disjoint WPs under ADR 0014. Single owners of `Fiber.java`,
 `Dispatcher.java`, and the one object lock live in W0.7 / W1.2. No WP edits the
 reference model.
 
+## Finding ledger
+
+Sources: `docs/research/review-2026-09-21/04-rts-concurrency.md` (CC-1..CC-20), `docs/research/review-2026-09-21/03-rts-core.md` (RC-1..RC-22), the repair2 review (R2-1..R2-12), the repair3 review (R3-1..R3-14). The third column is the invariant or prohibition that catches the id (WE-14). "Quiescence" means invariant 12 as restated in revision 3 of the note.
+
+| ID | In this goal | Caught by |
+|---|---|---|
+| CC-1 | in scope | Invariant 1. Master `MVar.put` both stores and hands the same value to a taker. |
+| CC-2 | in scope | Invariant 6, by identity, not by `MVar.waiters()`'s count (`MVar.java:137-139`). Package-private enumeration for the harness. Master `clearBlockForAsync` has no MVar arm. |
+| CC-3 | in scope | Invariant 7. An ack is not `delivered` until unwind has begun. |
+| CC-4 | in scope | Quiescence. Master `ackThrowers` is an empty loop. A sender blocked on a finished target becomes `READY`. |
+| CC-5 | in scope | Quiescence. Master `Thunk.publish` never calls `ready`. Invariant 1 does not see it. |
+| CC-6 | in scope | Invariants 5 and 7. `ready` refuses `DONE`. |
+| CC-7 | in scope | Invariant 4. A parked fiber is not on a run queue. |
+| CC-8 | in scope | Invariant 8. Take's refill leaves the cell FULL and does not skip `readQ`. |
+| CC-9 | deferred | Goal 0008 disposition (D1). The SPI still reads the mask. |
+| CC-10 | in scope | Quiescence, driving `NioWait.signal` / `poll` (WE-12). Two waiters, two signals. |
+| CC-11 | in scope | Invariant 15. `close` and `shutdown` ready every waiter. |
+| CC-12 | in scope | Invariant 10, the ADR 0013 §5 plant. A global lock is not this proof (RC-4, WE-11). |
+| CC-13 | deferred | Bound-carrier daemon leak. Salvage `ff870d95`, outside the protocol. |
+| CC-14 | deferred | Operator D1. Signing of Goal 0010. |
+| CC-15 | in scope | Lock-order check, increasing `id`, not `identityHashCode`. Not a layer-2 seam (WE-11). |
+| CC-16 | in scope | `TVar.snapshot` under the commit lock. Layer-3 stress. Not a layer-2 seam. |
+| CC-17 | deferred | `orElse` nesting. Abandoning a branch still cancels that branch's watches (invariant 6). |
+| CC-18 | deferred | Non-`RetrySignal` exceptions from `atomically`. Same owner as CC-17. |
+| CC-19 | deferred | Goal 0010 sparks. Not the wait protocol. |
+| CC-20 | in scope as a prohibition | No tautological ok-line evidence. |
+| RC-1 | in scope | Same wake as CC-5. |
+| RC-2 | in scope | `park` resumes through the explicit stack. Invariant 11. Compiler-installed labels stay the RC-2 note's later shape. |
+| RC-3 | in scope | Invariant 11. `<<loop>>` is a Haskell exception on the explicit stack. |
+| RC-4 | in scope as a prohibition | Invariant 10's plant must be able to fail. A global lock is not accepted as that proof. |
+| RC-5 | deferred | Goal 0007 stack summary. |
+| RC-6 | in scope | Invariant 9. `ApStack` claim. |
+| RC-7 | in scope | Invariant 9. A synchronous exception does not re-run the thunk body by reverting it. |
+| RC-8 | deferred | Same mask defect as CC-9. |
+| RC-9 | deferred | Goal 0005 linker manifest errors. |
+| RC-10 | deferred | Goal 0005 linker recursion. |
+| RC-11 | deferred | Goal 0007 segmentation assertion. |
+| RC-12 | deferred | Goal 0007 `ENTER` safepoint. `park`'s own safepoint is WE-1, in scope. |
+| RC-13 | deferred | Goal 0006 PAP representations. |
+| RC-14 | deferred | Goal 0006 apply faults. |
+| RC-15 | deferred | Goal 0006 `Info.thunk` ref-args. |
+| RC-16 | deferred | Goal 0005 module names. |
+| RC-17 | in scope | Invariant 9. The claim replaces plain `ApStack.entered`. |
+| RC-18 | deferred | `Main` turning `OutOfMemoryError` into exit 4. |
+| RC-19 | deferred | Goal 0007 underflow fault. |
+| RC-20 | deferred | `Linker.java:131-136`, last-wins entry binding (`L-rts-4`). Not the wait surface. |
+| RC-21 | deferred | `Fiber.java:162` and `:230-233`, `grow` can return a shorter array. A `Fiber` defect, not a wait/wake rule. Not fixed here. |
+| RC-22 | deferred | `Loader.java:122-141`, verifier before the allowlist. Not the wait surface. |
+| R2-1 | in scope | Invariant 13. Retry on `a` and `b`; a write to `a` only must ready the fiber. |
+| R2-2 | in scope | Invariant 14. Neither registration order cancels a wait it does not name. |
+| R2-3 | deferred | `orElse` budget accounting, with CC-17. |
+| R2-4 | in scope | Quiescence and the per-target sender queue. A sender is not stranded. |
+| R2-5 | in scope | Invariant 7. FIFO async delivery. The inbox appends; GHC's prepend is not copied. |
+| R2-6 | in scope | Invariant 11. `atomicallyValue` reruns inside the retry bound. Salvage `414c0459` after the stale-resume fix. |
+| R2-7 | in scope as a rule | Parent-fail artifacts name the parent hash. No silent hybrid. |
+| R2-8 | in scope as a prohibition | Do not canonise a broken timer result. |
+| R2-9 | in scope as a prohibition | No public test hooks (WE-17). `advanceVirtual` stays. |
+| R2-10 | in scope | Quiescence, same scenario as CC-10. Do not re-apply counted credits. |
+| R2-11 | in scope | Invariant 6. No global sender list. |
+| R2-12 | in scope | Snapshot progress bound. Documentation salvage `49e4fad5`. |
+| R3-1 | in scope | Invariant 1. The repair3 commit that introduced the lost hand-off is discarded. |
+| R3-2 | in scope | Invariant 2 as restated. `READY` while still linked fails. `BLOCKED` and unlinked with a hand-off message queued does not. |
+| R3-3 | in scope | Invariants 6 and 14. throwTo cancels the STM watch set. |
+| R3-4 | in scope | Invariant 11. A retry bound raises on the Haskell stack. |
+| R3-5 | in scope | Invariant 9. |
+| R3-6 | in scope | Invariant 7. The owner token is the fiber that is unwinding. The token-free overload is not part of the protocol. |
+| R3-7 | in scope | One SPI, including the throwTo sender. |
+| R3-8 | in scope | Invariants 5 and 7. |
+| R3-9 | deferred | Goal 0013. throwTo from generated code. |
+| R3-10 | in scope | Invariant 7. `tryDeliver` during a synchronous unwind follows the mask rules. |
+| R3-11 | in scope | `atomicallyValue` clears the resume body on the retry arm. |
+| R3-12 | in scope | Wakes after the commit locks are released. Static check (WE-11), not a layer-2 seam. |
+| R3-13 | in scope as a prohibition | Remaining production hooks are removed, not added to. |
+| R3-14 | in scope | Invariant 15. Close readies waiters. Level-triggered readiness, not a fabricated credit. |
+
+## Salvage list
+
+Frozen branches stay frozen. "Re-apply" means the behaviour may be rewritten onto master after the protocol lands. It does not mean cherry-pick the commit onto master now.
+
+Repair3 commits, and the repair2 commits they share. Unchanged from revision 2:
+
+| Commit | Verdict |
+|---|---|
+| `7b09476b` | re-apply the behaviour: unwind a throwTo that was installed and never raised |
+| `7403c44a` | re-apply the behaviour inside `ready`: ack a finished fiber and do not re-queue it |
+| `18b7a90f` | re-apply: a parked STM fiber is not dispatched |
+| `ff870d95` | re-apply: bound carriers are daemon threads so timeout does not call `setDaemon` (CC-13) |
+| `cd099a55` | superseded by the NIO row (one wake per signal without stranding). Do not re-apply the byte-count credit as the protocol |
+| `1f3d3e24` | re-apply together with snapshot-under-lock, wakes outside the lock |
+| `d3001d1a` | re-apply: re-execute an STM retry when park-time validation loses, under the retry bound (R3-4) |
+| `4c651d1f` | discard the commit. The one-SPI idea is kept as a requirement. This commit left throwTo senders out and introduced R3-2, R3-3, R3-8 |
+| `2cce8d03` | discard. The counter is never read (R3-4) |
+| `80ce23d0` | re-apply only the FIFO per-sender ack. Discard the `tryDeliver` refusal (R3-10) |
+| `414c0459` | re-apply, and clear the resume body on that path (R3-11) |
+| `c259ae15` | re-apply `snapshot` under the lock and the real 2-writer litmus. Do not re-apply `ready` inside the commit locks (R3-12) |
+| `cdd1427a` | re-apply: behavioural assertions, not a trace string, and not the superseded-timer expectation |
+| `2f738ead` | re-apply: public TVar hooks removed |
+| `03b26777` | discard. Counted credits and a fabricated signal (R3-14) |
+| `49e4fad5` | re-apply: the progress-bound note |
+| `a8fd3668` | re-apply `<<loop>>` as `Abi.RAISE` on the explicit stack (RC-3). Re-apply "publish readies waiters" only together with the `ApStack` claim. Discard the shared one-shot `ApStack` wake (R3-5) and the dead token overload (R3-6) |
+| `3ead4ba2` | discard. Introduces R3-1. CC-12 was not closed |
+| `c2151f57` | discard. Manifest of that tree |
+| `27fe23bf` | discard. Notes of a gate on a tree that will not be the parent |
+| `c28383c0` (repair2 tip only) | discard. Single-wait-owner that cancels a legitimate composed wait (R2-2) |
+
+Normative copy of the ledger from `goals/DRAFT-wait-wake-ownership-r3.md` (G1-4). The draft remains historical; this registered goal owns the ids.
+
 ## Acceptance criteria
 
 1. Every in-scope ledger id has a failing-first test that fails on master without the fix and passes with it.
 2. Option 4: every cross-capability effect is a `postToOwner` message applied at a semantic safe point; no direct mutation of another capability's fiber wait state.
 3. One object lock guards all shared objects named in D2; no second lock is introduced for MVar/TVar/timer/NIO in this goal.
 4. `Blocker.cancel` returns `removed` / `lost` / `notInterruptible` exactly once per armed edge (WE-5).
-5. Value conservation, no double-ready, no ready-of-DONE, black-hole single ApStack claim hold under the harness schedules.
+5. Liveness and conservation under the harness schedules: value conservation; no fiber left blocked after its wake condition is satisfied; no double-ready; no ready-of-DONE; black-hole waiters share one claimed `ApStack` whose effects run once (operator D2 / revision 3 invariants).
 6. No CRITICAL/HIGH from the Goal 0023 adversarial completion review remains open.
 7. Repair2 and repair3 remain unintegrated.
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10181,
+  "file_count": 10184,
   "files": [
     {
       "path": ".envrc",
@@ -21,8 +21,8 @@
     },
     {
       "path": "GROK_HANDOFF.md",
-      "bytes": 7120,
-      "sha256": "d6cac10d8392ad9fb45365f88f64640c6bd453420c25b399c770869f964bb0fe"
+      "bytes": 7254,
+      "sha256": "d223c85135ba764d4ebf60e28e4867f973021f5ffb79c4f0cb42c2590203f97e"
     },
     {
       "path": "LICENSE",
@@ -476,8 +476,8 @@
     },
     {
       "path": "docs/adr/0014-parallel-module-work.md",
-      "bytes": 3259,
-      "sha256": "a6c0251883cd701c25e803d396116e599e12b4c0615a0d78ca5f07394129a6ee"
+      "bytes": 3964,
+      "sha256": "d9eed3111a02297d1e746efc1ee64aed06c5d1e8c8ee3a2aafcdfa7431b72887"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -546,8 +546,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0011-INTERFACE-MAP.md",
-      "bytes": 1797,
-      "sha256": "48416b92a85fd9ddd0fd4284f7a0be43525b98c656ea40720d308c5db422f2f7"
+      "bytes": 1876,
+      "sha256": "430843e012ab642e6752a2795eddeaa4af07f8d24c649740f7ddcb98ad4f78fd"
     },
     {
       "path": "docs/architecture/GOAL-0011-MEMORDER.md",
@@ -1101,8 +1101,8 @@
     },
     {
       "path": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
-      "bytes": 12744,
-      "sha256": "fe5f1cec1ce81ad1b6e227559043f86b20b0e01b24eb73367c42d31e4b855eee"
+      "bytes": 12770,
+      "sha256": "247627fe84c026f85944826244d1676d2afae3444b005d9733a7a3ad4da76166"
     },
     {
       "path": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
@@ -1166,13 +1166,13 @@
     },
     {
       "path": "goals/0023-unify-rts-wait-wake-ownership.md",
-      "bytes": 9288,
-      "sha256": "d32698bca9e639bde55693d4fe0cec5e922bb4db2c88a0f1f2ae538b0c69a3b4"
+      "bytes": 18289,
+      "sha256": "ce2010a7dfdc29023ac32e6c56ef3c61f21f168256c6f48f602fb957ae299762"
     },
     {
       "path": "goals/0024-primop-abi-block-resume-and-families.md",
-      "bytes": 4709,
-      "sha256": "47e190ab66232b5e5895c9097ac86e4158159c3fa21bfce86e4d3e576772ce32"
+      "bytes": 4719,
+      "sha256": "ff015082d24bf3909f1169fa849cb9988a72a70e75eafdd0f551e052cbf2a951"
     },
     {
       "path": "goals/DRAFT-wait-wake-ownership-r2.md",
@@ -3148,6 +3148,16 @@
       "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/spikes-build-check.log",
       "bytes": 84467,
       "sha256": "b8f077888277720ae13a72382370f9a74288e27d39c4f0420bd6e1c029525a7e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.1-correcting-commit/RECORD.md",
+      "bytes": 1381,
+      "sha256": "189fdeb9ae86d41c8a9c90906bbcca776fa0589dae9c55f693de1c8e9b94d5b4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.1-independent-review/REVIEW.md",
+      "bytes": 32429,
+      "sha256": "1d43c00821b413ef100cb5fc05bf96adc38dea41dfad4fef494cd43281b71843"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -46366,8 +46376,8 @@
     },
     {
       "path": "oracle/0010/AC-STATUS.md",
-      "bytes": 2925,
-      "sha256": "c6841480126e7fe9bf0497c97a7c81e431c26325cb752cb0c9a9e42c9f0c86c2"
+      "bytes": 3541,
+      "sha256": "7b9fd59102e326a584886f0768f8946d4745ec7ca40b6d7f4709e606d9ba6f13"
     },
     {
       "path": "oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md",
@@ -48556,8 +48566,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 17489,
-      "sha256": "1d502ac5720eaa43bcb6178ad2c34ca2139e9e5a84d4e527e347f78db0a5abee"
+      "bytes": 18349,
+      "sha256": "7585f452fd9f9b9162c607cb811e74582650126e3f0086cf4e6397e685388b0b"
     },
     {
       "path": "scripts/verify_cabal_install_317.py",
@@ -49221,8 +49231,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 14425,
-      "sha256": "e0594307a519d6edb11616af00cd8699caa8d52df83d8758d0c1e2703966d68e"
+      "bytes": 14846,
+      "sha256": "c94ac90288c9b310c56bc7a0df4a60a08ce83b24cf857453cf3c9d97b648c80b"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -49406,8 +49416,8 @@
     },
     {
       "path": "tests/foundation/test_goal_status_consistency.py",
-      "bytes": 11000,
-      "sha256": "d01f8948ee04f8f94be892cbf9981f0330270bc7dbe06ae40a751637d7857be1"
+      "bytes": 13360,
+      "sha256": "6a0913c57444615eb80bf06cd3d1f0241d6371bb94d3256b7684b126c849c4a0"
     },
     {
       "path": "tests/foundation/test_java_test_classes_are_gated.py",
@@ -49441,8 +49451,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 26789,
-      "sha256": "160310bd13050c5da5368b3e38ff221d7e7689f5e2404f9dd19dcd92fe31a83a"
+      "bytes": 27164,
+      "sha256": "ff55ad9f5df16d03d31b44b2dcf7c2a6ca7b430c376057fcc6f82e8d0f865af1"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -49498,6 +49508,11 @@
       "path": "tests/foundation/test_validate_handoff_walk.py",
       "bytes": 9362,
       "sha256": "7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695"
+    },
+    {
+      "path": "tests/foundation/test_validate_parallel_with.py",
+      "bytes": 2527,
+      "sha256": "c983fc170557ceaa3b36c1892e046fbe498fc04fa5d944c746d6c299992277ea"
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",

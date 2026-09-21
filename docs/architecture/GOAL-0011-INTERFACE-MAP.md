@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0011 — interface and path map
 
-Reconciliation gate step 5. Prerequisite Goal 0010 is complete at re-signing
-tip `9060cffe` (`oracle/0010/AC-STATUS.md`). The 2026-09-21 SUPERSEDED note
-(voided `e9c52b3f`) is retired. This map changes no acceptance criterion.
+Reconciliation gate step 5. Prerequisite Goal 0010's signing at `9060cffe` is
+**void** (operator D1, 2026-09-22); Goal 0010 is active and completes through
+Goal 0023 (`oracle/0010/AC-STATUS.md`). The 2026-09-21 SUPERSEDED note
+(voided `e9c52b3f`) remains retired. This map changes no acceptance criterion.
 `docs/testing/GOAL-0011-FREEZE.md` is the bar.
 
 ## 1. Protected

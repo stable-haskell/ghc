@@ -38,7 +38,7 @@ For every goal:
 - Maximum (ADR 0014 / D9): six write-capable subagents; read-only uncapped; up to three pre-reviewers before READY. Never parallelise across an unfrozen interface.
 - Maximum: one GHC/Hadrian build, full Nix build, full testsuite run, or native-package build at once unless Goal 0000 proves the machine budget supports more.
 - Never let two agents edit the same path or schema version concurrently.
-- Never parallelize goals with a dependency relationship.
+- Never parallelise across an unfrozen interface (replaces “never parallelize goals with a dependency relationship”; see ADR 0014 and `docs/research/OPERATOR-DECISIONS-2026-09-22.md` D9).
 - Never delegate accepted ADRs, compatibility classification, oracle policy, security policy, semantic thresholds, or final release claims.
 - Recursive subagent creation is prohibited unless an active goal explicitly authorizes one level and the governor accounts for every descendant.
 

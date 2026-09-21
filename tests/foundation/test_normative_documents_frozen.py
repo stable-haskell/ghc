@@ -169,7 +169,8 @@ NORMATIVE_DOCS = {
     # Was 7b53aa2087a164ba (proposed).
     "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "255ecb1cf8060716",
     # 2026-09-22: ADR 0014 parallel module work (operator D9), accepted at W0.1.
-    "docs/adr/0014-parallel-module-work.md": "d9d0e77e843c99da",
+    # W0.1 correcting commit: parallel_with + interface_freeze_ref prose. Was d9d0e77e843c99da.
+    "docs/adr/0014-parallel-module-work.md": "ea06f0a91d9c8faf",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
@@ -288,12 +289,13 @@ NORMATIVE_DOCS = {
     # active→complete and completion record only; AC section byte-identical
     # (sha256 prefix 18686a1b774463dc). Was e16aa6fc2bfcf400 (remediation active).
     # 2026-09-22: W0.1 void signing at 9060cffe (D1); status active; AC unchanged.
-    # Was bb84ca2b922ba758 (voided completion).
-    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "719cbb2966ae7375",
+    # W0.1 correcting commit: evidence paths + completion record cleanup. Was 719cbb2966ae7375.
+    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "03c5275d4a3e32a9",
     # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0011-FREEZE.md": "112ea4598093c0bc",
-    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "5600707ffe24493b",
+    # W0.1 correcting commit: no longer claims 0010 complete at 9060cffe. Was 5600707ffe24493b.
+    "docs/architecture/GOAL-0011-INTERFACE-MAP.md": "5d9d80741775de9e",
     "docs/architecture/GOAL-0011-MEMORDER.md": "f872edcdabd28e3d",
     # 2026-09-21: parked ready after 0010 reopen (was active b83f6252c3ba2432).
     # 2026-09-21: activation re-pin after 0010 re-sign (status ready→active).
@@ -304,12 +306,12 @@ NORMATIVE_DOCS = {
     # 2026-09-22: Goals 0023/0024 freeze and goal files at W0.1 activation.
     "docs/testing/GOAL-0023-FREEZE.md": "33ca81d663696d62",
     # 2026-09-22: drop leading SPDX so title-ID check matches other goals.
-    # Was 26ed1091e40b2a53.
-    "goals/0023-unify-rts-wait-wake-ownership.md": "9e2300732251e5ec",
+    # W0.1 correcting commit: finding ledger + Salvage list from DRAFT. Was 9e2300732251e5ec.
+    "goals/0023-unify-rts-wait-wake-ownership.md": "e13da437ae5e9314",
     "docs/testing/GOAL-0024-FREEZE.md": "ee1f236af2a8caf1",
     # 2026-09-22: add Implementation sequence / Multi-agent headings; drop SPDX.
-    # Was 846a7df9c50e517b.
-    "goals/0024-primop-abi-block-resume-and-families.md": "b9bf56b5fcc34f98",
+    # W0.1 correcting commit: depends_on names Goal 0009 + W0.5/W0.6/W0.8. Was b9bf56b5fcc34f98.
+    "goals/0024-primop-abi-block-resume-and-families.md": "3206ae6923181f16",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

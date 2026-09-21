@@ -7,7 +7,13 @@
 - **Depends on:** Goal 0009; completion also requires Goal 0023 plus differential evidence (operator D1, 2026-09-22)
 - **Phase:** Phase D — concurrent runtime
 - **Created:** 2026-08-20
-- **Signing at `9060cffe`:** **VOID** (operator D1, 2026-09-22). Open CRITICAL findings in the concurrency review contradict that signing. Goal 0010 returns to active and completes only through Goal 0023 plus honest differential evidence.
+- **Signing at `9060cffe`:** **VOID** (operator D1, 2026-09-22). Open CRITICAL
+  findings contradict that signing. Evidence paths that establish the void:
+  `oracle/0010/evidence/2026-09-21-adversarial-review-remediation/`,
+  `oracle/0010/evidence/2026-09-21-repair2-independent-review/`,
+  `oracle/0010/evidence/2026-09-21-repair3-independent-review/`.
+  Goal 0010 returns to active and completes only through Goal 0023 plus honest
+  differential evidence. Live status: `oracle/0010/AC-STATUS.md` (VOID / active).
 ## Context
 
 The scheduler core is insufficient for modern `base`: STM, parallel sparks, timers, I/O waits, and OS-thread-bound Haskell execution introduce additional cancellation, wakeup, reachability, and FFI-facing state.
@@ -147,24 +153,21 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 ## Completion record
 
 **Status: active.** The signing at `9060cffe` is **void** (operator D1,
-2026-09-22). Prior completion prose below is retained as historical context only
-and must not be cited as a live completion claim. Completion requires Goal 0023
-plus differential evidence.
+2026-09-22). Evidence:
+`oracle/0010/evidence/2026-09-21-adversarial-review-remediation/`,
+`oracle/0010/evidence/2026-09-21-repair2-independent-review/`,
+`oracle/0010/evidence/2026-09-21-repair3-independent-review/`.
+Prior completion prose below is retained as historical context only and must
+not be cited as a live completion claim. Completion requires Goal 0023 plus
+differential evidence. Live AC-STATUS: `oracle/0010/AC-STATUS.md` (VOID / active).
 
-~~**Status: complete.** Nine of nine criteria met at the re-signing tip after
-adversarial remediation. Prior signing `e9c52b3f` remains **void**; this record
-~~
-supersedes it. Authoritative evidence is `oracle/0010/AC-STATUS.md`. The green
-re-sign gate is `oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log`
-(`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
+> Historical (voided) completion claim at re-sign tip — do not cite:
+> Status was complete; nine of nine criteria claimed met. Authoritative file was
+> `oracle/0010/AC-STATUS.md` (now voided). Re-sign gate was
+> `oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log`.
 
-- **Outcome:** nine of nine criteria met. STM validate/commit/retry/orElse with
-  payload-before-version publish, locked multi-TVar commit, deferred wake,
-  async cancel wiring, harness resume (H7), and RTS↔model same-script traces
-  (H10). SparkPool, TimerService (virtual/real via scheduler ingress), NioWait
-  (non-blocking sink, try/finally close), BoundThread JVM carrier tid (H6),
-  WaitEdge metadata with pruned live edges. `StmCheck` records **199** cases
-  at tip `d4e4a5fa` lineage / hash-refresh `7f2b46c4`.
+- **Outcome:** signing void; goal active. Historical nine-of-nine claim retained
+  only under the voided AC-STATUS heading.
 - **Prerequisite commits/artifacts verified:** Goal 0009 complete at
   `16f1ebc8` (`oracle/0009/AC-STATUS.md`). Reconciliation evidence:
   `oracle/0010/evidence/2026-09-20-reconciliation-gate/`.

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / "state" / "goal-state.json"
 INDEX = ROOT / "goals" / "INDEX.md"
 HEADER = re.compile(r"^- \*\*Status:\*\*\s*(\S+)", re.M)
+ORACLE_STATUS = re.compile(r"^\*\*Status:\s*(.+?)\.?\*\*", re.M)
 HANDOFF = ROOT / "handoff"
 
 #: A handoff document asserting what a goal's state IS.
@@ -248,6 +249,54 @@ class GoalStatusConsistencyTests(unittest.TestCase):
             if g["status"] not in cells:
                 mismatches.append(f"{g['id']}: INDEX row lacks state status {g['status']!r}")
         self.assertEqual(mismatches, [], "INDEX rows disagree with state")
+
+    def test_oracle_ac_status_matches_state(self) -> None:
+        """oracle/NNNN/AC-STATUS.md status lines must agree with goal-state (G1-1)."""
+        mismatches = []
+        for g in self.state["goals"]:
+            ac = ROOT / "oracle" / g["id"] / "AC-STATUS.md"
+            if not ac.is_file():
+                continue
+            m = ORACLE_STATUS.search(ac.read_text(encoding="utf-8"))
+            if not m:
+                continue  # legacy AC-STATUS formats omit **Status:** (G1-1 scope)
+            raw = m.group(1).strip()
+            if raw.upper().startswith("VOID"):
+                expected = "active"
+            elif raw.upper().startswith("ACTIVE"):
+                expected = "active"
+            elif raw.upper().startswith("COMPLETE"):
+                expected = "complete"
+            else:
+                mismatches.append(f"{g['id']}: unmapped oracle status {raw!r}")
+                continue
+            if g["status"] != expected:
+                mismatches.append(
+                    f"{g['id']}: oracle AC-STATUS implies {expected!r}, "
+                    f"state has {g['status']!r}"
+                )
+        self.assertEqual(mismatches, [], "oracle AC-STATUS disagrees with state")
+
+    def test_active_parallel_with_records_interface_freeze(self) -> None:
+        """ADR 0014: active-on-active deps need parallel_with + freeze ref (G1-2)."""
+        by_id = {g["id"]: g for g in self.state["goals"]}
+        active_ids = {g["id"] for g in self.state["goals"] if g["status"] == "active"}
+        mismatches = []
+        for g in self.state["goals"]:
+            if g["status"] != "active":
+                continue
+            for dep in g.get("depends_on", []):
+                if by_id.get(dep, {}).get("status") != "active":
+                    continue
+                if dep not in (g.get("parallel_with") or []):
+                    mismatches.append(
+                        f"{g['id']}: depends on active {dep} without parallel_with"
+                    )
+                if not g.get("interface_freeze_ref"):
+                    mismatches.append(
+                        f"{g['id']}: depends on active {dep} without interface_freeze_ref"
+                    )
+        self.assertEqual(mismatches, [], "parallel active goals lack freeze metadata")
 
 
 if __name__ == "__main__":

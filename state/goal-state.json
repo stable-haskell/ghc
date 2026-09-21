@@ -157,6 +157,10 @@
         "0009",
         "0023"
       ],
+      "parallel_with": [
+        "0023"
+      ],
+      "interface_freeze_ref": "docs/testing/GOAL-0023-FREEZE.md",
       "goal_file": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
       "prompt_file": "goal-prompts/0010-stm-sparks-timers-nio-bound-threads.goal",
       "completion_commit": null,
@@ -173,6 +177,11 @@
         "0010",
         "0024"
       ],
+      "parallel_with": [
+        "0010",
+        "0024"
+      ],
+      "interface_freeze_ref": "docs/testing/GOAL-0024-FREEZE.md",
       "goal_file": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
       "prompt_file": "goal-prompts/0011-primitive-memory-arrays-atomics-addresses.goal",
       "completion_commit": null,
@@ -393,6 +402,14 @@
         "id": "W0.3",
         "state": "running",
         "blocks": []
+      },
+      {
+        "id": "W0.4",
+        "state": "blocked",
+        "blocks": [
+          "W0.3"
+        ],
+        "note": "Retire backend/; after W0.3 preconditions"
       },
       {
         "id": "W0.5",

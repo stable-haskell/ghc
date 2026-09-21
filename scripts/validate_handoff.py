@@ -220,11 +220,29 @@ if state_path.exists():
                 f"active goal {expected_active!r}"
             )
     # Dependencies of an active goal must be complete, or themselves active
-    # (wave-plan parallel remediation: e.g. 0010 active while 0023 is active).
+    # with an explicit parallel_with + interface_freeze_ref (ADR 0014 / D9:
+    # never across an unfrozen interface — not "any active may depend on any
+    # active"). Tip 4292b9b0 was red under the old single-active validate rule;
+    # 9c3bda62 relaxed multi-active; this correcting commit tightens the
+    # parallel case (W0.1 G1-2).
     for g in active:
         for dep in g.get("depends_on", []):
             st = by_id.get(dep, {}).get("status")
-            if st == "complete" or dep in active_ids:
+            if st == "complete":
+                continue
+            if dep in active_ids:
+                parallel = set(g.get("parallel_with") or [])
+                freeze = g.get("interface_freeze_ref")
+                if dep not in parallel:
+                    errors.append(
+                        f"active goal {g['id']} depends on active {dep} "
+                        f"without parallel_with entry"
+                    )
+                if not freeze:
+                    errors.append(
+                        f"active goal {g['id']} depends on active {dep} "
+                        f"without interface_freeze_ref"
+                    )
                 continue
             errors.append(
                 f"active goal {g['id']} depends on incomplete {dep}"

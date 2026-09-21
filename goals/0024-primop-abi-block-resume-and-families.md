@@ -4,7 +4,7 @@
 - **Mode:** implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Wave 0 compiler ABI freeze (W0.8), primop table (W0.5), conformance harness (W0.6)
+- **Depends on:** Goal 0009; Wave 0 inputs W0.5 (primop table), W0.6 (conformance), W0.8 (compiler ABI freeze)
 - **Phase:** before Goal 0010/0011 complete; before Goal 0012; feeds Goal 0013
 - **Activated:** 2026-09-22 (operator D3)
 - **Evidence owed from:** Goals 0006 (AC4), 0007, 0008, 0009 (record "evidence owed to Goal 0024")
