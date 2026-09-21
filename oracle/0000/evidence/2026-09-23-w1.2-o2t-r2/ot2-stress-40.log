@@ -1,0 +1,1847 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.2-o2t-r2' is dirty
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.2-o2t-r2/.build
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ot2-stress progress 10/40
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ot2-stress progress 20/40
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ot2-stress progress 30/40
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ot2-stress progress 40/40
+ot2-stress-ok 40/40

@@ -1,0 +1,38 @@
+--- a/jvm/rts/src/ghcjvm/rts/Capability.java
++++ b/jvm/rts/src/ghcjvm/rts/Capability.java
+@@ -48,26 +48,16 @@
+    * owns this capability.
+    */
+   void casBind(Thread self) {
+-    for (;;) {
+-      Thread prev = carrier;
+-      if (prev == self) {
+-        return;
+-      }
+-      if (prev == null) {
+-        if (CARRIER.compareAndSet(this, null, self)) {
+-          return;
+-        }
+-        continue;
+-      }
+-      if (!prev.isAlive()) {
+-        if (CARRIER.compareAndSet(this, prev, self)) {
+-          return;
+-        }
+-        continue;
+-      }
+-      throw new IllegalStateException(
+-          "second carrier for capability " + id + " (Addition A)");
++    // MUTANT D1: plain volatile read-then-write (no CAS)
++    Thread prev = carrier;
++    if (prev == self) {
++      return;
++    }
++    if (prev != null && prev != self && prev.isAlive()) {
++      throw new IllegalStateException(
++          "second carrier for capability " + id + " (Addition A)");
+     }
++    carrier = self;
+   }
+ 
+   /** Clear carrier when {@code self} still owns it (end of capability loop). */

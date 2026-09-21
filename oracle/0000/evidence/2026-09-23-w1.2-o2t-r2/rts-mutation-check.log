@@ -1,0 +1,8 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.2-o2t-r2' is dirty
+### mutation delete-take-recheck -> rc=1 RED-ok
+### mutation ready-enqueue-blocked -> rc=1 RED-ok
+### mutation delete-stale-token -> rc=1 RED-ok
+### mutation delete-owner-drain -> rc=1 RED-ok
+### mutation d1-bind-read-then-write -> rc=1 RED-ok
+### mutation d2-drop-unbound-ready-refuse -> rc=1 RED-ok
+rts-mutation-check: 6 mutants RED

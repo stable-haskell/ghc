@@ -23,6 +23,8 @@ MUTANTS: dict[str, str] = {
     "ready-enqueue-blocked": "mut-foreign-ready: production not on runq",
     "delete-stale-token": "O2R-2: stale A refused",
     "delete-owner-drain": "mut-M1: step drain applies wake",
+    "d1-bind-read-then-write": "O2T-D1: every race one bind + one loud fault",
+    "d2-drop-unbound-ready-refuse": "O2T-D2: unbound ready not enqueued",
 }
 
 

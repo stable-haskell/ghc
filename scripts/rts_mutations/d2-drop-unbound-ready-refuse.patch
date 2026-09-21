@@ -1,0 +1,16 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -109,11 +109,8 @@
+     synchronized (RtsLock.LOCK) {
+       Capability c = caps.get(f.capId);
+       Thread owner = c.carrier;
+-      if (owner == null) {
+-        trace.add("ready-refuse-unbound " + f.id);
+-        return false;
+-      }
+-      if (owner != Thread.currentThread()) {
++      // MUTANT D2: drop owner==null refusal (r3-shaped foreign-only guard)
++      if (owner != null && owner != Thread.currentThread()) {
+         trace.add("ready-refuse-foreign " + f.id);
+         return false;
+       }
