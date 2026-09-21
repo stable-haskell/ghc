@@ -51086,8 +51086,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_out_includes_stable_020000Z.py",
-      "bytes": 20211,
-      "sha256": "f5d7c9bdd87a4655771319f9bf6b8bad1ffd8d2d1bb971ef52db6cdbe58e40ca"
+      "bytes": 20363,
+      "sha256": "1a4f166e11204b20705e0fe174ec7b616b1547ccd6d2328c7552579b8870ba76"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev42_check_rebuild_preflight_hold_030000Z.py",
@@ -51126,8 +51126,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
-      "bytes": 24621,
-      "sha256": "d7d4bca8466a79fc99254aef4ba9f86b63edfec0116129d2b88f08b32ffa5049"
+      "bytes": 24773,
+      "sha256": "582edfa391ab025c1c872d933985e1866c8bbc1ae977c8c81cbeb4043b198be4"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev43_first_realization_070000Z.py",
@@ -51151,8 +51151,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev44_build_lib_include_materialize_080000Z.py",
-      "bytes": 25265,
-      "sha256": "a729f8d86a890d8bd4ec54531d96c8cfc5b12b91206ec7b569338bb1fd64f2e1"
+      "bytes": 25417,
+      "sha256": "e77feb772709debfede438c6453ad4fca827df22e696d92cb1f60bbf576a4429"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev44_first_realization_090000Z.py",
@@ -51186,8 +51186,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev45_stage2_src_lib_include_materialize_100800Z.py",
-      "bytes": 27806,
-      "sha256": "ed201c8853eb55d4468b4ac096f49d83be4805ac9765e051b04cb05df2b30826"
+      "bytes": 27958,
+      "sha256": "25eca1c9690a03e60ebd40ac70b70ab200facd8beb81ac9fced9fb647ba1a233"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev46_build_root_configure_header_characterization_120000Z.py",
@@ -51211,8 +51211,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev46_package_dist_build_configure_header_materialize_131500Z.py",
-      "bytes": 27538,
-      "sha256": "4cff36df83f25dae2a44b2fb584ce31142ec7fede4586fb1146918dfd2a2b108"
+      "bytes": 27690,
+      "sha256": "94061af80a0cf47035095ff05f3ae58cc7fdba930997bae76984a608374a9331"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_d11_hi_decoded_mismatch_052700Z.py",
@@ -51251,8 +51251,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_package_dist_build_hs_incl_materialize_151500Z.py",
-      "bytes": 26014,
-      "sha256": "4b2584e4c7968d1bf0ca75fa4cbfae3afd00ec230ae7b5e5e3057193b4b81e58"
+      "bytes": 26166,
+      "sha256": "366f5eb28e192cc8fecfbf180ace4016cec910e074c04c1bbe8b475acefec4bf"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_primop_hs_incl_build_root_characterization_141500Z.py",

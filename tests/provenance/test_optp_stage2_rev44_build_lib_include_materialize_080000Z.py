@@ -34,7 +34,9 @@ EV070 = ROOT / (
 FORENSICS = ROOT / ".cache/forensics/rev43-first-070000Z/1rx48znv-incomplete"
 LBI = EV0145 / "captures" / "lbi-ghc-prim.argv.txt"
 BASE_OUT = "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14"
-CHECK_OUT = "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14"
+# Wire-19 check out: input-addressed vpfkzw57 was GC'd (unrooted). Reimported
+# from .cache/forensics/wire-19 as CA path (same NAR sha256:095gbjnd…).
+CHECK_OUT = "/nix/store/3fmn626jl2bian7vdbn1l69nmmvcw07r-ghc-jvm-native-oracle-9.14"
 GHC = Path(BASE_OUT) / "bin" / "ghc"
 TIME_INCLUDE_REL = (
     "stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include"
