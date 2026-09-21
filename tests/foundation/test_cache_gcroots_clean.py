@@ -134,6 +134,53 @@ class CacheGcrootsCleanTests(unittest.TestCase):
             self.assertIn("REFUSE", str(cm.exception))
             self.assertIn("cannot stat", str(cm.exception))
 
+    def test_vanished_auto_entry_is_skipped(self) -> None:
+        """I5-2: FileNotFoundError between listing and lstat is not a refusal.
+
+        Nix rotates gcroots/auto. An entry that is gone protects nothing.
+        Refusing there bricks make clean. Every other OSError still refuses;
+        that case is test_unreadable_auto_entry_fails_closed.
+        """
+        import io
+        from contextlib import redirect_stderr
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import cache_gcroots
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            auto = Path(td) / "auto"
+            repo.mkdir()
+            auto.mkdir()
+            cache = repo / ".cache"
+            cache.mkdir()
+            kept = cache / "kept"
+            kept.mkdir()
+            gone = auto / "gone"
+            stay = auto / "stay"
+            gone.symlink_to(kept)
+            stay.symlink_to(kept)
+            real_lstat = os.lstat
+
+            def boom(path, *args, **kwargs):
+                if Path(path) == gone:
+                    raise FileNotFoundError(2, "No such file or directory", str(gone))
+                return real_lstat(path, *args, **kwargs)
+
+            orig = cache_gcroots.os.lstat
+            cache_gcroots.os.lstat = boom
+            buf = io.StringIO()
+            try:
+                with redirect_stderr(buf):
+                    found = cache_gcroots.protected_targets(cache.resolve(), auto)
+            finally:
+                cache_gcroots.os.lstat = orig
+            self.assertIn("vanished", buf.getvalue())
+            self.assertTrue(
+                any(p == kept.resolve() for p in found),
+                f"scan did not continue to the remaining root: {found}",
+            )
+
     def test_readlink_error_on_a_symlink_still_refuses(self) -> None:
         """IF-3 still holds for a symlink that cannot be read."""
         sys.path.insert(0, str(ROOT / "scripts"))

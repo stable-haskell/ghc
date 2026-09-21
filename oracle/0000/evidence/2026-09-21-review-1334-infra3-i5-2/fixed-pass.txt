@@ -1,0 +1,27 @@
+parent: 597a414196e0c464cbda3c4c6ca1f9bb5cf9427f
+nix develop's dirty-tree warning is omitted. The unittest output is the pass.
+
+test_idempotent_second_clean (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_idempotent_second_clean) ... ok
+test_makefile_no_longer_rms_cache (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_makefile_no_longer_rms_cache) ... ok
+test_missing_auto_dir_fails_closed (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_missing_auto_dir_fails_closed) ... ok
+test_nested_auto_root_survives_clean (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nested_auto_root_survives_clean)
+IF-1: a root deeper than a direct child of .cache must be kept. ... ok
+test_nonsymlink_auto_entry_is_skipped_and_clean_continues (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_nonsymlink_auto_entry_is_skipped_and_clean_continues)
+I2-12 / I4-9: a stray non-symlink is skipped and clean continues. ... ok
+test_readlink_error_on_a_symlink_still_refuses (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_readlink_error_on_a_symlink_still_refuses)
+IF-3 still holds for a symlink that cannot be read. ... ok
+test_root_behind_escaping_symlinked_subdir_refuses (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_root_behind_escaping_symlinked_subdir_refuses)
+I2-3: lexical under .cache but resolves outside → non-zero, nothing deleted. ... ok
+test_root_behind_internal_symlinked_subdir_survives (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_root_behind_internal_symlinked_subdir_survives)
+I2-3: symlink inside .cache that still points under .cache keeps the root. ... ok
+test_symlinked_cache_removes_only_the_link (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_symlinked_cache_removes_only_the_link)
+IF-2: .cache -> elsewhere must not delete the target tree. ... ok
+test_unreadable_auto_entry_fails_closed (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_unreadable_auto_entry_fails_closed)
+I4-4: an lstat error is a refusal, not a skip. ... ok
+test_vanished_auto_entry_is_skipped (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_vanished_auto_entry_is_skipped)
+I5-2: FileNotFoundError between listing and lstat is not a refusal. ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.478s
+
+OK

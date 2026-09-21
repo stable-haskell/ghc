@@ -108,6 +108,15 @@ def protected_targets(cache_real: Path, auto: Path, *, cache_lexical: Path | Non
     for link in entries:
         try:
             st = os.lstat(link)
+        except FileNotFoundError:
+            # I5-2: the Nix daemon rotates gcroots/auto. An entry that
+            # vanishes between iterdir and lstat protects nothing. Refusing
+            # here bricks `make clean`. Every other OSError still refuses.
+            print(
+                f"warning: gcroots auto entry vanished: {link}",
+                file=sys.stderr,
+            )
+            continue
         except OSError as e:
             # Path.is_symlink() swallows lstat errors and returns False, which
             # would skip an unreadable entry and let clean continue (I4-4).

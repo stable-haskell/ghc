@@ -1,0 +1,32 @@
+parent: 597a414196e0c464cbda3c4c6ca1f9bb5cf9427f
+nix develop's dirty-tree warning is omitted. The unittest output is the failure.
+
+test_vanished_auto_entry_is_skipped (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_vanished_auto_entry_is_skipped)
+I5-2: FileNotFoundError between listing and lstat is not a refusal. ... ERROR
+
+======================================================================
+ERROR: test_vanished_auto_entry_is_skipped (tests.foundation.test_cache_gcroots_clean.CacheGcrootsCleanTests.test_vanished_auto_entry_is_skipped)
+I5-2: FileNotFoundError between listing and lstat is not a refusal.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/scripts/cache_gcroots.py", line 110, in protected_targets
+    st = os.lstat(link)
+         ^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/foundation/test_cache_gcroots_clean.py", line 167, in boom
+    raise FileNotFoundError(2, "No such file or directory", str(gone))
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/nix-shell.HdC2KX/tmphiso5mji/auto/gone'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/foundation/test_cache_gcroots_clean.py", line 175, in test_vanished_auto_entry_is_skipped
+    found = cache_gcroots.protected_targets(cache.resolve(), auto)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/scripts/cache_gcroots.py", line 114, in protected_targets
+    raise SystemExit(
+SystemExit: REFUSE: cannot stat gcroots auto entry /tmp/nix-shell.HdC2KX/tmphiso5mji/auto/gone: [Errno 2] No such file or directory: '/tmp/nix-shell.HdC2KX/tmphiso5mji/auto/gone'
+
+----------------------------------------------------------------------
+Ran 1 test in 0.003s
+
+FAILED (errors=1)

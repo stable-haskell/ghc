@@ -1,0 +1,10 @@
+observed_while_HEAD: 597a414196e0c464cbda3c4c6ca1f9bb5cf9427f
+fix_commit: 51df19f642a2dc17f4693073d64f3fa7f45ee805
+
+test_spike_child_cc_matches_parent_and_frozen_toolchain (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_spike_child_cc_matches_parent_and_frozen_toolchain)
+I4-1: spike_env must keep the dev-shell compiler identity. ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.046s
+
+OK

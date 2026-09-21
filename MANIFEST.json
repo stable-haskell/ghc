@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10109,
+  "file_count": 10115,
   "files": [
     {
       "path": ".envrc",
@@ -2853,6 +2853,36 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/parent-fail.txt",
       "bytes": 1232,
       "sha256": "2a0305cb89d63c17b064ddbfba095f05bf07f94f311b2a345dff513657873498"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-2/NOTES.md",
+      "bytes": 572,
+      "sha256": "375fb726f5be02124b80babc87a420ee5093201289fd402177f42a338b780ed1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-2/fixed-pass.txt",
+      "bytes": 2475,
+      "sha256": "94b5c50ed743e05df0fc513bc8f9d4690ec35fb81c21412c8e7e715c2c46ec95"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-2/parent-fail.txt",
+      "bytes": 2067,
+      "sha256": "30e85d42ba6742e7475c05f91d111aaacccc5df04f990fe5d547272468cf741a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-6/NOTES.md",
+      "bytes": 581,
+      "sha256": "20983d720f44eda5cdddd5797fd465598980963c7bcbb782f2d0952b2c7a0b26"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-6/fixed-pass.txt",
+      "bytes": 450,
+      "sha256": "7c3b287968d1252fc1866960314c5aa62c9df465bd3ee449561c90924940980a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-6/parent-fail.txt",
+      "bytes": 172,
+      "sha256": "470832ff057f27a5ef3174211a680e46549fbd2841d7bc4d1a909f38914398b1"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -48006,8 +48036,8 @@
     },
     {
       "path": "scripts/cache_gcroots.py",
-      "bytes": 11544,
-      "sha256": "d2845e4d8b7cbcfe728e1b0fc26fdca7eab00a7b2be8f7babbae216b26e89bca"
+      "bytes": 11952,
+      "sha256": "39e2e65502086364f3f67699cfaa26c025428635eb1ac9a2110e73e09f341d78"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -48986,8 +49016,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 10525,
-      "sha256": "9cee9ee128569777660ccec8d556bdf56c1f0fe3bd26bb62ac6c56c452ee5e82"
+      "bytes": 12282,
+      "sha256": "47aaafb3184843c44e90c11d5cf692f9bc4bc917c5bbac20a6f546fd4da03d6c"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",

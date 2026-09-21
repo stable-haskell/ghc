@@ -1,0 +1,5 @@
+module: 88767fbe:scripts/run_spike_gates.py
+observed_while_HEAD: 597a414196e0c464cbda3c4c6ca1f9bb5cf9427f
+parent_CC: clang
+child_CC: None
+PARENT_FAIL: spike_env dropped CC
