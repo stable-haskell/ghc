@@ -32,6 +32,17 @@ Matches the post-hoc reviewer's fast-path counts (P68 / N31 / uncounted 7 / fail
 
 Env flag `ORDER_REPORT_TIMING=1` prints phase timings and merge-base call counts on stderr. Default unit tests do not set the flag.
 
-## Next (TO-2)
+## TO-2 — ancestry map (FACTS, VERIFIED-BY-EXECUTION)
 
-Replace the 8079 per-pair `git merge-base --is-ancestor` subprocesses with one `git rev-list --parents` ancestry map; keep failures / uncounted / counts identical; wall << 1500 s.
+One `git rev-list --parents HEAD` builds the parent map; 8079 ancestry queries are answered in-process (same predicate as `merge-base --is-ancestor`).
+
+| Phase | Before (TO-1) | After (TO-2) |
+|---|---|---|
+| wall_total_s | 525.886 | 34.235 |
+| ancestry / merge-base hot path | 363.484 s (8079 subprocesses) | ancestry_map 0.037 s + queries 0.041 s (8079 in-memory) |
+| commits_since_freeze_s | 116.123 | 21.369 |
+| walk / path_at | 45.965 | 12.783 |
+
+Artifacts: `after-fix-timing.stderr`, `after-fix-report.json`.  
+Report fields **byte-identical** to baseline for `failures` / `uncounted` / `counted_positive` / `counted_negative`.  
+`python -m unittest discover -s tests/goal0005 -p test_order.py -v` → **7/7 OK** (64.367 s including the repository test).

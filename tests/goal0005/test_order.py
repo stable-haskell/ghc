@@ -19,8 +19,11 @@ Declared bounds (freeze §7.4): a `none` trailer on a lowering change is visible
 only to review; a run on uncommitted local state is not visible in git.
 
 Optional timing: set `ORDER_REPORT_TIMING=1` to print phase timings and
-`git merge-base --is-ancestor` call counts on stderr. Default unit tests do
-not set the flag and do not require it.
+ancestry-query counts on stderr. Default unit tests do not set the flag
+and do not require it.
+
+Ancestry (`A` ancestor of `B`) is answered from one `git rev-list --parents`
+map, matching `git merge-base --is-ancestor` without per-pair subprocesses.
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 FREEZE = "docs/testing/GOAL-0005-FREEZE.md"
@@ -54,7 +58,7 @@ def _timing_enabled() -> bool:
 
 
 class _PhaseTimer:
-    """Accumulate wall times and merge-base call counts when timing is on."""
+    """Accumulate wall times and ancestry-query counts when timing is on."""
 
     def __init__(self) -> None:
         self.enabled = _timing_enabled()
@@ -76,11 +80,12 @@ class _PhaseTimer:
         lines = [
             f"order_report timing: wall_total_s={total:.3f}",
             f"  commits_since_freeze_s={self.phases.get('commits_since_freeze', 0.0):.3f}",
+            f"  ancestry_map_s={self.phases.get('ancestry_map', 0.0):.3f}",
             f"  walk_oracle_path_at_s={self.phases.get('walk_oracle', 0.0):.3f}"
             f" path_at_calls={self.path_at_calls} path_at_s={self.path_at_secs:.3f}",
             f"  merge_base_known_loop_s={self.phases.get('merge_base_known', 0.0):.3f}",
             f"  merge_base_uncounted_loop_s={self.phases.get('merge_base_uncounted', 0.0):.3f}",
-            f"  merge_base_calls={self.merge_base_calls} merge_base_s={self.merge_base_secs:.3f}",
+            f"  ancestry_queries={self.merge_base_calls} ancestry_query_s={self.merge_base_secs:.3f}",
             f"  counted_summary_s={self.phases.get('counted_summary', 0.0):.3f}",
         ]
         print("\n".join(lines), file=sys.stderr, flush=True)
@@ -116,24 +121,51 @@ def path_at(repo: Path, sha: str, path: str, timer: _PhaseTimer | None = None) -
     return text
 
 
-def _is_ancestor(repo: Path, anc: str, desc: str, timer: _PhaseTimer | None = None) -> bool:
-    """True iff `anc` is an ancestor of `desc` (git merge-base --is-ancestor)."""
-    t0 = time.perf_counter() if timer and timer.enabled else None
-    rc = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", anc, desc], cwd=repo,
-        capture_output=True, timeout=120,
-    ).returncode
-    if timer and timer.enabled and t0 is not None:
-        timer.merge_base_calls += 1
-        timer.merge_base_secs += time.perf_counter() - t0
-        if timer.merge_base_calls % 500 == 0:
-            print(
-                f"order_report timing: merge_base_calls={timer.merge_base_calls}"
-                f" merge_base_s={timer.merge_base_secs:.3f}",
-                file=sys.stderr,
-                flush=True,
-            )
-    return rc == 0
+def _load_parent_map(repo: Path) -> dict[str, tuple[str, ...]]:
+    """One `git rev-list --parents HEAD` pass → commit → parents."""
+    parents: dict[str, tuple[str, ...]] = {}
+    for line in git(repo, "rev-list", "--parents", "HEAD").splitlines():
+        parts = line.split()
+        if parts:
+            parents[parts[0]] = tuple(parts[1:])
+    return parents
+
+
+def _make_is_ancestor(
+    parents: dict[str, tuple[str, ...]], timer: _PhaseTimer | None = None,
+) -> Callable[[str, str], bool]:
+    """Predicate matching `git merge-base --is-ancestor anc desc` (incl. anc == desc)."""
+    cache: dict[tuple[str, str], bool] = {}
+
+    def is_ancestor(anc: str, desc: str) -> bool:
+        t0 = time.perf_counter() if timer and timer.enabled else None
+        key = (anc, desc)
+        hit = cache.get(key)
+        if hit is not None:
+            found = hit
+        elif anc == desc:
+            found = True
+            cache[key] = True
+        else:
+            seen: set[str] = set()
+            stack = [desc]
+            found = False
+            while stack:
+                cur = stack.pop()
+                if cur == anc:
+                    found = True
+                    break
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                stack.extend(parents.get(cur, ()))
+            cache[key] = found
+        if timer and timer.enabled and t0 is not None:
+            timer.merge_base_calls += 1
+            timer.merge_base_secs += time.perf_counter() - t0
+        return found
+
+    return is_ancestor
 
 
 def order_report(repo: Path) -> dict:
@@ -144,6 +176,9 @@ def order_report(repo: Path) -> dict:
     t = time.perf_counter()
     commits = commits_since_freeze(repo)
     timer.add("commits_since_freeze", time.perf_counter() - t)
+    t = time.perf_counter()
+    is_ancestor = _make_is_ancestor(_load_parent_map(repo), timer)
+    timer.add("ancestry_map", time.perf_counter() - t)
     programs_at: dict[str, str] = {}          # program -> adding commit
     program_ids: dict[str, str] = {}          # program -> id
     naming: dict[str, list[str]] = {}         # id -> commits naming it
@@ -187,7 +222,7 @@ def order_report(repo: Path) -> dict:
         timer.add("walk_oracle", time.perf_counter() - t_walk)
         t_mb = time.perf_counter()
         known = {program_ids[p] for p, sha in programs_at.items()
-                 if _is_ancestor(repo, sha, c["sha"], timer)}
+                 if is_ancestor(sha, c["sha"])}
         timer.add("merge_base_known", time.perf_counter() - t_mb)
         for i in sorted(ids):
             naming.setdefault(i, []).append(c["sha"])
@@ -197,7 +232,7 @@ def order_report(repo: Path) -> dict:
     for program, sha in programs_at.items():
         pid = program_ids.get(program)
         for named in naming.get(pid, []):
-            if not _is_ancestor(repo, sha, named, timer):
+            if not is_ancestor(sha, named):
                 uncounted.add(program)
     timer.add("merge_base_uncounted", time.perf_counter() - t)
     t = time.perf_counter()

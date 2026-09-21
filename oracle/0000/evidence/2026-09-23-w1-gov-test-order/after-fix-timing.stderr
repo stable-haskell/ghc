@@ -1,0 +1,11 @@
+order_report timing: wall_total_s=34.235
+  commits_since_freeze_s=21.369
+  ancestry_map_s=0.037
+  walk_oracle_path_at_s=12.783 path_at_calls=236 path_at_s=12.772
+  merge_base_known_loop_s=0.045
+  merge_base_uncounted_loop_s=0.002
+  ancestry_queries=8079 ancestry_query_s=0.041
+  counted_summary_s=0.000
+real 34.41
+user 11.27
+sys 12.42
