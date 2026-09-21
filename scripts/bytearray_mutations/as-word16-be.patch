@@ -1,0 +1,14 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -196,7 +196,10 @@
+   }
+ 
+   public static void writeAsWord16(Object ba, long off, long v) {
+-    asBA(ba).writeInt16(checkSize(off), (short) v);
++    // MUTANT: AsWord16 big-endian write
++    short s = (short) v;
++    short swapped = (short) (((s & 0xff) << 8) | ((s >> 8) & 0xff));
++    asBA(ba).writeInt16(checkSize(off), swapped);
+   }
+ 
+   public static void writeAsInt16(Object ba, long off, long v) {

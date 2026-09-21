@@ -1,0 +1,34 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -169,12 +169,12 @@
+   }
+ 
+   public static long indexChar(Object ba, long i) {
+-    // GHC CharArray# / indexCharArray#: 1-byte Latin-1 element (WideChar is 4).
+-    return indexWord8(ba, i);
++    // MUTANT: 4-byte Char (pre-BA-1)
++    return indexWord32(ba, i);
+   }
+ 
+   public static void writeChar(Object ba, long i, long v) {
+-    writeWord8(ba, i, v);
++    writeWord32(ba, i, v);
+   }
+ 
+   public static long indexWideChar(Object ba, long i) {
+@@ -268,12 +268,12 @@
+   }
+ 
+   public static long asChar(Object ba, long off) {
+-    // Word8ArrayAsChar#: 1-byte read at a byte offset (zero-extended).
+-    return indexWord8(ba, off);
++    // MUTANT: 4-byte AsChar
++    return asWord32(ba, off);
+   }
+ 
+   public static void writeAsChar(Object ba, long off, long v) {
+-    writeWord8(ba, off, v);
++    writeAsWord32(ba, off, v);
+   }
+ 
+   public static long asWideChar(Object ba, long off) {

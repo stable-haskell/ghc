@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -157,7 +157,8 @@
+   }
+ 
+   public static void writeFloatBits(Object ba, long i, long bits) {
+-    asBA(ba).writeFloat(elem(i, 4), Float.intBitsToFloat((int) bits));
++    // MUTANT: Float element width 8
++    asBA(ba).writeFloat(elem(i, 8), Float.intBitsToFloat((int) bits));
+   }
+ 
+   public static long indexDoubleBits(Object ba, long i) {

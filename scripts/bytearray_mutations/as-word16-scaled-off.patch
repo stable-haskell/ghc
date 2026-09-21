@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -196,7 +196,8 @@
+   }
+ 
+   public static void writeAsWord16(Object ba, long off, long v) {
+-    asBA(ba).writeInt16(checkSize(off), (short) v);
++    // MUTANT: AsWord16 offset scaled by 2
++    asBA(ba).writeInt16(elem(off, 2), (short) v);
+   }
+ 
+   public static void writeAsInt16(Object ba, long off, long v) {
