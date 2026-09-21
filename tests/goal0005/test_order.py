@@ -17,13 +17,20 @@ naming an id before its program exists, each produce a failure.
 
 Declared bounds (freeze §7.4): a `none` trailer on a lowering change is visible
 only to review; a run on uncommitted local state is not visible in git.
+
+Optional timing: set `ORDER_REPORT_TIMING=1` to print phase timings and
+`git merge-base --is-ancestor` call counts on stderr. Default unit tests do
+not set the flag and do not require it.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -42,6 +49,43 @@ def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True, timeout=120).stdout
 
 
+def _timing_enabled() -> bool:
+    return os.environ.get("ORDER_REPORT_TIMING", "") not in ("", "0", "false", "False")
+
+
+class _PhaseTimer:
+    """Accumulate wall times and merge-base call counts when timing is on."""
+
+    def __init__(self) -> None:
+        self.enabled = _timing_enabled()
+        self.t0 = time.perf_counter()
+        self.phases: dict[str, float] = {}
+        self.merge_base_calls = 0
+        self.merge_base_secs = 0.0
+        self.path_at_calls = 0
+        self.path_at_secs = 0.0
+
+    def add(self, name: str, seconds: float) -> None:
+        if self.enabled:
+            self.phases[name] = self.phases.get(name, 0.0) + seconds
+
+    def emit(self) -> None:
+        if not self.enabled:
+            return
+        total = time.perf_counter() - self.t0
+        lines = [
+            f"order_report timing: wall_total_s={total:.3f}",
+            f"  commits_since_freeze_s={self.phases.get('commits_since_freeze', 0.0):.3f}",
+            f"  walk_oracle_path_at_s={self.phases.get('walk_oracle', 0.0):.3f}"
+            f" path_at_calls={self.path_at_calls} path_at_s={self.path_at_secs:.3f}",
+            f"  merge_base_known_loop_s={self.phases.get('merge_base_known', 0.0):.3f}",
+            f"  merge_base_uncounted_loop_s={self.phases.get('merge_base_uncounted', 0.0):.3f}",
+            f"  merge_base_calls={self.merge_base_calls} merge_base_s={self.merge_base_secs:.3f}",
+            f"  counted_summary_s={self.phases.get('counted_summary', 0.0):.3f}",
+        ]
+        print("\n".join(lines), file=sys.stderr, flush=True)
+
+
 def commits_since_freeze(repo: Path) -> list[dict]:
     added = git(repo, "log", "--diff-filter=A", "--format=%H", "--", FREEZE).split()
     if not added:
@@ -55,39 +99,71 @@ def commits_since_freeze(repo: Path) -> list[dict]:
     return out
 
 
-def path_at(repo: Path, sha: str, path: str) -> str | None:
+def path_at(repo: Path, sha: str, path: str, timer: _PhaseTimer | None = None) -> str | None:
     """File text at `sha`, or None if the path is absent (deleted in that commit)."""
+    t0 = time.perf_counter() if timer and timer.enabled else None
     probe = subprocess.run(["git", "cat-file", "-e", f"{sha}:{path}"], cwd=repo,
                            capture_output=True, timeout=120)
     if probe.returncode != 0:
+        if timer and timer.enabled and t0 is not None:
+            timer.path_at_calls += 1
+            timer.path_at_secs += time.perf_counter() - t0
         return None
-    return git(repo, "show", f"{sha}:{path}")
+    text = git(repo, "show", f"{sha}:{path}")
+    if timer and timer.enabled and t0 is not None:
+        timer.path_at_calls += 1
+        timer.path_at_secs += time.perf_counter() - t0
+    return text
+
+
+def _is_ancestor(repo: Path, anc: str, desc: str, timer: _PhaseTimer | None = None) -> bool:
+    """True iff `anc` is an ancestor of `desc` (git merge-base --is-ancestor)."""
+    t0 = time.perf_counter() if timer and timer.enabled else None
+    rc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", anc, desc], cwd=repo,
+        capture_output=True, timeout=120,
+    ).returncode
+    if timer and timer.enabled and t0 is not None:
+        timer.merge_base_calls += 1
+        timer.merge_base_secs += time.perf_counter() - t0
+        if timer.merge_base_calls % 500 == 0:
+            print(
+                f"order_report timing: merge_base_calls={timer.merge_base_calls}"
+                f" merge_base_s={timer.merge_base_secs:.3f}",
+                file=sys.stderr,
+                flush=True,
+            )
+    return rc == 0
 
 
 def order_report(repo: Path) -> dict:
     """failures (fail the test) and uncounted programs (listed, not failures)."""
+    timer = _PhaseTimer()
     failures: list[str] = []
     uncounted: set[str] = set()
+    t = time.perf_counter()
     commits = commits_since_freeze(repo)
+    timer.add("commits_since_freeze", time.perf_counter() - t)
     programs_at: dict[str, str] = {}          # program -> adding commit
     program_ids: dict[str, str] = {}          # program -> id
     naming: dict[str, list[str]] = {}         # id -> commits naming it
     for c in commits:
+        t_walk = time.perf_counter()
         lowering = [p for p in c["paths"] if p.startswith(LOWERING)]
         oracle = [p for p in c["paths"] if p.startswith((CORPUS, EXPECTED))]
         for p in oracle:
             if p.startswith(CORPUS) and p.endswith("/CATEGORY"):
                 program = p[len(CORPUS):].split("/")[0]
-                text = path_at(repo, c["sha"], p)
+                text = path_at(repo, c["sha"], p, timer)
                 if text is None:
                     continue
                 program_ids[program] = text.strip()
             elif p.startswith(CORPUS) and p.endswith("/EXPECT"):
-                if path_at(repo, c["sha"], p) is None:
+                if path_at(repo, c["sha"], p, timer) is None:
                     continue
                 programs_at.setdefault(p[len(CORPUS):].split("/")[0], c["sha"])
             elif p.startswith(EXPECTED) and p.endswith("-O0.out"):
-                if path_at(repo, c["sha"], p) is None:
+                if path_at(repo, c["sha"], p, timer) is None:
                     continue
                 programs_at.setdefault(p[len(EXPECTED):-len("-O0.out")], c["sha"])
         if lowering and oracle:
@@ -95,31 +171,43 @@ def order_report(repo: Path) -> dict:
                 rest = p[len(CORPUS):] if p.startswith(CORPUS) else p[len(EXPECTED):]
                 uncounted.add(rest.split("/")[0].split("-O")[0])
         if not lowering:
+            timer.add("walk_oracle", time.perf_counter() - t_walk)
             continue
         trailers = TRAILER.findall(c["body"])
         if not trailers:
             failures.append(f"{c['sha'][:8]}: changes {lowering[0]} without a Goal-0005-Category trailer")
+            timer.add("walk_oracle", time.perf_counter() - t_walk)
             continue
         if all(p.startswith(TOOLS_ONLY) for p in lowering):
+            timer.add("walk_oracle", time.perf_counter() - t_walk)
             continue
         ids = {i for t in trailers for i in ID.findall(t)}
         if not ids and not any(t.strip().startswith("none") for t in trailers):
             failures.append(f"{c['sha'][:8]}: trailer names no id and is not 'none'")
+        timer.add("walk_oracle", time.perf_counter() - t_walk)
+        t_mb = time.perf_counter()
         known = {program_ids[p] for p, sha in programs_at.items()
-                 if subprocess.run(["git", "merge-base", "--is-ancestor", sha, c["sha"]], cwd=repo).returncode == 0}
+                 if _is_ancestor(repo, sha, c["sha"], timer)}
+        timer.add("merge_base_known", time.perf_counter() - t_mb)
         for i in sorted(ids):
             naming.setdefault(i, []).append(c["sha"])
             if i not in known:
                 failures.append(f"{c['sha'][:8]}: names {i}, which no committed program has at that commit")
+    t = time.perf_counter()
     for program, sha in programs_at.items():
         pid = program_ids.get(program)
         for named in naming.get(pid, []):
-            if subprocess.run(["git", "merge-base", "--is-ancestor", sha, named], cwd=repo).returncode != 0:
+            if not _is_ancestor(repo, sha, named, timer):
                 uncounted.add(program)
+    timer.add("merge_base_uncounted", time.perf_counter() - t)
+    t = time.perf_counter()
     counted = {program: pid for program, pid in program_ids.items() if program in programs_at and program not in uncounted}
-    return {"failures": failures, "uncounted": sorted(uncounted),
+    report = {"failures": failures, "uncounted": sorted(uncounted),
             "counted_positive": sum(1 for pid in counted.values() if pid.startswith("P")),
             "counted_negative": sum(1 for pid in counted.values() if pid.startswith("N"))}
+    timer.add("counted_summary", time.perf_counter() - t)
+    timer.emit()
+    return report
 
 
 class SyntheticRepo:

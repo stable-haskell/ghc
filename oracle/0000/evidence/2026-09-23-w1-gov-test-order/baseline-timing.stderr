@@ -1,0 +1,26 @@
+order_report timing: merge_base_calls=500 merge_base_s=41.307
+order_report timing: merge_base_calls=1000 merge_base_s=96.537
+order_report timing: merge_base_calls=1500 merge_base_s=130.319
+order_report timing: merge_base_calls=2000 merge_base_s=158.965
+order_report timing: merge_base_calls=2500 merge_base_s=196.180
+order_report timing: merge_base_calls=3000 merge_base_s=218.750
+order_report timing: merge_base_calls=3500 merge_base_s=232.864
+order_report timing: merge_base_calls=4000 merge_base_s=247.164
+order_report timing: merge_base_calls=4500 merge_base_s=258.892
+order_report timing: merge_base_calls=5000 merge_base_s=269.731
+order_report timing: merge_base_calls=5500 merge_base_s=280.791
+order_report timing: merge_base_calls=6000 merge_base_s=294.233
+order_report timing: merge_base_calls=6500 merge_base_s=308.637
+order_report timing: merge_base_calls=7000 merge_base_s=323.071
+order_report timing: merge_base_calls=7500 merge_base_s=335.600
+order_report timing: merge_base_calls=8000 merge_base_s=359.366
+order_report timing: wall_total_s=525.886
+  commits_since_freeze_s=116.123
+  walk_oracle_path_at_s=45.965 path_at_calls=236 path_at_s=45.915
+  merge_base_known_loop_s=360.751
+  merge_base_uncounted_loop_s=3.044
+  merge_base_calls=8079 merge_base_s=363.484
+  counted_summary_s=0.000
+real 528.19
+user 106.47
+sys 122.76

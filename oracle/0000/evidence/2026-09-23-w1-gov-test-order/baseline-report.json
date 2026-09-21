@@ -1,0 +1,14 @@
+{
+ "failures": [],
+ "uncounted": [
+  "N02Lambda",
+  "N02Partial",
+  "N02RecursiveApply",
+  "N02Stored",
+  "N10StaleConstructor",
+  "N10StaleType",
+  "P10LocalRefLoop"
+ ],
+ "counted_positive": 68,
+ "counted_negative": 31
+}
