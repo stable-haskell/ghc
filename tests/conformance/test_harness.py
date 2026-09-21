@@ -126,6 +126,75 @@ class ObservesRefusalTests(unittest.TestCase):
         case = self.lib.parse_test_toml(case_dir, "harness")
         self.lib.refuse_unobservable(case)  # must not raise
 
+    def test_comment_only_ioref_with_integer_expected_refused(self) -> None:
+        """C6-2: source greps must not admit from comments; output must carry sharing."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-cmt-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "ShareCommentOnly"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["sharing"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\n"
+            "-- we could have used an IORef here but did not\n"
+            "main = print (42 :: Int)\n",
+            encoding="utf-8",
+        )
+        expected = case_dir / "expected"
+        expected.mkdir()
+        (expected / "ShareCommentOnly-O0.out").write_text("42\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.refuse_unobservable(case)
+        self.assertIn("expected output", str(ctx.exception))
+
+    def test_stack_observation_with_integer_output_refused(self) -> None:
+        """C6-2: stack/bottom/partial/lazy need defined output evidence or are refused."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-stk-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "Deep"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["stack"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\nmain = print (sumTo 10)\nsumTo n = n\n",
+            encoding="utf-8",
+        )
+        expected = case_dir / "expected"
+        expected.mkdir()
+        (expected / "Deep-O0.out").write_text("10\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.refuse_unobservable(case)
+        msg = str(ctx.exception)
+        self.assertIn("stack", msg)
+
+    def test_undefined_output_kinds_refused_even_pre_capture(self) -> None:
+        """C6-2: bottom/stack/partial/lazy refused until output patterns are defined."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-obs-undef-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "harness" / "LazyClaim"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["lazy"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\n-- thunk caf lazy NOINLINE\nmain = print (1 :: Int)\n",
+            encoding="utf-8",
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.refuse_unobservable(case)
+        self.assertIn("lazy", str(ctx.exception))
+
 
 class AdapterDiscoveryTests(unittest.TestCase):
     """Goal 0005..0007 corpora are runnable through the adapter unchanged."""
@@ -287,6 +356,70 @@ class CaptureRefuseTests(unittest.TestCase):
         self.assertEqual(record["level"], "-O0")
         self.assertEqual(record["mode"], "capture")
         self.assertIn("sha256", record)
+        self.assertIn("command", record)
+        self.assertIn("exit_code", record)
+
+    def test_capture_refuses_unobservable_and_writes_nothing(self) -> None:
+        """C6-1: a case --validate refuses must not be captured or frozen."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-cap-refuse-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "conformance" / "harness" / "BadShare"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "not-an-int"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["sharing"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\nmain = print (1 :: Int)\n",
+            encoding="utf-8",
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        errors = self.lib.validate_cases([case])
+        self.assertTrue(errors, "fixture must be refused by --validate")
+        cap = mock.Mock(return_value=b"1\n")
+        buf = io.StringIO()
+        with mock.patch.object(self.runner, "capture_bytes", cap):
+            with contextlib.redirect_stderr(buf):
+                rc = self.runner.cmd_capture([case], jobs=1)
+        self.assertEqual(rc, 1)
+        self.assertFalse(cap.called)
+        self.assertFalse((case_dir / "expected").exists())
+        self.assertFalse(case.expected_path("-O0").exists())
+
+    def test_capture_writes_transcript_before_expected(self) -> None:
+        """Follow-up: transcript is durable before the expected file appears."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-cap-order-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = Path(tmp.name) / "conformance" / "harness" / "OrderTx"
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["value"]\n',
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text("module Main where\nmain = pure ()\n", encoding="utf-8")
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        order: list[str] = []
+        orig_tx = self.runner.write_transcript
+        orig_atomic = self.runner._atomic_write_bytes
+
+        def track_tx(*args, **kwargs):
+            order.append("transcript")
+            return orig_tx(*args, **kwargs)
+
+        def track_atomic(path: Path, payload: bytes) -> None:
+            order.append("expected")
+            return orig_atomic(path, payload)
+
+        with mock.patch.object(self.runner, "capture_bytes", lambda c, level: b"9\n"):
+            with mock.patch.object(self.runner.subprocess, "run") as run_mock:
+                run_mock.return_value = mock.Mock(stdout="9.14.1\n", returncode=0)
+                with mock.patch.object(self.runner, "write_transcript", track_tx):
+                    with mock.patch.object(self.runner, "_atomic_write_bytes", track_atomic):
+                        rc = self.runner.cmd_capture([case], jobs=1)
+        self.assertEqual(rc, 0)
+        self.assertEqual(order, ["transcript", "expected"])
 
 
 class AdapterCheckSmokeTests(unittest.TestCase):
@@ -348,11 +481,14 @@ class OutsideTmpdirTests(unittest.TestCase):
         cls.lib = load_module("conformance_lib", SCRIPTS / "conformance_lib.py")
 
     def test_outside_tempdir_is_not_under_repo(self) -> None:
-        path = self.lib.outside_tempdir(prefix="conf-tmp-")
+        # Stale TMPDIR from gate sandboxes must not break discovery of /tmp.
+        with mock.patch.dict(os.environ, {"TMPDIR": "/nonexistent/jvm-ghc-missing-tmp"}, clear=False):
+            path = self.lib.outside_tempdir(prefix="conf-tmp-")
         self.addCleanup(lambda: __import__("shutil").rmtree(path, ignore_errors=True))
         resolved = path.resolve()
         root = ROOT.resolve()
         self.assertFalse(str(resolved).startswith(str(root) + os.sep))
+        self.assertTrue(resolved.is_dir())
 
 
 class ImporterTests(unittest.TestCase):
@@ -363,28 +499,74 @@ class ImporterTests(unittest.TestCase):
             SCRIPTS / "conformance_import_ghc_testsuite.py",
         )
 
-    def test_dry_run_reports_admitted_fraction_against_fixture(self) -> None:
+    def _write_suite(self, suite_dir: Path, all_t: str, hs_files: dict[str, str]) -> None:
+        suite_dir.mkdir(parents=True)
+        (suite_dir / "all.T").write_text(all_t, encoding="utf-8")
+        for name, body in hs_files.items():
+            (suite_dir / name).write_text(body, encoding="utf-8")
+
+    def test_dry_run_reports_zero_admitted_until_pipeline(self) -> None:
+        """C6-3: admitted fraction is zero until compile+differential pipeline exists."""
         tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-imp-")
         self.addCleanup(tmp.cleanup)
         ghc = Path(tmp.name)
         prim = ghc / "testsuite/tests/primops/should_run"
         codegen = ghc / "testsuite/tests/codeGen/should_run"
-        prim.mkdir(parents=True)
-        codegen.mkdir(parents=True)
-        (prim / "Good.hs").write_text(
-            "{-# LANGUAGE MagicHash #-}\nmodule Main where\nimport GHC.Exts\nmain = print (1 :: Int)\n",
-            encoding="utf-8",
+        self._write_suite(
+            prim,
+            'test("Good", normal, compile_and_run, [""])\n'
+            'test("BadTH", normal, compile_and_run, [""])\n',
+            {
+                "Good.hs": (
+                    "{-# LANGUAGE MagicHash #-}\nmodule Main where\n"
+                    "import GHC.Exts\nmain = print (1 :: Int)\n"
+                ),
+                "BadTH.hs": (
+                    "{-# LANGUAGE TemplateHaskell #-}\nmodule Main where\nmain = print 1\n"
+                ),
+                "Helper.hs": "module Helper where\nx = 1\n",
+            },
         )
-        (prim / "BadTH.hs").write_text(
-            "{-# LANGUAGE TemplateHaskell #-}\nmodule Main where\nmain = print 1\n",
-            encoding="utf-8",
+        self._write_suite(
+            codegen,
+            'test("Plain", normal, compile_and_run, [""])\n',
+            {"Plain.hs": "module Main where\nmain = print (1 :: Int)\n"},
         )
-        (codegen / "Plain.hs").write_text("module Main where\nmain = print (1 :: Int)\n", encoding="utf-8")
         cases = self.imp.scan(ghc)
         summary = self.imp.report(cases)
+        # Denominator is all.T entries (3), not *.hs (4 including Helper).
         self.assertEqual(summary["total"], 3)
-        self.assertEqual(summary["admitted"], 2)
-        self.assertAlmostEqual(summary["admitted_fraction"], 2 / 3)
+        self.assertEqual(summary["admitted"], 0)
+        self.assertEqual(summary["admitted_fraction"], 0.0)
+        self.assertEqual(summary["pass"], 0)
+        self.assertEqual(summary["compile_fail"], 0)
+        self.assertEqual(summary["run_diff"], 0)
+        self.assertGreater(summary["refused"], 0)
+        self.assertIn("pipeline", str(summary.get("admitted_reason", "")).lower())
+
+    def test_emit_refuses_stubs_without_hs(self) -> None:
+        """C6-3: do not emit stubs that --validate would refuse for missing .hs."""
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-imp-emit-")
+        self.addCleanup(tmp.cleanup)
+        ghc = Path(tmp.name)
+        prim = ghc / "testsuite/tests/primops/should_run"
+        codegen = ghc / "testsuite/tests/codeGen/should_run"
+        self._write_suite(
+            prim,
+            'test("Good", normal, compile_and_run, [""])\n',
+            {
+                "Good.hs": (
+                    "{-# LANGUAGE MagicHash #-}\nmodule Main where\n"
+                    "import GHC.Exts\nmain = print (1 :: Int)\n"
+                ),
+            },
+        )
+        self._write_suite(codegen, "", {})
+        out = Path(tmp.name) / "out"
+        cases = self.imp.scan(ghc)
+        written = self.imp.emit_stubs(cases, out, "deadbeef")
+        self.assertEqual(written, 0)
+        self.assertFalse(out.exists() and any(out.rglob("TEST.toml")))
 
     def test_live_pinned_tree_when_available(self) -> None:
         src = os.environ.get("GHC_JVM_SRC")
@@ -393,10 +575,8 @@ class ImporterTests(unittest.TestCase):
         cases = self.imp.scan(Path(src))
         summary = self.imp.report(cases)
         self.assertGreater(summary["total"], 0)
-        self.assertIn("admitted_fraction", summary)
-        # Headline metric exists and is in [0, 1].
-        self.assertGreaterEqual(summary["admitted_fraction"], 0.0)
-        self.assertLessEqual(summary["admitted_fraction"], 1.0)
+        self.assertEqual(summary["admitted"], 0)
+        self.assertEqual(summary["admitted_fraction"], 0.0)
 
 
 class RunnerCliTests(unittest.TestCase):
@@ -409,6 +589,16 @@ class RunnerCliTests(unittest.TestCase):
             ["--validate", "--features", "strict,laziness,stack,harness", "--root", str(ROOT)]
         )
         self.assertEqual(rc, 0)
+
+    def test_validate_zero_cases_returns_one(self) -> None:
+        """C6-5: empty discovery must fail like goal0005_expected.py."""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = self.runner.main(
+                ["--validate", "--features", "nosuchfeature", "--root", str(ROOT)]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("no cases", buf.getvalue().lower())
 
     def test_census_cli(self) -> None:
         buf = io.StringIO()

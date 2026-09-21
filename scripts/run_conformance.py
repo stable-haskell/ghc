@@ -1,27 +1,35 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Conformance runner: validate, census, capture, and check cases.
+"""Conformance runner: validate, census, capture, and native-oracle check.
 
 Usage (inside ``nix develop``)::
 
     python3 scripts/run_conformance.py --list
     python3 scripts/run_conformance.py --features strict,laziness --census
     python3 scripts/run_conformance.py --validate --features harness
-    python3 scripts/run_conformance.py --check --features strict --shard 1/4 --jobs 2
+    python3 scripts/run_conformance.py --check-native --features strict --shard 1/4 --jobs 2
     python3 scripts/run_conformance.py --capture --features harness
+
+``--check-native`` rebuilds with the pinned native GHC oracle and compares
+stdout/status to frozen expected files. It does **not** run the JVM target.
+``--check`` remains as a deprecated alias for ``--check-native``.
 
 Native-GHC capture writes ``expected/`` (or adapter expected roots only when
 explicitly allowed — adapter roots are protected and refuse writes) plus a
 transcript beside the case. Expected oracle trees under ``oracle/*/expected``
-are never overwritten.
+are never overwritten. Capture runs the same admission as ``--validate``
+before any write (C6-1).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -95,10 +103,29 @@ def capture_bytes(case: lib.Case, level: str) -> bytes:
     return out if isinstance(out, bytes) else out.encode("utf-8")
 
 
-def write_transcript(case: lib.Case, level: str, target: Path, payload: bytes, mode: str) -> None:
-    """Record capture provenance next to expected output (never under oracle/)."""
+def _oracle_manifest_digest(root: Path = ROOT) -> str:
+    manifest = root / "artifacts" / "native-ghc" / "manifest.json"
+    if not manifest.is_file():
+        return ""
+    return hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
+def write_transcript(
+    case: lib.Case,
+    level: str,
+    target: Path,
+    payload: bytes,
+    mode: str,
+    *,
+    command: list[str] | None = None,
+    exit_code: int | None = None,
+) -> Path:
+    """Record capture provenance next to expected output (never under oracle/).
+
+    Writes atomically via temp+rename. Returns the transcript path.
+    """
     if case.adapter is not None:
-        return
+        raise lib.ConformanceError(f"{case.case_id}: adapter cases have no transcript dir")
     assert case.case_dir is not None
     transcript_dir = case.case_dir / "transcripts"
     transcript_dir.mkdir(parents=True, exist_ok=True)
@@ -116,16 +143,45 @@ def write_transcript(case: lib.Case, level: str, target: Path, payload: bytes, m
         "mode": mode,
         "oracle_mode": case.oracle_mode,
         "args": case.args,
+        "command": command or [str(ghc), "--make", level, "Main.hs"],
+        "exit_code": 0 if exit_code is None else exit_code,
         "ghc": str(ghc),
         "ghc_numeric_version": version.stdout.strip(),
+        "oracle_manifest_sha256": _oracle_manifest_digest(ROOT),
         "target": str(target.relative_to(ROOT)) if _is_under(target, ROOT) else str(target),
-        "sha256": __import__("hashlib").sha256(payload).hexdigest(),
+        "sha256": hashlib.sha256(payload).hexdigest(),
         "captured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "observes": list(case.observes),
         "owner_goal": case.owner_goal,
     }
     path = transcript_dir / f"{case.name}{level}.json"
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(transcript_dir))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def protected_expected(case: lib.Case) -> bool:
@@ -147,6 +203,9 @@ def cmd_list(cases: list[lib.Case]) -> int:
 
 
 def cmd_validate(cases: list[lib.Case]) -> int:
+    if not cases:
+        print("REFUSED: no cases discovered (need at least one)", file=sys.stderr)
+        return 1
     errors = lib.validate_cases(cases)
     for err in errors:
         print(err, file=sys.stderr)
@@ -173,16 +232,29 @@ def cmd_census_json(cases: list[lib.Case]) -> int:
 
 
 def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
+    # C6-1: full validation (observes + ARGS/OPTIONS) before any write.
+    errors = lib.validate_cases(cases)
+    if errors:
+        for err in errors:
+            print(err, file=sys.stderr)
+        print(f"REFUSED: {len(errors)} case(s) failed validation before capture", file=sys.stderr)
+        return 1
+    if not cases:
+        print("REFUSED: no cases to capture", file=sys.stderr)
+        return 1
+
     targets: list[tuple[lib.Case, str, Path]] = []
     for case in cases:
         if protected_expected(case):
+            try:
+                shown = case.expected_root.relative_to(ROOT)
+            except ValueError:
+                shown = case.expected_root
             print(
-                f"REFUSED: {case.case_id} expected root is protected "
-                f"({case.expected_root.relative_to(ROOT)})",
+                f"REFUSED: {case.case_id} expected root is protected ({shown})",
                 file=sys.stderr,
             )
             return 1
-        case.expected_root.mkdir(parents=True, exist_ok=True)
         for level in case.opt_levels:
             targets.append((case, level, case.expected_path(level)))
     frozen = [t for _, _, t in targets if t.exists()]
@@ -199,6 +271,20 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
         out: list[tuple[str, Path, bytes]] = []
         for level in case.opt_levels:
             payload = capture_bytes(case, level)
+            # Re-check observes against the bytes about to be frozen.
+            text = payload.decode("utf-8", "replace")
+            for kind in case.observes:
+                if not lib.observation_can_appear(
+                    kind,
+                    lib.source_blob(case),
+                    text,
+                    case.oracle_mode,
+                    case.expected_exit,
+                    expect_present=True,
+                ):
+                    raise lib.ConformanceError(
+                        f"{case.case_id} {level}: captured output cannot evidence observes {[kind]}"
+                    )
             out.append((level, case.expected_path(level), payload))
         return out
 
@@ -210,8 +296,17 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
             continue
         assert result is not None
         for level, target, payload in result:
-            target.write_bytes(payload)
-            write_transcript(case, level, target, payload, mode="capture")
+            # Transcript first, then expected, both atomic (temp+rename).
+            write_transcript(
+                case,
+                level,
+                target,
+                payload,
+                mode="capture",
+                command=["native-ghc", "--make", level, "Main.hs"],
+                exit_code=0,
+            )
+            _atomic_write_bytes(target, payload)
             preview = payload.decode("utf-8", "replace").strip()
             try:
                 shown = target.relative_to(ROOT)
@@ -221,7 +316,8 @@ def cmd_capture(cases: list[lib.Case], jobs: int) -> int:
     return 1 if failed else 0
 
 
-def cmd_check(cases: list[lib.Case], jobs: int) -> int:
+def cmd_check_native(cases: list[lib.Case], jobs: int) -> int:
+    """Compare native-GHC oracle output to frozen expected files (no JVM)."""
     def one(case: lib.Case) -> list[tuple[str, bool, str]]:
         rows: list[tuple[str, bool, str]] = []
         for level in case.opt_levels:
@@ -260,7 +356,16 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--census", action="store_true", help="print structural shape counts per feature")
     mode.add_argument("--census-json", action="store_true", help="JSON census including shape hashes")
     mode.add_argument("--capture", action="store_true", help="native-GHC capture with transcripts")
-    mode.add_argument("--check", action="store_true", help="rebuild and compare with expected outputs")
+    mode.add_argument(
+        "--check-native",
+        action="store_true",
+        help="rebuild with native GHC oracle and compare expected (does not run JVM)",
+    )
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="deprecated alias for --check-native (native oracle only; no JVM)",
+    )
     parser.add_argument("--features", help="comma-separated feature filter")
     parser.add_argument("--shard", help="k/n over the sorted case list")
     parser.add_argument("--jobs", type=int, default=1, help="parallel case workers")
@@ -299,9 +404,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_census_json(cases)
     if args.capture:
         return cmd_capture(cases, jobs=args.jobs)
-    if args.check:
-        return cmd_check(cases, jobs=args.jobs)
+    if args.check_native or args.check:
+        return cmd_check_native(cases, jobs=args.jobs)
     return 2
+
+
+# Back-compat for unit tests and callers that still name cmd_check.
+cmd_check = cmd_check_native
 
 
 if __name__ == "__main__":

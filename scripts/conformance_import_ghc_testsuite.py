@@ -1,26 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""GHC testsuite importer sketch for primops/should_run and codeGen/should_run.
+"""GHC testsuite importer for primops/should_run and codeGen/should_run.
 
-Tracks the *admitted fraction* as the headline conformance number: how many
-upstream ``should_run`` programs are admitted into the harness given the
-frontend's current limits (heuristic sketch; dry-run by default).
+Headline metric (C6-3): *admitted fraction* =
+  (compile-admit AND differential-pass) / (all.T entries of selected directories).
+
+Until a real compile+run differential pipeline exists for upstream GHC tests,
+this importer reports **admitted = 0** and explains why. Regex / text screens
+are recorded only as ``text_screen_*`` diagnostics and never as admission.
 
 Pinned source::
 
     $GHC_JVM_SRC/testsuite/tests/primops/should_run
     $GHC_JVM_SRC/testsuite/tests/codeGen/should_run
 
-  --dry-run     scan and report admitted fraction (default)
-  --emit DIR    write TEST.toml stubs under DIR/<suite>/<Case>/ with IMPORTED
-                provenance; does not copy .hs (points at the pinned tree)
-
-Admission heuristics (sketch, deliberately conservative):
-
-- refused: Template Haskell, QuasiQuotes, CPP, foreign import, SafeHaskell
-  only, multi-module without Main, missing Main module
-- admitted: single Main.hs-style module using MagicHash / GHC.Exts / Prelude
-  in a form the Goal 0005-class frontend could eventually accept
+  --dry-run     scan all.T and report honest counts (default)
+  --emit DIR    refused until stubs can carry .hs that --validate would accept
 """
 from __future__ import annotations
 
@@ -39,6 +34,7 @@ SUITES = (
     "testsuite/tests/codeGen/should_run",
 )
 
+# Diagnostic text screen only — never counts as admitted (C6-3).
 REFUSE_PATTERNS = (
     re.compile(r"TemplateHaskell"),
     re.compile(r"QuasiQuotes"),
@@ -49,11 +45,13 @@ REFUSE_PATTERNS = (
     re.compile(r"\{-#\s*OPTIONS_GHC\b", re.I),
 )
 
-ADMIT_HINTS = (
-    re.compile(r"MagicHash"),
-    re.compile(r"GHC\.Exts"),
-    re.compile(r"UnboxedTuples"),
-    re.compile(r"\bmain\s*::"),
+TEST_NAME_RE = re.compile(r"""test\s*\(\s*['\"]([^'\"]+)['\"]""")
+
+# Pipeline gate: set when a real compile+differential driver exists.
+DIFFERENTIAL_PIPELINE_READY = False
+PIPELINE_BLOCK_REASON = (
+    "no compile+run differential pipeline for upstream GHC should_run yet; "
+    "admitted stays 0 until compile exit 0 AND differential pass are measured"
 )
 
 
@@ -61,10 +59,14 @@ ADMIT_HINTS = (
 class UpstreamCase:
     suite: str
     name: str
-    hs_path: Path
+    hs_path: Path | None
     rel_path: str
+    # Honest admission (pipeline): always False until DIFFERENTIAL_PIPELINE_READY.
     admitted: bool
     reason: str
+    # Diagnostic-only text screen (not admission).
+    text_screen: str = "unknown"
+    status: str = "refused"  # refused | compile_fail | run_diff | pass
 
 
 def resolve_ghc_src(explicit: Path | None) -> Path:
@@ -79,25 +81,40 @@ def resolve_ghc_src(explicit: Path | None) -> Path:
     )
 
 
-def classify(hs_path: Path, suite: str, ghc_src: Path) -> UpstreamCase:
+def parse_all_t(all_t: Path) -> list[str]:
+    """Return test names declared in all.T (denominator units)."""
+    if not all_t.is_file():
+        return []
+    text = all_t.read_text(encoding="utf-8", errors="replace")
+    return TEST_NAME_RE.findall(text)
+
+
+def text_screen_classify(hs_path: Path | None, suite: str) -> str:
+    """Regex heuristic for diagnostics only — never admission."""
+    if hs_path is None or not hs_path.is_file():
+        return "refused:missing-hs"
     text = hs_path.read_text(encoding="utf-8", errors="replace")
-    rel = str(hs_path.relative_to(ghc_src))
-    name = hs_path.stem
     for pat in REFUSE_PATTERNS:
         if pat.search(text):
-            return UpstreamCase(suite, name, hs_path, rel, False, f"refused:{pat.pattern}")
+            return f"refused:{pat.pattern}"
     if "module Main" not in text and not re.search(r"(?m)^main\s*=", text):
-        # Many GHC tests are Main modules without an explicit module header.
         if "module " in text:
-            return UpstreamCase(suite, name, hs_path, rel, False, "refused:non-Main-module")
-    if not any(p.search(text) for p in ADMIT_HINTS) and "main" not in text:
-        return UpstreamCase(suite, name, hs_path, rel, False, "refused:no-main-hint")
-    # Conservative: require MagicHash or GHC.Exts for primops-ish admission;
-    # codeGen cases without either stay refused until the frontend widens.
+            return "refused:non-Main-module"
     if suite.endswith("primops/should_run"):
         if not (re.search(r"MagicHash", text) or re.search(r"GHC\.Exts", text)):
-            return UpstreamCase(suite, name, hs_path, rel, False, "refused:primops-without-MagicHash")
-    return UpstreamCase(suite, name, hs_path, rel, True, "admitted:heuristic")
+            return "refused:primops-without-MagicHash"
+    if "main" not in text:
+        return "refused:no-main-hint"
+    return "text_screen:candidate"
+
+
+def find_hs(suite_dir: Path, name: str) -> Path | None:
+    direct = suite_dir / f"{name}.hs"
+    if direct.is_file():
+        return direct
+    # Search one level of subdirectories (codeGen helpers live beside all.T).
+    matches = list(suite_dir.glob(f"**/{name}.hs"))
+    return matches[0] if matches else None
 
 
 def scan(ghc_src: Path) -> list[UpstreamCase]:
@@ -106,60 +123,88 @@ def scan(ghc_src: Path) -> list[UpstreamCase]:
         directory = ghc_src / suite
         if not directory.is_dir():
             raise SystemExit(f"missing suite directory: {directory}")
-        for hs in sorted(directory.glob("*.hs")):
-            cases.append(classify(hs, suite, ghc_src))
+        names = parse_all_t(directory / "all.T")
+        if not names:
+            # Empty all.T: still a valid suite with zero tests.
+            continue
+        for name in names:
+            hs = find_hs(directory, name)
+            rel = str(hs.relative_to(ghc_src)) if hs is not None else f"{suite}/{name}.hs"
+            screen = text_screen_classify(hs, suite)
+            if not DIFFERENTIAL_PIPELINE_READY:
+                cases.append(
+                    UpstreamCase(
+                        suite=suite,
+                        name=name,
+                        hs_path=hs,
+                        rel_path=rel,
+                        admitted=False,
+                        reason=PIPELINE_BLOCK_REASON,
+                        text_screen=screen,
+                        status="refused",
+                    )
+                )
+                continue
+            # Future path: compile admit + differential pass (not wired yet).
+            cases.append(
+                UpstreamCase(
+                    suite=suite,
+                    name=name,
+                    hs_path=hs,
+                    rel_path=rel,
+                    admitted=False,
+                    reason="pipeline-not-implemented",
+                    text_screen=screen,
+                    status="refused",
+                )
+            )
     return cases
 
 
 def report(cases: list[UpstreamCase]) -> dict[str, object]:
     total = len(cases)
     admitted = sum(1 for c in cases if c.admitted)
+    pass_n = sum(1 for c in cases if c.status == "pass")
+    compile_fail = sum(1 for c in cases if c.status == "compile_fail")
+    run_diff = sum(1 for c in cases if c.status == "run_diff")
+    refused = sum(1 for c in cases if c.status == "refused")
     fraction = (admitted / total) if total else 0.0
     by_suite: dict[str, dict[str, int]] = {}
     for c in cases:
-        bucket = by_suite.setdefault(c.suite, {"total": 0, "admitted": 0})
+        bucket = by_suite.setdefault(
+            c.suite,
+            {"total": 0, "admitted": 0, "refused": 0, "pass": 0, "compile_fail": 0, "run_diff": 0},
+        )
         bucket["total"] += 1
         bucket["admitted"] += int(c.admitted)
+        bucket[c.status] = bucket.get(c.status, 0) + 1
+    text_candidates = sum(1 for c in cases if c.text_screen.startswith("text_screen:"))
     return {
         "total": total,
         "admitted": admitted,
-        "refused": total - admitted,
         "admitted_fraction": fraction,
+        "admitted_reason": PIPELINE_BLOCK_REASON if not DIFFERENTIAL_PIPELINE_READY else "",
+        "refused": refused,
+        "compile_fail": compile_fail,
+        "run_diff": run_diff,
+        "pass": pass_n,
+        "text_screen_candidates": text_candidates,
         "by_suite": by_suite,
         "ghc_rev": os.environ.get("GHC_SRC_REV", GHC_REV_DEFAULT),
+        "denominator": "all.T entries of selected directories",
+        "numerator": "compile admit (exit 0) AND differential pass",
     }
 
 
 def emit_stubs(cases: list[UpstreamCase], out_root: Path, ghc_rev: str) -> int:
-    written = 0
-    for case in cases:
-        if not case.admitted:
-            continue
-        feature = "ghc-primops" if "primops" in case.suite else "ghc-codegen"
-        case_dir = out_root / feature / case.name
-        case_dir.mkdir(parents=True, exist_ok=True)
-        toml = case_dir / "TEST.toml"
-        if toml.exists():
-            continue
-        # Sources remain in the pinned GHC tree; imported= records provenance.
-        # Materialization wires source_dir in a later goal.
-        body = "\n".join(
-            [
-                "# SPDX-License-Identifier: Apache-2.0",
-                f'imported = "{case.rel_path}@{ghc_rev}"',
-                'owner_goal = "w0.6"',
-                'opt_levels = ["-O0"]',
-                'args = "0"',
-                "timeout_s = 600",
-                'oracle_mode = "stdout"',
-                'observes = ["value"]',
-                "# Sources remain in the pinned GHC tree; wire source_dir when materializing.",
-                "",
-            ]
-        )
-        toml.write_text(body, encoding="utf-8")
-        written += 1
-    return written
+    """Refuse to emit stubs without .hs that --validate would accept (C6-3)."""
+    del cases, out_root, ghc_rev
+    print(
+        "REFUSED: --emit disabled until stubs include .hs (or source_dir) that "
+        "--validate would accept; regex admission must not mint empty TEST.toml trees",
+        file=sys.stderr,
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -185,11 +230,19 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"admitted_fraction={summary['admitted_fraction']:.4f} "
             f"admitted={summary['admitted']} total={summary['total']} "
-            f"refused={summary['refused']}"
+            f"refused={summary['refused']} compile_fail={summary['compile_fail']} "
+            f"run_diff={summary['run_diff']} pass={summary['pass']}"
+        )
+        print(f"admitted_reason={summary['admitted_reason']}")
+        print(
+            f"text_screen_candidates={summary['text_screen_candidates']} "
+            f"(diagnostic only; not admission)"
         )
         for suite, info in summary["by_suite"].items():  # type: ignore[union-attr]
-            frac = info["admitted"] / info["total"] if info["total"] else 0.0
-            print(f"  {suite}: {info['admitted']}/{info['total']} ({frac:.4f})")
+            print(
+                f"  {suite}: admitted={info['admitted']}/{info['total']} "
+                f"refused={info.get('refused', 0)} pass={info.get('pass', 0)}"
+            )
         if args.emit:
             print(f"stubs_written={summary.get('stubs_written', 0)} -> {args.emit}")
     return 0

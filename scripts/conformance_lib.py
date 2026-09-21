@@ -26,8 +26,10 @@ from typing import Any, Callable, Sequence
 
 try:
     import tomllib
-except ModuleNotFoundError:  # pragma: no cover — system Python 3.9
-    tomllib = None  # type: ignore[assignment]
+except ModuleNotFoundError as _tomllib_exc:  # pragma: no cover — use nix Python ≥3.11
+    raise SystemExit(
+        "conformance_lib requires tomllib (Python ≥3.11); run inside nix develop"
+    ) from _tomllib_exc
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFORMANCE_ROOT = ROOT / "conformance"
@@ -38,18 +40,22 @@ INT64 = (-(2 ** 63), 2 ** 63 - 1)
 PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
 MODULE_RE = re.compile(r"\bmodule\s+\S+")
 INT_LIT_RE = re.compile(r"(?<![\w'])-?\d+#?")
+# Strip line comments and {- -} blocks before provisional source greps (C6-2).
+LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+BLOCK_COMMENT_RE = re.compile(r"\{-(?:[^-]|-(?!\}))*-\}", re.S)
+STRING_LIT_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"")
 
-# Observation kinds and source/output evidence that can make them appear.
-# A case declaring an observation without any matching evidence is refused.
-# When expected output exists and a kind lists non-empty output patterns,
-# those patterns must match the expected output (TI-8 / wave-plan): source-only
-# markers cannot excuse an integer-only (or otherwise silent) oracle stdout.
-# Before capture (no expected files yet), source evidence still admits the case.
+# Observation kinds: evidence is about OUTPUT (stdout / status / declared
+# trace channel), never comments in source. Kinds with an empty ``output``
+# tuple are refused until real patterns are defined (C6-2).
+# When expected output exists, matching output patterns are required.
+# Before capture, kinds with defined output patterns may be admitted
+# provisionally only when non-comment source markers are present.
 OBSERVATION_EVIDENCE: dict[str, dict[str, tuple[re.Pattern[str], ...]]] = {
     "value": {
-        # Integer / printed-value cases: any non-empty program body is enough.
+        # Integer / printed-value cases: non-empty source; any stdout once captured.
         "source": (re.compile(r"."),),
-        "output": (),
+        "output": (re.compile(r"."),),
     },
     "arith": {
         "source": (re.compile(r"[+\-*/%#]|quot|rem|add|mul|sub"),),
@@ -86,42 +92,11 @@ OBSERVATION_EVIDENCE: dict[str, dict[str, tuple[re.Pattern[str], ...]]] = {
             re.compile(r"CallStack"),
         ),
     },
-    "bottom": {
-        "source": (
-            re.compile(r"\bbot\b"),
-            re.compile(r"\bundefined\b"),
-            re.compile(r"\berror\b"),
-        ),
-        "output": (),
-    },
-
-    "stack": {
-        "source": (
-            re.compile(r"sumTo"),
-            re.compile(r"recurs", re.I),
-            re.compile(r"deep", re.I),
-            re.compile(r"overflow", re.I),
-            re.compile(r"stack", re.I),
-        ),
-        "output": (),
-    },
-    "partial": {
-        "source": (
-            re.compile(r"\bPap\b"),
-            re.compile(r"partial", re.I),
-            re.compile(r"apply", re.I),
-        ),
-        "output": (),
-    },
-    "lazy": {
-        "source": (
-            re.compile(r"\bcaf\b", re.I),
-            re.compile(r"\bthunk\b", re.I),
-            re.compile(r"\blazy\b", re.I),
-            re.compile(r"NOINLINE"),
-        ),
-        "output": (),
-    },
+    # Refused until output / status evidence is defined (C6-2).
+    "bottom": {"source": (), "output": ()},
+    "stack": {"source": (), "output": ()},
+    "partial": {"source": (), "output": ()},
+    "lazy": {"source": (), "output": ()},
 }
 
 
@@ -177,59 +152,7 @@ class AdapterSpec:
 
 
 def load_toml(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
-    if tomllib is not None:
-        return tomllib.loads(raw.decode("utf-8"))
-    return _minimal_toml(raw.decode("utf-8"))
-
-
-def _minimal_toml(text: str) -> dict[str, Any]:
-    """Parse the small TEST.toml / adapters.toml subset without tomllib."""
-    data: dict[str, Any] = {}
-    tables: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    array_key: str | None = None
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#"):
-            continue
-        if s == "[[adapter]]":
-            current = {}
-            tables.append(current)
-            array_key = "adapter"
-            continue
-        if s.startswith("[") and s.endswith("]"):
-            current = None
-            continue
-        if "=" not in s:
-            continue
-        key, _, val = s.partition("=")
-        key = key.strip()
-        val = val.strip()
-        parsed = _parse_toml_value(val)
-        target = current if current is not None else data
-        target[key] = parsed
-    if array_key and tables:
-        data[array_key] = tables
-    return data
-
-
-def _parse_toml_value(val: str) -> Any:
-    if val.startswith("[") and val.endswith("]"):
-        inner = val[1:-1].strip()
-        if not inner:
-            return []
-        parts = [p.strip() for p in inner.split(",")]
-        return [_parse_toml_value(p) for p in parts]
-    if val.startswith('"') and val.endswith('"'):
-        return bytes(val[1:-1], "utf-8").decode("unicode_escape")
-    if val.startswith("'") and val.endswith("'"):
-        return val[1:-1]
-    if val in ("true", "false"):
-        return val == "true"
-    if re.fullmatch(r"-?\d+", val):
-        return int(val)
-    return val
+    return tomllib.loads(path.read_bytes().decode("utf-8"))
 
 
 def outside_tempdir(prefix: str) -> Path:
@@ -243,6 +166,8 @@ def outside_tempdir(prefix: str) -> Path:
     root = ROOT.resolve()
     for base in candidates:
         try:
+            if not base.is_dir():
+                continue
             base = base.resolve()
         except OSError:
             continue
@@ -251,6 +176,14 @@ def outside_tempdir(prefix: str) -> Path:
         path = Path(tempfile.mkdtemp(prefix=prefix, dir=str(base)))
         return path
     raise ConformanceError("cannot create TMPDIR outside the repository tree")
+
+
+def strip_haskell_noise(text: str) -> str:
+    """Remove comments and string literals before provisional source greps."""
+    text = BLOCK_COMMENT_RE.sub(" ", text)
+    text = LINE_COMMENT_RE.sub(" ", text)
+    text = STRING_LIT_RE.sub('""', text)
+    return text
 
 
 def oracle_ghc(root: Path = ROOT) -> Path:
@@ -317,15 +250,18 @@ def observation_can_appear(
     spec = OBSERVATION_EVIDENCE[kind]
     if kind == "exception" and oracle_mode == "status" and expected_exit not in (None, 0):
         return True
+    # C6-2: kinds without defined output evidence are refused until defined.
+    if not spec["output"]:
+        return False
+    output_hit = any(pat.search(output) for pat in spec["output"])
+    if expect_present:
+        # Observes is about OUTPUT once an oracle exists (TI-8 / wave plan).
+        return output_hit
     if kind == "value":
         return bool(source.strip())
-    source_hit = any(pat.search(source) for pat in spec["source"])
-    output_hit = any(pat.search(output) for pat in spec["output"])
-    # Wave plan / TI-8: when expected output exists and this kind has output
-    # evidence patterns, the declaration must be able to appear in that output.
-    if expect_present and spec["output"]:
-        return output_hit
-    return source_hit or output_hit
+    # Pre-capture: provisional admit only from non-comment source markers.
+    cleaned = strip_haskell_noise(source)
+    return any(pat.search(cleaned) for pat in spec["source"])
 
 
 def refuse_unobservable(case: Case) -> None:
@@ -333,7 +269,16 @@ def refuse_unobservable(case: Case) -> None:
     output = expected_blob(case)
     present = expected_present(case)
     missing: list[str] = []
+    undefined: list[str] = []
     for kind in case.observes:
+        if kind in OBSERVATION_EVIDENCE and not OBSERVATION_EVIDENCE[kind]["output"]:
+            if not (
+                kind == "exception"
+                and case.oracle_mode == "status"
+                and case.expected_exit not in (None, 0)
+            ):
+                undefined.append(kind)
+                continue
         if not observation_can_appear(
             kind,
             source,
@@ -343,6 +288,11 @@ def refuse_unobservable(case: Case) -> None:
             expect_present=present,
         ):
             missing.append(kind)
+    if undefined:
+        raise ConformanceError(
+            f"{case.case_id}: observes {undefined} have no defined output evidence "
+            f"(stdout/exit/trace); refuse until patterns are defined"
+        )
     if missing:
         if present:
             raise ConformanceError(
@@ -354,17 +304,33 @@ def refuse_unobservable(case: Case) -> None:
 
 
 def structural_shape(case: Case) -> str:
-    """Literal-stripped hash of non-Main sources (TI-4 census)."""
-    chunks: list[str] = []
+    """Structural census hash (TI-4).
+
+    Prefer a sibling ``*.jstg`` document when present. Otherwise hash
+    literal-stripped Haskell: non-``Main.hs`` bodies when they exist (clone
+    shape), else ``Main.hs`` so single-module cases are not one empty shape.
+    """
+    jstg_chunks: list[str] = []
     for src in case.hs_sources():
-        if src.name == "Main.hs":
-            continue
+        sibling = src.with_suffix(".jstg")
+        if sibling.is_file():
+            jstg_chunks.append(sibling.read_text(encoding="utf-8", errors="replace"))
+    if jstg_chunks:
+        digest = hashlib.sha256("\n".join(jstg_chunks).encode("utf-8")).hexdigest()
+        return f"jstg:{digest}"
+    sources = case.hs_sources()
+    non_main = [s for s in sources if s.name != "Main.hs"]
+    to_hash = non_main if non_main else sources
+    chunks: list[str] = []
+    for src in to_hash:
         text = src.read_text(encoding="utf-8", errors="replace")
+        text = strip_haskell_noise(text)
         text = MODULE_RE.sub("module _", text)
         text = INT_LIT_RE.sub("N", text)
+        text = re.sub(r"\s+", " ", text).strip()
         chunks.append(text)
     digest = hashlib.sha256("\n".join(chunks).encode("utf-8")).hexdigest()
-    return digest
+    return f"hs:{digest}"
 
 
 def load_adapters(path: Path = ADAPTERS_PATH) -> list[AdapterSpec]:
