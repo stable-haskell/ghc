@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * TVar (Goal 0010). Versioned cell published by {@link VarHandle}. Payload is
+ * written before the version bump (ADR 0013 L1 / {@link Thunk#publish}). Retry
+ * watchers are FIFO; cancel removes exactly once.
+ */
+public final class TVar {
+  private static final VarHandle VERSION;
+  private static final VarHandle VALUE;
+
+  static {
+    try {
+      VERSION = MethodHandles.lookup().findVarHandle(TVar.class, "version", long.class);
+      VALUE = MethodHandles.lookup().findVarHandle(TVar.class, "value", Object.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** Commit/park serialization (not the publish VarHandles). */
+  final Object commitLock = new Object();
+
+  private long version = 1L;
+  private Object value;
+  private final ArrayDeque<Watch> watchers = new ArrayDeque<>();
+  private final List<String> trace;
+  private final List<WaitEdge> edges = new ArrayList<>();
+
+  void pruneDeadEdges() {
+    synchronized (watchers) {
+      pruneEdgesLocked();
+    }
+  }
+
+  public TVar(Object initial, List<String> trace) {
+    this.value = initial;
+    this.trace = trace;
+  }
+
+  public long version() {
+    return (long) VERSION.getAcquire(this);
+  }
+
+  public Object readRaw() {
+    return VALUE.getAcquire(this);
+  }
+
+  /** Snapshot: value then version (acquire), recheck value — no torn new-ver/old-val. */
+  public Snapshot snapshot() {
+    Object val = VALUE.getAcquire(this);
+    long ver = (long) VERSION.getAcquire(this);
+    Object val2 = VALUE.getAcquire(this);
+    if (val != val2) {
+      val = VALUE.getAcquire(this);
+      ver = (long) VERSION.getAcquire(this);
+    }
+    return new Snapshot(ver, val);
+  }
+
+  /**
+   * Apply a write under {@link #commitLock}: payload then version, drain watchers
+   * into {@code deferred} without readying (caller wakes after all commits).
+   */
+  boolean applyWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
+    long cur = (long) VERSION.getAcquire(this);
+    if (cur != expectedVersion) {
+      return false;
+    }
+    VALUE.setRelease(this, newValue);
+    VERSION.setRelease(this, expectedVersion + 1);
+    trace.add("stm-write");
+    synchronized (watchers) {
+      while (!watchers.isEmpty()) {
+        deferred.add(watchers.pollFirst());
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Register a retry watch under {@link #commitLock}. Sets {@code blockedOn}
+   * inside the watchers lock (H11).
+   */
+  public void watch(Fiber f, WaitEdge edge) {
+    synchronized (watchers) {
+      watchers.addLast(new Watch(f, edge));
+      edges.add(edge);
+      f.blockedOn = this;
+    }
+    trace.add("stm-retry");
+  }
+
+  public boolean cancelWatch(Fiber f, long token) {
+    synchronized (watchers) {
+      for (var it = watchers.iterator(); it.hasNext(); ) {
+        Watch w = it.next();
+        if (w.fiber == f && w.edge.cancelToken == token) {
+          it.remove();
+          if (w.edge.tryCancel()) {
+            trace.add("stm-cancel-watch");
+          }
+          pruneEdgesLocked();
+          if (f.blockedOn == this) {
+            f.blockedOn = null;
+          }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private void pruneEdgesLocked() {
+    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
+  }
+
+  /** Live BLOCKED edges only (pruned view for Goal 0012). */
+  public List<WaitEdge> waitEdges() {
+    synchronized (watchers) {
+      List<WaitEdge> live = new ArrayList<>();
+      for (WaitEdge e : edges) {
+        if (e.state() == WaitEdge.State.BLOCKED) {
+          live.add(e);
+        }
+      }
+      return List.copyOf(live);
+    }
+  }
+
+  static void wakeDeferred(List<Watch> deferred, List<String> trace) {
+    for (Watch w : deferred) {
+      if (!w.edge.tryAwake()) {
+        continue;
+      }
+      Fiber f = w.fiber;
+      if (f.blockedOn != null) {
+        f.blockedOn = null;
+      }
+      // Drop all STM watches for this fiber (H1): a wake settles the retry.
+      StmTxn.clearWatchesOnWake(f);
+      if (w.edge.resource instanceof TVar tv) {
+        tv.pruneDeadEdges();
+      }
+      trace.add("stm-wake");
+      if (f.scheduler != null) {
+        f.scheduler.ready(f);
+      }
+    }
+  }
+
+  public static final class Snapshot {
+    public final long version;
+    public final Object value;
+
+    public Snapshot(long version, Object value) {
+      this.version = version;
+      this.value = value;
+    }
+  }
+
+  static final class Watch {
+    final Fiber fiber;
+    final WaitEdge edge;
+
+    Watch(Fiber fiber, WaitEdge edge) {
+      this.fiber = fiber;
+      this.edge = edge;
+    }
+  }
+}
