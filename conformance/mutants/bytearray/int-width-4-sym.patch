@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -141,7 +141,8 @@
+   }
+ 
+   public static long indexInt(Object ba, long i) {
+-    return indexInt64(ba, i);
++    // MUTANT: Int# element width 4 load (symmetric with store)
++    return asBA(ba).readInt64(elem(i, 4));
+   }
+ 
+   public static void writeWord(Object ba, long i, long v) {
+@@ -149,7 +150,8 @@
+   }
+ 
+   public static void writeInt(Object ba, long i, long v) {
+-    writeInt64(ba, i, v);
++    // MUTANT: Int# element width 4 store (symmetric with load)
++    asBA(ba).writeInt64(elem(i, 4), v);
+   }
+ 
+   public static long indexFloatBits(Object ba, long i) {

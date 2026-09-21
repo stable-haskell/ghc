@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -137,7 +137,8 @@
+   }
+ 
+   public static long indexWord(Object ba, long i) {
+-    return indexWord64(ba, i);
++    // MUTANT: Word# big-endian load (symmetric with store)
++    return Long.reverseBytes(indexWord64(ba, i));
+   }
+ 
+   public static long indexInt(Object ba, long i) {
+@@ -145,7 +146,8 @@
+   }
+ 
+   public static void writeWord(Object ba, long i, long v) {
+-    writeWord64(ba, i, v);
++    // MUTANT: Word# big-endian store (symmetric with load)
++    writeWord64(ba, i, Long.reverseBytes(v));
+   }
+ 
+   public static void writeInt(Object ba, long i, long v) {
