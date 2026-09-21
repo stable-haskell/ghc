@@ -12,8 +12,11 @@ export BUILD_ROOT
   rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
   compiler-test-build compiler-test-build-fast rts-iface-check rts-mutation-check \
   conformance-mutation-check \
+<<<<<<< HEAD
   array-mutation-check \
   bytearray-mutation-check \
+=======
+>>>>>>> 94d8c6fc (W1.13-r4: BC-2 bytearray mutants under conformance/mutants; CM-only kills.)
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \

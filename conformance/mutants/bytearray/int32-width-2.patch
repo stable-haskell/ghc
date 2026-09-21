@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -119,7 +119,8 @@
+   }
+ 
+   public static void writeInt32(Object ba, long i, long v) {
+-    asBA(ba).writeInt32(elem(i, 4), (int) v);
++    // MUTANT: Int32 element width 2
++    asBA(ba).writeInt32(elem(i, 2), (int) v);
+   }
+ 
+   public static long indexWord64(Object ba, long i) {

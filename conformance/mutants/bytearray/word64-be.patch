@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArrayOps.java
+@@ -131,7 +131,8 @@
+   }
+ 
+   public static void writeWord64(Object ba, long i, long v) {
+-    asBA(ba).writeInt64(elem(i, 8), v);
++    // MUTANT: Word64 big-endian store
++    asBA(ba).writeInt64(elem(i, 8), Long.reverseBytes(v));
+   }
+ 
+   public static void writeInt64(Object ba, long i, long v) {

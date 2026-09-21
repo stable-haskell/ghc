@@ -1,0 +1,14 @@
+--- a/jvm/rts/src/ghcjvm/rts/ByteArray.java
++++ b/jvm/rts/src/ghcjvm/rts/ByteArray.java
+@@ -238,9 +238,11 @@
+   /** memcmp-style: negative / zero / positive Int# (GHC compareByteArrays#). */
+   public static int compare(
+       ByteArray a, int aOff, ByteArray b, int bOff, int n) {
++    // MUTANT: second offset replaced by first
++    bOff = aOff;
+     if (n < 0) {
+       throw new IndexOutOfBoundsException("compare n=" + n);
+     }
+     a.bounds(aOff, n == 0 ? 0 : 1);
+     b.bounds(bOff, n == 0 ? 0 : 1);
+     if (aOff > a.logical.value - n || bOff > b.logical.value - n) {
