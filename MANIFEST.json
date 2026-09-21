@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10172,
+  "file_count": 10173,
   "files": [
     {
       "path": ".envrc",
@@ -663,6 +663,11 @@
       "path": "docs/research/OPERATOR-DECISION-BRIEFS-2026-09-16.md",
       "bytes": 13346,
       "sha256": "67edca720242ecd6c1e8a928f16bccd79f510a329474770df357bdc2c8d6d01f"
+    },
+    {
+      "path": "docs/research/OPERATOR-DECISION-BRIEFS-2026-09-21.md",
+      "bytes": 20489,
+      "sha256": "1d87a5273ae72e3b2df29be66789065b327bfae79a9d06a9ad3b93c9cc495a01"
     },
     {
       "path": "docs/research/PYTHON-BACKEND-RETIREMENT-PROPOSAL.md",
