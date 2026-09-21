@@ -25,11 +25,11 @@ GATE_INPUTS: tuple[tuple[str, str], ...] = (
     ("file", "patches/ghc/sentinel/build/Sentinel.hi"),
     (
         "file",
-        "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/a/Hub.o",
+        "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o",
     ),
     (
         "file",
-        "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/b/Hub.o",
+        "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o",
     ),
     (
         "file",

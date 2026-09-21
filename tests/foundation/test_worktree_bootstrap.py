@@ -3,6 +3,7 @@
 """W0.3 / D10: worktree-bootstrap copies gate inputs; never creates a .cache symlink."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import tempfile
@@ -13,25 +14,58 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "worktree_bootstrap.py"
 PY = os.environ.get("PYTHON", "python3")
+THIS_FILE = Path(__file__).resolve()
 
-SENTINEL = [
-    "patches/ghc/sentinel/build/Sentinel.o",
-    "patches/ghc/sentinel/build/Sentinel.hi",
-]
-HUB = [
-    "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/a/Hub.o",
-    "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/b/Hub.o",
-]
-FORENSICS_GHC = (
-    ".cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/"
-    "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
-)
-FORENSICS_DIR = (
-    ".cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14"
-)
 
-ALL_FILES = SENTINEL + HUB + [FORENSICS_GHC]
-ALL_DIRS = [FORENSICS_DIR]
+def _load_gate_inputs() -> tuple[tuple[str, str], ...]:
+    """Read GATE_INPUTS from the script so test constants cannot lockstep-diverge."""
+    spec = importlib.util.spec_from_file_location("worktree_bootstrap_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return tuple(mod.GATE_INPUTS)
+
+
+GATE_INPUTS = _load_gate_inputs()
+ALL_FILES = [rel for kind, rel in GATE_INPUTS if kind == "file"]
+ALL_DIRS = [rel for kind, rel in GATE_INPUTS if kind == "dir"]
+SENTINEL = [rel for rel in ALL_FILES if "sentinel" in rel]
+HUB = [rel for rel in ALL_FILES if rel.endswith("/Hub.o")]
+FORENSICS_GHC = next(rel for rel in ALL_FILES if "9zx9g6p3" in rel)
+FORENSICS_DIR = next(rel for rel in ALL_DIRS if "rev49-104500Z" in rel)
+
+
+def _consumer_corpus_text() -> str:
+    """Text of consumer sources that must name GATE_INPUTS paths (B3T-1).
+
+    Excludes this module so lockstep edits here alone cannot satisfy the check.
+    Includes tests/, patches/ test modules, and characterization.json files that
+    provenance consumers load for .cache/forensics paths.
+    """
+    chunks: list[str] = []
+    for base in (ROOT / "tests", ROOT / "patches"):
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.py"):
+            if path.resolve() == THIS_FILE:
+                continue
+            chunks.append(path.read_text(encoding="utf-8", errors="replace"))
+    oracle = ROOT / "oracle"
+    if oracle.is_dir():
+        for path in oracle.rglob("characterization.json"):
+            chunks.append(path.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(chunks)
+
+
+def _gate_input_needles(rel: str) -> list[str]:
+    """Search needles for a GATE_INPUTS relpath (full path, then distinctive parts)."""
+    needles = [rel]
+    for part in reversed(Path(rel).parts):
+        # Skip trivial leaves (Hub.o, ghc) that appear in many places.
+        if len(part) >= 12:
+            needles.append(part)
+            break
+    return needles
 
 
 def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -74,6 +108,51 @@ class WorktreeBootstrapTests(unittest.TestCase):
         mk = (ROOT / "Makefile").read_text(encoding="utf-8")
         self.assertIn("9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6", mk)
         self.assertIn("rev49-104500Z", mk)
+        for rel in HUB:
+            self.assertIn(rel, mk, "Makefile GATE_INPUTS comment must name Hub.o paths")
+
+    def test_every_oracle_or_patches_gate_input_has_tracked_ancestor(self) -> None:
+        """B3T-1: in-tree GATE_INPUTS must resolve to an existing ancestor.
+
+        Hub.o / Sentinel.* may be untracked build products; the evidence or
+        package directory that owns them must still exist so a rename to a
+        non-existent path fails closed. For oracle paths the required ancestor
+        is the evidence leaf (oracle/<goal>/evidence/<leaf>/), not a higher
+        shared directory that would still exist after a typo rename.
+        """
+        for _kind, rel in GATE_INPUTS:
+            parts = Path(rel).parts
+            if len(parts) >= 4 and parts[0] == "oracle" and parts[2] == "evidence":
+                required = ROOT / Path(*parts[:4])
+            elif parts and parts[0] == "patches":
+                # patches/ghc/sentinel/build/Sentinel.o → patches/ghc/sentinel
+                if "sentinel" in parts:
+                    required = ROOT / "patches" / "ghc" / "sentinel"
+                else:
+                    required = ROOT / Path(*parts[: min(3, len(parts))])
+            else:
+                continue
+            self.assertTrue(
+                required.exists(),
+                f"GATE_INPUTS {rel!r} required ancestor missing: {required}",
+            )
+
+    def test_every_gate_input_is_named_by_a_consumer_test(self) -> None:
+        """B3T-1: every GATE_INPUTS path must appear in a consumer outside this file.
+
+        Greps tests/ and patches/ (and characterization.json for forensics
+        consumers). Excludes this module so lockstep constant edits cannot
+        paper over a rename away from the real consumer path.
+        """
+        corpus = _consumer_corpus_text()
+        self.assertTrue(corpus, "consumer corpus must be non-empty")
+        for _kind, rel in GATE_INPUTS:
+            needles = _gate_input_needles(rel)
+            self.assertTrue(
+                any(n in corpus for n in needles),
+                f"GATE_INPUTS {rel!r} is not named by any consumer test/evidence "
+                f"(needles={needles!r})",
+            )
 
     def test_copies_sentinel_hub_and_forensics_from_donor(self) -> None:
         with tempfile.TemporaryDirectory(prefix="w0.3-bootstrap-") as td:

@@ -201,8 +201,8 @@ worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a
 	@# GATE_INPUTS (exact; scripts/worktree_bootstrap.py; never whole .cache; never symlink):
 	@#   file patches/ghc/sentinel/build/Sentinel.o
 	@#   file patches/ghc/sentinel/build/Sentinel.hi
-	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/a/Hub.o
-	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/b/Hub.o
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o
 	@#   file .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
 	@#   dir  .cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14
 	@# APFS clone (cp -Rc); refuses main tree / existing inputs without FORCE=1.
