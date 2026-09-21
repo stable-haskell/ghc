@@ -283,9 +283,11 @@ rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
 
 # B3R-4: W0.7 RtsIfaceCheck. Recipe builds (not make prereqs) so CHECKS stays
 # leaf-only for check-report. Fails loud until W0.7 lands the class.
-rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck)
+rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck) + W1.2 ownership
 	@$(MAKE) --no-print-directory rts-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsIfaceCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.OwnershipCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
 compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)

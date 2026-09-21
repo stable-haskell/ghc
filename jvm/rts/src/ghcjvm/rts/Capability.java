@@ -10,23 +10,48 @@ public final class Capability {
   /** Per-capability spark deque owned by the scheduler's {@link SparkPool}. */
   public SparkPool sparks;
 
+  /**
+   * Owner inbox (W1.2 / WE-3). Append under {@link RtsLock#LOCK}; {@link #drainInbox}
+   * polls under that lock then applies without holding it across apply (WD-4).
+   */
+  final ArrayDeque<Message> inbox = new ArrayDeque<>();
+
+  /** Back-reference for apply / forward; set by {@link Scheduler}. */
+  Scheduler scheduler;
+
   public Capability(int id) {
     this.id = id;
   }
 
   public int runnable() {
-    return runq.size();
+    synchronized (RtsLock.LOCK) {
+      return runq.size();
+    }
   }
 
   /**
-   * Drain this capability's owner inbox (W0.7 / WE-3).
+   * Drain this capability's owner inbox (W0.7 / WE-3 / W1.2).
    *
-   * <p>Call only at dispatcher semantic safe points, never under
-   * {@link RtsLock#LOCK}. When a message's {@link Fiber#capId} no longer names
-   * this capability, forward and do not apply locally. No-op until Goal 0023
-   * wires the inbox.
+   * <p>Call only on the owning carrier at dispatcher semantic safe points or
+   * the stepping capability's step ingress — never while holding
+   * {@link RtsLock#LOCK} across an apply (O2-10). When a message's
+   * {@link Fiber#capId} no longer names this capability, forward and do not
+   * apply locally.
    */
   public void drainInbox() {
-    // Goal 0023: apply or forward queued Message values for this capability.
+    Scheduler s = scheduler;
+    if (s == null) {
+      return;
+    }
+    for (;;) {
+      Message msg;
+      synchronized (RtsLock.LOCK) {
+        msg = inbox.pollFirst();
+      }
+      if (msg == null) {
+        return;
+      }
+      s.applyInboxMessage(this, msg);
+    }
   }
 }

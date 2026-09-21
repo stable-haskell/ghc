@@ -93,14 +93,18 @@ public final class TimerService {
       q.add(h);
       edges.add(edge);
       fiber.blockedOn = h;
+      fiber.waitToken = edge;
+      if (fiber.state == FiberState.RUNNING) {
+        fiber.state = FiberState.BLOCKED;
+      }
     }
     trace.add("timer-arm");
     return h;
   }
 
   /**
-   * Cancel a timer. Settles the edge, clears {@code blockedOn}, and readies
-   * the waiter so cancel cannot strand a fiber (adversarial M4).
+   * Cancel a timer. Settles the edge and posts a wake so cancel cannot strand
+   * a fiber (adversarial M4). Owner apply clears {@code blockedOn}.
    */
   public boolean cancel(Handle h) {
     if (!h.cancelSelf()) {
@@ -110,9 +114,7 @@ public final class TimerService {
       pruneEdgesLocked();
     }
     trace.add("timer-cancel");
-    if (h.fiber.scheduler != null) {
-      h.fiber.scheduler.ready(h.fiber);
-    }
+    postWake(h);
     return true;
   }
 
@@ -133,17 +135,28 @@ public final class TimerService {
       if (!h.edge.tryAwake()) {
         continue;
       }
-      h.fiber.blockedOn = null;
       trace.add("timer-fire");
-      if (h.fiber.scheduler != null) {
-        h.fiber.scheduler.ready(h.fiber);
-      }
+      postWake(h);
       n++;
     }
     synchronized (q) {
       pruneEdgesLocked();
     }
     return n;
+  }
+
+  private void postWake(Handle h) {
+    Fiber f = h.fiber;
+    Object token = f.waitToken != null ? f.waitToken : h.edge;
+    if (f.scheduler != null) {
+      synchronized (RtsLock.LOCK) {
+        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
+      }
+    } else {
+      if (f.blockedOn == h) {
+        f.blockedOn = null;
+      }
+    }
   }
 
   public void shutdown() {

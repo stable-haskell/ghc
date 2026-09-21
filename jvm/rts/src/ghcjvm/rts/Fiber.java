@@ -95,6 +95,21 @@ public final class Fiber implements Stack {
   public Object waitToken;
 
   /**
+   * Monotonic park generation (W1.2 / O2-4). Incremented under the blocker
+   * guard on every {@link #park} that actually blocks. Messages carry the
+   * generation; owner refuse when mismatched.
+   */
+  long waitEpoch;
+
+  /**
+   * Wake credits (W1.2 / O2-5). A {@link MessageWakeup} applied while not
+   * {@link FiberState#BLOCKED} increments this; the next {@link #park} consumes
+   * a credit and stays {@link FiberState#RUNNING} so the producer returns
+   * {@link Abi#CONTINUE} instead of losing the wake.
+   */
+  int wakeCredits;
+
+  /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the
    * <em>next</em> safe point without undoing the hand-off (WE-5 / F7-4).
    */
@@ -363,6 +378,12 @@ public final class Fiber implements Stack {
     if (fiber.state != FiberState.RUNNING) {
       throw new IllegalStateException("park requires FiberState.RUNNING, got " + fiber.state);
     }
+    // O2-5: consume a prior wake credit — stay RUNNING; caller returns CONTINUE.
+    if (fiber.wakeCredits > 0) {
+      fiber.wakeCredits--;
+      return edge;
+    }
+    fiber.waitEpoch++;
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;
     fiber.waitToken = edge;

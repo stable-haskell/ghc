@@ -27,12 +27,14 @@ public final class Dispatcher {
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
+          // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
+          // across the rest of this dispatch iteration (park would throw).
+          drainAtSafePoint(f);
           // READY → RUNNING at dispatch entry (owner-only; F7R-1). Leaves
           // BLOCKED alone so a LOST-deferred fiber can still run its body.
           if (f.state == FiberState.READY) {
             f.state = FiberState.RUNNING;
           }
-          drainAtSafePoint(f);
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
             if (violation != null) {

@@ -223,6 +223,7 @@ public final class StmCheck {
     // wake
     Fiber w = s.newFiber(0);
     Stm.atomically(w, t, txn -> txn.write(a, 1));
+    s.caps.get(f.capId).drainInbox();
     check("stm-orelse-wake", f.blockedOn == null && t.contains("stm-wake"), t.toString());
   }
 
@@ -359,12 +360,14 @@ public final class StmCheck {
     ts.advanceVirtual(4);
     check("timer-not-yet", !t.contains("timer-fire"), t.toString());
     ts.advanceVirtual(1);
+    s.caps.get(0).drainInbox();
     check("timer-fire", t.contains("timer-fire") && f.blockedOn == null, t.toString());
     // cancel
     Fiber g = s.newFiber(0);
     TimerService.Handle h2 = ts.arm(g, 10);
     check("timer-cancel", ts.cancel(h2) && t.contains("timer-cancel"), t.toString());
-    check("timer-cancel-ready", s.caps.get(0).runq.contains(g) || g.blockedOn == null, "");
+    s.caps.get(0).drainInbox();
+    check("timer-cancel-ready", s.caps.get(0).runq.contains(g) && g.blockedOn == null, "");
     ts.advanceVirtual(10);
     long fires = t.stream().filter(x -> x.equals("timer-fire")).count();
     check("timer-cancel-no-fire", fires == 1, "fires=" + fires);
@@ -401,6 +404,7 @@ public final class StmCheck {
       }
     }
     long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+    s.caps.get(0).drainInbox();
     boolean within = t.contains("timer-fire") && elapsedMs <= 20 + 50 + 30; // tolerance + slack
     check("timer-real", within, "elapsedMs=" + elapsedMs + " t=" + t);
     check("timer-real-ingress", t.contains("timer-fire") && f.blockedOn == null, t.toString());
@@ -417,6 +421,7 @@ public final class StmCheck {
         check("nio-wait " + i, f.blockedOn == reg, "");
         nio.signal();
         int woke = nio.poll();
+        s.caps.get(0).drainInbox();
         check("nio-ready " + i, woke >= 1 && t.contains("nio-ready") && f.blockedOn == null, t.toString());
       }
       check("nio-close " + i, t.contains("nio-close"), t.toString());
@@ -428,6 +433,7 @@ public final class StmCheck {
     try (NioWait nio = new NioWait(t)) {
       NioWait.Registration reg = nio.waitReadable(f);
       check("nio-cancel", nio.cancel(reg) && t.contains("nio-cancel"), t.toString());
+      s.caps.get(0).drainInbox();
       check("nio-cancel-pruned", nio.waitEdges().isEmpty(), "" + nio.waitEdges().size());
       nio.signal();
       nio.poll();
@@ -444,6 +450,7 @@ public final class StmCheck {
       si.caps.get(0).runq.remove(fi);
       nio.signal();
       si.pollIngress();
+      si.caps.get(0).drainInbox();
       check("nio-ingress-ready", ti.contains("nio-ready") && fi.blockedOn == null, ti.toString());
     }
   }

@@ -87,6 +87,10 @@ public final class NioWait implements AutoCloseable {
       regs.add(reg);
       edges.add(edge);
       fiber.blockedOn = reg;
+      fiber.waitToken = edge;
+      if (fiber.state == FiberState.RUNNING) {
+        fiber.state = FiberState.BLOCKED;
+      }
     }
     trace.add("nio-wait");
     return reg;
@@ -149,11 +153,8 @@ public final class NioWait implements AutoCloseable {
           continue;
         }
         chosen.settled = true;
-        chosen.fiber.blockedOn = null;
         trace.add("nio-ready");
-        if (chosen.fiber.scheduler != null) {
-          chosen.fiber.scheduler.ready(chosen.fiber);
-        }
+        postWake(chosen);
         synchronized (regs) {
           pruneEdgesLocked();
         }
@@ -173,7 +174,7 @@ public final class NioWait implements AutoCloseable {
   }
 
   /**
-   * Cancel a registration and ready the waiter so cancel cannot strand a fiber
+   * Cancel a registration and post a wake so cancel cannot strand a fiber
    * (aligned with {@link TimerService#cancel}).
    */
   public boolean cancel(Registration reg) {
@@ -184,10 +185,20 @@ public final class NioWait implements AutoCloseable {
       pruneEdgesLocked();
     }
     trace.add("nio-cancel");
-    if (reg.fiber.scheduler != null) {
-      reg.fiber.scheduler.ready(reg.fiber);
-    }
+    postWake(reg);
     return true;
+  }
+
+  private void postWake(Registration reg) {
+    Fiber f = reg.fiber;
+    Object token = f.waitToken != null ? f.waitToken : reg.edge;
+    if (f.scheduler != null) {
+      synchronized (RtsLock.LOCK) {
+        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
+      }
+    } else if (f.blockedOn == reg) {
+      f.blockedOn = null;
+    }
   }
 
   /** Live BLOCKED edges only (M3). */

@@ -94,6 +94,10 @@ public final class TVar {
       watchers.addLast(new Watch(f, edge));
       edges.add(edge);
       f.blockedOn = this;
+      f.waitToken = edge;
+      if (f.state == FiberState.RUNNING) {
+        f.state = FiberState.BLOCKED;
+      }
     }
     trace.add("stm-retry");
   }
@@ -110,6 +114,10 @@ public final class TVar {
           pruneEdgesLocked();
           if (f.blockedOn == this) {
             f.blockedOn = null;
+            f.waitToken = null;
+            if (f.state == FiberState.BLOCKED) {
+              f.state = FiberState.READY;
+            }
           }
           return true;
         }
@@ -141,17 +149,22 @@ public final class TVar {
         continue;
       }
       Fiber f = w.fiber;
-      if (f.blockedOn != null) {
-        f.blockedOn = null;
-      }
       // Drop all STM watches for this fiber (H1): a wake settles the retry.
       StmTxn.clearWatchesOnWake(f);
       if (w.edge.resource instanceof TVar tv) {
         tv.pruneDeadEdges();
       }
       trace.add("stm-wake");
+      Object token = f.waitToken != null ? f.waitToken : w.edge;
       if (f.scheduler != null) {
-        f.scheduler.ready(f);
+        // Do not clear blockedOn (foreign illegal); owner applyWake does.
+        synchronized (RtsLock.LOCK) {
+          f.scheduler.postToOwner(f, new MessageWakeup(f, token));
+        }
+      } else {
+        if (f.blockedOn != null) {
+          f.blockedOn = null;
+        }
       }
     }
   }
