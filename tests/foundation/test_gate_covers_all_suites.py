@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Every suite under `patches/ghc/` must be reachable from `make check`.
+"""Every suite under `patches/ghc/`, `backend/`, and top-level `tests/*`
+must be reachable from `make check` (or an explicit documented exception).
 
 AC10 round 9, M5. This docstring used to claim "every unit-test suite in the
 repository", which the assertions never covered: `_adapter_dirs()` globs
@@ -42,6 +43,11 @@ was no gate.
 Wiring the four existing suites in is the instance. This test is the class: a
 suite added tomorrow under patches/ghc/ is a failure here until someone adds it
 to the runner.
+
+W0.3 / N10-1 obligation: also scan immediate children of `tests/*` so a new
+suite under `tests/bench/` (etc.) cannot sit outside `check` silently green.
+`tests/provenance` remains the documented fragmented exception (covered by
+many leaf recipes, not one discover target).
 """
 from __future__ import annotations
 
@@ -52,6 +58,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
+
+# Suites under tests/ that are intentionally not a single check leaf.
+# provenance: fragmented across many Makefile recipes (see module docstring).
+# docs: progress-report-check names a single module, not discover -s tests/docs.
+TESTS_SUITE_ALLOWLIST_UNGATED_DISCOVER = frozenset({"provenance", "docs"})
 
 
 def _adapter_dirs() -> set[str]:
@@ -89,8 +100,34 @@ def _backend_test_files() -> set[str]:
             for p in (ROOT / "backend").rglob("test_*.py")}
 
 
+def _tests_suite_dirs() -> set[str]:
+    """Immediate children of tests/ that hold at least one test_*.py."""
+    tests = ROOT / "tests"
+    found: set[str] = set()
+    if not tests.is_dir():
+        return found
+    for child in tests.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if any(child.rglob("test_*.py")):
+            found.add(child.name)
+    return found
+
+
 def _makefile_text() -> str:
     return MAKEFILE.read_text(encoding="utf-8")
+
+
+def _suite_named_in_makefile(name: str, mk: str) -> bool:
+    """A suite is gated if the Makefile mentions its path or dotted package."""
+    markers = (
+        f"tests/{name}",
+        f"tests.{name}",
+        f"{name}-tests",
+        f"{name}-check",
+        f"gate-{name.replace('_', '-')}",
+    )
+    return any(m in mk for m in markers)
 
 
 class GateCoversAllSuites(unittest.TestCase):
@@ -118,6 +155,44 @@ class GateCoversAllSuites(unittest.TestCase):
         self.assertEqual(stale, [],
                          f"adapter-tests names directories with no test_*.py: "
                          f"{stale}")
+
+    def test_every_tests_star_suite_is_named_in_makefile(self) -> None:
+        """W0.3: a new tests/<suite>/ cannot sit outside check silently."""
+        mk = _makefile_text()
+        check = re.search(r"(?m)^check:([^\n#]*)", mk)
+        self.assertIsNotNone(check)
+        check_leaves = check.group(1)
+        missing: list[str] = []
+        for name in sorted(_tests_suite_dirs()):
+            if name in TESTS_SUITE_ALLOWLIST_UNGATED_DISCOVER:
+                # Still require the name to appear somewhere in the Makefile.
+                if name not in mk and f"tests/{name}" not in mk and f"tests.{name}" not in mk:
+                    missing.append(name)
+                continue
+            if not _suite_named_in_makefile(name, mk):
+                missing.append(name)
+                continue
+            # Wave-0 deferred suites must be check leaves when present as dirs
+            # OR as named *-check targets (even if the dir is still absent).
+            leaf = f"{name.replace('_', '-')}-check"
+            alt = f"{name}-check"
+            goal_leaf = f"{name}-tests" if name.startswith("goal") else None
+            if name in {"bench", "primops", "conformance", "jstg_reader"}:
+                self.assertTrue(
+                    leaf in check_leaves or alt in check_leaves or name in check_leaves,
+                    f"{name} must be a check leaf (got check=...{leaf}?)",
+                )
+            elif goal_leaf:
+                self.assertIn(goal_leaf, check_leaves.split())
+            elif name == "foundation":
+                self.assertIn("foundation-tests", check_leaves.split())
+            elif name == "e2e":
+                self.assertIn("e2e", check_leaves.split())
+        self.assertEqual(
+            missing, [],
+            "these tests/* suites are named by no Makefile gate path: "
+            + ", ".join(missing),
+        )
 
 
 class CheckReportCoversTheGate(unittest.TestCase):
@@ -157,7 +232,7 @@ class CheckReportCoversTheGate(unittest.TestCase):
         Passes vacuously while backend/ holds no tests, which is correct: it
         exists so that the FIRST one to land fails this until a target names
         it. That is the interface map's instruction -- add the target in the
-        same commit as the first test.
+        same commit as the test.
         """
         files = _backend_test_files()
         if not files:
@@ -190,6 +265,21 @@ class CheckReportCoversTheGate(unittest.TestCase):
             report - gate, set(),
             "check-report runs something the gate does not; the report would "
             "fail on work no gate requires")
+
+    def test_gate_star_union_equals_check_leaves(self) -> None:
+        """B3-5: compute union of gate-* prereqs; must equal check's leaves."""
+        text = MAKEFILE.read_text(encoding="utf-8")
+        gate_names = re.findall(r"(?m)^(gate-[a-z0-9-]+):", text)
+        self.assertTrue(gate_names)
+        union: set[str] = set()
+        for gate in gate_names:
+            m = re.search(rf"^{re.escape(gate)}:([^#\n]*)", text, re.M)
+            self.assertIsNotNone(m, gate)
+            for leaf in m.group(1).split():
+                if not leaf.startswith("gate-"):
+                    union.add(leaf)
+        check = self._check_prereqs()
+        self.assertEqual(sorted(union), sorted(check))
 
 
 if __name__ == "__main__":
