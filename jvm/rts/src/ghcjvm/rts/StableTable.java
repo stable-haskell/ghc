@@ -45,8 +45,31 @@ public final class StableTable {
     }
   }
 
+  /**
+   * Identity key so StableName tables follow heap-object identity (GHC), not
+   * {@code Object.equals}. ConcurrentHashMap alone would collapse equal payloads
+   * (MM-3).
+   */
+  private static final class IdKey {
+    final Object obj;
+
+    IdKey(Object obj) {
+      this.obj = obj;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof IdKey k && obj == k.obj;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(obj);
+    }
+  }
+
   private final ConcurrentHashMap<Long, StablePtr> ptrs = new ConcurrentHashMap<>();
-  private final ConcurrentHashMap<Object, StableName> names = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<IdKey, StableName> names = new ConcurrentHashMap<>();
   private final AtomicLong next = new AtomicLong(1);
 
   public StablePtr mkPtr(Object referent) {
@@ -78,6 +101,10 @@ public final class StableTable {
   }
 
   public StableName mkName(Object referent) {
-    return names.computeIfAbsent(referent, r -> new StableName(next.getAndIncrement(), r));
+    if (referent == null) {
+      throw new IllegalStateException("REFUSED: makeStableName# on null referent");
+    }
+    return names.computeIfAbsent(
+        new IdKey(referent), k -> new StableName(next.getAndIncrement(), k.obj));
   }
 }

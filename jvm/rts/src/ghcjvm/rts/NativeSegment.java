@@ -11,10 +11,13 @@ import java.lang.foreign.ValueLayout;
 public final class NativeSegment implements AutoCloseable {
   private final Arena arena;
   private final MemorySegment segment;
-  private boolean closed;
+  /** Volatile: close may race with foreign/bound carriers (MM-6). */
+  private volatile boolean closed;
 
   public NativeSegment(long bytes) {
-    this.arena = Arena.ofConfined();
+    // Shared arena: BoundThread / foreign carriers must observe the same segment
+    // (W1.14 / MM-6). Confined arenas throw WrongThreadException off-creator.
+    this.arena = Arena.ofShared();
     this.segment = arena.allocate(bytes);
   }
 

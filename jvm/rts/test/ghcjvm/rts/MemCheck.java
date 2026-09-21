@@ -145,7 +145,7 @@ public final class MemCheck {
     try {
       p.asNativeOffset();
     } catch (IllegalStateException e) {
-      threw = true;
+      threw = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
     }
     check("pure-reject-native", threw, "");
     try (NativeSegment seg = new NativeSegment(4)) {
@@ -154,10 +154,42 @@ public final class MemCheck {
       try {
         n.asPureToken();
       } catch (IllegalStateException e) {
-        bad = true;
+        bad = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
       }
       check("native-reject-pure", bad, "");
+      Addr n2 = n.plus(1);
+      check("native-plus", n2.asNativeOffset() == 3, "");
+      check("native-minus", n2.minus(n) == 1, "");
+      check("native-eq", n.plus(1).eq(n2), "");
+      check("native-lt", n.lt(n2), "");
+      n.writeInt8Off(0, (byte) 0x5a);
+      check("native-rw-off", n.readInt8Off(0) == (byte) 0x5a, "");
+      boolean cross = false;
+      try {
+        n.eq(p);
+      } catch (IllegalStateException e) {
+        cross = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+      }
+      check("cross-profile-eq-refused", cross, "");
     }
+    Addr a = Addr.nullAddr().plus(8);
+    Addr b = Addr.nullAddr().plus(8);
+    check("pure-plus-eq", a.eq(b) && a.minus(Addr.nullAddr()) == 8, "");
+    check("pure-rem", a.rem(5) == 3, "");
+    boolean fromInt = false;
+    try {
+      Addr.fromInt(1);
+    } catch (IllegalStateException e) {
+      fromInt = e.getMessage() != null && e.getMessage().contains("int2Addr#");
+    }
+    check("int2Addr-refused", fromInt, "");
+    boolean toInt = false;
+    try {
+      a.toInt();
+    } catch (IllegalStateException e) {
+      toInt = e.getMessage() != null && e.getMessage().contains("addr2Int#");
+    }
+    check("addr2Int-refused", toInt, "");
   }
 
   private static void stables() {
@@ -178,6 +210,10 @@ public final class MemCheck {
     StableTable.StableName c = t.mkName(new Object());
     check("sname-same", a.equals(b) && a == b, "");
     check("sname-diff", !a.equals(c), "");
+    // MM-3: equal payloads, distinct identities must not share a StableName.
+    Integer i1 = Integer.valueOf(1000);
+    Integer i2 = Integer.valueOf(1000);
+    check("sname-eq-payload-diff-id", i1.equals(i2) && !t.mkName(i1).equals(t.mkName(i2)), "");
     for (int i = 0; i < 10; i++) {
       Object x = new Object();
       check("sname-loop " + i, t.mkName(x).equals(t.mkName(x)), "");
