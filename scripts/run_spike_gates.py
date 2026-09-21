@@ -110,24 +110,31 @@ def run_one(repo: Path, spike: Path, scratch: Path, *, timeout: float | None = N
         f"== {spike.relative_to(repo)}/ ({g}) artifacts->{dest} timeout={wall}s",
         flush=True,
     )
+    import time as _time
+
+    t0 = _time.monotonic()
     try:
         proc = _procgroup().run(cmd, timeout=wall, cwd=str(repo), env=env, capture_output=False)
     except Exception as exc:
         # TimeoutExpired and unexpected failures both fail the gate.
+        elapsed = _time.monotonic() - t0
         print(
-            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) {exc!r}",
+            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) "
+            f"elapsed={elapsed:.1f}s {exc!r}",
             file=sys.stderr,
         )
         return 124
+    elapsed = _time.monotonic() - t0
     if proc.returncode != 0:
         print(
-            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) exit={proc.returncode}",
+            f"SPIKE GATE FAILED: {spike.relative_to(repo)}/ ({g}) "
+            f"exit={proc.returncode} elapsed={elapsed:.1f}s",
             file=sys.stderr,
         )
         return proc.returncode
     cmp_mod = _compare_mod()
     if name not in cmp_mod.TRACKED:
-        print(f"{name}: no tracked artifacts to compare")
+        print(f"{name}: no tracked artifacts to compare (elapsed={elapsed:.1f}s)")
         return 0
     errs = cmp_mod.compare_spike(repo, name, dest)
     if errs:
@@ -135,7 +142,10 @@ def run_one(repo: Path, spike: Path, scratch: Path, *, timeout: float | None = N
             print(e, file=sys.stderr)
         print(f"SPIKE ARTIFACT MISMATCH: {name}", file=sys.stderr)
         return 2
-    print(f"{name}: gate passed; artifacts match under documented normalisation")
+    print(
+        f"{name}: gate passed; artifacts match under documented normalisation "
+        f"(elapsed={elapsed:.1f}s)"
+    )
     return 0
 
 

@@ -7,14 +7,17 @@ running (periodic review at c6d5c74d, finding L6). `run` starts the child in
 a new session and, on timeout, kills that session's process group before
 raising `subprocess.TimeoutExpired`, as `subprocess.run` does.
 
-Post-kill drain is bounded (IN-3): a ``setsid`` grandchild that still holds the
-pipe cannot hang the caller forever.
+Post-kill drain is bounded (IN-3 / I2-10): a ``setsid`` grandchild that still
+holds the pipe cannot hang the caller forever. The direct child is also
+reaped with a bounded ``wait``; an unreaped child raises
+``ProcessGroupNotReapedError`` rather than blocking in ``Popen.__exit__``.
 
 Capture integrity (IF-4): output larger than ``MAX_CAPTURE_BYTES`` raises
 ``CaptureTruncatedError`` on every path (success and timeout). Silent clipping
 is prohibited — truncated streams must not compare equal in differentials.
 ``communicate()`` still buffers the full pipe in memory; the byte cap is an
-integrity check, not a hard memory bound.
+integrity check, not a hard memory bound. When a timeout drain also overflows
+the cap, ``CaptureTruncatedError.timed_out`` is set (I2-11).
 """
 from __future__ import annotations
 
@@ -31,13 +34,33 @@ MAX_CAPTURE_BYTES = 16 * 1024 * 1024
 class CaptureTruncatedError(RuntimeError):
     """Raised when a captured stream exceeds ``MAX_CAPTURE_BYTES`` (IF-4)."""
 
-    def __init__(self, stream: str, size: int, limit: int = MAX_CAPTURE_BYTES):
+    def __init__(
+        self,
+        stream: str,
+        size: int,
+        limit: int = MAX_CAPTURE_BYTES,
+        *,
+        timed_out: bool = False,
+    ):
         self.stream = stream
         self.size = size
         self.limit = limit
+        self.timed_out = timed_out
+        extra = "; command also timed out" if timed_out else ""
         super().__init__(
             f"procgroup capture truncated: {stream} has {size} bytes "
-            f"(limit {limit}); refusing silent clip"
+            f"(limit {limit}){extra}; refusing silent clip"
+        )
+
+
+class ProcessGroupNotReapedError(RuntimeError):
+    """Raised when the direct child cannot be reaped within ``CLEANUP_TIMEOUT``."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        super().__init__(
+            f"procgroup: direct child pid {pid} not reaped within "
+            f"{CLEANUP_TIMEOUT}s after killpg"
         )
 
 
@@ -46,16 +69,17 @@ def _size(data) -> int:
         return 0
     if isinstance(data, bytes):
         return len(data)
-    return len(data.encode("utf-8", errors="replace"))
+    # Character budget for text mode (I2-11): avoid encoding the whole string.
+    return len(data)
 
 
-def _accept(data, *, text: bool, stream: str):
+def _accept(data, *, text: bool, stream: str, timed_out: bool = False):
     """Return decoded/raw data or raise ``CaptureTruncatedError`` (never clip)."""
     if data is None:
         return None
     n = _size(data)
     if n > MAX_CAPTURE_BYTES:
-        raise CaptureTruncatedError(stream, n)
+        raise CaptureTruncatedError(stream, n, timed_out=timed_out)
     if isinstance(data, bytes):
         return data.decode("utf-8", errors="replace") if text else data
     if not text:
@@ -63,12 +87,20 @@ def _accept(data, *, text: bool, stream: str):
     return data
 
 
+def _bounded_wait(proc: subprocess.Popen) -> None:
+    try:
+        proc.wait(timeout=CLEANUP_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        raise ProcessGroupNotReapedError(proc.pid) from e
+
+
 def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True):
     """Like `subprocess.run(argv, capture_output=..., text=..., timeout=...)`."""
     pipe = subprocess.PIPE if capture_output else None
-    with subprocess.Popen(
+    proc = subprocess.Popen(
         argv, cwd=cwd, env=env, text=text, stdout=pipe, stderr=pipe, start_new_session=True
-    ) as proc:
+    )
+    try:
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -92,16 +124,15 @@ def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True):
                         except OSError:
                             pass
                 try:
-                    proc.wait(timeout=CLEANUP_TIMEOUT)
-                except subprocess.TimeoutExpired:
+                    _bounded_wait(proc)
+                except ProcessGroupNotReapedError:
                     pass
                 if cleanup.stdout is not None:
                     out = cleanup.stdout
                 if cleanup.stderr is not None:
                     err = cleanup.stderr
-            # Integrity check before packaging TimeoutExpired (IF-4).
-            out_ok = _accept(out, text=text, stream="stdout")
-            err_ok = _accept(err, text=text, stream="stderr")
+            out_ok = _accept(out, text=text, stream="stdout", timed_out=True)
+            err_ok = _accept(err, text=text, stream="stderr", timed_out=True)
             raise subprocess.TimeoutExpired(
                 exc.cmd,
                 exc.timeout,
@@ -114,3 +145,16 @@ def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True):
             _accept(out, text=text, stream="stdout"),
             _accept(err, text=text, stream="stderr"),
         )
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        if proc.poll() is None:
+            try:
+                _bounded_wait(proc)
+            except ProcessGroupNotReapedError:
+                # Best-effort: do not hang the caller (I2-10).
+                pass

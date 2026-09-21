@@ -167,5 +167,26 @@ class CaptureMustNotSilentlyTruncate(unittest.TestCase):
             procgroup.MAX_CAPTURE_BYTES = old
 
 
+class BoundedReapDoesNotHangInExit(unittest.TestCase):
+    """I2-10: final wait is bounded; unreaped child does not block forever."""
+
+    def test_bounded_wait_raises_when_wait_times_out(self) -> None:
+        class FakeProc:
+            pid = 4242
+            args = ["fake"]
+
+            def wait(self, timeout=None):
+                raise subprocess.TimeoutExpired(self.args, timeout)
+
+        with self.assertRaises(procgroup.ProcessGroupNotReapedError) as cm:
+            procgroup._bounded_wait(FakeProc())
+        self.assertEqual(cm.exception.pid, 4242)
+
+    def test_run_does_not_use_unbounded_context_manager_exit(self) -> None:
+        src = (ROOT / "scripts" / "procgroup.py").read_text(encoding="utf-8")
+        self.assertNotIn("with subprocess.Popen(", src)
+        self.assertIn("ProcessGroupNotReapedError", src)
+
+
 if __name__ == "__main__":
     unittest.main()
