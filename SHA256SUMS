@@ -508,7 +508,7 @@ af1ad03364b49c9a6b29f289a112e7227c0c3705b181b999830364d61d7c7db9  nix/patch-caba
 441a6356af9d43a3c86b534d874bf645205b583deae87fa720ba1da0ed19ea2d  nix/phase0-usagefile-probe.nix
 61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58  nix/tool_paths_out_normalize.py
 abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8  oracle/0000/evidence/2026-09-21-periodic-review-1334/LEDGER.md
-7d22df76aadd94bd25929bbf256382d242d1a1ed6d1275f1c868058b16427a8e  oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md
+4a189e245783571bdd8b2e32b6d4d0731ce64002d0560417b2bd05845e0c4737  oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md
 cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt
 771f6c2d3159ea7a898f57933abf5089a7b5ef144ef6c8250c666716555dd75f  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-2.txt
 d04eb959f6509ae5580cb5d98e0c983e62fec3eb17c7c820d26c213c938d9800  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-3.txt

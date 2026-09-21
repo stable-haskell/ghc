@@ -101,15 +101,17 @@ Checked at tip `c28383c0` (worktree `jvm-ghc-wt-0010-repair2`) by reading source
 
 | Branch | Tip | Notes |
 |---|---|---|
-| `master` | `79a3e924` | + repair2 review evidence `127d8bfd`, hash refresh |
-| `agent/grok/0010-repair2` | `c28383c0` | Frozen DO-NOT-INTEGRATE |
-| `agent/grok/0010-repair3` | `d3001d1a` | Worktree `jvm-ghc-wt-0010-repair3`; next: R2-2/H4 then R2-3..10 |
-| `agent/grok/review-1334-infra` | 16883167563b99abff675e9fc021aef3f4c1ae8a | Master-based; C1–C4 + design note cherry-picked |
+| `master` | see `git log -1` on master | evidence + resume updates |
+| `agent/grok/0010-repair2` | `c28383c0` | Frozen **DO-NOT-INTEGRATE** |
+| `agent/grok/0010-repair3` | `4c651d1fc9886f2e5c8a8456afda7946eef5ee7a` | Worktree `jvm-ghc-wt-0010-repair3`; H4/M10 redo landed |
+| `agent/grok/review-1334-infra` | `16883167563b99abff675e9fc021aef3f4c1ae8a` | Master-based; C1–C4 + design note cherry-picked |
 | `agent/grok/review-1334-repairs` | `1d9de7d1` | Stacked on c28383c0; **not rewritten**; C5/C6 wait for repair3 |
-
-Infra tip filled in after hash refresh commit.
 
 ## repair3 progress
 
-- Tip after H4/M10 redo: 
-- Next: R2-3, R2-5, R2-6, R2-7..R2-10, then port C5/C6 from review-1334-repairs.
+- Tip after H4/M10 redo: `4c651d1fc9886f2e5c8a8456afda7946eef5ee7a`
+- Worktree: `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0010-repair3`
+- Done: Blocker interface; MVar async cancel; throwTo sender release on **delivery** and death; timer does not steal/cancel STM; multi-TVar wake + timer+STM order tests.
+- **Open next (one concern per commit, failing-first):** R2-3 (trace-counted rerun budget), R2-5 (throwTo FIFO), R2-6 (`atomicallyValue` N4), R2-7 (re-capture n1/h2 parent-fail with provenance + threaded TVar litmus), R2-8 (rewrite superseded tests — partly done), R2-9 (TVar test hooks seam), R2-10 (NioWait wake credit), R2-12 (progress bound only).
+- Then port C5 (`628c73ec` Thunk) and C6 (`4d13939c` MVar hand-off) from `review-1334-repairs` onto repair3, sharing Blocker-cancel.
+- Nothing integrates until a fresh read-only review of the new tip.
