@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10152,
+  "file_count": 10157,
   "files": [
     {
       "path": ".envrc",
@@ -1133,6 +1133,11 @@
       "path": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
       "bytes": 25501,
       "sha256": "9a5d88f87a95647941e753c11e6541ecacafa939d7bc3b492c05d5593eb3ae2a"
+    },
+    {
+      "path": "goals/DRAFT-wait-wake-ownership.md",
+      "bytes": 7601,
+      "sha256": "bac0c850640e76c53bd4e251cfdd11e12119e772596025eb272ae37c3fdf1a3f"
     },
     {
       "path": "goals/INDEX.md",
@@ -46445,6 +46450,21 @@
       "sha256": "cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f"
     },
     {
+      "path": "oracle/0010/evidence/2026-09-21-repair3-independent-review/REVIEW.md",
+      "bytes": 40299,
+      "sha256": "17934683c62741321febecf700a19f77b04c2caa0483f3eeb7c526c99d1f13dc"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair3-independent-review/probes/Probe.java",
+      "bytes": 18034,
+      "sha256": "6297b71f51287ce7abf69bc66434b4037802945f7dc121bc6c606c3e584d6bc4"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-repair3-independent-review/probes/Probe2.java",
+      "bytes": 2344,
+      "sha256": "0861ea82246be5daf57d636712f46411be9f6a1bf248574ba52cb8be2523b9ef"
+    },
+    {
       "path": "oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log",
       "bytes": 486670,
       "sha256": "b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b"
@@ -46453,6 +46473,11 @@
       "path": "oracle/0010/evidence/2026-09-21-resign-gate/sidecar.txt",
       "bytes": 272,
       "sha256": "bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145"
+    },
+    {
+      "path": "oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md",
+      "bytes": 17663,
+      "sha256": "74251db6cf07455598a3d08f4f095a892ef31798133a689b48a385df69f7ed29"
     },
     {
       "path": "oracle/0011/AC-STATUS.md",

@@ -224,6 +224,7 @@ d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-rel
 26096603b8d09c1f3ec657e342293d4c208827ac7bc3b3efbb426639244ba9d1  goals/0020-native-ghc-reproducible-oracle-provenance.md
 e9c6909fd48999cf57489c32bddabce79e44dcbb788a4b37fac1583cb34a0bce  goals/0021-stranded-defect-repair.md
 9a5d88f87a95647941e753c11e6541ecacafa939d7bc3b492c05d5593eb3ae2a  goals/0022-executable-jstg-and-dispatcher-kernel.md
+bac0c850640e76c53bd4e251cfdd11e12119e772596025eb272ae37c3fdf1a3f  goals/DRAFT-wait-wake-ownership.md
 aaf9fec14336dc064624e123befce8f39341555b61c01356cfed6e12376d5dd9  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 7dc5da0a450e936e5fb7f035ff493f8290c7119d4fd1367b4a3befcaff960952  handoff/ghc-determinism/STATUS.md
@@ -9286,8 +9287,12 @@ f5fbe314741c5e649027650dcaa9380e453868cfe7795c8547ee08988e3b7118  oracle/0010/ev
 59c4185e353cb1430c2caa12e80d274cdc6cff98f4befc8c3e8797160a8e36d5  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/BoundThread-parent-h2.java
 0c534b85057ae8a37222ca12572a0c29b3d9c1b0d5094592ecb605b3a8dbcc64  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/Repair2Check-n1.java
 cb9a0ece8c60e78b5674276457d5be55577f62a7a6ff51049d1890197b9e886f  oracle/0010/evidence/2026-09-21-repair2-independent-review/probes/TVar-parent-n1.java
+17934683c62741321febecf700a19f77b04c2caa0483f3eeb7c526c99d1f13dc  oracle/0010/evidence/2026-09-21-repair3-independent-review/REVIEW.md
+6297b71f51287ce7abf69bc66434b4037802945f7dc121bc6c606c3e584d6bc4  oracle/0010/evidence/2026-09-21-repair3-independent-review/probes/Probe.java
+0861ea82246be5daf57d636712f46411be9f6a1bf248574ba52cb8be2523b9ef  oracle/0010/evidence/2026-09-21-repair3-independent-review/probes/Probe2.java
 b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b  oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log
 bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145  oracle/0010/evidence/2026-09-21-resign-gate/sidecar.txt
+74251db6cf07455598a3d08f4f095a892ef31798133a689b48a385df69f7ed29  oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md
 c00af030fc6bf668e2518486afc2ee227b62128fd38aaf373550f4f46da0d1b4  oracle/0011/AC-STATUS.md
 b33085290b730474380aea2ec1c734f4c2b92cb4f971c96602e8f98f70934e9f  oracle/0011/evidence/2026-09-20-completion-gate/make-ready-fail-ffi-spike.log
 08d66bf702a8dfc85154b1785efd66fe3344a117b3bf4da27d6107a4d403264b  oracle/0011/evidence/2026-09-20-completion-gate/make-ready.log
