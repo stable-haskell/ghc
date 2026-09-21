@@ -31,6 +31,8 @@ public final class MemCheck {
     arrays();
     byteArrays();
     endianBounds();
+    charWidthBa1();
+    elemOverflowBa8();
     atomics();
     nativeSeg();
     profiles();
@@ -47,6 +49,89 @@ public final class MemCheck {
       System.exit(1);
     }
     System.out.println("mem-cases " + passed);
+  }
+
+  /**
+   * BA-1 reviewer reproducers (W1.13-b64eae73): Char# / Word8ArrayAsChar#
+   * accessors are 1 byte in GHC, not Word32/4. WideChar stays 4 bytes.
+   */
+  private static void charWidthBa1() {
+    // P1: writeChar(1, 'A') must touch only byte 1.
+    ByteArray p1 = ByteArrayOps.newByteArray(8);
+    ByteArrayOps.writeChar(p1, 1, 'A');
+    byte[] p1bytes = p1.payload();
+    boolean p1ok =
+        p1bytes[0] == 0
+            && p1bytes[1] == (byte) 'A'
+            && p1bytes[2] == 0
+            && p1bytes[3] == 0
+            && p1bytes[4] == 0
+            && p1bytes[5] == 0
+            && p1bytes[6] == 0
+            && p1bytes[7] == 0;
+    check(
+        "ba1-P1-writeChar-1byte",
+        p1ok,
+        String.format(
+            "%d %d %d %d %d %d %d %d",
+            p1bytes[0] & 0xff,
+            p1bytes[1] & 0xff,
+            p1bytes[2] & 0xff,
+            p1bytes[3] & 0xff,
+            p1bytes[4] & 0xff,
+            p1bytes[5] & 0xff,
+            p1bytes[6] & 0xff,
+            p1bytes[7] & 0xff));
+
+    // P1b/P1c: adjacent Latin-1 bytes must not coalesce into a 4-byte Char read.
+    ByteArray p1b = ByteArrayOps.newByteArray(8);
+    ByteArrayOps.writeWord8(p1b, 0, 'A');
+    ByteArrayOps.writeWord8(p1b, 1, 'B');
+    long idx = ByteArrayOps.indexChar(p1b, 0);
+    long as = ByteArrayOps.asChar(p1b, 0);
+    check("ba1-P1b-indexChar", idx == 'A', "got " + idx);
+    check("ba1-P1c-asChar", as == 'A', "got " + as);
+
+    // P1d: a 1-byte array must accept writeChar(0, …); 4-byte width throws.
+    ByteArray p1d = ByteArrayOps.newByteArray(1);
+    boolean threw = false;
+    try {
+      ByteArrayOps.writeChar(p1d, 0, 'A');
+    } catch (IndexOutOfBoundsException e) {
+      threw = true;
+    }
+    check(
+        "ba1-P1d-writeChar-fits-1",
+        !threw && (p1d.payload()[0] == (byte) 'A'),
+        threw ? "threw" : ("byte=" + (p1d.payload()[0] & 0xff)));
+
+    // WideChar remains the 4-byte path (control).
+    ByteArray wc = ByteArrayOps.newByteArray(8);
+    ByteArrayOps.writeWideChar(wc, 0, 0x1F600L);
+    check(
+        "ba1-WideChar-4byte-control",
+        ByteArrayOps.indexWideChar(wc, 0) == 0x1F600L
+            && (wc.payload()[0] & 0xff) == 0x00
+            && (wc.payload()[1] & 0xff) == 0xf6
+            && (wc.payload()[2] & 0xff) == 0x01
+            && (wc.payload()[3] & 0xff) == 0x00,
+        "got " + ByteArrayOps.indexWideChar(wc, 0));
+  }
+
+  /** BA-8: index×width must refuse overflow loudly (no silent wrap). */
+  private static void elemOverflowBa8() {
+    ByteArray b = ByteArrayOps.newByteArray(16);
+    ByteArrayOps.writeWord32(b, 1, 0xdeadbeefL);
+    boolean threw = false;
+    String detail = "ok";
+    try {
+      long v = ByteArrayOps.indexWord32(b, (1L << 62) + 1L);
+      detail = "silent=" + Long.toHexString(v);
+    } catch (ArithmeticException | IndexOutOfBoundsException e) {
+      threw = true;
+      detail = e.getClass().getSimpleName();
+    }
+    check("ba8-P5-indexWord32-overflow", threw, detail);
   }
 
   private static void mutVars() {
