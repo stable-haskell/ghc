@@ -33,6 +33,15 @@ EXPECTED = EVIDENCE / "expected"
 DRIVER = ROOT / "scripts" / "ghc_jvm.py"
 TIMEOUT = 600
 
+# Measured on the pinned compiler, one let-group each. Both fixtures store
+# four Pap env elements before the single seal (word, ref, two argReps at
+# offsets 48/58/68/78, seal at 79). Later Fiber stores in the same method
+# are not part of the count. A match set that shrinks below four fails.
+KNOWN_ENV_STORES = {
+    "R3RecFun": (4,),
+    "RecMutCapture": (4,),
+}
+
 FIXTURES = (
     ("RecMutCapture", EVIDENCE / "corpus" / "RecMutCapture"),
     ("R3RecFun", EVIDENCE / "corpus" / "R3RecFun"),
@@ -44,15 +53,19 @@ _INSN = re.compile(r"^\s+(\d+):\s+(\S+)")
 _STORES = frozenset({"aastore", "lastore", "bastore"})
 
 
-def seal_order_error(disasm: str) -> str | None:
-    """None when the sharing method's only Pap.seal follows its last env store.
+def seal_order_error(disasm: str, expected_stores: tuple[int, ...]) -> str | None:
+    """None when every sharing group seals after its known env-store count.
 
-    ``str.find`` plus ``min`` is unsound (I3-4): a fence between the word-lane
-    and ref-lane stores still sits after the first store of the class. Env
-    stores are ``lastore`` / ``aastore`` / ``bastore`` in the window of a
-    ``getfield`` of ``Pap.words``, ``Pap.refs``, or ``Pap.argReps``. Other
-    array stores later in the same method are not the group initialisation.
+    A group runs up to one ``Pap.seal``. One method may contain several
+    let-groups, so several seals, and several methods may each contain one
+    (I4-3). ``expected_stores`` is the env-store count of each group in
+    order. Every count is positive: a window that matches nothing, or only
+    one store of a four-store group, cannot pass. Env stores are
+    ``lastore`` / ``aastore`` / ``bastore`` in the window of a ``getfield``
+    of ``Pap.words``, ``Pap.refs``, or ``Pap.argReps``.
     """
+    if not expected_stores or any(n <= 0 for n in expected_stores):
+        return "expected_stores must name a positive count for every group"
     methods: list[list[str]] = []
     cur: list[str] = []
     for line in disasm.splitlines():
@@ -63,33 +76,62 @@ def seal_order_error(disasm: str) -> str | None:
             cur.append(line)
     if cur:
         methods.append(cur)
-    owners = [m for m in methods if any("Pap.unsafeSharingEnv" in ln for ln in m)]
-    if len(owners) != 1:
-        return f"expected one method calling Pap.unsafeSharingEnv, found {len(owners)}"
-    seals: list[int] = []
-    stores: list[int] = []
-    window: list[str] = []
-    for ln in owners[0]:
-        window.append(ln)
-        window = window[-6:]
-        m = _INSN.match(ln)
-        if not m:
-            continue
-        off = int(m.group(1))
-        op = m.group(2)
-        if "Pap.seal" in ln:
-            seals.append(off)
-        if op in _STORES and any(
-            "getfield" in prev and "Field ghcjvm/rts/Pap." in prev for prev in window
+    groups: list[tuple[list[int], int, bool]] = []
+    for method in methods:
+        if not any(
+            "Pap.unsafeSharingEnv" in ln or "Pap.seal" in ln for ln in method
         ):
-            stores.append(off)
-    if len(seals) != 1:
-        return f"expected exactly one Pap.seal in the sharing method, found {len(seals)}"
-    if not stores:
-        return "expected env element stores in the sharing method"
-    last = max(stores)
-    if seals[0] <= last:
-        return f"Pap.seal at {seals[0]} does not follow the last store at {last}"
+            continue
+        stores: list[int] = []
+        window: list[str] = []
+        saw_unsafe = False
+        for ln in method:
+            window.append(ln)
+            window = window[-6:]
+            if "Pap.unsafeSharingEnv" in ln:
+                saw_unsafe = True
+            m = _INSN.match(ln)
+            if not m:
+                continue
+            off = int(m.group(1))
+            op = m.group(2)
+            if op in _STORES and any(
+                "getfield" in prev and "Field ghcjvm/rts/Pap." in prev
+                for prev in window
+            ):
+                stores.append(off)
+            if "Pap.seal" in ln:
+                groups.append((stores, off, saw_unsafe))
+                stores = []
+                saw_unsafe = False
+                window = []
+        if stores:
+            prev = groups[-1][1] if groups else None
+            last = max(stores)
+            if prev is not None and prev <= last:
+                return (
+                    f"Pap.seal at {prev} does not follow the last store at {last}"
+                )
+            return (
+                f"sharing group has no Pap.seal "
+                f"(leftover stores={stores})"
+            )
+        if saw_unsafe:
+            return "sharing group calls Pap.unsafeSharingEnv and has no Pap.seal"
+    if len(groups) != len(expected_stores):
+        return (
+            f"expected {len(expected_stores)} sharing group(s), found {len(groups)}"
+        )
+    for i, ((stores, seal, saw_unsafe), n) in enumerate(
+        zip(groups, expected_stores)
+    ):
+        if not saw_unsafe:
+            return f"group {i} seals without Pap.unsafeSharingEnv"
+        if len(stores) != n:
+            return f"group {i} has {len(stores)} env stores, expected {n}"
+        last = max(stores)
+        if seal <= last:
+            return f"Pap.seal at {seal} does not follow the last store at {last}"
     return None
 
 
@@ -164,7 +206,7 @@ class RecursiveEscapingFun(unittest.TestCase):
                             "Method ghcjvm/rts/Pap.seal",
                             disasm,
                         )
-                        err = seal_order_error(disasm)
+                        err = seal_order_error(disasm, KNOWN_ENV_STORES[name])
                         self.assertIsNone(err, err)
                         jstg = out / "jstg"
                         produced = list(jstg.glob("*.jstg.json"))
@@ -221,7 +263,7 @@ class SealOrder(unittest.TestCase):
                 "}",
             ]
         )
-        err = seal_order_error(disasm)
+        err = seal_order_error(disasm, (4,))
         self.assertIsNotNone(err)
         self.assertIn("2300", err)
         self.assertIn("2440", err)
@@ -251,7 +293,42 @@ class SealOrder(unittest.TestCase):
                 "      3100: lastore",
             ]
         )
-        self.assertIsNone(seal_order_error(disasm))
+        self.assertIsNone(seal_order_error(disasm, (3,)))
+
+    def test_one_matched_store_does_not_meet_the_known_count(self) -> None:
+        """I4-3: a shrinking match set must not pass."""
+        disasm = "\n".join(
+            [
+                "  public static int b1(ghcjvm.rts.Fiber);",
+                "    Code:",
+                "      10: aload_0",
+                "      14: getfield      #4                  // Field ghcjvm/rts/Pap.words:[J",
+                "      20: lastore",
+                "      30: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;Lghcjvm/rts/Info;[J[Ljava/lang/Object;[BI)Lghcjvm/rts/Pap;",
+                "      40: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+            ]
+        )
+        err = seal_order_error(disasm, (4,))
+        self.assertIsNotNone(err)
+        self.assertIn("expected 4", err)
+
+    def test_two_let_groups_in_one_method_are_accepted(self) -> None:
+        """I4-3: two seals in one method are two groups, not a false red."""
+        disasm = "\n".join(
+            [
+                "  public static int entry(ghcjvm.rts.Fiber);",
+                "    Code:",
+                "      10: getfield      #4                  // Field ghcjvm/rts/Pap.words:[J",
+                "      14: lastore",
+                "      20: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;)Lghcjvm/rts/Pap;",
+                "      30: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+                "      40: getfield      #5                  // Field ghcjvm/rts/Pap.refs:[Ljava/lang/Object;",
+                "      44: aastore",
+                "      50: invokestatic  #7                  // Method ghcjvm/rts/Pap.unsafeSharingEnv:(Ljava/lang/String;)Lghcjvm/rts/Pap;",
+                "      60: invokestatic  #9                  // Method ghcjvm/rts/Pap.seal:()V",
+            ]
+        )
+        self.assertIsNone(seal_order_error(disasm, (1, 1)))
 
 
 class Goal0000GateWiring(unittest.TestCase):
