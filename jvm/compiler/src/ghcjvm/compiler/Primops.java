@@ -45,8 +45,9 @@ import java.util.function.Consumer;
  * <p>W0.8 / Goal 0024 ABI freeze: {@link Spec} carries operand and result
  * representations. W1.10 added the exception family with reference-lane and
  * zero-width ({@code State#} / {@link Rep#VOID}) positions without a second
- * table. Emitter slot arrays omit void positions ({@link Spec#argSlots()} /
- * {@link Spec#resultSlots()}).
+ * table. W1.12 adds the Array#/SmallArray# family (reference payloads +
+ * {@code State#} void). Emitter slot arrays omit void positions
+ * ({@link Spec#argSlots()} / {@link Spec#resultSlots()}).
  */
 public final class Primops {
   private Primops() {}
@@ -124,14 +125,15 @@ public final class Primops {
    * a new digest. W1.10 extended the inventory with the exception family
    * (reference lanes + {@code State#} void positions).
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.10";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.12";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
-   * every production Spec row (excludes {@code __test_*} stubs).
+   * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
+   * Array-family registration (W1.12).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "51d8f8fd0e08cb909b1fdfb1bea6f24d730dc991897fa604c0c5ff26d85dcd00";
+      "4f50a852a624135db066c64a1dac300224ff623f65516f53f244945b905c8d6d";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -143,9 +145,40 @@ public final class Primops {
       "unmaskAsyncExceptions#",
       "getMaskingState#");
 
+  /**
+   * Array# / SmallArray# primops owned by Goal 0011 / W1.12 slice.
+   * Core new/read/write (6) plus AR-2 discriminating shapes (copy / freeze /
+   * unsafeFreeze / clone / cas). Remaining family rows stay refused — not
+   * W1.12 done (honest slice accounting).
+   */
+  private static final java.util.Set<String> ARRAY_FAMILY = java.util.Set.of(
+      "newArray#",
+      "readArray#",
+      "writeArray#",
+      "newSmallArray#",
+      "readSmallArray#",
+      "writeSmallArray#",
+      "copyMutableArray#",
+      "copySmallMutableArray#",
+      "unsafeFreezeArray#",
+      "unsafeFreezeSmallArray#",
+      "freezeArray#",
+      "freezeSmallArray#",
+      "cloneMutableArray#",
+      "cloneSmallMutableArray#",
+      "casArray#",
+      "casSmallArray#",
+      "indexArray#",
+      "indexSmallArray#");
+
   /** True for the W1.10 exception-family production rows. */
   public static boolean isExceptionFamily(String name) {
     return EXCEPTION_FAMILY.contains(name);
+  }
+
+  /** True for the W1.12 Array#/SmallArray# production rows. */
+  public static boolean isArrayFamily(String name) {
+    return ARRAY_FAMILY.contains(name);
   }
 
   /**
@@ -157,6 +190,9 @@ public final class Primops {
       case "raise#" -> i == 0;
       case "raiseIO#" -> i == 0;
       case "catch#" -> false; // concrete LIFTED / VOID
+      case "newArray#", "newSmallArray#" -> i == 1; // a_levpoly init
+      case "writeArray#", "writeSmallArray#" -> i == 2; // a_levpoly value
+      case "casArray#", "casSmallArray#" -> i == 2 || i == 3; // old/new
       default -> false;
     };
   }
@@ -170,6 +206,9 @@ public final class Primops {
       case "raiseIO#" -> i == 1;
       case "catch#" -> i == 1;
       case "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#" -> i == 1;
+      case "readArray#", "readSmallArray#" -> i == 1; // a_levpoly
+      case "casArray#", "casSmallArray#" -> i == 2; // a_levpoly witness
+      case "indexArray#", "indexSmallArray#" -> i == 0; // a_levpoly
       default -> false;
     };
   }
@@ -739,13 +778,41 @@ public final class Primops {
     // rows are emitted by Codegen.primop (status return); emitters here are
     // the raise/getMaskingState paths that fit the ordinary slot ABI.
     registerExceptionFamily();
+    // W1.12 Array# / SmallArray# corpus ops (Goal 0011).
+    registerArrayFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
   private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
+  private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
   private static final MethodTypeDesc MT_HS_EXCEPTION =
       MethodTypeDesc.of(CD_void, CD_String, CD_Object);
   private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
+  private static final MethodTypeDesc MT_NEW_FILLED =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_Object);
+  private static final MethodTypeDesc MT_ARRAY_WRITE =
+      MethodTypeDesc.of(CD_void, CD_int, CD_Object);
+  private static final MethodTypeDesc MT_ARRAY_READ =
+      MethodTypeDesc.of(CD_Object, CD_int);
+  private static final MethodTypeDesc MT_UNSAFE_FREEZE =
+      MethodTypeDesc.of(CD_HS_ARRAY);
+  private static final MethodTypeDesc MT_FREEZE_SLICE =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
+  private static final MethodTypeDesc MT_CLONE_SLICE =
+      MethodTypeDesc.of(CD_HS_ARRAY, CD_int, CD_int);
+  private static final MethodTypeDesc MT_COPY_TO =
+      MethodTypeDesc.of(CD_void, CD_HS_ARRAY, CD_int, CD_int, CD_int);
+  private static final MethodTypeDesc MT_ARRAY_CAX =
+      MethodTypeDesc.of(CD_Object, CD_int, CD_Object, CD_Object);
+  /** AR-7 / AS-6: Int# → Java int must not silently truncate via {@code l2i}. */
+  private static final MethodTypeDesc MT_TO_INT_EXACT =
+      MethodTypeDesc.of(CD_int, CD_long);
+
+  /** Load a long local and narrow with {@link Math#toIntExact(long)}. */
+  private static void emitExactInt(CodeBuilder cb, int longSlot) {
+    cb.lload(longSlot);
+    cb.invokestatic(CD_MATH, "toIntExact", MT_TO_INT_EXACT);
+  }
 
   /**
    * W1.10 exception-family Spec rows. {@code State#} is {@link Rep#VOID};
@@ -793,5 +860,173 @@ public final class Primops {
           cb.i2l();
           cb.lstore(r[0]);
         }));
+  }
+
+  /**
+   * W1.12 Array# / SmallArray# Spec rows from {@code primops/generated/table.jsonl}
+   * under the STG saturation rule (operand_reps already include {@code State#};
+   * result tuples are flattened). Array carriers are {@link Rep#UNLIFTED};
+   * element payloads are {@link Rep#LIFTED} (rep-poly); {@code State#} is
+   * {@link Rep#VOID}. Slice admits core new/read/write plus AR-2 shapes
+   * (copy/freeze/unsafeFreeze/clone/cas); remaining family rows stay refused.
+   * No blocking paths → no ReEnter/RETURN_POINT (RC-2 N/A).
+   */
+  private static void registerArrayFamily() {
+    Emitter newArr = (cb, a, r) -> {
+      emitExactInt(cb, a[0]);
+      cb.aload(a[1]);
+      cb.invokestatic(CD_HS_ARRAY, "newFilled", MT_NEW_FILLED);
+      cb.astore(r[0]);
+    };
+    Emitter writeArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
+    };
+    Emitter readArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+    };
+    Emitter unsafeFreeze = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.invokevirtual(CD_HS_ARRAY, "unsafeFreeze", MT_UNSAFE_FREEZE);
+      cb.astore(r[0]);
+    };
+    Emitter freezeSlice = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      emitExactInt(cb, a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "freezeSlice", MT_FREEZE_SLICE);
+      cb.astore(r[0]);
+    };
+    Emitter cloneSlice = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      emitExactInt(cb, a[2]);
+      cb.invokevirtual(CD_HS_ARRAY, "cloneSlice", MT_CLONE_SLICE);
+      cb.astore(r[0]);
+    };
+    // copyMutableArray#: src, src_off, dest, dest_off, n, State#
+    Emitter copyMutable = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      cb.aload(a[2]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      emitExactInt(cb, a[3]);
+      emitExactInt(cb, a[4]);
+      cb.invokevirtual(CD_HS_ARRAY, "copyTo", MT_COPY_TO);
+    };
+    // casArray#: arr, ix, old, new, State# → (# State#, Int#, a #)
+    Emitter casArr = (cb, a, r) -> {
+      Label ok = cb.newLabel();
+      Label done = cb.newLabel();
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      cb.aload(a[2]);
+      cb.aload(a[3]);
+      cb.invokevirtual(CD_HS_ARRAY, "compareAndExchange", MT_ARRAY_CAX);
+      cb.dup();
+      cb.aload(a[2]);
+      cb.if_acmpeq(ok);
+      cb.lconst_1();
+      cb.lstore(r[0]);
+      cb.astore(r[1]);
+      cb.goto_(done);
+      cb.labelBinding(ok);
+      cb.pop();
+      cb.lconst_0();
+      cb.lstore(r[0]);
+      cb.aload(a[3]);
+      cb.astore(r[1]);
+      cb.labelBinding(done);
+    };
+
+    // newArray#: Int# -> a -> State# s -> (# State# s, MutableArray# s a #)
+    SPECS.put("newArray#", new Spec(3, 2,
+        List.of(Rep.INT, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), newArr));
+    // writeArray#: MutableArray# -> Int# -> a -> State# s -> State# s
+    SPECS.put("writeArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID), writeArr));
+    // readArray#: MutableArray# -> Int# -> State# s -> (# State# s, a #)
+    SPECS.put("readArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED), readArr));
+
+    SPECS.put("newSmallArray#", new Spec(3, 2,
+        List.of(Rep.INT, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), newArr));
+    SPECS.put("writeSmallArray#", new Spec(4, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID), writeArr));
+    SPECS.put("readSmallArray#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.LIFTED), readArr));
+
+    // unsafeFreezeArray#: MutableArray# -> State# -> (# State#, Array# #)
+    SPECS.put("unsafeFreezeArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), unsafeFreeze));
+    SPECS.put("unsafeFreezeSmallArray#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), unsafeFreeze));
+
+    // freezeArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, Array# #)
+    SPECS.put("freezeArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), freezeSlice));
+    SPECS.put("freezeSmallArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), freezeSlice));
+
+    // copyMutableArray#: src -> soff -> dest -> doff -> n -> State# -> State#
+    SPECS.put("copyMutableArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID), copyMutable));
+    SPECS.put("copySmallMutableArray#", new Spec(6, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID), copyMutable));
+
+    // cloneMutableArray#: MutableArray# -> Int# -> Int# -> State# -> (# State#, MutableArray# #)
+    SPECS.put("cloneMutableArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), cloneSlice));
+    SPECS.put("cloneSmallMutableArray#", new Spec(4, 2,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+        List.of(Rep.VOID, Rep.UNLIFTED), cloneSlice));
+
+    // casArray#: MutableArray# -> Int# -> a -> a -> State# -> (# State#, Int#, a #)
+    SPECS.put("casArray#", new Spec(5, 3,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), casArr));
+    SPECS.put("casSmallArray#", new Spec(5, 3,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
+        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), casArr));
+
+    // indexArray#: Array# -> Int# -> (# a #)  (no State#)
+    Emitter indexArr = (cb, a, r) -> {
+      cb.aload(a[0]);
+      cb.checkcast(CD_HS_ARRAY);
+      emitExactInt(cb, a[1]);
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+    };
+    SPECS.put("indexArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT),
+        List.of(Rep.LIFTED), indexArr));
+    SPECS.put("indexSmallArray#", new Spec(2, 1,
+        List.of(Rep.UNLIFTED, Rep.INT),
+        List.of(Rep.LIFTED), indexArr));
   }
 }

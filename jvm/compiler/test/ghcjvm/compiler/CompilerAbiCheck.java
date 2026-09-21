@@ -70,6 +70,8 @@ public final class CompilerAbiCheck {
     referenceLaneEmitRun();
     a8t2ForeignDoesNotCallPrimopsSpec();
     exceptionFamilySpecs();
+    arrayFamilySpecs();
+    arrayOutOfIntExact();
     sizeLimitPreCheck();
     return FAILURES.size();
   }
@@ -84,11 +86,11 @@ public final class CompilerAbiCheck {
 
   private static void specInventory() {
     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.10"), Primops.SPEC_ABI);
+    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.12"), Primops.SPEC_ABI);
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         "got " + Primops.inventoryDigest());
-    check("spec: 247 production rows", names.size() == 247, "got " + names.size());
+    check("spec: 265 production rows", names.size() == 265, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
@@ -437,6 +439,232 @@ public final class CompilerAbiCheck {
         String.valueOf(vl.refusal()));
 
     exceptionFamilyMatchesTable();
+  }
+
+  /** W1.12 Array#/SmallArray# Spec rows: State# void + LIFTED payloads; table×Spec. */
+  private static void arrayFamilySpecs() {
+    for (String name : List.of(
+        "newArray#", "readArray#", "writeArray#",
+        "newSmallArray#", "readSmallArray#", "writeSmallArray#",
+        "copyMutableArray#", "copySmallMutableArray#",
+        "unsafeFreezeArray#", "unsafeFreezeSmallArray#",
+        "freezeArray#", "freezeSmallArray#",
+        "cloneMutableArray#", "cloneSmallMutableArray#",
+        "casArray#", "casSmallArray#",
+        "indexArray#", "indexSmallArray#")) {
+      check("spec: array family " + name, Primops.supported(name), "missing");
+      check("spec: isArrayFamily " + name, Primops.isArrayFamily(name), "flag");
+    }
+    Primops.Spec neu = Primops.spec("newArray#");
+    check("spec: newArray# arity 3", neu.arity() == 3, "arity " + neu.arity());
+    check("spec: newArray# results 2", neu.results() == 2, "results " + neu.results());
+    check("spec: newArray# State# void arg",
+        neu.argReps().get(2).isVoid(), String.valueOf(neu.argReps()));
+    check("spec: newArray# argSlots omits State#",
+        neu.argSlots() == 2, "argSlots=" + neu.argSlots());
+    check("spec: newArray# resultSlots omits State#",
+        neu.resultSlots() == 1, "resultSlots=" + neu.resultSlots());
+    check("spec: newArray# init poly", Primops.argRepPoly("newArray#", 1), "");
+
+    Primops.Spec wr = Primops.spec("writeArray#");
+    check("spec: writeArray# arity 4", wr.arity() == 4, "arity " + wr.arity());
+    check("spec: writeArray# results 1 void",
+        wr.results() == 1 && wr.resultReps().get(0).isVoid(),
+        String.valueOf(wr.resultReps()));
+    check("spec: writeArray# argSlots 3", wr.argSlots() == 3, "argSlots=" + wr.argSlots());
+
+    Primops.Spec rd = Primops.spec("readArray#");
+    check("spec: readArray# result poly", Primops.resultRepPoly("readArray#", 1), "");
+
+    Primops.Spec copy = Primops.spec("copyMutableArray#");
+    check("spec: copyMutableArray# arity 6", copy.arity() == 6, "arity " + copy.arity());
+    check("spec: copyMutableArray# argSlots 5",
+        copy.argSlots() == 5, "argSlots=" + copy.argSlots());
+
+    Primops.Spec cas = Primops.spec("casArray#");
+    check("spec: casArray# results 3", cas.results() == 3, "results " + cas.results());
+    check("spec: casArray# resultSlots 2",
+        cas.resultSlots() == 2, "resultSlots=" + cas.resultSlots());
+
+    // Admit GHC-shaped newArray# [n, init, s].
+    Binder nB = new Binder(local("n"), List.of(Rep.INT), false);
+    Binder initB = new Binder(local("init"), List.of(Rep.LIFTED), false);
+    Binder sB = new Binder(local("s"), List.of(), false);
+    OpE goodNew = new OpE(primop("newArray#"),
+        List.of(new VarArg(local("n")), new VarArg(local("init")), new VarArg(local("s"))),
+        List.of(Rep.UNLIFTED));
+    Verdict vn = admit(opBody(goodNew, List.of(nB, initB, sB)));
+    check("admit: newArray# GHC shape",
+        vn.refusal() == null, String.valueOf(vn.refusal()));
+
+    // SmallArray write shape.
+    Binder arrB = new Binder(local("arr"), List.of(Rep.UNLIFTED), false);
+    Binder ixB = new Binder(local("ix"), List.of(Rep.INT), false);
+    Binder valB = new Binder(local("val"), List.of(Rep.LIFTED), false);
+    Binder s2 = new Binder(local("s2"), List.of(), false);
+    OpE goodW = new OpE(primop("writeSmallArray#"),
+        List.of(new VarArg(local("arr")), new VarArg(local("ix")),
+            new VarArg(local("val")), new VarArg(local("s2"))),
+        List.of());
+    Verdict vw = admit(opBody(goodW, List.of(arrB, ixB, valB, s2)));
+    check("admit: writeSmallArray# GHC shape",
+        vw.refusal() == null, String.valueOf(vw.refusal()));
+
+    arrayFamilyMatchesTable();
+  }
+
+  /**
+   * AR-7 / AS-6: sizes and indices outside the Java int range must fault via
+   * {@code Math.toIntExact} (no silent {@code l2i}). Covers {@code newArray#}
+   * with {@code 4294967299#} and an index of {@code 2^32+1}.
+   */
+  private static void arrayOutOfIntExact() {
+    Primops.Spec neu = Primops.spec("newArray#");
+    try {
+      emitAndRunNewArray(neu, 4294967299L, "init");
+      check("AR-7: newArray# 4294967299# faults", false, "no throw");
+    } catch (ArithmeticException e) {
+      check("AR-7: newArray# 4294967299# faults", true, e.toString());
+    } catch (Throwable t) {
+      Throwable c = rootCause(t);
+      check("AR-7: newArray# 4294967299# faults",
+          c instanceof ArithmeticException, String.valueOf(c));
+    }
+
+    Primops.Spec rd = Primops.spec("readArray#");
+    ghcjvm.rts.HsArray arr = ghcjvm.rts.HsArray.newFilled(2, "z");
+    long badIx = (1L << 32) + 1L;
+    try {
+      emitAndRunReadArray(rd, arr, badIx);
+      check("AR-7: index 2^32+1 faults", false, "no throw");
+    } catch (ArithmeticException e) {
+      check("AR-7: index 2^32+1 faults", true, e.toString());
+    } catch (Throwable t) {
+      Throwable c = rootCause(t);
+      check("AR-7: index 2^32+1 faults",
+          c instanceof ArithmeticException, String.valueOf(c));
+    }
+
+    // In-range still works (positive control).
+    try {
+      Object got = emitAndRunNewArray(neu, 3L, "ok");
+      check("AR-7: newArray# 3# admits",
+          got instanceof ghcjvm.rts.HsArray
+              && ((ghcjvm.rts.HsArray) got).length() == 3
+              && "ok".equals(((ghcjvm.rts.HsArray) got).read(0)),
+          String.valueOf(got));
+    } catch (Throwable t) {
+      check("AR-7: newArray# 3# admits", false, rootCause(t).toString());
+    }
+  }
+
+  private static Throwable rootCause(Throwable t) {
+    Throwable c = t;
+    while (c.getCause() != null && c.getCause() != c) {
+      c = c.getCause();
+    }
+    return c;
+  }
+
+  private static Object emitAndRunNewArray(Primops.Spec neu, long n, Object init)
+      throws Throwable {
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler.ArrNewExactStub");
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ClassDesc.of("java.lang.Object"),
+        ClassDesc.ofDescriptor("J"),
+        ClassDesc.of("java.lang.Object"));
+    byte[] bytes = ClassFile.of().build(cd, (ClassBuilder clb) -> {
+      clb.withMethodBody("mk", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+        // a[0]=long slot 0, a[1]=ref slot 2 (long takes 2 slots)
+        neu.emitter().emit(cb, new int[] {0, 2}, new int[] {3});
+        cb.aload(3);
+        cb.areturn();
+      });
+    });
+    MethodHandles.Lookup lookup = MethodHandles.lookup()
+        .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+    return lookup.findStatic(lookup.lookupClass(), "mk",
+            java.lang.invoke.MethodType.methodType(Object.class, long.class, Object.class))
+        .invoke(n, init);
+  }
+
+  private static Object emitAndRunReadArray(Primops.Spec rd, Object arr, long ix)
+      throws Throwable {
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler.ArrReadExactStub");
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ClassDesc.of("java.lang.Object"),
+        ClassDesc.of("java.lang.Object"),
+        ClassDesc.ofDescriptor("J"));
+    byte[] bytes = ClassFile.of().build(cd, (ClassBuilder clb) -> {
+      clb.withMethodBody("rd", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+        // a[0]=ref slot 0, a[1]=long slot 1
+        rd.emitter().emit(cb, new int[] {0, 1}, new int[] {3});
+        cb.aload(3);
+        cb.areturn();
+      });
+    });
+    MethodHandles.Lookup lookup = MethodHandles.lookup()
+        .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+    return lookup.findStatic(lookup.lookupClass(), "rd",
+            java.lang.invoke.MethodType.methodType(Object.class, Object.class, long.class))
+        .invoke(arr, ix);
+  }
+
+  /**
+   * Cross-check: Array-family Spec arity/results agree with table.jsonl under
+   * the saturation rule (same as exception family / X10R-1).
+   */
+  private static void arrayFamilyMatchesTable() {
+    Path table = Path.of("primops/generated/table.jsonl");
+    if (!Files.isRegularFile(table)) {
+      table = Path.of("../primops/generated/table.jsonl");
+    }
+    if (!Files.isRegularFile(table)) {
+      check("array table cross-check: table.jsonl present", false, "missing");
+      return;
+    }
+    Set<String> want = Set.of(
+        "newArray#", "readArray#", "writeArray#",
+        "newSmallArray#", "readSmallArray#", "writeSmallArray#",
+        "copyMutableArray#", "copySmallMutableArray#",
+        "unsafeFreezeArray#", "unsafeFreezeSmallArray#",
+        "freezeArray#", "freezeSmallArray#",
+        "cloneMutableArray#", "cloneSmallMutableArray#",
+        "casArray#", "casSmallArray#",
+        "indexArray#", "indexSmallArray#");
+    Set<String> seen = new HashSet<>();
+    try {
+      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
+        String name = jsonStringField(line, "name");
+        if (name == null || !want.contains(name) || seen.contains(name)) {
+          continue;
+        }
+        // Skip vector ByteArray indexArray#/readArray# rows (different reps).
+        List<String> ops = jsonStringArrayField(line, "operand_reps");
+        List<String> res = jsonStringArrayField(line, "result_reps");
+        if (ops == null || res == null) {
+          check("array table×Spec: " + name + " parse", false, "missing arrays");
+          continue;
+        }
+        if (ops.stream().anyMatch(r -> r.contains("ByteArray") || r.equals("VECTOR"))
+            || res.stream().anyMatch(r -> r.equals("VECTOR"))) {
+          continue;
+        }
+        seen.add(name);
+        int[] call = stgCallArity(ops, res);
+        Primops.Spec s = Primops.spec(name);
+        check("array table×Spec: " + name + " arity",
+            s.arity() == call[0],
+            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
+        check("array table×Spec: " + name + " results",
+            s.results() == call[1],
+            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
+      }
+      check("array table×Spec: all array names present in TABLE",
+          seen.containsAll(want), "seen=" + seen);
+    } catch (Exception e) {
+      check("array table cross-check", false, e.toString());
+    }
   }
 
   /**
