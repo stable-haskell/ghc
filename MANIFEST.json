@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10078,
+  "file_count": 10087,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 22267,
-      "sha256": "ccfeb2ffa6c2e7cd107f61463dd7f8e3dbb924a228bda9fb93d9f1c38591897f"
+      "bytes": 22543,
+      "sha256": "0f9a79038b1507395ee9ad4df5e9d38f16b5edb32ac373eadbce48435567c56b"
     },
     {
       "path": "README.md",
@@ -618,6 +618,11 @@
       "path": "docs/progress/index.html",
       "bytes": 174944,
       "sha256": "6d676d806ebea1b744ba7de385b57ff2610291f6b463121f0357a81eedd081d5"
+    },
+    {
+      "path": "docs/research/0013-amendment-proposal-pap-recursive-group-release-fence.md",
+      "bytes": 2304,
+      "sha256": "e2b681a6a84cf34fb1ace1e26ff4d131c69f7300a55e912c8eadad1f037af6f3"
     },
     {
       "path": "docs/research/ARCHITECTURE-MAP-2026-09-16.md",
@@ -2171,8 +2176,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 84538,
-      "sha256": "e337421156153888b35c2a2018be712160347169b07c57cc4ef5235be77b5e37"
+      "bytes": 84836,
+      "sha256": "d898b16f4ef1c6e898b3b0cb0654c3c3e7e92391f54d31304f9d060b2e10265d"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -2356,8 +2361,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
-      "bytes": 6022,
-      "sha256": "52e76b809d77bcf65164ca08c4b4343fd61bd2a1ddca34452f56f57195043903"
+      "bytes": 7085,
+      "sha256": "6c222eae13676ccf35989880b5f88027fb43995c03605879832cb707ef550109"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ProfileFrame.java",
@@ -2453,6 +2458,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/MemCheck.java",
       "bytes": 5593,
       "sha256": "009bd4126f6dcf64fccf392f2557871b6fa6aab7e3632f0fa9a971edd4469e4d"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java",
+      "bytes": 1453,
+      "sha256": "ebb5ddf1e678d7210454d6a7ea74276807b6bfaba99ae7ddf6e66c269dba65eb"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SchedCheck.java",
@@ -2565,6 +2575,11 @@
       "sha256": "fc92478bd8d4ab40af3a7f3bbe7eefd082e8f9d5f367e642df8b13e0e9067860"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-branch-independent-review/REVIEW.md",
+      "bytes": 41247,
+      "sha256": "f7d09e74e523c7786fde356b666e0cf478111d22fa1ae5de412a944b3e23d6c8"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
       "bytes": 1994,
       "sha256": "cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b"
@@ -2635,9 +2650,29 @@
       "sha256": "8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/CAPTURE-TRANSCRIPT.md",
+      "bytes": 3554,
+      "sha256": "2c620998d85b0d9fd0c054c1190197df17194d357838237c280cf773d505723c"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/NOTES.md",
-      "bytes": 938,
-      "sha256": "c6e9177c2d20b1eaab38844b1b0766f965b84d359c909b9f00033d9d92e25120"
+      "bytes": 1230,
+      "sha256": "2c7d2e7d502e4be3dabe740bf7774873e0db810bea809e4e6fa4ab6c292ae13c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/ARGS",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/Main.hs",
+      "bytes": 335,
+      "sha256": "056b8725422f75d9640e66acd2d62e0d95c6b7c3f8221e132927957a3ad323ec"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/R3RecFun/R3RecFun.hs",
+      "bytes": 561,
+      "sha256": "f869621042a08ff1d2fafbd252fbe91112ad90fcc6276c207bef300f0825c0c0"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/ARGS",
@@ -2651,18 +2686,28 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/corpus/RecMutCapture/RecMutCapture.hs",
-      "bytes": 523,
-      "sha256": "297a32e622a331c06b997f3d9114a4c7d961ee802fbbe4a7fc5a14bc59039336"
+      "bytes": 603,
+      "sha256": "0a4db3735e479ecc74ae08c0630328a869432aeeba370ca7818e841af0600e55"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/R3RecFun-O0.out",
+      "bytes": 3,
+      "sha256": "90d7ec0f0acef104d8b6252794295f661a0149634868d02a1ae0c358099638f5"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/R3RecFun-O1.out",
+      "bytes": 3,
+      "sha256": "90d7ec0f0acef104d8b6252794295f661a0149634868d02a1ae0c358099638f5"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O0.out",
-      "bytes": 2,
-      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/expected/RecMutCapture-O1.out",
-      "bytes": 2,
-      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+      "bytes": 3,
+      "sha256": "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-cg1/fixed-pass.txt",
@@ -2721,8 +2766,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt",
-      "bytes": 1334,
-      "sha256": "c96a404c67dfae6565b7957211335611f90499faacd29d501186b8ef43992970"
+      "bytes": 1853,
+      "sha256": "39e46ecf2047387f0e2b7b4a78f0a9e99251a1d984d35b53bc30371c3b59f88b"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in3/fixed-pass.txt",
@@ -2731,8 +2776,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in3/parent-fail.txt",
-      "bytes": 1466,
-      "sha256": "906024ec19c9edd98703dd8b3c80bca5b484b15d5bd82dccebc8e8595c6b2499"
+      "bytes": 1375,
+      "sha256": "4086c624b22b22aa3ed83c84a9dfeaaa07d028d7b99c087bc68b98c6ab35a668"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -47861,8 +47906,8 @@
     },
     {
       "path": "scripts/cache_gcroots.py",
-      "bytes": 8465,
-      "sha256": "2f47932697b18afdc71e85473c52e70ea27be4735ff620727060df0d4dc4d197"
+      "bytes": 10780,
+      "sha256": "9d69581ab391df03f4e78272957996c7c5d1dd3dc7083d7e218a20287cb9e60d"
     },
     {
       "path": "scripts/compare_spike_artifacts.py",
@@ -48011,8 +48056,8 @@
     },
     {
       "path": "scripts/procgroup.py",
-      "bytes": 4455,
-      "sha256": "c0d5704e0fb7d54ad2e0cdff84fe359c1373791afd0ba911b2837c1e7bdf8f37"
+      "bytes": 5923,
+      "sha256": "454b17829f7e2aec049bd3136e16e57225cfa0d6f42f6bcfb0c3907ab3870f94"
     },
     {
       "path": "scripts/resources.py",
@@ -48041,8 +48086,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 7353,
-      "sha256": "3a110a694a10bdee10857fef45d115a703c77320dfbc0b4cf7bc522a864dd728"
+      "bytes": 7638,
+      "sha256": "227a1f4e6162d6f1f788455b7af6e75f9004a46760fc264bc790607a578685ff"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
@@ -48841,8 +48886,8 @@
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
-      "bytes": 4838,
-      "sha256": "1e5125bf733d4d3ec0615af56e14c6d3dc91046376879da351c59a9522394eda"
+      "bytes": 7403,
+      "sha256": "d4f1de846d740a709f911b4e22da18c504f3f4c93291a0e5f64c041ce22e1f4a"
     },
     {
       "path": "tests/foundation/test_compare_spike_artifacts.py",
@@ -48946,8 +48991,8 @@
     },
     {
       "path": "tests/foundation/test_procgroup.py",
-      "bytes": 6492,
-      "sha256": "62fbe0866412ceb6576975f3f07a74ce76d810339afb355a0ffcf7ce7a90fb61"
+      "bytes": 7325,
+      "sha256": "fef40e1dc2665b49278f91ee56e5bfad05eea27e2070e0d38f36cf900feb5911"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
@@ -48991,8 +49036,8 @@
     },
     {
       "path": "tests/goal0000/test_cg1_rec_mut_capture.py",
-      "bytes": 3161,
-      "sha256": "9da05a6678ab7bcdd1f843f7726dcbb4ee0e4ea73276c1cbe46431d2cf02d442"
+      "bytes": 6055,
+      "sha256": "cd1b3431ae6d48368e9d4c8526e7efbab65cda681ddf9716d0612f7806d20a90"
     },
     {
       "path": "tests/goal0005/SandboxProbe.java",
