@@ -36,31 +36,31 @@ Measured on 2026-09-21 against `master` `4230ecb0` unless a branch tip is named.
 
 ## D2. Activate the wait/wake remediation, and which protocol option
 
-**Question.** After the design review of revision 2, do you activate the draft remediation goal, and which protocol option does it implement? Revision 1 listed three options. Revision 2 records a fourth and still chooses none.
+**Question.** The second design review of revision 2 has returned, and revision 3 records the rules it required. Do you activate the draft, and which of the two remaining shapes does it implement? This brief does not choose.
 
-**Options.**
+**Options.** Both of the following are a reviewer's input, labelled as such. Option 1 is withdrawn by its author. Option 3 is not a candidate.
 
-1. Activate on option 1 (one lock per shared object, one CAS on the fiber wait word), with the enumerated cancel-race gate as a precondition.
-2. Activate on option 2 (one RTS lock for every shared object).
+1. Reviewer 1's input. Keep the ownership model. Implement under Option 2 first (one RTS lock). Record Option 4 as the target. One `postToOwner` funnel. Defer lock granularity to Goal 0018. That reviewer's own strongest objection: a global lock hides JMM problems.
+2. Reviewer 2's input. Keep the ownership model. Use Option 4's fiber rules from day one (one owning capability per fiber; cross-capability effects by message). Use Option 2's single lock only as the first implementation of the object locks. That reviewer's own strongest objection: every failed round failed by adding mechanism, and an inbox adds five new surfaces that fix zero ledger defects.
 3. Do not activate. Leave the draft unregistered.
 
-**Consequences.**
+**What each choice costs.**
 
-1. Matches ADR 0013 §1's demand to name the guard. The note's own objection stands: a timer token that is consumed and never checked is the R3-4/R3-6 failure mode again, unless the four cancel races are in the gate first.
-2. Easiest to get right, and it serializes every capability on every take, put, and timer tick.
-3. The stop stays in force. No RTS concurrency patch is authorized. Goals 0008–0010 stay unrepaired.
+1. The two rules that change the state machine — a fiber that is `BLOCKED` but already unlinked, and the obligation when `cancel` returns `lost` — are invisible under Option 2. A later move to Option 4 re-derives invariant 2 and re-audits every cancel path. Ledger row RC-4 says a global lock is not accepted as the publication proof, and Goal 0009 AC5 says the same thing in the goal's words ("without Java monitor behavior becoming an accidental public guarantee"). Option 2 alone cannot satisfy that row. Activating it requires a written decision about RC-4 before activation, not after a harness fails to fail. What you gain is that the JMM half of today's defects is deleted, and no inbox is built yet.
+2. The inbox is specified in revision 3 (drain point, FIFO append, migration forward, `DONE` target, shutdown, scheduler-root classification) and still has to be built: message allocation, message lifetime, the drain point against INV-STACK-003, migration forwarding, and shutdown. Those five surfaces fix none of the ledger defects on master. What you gain is that the state machine the harness is written against is the one Option 4 actually has, and RC-4 stays a real proof obligation instead of a row that must be struck.
+3. The stop stays in force. No RTS concurrency patch is authorized. Goals 0008–0010 stay unrepaired. Neither reviewer's objection is paid, and neither is discharged.
 
 **Evidence.**
 
-- FACT. Options note: `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md` on `agent/grok/0010-wait-protocol-design` tip `ef9cdc3c`. Status is "options only".
-- FACT. Draft goal `goals/DRAFT-wait-wake-ownership.md` on that branch is not in `goals/INDEX.md` or `state/goal-state.json` (those files are unchanged from `master` on that branch).
-- FACT. An adversarial review of revision 1 has returned. It is `oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/REVIEW.md`, committed unchanged on `agent/grok/0010-wait-protocol-design` at `8db72950`. Verdict: acceptable after revisions as a problem statement; not acceptable as a basis for choosing Option 1 as specified.
-- FACT. Revision 2 of the note is `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r2.md`. Revision 2 of the draft is `goals/DRAFT-wait-wake-ownership-r2.md`. Both are on that same commit. Revision 1 of each file is unchanged. Revision 2 chooses nothing. It records Option 4 (owner capability plus messages) and the reviewer's recommendation as input, not as a decision.
-- FACT. A second design review of revision 2 has not yet run. This brief does not select an option.
+- FACT. Revision 1 review: `oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review/REVIEW.md`, committed on `agent/grok/0010-wait-protocol-design` at `8db72950`. Verdict: not a basis for choosing Option 1 as specified. Revision 1 of the note and of the draft are unchanged on that branch.
+- FACT. Second review: `oracle/0010/evidence/2026-09-21-wait-protocol-design-independent-review-r2/REVIEW.md`, committed unchanged at `dd1d3865990f80108929d630f71feeb5023eb614`. Verdict: ready after minor revisions. The option choice is ready; activation was not, until those revisions landed.
+- FACT. Revision 3 of the note is `oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r3.md`. Revision 3 of the draft is `goals/DRAFT-wait-wake-ownership-r3.md`. Same commit. Revision 2 of each file is unchanged. Revision 3 chooses nothing. It records both recommendations above as input.
+- FACT. The review's models (real threads, sources under that review directory): value conservation holds for the corrected link-under-the-lock and payload-before-release rules (8000 hand-offs, zero null, duplicate, lost, or stranded). `inv2` (BLOCKED but already unlinked) is zero on every Option 2 row and on every Option 4 row without a canceller, and non-zero on every Option 4 row with a canceller. `OPT2_PLAIN`, the same protocol with the ordering removed, matched Option 2 on those conservation counters. Cancelling after `lost` destroyed 48 values over 6000 puts; not cancelling destroyed 0.
+- FACT. The draft is still not in `goals/INDEX.md` or `state/goal-state.json`.
 
-**Recommendation.** Do not activate in this commit. The earlier sentence that preferred option 1 if the review did not reject it is withdrawn: the review did reject option 1 as specified. The default remains: do not activate until the second review of revision 2 is pasted and you choose an option.
+**Recommendation.** No choice. Do not activate in this commit. Both positions are input from the reviewers. The operator picks one, or picks neither.
 
-**Blocked until then.** Every edit under `jvm/rts` that parks or wakes a fiber. A repair4 branch. Registration of the draft goal.
+**Blocked until then.** Every edit under `jvm/rts` that parks or wakes a fiber. A repair4 branch. Registration of the draft goal. If the pick is reviewer 1's, also blocked until RC-4 is decided in writing. If the pick is reviewer 2's, the first harness commit is blocked until its author has re-read WE-5 and WE-11, which the draft's pre-execution gate already says.
 
 ---
 
