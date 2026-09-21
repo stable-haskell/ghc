@@ -1,0 +1,16 @@
+test_runner_uses_procgroup_and_sanitized_env (__main__.RunSpikeGatesTests)
+IN-2 / IF-7: child env from spike_env must not carry credentials. ... ERROR
+
+======================================================================
+ERROR: test_runner_uses_procgroup_and_sanitized_env (__main__.RunSpikeGatesTests)
+IN-2 / IF-7: child env from spike_env must not carry credentials.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/foundation/test_run_spike_gates.py", line 102, in test_runner_uses_procgroup_and_sanitized_env
+    env = self.mod.spike_env(dest)
+AttributeError: module 'rsg' has no attribute 'spike_env'
+
+----------------------------------------------------------------------
+Ran 1 test in 0.010s
+
+FAILED (errors=1)

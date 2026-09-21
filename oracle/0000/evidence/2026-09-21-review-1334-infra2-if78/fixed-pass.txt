@@ -1,0 +1,22 @@
+test_every_tracked_spike_has_a_named_gate_target (__main__.RunSpikeGatesTests)
+A spike whose gate is not NAMED would have its target guessed. ... ok
+test_gate_target_refuses_an_unnamed_spike (__main__.RunSpikeGatesTests) ... ok
+test_gate_target_refuses_when_the_named_target_is_absent (__main__.RunSpikeGatesTests)
+Naming a target the Makefile does not declare must fail loudly. ... ok
+test_missing_makefile_is_a_failure_not_a_silent_zero (__main__.RunSpikeGatesTests) ... ok
+test_reachability_gate_is_verify_not_check (__main__.RunSpikeGatesTests)
+`verify` carries negative, crosscheck, crosscheck-control and mutants. ... ok
+test_runner_asserts_the_tracked_spikes_actually_ran (__main__.RunSpikeGatesTests) ... ok
+test_runner_clears_its_scratch_tree (__main__.RunSpikeGatesTests)
+A spike that stops emitting an artifact must not pass on a stale copy. ... ok
+test_runner_uses_procgroup_and_sanitized_env (__main__.RunSpikeGatesTests)
+IN-2 / IF-7: child env from spike_env must not carry credentials. ... ok
+test_sleeping_spike_fails_the_timeout (__main__.RunSpikeGatesTests) ... == spikes/classfile/ (check) artifacts->/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp3zyfeb4p/scratch/classfile timeout=1s
+sleep 30
+SPIKE GATE FAILED: spikes/classfile/ (check) TimeoutExpired(['make', '-C', '/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmp3zyfeb4p/spikes/classfile', 'check'], 0.9999606249999999)
+ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.044s
+
+OK

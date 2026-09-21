@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10062,
+  "file_count": 10065,
   "files": [
     {
       "path": ".envrc",
@@ -2643,6 +2643,21 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt",
       "bytes": 756,
       "sha256": "aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/NOTES.md",
+      "bytes": 543,
+      "sha256": "ae71faef9692653030157910d798b05f25a8ac93a332114e7a9849a8f7f6c700"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/fixed-pass.txt",
+      "bytes": 1506,
+      "sha256": "b037dcc46d065bb2e6cf54b44d20ac692553d4660af1bf576482664fca606980"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/parent-fail.txt",
+      "bytes": 852,
+      "sha256": "df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -48876,8 +48891,8 @@
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
-      "bytes": 5295,
-      "sha256": "680e1cfbea47f057f10fb83b655f0ce99ad3d94abf1555932aca3bcc020c7c4c"
+      "bytes": 6922,
+      "sha256": "a0c053d58ae683ebda87ac481d131ee041fec4596959f3aab9d450d4992428b7"
     },
     {
       "path": "tests/foundation/test_runner.py",

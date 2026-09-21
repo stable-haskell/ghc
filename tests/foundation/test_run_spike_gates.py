@@ -82,12 +82,53 @@ class RunSpikeGatesTests(unittest.TestCase):
                       "reporting a pass requires knowing the spikes ran")
 
     def test_runner_uses_procgroup_and_sanitized_env(self):
-        """IN-2: spike makes must be timed, process-grouped, and credential-free."""
-        src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
-        self.assertIn("procgroup", src)
-        self.assertIn("sanitize_env", src)
-        self.assertNotIn("os.environ.copy()", src)
-        self.assertNotIn("subprocess.run(cmd", src)
+        """IN-2 / IF-7: child env from spike_env must not carry credentials."""
+        import os
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "art"
+            dest.mkdir()
+            # Poison the parent process environment; spike_env must strip it.
+            poisoned = dict(os.environ)
+            poisoned["GITHUB_TOKEN"] = "should-not-reach-child"
+            poisoned["SSH_AUTH_SOCK"] = "/tmp/fake-agent.sock"
+            old = dict(os.environ)
+            try:
+                os.environ.clear()
+                os.environ.update(poisoned)
+                env = self.mod.spike_env(dest)
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertNotIn("GITHUB_TOKEN", env)
+            self.assertNotIn("SSH_AUTH_SOCK", env)
+            self.assertEqual(env.get("SPIKE_ARTIFACT_DIR"), str(dest.resolve()))
+            # Observe the env a real child receives (not a source-text grep).
+            probe = (
+                "import os, sys\n"
+                "bad = [k for k in ('GITHUB_TOKEN', 'SSH_AUTH_SOCK') if k in os.environ]\n"
+                "sys.exit(0 if not bad else 1)\n"
+            )
+            r = subprocess.run(
+                [sys.executable, "-c", probe],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(
+                r.returncode,
+                0,
+                f"child saw credentials: stdout={r.stdout!r} stderr={r.stderr!r}",
+            )
+            # run_one must go through procgroup (timeout path covered separately).
+            src = (ROOT / "scripts" / "run_spike_gates.py").read_text(encoding="utf-8")
+            self.assertIn("procgroup", src)
+            self.assertNotIn("os.environ.copy()", src)
+            self.assertNotIn("subprocess.run(cmd", src)
 
     def test_sleeping_spike_fails_the_timeout(self):
         import tempfile

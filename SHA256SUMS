@@ -526,6 +526,9 @@ bdeac931b43d898cbce874bb7782921c0dc7947f2f0f9bb5132719385736bc22  oracle/0000/ev
 8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt
 9d2a396f8319e2bdf902f2235ff92c386deca0a5c4ee7867dc37c082c9184c74  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md
 aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6  oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt
+ae71faef9692653030157910d798b05f25a8ac93a332114e7a9849a8f7f6c700  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/NOTES.md
+b037dcc46d065bb2e6cf54b44d20ac692553d4660af1bf576482664fca606980  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/fixed-pass.txt
+df29aa93af36c6a5ea98cbc122dd2e2f62a378bd0bb85ad987f45ced587c0779  oracle/0000/evidence/2026-09-21-review-1334-infra2-if78/parent-fail.txt
 1a4518b1dad40c11408bd13ed30bc6ef0f96ca5195cc686df84fa18d1b73532e  oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md
 c87924cb04d04f7b48b56c8f68f062678d3c198419bd2ea94f2037c096fe7306  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt
 c96a404c67dfae6565b7957211335611f90499faacd29d501186b8ef43992970  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt
@@ -9772,7 +9775,7 @@ e66831045ce71ee406cbae03aba788d7ef454ea70a0cb21e797a62daccada505  tests/foundati
 734a96709948943bdd5d9e4517f6d5e31530e4315bb0f1c8226376123508e244  tests/foundation/test_oracle.py
 12a4c61e6edcb47b4749815c8982f99d006569235e64a297e563a70633cea41f  tests/foundation/test_pinned_runner_digests_track_the_tree.py
 62fbe0866412ceb6576975f3f07a74ce76d810339afb355a0ffcf7ce7a90fb61  tests/foundation/test_procgroup.py
-680e1cfbea47f057f10fb83b655f0ce99ad3d94abf1555932aca3bcc020c7c4c  tests/foundation/test_run_spike_gates.py
+a0c053d58ae683ebda87ac481d131ee041fec4596959f3aab9d450d4992428b7  tests/foundation/test_run_spike_gates.py
 d07e066390d621f7e0d9128fb102e6c90bcc89b6b3defdd24ce37ea75b2aeaaa  tests/foundation/test_runner.py
 3ebc7297bc1666b58a57eba7ba4595d059f377eb718318d3bdece62b50ab16fa  tests/foundation/test_spdx_headers.py
 1bd90f2a7fc2d815cc370b3a1dc4cae4c2e0bff41f7e66b34793b96d6755a4ff  tests/foundation/test_supervisor.py
