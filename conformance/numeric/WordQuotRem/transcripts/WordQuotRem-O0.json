@@ -1,6 +1,6 @@
 {
   "args": "0",
-  "captured_at": "2026-09-23T04:35:38Z",
+  "captured_at": "2026-09-23T05:28:54Z",
   "case": "numeric/WordQuotRem",
   "command": [
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
@@ -27,6 +27,6 @@
   "owner_goal": "w1.16",
   "rts": "threaded",
   "runtime_flags": [],
-  "sha256": "ceed37f08e800c38870bfbadaaccee1697711d03552dd0743d9d01a7160eb167",
+  "sha256": "14f1b483986247485e695744f1a7a3f2dbf6192cc04d42b8e32470290160b4ea",
   "target": "conformance/numeric/WordQuotRem/expected/WordQuotRem-O0.out"
 }
