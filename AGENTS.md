@@ -104,7 +104,12 @@ The active goal narrows scope but may not silently weaken an invariant or accept
 
 ## Multi-agent policy
 
-- Maximum default concurrency: two write agents plus one read-only reviewer.
+- Under accepted ADR 0014 (operator D9, 2026-09-22): up to **six** write agents and
+  uncapped read-only agents; up to **three** pre-reviewers before a tip is reported
+  READY. Several goals may be `active` at once. Never parallelise across an
+  **unfrozen** interface. Two-tier gates; per-module manifests and review clocks;
+  one lease file per run. WP branches do not commit `MANIFEST.json` /
+  `SHA256SUMS` (governor refreshes at integration).
 - Every subagent receives a fresh context, isolated worktree, structured task manifest, file allowlist, protected-path denylist, budget, and required report schema.
 - No subagent may merge, rebase `master`, push, change goal criteria, edit accepted ADRs, alter oracle expectations, or mark itself accepted.
 - No recursive subagent spawning by delegated agents.

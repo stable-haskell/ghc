@@ -26,19 +26,27 @@ if args.list:
         print(f"{g['id']:<6} {g['status']:<12} {deps:<20} {g['title']}{blocked_reason}")
 else:
     active = [g for g in state["goals"] if g["status"] == "active"]
+    # ADR 0014: several goals may be active. Prefer state["active_goal"] when it
+    # names one of them; otherwise the lowest id.
+    preferred = state.get("active_goal")
     if active:
-        if len(active) != 1:
-            raise SystemExit("invalid state: more than one active goal")
-        g = active[0]
-        print(f"ACTIVE {g['id']} {g['goal_file']}\nPROMPT {g['prompt_file']}")
+        if preferred and any(g["id"] == preferred for g in active):
+            g = next(g for g in active if g["id"] == preferred)
+        else:
+            g = sorted(active, key=lambda x: x["id"])[0]
+        extras = [a["id"] for a in active if a["id"] != g["id"]]
+        extra = f"\nALSO_ACTIVE {' '.join(extras)}" if extras else ""
+        print(f"ACTIVE {g['id']} {g['goal_file']}\nPROMPT {g['prompt_file']}{extra}")
     else:
         ready = [g for g in state["goals"] if g["status"] == "ready" and deps_complete(g)]
         if not ready:
-            # Also show a blocked item whose deps are complete but status wasn't advanced.
             latent = [g for g in state["goals"] if g["status"] == "blocked" and deps_complete(g)]
             if latent:
                 g = latent[0]
-                raise SystemExit(f"no ready goal; dependency-satisfied goal {g['id']} remains blocked and requires a reviewed state transition")
+                raise SystemExit(
+                    f"no ready goal; dependency-satisfied goal {g['id']} remains "
+                    "blocked and requires a reviewed state transition"
+                )
             print("No dependency-satisfied goal is ready.")
         else:
             g = sorted(ready, key=lambda x: x["id"])[0]

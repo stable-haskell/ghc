@@ -145,6 +145,8 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
+> **Evidence owed (D1 / 2026-09-22):** Exception delivery and stack-frame behaviour under Goal 0023 ownership + one-lock must be re-proven where 0023 changes interleaving. Differential evidence for exception primops is owed to Goal 0024. Prior signing remains historically complete.
+
 **Status: complete.** Nine of nine criteria met at the signing pin `5d139ba4`
 (tree `7e1f8d2217aa5d8a8c67d634886820b53fdbcd72`). Authoritative evidence is
 `oracle/0007/AC-STATUS.md`. The green gate is

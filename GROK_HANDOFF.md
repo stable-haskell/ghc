@@ -35,7 +35,7 @@ For every goal:
 
 ## Parallelism rules
 
-- Maximum: two write-capable subagents and one read-only reviewer at once.
+- Maximum (ADR 0014 / D9): six write-capable subagents; read-only uncapped; up to three pre-reviewers before READY. Never parallelise across an unfrozen interface.
 - Maximum: one GHC/Hadrian build, full Nix build, full testsuite run, or native-package build at once unless Goal 0000 proves the machine budget supports more.
 - Never let two agents edit the same path or schema version concurrently.
 - Never parallelize goals with a dependency relationship.

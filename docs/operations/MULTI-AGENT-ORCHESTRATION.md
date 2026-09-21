@@ -35,21 +35,25 @@ Read-only. It inspects pinned primary sources and repository code, returning a s
 
 ## 2. Concurrency limits
 
-Default maximum:
+Default maximum under accepted **ADR 0014** (operator D9, 2026-09-22):
 
 ```text
-2 write-capable subagents
-1 read-only reviewer/researcher
-1 expensive build/test job
+6 write-capable subagents (file-disjoint work packages)
+uncapped read-only reviewer/researcher/drafter agents
+3 pre-review readers before a tip is reported READY
+1 expensive build/test job (full gate), behind a gate lease
 ```
+
+Never parallelise across an **unfrozen** interface. Several goals may be active
+at once. Module gates may run in parallel; the full gate does not.
 
 The governor must serialize work when:
 
 - files overlap;
-- schema/ABI versions are shared;
+- schema/ABI versions are shared or unfrozen;
 - one slice consumes another’s uncommitted interface;
 - a full GHC/Hadrian, Nix, native-platform, or testsuite job would contend for the same machine budget;
-- the active goal marks a path coordinator-only.
+- a path is coordinator-only (`goals/`, `state/`, `docs/adr/`, Makefile, Fiber/Dispatcher/Abi/Info, Spec/Codegen ABI core, JSTG spec/schema).
 
 No delegated subagent may spawn another agent. One level of delegation can be enabled only by an explicit goal amendment with accounting and a hard descendant cap.
 

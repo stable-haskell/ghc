@@ -144,6 +144,8 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
+> **Evidence owed (D1 / 2026-09-22):** Asynchronous exception delivery and masking under Goal 0023 ownership + one-lock must be re-proven. Differential corpus for throwTo-relevant outcomes is owed to Goal 0024 (WE-18 deferral remains visible). Prior signing remains historically complete.
+
 **Status: complete.** Nine of nine criteria met at the signing pin `d9158387`
 (tree `327b720486c16732483bdd385f5149619afcdb88`). Authoritative evidence is
 `oracle/0008/AC-STATUS.md`. The green gate is

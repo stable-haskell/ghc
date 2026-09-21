@@ -12,9 +12,9 @@
 | [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | complete | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
 | [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | complete | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
 | [0009](./0009-scheduler-capabilities-mvars-throwto.md) | complete | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
-| [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | complete | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
-| [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | active | 0010 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
-| [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |
+| [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | active | 0009, 0023 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads (signing `9060cffe` void) |
+| [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | active | 0010, 0024 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
+| [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011, 0023, 0024 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |
 | [0013](./0013-primop-completeness-and-boot-libraries.md) | blocked | 0012 | Complete the Selected Primop Surface and Bootstrap GHC Boot Libraries |
 | [0014](./0014-template-haskell-interpreter-ghci.md) | blocked | 0013 | Implement Template Haskell Worker, Interpreter Services, and GHCi Profile |
 | [0015](./0015-ffi-and-native-platform-profiles.md) | blocked | 0013 | Implement Ordinary C FFI and Native Platform Profiles |
@@ -25,3 +25,5 @@
 | [0020](./0020-native-ghc-reproducible-oracle-provenance.md) | complete | 0000 | Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain |
 | [0021](./0021-stranded-defect-repair.md) | complete | 0000 | Repair the Stranded Defects That Deadlock the Goal Chain |
 | [0022](./0022-executable-jstg-and-dispatcher-kernel.md) | complete | 0002, 0003, 0004, 0021 | Export Executable JSTG v2 and Run It on a Dispatcher Kernel |
+| [0023](./0023-unify-rts-wait-wake-ownership.md) | active | 0009 | Unify RTS wait/wake ownership (D2: Option 4 fiber rules + one object lock) |
+| [0024](./0024-primop-abi-block-resume-and-families.md) | active | 0009 | Primop calling ABI, BLOCK resume, generated table, and family corpora |

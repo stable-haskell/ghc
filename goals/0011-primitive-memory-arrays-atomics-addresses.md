@@ -4,7 +4,7 @@
 - **Mode:** RTS/primop implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0010
+- **Depends on:** Goal 0010; Goal 0024 (primop ABI / memory families)
 - **Phase:** Phase D — memory substrate
 - **Created:** 2026-08-20
 

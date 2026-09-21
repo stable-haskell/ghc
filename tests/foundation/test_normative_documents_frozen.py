@@ -105,6 +105,11 @@ NORMATIVE_FILES = (
     # 2026-09-20: Goal 0011 freeze and the goal itself, before activation.
     "docs/testing/GOAL-0011-FREEZE.md",
     "goals/0011-primitive-memory-arrays-atomics-addresses.md",
+    # 2026-09-22: Goals 0023/0024 freeze and goal files at wave-plan activation (W0.1).
+    "docs/testing/GOAL-0023-FREEZE.md",
+    "goals/0023-unify-rts-wait-wake-ownership.md",
+    "docs/testing/GOAL-0024-FREEZE.md",
+    "goals/0024-primop-abi-block-resume-and-families.md",
 )
 NORMATIVE_GLOB = "goals/0003-"
 
@@ -163,6 +168,8 @@ NORMATIVE_DOCS = {
     # (operator acceptance flips Status and freezes litmus seeds/N, then re-pins).
     # Was 7b53aa2087a164ba (proposed).
     "docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md": "255ecb1cf8060716",
+    # 2026-09-22: ADR 0014 parallel module work (operator D9), accepted at W0.1.
+    "docs/adr/0014-parallel-module-work.md": "d9d0e77e843c99da",
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
@@ -223,7 +230,9 @@ NORMATIVE_DOCS = {
     # criteria" section is byte-identical to activation (sha256 prefix
     # ce044f90678862ad, heading included, at c57a339d and here).
     # Was 55512b1c4bdebd2b (activation).
-    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "80a6e8f902cbbc54",
+    # 2026-09-22: W0.1 evidence-owed annotation (D1); AC section unchanged.
+    # Was 80a6e8f902cbbc54 (completion).
+    "goals/0006-lazy-closures-paps-blackholes-cafs.md": "3d003d1871d47eb4",
     # 2026-09-19: Goal 0007 freeze and interface map, before activation.
     # Was 14f8e2e4ac338fa3 (status ready). Activation re-pin: status line
     # only. Acceptance criteria byte-identical (sha256 prefix a44221554f79fea4,
@@ -235,7 +244,9 @@ NORMATIVE_DOCS = {
     # criteria" section is byte-identical to activation (sha256 prefix
     # a44221554f79fea4, heading included, at 12eeb84d and here).
     # Was daf31072d9ab7b8a (activation).
-    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "be2928e95f7d7d8a",
+    # 2026-09-22: W0.1 evidence-owed annotation (D1); AC section unchanged.
+    # Was be2928e95f7d7d8a (completion).
+    "goals/0007-explicit-stack-and-synchronous-exceptions.md": "7214f7b29922df55",
     # 2026-09-19: Goal 0008 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0008-FREEZE.md": "23a2e9e0df6e7eec",
@@ -248,7 +259,9 @@ NORMATIVE_DOCS = {
     # criteria" section is byte-identical to activation (sha256 prefix
     # c0a8b3d470c5d446, heading included, at ee862fe8 and here).
     # Was 8242cb3b81d9401b (activation).
-    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "bfe06bceee4a2aec",
+    # 2026-09-22: W0.1 evidence-owed annotation (D1); AC section unchanged.
+    # Was bfe06bceee4a2aec (completion).
+    "goals/0008-asynchronous-exceptions-and-stack-observability.md": "56481177ca5935e4",
     # 2026-09-20: Goal 0009 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0009-FREEZE.md": "6665b76c32570668",
@@ -261,7 +274,9 @@ NORMATIVE_DOCS = {
     # criteria" section is byte-identical to activation (sha256 prefix
     # 718efda269c5f8e4, heading included, at 849db06b and here).
     # Was 82b8f47527ffd397 (activation).
-    "goals/0009-scheduler-capabilities-mvars-throwto.md": "fd486b62a8ee2cc9",
+    # 2026-09-22: W0.1 evidence-owed annotation (D1); AC section unchanged.
+    # Was fd486b62a8ee2cc9 (completion).
+    "goals/0009-scheduler-capabilities-mvars-throwto.md": "d661eefe83141fc0",
     # 2026-09-20: Goal 0010 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0010-FREEZE.md": "905c3b20057c5f04",
@@ -272,7 +287,9 @@ NORMATIVE_DOCS = {
     # 2026-09-21: remediating reopen then re-sign completion. Status
     # active→complete and completion record only; AC section byte-identical
     # (sha256 prefix 18686a1b774463dc). Was e16aa6fc2bfcf400 (remediation active).
-    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "bb84ca2b922ba758",
+    # 2026-09-22: W0.1 void signing at 9060cffe (D1); status active; AC unchanged.
+    # Was bb84ca2b922ba758 (voided completion).
+    "goals/0010-stm-sparks-timers-nio-bound-threads.md": "719cbb2966ae7375",
     # 2026-09-20: Goal 0011 freeze, interface map, memorder inventory, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0011-FREEZE.md": "112ea4598093c0bc",
@@ -281,7 +298,14 @@ NORMATIVE_DOCS = {
     # 2026-09-21: parked ready after 0010 reopen (was active b83f6252c3ba2432).
     # 2026-09-21: activation re-pin after 0010 re-sign (status ready→active).
     # AC section byte-identical. Was f0a71acda2b80c95 (parked ready).
-    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b83f6252c3ba2432",
+    # 2026-09-22: W0.1 Depends-on line names Goal 0024 (D1/D3); AC unchanged.
+    # Was b83f6252c3ba2432 (activation).
+    "goals/0011-primitive-memory-arrays-atomics-addresses.md": "b4f35652e588ab01",
+    # 2026-09-22: Goals 0023/0024 freeze and goal files at W0.1 activation.
+    "docs/testing/GOAL-0023-FREEZE.md": "33ca81d663696d62",
+    "goals/0023-unify-rts-wait-wake-ownership.md": "26ed1091e40b2a53",
+    "docs/testing/GOAL-0024-FREEZE.md": "ee1f236af2a8caf1",
+    "goals/0024-primop-abi-block-resume-and-families.md": "846a7df9c50e517b",
     # Invalidating revisions 1 (+1a,1b, option-B outcome), 2 and 3,
     # operator-authorised 2026-09-07. Re-pinned deliberately: this line IS
     # the conscious diff the freeze table exists to require.

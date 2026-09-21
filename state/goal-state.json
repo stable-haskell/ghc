@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0011",
+  "active_goal": "0023",
   "goals": [
     {
       "id": "0000",
@@ -152,15 +152,17 @@
       "id": "0010",
       "slug": "stm-sparks-timers-nio-bound-threads",
       "title": "Implement STM, Sparks, Timers, NIO I/O, and Bound Threads",
-      "status": "complete",
+      "status": "active",
       "depends_on": [
-        "0009"
+        "0009",
+        "0023"
       ],
       "goal_file": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
       "prompt_file": "goal-prompts/0010-stm-sparks-timers-nio-bound-threads.goal",
-      "completion_commit": "9060cffe",
-      "artifact_manifest": "oracle/0010/AC-STATUS.md",
-      "updated_at": "2026-09-21"
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-22",
+      "signing_voided": "9060cffe"
     },
     {
       "id": "0011",
@@ -168,13 +170,14 @@
       "title": "Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles",
       "status": "active",
       "depends_on": [
-        "0010"
+        "0010",
+        "0024"
       ],
       "goal_file": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
       "prompt_file": "goal-prompts/0011-primitive-memory-arrays-atomics-addresses.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-09-21"
+      "updated_at": "2026-09-22"
     },
     {
       "id": "0012",
@@ -182,13 +185,15 @@
       "title": "Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection",
       "status": "blocked",
       "depends_on": [
-        "0011"
+        "0011",
+        "0023",
+        "0024"
       ],
       "goal_file": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
       "prompt_file": "goal-prompts/0012-semantic-reachability-weak-finalizers-deadlock.goal",
       "completion_commit": null,
       "artifact_manifest": null,
-      "updated_at": "2026-08-20"
+      "updated_at": "2026-09-22"
     },
     {
       "id": "0013",
@@ -334,6 +339,100 @@
       "completion_commit": "7751e09d",
       "artifact_manifest": "goals/0022-executable-jstg-and-dispatcher-kernel.md",
       "updated_at": "2026-09-14"
+    },
+    {
+      "id": "0023",
+      "slug": "unify-rts-wait-wake-ownership",
+      "title": "Unify RTS wait/wake ownership",
+      "status": "active",
+      "depends_on": [
+        "0009"
+      ],
+      "goal_file": "goals/0023-unify-rts-wait-wake-ownership.md",
+      "prompt_file": "goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-22"
+    },
+    {
+      "id": "0024",
+      "slug": "primop-abi-block-resume-and-families",
+      "title": "Primop calling ABI, BLOCK resume, generated table, and family corpora",
+      "status": "active",
+      "depends_on": [
+        "0009"
+      ],
+      "goal_file": "goals/0024-primop-abi-block-resume-and-families.md",
+      "prompt_file": "goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-09-22"
     }
-  ]
+  ],
+  "active_goals": [
+    "0023",
+    "0024",
+    "0010",
+    "0011"
+  ],
+  "work_packages": {
+    "schema_version": 1,
+    "note": "Wave plan WPs; unblocked when inputs frozen. Updated by governor.",
+    "packages": [
+      {
+        "id": "W0.1",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W0.2",
+        "state": "drafting",
+        "blocks": []
+      },
+      {
+        "id": "W0.3",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W0.5",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W0.6",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W0.7",
+        "state": "mapping",
+        "blocks": [
+          "W0.1"
+        ]
+      },
+      {
+        "id": "W0.8",
+        "state": "mapping",
+        "blocks": [
+          "W0.1"
+        ]
+      },
+      {
+        "id": "W0.9",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W0.10",
+        "state": "running",
+        "blocks": []
+      },
+      {
+        "id": "W1.20",
+        "state": "running",
+        "blocks": []
+      }
+    ]
+  }
 }

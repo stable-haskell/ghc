@@ -146,6 +146,8 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
+> **Evidence owed (D1 / 2026-09-22):** Scheduler, MVar, and `throwTo` behaviour under Goal 0023 Option-4 fiber rules + one-lock must be re-proven. Differential evidence for concurrency primops is owed to Goal 0024. Prior signing remains historically complete.
+
 **Status: complete.** Nine of nine criteria met at the signing pin `16f1ebc8`
 (tree `7ed6c12c6403091cdc6fdaa8c993a47183d0f242`). Authoritative evidence is
 `oracle/0009/AC-STATUS.md`. The green gate is

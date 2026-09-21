@@ -144,6 +144,8 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
+> **Evidence owed (D1 / 2026-09-22):** AC4 blackhole parking and update-frame behaviour must be re-proven under Goal 0023 Option-4 ownership + one-lock. Differential evidence for blackhole/update primops is owed to Goal 0024. Prior signing remains historically complete; this owed re-proof does not reopen 0006 until contradictory evidence appears.
+
 **Status: complete.** Nine of nine criteria met at the signing pin `184075da`
 (tree `7ee1261507cfcca3505db3c12c0ed4b821ca1a7d`). Authoritative evidence is
 `oracle/0006/AC-STATUS.md`. The green gate is

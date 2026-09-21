@@ -1,13 +1,13 @@
 # Goal 0010 — Implement STM, Sparks, Timers, NIO I/O, and Bound Threads
 
-- **Status:** complete
+- **Status:** active
 - **Mode:** concurrent RTS and IO implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0009
+- **Depends on:** Goal 0009; completion also requires Goal 0023 plus differential evidence (operator D1, 2026-09-22)
 - **Phase:** Phase D — concurrent runtime
 - **Created:** 2026-08-20
-
+- **Signing at `9060cffe`:** **VOID** (operator D1, 2026-09-22). Open CRITICAL findings in the concurrency review contradict that signing. Goal 0010 returns to active and completes only through Goal 0023 plus honest differential evidence.
 ## Context
 
 The scheduler core is insufficient for modern `base`: STM, parallel sparks, timers, I/O waits, and OS-thread-bound Haskell execution introduce additional cancellation, wakeup, reachability, and FFI-facing state.
@@ -146,8 +146,14 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-**Status: complete.** Nine of nine criteria met at the re-signing tip after
+**Status: active.** The signing at `9060cffe` is **void** (operator D1,
+2026-09-22). Prior completion prose below is retained as historical context only
+and must not be cited as a live completion claim. Completion requires Goal 0023
+plus differential evidence.
+
+~~**Status: complete.** Nine of nine criteria met at the re-signing tip after
 adversarial remediation. Prior signing `e9c52b3f` remains **void**; this record
+~~
 supersedes it. Authoritative evidence is `oracle/0010/AC-STATUS.md`. The green
 re-sign gate is `oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log`
 (`GATE_DONE exit=0`, ends `ready: scaffold gates and spike gates passed`).
