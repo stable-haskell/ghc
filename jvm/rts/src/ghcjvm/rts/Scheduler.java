@@ -329,54 +329,41 @@ public final class Scheduler implements Waker {
 
   /**
    * Drain only {@code c}'s inbox (owner-only; O2-10). Package-visible for
-   * mutation probes and the harness seam driver.
+   * mutation probes, the harness seam driver, and the owner-step phase
+   * sequence (task item 8).
    */
   void drainOwnerInbox(Capability c) {
     c.drainInbox();
   }
 
   /**
-   * Run one runnable fiber on {@code capId} only (Addition A / O2R-10). One
-   * carrier must own this capability; do not call concurrently for the same
-   * {@code capId}.
-   *
-   * @return true if a fiber was dispatched or a pending STM retry reblocked
+   * Owner-step phase: take the next runnable fiber on {@code c} under
+   * {@link RtsLock#LOCK}, or null when the run queue is empty.
    */
-  public boolean stepCapability(int capId) {
-    if (stopped) {
-      return false;
-    }
-    if (capId < 0 || capId >= caps.size()) {
-      throw new IllegalArgumentException("capId");
-    }
-    pollIngress();
-    Capability c = caps.get(capId);
-    // Named drain: before the next dispatch.
-    drainOwnerInbox(c);
-    Fiber f;
+  Fiber takeNext(Capability c) {
     synchronized (RtsLock.LOCK) {
-      f = c.runq.pollFirst();
+      return c.runq.pollFirst();
     }
-    if (f == null) {
-      return false;
-    }
-    synchronized (RtsLock.LOCK) {
-      trace.add("run " + f.id + " cap=" + c.id);
-    }
-    StmTxn.Outcome resumed = Stm.resumeIfPending(f);
-    if (resumed == StmTxn.Outcome.RETRY) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("block " + f.id);
-      }
-      return true;
-    }
-    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
-      ready(f);
-      return true;
-    }
+  }
+
+  /**
+   * Owner-step phase: STM resume arm. Returns null when the fiber should
+   * continue to {@link #runOne}; otherwise the scheduler status already
+   * handled (caller must return true from step).
+   */
+  StmTxn.Outcome resumeStm(Fiber f) {
+    return Stm.resumeIfPending(f);
+  }
+
+  /**
+   * Owner-step phase: {@link Dispatcher#run} plus status arms (YIELD/BLOCK /
+   * DONE/FAULT). Named drains after BLOCK return and at DONE. Caller holds no
+   * {@link RtsLock#LOCK}.
+   */
+  void runOne(Capability c, Fiber f) {
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
     int st = Dispatcher.run(f);
-    // Named drain: after a BLOCK return completes (and at DONE/FAULT).
+    // Named drain: after a BLOCK return completes (and before next dispatch).
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {
       ready(f);
@@ -406,12 +393,55 @@ public final class Scheduler implements Waker {
         trace.add("status " + st + " " + f.id);
       }
     }
+  }
+
+  /**
+   * Run one runnable fiber on {@code capId} only (Addition A / O2R-10). One
+   * carrier must own this capability; do not call concurrently for the same
+   * {@code capId}. Sequences the same phases as {@link #step()}.
+   *
+   * @return true if a fiber was dispatched or a pending STM retry reblocked
+   */
+  public boolean stepCapability(int capId) {
+    if (stopped) {
+      return false;
+    }
+    if (capId < 0 || capId >= caps.size()) {
+      throw new IllegalArgumentException("capId");
+    }
+    pollIngress();
+    Capability c = caps.get(capId);
+    // Named drain: before the next dispatch.
+    drainOwnerInbox(c);
+    Fiber f = takeNext(c);
+    if (f == null) {
+      return false;
+    }
+    synchronized (RtsLock.LOCK) {
+      trace.add("run " + f.id + " cap=" + c.id);
+    }
+    StmTxn.Outcome resumed = resumeStm(f);
+    if (resumed == StmTxn.Outcome.RETRY) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("block " + f.id);
+      }
+      return true;
+    }
+    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+      ready(f);
+      return true;
+    }
+    runOne(c, f);
     return true;
   }
 
   /**
    * Run one runnable fiber to its next scheduler status (round-robin over
    * capabilities). Returns false when every run queue is empty.
+   *
+   * <p>Owner-step phases (task item 8 / WE-17): {@link #pollIngress},
+   * {@link #drainOwnerInbox}, {@link #takeNext}, {@link #resumeStm},
+   * {@link #runOne}. Production {@code step} is the primary caller.
    */
   public boolean step() {
     if (stopped) {
@@ -423,10 +453,7 @@ public final class Scheduler implements Waker {
       Capability c = caps.get(idx);
       // O2-10: owner-only drain — this capability only.
       drainOwnerInbox(c);
-      Fiber f;
-      synchronized (RtsLock.LOCK) {
-        f = c.runq.pollFirst();
-      }
+      Fiber f = takeNext(c);
       if (f == null) {
         continue;
       }
@@ -434,7 +461,7 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         trace.add("run " + f.id + " cap=" + c.id);
       }
-      StmTxn.Outcome resumed = Stm.resumeIfPending(f);
+      StmTxn.Outcome resumed = resumeStm(f);
       if (resumed == StmTxn.Outcome.RETRY) {
         synchronized (RtsLock.LOCK) {
           trace.add("block " + f.id);
@@ -445,38 +472,7 @@ public final class Scheduler implements Waker {
         ready(f);
         return true;
       }
-      f.next = f.next == null ? Stop.frame(0, 0) : f.next;
-      int st = Dispatcher.run(f);
-      // Named drain after BLOCK return / before next dispatch opportunity.
-      drainOwnerInbox(c);
-      if (st == Abi.YIELD) {
-        ready(f);
-        synchronized (RtsLock.LOCK) {
-          trace.add("yield " + f.id);
-        }
-      } else if (st == Abi.BLOCK) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("block " + f.id);
-        }
-      } else if (st == Abi.DONE) {
-        synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          trace.add("done " + f.id);
-        }
-        ackThrowers(f, "dead");
-        drainOwnerInbox(c);
-      } else if (st == Abi.FAULT) {
-        synchronized (RtsLock.LOCK) {
-          f.state = FiberState.DONE;
-          trace.add("fault " + f.id);
-        }
-        ackThrowers(f, "dead");
-        drainOwnerInbox(c);
-      } else {
-        synchronized (RtsLock.LOCK) {
-          trace.add("status " + st + " " + f.id);
-        }
-      }
+      runOne(c, f);
       return true;
     }
     return false;

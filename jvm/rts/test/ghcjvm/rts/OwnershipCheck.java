@@ -55,6 +55,7 @@ public final class OwnershipCheck {
     mutationUnlockCheckLinkBlockedPinned();
     mutationForeignReadyPinned();
     realThreadTwoCapValueConservation();
+    ownerStepPhasesPresent();
     return FAILURES.size();
   }
 
@@ -64,7 +65,7 @@ public final class OwnershipCheck {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 20);
+    System.out.println("ownership-ok " + 21);
   }
 
   /** O2-1: production wake helpers post; bare ready is not the wake success path. */
@@ -669,6 +670,26 @@ public final class OwnershipCheck {
       }
     }
     check("O2R-10: not DONE resurrect", doneOnRunq == 0, "count=" + doneOnRunq);
+  }
+
+  /** Task item 8: owner-step phases exist and are package-private. */
+  private static void ownerStepPhasesPresent() {
+    try {
+      var take = Scheduler.class.getDeclaredMethod("takeNext", Capability.class);
+      var resume = Scheduler.class.getDeclaredMethod("resumeStm", Fiber.class);
+      var runOne = Scheduler.class.getDeclaredMethod("runOne", Capability.class, Fiber.class);
+      check("phases: takeNext package", !java.lang.reflect.Modifier.isPublic(take.getModifiers()), "");
+      check("phases: resumeStm package", !java.lang.reflect.Modifier.isPublic(resume.getModifiers()), "");
+      check("phases: runOne package", !java.lang.reflect.Modifier.isPublic(runOne.getModifiers()), "");
+    } catch (NoSuchMethodException e) {
+      check("phases: methods present", false, e.toString());
+    }
+    Scheduler s = new Scheduler(1);
+    StubBlocker b = new StubBlocker();
+    Fiber f = s.newFiber(0);
+    AtomicInteger parks = new AtomicInteger();
+    f.next = reparkInfoCounting(b, parks, "phase", 1L);
+    check("phases: step uses phases", s.step() && parks.get() == 1, "parks=" + parks.get());
   }
 
   private static void parkTwiceViaStepDrain() {
