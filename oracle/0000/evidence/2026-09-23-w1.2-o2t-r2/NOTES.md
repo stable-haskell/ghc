@@ -39,4 +39,4 @@
 
 - `ownership-ok 32` — `ownership-check.log`
 - `ot2-stress-ok 40/40` — `ot2-stress-40.log`
-- `rts-mutation-check: N mutants RED` — `rts-mutation-check.log`
+- `rts-mutation-check: 6 mutants RED` — `rts-mutation-check.log`
