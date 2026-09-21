@@ -119,8 +119,9 @@ public final class Fiber implements Stack {
   public final boolean checking;
 
   /**
-   * Masking state: {@link Abi#UNMASKED}, {@link Abi#MASKED_INTERRUPTIBLE}, or
-   * {@link Abi#MASKED_UNINTERRUPTIBLE}. Restored by mask and catch frames.
+   * Masking state: {@link Abi#UNMASKED}, {@link Abi#MASKED_UNINTERRUPTIBLE}, or
+   * {@link Abi#MASKED_INTERRUPTIBLE} (GHC Exception.cmm encoding). Restored by
+   * mask and catch frames.
    */
   public int mask;
 

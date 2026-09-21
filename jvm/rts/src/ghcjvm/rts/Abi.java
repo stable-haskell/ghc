@@ -81,8 +81,10 @@ public final class Abi {
   /** Initial explicit-stack capacity, in slots per lane. */
   public static final int INITIAL_STACK = 1024;
 
-  // Masking (Goal 0008 freeze). Values are restored by MaskFrame / CatchFrame.
+  // Masking (Goal 0008 freeze). Values match GHC rts/Exception.cmm getMaskingState#:
+  // 0 unmasked, 1 masked non-interruptible, 2 masked interruptible.
+  // Restored by MaskFrame / CatchFrame.
   public static final int UNMASKED = 0;
-  public static final int MASKED_INTERRUPTIBLE = 1;
-  public static final int MASKED_UNINTERRUPTIBLE = 2;
+  public static final int MASKED_UNINTERRUPTIBLE = 1;
+  public static final int MASKED_INTERRUPTIBLE = 2;
 }

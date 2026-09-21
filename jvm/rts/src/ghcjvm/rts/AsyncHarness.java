@@ -16,9 +16,10 @@ import java.util.List;
  * request pending.
  */
 public final class AsyncHarness {
-  public static final int UNMASKED = 0;
-  public static final int MASKED_INTERRUPTIBLE = 1;
-  public static final int MASKED_UNINTERRUPTIBLE = 2;
+  /** Mirror {@link Abi} masking constants (GHC Exception.cmm encoding). */
+  public static final int UNMASKED = Abi.UNMASKED;
+  public static final int MASKED_UNINTERRUPTIBLE = Abi.MASKED_UNINTERRUPTIBLE;
+  public static final int MASKED_INTERRUPTIBLE = Abi.MASKED_INTERRUPTIBLE;
 
   private long nextSeq = 1;
   private final List<String> events = new ArrayList<>();
