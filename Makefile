@@ -11,6 +11,7 @@ export BUILD_ROOT
 .PHONY: oracle-gcroot frontend frontend-build frontend-test jvm jvm-fast protect-gcroots \
   rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
   compiler-test-build compiler-test-build-fast rts-iface-check rts-mutation-check \
+  conformance-mutation-check \
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
@@ -294,6 +295,11 @@ rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck) + W1.2 own
 # never flags in production. Optional EVIDENCE=dir records logs.
 rts-mutation-check: ## Scratch-export RTS mutations; assert named OwnershipCheck FAILs go RED
 	@$(PYTHON) scripts/rts_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",)
+
+# Family wrong-answer mutants: conformance/mutants/<feature>/<name>.patch
+# (scratch jvm export + --check-jvm; all-same fails). Twin of rts-mutation-check.
+conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT
+	@$(PYTHON) scripts/conformance_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(FEATURE),--feature "$(FEATURE)",) $(if $(ONLY),--only "$(ONLY)",)
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
 compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)
