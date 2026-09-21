@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10105,
+  "file_count": 10109,
   "files": [
     {
       "path": ".envrc",
@@ -2585,6 +2585,11 @@
       "sha256": "b3d576fea70fe6237c95fb496c3b48917308881f93c125a65c83d24ff3c06358"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra3-confirm-independent-review/REVIEW.md",
+      "bytes": 23408,
+      "sha256": "9bc3229b84e793ac1560718c74ab9f3ec223b2d4b9ffa1ab62ebf5c800658f05"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra3-final-independent-review/REVIEW.md",
       "bytes": 39293,
       "sha256": "ce05a219b417b9c681f416ec799539db6529298cecad57b8c4b806edd1e9c569"
@@ -2833,6 +2838,21 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/parent-fail.txt",
       "bytes": 1147,
       "sha256": "32a6b32f53a19c7225d5364b37b8895607882f45eb7e4c0451baed7c3ffe7d83"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/NOTES.md",
+      "bytes": 608,
+      "sha256": "ef2a4ab62dcfefb40489444a36cfa7bb4584ec4a151e3f06c70532adb39189c3"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/fixed-pass.txt",
+      "bytes": 1095,
+      "sha256": "1bf0106b3370000ccb3a535ac8375078bb2b67d5f2fba53e3ef7c3126193e0a9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/parent-fail.txt",
+      "bytes": 1232,
+      "sha256": "2a0305cb89d63c17b064ddbfba095f05bf07f94f311b2a345dff513657873498"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
@@ -49031,8 +49051,8 @@
     },
     {
       "path": "tests/foundation/test_java_test_classes_are_gated.py",
-      "bytes": 6472,
-      "sha256": "faaabc1efe79ddda628ac6f630963d6ab86131b52a255e56e66c789e80852344"
+      "bytes": 7185,
+      "sha256": "8359e5efb05f39db36d2a46d0511cf8745fb947e12f34ab43308ebfed4e1de2b"
     },
     {
       "path": "tests/foundation/test_leases.py",

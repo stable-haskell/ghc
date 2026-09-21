@@ -514,6 +514,7 @@ abfa300cde9f3e7637ed8555449ca5a3179ee4d24e9a03e3318eb161d2108cc8  oracle/0000/ev
 fc92478bd8d4ab40af3a7f3bbe7eefd082e8f9d5f367e642df8b13e0e9067860  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra-branch-independent-review/REVIEW.md
 f7d09e74e523c7786fde356b666e0cf478111d22fa1ae5de412a944b3e23d6c8  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-branch-independent-review/REVIEW.md
 b3d576fea70fe6237c95fb496c3b48917308881f93c125a65c83d24ff3c06358  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra2-delta-independent-review/REVIEW.md
+9bc3229b84e793ac1560718c74ab9f3ec223b2d4b9ffa1ab62ebf5c800658f05  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra3-confirm-independent-review/REVIEW.md
 ce05a219b417b9c681f416ec799539db6529298cecad57b8c4b806edd1e9c569  oracle/0000/evidence/2026-09-21-periodic-review-1334/infra3-final-independent-review/REVIEW.md
 cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt
 771f6c2d3159ea7a898f57933abf5089a7b5ef144ef6c8250c666716555dd75f  oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-2.txt
@@ -564,6 +565,9 @@ cb1afaf74566847fe466176a22193d26731d752bcfdeda5b92409ffad1da364b  oracle/0000/ev
 11cf712465f0afae1dffaeafa8842497f1d84b74d4962f597ab66f675194b65f  oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/NOTES.md
 8916ca0236a5afdcda7419f6124a647af02b15f4f6b9511a16a16d11844744b6  oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/fixed-pass.txt
 32a6b32f53a19c7225d5364b37b8895607882f45eb7e4c0451baed7c3ffe7d83  oracle/0000/evidence/2026-09-21-review-1334-infra3-i4-1/parent-fail.txt
+ef2a4ab62dcfefb40489444a36cfa7bb4584ec4a151e3f06c70532adb39189c3  oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/NOTES.md
+1bf0106b3370000ccb3a535ac8375078bb2b67d5f2fba53e3ef7c3126193e0a9  oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/fixed-pass.txt
+2a0305cb89d63c17b064ddbfba095f05bf07f94f311b2a345dff513657873498  oracle/0000/evidence/2026-09-21-review-1334-infra3-i5-1/parent-fail.txt
 1a4518b1dad40c11408bd13ed30bc6ef0f96ca5195cc686df84fa18d1b73532e  oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md
 74978f142a829969f46db2bc2e92b4e0b46c151354dbdcf61244f798c845952c  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt
 39e46ecf2047387f0e2b7b4a78f0a9e99251a1d984d35b53bc30371c3b59f88b  oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt
@@ -9803,7 +9807,7 @@ b3feca52866b699e0b697618fd5394ea1f21a0257673c45f057f60d73b01ca5d  tests/foundati
 3a5ae3befe600136fa70390a403bfc9adce18029410374980c9ed8083edcbcc9  tests/foundation/test_goal0022_make_recipes.py
 d2605a6deb3e334104b0e2e8b07bc0cee1994908d9836bf925b458f7336cd964  tests/foundation/test_goal_graph.py
 d01f8948ee04f8f94be892cbf9981f0330270bc7dbe06ae40a751637d7857be1  tests/foundation/test_goal_status_consistency.py
-faaabc1efe79ddda628ac6f630963d6ab86131b52a255e56e66c789e80852344  tests/foundation/test_java_test_classes_are_gated.py
+8359e5efb05f39db36d2a46d0511cf8745fb947e12f34ab43308ebfed4e1de2b  tests/foundation/test_java_test_classes_are_gated.py
 01c78ecd62e39707cd52ffccd73a302dca20ed6fe49ea96e9f5cdbfe4ad72991  tests/foundation/test_leases.py
 551c7d10de145debf176fed80dd5d8043fc183e73513749a740818ceccf739b5  tests/foundation/test_manifest.py
 ef28e9bb9d36aa9afea968b41a74977d1861a9640596e17146cd88c6cab87829  tests/foundation/test_manifest_excludes_lease_state.py

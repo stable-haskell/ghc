@@ -6,8 +6,9 @@ I3-5 repeated I2-1: `make jvm` compiles `jvm/*/test`, and a class with
 `main` or `@Test` that no gate names stays green forever. A class counts
 only when its simple name is a whole token in a recipe line of a target
 reachable from `check`, or in a file that such a recipe discovers or names.
-A comment, a target `check` does not reach, and a longer identifier that
-merely contains the name do not count (I4-2).
+A comment, a target `check` does not reach, a longer identifier that
+merely contains the name, and a mention that exists only in this file
+do not count (I4-2, I5-1).
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = ROOT / "Makefile"
+_GUARD = Path(__file__).resolve()
 DISCOVER = re.compile(r"unittest discover -s (\S+)")
 MODULE = re.compile(r"unittest ((?:tests\.\S+\s*)+)")
 ENTRY = re.compile(r"public static void main\s*\(|@Test\b")
@@ -110,12 +112,14 @@ def gated_text(makefile: str, root: Path = ROOT) -> str:
             continue
         for p in sorted(base.rglob("*")):
             if p.is_file() and p.suffix in {".py", ".java", ".hs"}:
+                if p.resolve() == _GUARD:
+                    continue
                 parts.append(p.read_text(encoding="utf-8", errors="replace"))
     for blob in MODULE.findall(recipe_text):
         for mod in blob.split():
             rel = Path(*mod.split(".")).with_suffix(".py")
             path = root / rel
-            if path.is_file():
+            if path.is_file() and path.resolve() != _GUARD:
                 parts.append(path.read_text(encoding="utf-8", errors="replace"))
     return "\n".join(parts)
 
@@ -172,6 +176,18 @@ class JavaTestClassesAreGated(unittest.TestCase):
         )
         text = gated_text(makefile, root=Path("/no-such-root-i4-2"))
         self.assertTrue(names_class(text, "PapUnsafeSharingEnvTest"))
+
+    def test_mention_only_in_the_guard_file_is_not_gated(self) -> None:
+        """I5-1: this file lives under tests/foundation, which check discovers.
+
+        OnlyInGuardCheck appears in no recipe and in no other scanned file.
+        A guard that reads its own source would certify it.
+        """
+        text = gated_text(MAKEFILE.read_text(encoding="utf-8"))
+        self.assertFalse(
+            names_class(text, "OnlyInGuardCheck"),
+            "the guard certified a class that appears only in its own source",
+        )
 
 
 if __name__ == "__main__":

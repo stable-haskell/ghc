@@ -1,0 +1,19 @@
+parent: 0cf0fb28d5e6ca3501ff7c645b6e95dd4aefb887
+nix develop's dirty-tree warning is omitted. The unittest output is the failure.
+
+test_mention_only_in_the_guard_file_is_not_gated (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_mention_only_in_the_guard_file_is_not_gated)
+I5-1: this file lives under tests/foundation, which check discovers. ... FAIL
+
+======================================================================
+FAIL: test_mention_only_in_the_guard_file_is_not_gated (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_mention_only_in_the_guard_file_is_not_gated)
+I5-1: this file lives under tests/foundation, which check discovers.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra3/tests/foundation/test_java_test_classes_are_gated.py", line 183, in test_mention_only_in_the_guard_file_is_not_gated
+    self.assertFalse(
+AssertionError: True is not false : the guard certified a class that appears only in its own source
+
+----------------------------------------------------------------------
+Ran 1 test in 0.046s
+
+FAILED (failures=1)

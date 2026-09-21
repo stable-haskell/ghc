@@ -1,0 +1,14 @@
+parent: 0cf0fb28d5e6ca3501ff7c645b6e95dd4aefb887
+nix develop's dirty-tree warning is omitted. The unittest output is the pass.
+
+test_comment_ungated_target_and_substring_do_not_count (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_comment_ungated_target_and_substring_do_not_count)
+I4-2: the three holes the previous substring search accepted. ... ok
+test_every_jvm_test_entry_is_named_by_a_makefile_target (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_every_jvm_test_entry_is_named_by_a_makefile_target) ... ok
+test_mention_only_in_the_guard_file_is_not_gated (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_mention_only_in_the_guard_file_is_not_gated)
+I5-1: this file lives under tests/foundation, which check discovers. ... ok
+test_recipe_of_a_check_prerequisite_counts (tests.foundation.test_java_test_classes_are_gated.JavaTestClassesAreGated.test_recipe_of_a_check_prerequisite_counts) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.168s
+
+OK
