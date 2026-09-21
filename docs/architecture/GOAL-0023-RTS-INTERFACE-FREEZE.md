@@ -41,7 +41,9 @@ editing W0.1-owned `NORMATIVE_DOCS` pin tables (F7-6 pin requested separately).
 
 `Abi` status / mask ints are unchanged. Cancel and interruptibility live in
 separate enums, not new ABI constants. Mechanical pin:
-`RtsIfaceCheck.IFACE_INVENTORY_PIN` (method-descriptor fingerprint).
+`RtsIfaceCheck.IFACE_INVENTORY_PIN` (method-descriptor fingerprint, Message
+record components, and `park` / `reEnter` / `drainInbox` / `Message.target`
+SPI signatures — F7R-4).
 
 **Message vocabulary (complete — Wave 1 must not edit `Message.java`):**
 
@@ -154,7 +156,7 @@ Legend: **Owner** = capability owning `capId`; **Self** = carrier inside
 | `yieldToScheduler` | Dispatcher | Self / Scheduler | |
 | `inAccelerator` | Test | Accelerator / Self | |
 | `scheduler` | Self; legacy wakers | Owner / ctor | Ready goes through `postToOwner` after 0023 |
-| `state` | Owner; Self; Test | **park / Owner wake / Owner cancel** | WE-1 transition |
+| `state` | Owner; Self; Test | **park / Owner wake / Owner cancel / Self (dispatch entry)** | WE-1: READY→RUNNING at CONTINUE |
 | `blockedOn` | Owner; Self; legacy | **park / Owner cancel / Owner wake** | Foreign clears illegal |
 | `waitToken` | Owner; Self | **park / Owner cancel / Owner wake** | WaitEdge identity |
 | `deferredAsync` | Dispatcher / AsyncHarness | Dispatcher LOST path | WE-5 defer |
@@ -177,7 +179,9 @@ returns `BLOCK`, the parking carrier does zero Fiber field R/W.
 **Foreign carrier (WE-2):** may write result registers + resume `Info` under
 `RtsLock.LOCK`, then must `postToOwner`. Must not clear `blockedOn`, mutate
 `pending`, or enqueue the run queue directly. Owner wake apply clears
-`blockedOn` / `waitToken` and sets `state=READY`.
+`blockedOn` / `waitToken` and sets `state=READY`. Owner dispatch
+(`Dispatcher.run` CONTINUE entry) sets `READY`→`RUNNING` before running the
+fiber (F7R-1).
 
 ## 5. Module gate
 
@@ -195,10 +199,13 @@ java -cp .build/jvm/rts:.build/jvm/rts-test ghcjvm.rts.AsyncCheck
 java -cp .build/jvm/rts:.build/jvm/rts-test ghcjvm.rts.StmCheck
 ```
 
-`RtsIfaceCheck` is also invoked from `SelfCheck`. Makefile `rts-test` names both
-(F7-6b). `EXPECTED_CHECKS` in `tests/e2e/test_runtime.py` tracks SelfCheck
+`RtsIfaceCheck` is also invoked from `SelfCheck`. The `check`-reachable Makefile
+target that names `RtsIfaceCheck` is W0.3-r3's `rts-iface-check` (not this
+branch's `rts-test` leaf; `check-rts`/`rts-test` are **not** prerequisites of
+`check`). `EXPECTED_CHECKS` in `tests/e2e/test_runtime.py` tracks SelfCheck
 ok-line count. Normative pin of this document in `NORMATIVE_DOCS` is a W0.1
-obligation (`coord/W0.1-REQUEST-F7-6-NORMATIVE-PIN.md`).
+obligation that must land in the **same batch step** as W0.7 integrate
+(`oracle/0000/evidence/2026-09-22-w0.7-independent-review/W0.1-REQUEST-F7-6-NORMATIVE-PIN.md`).
 
 Shape checks here are single-threaded; no concurrency property is evidenced.
 

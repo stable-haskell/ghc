@@ -153,9 +153,12 @@ public final class Scheduler {
   /**
    * Synchronous throwTo. The sender is recorded as blocked until delivery or
    * target death. Returns the acknowledgement token.
+   *
+   * <p>Ack is tied to the request that was actually raised (F7R-2): a deferred
+   * ({@code LOST}) raise must not acknowledge a later caller.
    */
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
-    async.throwTo(target, ex, "fiber" + sender.id);
+    AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
     if (targetDone(target)) {
       String ack = "dead";
       trace.add("throwto-ack " + sender.id + " " + ack);
@@ -170,8 +173,18 @@ public final class Scheduler {
         if (wasBlocked || target.blockedOn == null) {
           ready(target);
         }
-        trace.add("throwto-ack " + sender.id + " delivered");
-        return "delivered";
+        AsyncReq raised = async.lastRaised();
+        Fiber acked = raised != null && raised.sender != null ? raised.sender : null;
+        if (acked != null) {
+          if (acked.blockedOn == target) {
+            acked.blockedOn = null;
+          }
+          trace.add("throwto-ack " + acked.id + " delivered");
+        }
+        if (mine.delivered()) {
+          return "delivered";
+        }
+        // Raised a different (typically deferred) request; this sender waits.
       }
     }
     sender.blockedOn = target;

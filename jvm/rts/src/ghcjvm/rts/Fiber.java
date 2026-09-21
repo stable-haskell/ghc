@@ -70,9 +70,11 @@ public final class Fiber implements Stack {
 
   /**
    * Named run state (W0.7). {@link #park} writes {@link FiberState#BLOCKED};
-   * owner wake/cancel apply write {@link FiberState#READY} (or DONE). Storage
-   * refinement (atomicity under which guard) is Goal 0023 / W1.2; the field
-   * exists so park performs the WE-1 transition now.
+   * owner wake/cancel apply write {@link FiberState#READY} (or DONE);
+   * {@link Dispatcher#run} writes {@link FiberState#READY}→{@link FiberState#RUNNING}
+   * at CONTINUE dispatch entry (F7R-1). Storage refinement (atomicity under
+   * which guard) is Goal 0023 / W1.2; the field exists so park performs the
+   * WE-1 transition now.
    */
   public FiberState state = FiberState.RUNNING;
 

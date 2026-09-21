@@ -23,6 +23,8 @@ public final class AsyncHarness {
   private long nextSeq = 1;
   private final List<String> events = new ArrayList<>();
   private final ArrayDeque<AsyncReq> all = new ArrayDeque<>();
+  /** Request most recently raised by {@link #tryDeliver}; for sender ack (F7R-2). */
+  private AsyncReq lastRaised;
 
   public List<String> events() {
     return List.copyOf(events);
@@ -32,23 +34,38 @@ public final class AsyncHarness {
     events.add(event);
   }
 
+  /** Last request installed into {@link Fiber#raised} by {@link #tryDeliver}, or null. */
+  public AsyncReq lastRaised() {
+    return lastRaised;
+  }
+
   /** Enqueue an async request on {@code target}. */
   public AsyncReq throwTo(Fiber target, HsException ex, String source) {
-    AsyncReq req = new AsyncReq(nextSeq++, ex, source);
+    return throwTo(target, ex, source, null);
+  }
+
+  /**
+   * Enqueue an async request on {@code target}, recording the throwing fiber
+   * so {@link Scheduler#throwTo} can ack the delivered sender (F7R-2).
+   */
+  public AsyncReq throwTo(Fiber target, HsException ex, String source, Fiber sender) {
+    AsyncReq req = new AsyncReq(nextSeq++, ex, source, sender);
     target.enqueueAsync(req);
     all.addLast(req);
     record("enqueue " + req);
     return req;
   }
 
-  /** True when the fiber's mask permits delivery now. */
+  /** True when a deferred or pending request exists and the mask permits delivery. */
   public static boolean deliverable(Fiber f) {
-    if (f.deferredAsync != null) {
-      return true;
-    }
-    if (!f.hasPendingAsync()) {
+    if (f.deferredAsync == null && !f.hasPendingAsync()) {
       return false;
     }
+    return maskAllows(f);
+  }
+
+  /** Mask predicate shared by pending and deferred (LOST) delivery (F7R-2). */
+  public static boolean maskAllows(Fiber f) {
     int m = f.mask;
     if (m == UNMASKED) {
       return true;
@@ -65,6 +82,9 @@ public final class AsyncHarness {
    */
   public int tryDeliver(Fiber f, String site) {
     if (f.deferredAsync != null) {
+      if (!maskAllows(f)) {
+        return -1;
+      }
       AsyncReq req = f.deferredAsync;
       f.deferredAsync = null;
       if (!req.markDelivered()) {
@@ -72,6 +92,7 @@ public final class AsyncHarness {
       }
       f.deliveringAsync = true;
       f.raised = req.exception;
+      lastRaised = req;
       record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
       return Abi.RAISE;
     }
@@ -85,6 +106,7 @@ public final class AsyncHarness {
     CancelResult result = f.clearBlockForAsync();
     int status = Dispatcher.applyCancelResult(f, req, result, site);
     if (status == Abi.RAISE) {
+      lastRaised = req;
       record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
     } else if (result == CancelResult.LOST) {
       record("defer-lost " + req + " at " + site);

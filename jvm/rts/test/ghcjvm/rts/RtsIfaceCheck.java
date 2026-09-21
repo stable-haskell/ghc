@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,24 +24,39 @@ public final class RtsIfaceCheck {
   private static final List<String> FAILURES = new ArrayList<>();
 
   /**
-   * Mechanical pin of the frozen SPI method descriptors (F7-10). Bump
-   * deliberately when the W0.7 surface changes.
+   * Mechanical pin of the frozen SPI surface (F7-10 / F7R-4). Includes method
+   * descriptors, Message record components, and park/reEnter/drainInbox SPI
+   * signatures. Bump deliberately when the W0.7 surface changes.
    */
   static final String IFACE_INVENTORY_PIN =
       "Blocker.cancel(ghcjvm.rts.Fiber,java.lang.Object)=ghcjvm.rts.CancelResult;"
           + "Blocker.interruptibility()=ghcjvm.rts.Interruptibility;"
           + "Blocker.link(ghcjvm.rts.Fiber,ghcjvm.rts.WaitEdge)=void;"
           + "CancelResult.values=[REMOVED, LOST, NOT_INTERRUPTIBLE];"
+          + "Capability.drainInbox()=void;"
+          + "Fiber.park(ghcjvm.rts.Fiber,ghcjvm.rts.Blocker,ghcjvm.rts.WaitEdge)=java.lang.Object;"
           + "FiberState.values=[RUNNING, BLOCKED, READY, DONE];"
+          + "Info.reEnter()=ghcjvm.rts.Info;"
           + "Interruptibility.values=[UNINTERRUPTIBLE, INTERRUPTIBLE, DEFERRED_TO_CALL_RETURN];"
           + "Message.permits=[MessageBlackHoleWake, MessageBlockedIndefinitely, MessageHandOffComplete,"
           + " MessageShutdown, MessageThrowTo, MessageWakeup];"
+          + "Message.target()=ghcjvm.rts.Fiber;"
+          + "MessageBlackHoleWake.record=[target:ghcjvm.rts.Fiber,token:java.lang.Object];"
+          + "MessageBlockedIndefinitely.record=[exception:ghcjvm.rts.HsException,target:ghcjvm.rts.Fiber];"
+          + "MessageHandOffComplete.record=[payloadSlot:java.lang.Object,target:ghcjvm.rts.Fiber,token:java.lang.Object];"
+          + "MessageShutdown.record=[target:ghcjvm.rts.Fiber];"
+          + "MessageThrowTo.record=[exception:ghcjvm.rts.HsException,maskAware:boolean,sender:ghcjvm.rts.Fiber,target:ghcjvm.rts.Fiber];"
+          + "MessageWakeup.record=[target:ghcjvm.rts.Fiber,token:java.lang.Object];"
+          + "ReEnter.frame()=ghcjvm.rts.Info;"
+          + "ReEnter.isReEnter(ghcjvm.rts.Info)=boolean;"
           + "ResumePoint.info()=ghcjvm.rts.Info;"
           + "Stack.depthRefs()=int;Stack.depthWords()=int;Stack.popR()=java.lang.Object;"
           + "Stack.popW()=long;Stack.pushInfo(ghcjvm.rts.Info)=void;Stack.pushR(java.lang.Object)=void;"
           + "Stack.pushW(long)=void;Stack.reserve(int,int)=boolean;Stack.summary()=java.lang.String;"
           + "Stack.topInfo()=ghcjvm.rts.Info;"
+          + "WaitEdge.EdgeClass.values=[RESOURCE_TO_WAITER, ADMIN_ONLY];"
           + "WaitEdge.Kind.values=[STM_RETRY, TIMER, NIO, BOUND_PARK, STABLE_PTR, MVAR, BLACK_HOLE, THROWTO_SENDER];"
+          + "WaitEdge.State.values=[BLOCKED, AWAKE, CANCELLED];"
           + "Waker.postToOwner(ghcjvm.rts.Fiber,ghcjvm.rts.Message)=void;";
 
   private static void check(String name, boolean ok, String detail) {
@@ -57,6 +73,7 @@ public final class RtsIfaceCheck {
     parkRequiresResume();
     parkLinksAndTransitions();
     parkTokenIsEdge();
+    parkTwiceThroughDispatcher();
     blockerCancelLost();
     blockerCancelRemoved();
     blockerNotInterruptible();
@@ -65,6 +82,8 @@ public final class RtsIfaceCheck {
     reEnterThroughDispatcherChecking();
     dispatcherParkResumeAssert();
     cancelResultThreeWay();
+    deferredRespectsMask();
+    throwToAckTiedToDelivered();
     ifaceInventoryPin();
     drainCapabilityInbox();
     return FAILURES.size();
@@ -165,6 +184,110 @@ public final class RtsIfaceCheck {
     Object token =
         Fiber.park(f, new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.REMOVED), edge);
     check("park: token identity is WaitEdge", token == edge && token == f.waitToken, "");
+  }
+
+  /**
+   * F7R-1: READY→RUNNING on dispatch entry so the same fiber can park twice
+   * through {@link Dispatcher#run} after a REMOVED cancel (or owner wake).
+   */
+  private static void parkTwiceThroughDispatcher() {
+    StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.REMOVED);
+    Fiber f = new Fiber(8, 64, false);
+    AtomicInteger parks = new AtomicInteger();
+    f.next =
+        Info.block(
+            new Code() {
+              @Override
+              public int run(int label, Fiber fiber) {
+                fiber.next = ReEnter.frame();
+                WaitEdge edge =
+                    new WaitEdge(
+                        WaitEdge.Kind.MVAR,
+                        WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+                        "repark-" + parks.get(),
+                        fiber,
+                        30L + parks.get());
+                Fiber.park(fiber, b, edge);
+                parks.incrementAndGet();
+                return Abi.BLOCK;
+              }
+
+              @Override
+              public Info info(int label) {
+                return Info.block(this, 0, Abi.FUNCTION, "repark", 0, 0, 0, 0);
+              }
+            },
+            0,
+            Abi.FUNCTION,
+            "repark",
+            0,
+            0,
+            0,
+            0);
+    int first = Dispatcher.run(f);
+    check("repark: first park returns BLOCK", first == Abi.BLOCK, "status " + first);
+    check("repark: first state BLOCKED", f.state == FiberState.BLOCKED, "got " + f.state);
+    check("repark: first park count", parks.get() == 1, "parks=" + parks.get());
+    // Owner cancel REMOVED → READY (same as clearBlockForAsync).
+    f.clearBlockForAsync();
+    check("repark: after cancel READY", f.state == FiberState.READY, "got " + f.state);
+    // Resume through dispatcher: READY→RUNNING then park again.
+    f.next =
+        Info.block(
+            new Code() {
+              @Override
+              public int run(int label, Fiber fiber) {
+                fiber.next = ReEnter.frame();
+                WaitEdge edge =
+                    new WaitEdge(
+                        WaitEdge.Kind.MVAR,
+                        WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+                        "repark-2",
+                        fiber,
+                        31L);
+                Fiber.park(fiber, b, edge);
+                parks.incrementAndGet();
+                return Abi.BLOCK;
+              }
+
+              @Override
+              public Info info(int label) {
+                return Info.block(this, 0, Abi.FUNCTION, "repark-2", 0, 0, 0, 0);
+              }
+            },
+            0,
+            Abi.FUNCTION,
+            "repark-2",
+            0,
+            0,
+            0,
+            0);
+    boolean threw = false;
+    int second = Abi.FAULT;
+    try {
+      second = Dispatcher.run(f);
+    } catch (IllegalStateException e) {
+      threw = true;
+    }
+    check("repark: second park does not throw", !threw, "IllegalStateException");
+    check("repark: second park returns BLOCK", second == Abi.BLOCK, "status " + second);
+    check("repark: second state BLOCKED", f.state == FiberState.BLOCKED, "got " + f.state);
+    check("repark: parked twice", parks.get() == 2, "parks=" + parks.get());
+
+    // DONE fiber must still refuse park.
+    Fiber done = new Fiber(8, 64, false);
+    done.state = FiberState.DONE;
+    done.next = ReEnter.frame();
+    boolean doneRefused = false;
+    try {
+      Fiber.park(
+          done,
+          b,
+          new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "done", done, 32L));
+    } catch (IllegalStateException e) {
+      doneRefused = e.getMessage() != null && e.getMessage().contains("RUNNING");
+    }
+    check("repark: DONE refuses park", doneRefused, "expected RUNNING precondition");
   }
 
   private static void blockerCancelLost() {
@@ -567,6 +690,108 @@ public final class RtsIfaceCheck {
     }
   }
 
+  /**
+   * F7R-2(a): a deferred (LOST) request must honour the mask at the safe point
+   * that would raise it — same predicate as a READY pending request.
+   */
+  private static void deferredRespectsMask() {
+    HsException ex = new HsException("deferred-mask", null);
+    StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.LOST);
+    Fiber f = new Fiber(8, 64, false);
+    f.asyncHarness = new AsyncHarness();
+    WaitEdge edge =
+        new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "dm", f, 40L);
+    f.next =
+        Info.block(
+            new Code() {
+              @Override
+              public int run(int label, Fiber fiber) {
+                fiber.next = ReEnter.frame();
+                Fiber.park(fiber, b, edge);
+                return Abi.BLOCK;
+              }
+
+              @Override
+              public Info info(int label) {
+                return Info.block(this, 0, Abi.FUNCTION, "dm-park", 0, 0, 0, 0);
+              }
+            },
+            0,
+            Abi.FUNCTION,
+            "dm-park",
+            0,
+            0,
+            0,
+            0);
+    Dispatcher.run(f);
+    f.asyncHarness.throwTo(f, ex, "dm-test");
+    f.next = Info.block(new Done(), 0, Abi.FUNCTION, "dm-defer", 0, 0, 0, 0);
+    Dispatcher.run(f);
+    check("defer-mask: deferred after LOST", f.deferredAsync != null, "no deferred");
+    f.mask = AsyncHarness.MASKED_UNINTERRUPTIBLE;
+    f.next = Info.block(new Done(), 0, Abi.FUNCTION, "dm-masked", 0, 0, 0, 0);
+    int masked = Dispatcher.run(f);
+    check(
+        "defer-mask: mask=2 does not raise deferred",
+        f.raised == null && f.deferredAsync != null && masked == Abi.DONE,
+        "raised=" + f.raised + " deferred=" + f.deferredAsync + " status=" + masked);
+    f.mask = AsyncHarness.UNMASKED;
+    f.next = Info.block(new Done(), 0, Abi.FUNCTION, "dm-unmasked", 0, 0, 0, 0);
+    int unmasked = Dispatcher.run(f);
+    check(
+        "defer-mask: UNMASKED raises deferred",
+        f.raised == ex && f.deferredAsync == null,
+        "status " + unmasked + " raised=" + f.raised);
+  }
+
+  /**
+   * F7R-2(b): Scheduler.throwTo must ack the sender whose request was raised,
+   * not a later caller that merely triggered deferred delivery.
+   */
+  private static void throwToAckTiedToDelivered() {
+    Scheduler s = new Scheduler(1);
+    Fiber target = s.newFiber(0);
+    Fiber senderA = s.newFiber(0);
+    Fiber senderB = s.newFiber(0);
+    // Drain runq so throwTo does not race with step.
+    s.caps.get(0).runq.clear();
+
+    HsException exA = new HsException("fromA", null);
+    HsException exB = new HsException("fromB", null);
+    StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.LOST);
+    WaitEdge edge =
+        new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "ack", target, 41L);
+    target.next = ReEnter.frame();
+    target.state = FiberState.RUNNING;
+    Fiber.park(target, b, edge);
+
+    String ackA = s.throwTo(senderA, target, exA);
+    check("throwto-ack: A blocked after LOST defer", "blocked".equals(ackA), "ackA=" + ackA);
+    check("throwto-ack: A deferred present", target.deferredAsync != null, "no deferred");
+    check("throwto-ack: A still blocked on target", senderA.blockedOn == target, "A not blocked");
+
+    String ackB = s.throwTo(senderB, target, exB);
+    check("throwto-ack: B not delivered for A's raise", "blocked".equals(ackB), "ackB=" + ackB);
+    check("throwto-ack: raised exception is A's", target.raised == exA, "raised=" + target.raised);
+    check(
+        "throwto-ack: A's request delivered",
+        s.async.lastRaised() != null && s.async.lastRaised().exception == exA,
+        "last=" + s.async.lastRaised());
+    check(
+        "throwto-ack: A released when its exception raised",
+        senderA.blockedOn == null,
+        "A still blockedOn=" + senderA.blockedOn);
+    check(
+        "throwto-ack: B waits; B's request still pending",
+        senderB.blockedOn == target && target.pendingAsyncCount() == 1,
+        "B.blockedOn=" + senderB.blockedOn + " pending=" + target.pendingAsyncCount());
+    boolean aAcked =
+        s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));
+    boolean bAcked =
+        s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderB.id + " delivered"));
+    check("throwto-ack: trace acks A not B", aAcked && !bAcked, "trace=" + s.trace);
+  }
+
   private static void ifaceInventoryPin() {
     String actual = inventoryFingerprint();
     check(
@@ -589,30 +814,66 @@ public final class RtsIfaceCheck {
   static String inventoryFingerprint() {
     Class<?>[] permitted = Message.class.getPermittedSubclasses();
     TreeSet<String> names = new TreeSet<>();
+    StringBuilder records = new StringBuilder();
     if (permitted != null) {
-      for (Class<?> c : permitted) {
+      Class<?>[] sorted = permitted.clone();
+      Arrays.sort(sorted, (a, b) -> a.getSimpleName().compareTo(b.getSimpleName()));
+      for (Class<?> c : sorted) {
         names.add(c.getSimpleName());
+        records.append(recordComponentsOf(c));
       }
     }
     return methodsOf(Blocker.class)
         + "CancelResult.values="
         + Arrays.toString(CancelResult.values())
         + ";"
+        + "Capability.drainInbox()=void;"
+        + "Fiber.park(ghcjvm.rts.Fiber,ghcjvm.rts.Blocker,ghcjvm.rts.WaitEdge)=java.lang.Object;"
         + "FiberState.values="
         + Arrays.toString(FiberState.values())
         + ";"
+        + "Info.reEnter()=ghcjvm.rts.Info;"
         + "Interruptibility.values="
         + Arrays.toString(Interruptibility.values())
         + ";"
         + "Message.permits="
         + names
         + ";"
+        + "Message.target()=ghcjvm.rts.Fiber;"
+        + records
+        + "ReEnter.frame()=ghcjvm.rts.Info;"
+        + "ReEnter.isReEnter(ghcjvm.rts.Info)=boolean;"
         + methodsOf(ResumePoint.class)
         + methodsOf(Stack.class)
+        + "WaitEdge.EdgeClass.values="
+        + Arrays.toString(WaitEdge.EdgeClass.values())
+        + ";"
         + "WaitEdge.Kind.values="
         + Arrays.toString(WaitEdge.Kind.values())
         + ";"
+        + "WaitEdge.State.values="
+        + Arrays.toString(WaitEdge.State.values())
+        + ";"
         + methodsOf(Waker.class);
+  }
+
+  private static String recordComponentsOf(Class<?> type) {
+    if (!type.isRecord()) {
+      return "";
+    }
+    RecordComponent[] comps = type.getRecordComponents();
+    RecordComponent[] sorted = comps.clone();
+    Arrays.sort(sorted, (a, b) -> a.getName().compareTo(b.getName()));
+    StringBuilder sb = new StringBuilder();
+    sb.append(type.getSimpleName()).append(".record=[");
+    for (int i = 0; i < sorted.length; i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append(sorted[i].getName()).append(':').append(sorted[i].getType().getName());
+    }
+    sb.append("];");
+    return sb.toString();
   }
 
   private static String methodsOf(Class<?> type) {

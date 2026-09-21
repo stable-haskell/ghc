@@ -27,6 +27,11 @@ public final class Dispatcher {
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
+          // READY → RUNNING at dispatch entry (owner-only; F7R-1). Leaves
+          // BLOCKED alone so a LOST-deferred fiber can still run its body.
+          if (f.state == FiberState.READY) {
+            f.state = FiberState.RUNNING;
+          }
           drainAtSafePoint(f);
           if (f.checking && f.next != null) {
             String violation = f.liveExtentViolation(f.next);
@@ -165,8 +170,11 @@ public final class Dispatcher {
     if (f.asyncHarness != null) {
       return f.asyncHarness.tryDeliver(f, site);
     }
-    // Deferred LOST delivery: raise as for READY, without re-cancelling.
+    // Deferred LOST delivery: same mask gate as a READY pending request (F7R-2).
     if (f.deferredAsync != null) {
+      if (!AsyncHarness.deliverable(f)) {
+        return -1;
+      }
       return raiseDeferred(f, site);
     }
     if (!AsyncHarness.deliverable(f)) {
