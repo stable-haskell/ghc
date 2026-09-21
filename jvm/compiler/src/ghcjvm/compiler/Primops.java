@@ -125,7 +125,7 @@ public final class Primops {
    * a new digest. W1.10 extended the inventory with the exception family
    * (reference lanes + {@code State#} void positions).
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.12";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.13";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
@@ -1265,7 +1265,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("indexCharArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1274,7 +1274,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("indexWideCharArray#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1391,7 +1391,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("indexWord8ArrayAsChar#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1400,7 +1400,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("indexWord8ArrayAsWideChar#", new Spec(2, 1,
-        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT), List.of(Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1499,7 +1499,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("readCharArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1508,7 +1508,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("readWideCharArray#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1625,7 +1625,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("readWord8ArrayAsChar#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1634,7 +1634,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("readWord8ArrayAsWideChar#", new Spec(3, 2,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.INT),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.VOID, Rep.WORD),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1733,7 +1733,7 @@ public final class Primops {
           cb.lstore(r[0]);
         }));
     SPECS.put("writeCharArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1742,7 +1742,7 @@ public final class Primops {
           cb.invokestatic(CD_BA_OPS, "writeChar", MT_OJJ_V);
         }));
     SPECS.put("writeWideCharArray#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1859,7 +1859,7 @@ public final class Primops {
           cb.invokestatic(CD_BA_OPS, "writeWord64", MT_OJJ_V);
         }));
     SPECS.put("writeWord8ArrayAsChar#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
@@ -1868,7 +1868,7 @@ public final class Primops {
           cb.invokestatic(CD_BA_OPS, "writeAsChar", MT_OJJ_V);
         }));
     SPECS.put("writeWord8ArrayAsWideChar#", new Spec(4, 1,
-        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of(Rep.VOID),
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.WORD, Rep.VOID), List.of(Rep.VOID),
         (cb, a, r) -> {
           cb.aload(a[0]);
           cb.lload(a[1]);
