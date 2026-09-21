@@ -536,8 +536,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0010-INTERFACE-MAP.md",
-      "bytes": 3693,
-      "sha256": "064b2c19c014e1c9741393750f3bccc28e778707c4f6d443b3cef3aedc609882"
+      "bytes": 4618,
+      "sha256": "38337096a83e5d171a8635d7f2b26c3994d89feacb2427784af636cbbd7b1124"
     },
     {
       "path": "docs/architecture/GOAL-0011-INTERFACE-MAP.md",
@@ -2281,8 +2281,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/NioWait.java",
-      "bytes": 4241,
-      "sha256": "b3f0de95703e524a4d146711f1ac4744c1a24cade07668e1d6946a2c41355531"
+      "bytes": 6966,
+      "sha256": "6567f80f3ec9780e512f42a16081a12c1db70aa0b5bff9454cfed02690944763"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
@@ -2296,8 +2296,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
-      "bytes": 5398,
-      "sha256": "d385b3bfa4a6f42f227a543d2abb89f90ad7ee32eb1ac68c2b913d7cfb0a8371"
+      "bytes": 6531,
+      "sha256": "d2554e2e3b7766aa012225ec3d4e7f37ca40f598837d3a41119043ba22a21ffc"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
@@ -2346,8 +2346,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/TimerService.java",
-      "bytes": 3492,
-      "sha256": "2f897d8a7039e9c4ae640a506f515bafee661c1e655dbe541da8ff12bc421421"
+      "bytes": 4492,
+      "sha256": "fb6264472e8e41bc6bcb0cb64d862f18114fc63442c561eb4a5000a8173f4ea2"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
@@ -2396,8 +2396,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
-      "bytes": 16556,
-      "sha256": "82377b8a725a48282acccc1e49546ee676c14009db31199afd7cb30359701c42"
+      "bytes": 17374,
+      "sha256": "f58d76eeaaf4c3c6fb9ae290a33806950d55b6baaff437d44169edfd869bee5f"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -45686,8 +45686,8 @@
     },
     {
       "path": "oracle/0010/AC-STATUS.md",
-      "bytes": 1884,
-      "sha256": "99ffdcaa9222ebe698eaa92eb3c92780079bd88e71317e58df7b8cf7bf5cc8cb"
+      "bytes": 3576,
+      "sha256": "3447424cfd999d5c8462fae3972c2efbff00906a9918362b3506cc6811473782"
     },
     {
       "path": "oracle/0010/evidence/2026-09-20-adversarial-review-multipass/REVIEW.md",
@@ -48506,8 +48506,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 24796,
-      "sha256": "decc9267ffae652ebbea76a81d31fa0a2a6e321d475ff9598d5349101a90a637"
+      "bytes": 24975,
+      "sha256": "dc0352ec5e8cbd02a2e1003ed130aef36752cf678f578d8db271695b5accea30"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -48781,13 +48781,13 @@
     },
     {
       "path": "tests/goal0010/stm_model.py",
-      "bytes": 4478,
-      "sha256": "bf390b3dbc32ca5349d0d8760394309c072f8d3cdc51db41841104c55ac62673"
+      "bytes": 4261,
+      "sha256": "c7e9fd4a8b64acef1db43348ea3dd253f9f1c20629fd6e4715de28a153b4fbeb"
     },
     {
       "path": "tests/goal0010/test_stm.py",
-      "bytes": 3285,
-      "sha256": "e549494f0a9d6628c28eb33f1eea911b08fab93d24635e36cda9ddbb1060d588"
+      "bytes": 3504,
+      "sha256": "8eb97143cea6e980345aca2cb9521f330df54fd83bae5e0811ca78b9db606aac"
     },
     {
       "path": "tests/goal0011/test_mem.py",

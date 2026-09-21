@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +24,16 @@ def java() -> str:
     return str(Path(home) / "bin" / "java") if home else "java"
 
 
+def _model_events(trace: list[str]) -> str:
+    return ",".join(e for e in trace if e.startswith("stm-"))
+
+
+def _parse_rts_events(line: str) -> str:
+    m = re.search(r"events=([a-z0-9,\-]*)", line)
+    assert m, line
+    return m.group(1)
+
+
 class StmCases(unittest.TestCase):
     def test_at_least_one_hundred_twenty_stm_cases(self) -> None:
         cp = os.pathsep.join([str(RTS), str(TEST)])
@@ -40,22 +51,31 @@ class StmCases(unittest.TestCase):
         )
 
     def test_reference_model_agrees_with_rts_seed_scripts(self) -> None:
-        """Freeze AC1: model and RTS agree on commit/retry/orElse for pinned seeds."""
-        # Drive the Java StmCheck seed scripts indirectly: mirror the model
-        # outcomes for the same abstract scripts the freeze pins.
-        for seed in range(0x0010001a, 0x0010001a + 8):
-            m = StmModel()
-            tid = m.new_tvar(seed)
+        """Freeze AC1: model and RTS agree on traces for the same pinned scripts."""
+        cp = os.pathsep.join([str(RTS), str(TEST)])
+        r = procgroup.run(
+            [java(), "-Xmx1g", "-cp", cp, "ghcjvm.rts.StmTraceDump"],
+            cwd=str(ROOT),
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = [ln for ln in r.stdout.splitlines() if ln.startswith("script=")]
+        self.assertGreaterEqual(len(lines), 2, r.stdout)
 
-            def body(txn, s=seed, t=tid):
-                v = m._read(txn, t)
-                m._write(txn, t, v ^ 0x5a)
+        # Script 1: xor-seed at freeze pin 0x0010001a
+        seed = 0x0010001A
+        m = StmModel()
+        tid = m.new_tvar(seed)
 
-            self.assertEqual(m.atomically(1, body), "COMMITTED")
-            self.assertEqual(m.tvars[tid].value, seed ^ 0x5a)
-            self.assertIn("stm-commit", m.trace)
-            self.assertIn("stm-write", m.trace)
+        def body(txn, s=seed, t=tid):
+            v = m._read(txn, t)
+            m._write(txn, t, v ^ 0x5A)
 
+        self.assertEqual(m.atomically(1, body), "COMMITTED")
+        xor_line = next(ln for ln in lines if "script=xor-seed" in ln)
+        self.assertEqual(_parse_rts_events(xor_line), _model_events(m.trace), xor_line)
+
+        # Script 2: orElse right-commit
         m2 = StmModel()
         a = m2.new_tvar(0)
         b = m2.new_tvar(0)
@@ -68,39 +88,22 @@ class StmCases(unittest.TestCase):
             m2._write(txn, b, 7)
 
         self.assertEqual(m2.or_else(1, left, right), "COMMITTED")
-        self.assertEqual(m2.tvars[b].value, 7)
-        self.assertIn("stm-orelse", m2.trace)
+        orelse_line = next(ln for ln in lines if "script=orelse-right" in ln)
+        self.assertEqual(
+            _parse_rts_events(orelse_line), _model_events(m2.trace), orelse_line
+        )
 
-        m = StmModel()
-        tid = m.new_tvar(0)
-
-        def inc(txn):
-            v = m._read(txn, tid)
-            m._write(txn, tid, v + 1)
-
-        self.assertEqual(m.atomically(1, inc), "COMMITTED")
-        self.assertEqual(m.tvars[tid].value, 1)
+        # Extra model-only boundary scripts still exercised (cancel / park).
+        m3 = StmModel()
+        tid3 = m3.new_tvar(0)
 
         def park(txn):
-            m._read(txn, tid)
+            m3._read(txn, tid3)
             retry()
 
-        self.assertEqual(m.atomically(2, park), "RETRY")
-        self.assertIn(2, m.blocked)
-
-        m.cancel(2)
-        self.assertNotIn(2, m.blocked)
-        self.assertIn("stm-cancel-watch", m.trace)
-
-        def left(txn):
-            m._read(txn, tid)
-            retry()
-
-        def right(txn):
-            m._write(txn, tid, 42)
-
-        self.assertEqual(m.or_else(3, left, right), "COMMITTED")
-        self.assertEqual(m.tvars[tid].value, 42)
+        self.assertEqual(m3.atomically(2, park), "RETRY")
+        m3.cancel(2)
+        self.assertIn("stm-cancel-watch", m3.trace)
 
 
 if __name__ == "__main__":

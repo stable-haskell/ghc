@@ -70,17 +70,7 @@ class StmModel:
             if self.tvars[tid].version != ver:
                 self.trace.append("stm-abort")
                 return "ABORTED"
-        for tid, value in txn.writes.items():
-            tv = self.tvars[tid]
-            tv.version += 1
-            tv.value = value
-            self.trace.append("stm-write")
-            for w in list(tv.watchers):
-                tv.watchers.remove(w)
-                self.blocked.pop(w, None)
-                self.trace.append("stm-wake")
-        self.trace.append("stm-commit")
-        return "COMMITTED"
+        return self._commit(txn)
 
     def or_else(
         self,
@@ -113,10 +103,12 @@ class StmModel:
         return "RETRY"
 
     def _commit(self, txn: Txn) -> str:
+        """Match RTS: apply writes, then stm-commit, then deferred stm-wake."""
         for tid, (ver, _) in txn.reads.items():
             if self.tvars[tid].version != ver:
                 self.trace.append("stm-abort")
                 return "ABORTED"
+        wakes: list[int] = []
         for tid, value in txn.writes.items():
             tv = self.tvars[tid]
             tv.version += 1
@@ -125,8 +117,10 @@ class StmModel:
             for w in list(tv.watchers):
                 tv.watchers.remove(w)
                 self.blocked.pop(w, None)
-                self.trace.append("stm-wake")
+                wakes.append(w)
         self.trace.append("stm-commit")
+        for _ in wakes:
+            self.trace.append("stm-wake")
         return "COMMITTED"
 
     def cancel(self, fiber: int) -> None:

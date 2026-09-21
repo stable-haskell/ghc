@@ -31,15 +31,27 @@ read. Ordinary C FFI is Goal 0015. Full `base` Handle port is Goal 0013.
 | `stm/StmModel` (Java or Python) | Independent small reference model for serializability |
 | `Spark` / `SparkPool` | Create/convert/fizzle accounting; work-stealing deque per capability |
 | `TimerService` | Virtual-time and real-time timers; cancel; completion queue |
-| `NioWait` / `NioDevice` | Selector-backed wait; sandboxed pipe/socketpair; cancel/close |
-| `BoundThread` | Dedicated platform carrier for one Haskell fiber; native thread-ID helper |
+| `NioWait` (`NioDevice` alias) | Selector-backed wait; sandboxed pipe/socketpair; cancel/close |
+| `BoundThread` | Dedicated platform carrier for one Haskell fiber; JVM carrier tid helper |
 | `WaitEdge` | Classified reachability descriptor on every wait structure |
 | `StmCheck` (and companions) | Deterministic corpus covering STM/spark/timer/NIO/bound ACs |
 
-`Capability` gains a spark deque and I/O/timer completion ingress. `Scheduler`
-gains wake paths for STM retry, timer fire, NIO ready, and bound-thread
-completion. `Fiber.blockedOn` may name any of the wait structures above; cancel
-must clear watches exactly once.
+`Capability.sparks` holds the shared `SparkPool` assigned by `Scheduler`.
+`Scheduler.attachTimers` / `attachNio` are the I/O/timer completion ingress;
+`step()` polls `TimerService.fireDue` and `NioWait.poll` before run-queue
+dispatch. STM retry wake, timer fire, NIO ready, and bound-thread completion
+all call `Scheduler.ready`. `Fiber.blockedOn` may name any of the wait
+structures above; cancel must clear watches exactly once.
+
+## 2a. Delivered vs deferred (adversarial M1 closure)
+
+| Promise | Status |
+|---|---|
+| Capability spark deque | **Delivered** — `Capability.sparks` assigned; pool used via `Scheduler.sparks` |
+| I/O/timer completion ingress | **Delivered** — `Scheduler.attachTimers` / `attachNio` + poll in `step` |
+| Scheduler wake paths (STM/timer/NIO/bound) | **Delivered** — each path calls `Scheduler.ready` |
+| `NioDevice` type name | **Delivered as alias** — `NioWait` is the sole device type; map uses that name |
+| Production callers outside harness | **Bounded** — Goal 0010 substrate is exercised by `StmCheck` / corpus; compiler emission of STM/IO primops is Goals 0013+ |
 
 ## 3. Wait / reachability metadata
 
@@ -57,6 +69,7 @@ exposes a closed descriptor:
 
 Goal 0012 owns the HRP fixed-point and `BlockedIndefinitelyOnSTM` delivery.
 Goal 0010 only guarantees the descriptors are complete and cancel-safe.
+`waitEdges()` returns live `BLOCKED` edges only (settled edges pruned).
 
 ## 4. Event vocabulary (extensions)
 

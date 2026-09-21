@@ -16,13 +16,17 @@ public final class Scheduler {
   public final List<String> trace = new ArrayList<>();
   public final AsyncHarness async = new AsyncHarness();
   public final SparkPool sparks;
+  /** Optional timer completion ingress (interface map §2 / M1). */
+  private TimerService timers;
+  /** Optional NIO completion ingress (interface map §2 / M1). */
+  private NioWait nio;
   private int rr;
   private boolean stopped;
   private int nextId = 1;
 
   public Scheduler(int ncaps) {
     if (ncaps < 1) {
-      throw new IllegalArgumentException("caps");
+      throw new IllegalArgumentException("ncaps");
     }
     for (int i = 0; i < ncaps; i++) {
       caps.add(new Capability(i));
@@ -31,6 +35,16 @@ public final class Scheduler {
     for (Capability c : caps) {
       c.sparks = sparks;
     }
+  }
+
+  /** Attach a timer service; {@link #step()} polls {@link TimerService#fireDue()}. */
+  public void attachTimers(TimerService ts) {
+    this.timers = ts;
+  }
+
+  /** Attach NIO wait/device; {@link #step()} polls {@link NioWait#poll()}. */
+  public void attachNio(NioWait wait) {
+    this.nio = wait;
   }
 
   public Fiber newFiber(int cap) {
@@ -63,6 +77,20 @@ public final class Scheduler {
     trace.add("migrate " + f.id + " cap=" + to);
   }
 
+  /** Poll attached timer/NIO completion ingress without dispatching fibers. */
+  public void pollIngress() {
+    if (timers != null) {
+      timers.fireDue();
+    }
+    if (nio != null) {
+      try {
+        nio.poll();
+      } catch (java.io.IOException ignored) {
+        // Closed/cancelled selector: treat as no events.
+      }
+    }
+  }
+
   /**
    * Run one runnable fiber to its next scheduler status. Returns false when
    * every run queue is empty.
@@ -71,6 +99,8 @@ public final class Scheduler {
     if (stopped) {
       return false;
     }
+    // I/O/timer completion ingress (M1): poll attached services before runq.
+    pollIngress();
     for (int i = 0; i < caps.size(); i++) {
       int idx = (rr + i) % caps.size();
       Capability c = caps.get(idx);
@@ -180,6 +210,16 @@ public final class Scheduler {
 
   public void shutdown() {
     stopped = true;
+    if (timers != null) {
+      timers.shutdown();
+    }
+    if (nio != null) {
+      try {
+        nio.close();
+      } catch (java.io.IOException ignored) {
+        // best-effort
+      }
+    }
     for (Capability c : caps) {
       c.runq.clear();
     }

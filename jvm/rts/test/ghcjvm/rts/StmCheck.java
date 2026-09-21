@@ -364,6 +364,7 @@ public final class StmCheck {
     Fiber g = s.newFiber(0);
     TimerService.Handle h2 = ts.arm(g, 10);
     check("timer-cancel", ts.cancel(h2) && t.contains("timer-cancel"), t.toString());
+    check("timer-cancel-ready", s.caps.get(0).runq.contains(g) || g.blockedOn == null, "");
     ts.advanceVirtual(10);
     long fires = t.stream().filter(x -> x.equals("timer-fire")).count();
     check("timer-cancel-no-fire", fires == 1, "fires=" + fires);
@@ -386,11 +387,12 @@ public final class StmCheck {
     Scheduler s = new Scheduler(1);
     Fiber f = s.newFiber(0);
     TimerService ts = new TimerService(TimerService.Mode.REAL, t);
+    s.attachTimers(ts);
     long start = System.nanoTime();
     ts.arm(f, 20);
-    // poll until fire or 200ms budget
+    // Scheduler ingress polls fireDue (M1 / M4 REAL driver).
     while (!t.contains("timer-fire") && (System.nanoTime() - start) < 200_000_000L) {
-      ts.fireDue();
+      s.pollIngress();
       try {
         Thread.sleep(5);
       } catch (InterruptedException e) {
@@ -401,7 +403,8 @@ public final class StmCheck {
     long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
     boolean within = t.contains("timer-fire") && elapsedMs <= 20 + 50 + 30; // tolerance + slack
     check("timer-real", within, "elapsedMs=" + elapsedMs + " t=" + t);
-    ts.shutdown();
+    check("timer-real-ingress", t.contains("timer-fire") && f.blockedOn == null, t.toString());
+    s.shutdown();
   }
 
   private static void nio() throws Exception {
@@ -425,9 +428,23 @@ public final class StmCheck {
     try (NioWait nio = new NioWait(t)) {
       NioWait.Registration reg = nio.waitReadable(f);
       check("nio-cancel", nio.cancel(reg) && t.contains("nio-cancel"), t.toString());
+      check("nio-cancel-pruned", nio.waitEdges().isEmpty(), "" + nio.waitEdges().size());
       nio.signal();
       nio.poll();
       check("nio-cancel-no-ready", !t.contains("nio-ready"), t.toString());
+    }
+    // Scheduler NIO ingress
+    List<String> ti = new ArrayList<>();
+    Scheduler si = new Scheduler(1);
+    Fiber fi = si.newFiber(0);
+    try (NioWait nio = new NioWait(ti)) {
+      si.attachNio(nio);
+      nio.waitReadable(fi);
+      // Parked waiters stay off the run queue for this ingress probe.
+      si.caps.get(0).runq.remove(fi);
+      nio.signal();
+      si.pollIngress();
+      check("nio-ingress-ready", ti.contains("nio-ready") && fi.blockedOn == null, ti.toString());
     }
   }
 

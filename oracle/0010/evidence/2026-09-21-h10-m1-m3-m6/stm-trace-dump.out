@@ -1,0 +1,2 @@
+script=xor-seed seed=1048602 events=stm-new,stm-read,stm-write,stm-commit
+script=orelse-right events=stm-new,stm-new,stm-read,stm-orelse,stm-write,stm-commit

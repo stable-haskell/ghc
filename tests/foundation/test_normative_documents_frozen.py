@@ -265,7 +265,10 @@ NORMATIVE_DOCS = {
     # 2026-09-20: Goal 0010 freeze and interface map, before activation.
     # Goal file status ready; criteria as written.
     "docs/testing/GOAL-0010-FREEZE.md": "905c3b20057c5f04",
-    "docs/architecture/GOAL-0010-INTERFACE-MAP.md": "008666b55b6122d9",
+    # 2026-09-21: M1 delivered-vs-deferred + NioDevice alias + pruned waitEdges
+    # note (adversarial M1/M3 closure). Acceptance criteria unchanged.
+    # Was 008666b55b6122d9.
+    "docs/architecture/GOAL-0010-INTERFACE-MAP.md": "780596da61eb637f",
     # 2026-09-21: remediation reopen (adversarial REVIEW voided prior signing).
     # Status complete→active; completion record marked REMEDIATION. AC section
     # byte-identical (sha256 prefix 18686a1b774463dc).

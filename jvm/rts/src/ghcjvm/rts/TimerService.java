@@ -5,11 +5,13 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Timer service (Goal 0010). Virtual-time mode is deterministic; real-time
  * mode uses {@link System#nanoTime()} with test tolerances declared in the
- * freeze (±50 ms).
+ * freeze (±50 ms). REAL mode is driven by {@link #fireDue()} from the
+ * scheduler ingress or test harness — no private driver thread.
  */
 public final class TimerService {
   public enum Mode {
@@ -53,7 +55,7 @@ public final class TimerService {
       new PriorityQueue<>((a, b) -> Long.compare(a.deadline, b.deadline));
   private final List<WaitEdge> edges = new ArrayList<>();
   private long virtualNow;
-  private long nextId = 1;
+  private final AtomicLong nextId = new AtomicLong(1L);
   private long realEpoch = System.nanoTime();
 
   public TimerService(Mode mode, List<String> trace) {
@@ -78,7 +80,7 @@ public final class TimerService {
 
   public Handle arm(Fiber fiber, long delayMs) {
     long deadline = now() + delayMs;
-    long id = nextId++;
+    long id = nextId.getAndIncrement();
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.TIMER,
@@ -96,15 +98,25 @@ public final class TimerService {
     return h;
   }
 
+  /**
+   * Cancel a timer. Settles the edge, clears {@code blockedOn}, and readies
+   * the waiter so cancel cannot strand a fiber (adversarial M4).
+   */
   public boolean cancel(Handle h) {
-    if (h.cancelSelf()) {
-      trace.add("timer-cancel");
-      return true;
+    if (!h.cancelSelf()) {
+      return false;
     }
-    return false;
+    synchronized (q) {
+      pruneEdgesLocked();
+    }
+    trace.add("timer-cancel");
+    if (h.fiber.scheduler != null) {
+      h.fiber.scheduler.ready(h.fiber);
+    }
+    return true;
   }
 
-  /** Fire all due timers; call from virtual advance or real poll. */
+  /** Fire all due timers; call from virtual advance, scheduler ingress, or real poll. */
   public int fireDue() {
     int n = 0;
     long t = now();
@@ -128,13 +140,10 @@ public final class TimerService {
       }
       n++;
     }
-    return n;
-  }
-
-  public List<WaitEdge> waitEdges() {
     synchronized (q) {
-      return List.copyOf(edges);
+      pruneEdgesLocked();
     }
+    return n;
   }
 
   public void shutdown() {
@@ -143,8 +152,29 @@ public final class TimerService {
         Handle h = it.next();
         h.cancelled = true;
         h.edge.tryCancel();
+        if (h.fiber.blockedOn == h) {
+          h.fiber.blockedOn = null;
+        }
         it.remove();
       }
+      pruneEdgesLocked();
     }
+  }
+
+  /** Live BLOCKED edges only (M3). */
+  public List<WaitEdge> waitEdges() {
+    synchronized (q) {
+      List<WaitEdge> live = new ArrayList<>();
+      for (WaitEdge e : edges) {
+        if (e.state() == WaitEdge.State.BLOCKED) {
+          live.add(e);
+        }
+      }
+      return List.copyOf(live);
+    }
+  }
+
+  private void pruneEdgesLocked() {
+    edges.removeIf(e -> e.state() != WaitEdge.State.BLOCKED);
   }
 }
