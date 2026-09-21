@@ -1,0 +1,3 @@
+bytearray/ByteArrayChar -O0: DIFFERENT (132110338)
+bytearray/ByteArrayChar -O1: DIFFERENT (132110338)
+expected=131596551 mutant=132110338

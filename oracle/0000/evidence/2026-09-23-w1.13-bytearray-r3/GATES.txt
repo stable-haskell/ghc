@@ -1,0 +1,23 @@
+=== CompilerAbiCheck (ABI id) ===
+ok spec: ABI id
+=== bytearray-mutation-check ===
+11 mutants RED-ok (see mutants/)
+=== check-jvm tip ===
+bytearray/ByteArrayChar -O0: same (131596551)
+bytearray/ByteArrayChar -O1: same (131596551)
+bytearray/ByteArrayCompare -O0: same (12)
+bytearray/ByteArrayCompare -O1: same (12)
+bytearray/ByteArrayCopy -O0: same (36612620801)
+bytearray/ByteArrayCopy -O1: same (36612620801)
+bytearray/ByteArrayLEWidths -O0: same (105799952348839391)
+bytearray/ByteArrayLEWidths -O1: same (105799952348839391)
+bytearray/ByteArrayPinned -O0: same (6)
+bytearray/ByteArrayPinned -O1: same (6)
+bytearray/ByteArrayResizeShrink -O0: same (2753026)
+bytearray/ByteArrayResizeShrink -O1: same (2753026)
+bytearray/ByteArrayWord8 -O0: same (255)
+bytearray/ByteArrayWord8 -O1: same (255)
+=== BB-3 Char check-jvm RED ===
+bytearray/ByteArrayChar -O0: DIFFERENT (132110338)
+bytearray/ByteArrayChar -O1: DIFFERENT (132110338)
+expected=131596551 mutant=132110338

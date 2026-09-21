@@ -1,0 +1,14 @@
+conformance/bytearray/ByteArrayChar/expected/ByteArrayChar-O0.out: 131596551
+conformance/bytearray/ByteArrayChar/expected/ByteArrayChar-O1.out: 131596551
+conformance/bytearray/ByteArrayCompare/expected/ByteArrayCompare-O0.out: 12
+conformance/bytearray/ByteArrayCompare/expected/ByteArrayCompare-O1.out: 12
+conformance/bytearray/ByteArrayCopy/expected/ByteArrayCopy-O0.out: 36612620801
+conformance/bytearray/ByteArrayCopy/expected/ByteArrayCopy-O1.out: 36612620801
+conformance/bytearray/ByteArrayLEWidths/expected/ByteArrayLEWidths-O0.out: 105799952348839391
+conformance/bytearray/ByteArrayLEWidths/expected/ByteArrayLEWidths-O1.out: 105799952348839391
+conformance/bytearray/ByteArrayPinned/expected/ByteArrayPinned-O0.out: 6
+conformance/bytearray/ByteArrayPinned/expected/ByteArrayPinned-O1.out: 6
+conformance/bytearray/ByteArrayResizeShrink/expected/ByteArrayResizeShrink-O0.out: 2753026
+conformance/bytearray/ByteArrayResizeShrink/expected/ByteArrayResizeShrink-O1.out: 2753026
+conformance/bytearray/ByteArrayWord8/expected/ByteArrayWord8-O0.out: 255
+conformance/bytearray/ByteArrayWord8/expected/ByteArrayWord8-O1.out: 255
