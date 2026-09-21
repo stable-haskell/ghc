@@ -698,6 +698,7 @@ f02cff43a0fe71e0809e93fbc73ab2c20c4c90393e034de0734243b3bf9dfef6  oracle/0000/ev
 d0bbfe58be5d81414087e0057bf381966bffbd70408db9295128509839eb9870  oracle/0000/evidence/2026-09-22-w1.20-l20-2-failing-first/SelfCheck-before-fix.txt
 077d968ae1fa35692f3186df1d9cdba3dfb577e6e6f362c8fe1ee29293ed57fc  oracle/0000/evidence/2026-09-22-w1.20-r2-independent-review/REVIEW.md
 db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180  oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md
+16d3ae18d515768c1f3c9ba5d6a677a9e9a3c25c04cfec3bc093541425aa54ac  oracle/0000/evidence/2026-09-23-w1.1-independent-review/REVIEW.md
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json
@@ -9387,6 +9388,8 @@ c9d97719966af7c3c770253edffe12104dbe08018d7f197b4a4204860d59a5c3  oracle/0010/ev
 d0d0376b6f346ecafaec39647b8354358558bcaf330113a235e5a86c9af27deb  oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r2.md
 cf525f90aa89101c61ae07f0bc0273ef2f1d23f1e1f3a8dbd909a1bddddb5502  oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS-r3.md
 74251db6cf07455598a3d08f4f095a892ef31798133a689b48a385df69f7ed29  oracle/0010/evidence/2026-09-21-wait-protocol-design/WAIT-WAKE-PROTOCOL-OPTIONS.md
+a7c114f5d84af230d6a5e05ece872da7851dedcc747dc52ef1fe222f16f8b02e  oracle/0010/model/PROTECTED.md
+75970f4fdbf2569c1444d016e8875c1439e3b84fdb8b7b1d01562f09300a0aec  oracle/0010/model/wait_wake_ref.py
 acd5467f7678205ded599955c1ffdd6fa0e295b5a581900bdfc672c691cc2585  oracle/0011/AC-STATUS.md
 b33085290b730474380aea2ec1c734f4c2b92cb4f971c96602e8f98f70934e9f  oracle/0011/evidence/2026-09-20-completion-gate/make-ready-fail-ffi-spike.log
 08d66bf702a8dfc85154b1785efd66fe3344a117b3bf4da27d6107a4d403264b  oracle/0011/evidence/2026-09-20-completion-gate/make-ready.log
@@ -10004,6 +10007,7 @@ d07e066390d621f7e0d9128fb102e6c90bcc89b6b3defdd24ce37ea75b2aeaaa  tests/foundati
 53f7356a786a38d7208d9f02d7a3291589303e1399405cf3333144ae41e50b1c  tests/foundation/test_validate_handoff_root_is_unset_in_gates.py
 7520c039bc48d9a80377d70a4d9089bf1a6263b9194b3fc13e7633c7f65fe695  tests/foundation/test_validate_handoff_walk.py
 c983fc170557ceaa3b36c1892e046fbe498fc04fa5d944c746d6c299992277ea  tests/foundation/test_validate_parallel_with.py
+d66ab1c4e62c68caa1386f738e77666e3b75721b1f4ef3695c9a65848b5f4875  tests/foundation/test_wait_wake_model_protected.py
 ba8b570136588fffa802c93200112de10ff8bfd2cf8309fd3087606d58db1dbb  tests/foundation/test_worktree_bootstrap.py
 9d2b81c8367bd2f312cfb3885794ebd1f2ded579c1cf4dcdb892f5144be78d00  tests/foundation/test_wp_next.py
 0e48766ea58d19529abc1ce322a562ea9c7fb673713cbf1d9d030e21f1e8bc14  tests/goal0000/test_cg1_rec_mut_capture.py

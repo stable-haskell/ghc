@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10294,
+  "file_count": 10298,
   "files": [
     {
       "path": ".envrc",
@@ -3503,6 +3503,11 @@
       "path": "oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md",
       "bytes": 1155,
       "sha256": "db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.1-independent-review/REVIEW.md",
+      "bytes": 34995,
+      "sha256": "16d3ae18d515768c1f3c9ba5d6a677a9e9a3c25c04cfec3bc093541425aa54ac"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -46950,6 +46955,16 @@
       "sha256": "74251db6cf07455598a3d08f4f095a892ef31798133a689b48a385df69f7ed29"
     },
     {
+      "path": "oracle/0010/model/PROTECTED.md",
+      "bytes": 797,
+      "sha256": "a7c114f5d84af230d6a5e05ece872da7851dedcc747dc52ef1fe222f16f8b02e"
+    },
+    {
+      "path": "oracle/0010/model/wait_wake_ref.py",
+      "bytes": 23964,
+      "sha256": "75970f4fdbf2569c1444d016e8875c1439e3b84fdb8b7b1d01562f09300a0aec"
+    },
+    {
       "path": "oracle/0011/AC-STATUS.md",
       "bytes": 2358,
       "sha256": "acd5467f7678205ded599955c1ffdd6fa0e295b5a581900bdfc672c691cc2585"
@@ -50033,6 +50048,11 @@
       "path": "tests/foundation/test_validate_parallel_with.py",
       "bytes": 2527,
       "sha256": "c983fc170557ceaa3b36c1892e046fbe498fc04fa5d944c746d6c299992277ea"
+    },
+    {
+      "path": "tests/foundation/test_wait_wake_model_protected.py",
+      "bytes": 4852,
+      "sha256": "d66ab1c4e62c68caa1386f738e77666e3b75721b1f4ef3695c9a65848b5f4875"
     },
     {
       "path": "tests/foundation/test_worktree_bootstrap.py",
