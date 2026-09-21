@@ -1,0 +1,31 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-23T09:11:50Z",
+  "case": "mutvar/MutVarCasDistinct",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "w1.11",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "b126b4067385ab59ebe64117457a46419c44f946ad4166020e165b5ee0ffc9d2",
+  "target": "conformance/mutvar/MutVarCasDistinct/expected/MutVarCasDistinct-O0.out"
+}
