@@ -1,0 +1,11 @@
+=== validate/census bytearray ===
+validated 7 cases; cases=7 shapes=7
+
+=== check-jvm bytearray ===
+14/14 same (see check-jvm.log)
+
+=== conformance-mutation-check FEATURE=bytearray ===
+21 mutants RED-ok; each DIFFERENT≥1 and exit=1 (see conformance-mutation-check.log + mutants/)
+
+=== ByteArrayCorpusProbe (unit only) ===
+GREEN (not mutant evidence)
