@@ -1,0 +1,28 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-22T19:51:41Z",
+  "case": "exception/CatchMask",
+  "command": [
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "--make",
+    "-O0",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_manifest_sha256": "7a5ff5a61ab6d5123c4a0e8bfcc3511b61695e9fdd311eef54c918ee2c2c3043",
+  "oracle_mode": "stdout",
+  "owner_goal": "w1.10",
+  "sha256": "a140341c279ed1655dd731454a9833e2a7ed1cdc280b5696ba1f093eaa2e883d",
+  "target": "conformance/exception/CatchMask/expected/CatchMask-O0.out"
+}
