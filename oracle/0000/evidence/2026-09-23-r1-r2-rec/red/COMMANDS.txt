@@ -1,0 +1,9 @@
+# RED on parent tip 4856e61c (unfixed compiler)
+export BUILD_ROOT="$(pwd)/.build"
+python3 scripts/ghc_jvm.py build -O0 --out oracle/0000/evidence/2026-09-23-r1-r2-rec/scratch/RecMix-O0 \
+  --entry RecMix.entry oracle/0000/evidence/2026-09-23-r1-r2-rec/src/RecMix.hs
+# exit=5: free variable g#0 of thunk t#0 is not in scope
+
+python3 scripts/ghc_jvm.py build -O0 --out oracle/0000/evidence/2026-09-23-r1-r2-rec/scratch/RecFun-O0 \
+  --entry RecFun.entry oracle/0000/evidence/2026-09-23-r1-r2-rec/src/RecFun.hs
+# exit=5: free variable ev#0 of function value od#0 is not bound
