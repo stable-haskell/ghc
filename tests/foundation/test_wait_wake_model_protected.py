@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0023 wait/wake reference model — INV-TEST-001 mechanised (H1-12).
 
-Two complementary guards:
+Three complementary guards:
 
 1. Digest pins — editing ``oracle/0010/model/`` without updating this table
    fails ``foundation-tests`` even after a silent ``make hashes`` re-pin of
@@ -12,17 +12,27 @@ Two complementary guards:
    range when not on master, must not touch both ``oracle/0010/model/`` and
    ``jvm/rts/``. The implementation slice that the model evaluates cannot
    rewrite the oracle in the same change set (INV-TEST-001).
+
+3. Behavioral MVar scenarios — executable GHC PrimOps schedules over
+   ``WaitWakeRef`` (readers-then-taker, ``mvar_read`` LIFO, try* fail-without
+   park, FULL⇒empty wait queues). Digest re-pin alone is not sufficient:
+   a wrong ``mvar_put`` / ``mvar_read`` that keeps the digest table updated
+   still goes RED here (W1.GOV-MR10-G1).
 """
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import subprocess
+import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL_PREFIX = "oracle/0010/model/"
 RTS_PREFIX = "jvm/rts/"
+MODEL_PATH = ROOT / "oracle" / "0010" / "model" / "wait_wake_ref.py"
 
 # Full sha256 of coordinator-owned model files. Re-pin only in a
 # coordinator commit that does not also touch jvm/rts/.
@@ -67,6 +77,18 @@ def _git_names_z(*args: str) -> list[str]:
 
 def _paths_touch(paths: list[str], prefix: str) -> bool:
     return any(p == prefix.rstrip("/") or p.startswith(prefix) for p in paths)
+
+
+def _load_wait_wake() -> Any:
+    """Load the protected model by path (no package install required)."""
+    spec = importlib.util.spec_from_file_location("wait_wake_ref", MODEL_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {MODEL_PATH}")
+    mod = importlib.util.module_from_spec(spec)
+    # Ensure a stable module name for dataclasses / Enum introspection.
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class WaitWakeModelProtectedTests(unittest.TestCase):
@@ -130,6 +152,121 @@ class WaitWakeModelProtectedTests(unittest.TestCase):
                 "branch range master...HEAD touches both oracle/0010/model/ "
                 "and jvm/rts/ — INV-TEST-001 mechanised (H1-12)"
             )
+
+
+class WaitWakeMVarSemanticsTests(unittest.TestCase):
+    """Executable GHC MVar schedules — go RED if MR-10 semantics regress."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ww = _load_wait_wake()
+        cls.WaitWakeRef = cls.ww.WaitWakeRef
+        cls.FiberState = cls.ww.FiberState
+
+    def _fresh(self, n_fibers: int) -> Any:
+        model = self.WaitWakeRef(n_caps=1)
+        for fid in range(n_fibers):
+            model.add_fiber(fid, 0)
+        model.add_mvar("mv")
+        return model
+
+    def _post_owner_fibers(self, model: Any) -> list[int]:
+        return [
+            e.fiber
+            for e in model.trace
+            if e.label == "postToOwner" and e.fiber is not None
+        ]
+
+    def test_mvar_put_wakes_readers_then_taker_leaves_empty(self) -> None:
+        """Put-into-empty: all readers, then ≤1 taker; cell EMPTY after hand-off."""
+        m = self._fresh(4)
+        putter, r1, r2, taker = 0, 1, 2, 3
+        m.mvar_read(r1, "mv")
+        m.mvar_read(r2, "mv")  # head-insert → read_q = [r2, r1]
+        m.mvar_take(taker, "mv")
+        self.assertEqual(m.mvars["mv"].read_q, [r2, r1])
+        self.assertEqual(m.mvars["mv"].take_q, [taker])
+
+        m.mvar_put(putter, "mv", "V")
+        # Readers wake before the taker hand-off post (claimed GHC order).
+        posts = self._post_owner_fibers(m)
+        self.assertEqual(posts[:2], [r2, r1], f"reader wake order: {posts}")
+        self.assertIn(taker, posts)
+        self.assertLess(posts.index(r2), posts.index(taker))
+        self.assertLess(posts.index(r1), posts.index(taker))
+        self.assertIsNone(m.mvars["mv"].cell, "taker hand-off must leave EMPTY")
+        self.assertEqual(m.mvars["mv"].read_q, [])
+        self.assertEqual(m.mvars["mv"].take_q, [])
+
+        m.drain_all()
+        for fid in (r1, r2, taker):
+            self.assertEqual(m.fibers[fid].state, self.FiberState.READY)
+            self.assertEqual(m.fibers[fid].reg, "V")
+        m.check_all()
+
+    def test_mvar_read_lifo_head_insert(self) -> None:
+        """Second reader is head of read_q and first woken on put (no taker)."""
+        m = self._fresh(3)
+        putter, first, second = 0, 1, 2
+        m.mvar_read(first, "mv")
+        m.mvar_read(second, "mv")
+        self.assertEqual(
+            m.mvars["mv"].read_q,
+            [second, first],
+            "mvar_read must head-insert (LIFO among readers)",
+        )
+
+        m.mvar_put(putter, "mv", "payload")
+        posts = self._post_owner_fibers(m)
+        self.assertEqual(posts, [second, first], f"LIFO wake order: {posts}")
+        self.assertEqual(m.mvars["mv"].cell, "payload", "readers-only put leaves FULL")
+        self.assertEqual(m.mvars["mv"].read_q, [])
+        self.assertEqual(m.mvars["mv"].take_q, [])
+
+        m.drain_all()
+        self.assertEqual(m.fibers[second].reg, "payload")
+        self.assertEqual(m.fibers[first].reg, "payload")
+        m.check_all()
+
+    def test_mvar_try_ops_fail_without_park(self) -> None:
+        """try* on empty/full returns False and never parks the caller."""
+        m = self._fresh(1)
+        fid = 0
+        self.assertFalse(m.mvar_try_take(fid, "mv"))
+        self.assertFalse(m.mvar_try_read(fid, "mv"))
+        self.assertEqual(m.fibers[fid].state, self.FiberState.RUNNING)
+        self.assertEqual(
+            [e.label for e in m.trace if e.label == "park"],
+            [],
+            "try* fail must not park",
+        )
+
+        m.mvar_put(fid, "mv", "full")
+        park_before = sum(1 for e in m.trace if e.label == "park")
+        self.assertFalse(m.mvar_try_put(fid, "mv", "again"))
+        self.assertEqual(m.fibers[fid].state, self.FiberState.RUNNING)
+        park_after = sum(1 for e in m.trace if e.label == "park")
+        self.assertEqual(park_after, park_before, "tryPut on FULL must not park")
+        self.assertEqual(m.mvars["mv"].cell, "full")
+        m.check_all()
+
+    def test_full_implies_empty_wait_queues_after_put_take_cycle(self) -> None:
+        """Successful put (no waiters) then take: FULL had empty queues; end EMPTY."""
+        m = self._fresh(2)
+        putter, taker = 0, 1
+        m.mvar_put(putter, "mv", "cycle")
+        self.assertEqual(m.mvars["mv"].cell, "cycle")
+        self.assertEqual(m.mvars["mv"].take_q, [])
+        self.assertEqual(m.mvars["mv"].read_q, [])
+        self.assertEqual(m.mvars["mv"].put_q, [])
+        m.check_safety()  # FULL ⇒ empty take/read queues
+
+        m.mvar_take(taker, "mv")
+        self.assertIsNone(m.mvars["mv"].cell)
+        self.assertEqual(m.mvars["mv"].take_q, [])
+        self.assertEqual(m.mvars["mv"].read_q, [])
+        self.assertEqual(m.fibers[taker].reg, "cycle")
+        m.check_all()
 
 
 if __name__ == "__main__":
