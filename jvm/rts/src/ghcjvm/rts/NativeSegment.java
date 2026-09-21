@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native segment owner scope via JDK FFM (Goal 0011 / ADR 0005). No Unsafe.
@@ -11,8 +12,8 @@ import java.lang.foreign.ValueLayout;
 public final class NativeSegment implements AutoCloseable {
   private final Arena arena;
   private final MemorySegment segment;
-  /** Volatile: close may race with foreign/bound carriers (MM-6). */
-  private volatile boolean closed;
+  /** CAS close: concurrent closers must not double-close the arena (MM-6). */
+  private final AtomicBoolean closed = new AtomicBoolean(false);
 
   public NativeSegment(long bytes) {
     // Shared arena: BoundThread / foreign carriers must observe the same segment
@@ -24,6 +25,12 @@ public final class NativeSegment implements AutoCloseable {
   public MemorySegment segment() {
     requireOpen();
     return segment;
+  }
+
+  /** Absolute FFM address of offset 0 (open owner only). */
+  public long baseAddress() {
+    requireOpen();
+    return segment.address();
   }
 
   public long byteSize() {
@@ -46,19 +53,18 @@ public final class NativeSegment implements AutoCloseable {
   }
 
   public boolean isClosed() {
-    return closed;
+    return closed.get();
   }
 
   private void requireOpen() {
-    if (closed) {
+    if (closed.get()) {
       throw new IllegalStateException("use-after-close");
     }
   }
 
   @Override
   public void close() {
-    if (!closed) {
-      closed = true;
+    if (closed.compareAndSet(false, true)) {
       arena.close();
     }
   }

@@ -4,6 +4,8 @@ package ghcjvm.rts;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Goal 0011 corpus: arrays, byte arrays, atomics, addresses, stable handles. */
 public final class MemCheck {
@@ -31,6 +33,9 @@ public final class MemCheck {
     atomics();
     nativeSeg();
     profiles();
+    addrUnsigned();
+    addrEdges();
+    mm6CrossThread();
     stables();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
@@ -190,6 +195,141 @@ public final class MemCheck {
       toInt = e.getMessage() != null && e.getMessage().contains("addr2Int#");
     }
     check("addr2Int-refused", toInt, "");
+  }
+
+  /** AD-1: unsigned gt/lt/rem probes (Q1–Q4); AD-2: native rem uses absolute address. */
+  private static void addrUnsigned() {
+    Addr z = Addr.nullAddr();
+    Addr neg1 = z.plus(-1L);
+    Addr neg8 = z.plus(-8L);
+    // Q1: gtAddr#(null-1, null) → unsigned true (signed false)
+    check("unsigned-gt-neg1-null", neg1.gt(z), "gt=" + neg1.gt(z));
+    // Q2: ltAddr#(null-1, null) → unsigned false (signed true)
+    check("unsigned-lt-neg1-null", !neg1.lt(z), "lt=" + neg1.lt(z));
+    // Q3: remAddr#(null-8, 5) → 3 (signed -3)
+    check("unsigned-rem-neg8-5", neg8.rem(5) == 3L, "rem=" + neg8.rem(5));
+    // Q4: remAddr#(null+7, -2) → 7 (unsigned urem)
+    check("unsigned-rem-7-neg2", z.plus(7L).rem(-2L) == 7L, "rem=" + z.plus(7L).rem(-2L));
+    check("unsigned-le-ge", neg1.ge(z) && !neg1.le(z), "");
+
+    try (NativeSegment seg = new NativeSegment(64)) {
+      Addr a = seg.addr(0);
+      long absRem = Long.remainderUnsigned(seg.baseAddress(), 4096L);
+      long got = a.rem(4096L);
+      // AD-2: remAddr# must use absolute address (alignPtr / mod 4096).
+      check("native-rem-4096-abs", got == absRem, "got=" + got + " abs=" + absRem);
+      // Offset-only rem of 0 is always 0; when base is not page-aligned that is wrong.
+      if (absRem != 0L) {
+        check("native-rem-4096-vs-offset0", got != 0L, "got=" + got + " would-be-offset-rem=0");
+      } else {
+        check("native-rem-4096-page-aligned", got == 0L, "");
+      }
+    }
+  }
+
+  /**
+   * AD-3: eq across segments → false (GHC); nullAddr# vs native / minus REFUSED
+   * (target-defined, tested).
+   */
+  private static void addrEdges() {
+    try (NativeSegment s1 = new NativeSegment(16);
+        NativeSegment s2 = new NativeSegment(16)) {
+      Addr a = s1.addr(0);
+      Addr b = s2.addr(0);
+      check("eq-cross-segment-false", !a.eq(b), "");
+      boolean minusCross = false;
+      try {
+        a.minus(b);
+      } catch (IllegalStateException e) {
+        minusCross = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+      }
+      check("minus-cross-segment-refused", minusCross, "");
+      boolean gtCross = false;
+      try {
+        a.gt(b);
+      } catch (IllegalStateException e) {
+        gtCross = e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+      }
+      check("gt-cross-segment-refused", gtCross, "");
+
+      Addr n = Addr.nullAddr();
+      boolean eqNull = false;
+      try {
+        a.eq(n);
+      } catch (IllegalStateException e) {
+        eqNull = e.getMessage() != null && e.getMessage().contains("cross-profile");
+      }
+      check("eq-native-nullAddr-refused", eqNull, "");
+      boolean minusNull = false;
+      try {
+        a.minus(n);
+      } catch (IllegalStateException e) {
+        minusNull =
+            e.getMessage() != null && e.getMessage().startsWith("REFUSED:");
+      }
+      check("minus-native-nullAddr-refused", minusNull, "");
+    }
+  }
+
+  /** AD-5 / MM-6: shared arena usable and closable from another thread. */
+  private static void mm6CrossThread() {
+    try (NativeSegment seg = new NativeSegment(8)) {
+      seg.setByte(0, (byte) 7);
+      AtomicReference<Throwable> err = new AtomicReference<>();
+      AtomicInteger val = new AtomicInteger(-1);
+      Thread t =
+          new Thread(
+              () -> {
+                try {
+                  val.set(seg.getByte(0) & 0xff);
+                  seg.setByte(1, (byte) 9);
+                } catch (Throwable e) {
+                  err.set(e);
+                }
+              },
+              "mm6-cross-read");
+      t.start();
+      try {
+        t.join(5_000L);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        check("mm6-cross-thread-read", false, "interrupted");
+        return;
+      }
+      check(
+          "mm6-cross-thread-read",
+          err.get() == null && val.get() == 7 && seg.getByte(1) == (byte) 9,
+          String.valueOf(err.get()));
+    }
+
+    NativeSegment seg = new NativeSegment(8);
+    AtomicReference<Throwable> closeErr = new AtomicReference<>();
+    Thread closer =
+        new Thread(
+            () -> {
+              try {
+                seg.close();
+              } catch (Throwable e) {
+                closeErr.set(e);
+              }
+            },
+            "mm6-cross-close");
+    closer.start();
+    try {
+      closer.join(5_000L);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      check("mm6-cross-thread-close", false, "interrupted");
+      return;
+    }
+    check("mm6-cross-thread-close", closeErr.get() == null && seg.isClosed(), String.valueOf(closeErr.get()));
+    boolean uaf = false;
+    try {
+      seg.getByte(0);
+    } catch (IllegalStateException e) {
+      uaf = true;
+    }
+    check("mm6-cross-thread-close-uaf", uaf, "");
   }
 
   private static void stables() {

@@ -6,6 +6,12 @@ package ghcjvm.rts;
  * pure addresses are opaque tokens. Cross-profile operations fail closed with a
  * loud REFUSED diagnostic. {@code int2Addr#}/{@code addr2Int#} are UNRESOLVED
  * target-defined edges and are refused rather than silently emulated.
+ *
+ * <p>GHC lowers Addr compares and {@code remAddr#} as unsigned word ops
+ * ({@code mo_wordULt}/{@code URem}); this class matches that contract via
+ * {@link Long#compareUnsigned} / {@link Long#remainderUnsigned}. Native
+ * {@code remAddr#} uses the absolute FFM address, not the segment offset
+ * (alignPtr / modulus above base alignment).
  */
 public final class Addr {
   public enum Profile {
@@ -50,6 +56,18 @@ public final class Addr {
   }
 
   /**
+   * Machine word for unsigned Addr ops: pure token, or native absolute address
+   * ({@code segment.address() + offset}).
+   */
+  long wordBits() {
+    if (profile == Profile.NATIVE) {
+      requireOpenOwner();
+      return ((NativeSegment) owner).baseAddress() + token;
+    }
+    return token;
+  }
+
+  /**
    * {@code plusAddr#}. Same-profile only; native requires a live owner.
    */
   public Addr plus(long bytes) {
@@ -69,7 +87,8 @@ public final class Addr {
   }
 
   /**
-   * {@code remAddr#}: address modulo; same profile rules as {@link #minus}.
+   * {@code remAddr#}: unsigned address modulo (GHC {@code mo_wordURem}). Native
+   * uses the absolute address, not the segment offset.
    */
   public long rem(long modulus) {
     if (modulus == 0L) {
@@ -78,39 +97,54 @@ public final class Addr {
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
     }
-    return token % modulus;
+    return Long.remainderUnsigned(wordBits(), modulus);
   }
 
   /**
-   * {@code eqAddr#}. Cross-profile is REFUSED (not a quiet false).
+   * {@code eqAddr#}. Cross-profile is REFUSED (target-defined; nullAddr# is PURE).
+   * Distinct native owners compare absolute addresses (GHC: usually {@code 0#}).
    */
   public boolean eq(Addr other) {
-    requireCompatible(other, "eqAddr#");
+    if (other == null) {
+      throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
+    }
+    if (profile != other.profile) {
+      throw new IllegalStateException(
+          "REFUSED: eqAddr# cross-profile: " + profile + " vs " + other.profile);
+    }
+    if (profile == Profile.NATIVE) {
+      requireOpenOwner();
+      if (!(other.owner instanceof NativeSegment oseg) || oseg.isClosed()) {
+        throw new IllegalStateException("REFUSED: eqAddr# other owner closed or missing");
+      }
+      // GHC eqAddr#: compare machine words; cross-segment → 0# unless aliases.
+      return wordBits() == other.wordBits();
+    }
     return token == other.token;
   }
 
-  /** {@code ltAddr#}. */
+  /** {@code ltAddr#} (unsigned). */
   public boolean lt(Addr other) {
     requireCompatible(other, "ltAddr#");
-    return token < other.token;
+    return Long.compareUnsigned(wordBits(), other.wordBits()) < 0;
   }
 
-  /** {@code leAddr#}. */
+  /** {@code leAddr#} (unsigned). */
   public boolean le(Addr other) {
     requireCompatible(other, "leAddr#");
-    return token <= other.token;
+    return Long.compareUnsigned(wordBits(), other.wordBits()) <= 0;
   }
 
-  /** {@code gtAddr#}. */
+  /** {@code gtAddr#} (unsigned). */
   public boolean gt(Addr other) {
     requireCompatible(other, "gtAddr#");
-    return token > other.token;
+    return Long.compareUnsigned(wordBits(), other.wordBits()) > 0;
   }
 
-  /** {@code geAddr#}. */
+  /** {@code geAddr#} (unsigned). */
   public boolean ge(Addr other) {
     requireCompatible(other, "geAddr#");
-    return token >= other.token;
+    return Long.compareUnsigned(wordBits(), other.wordBits()) >= 0;
   }
 
   /**
