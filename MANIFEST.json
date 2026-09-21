@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10054,
+  "file_count": 10062,
   "files": [
     {
       "path": ".envrc",
@@ -2560,6 +2560,11 @@
       "sha256": "4a189e245783571bdd8b2e32b6d4d0731ce64002d0560417b2bd05845e0c4737"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra-branch-independent-review/REVIEW.md",
+      "bytes": 50296,
+      "sha256": "fc92478bd8d4ab40af3a7f3bbe7eefd082e8f9d5f367e642df8b13e0e9067860"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/CC-14.txt",
       "bytes": 1994,
       "sha256": "cb665f0330e6b697be36d47150c62850d6251f86e3d454b677bb0b0d607fdf8b"
@@ -2628,6 +2633,41 @@
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/ledger-runs/TI-1.txt",
       "bytes": 141,
       "sha256": "8c3a11c47f961a95ead6e2d8ec717997c5ca9865e802110e3a6acaa6fa4f2712"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/NOTES.md",
+      "bytes": 366,
+      "sha256": "9d2a396f8319e2bdf902f2235ff92c386deca0a5c4ee7867dc37c082c9184c74"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-infra2-if4/fixed-pass.txt",
+      "bytes": 756,
+      "sha256": "aa1da12c4f81df237633f3e642a282f47309e46e231fa6146aecd307c021bcc6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-design/RC2-AND-PRIMOP-ABI.md",
+      "bytes": 7312,
+      "sha256": "1a4518b1dad40c11408bd13ed30bc6ef0f96ca5195cc686df84fa18d1b73532e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in2/fixed-pass.txt",
+      "bytes": 2317,
+      "sha256": "c87924cb04d04f7b48b56c8f68f062678d3c198419bd2ea94f2037c096fe7306"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in2/parent-fail.txt",
+      "bytes": 1334,
+      "sha256": "c96a404c67dfae6565b7957211335611f90499faacd29d501186b8ef43992970"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in3/fixed-pass.txt",
+      "bytes": 861,
+      "sha256": "0983d0084f0f90008b5b26f3865bb947134bf326d37d4a5e84176c7f2fbe4db2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in3/parent-fail.txt",
+      "bytes": 1466,
+      "sha256": "906024ec19c9edd98703dd8b3c80bca5b484b15d5bd82dccebc8e8595c6b2499"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -47901,8 +47941,8 @@
     },
     {
       "path": "scripts/procgroup.py",
-      "bytes": 1285,
-      "sha256": "938cedbdc0908e4627ef50c028bd256cbb384d892b6a7b0d4acc6bd66d45bea0"
+      "bytes": 4455,
+      "sha256": "c0d5704e0fb7d54ad2e0cdff84fe359c1373791afd0ba911b2837c1e7bdf8f37"
     },
     {
       "path": "scripts/resources.py",
@@ -47931,8 +47971,8 @@
     },
     {
       "path": "scripts/run_spike_gates.py",
-      "bytes": 6124,
-      "sha256": "698d4cb4e8f19949b6a2563c5ca1d58318a1b75db429ccae0335c99d42fdf4ab"
+      "bytes": 7353,
+      "sha256": "3a110a694a10bdee10857fef45d115a703c77320dfbc0b4cf7bc522a864dd728"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
@@ -48831,13 +48871,13 @@
     },
     {
       "path": "tests/foundation/test_procgroup.py",
-      "bytes": 3398,
-      "sha256": "ed9b2ad2435cb37ffe0669e1ab43b87baa9060c731c56792b506815074714739"
+      "bytes": 6492,
+      "sha256": "62fbe0866412ceb6576975f3f07a74ce76d810339afb355a0ffcf7ce7a90fb61"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
-      "bytes": 4009,
-      "sha256": "db6c993ce6483e438a182ebae9d2caf22d66e1187bc8c3f692f0c14e5be12af7"
+      "bytes": 5295,
+      "sha256": "680e1cfbea47f057f10fb83b655f0ce99ad3d94abf1555932aca3bcc020c7c4c"
     },
     {
       "path": "tests/foundation/test_runner.py",

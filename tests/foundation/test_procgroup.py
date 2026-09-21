@@ -85,10 +85,6 @@ class TimeoutEndsTheProcessGroup(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (3, "out\n", "err\n"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SetsidGrandchildDoesNotHangCleanup(unittest.TestCase):
     """IN-3: post-kill communicate must not block forever on a setsid pipe holder."""
 
@@ -127,6 +123,49 @@ class SetsidGrandchildDoesNotHangCleanup(unittest.TestCase):
                 )
             except subprocess.TimeoutExpired:
                 pass
+            except procgroup.CaptureTruncatedError:
+                # Oversized drain still fails closed (IF-4); must not hang.
+                pass
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         self.assertLess(time.monotonic() - t0, 7.0)
+
+
+class CaptureMustNotSilentlyTruncate(unittest.TestCase):
+    """IF-4: overflow raises; differentials must not see clipped-equal streams."""
+
+    def test_success_path_raises_when_stdout_exceeds_cap(self) -> None:
+        old = procgroup.MAX_CAPTURE_BYTES
+        procgroup.MAX_CAPTURE_BYTES = 64
+        try:
+            with self.assertRaises(procgroup.CaptureTruncatedError) as cm:
+                procgroup.run(
+                    [sys.executable, "-c", "print('x' * 200)"],
+                    timeout=30,
+                )
+            self.assertEqual(cm.exception.stream, "stdout")
+            self.assertGreater(cm.exception.size, 64)
+        finally:
+            procgroup.MAX_CAPTURE_BYTES = old
+
+    def test_truncated_streams_cannot_false_pass_a_compare(self) -> None:
+        """Two oversize runs must not yield equal clipped strings."""
+        old = procgroup.MAX_CAPTURE_BYTES
+        procgroup.MAX_CAPTURE_BYTES = 32
+        try:
+            with self.assertRaises(procgroup.CaptureTruncatedError):
+                procgroup.run(
+                    [sys.executable, "-c", "print('A' * 100)"],
+                    timeout=30,
+                )
+            with self.assertRaises(procgroup.CaptureTruncatedError):
+                procgroup.run(
+                    [sys.executable, "-c", "print('B' * 100)"],
+                    timeout=30,
+                )
+        finally:
+            procgroup.MAX_CAPTURE_BYTES = old
+
+
+if __name__ == "__main__":
+    unittest.main()
