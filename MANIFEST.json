@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10001,
+  "file_count": 10005,
   "files": [
     {
       "path": ".envrc",
@@ -45765,6 +45765,11 @@
       "sha256": "bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145"
     },
     {
+      "path": "oracle/0011/AC-STATUS.md",
+      "bytes": 1796,
+      "sha256": "c00af030fc6bf668e2518486afc2ee227b62128fd38aaf373550f4f46da0d1b4"
+    },
+    {
       "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log",
       "bytes": 486313,
       "sha256": "fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d"
@@ -45773,6 +45778,21 @@
       "path": "oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt",
       "bytes": 1312,
       "sha256": "10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-21-memcheck/memcheck.out",
+      "bytes": 2658,
+      "sha256": "98de489236ee0b96c751b385a2f04db9db9b63a9e9e34cce3ef5ab90998a8651"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-21-reconciliation-gate/make-ready.log",
+      "bytes": 486670,
+      "sha256": "b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b"
+    },
+    {
+      "path": "oracle/0011/evidence/2026-09-21-reconciliation-gate/sidecar.txt",
+      "bytes": 225,
+      "sha256": "14d5cc47c983270de2443d466c2b18187a699b19b4ba6031355bbb3a84b90bd0"
     },
     {
       "path": "oracle/0021/AC-STATUS.md",

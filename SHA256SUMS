@@ -9150,8 +9150,12 @@ f5fbe314741c5e649027650dcaa9380e453868cfe7795c8547ee08988e3b7118  oracle/0010/ev
 6ab3cb940753c9eb8ff527794efc3e21815d9aa18985865fa96fbc39f9caffe9  oracle/0010/evidence/2026-09-21-remediation-stmcheck/stmcheck.out
 b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b  oracle/0010/evidence/2026-09-21-resign-gate/make-ready.log
 bb0484cee23270140ede007d9efc4097d1298bcf31d051b55d00debc6eb04145  oracle/0010/evidence/2026-09-21-resign-gate/sidecar.txt
+c00af030fc6bf668e2518486afc2ee227b62128fd38aaf373550f4f46da0d1b4  oracle/0011/AC-STATUS.md
 fd676edf61f9e7dfadc691decfd842a021b69873aff0302dbd5a6a413cbfd51d  oracle/0011/evidence/2026-09-20-reconciliation-gate/make-ready.log
 10b954a60557e2baacdd85fff5cb4e148eda182fe9c89bf376edaa926827253e  oracle/0011/evidence/2026-09-20-reconciliation-gate/sidecar.txt
+98de489236ee0b96c751b385a2f04db9db9b63a9e9e34cce3ef5ab90998a8651  oracle/0011/evidence/2026-09-21-memcheck/memcheck.out
+b3c95ff7c8858324c6b6dc3f6b52819be3fefd014b429577bbb3ea62af1a4b4b  oracle/0011/evidence/2026-09-21-reconciliation-gate/make-ready.log
+14d5cc47c983270de2443d466c2b18187a699b19b4ba6031355bbb3a84b90bd0  oracle/0011/evidence/2026-09-21-reconciliation-gate/sidecar.txt
 35b7c57d423d35ab0986ac8364358b6a4a426c776dfea58fe7c9f150f6cc6f90  oracle/0021/AC-STATUS.md
 29f7e8343fbb9a6bc4b9417737e7ab7f701c0b43d3a5500e1be3c73240988aa9  oracle/0021/evidence/2026-09-10-clearance-conflict/FINDING.md
 2dd8b26e61596f2c3d119dbcfa9ae25ea981e4cca562eeda29dea1ef328c90e7  oracle/0021/evidence/2026-09-10-completion-gate/REPORT.md
