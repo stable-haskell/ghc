@@ -26,6 +26,9 @@ governor-owned; this file is the tracked ledger (WAVE0-CLOSE SG-5;
 | W0.7-3705a62a F7D-1 | **`W1.2-F7D-1-scheduler-wake-ready`** | W1.2 | Production wake writes READY (first W1.2 obligation) |
 | W0.7-3705a62a F7D-2 | **`W1.6-F7D-2-mask1-deferred-delivery`** | W1.6 | Mask-1 deferred LOST delivery vs GHC interruptibility |
 | W0.8-e3a33719 A8T-2 | **`W1.10-A8T-2-primop-spec-guard`** | W1.10 | `Primops.spec` throw inside `case "primop"`; size-limit pre-check |
+| W1.1-8f887eeb H1-11 | **`W0.3m-check-rts-conc-ledger`** | W0.3 / governor | Record coordinator Makefile `check-rts-conc` / `rts-wait-litmus` leaf when W1.1-r2 lands it (unrecorded on DNI tip) |
+| W1.1-8f887eeb H1-12 | **`W1.1-H1-12-model-protect`** | governor | **CLOSED** this commit — `oracle/0010/model/` in `PROTECTED_PREFIXES` + FILE-OWNERSHIP + digest/mixed-commit guard |
+| W1.1-8f887eeb H1-13 | **`W0.3n-min-unittest-count`** | W0.3 | W0.3 leaves must assert a minimum test count (`unittest discover` on empty dir exits green) |
 
 B3-14 (bootstrap overwrite without asking) is closed by B3R-9 on the r3 tip.
 

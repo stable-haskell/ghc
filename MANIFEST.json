@@ -836,8 +836,8 @@
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
-      "bytes": 1767,
-      "sha256": "5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3"
+      "bytes": 1978,
+      "sha256": "90f1be689f172214a9077ca6fdcb39bf94a0d935f5c0f6d4c16b3f7a5cf131dd"
     },
     {
       "path": "docs/roadmap/INTERFACE-MAP.md",
@@ -3361,8 +3361,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-followups/FOLLOWUPS.md",
-      "bytes": 5928,
-      "sha256": "78448b1c3289a84dc6f987136080827106f1dcd7e650510b76a8fbd9c8775154"
+      "bytes": 6469,
+      "sha256": "3ee25f57288398e0985d68b611cd5044bddeb3c8b16c05996a78acd4278ff5de"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-independent-review/REVIEW.md",
@@ -48771,8 +48771,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 9281,
-      "sha256": "199c3a05fc87d4d46c33e78e696467ba4517fcab395b8ee9524b4f70db8734e4"
+      "bytes": 9582,
+      "sha256": "af313a6a1e97ef4e3383564797800520ed1f5f2988136a17e12165decca8c8e4"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -49936,8 +49936,8 @@
     },
     {
       "path": "tests/foundation/test_leases.py",
-      "bytes": 6425,
-      "sha256": "01c78ecd62e39707cd52ffccd73a302dca20ed6fe49ea96e9f5cdbfe4ad72991"
+      "bytes": 7574,
+      "sha256": "e94f539ab0d81bd01bf91444898ad6d1a273b4c52459d02161c48981d904a430"
     },
     {
       "path": "tests/foundation/test_manifest.py",

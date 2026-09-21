@@ -82,6 +82,20 @@ class LeaseTests(unittest.TestCase):
         )
         self.assertTrue(path_in_prefixes("artifacts/native-ghc/manifest.json", prefixes))
 
+    def test_oracle_0010_model_is_protected(self) -> None:
+        """W1.1 H1-12 / Goal 0023 INV-TEST-001.
+
+        A W1.3..W1.8 lease must not be grantable over the wait/wake reference
+        model the harness judges against.
+        """
+        prefixes = list(PROTECTED_PREFIXES)
+        self.assertTrue(
+            path_in_prefixes("oracle/0010/model/wait_wake_ref.py", prefixes)
+        )
+        self.assertTrue(
+            path_in_prefixes("oracle/0010/model/PROTECTED.md", prefixes)
+        )
+
     def test_every_goal_has_its_evidence_and_freeze_protected(self) -> None:
         """2026-09-06 periodic review H3, as a CLASS.
 
@@ -153,6 +167,22 @@ class LeaseTests(unittest.TestCase):
                     "agent/grok/0001-src",
                     "/tmp/src",
                     ["oracle/0001/src/"],
+                    ["goals/"],
+                    "2099-01-01T00:00:00+00:00",
+                    path=path,
+                )
+
+    def test_allowing_oracle_0010_model_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "leases.json"
+            path.write_text(json.dumps({"schema_version": 1, "leases": []}), encoding="utf-8")
+            with self.assertRaises(LeaseError):
+                acquire(
+                    "run-model",
+                    "0023",
+                    "agent/grok/w1.3-mvar",
+                    "/tmp/mvar",
+                    ["oracle/0010/model/"],
                     ["goals/"],
                     "2099-01-01T00:00:00+00:00",
                     path=path,

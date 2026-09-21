@@ -173,6 +173,11 @@ PROTECTED_PREFIXES = (
     # tuned to satisfy them, which only holds if the implementer cannot edit
     # them.
     "oracle/0002/corpus/",
+    # W1.1 DO-NOT-INTEGRATE H1-12 / Goal 0023 INV-TEST-001. The wait/wake
+    # reference model is the oracle every Goal 0023 slice is judged by; a
+    # W1.2..W1.8 lease must not be able to rewrite it. Digest guard:
+    # tests/foundation/test_wait_wake_model_protected.py.
+    "oracle/0010/model/",
     # AC10 round 16, M1. The observed dumps (both dump phases) are fixtures
     # two normative documents call read-only. A lease prefix is not a
     # content gate — tests/foundation/test_corpus_observed_frozen.py is —

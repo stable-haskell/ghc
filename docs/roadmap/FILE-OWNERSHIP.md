@@ -15,6 +15,7 @@ The path inventory is in [`INTERFACE-MAP.md`](./INTERFACE-MAP.md). This file is 
 - JSTG major/minor version declarations
 - RTS ABI version declarations
 - `oracle/expected/`, `oracle/protected/`, `oracle/0001/contract.json`, `oracle/0001/src/`, `oracle/0001/evidence/`, qualification thresholds and normalizers
+- `oracle/0010/model/` — Goal 0023 / W1.1 wait/wake reference model (INV-TEST-001; also in `scripts/agent_leases.py` `PROTECTED_PREFIXES`; digest guard in `tests/foundation/test_wait_wake_model_protected.py`)
 - `docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md`, `docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md`
 - `state/goal-state.json`, `state/leases.json`
 - release/signing/publishing configuration
