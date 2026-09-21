@@ -195,6 +195,8 @@ public final class SelfCheck {
       }
     }
     check("loader: Goal 0007/0011 frames are on the runtime allowlist", framesOk, bad.toString());
+    String mutVar = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.MutVar")));
+    check("loader: MutVar is on the runtime allowlist", mutVar == null, String.valueOf(mutVar));
   }
 
   private static boolean refused(String text) {

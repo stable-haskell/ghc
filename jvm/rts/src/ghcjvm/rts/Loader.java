@@ -56,7 +56,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StackCapture",
       "ghcjvm/rts/ApStack",
       "ghcjvm/rts/AsyncReq",
-      "ghcjvm/rts/AsyncResume");
+      "ghcjvm/rts/AsyncResume",
+      "ghcjvm/rts/MutVar");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
