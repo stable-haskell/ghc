@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10214,
+  "file_count": 10226,
   "files": [
     {
       "path": ".envrc",
@@ -408,6 +408,26 @@
       "path": "backend/verify/verify.py",
       "bytes": 1365,
       "sha256": "31ea333fff9636369947b40ee1785423fd2fd6627a1ac088cc3765379594ad2b"
+    },
+    {
+      "path": "conformance/adapters.toml",
+      "bytes": 1086,
+      "sha256": "ad9a40f00e62a6b20dae4749da0a205ec28da84caab6f97becc19ca7030a31d7"
+    },
+    {
+      "path": "conformance/harness/ValuePrint/Main.hs",
+      "bytes": 271,
+      "sha256": "c707859db6824a8d4057cdcdbc3f7970c7e3edf107795b7363c73a9a0d573daf"
+    },
+    {
+      "path": "conformance/harness/ValuePrint/TEST.toml",
+      "bytes": 158,
+      "sha256": "dbd9bf5c362a427af467a8a671ec88ccc039135c3c6bec0e19ac628b34296955"
+    },
+    {
+      "path": "conformance/harness/ValuePrint/ValuePrint.hs",
+      "bytes": 173,
+      "sha256": "8275aa162ba36237a846a46111f0f5e2404fae2db771a52020fa702595e77f88"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
@@ -3188,6 +3208,21 @@
       "path": "oracle/0000/evidence/2026-09-22-w0.5-independent-review/REVIEW.md",
       "bytes": 30817,
       "sha256": "5e5e853e867250d2df4a09f4865fe098ac20141398bc567676c6af700489599a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.6-c6-repair/EVIDENCE.md",
+      "bytes": 1831,
+      "sha256": "429a1b877cb21f1bf6a2eee7539897fac2c87758a29a3d3c3444fedfd63ab188"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.6-delta-independent-review/REVIEW.md",
+      "bytes": 40853,
+      "sha256": "01ffc64f036a78f8067b2370647c2e28c8ef8bda1f4b3c186da306c8123c8f92"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-w0.6-independent-review/REVIEW.md",
+      "bytes": 31264,
+      "sha256": "4de87c7b4c3e2d8e1325b83c667a98880c495537f635312ae590ff4ca18ed955"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -48485,6 +48520,16 @@
       "sha256": "0d6a9f431dc48c7cfddd7275f80cb16211b06ce1d5cb0043ab1a06b888cd7c68"
     },
     {
+      "path": "scripts/conformance_import_ghc_testsuite.py",
+      "bytes": 9448,
+      "sha256": "c18b3cb7750cd372cae9c5e195d7c63fa493457298bfd57651ae28f7fea61fc9"
+    },
+    {
+      "path": "scripts/conformance_lib.py",
+      "bytes": 20643,
+      "sha256": "a07eb28bfa2f7543f745eb387228ed01ab43cb302d26a375b14c288eded71d05"
+    },
+    {
       "path": "scripts/d9c_check_preservation.py",
       "bytes": 8005,
       "sha256": "edbe54a67f3b60c01e4f9dcc700a0f01e8d31d4089aeacc1521c8945d4e9ce56"
@@ -48658,6 +48703,11 @@
       "path": "scripts/run_agent.py",
       "bytes": 18885,
       "sha256": "a408d651f1d041b6351a5c8383c99e40aa46ffe012cb2cdf010f2f522898c0d3"
+    },
+    {
+      "path": "scripts/run_conformance.py",
+      "bytes": 14740,
+      "sha256": "b40da73f3488add555ad76e8a84e94b704a66c75090fedb79c76de00ba5d96f6"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -49358,6 +49408,16 @@
       "path": "state/goal-state.json",
       "bytes": 14846,
       "sha256": "c94ac90288c9b310c56bc7a0df4a60a08ce83b24cf857453cf3c9d97b648c80b"
+    },
+    {
+      "path": "tests/conformance/__init__.py",
+      "bytes": 38,
+      "sha256": "6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1"
+    },
+    {
+      "path": "tests/conformance/test_harness.py",
+      "bytes": 27759,
+      "sha256": "78e83f27547180cc2f775d6775e0df4a8335f232d7424ef1f3b8b4c15893eef8"
     },
     {
       "path": "tests/docs/__init__.py",
