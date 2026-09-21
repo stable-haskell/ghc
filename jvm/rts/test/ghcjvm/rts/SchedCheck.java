@@ -89,17 +89,23 @@ public final class SchedCheck {
       for (int blocked = 0; blocked <= 1; blocked++) {
         for (int n = 0; n < 5; n++) {
           Scheduler s = new Scheduler(1);
-          Fiber target = s.newFiber(0);
-          Fiber sender = s.newFiber(0);
-          target.mask = mask;
-          if (blocked == 1) {
-            target.blockedOn = new Object();
+          // operator decision 2026-09-23: harness carrier bind
+          s.bindCarrier(0);
+          try {
+            Fiber target = s.newFiber(0);
+            Fiber sender = s.newFiber(0);
+            target.mask = mask;
+            if (blocked == 1) {
+              target.blockedOn = new Object();
+            }
+            String ack = s.throwTo(sender, target, new HsException(HsException.USER, "t" + n));
+            boolean expectNow = mask == Abi.UNMASKED || (mask == Abi.MASKED_INTERRUPTIBLE && blocked == 1);
+            // Target is not dead, so unmasked/interruptible-blocked delivers; else sender blocks.
+            boolean ok = expectNow ? "delivered".equals(ack) : "blocked".equals(ack);
+            check("throwto mask=" + mask + " blocked=" + blocked + " n=" + n, ok, ack);
+          } finally {
+            s.unbindCarrier(0);
           }
-          String ack = s.throwTo(sender, target, new HsException(HsException.USER, "t" + n));
-          boolean expectNow = mask == Abi.UNMASKED || (mask == Abi.MASKED_INTERRUPTIBLE && blocked == 1);
-          // Target is not dead, so unmasked/interruptible-blocked delivers; else sender blocks.
-          boolean ok = expectNow ? "delivered".equals(ack) : "blocked".equals(ack);
-          check("throwto mask=" + mask + " blocked=" + blocked + " n=" + n, ok, ack);
         }
       }
     }

@@ -1,0 +1,13 @@
+=== RtsIfaceCheck ===
+89
+ok (quoted count)
+RtsIfaceCheck_EXIT=0
+=== SchedCheck ===
+sched-cases 150
+SchedCheck_EXIT=0
+=== SelfCheck ===
+SelfCheck_EXIT=0
+=== test_sched ===
+Ran 1 test in 0.830s
+OK
+test_sched_EXIT=0

@@ -754,46 +754,52 @@ public final class RtsIfaceCheck {
    */
   private static void throwToAckTiedToDelivered() {
     Scheduler s = new Scheduler(1);
-    Fiber target = s.newFiber(0);
-    Fiber senderA = s.newFiber(0);
-    Fiber senderB = s.newFiber(0);
-    // Drain runq so throwTo does not race with step.
-    s.caps.get(0).runq.clear();
+    // operator decision 2026-09-23: harness carrier bind
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber senderA = s.newFiber(0);
+      Fiber senderB = s.newFiber(0);
+      // Drain runq so throwTo does not race with step.
+      s.caps.get(0).runq.clear();
 
-    HsException exA = new HsException("fromA", null);
-    HsException exB = new HsException("fromB", null);
-    StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.LOST);
-    WaitEdge edge =
-        new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "ack", target, 41L);
-    target.next = ReEnter.frame();
-    target.state = FiberState.RUNNING;
-    Fiber.park(target, b, edge);
+      HsException exA = new HsException("fromA", null);
+      HsException exB = new HsException("fromB", null);
+      StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.LOST);
+      WaitEdge edge =
+          new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "ack", target, 41L);
+      target.next = ReEnter.frame();
+      target.state = FiberState.RUNNING;
+      Fiber.park(target, b, edge);
 
-    String ackA = s.throwTo(senderA, target, exA);
-    check("throwto-ack: A blocked after LOST defer", "blocked".equals(ackA), "ackA=" + ackA);
-    check("throwto-ack: A deferred present", target.deferredAsync != null, "no deferred");
-    check("throwto-ack: A still blocked on target", senderA.blockedOn == target, "A not blocked");
+      String ackA = s.throwTo(senderA, target, exA);
+      check("throwto-ack: A blocked after LOST defer", "blocked".equals(ackA), "ackA=" + ackA);
+      check("throwto-ack: A deferred present", target.deferredAsync != null, "no deferred");
+      check("throwto-ack: A still blocked on target", senderA.blockedOn == target, "A not blocked");
 
-    String ackB = s.throwTo(senderB, target, exB);
-    check("throwto-ack: B not delivered for A's raise", "blocked".equals(ackB), "ackB=" + ackB);
-    check("throwto-ack: raised exception is A's", target.raised == exA, "raised=" + target.raised);
-    check(
-        "throwto-ack: A's request delivered",
-        s.async.lastRaised() != null && s.async.lastRaised().exception == exA,
-        "last=" + s.async.lastRaised());
-    check(
-        "throwto-ack: A released when its exception raised",
-        senderA.blockedOn == null,
-        "A still blockedOn=" + senderA.blockedOn);
-    check(
-        "throwto-ack: B waits; B's request still pending",
-        senderB.blockedOn == target && target.pendingAsyncCount() == 1,
-        "B.blockedOn=" + senderB.blockedOn + " pending=" + target.pendingAsyncCount());
-    boolean aAcked =
-        s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));
-    boolean bAcked =
-        s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderB.id + " delivered"));
-    check("throwto-ack: trace acks A not B", aAcked && !bAcked, "trace=" + s.trace);
+      String ackB = s.throwTo(senderB, target, exB);
+      check("throwto-ack: B not delivered for A's raise", "blocked".equals(ackB), "ackB=" + ackB);
+      check("throwto-ack: raised exception is A's", target.raised == exA, "raised=" + target.raised);
+      check(
+          "throwto-ack: A's request delivered",
+          s.async.lastRaised() != null && s.async.lastRaised().exception == exA,
+          "last=" + s.async.lastRaised());
+      check(
+          "throwto-ack: A released when its exception raised",
+          senderA.blockedOn == null,
+          "A still blockedOn=" + senderA.blockedOn);
+      check(
+          "throwto-ack: B waits; B's request still pending",
+          senderB.blockedOn == target && target.pendingAsyncCount() == 1,
+          "B.blockedOn=" + senderB.blockedOn + " pending=" + target.pendingAsyncCount());
+      boolean aAcked =
+          s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));
+      boolean bAcked =
+          s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderB.id + " delivered"));
+      check("throwto-ack: trace acks A not B", aAcked && !bAcked, "trace=" + s.trace);
+    } finally {
+      s.unbindCarrier(0);
+    }
   }
 
   private static void ifaceInventoryPin() {
