@@ -2,13 +2,18 @@
 package ghcjvm.compiler;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * The JSTG v2 model the compiler works on (docs/spec/JSTG-V2.md).
  *
  * <p>Immutable records. {@link Reader} builds them and refuses any shape the
- * spec does not allow; later passes may assume the shapes hold.
+ * spec does not allow; later passes may assume the shapes hold. Spec-carried
+ * fields this compiler does not yet code-generate (vec count/element, foreign
+ * metadata, primcall unit, label/rubbish, con ticks) are still read into the
+ * model so {@link Admission} can refuse per binding (ADR 0012 §8; FE-2).
  */
 public final class Jstg {
   private Jstg() {}
@@ -35,12 +40,124 @@ public final class Jstg {
     }
   }
 
-  /** Representations (spec section 8). {@code VEC} stands for every vec rep. */
-  public enum Rep {
-    LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64, ADDR, FLOAT, DOUBLE, VEC;
+  /**
+   * Representations (spec section 8). Scalars are interned constants; a
+   * {@code vec:N:E} keeps count and element (FE-2).
+   */
+  public static final class Rep {
+    public enum Kind {
+      LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64, ADDR, FLOAT, DOUBLE, VEC
+    }
+
+    public static final Rep LIFTED = scalar(Kind.LIFTED);
+    public static final Rep UNLIFTED = scalar(Kind.UNLIFTED);
+    public static final Rep BOXED = scalar(Kind.BOXED);
+    public static final Rep INT = scalar(Kind.INT);
+    public static final Rep INT8 = scalar(Kind.INT8);
+    public static final Rep INT16 = scalar(Kind.INT16);
+    public static final Rep INT32 = scalar(Kind.INT32);
+    public static final Rep INT64 = scalar(Kind.INT64);
+    public static final Rep WORD = scalar(Kind.WORD);
+    public static final Rep WORD8 = scalar(Kind.WORD8);
+    public static final Rep WORD16 = scalar(Kind.WORD16);
+    public static final Rep WORD32 = scalar(Kind.WORD32);
+    public static final Rep WORD64 = scalar(Kind.WORD64);
+    public static final Rep ADDR = scalar(Kind.ADDR);
+    public static final Rep FLOAT = scalar(Kind.FLOAT);
+    public static final Rep DOUBLE = scalar(Kind.DOUBLE);
+
+    private final Kind kind;
+    private final int vecCount;
+    private final String vecElement;
+
+    private Rep(Kind kind, int vecCount, String vecElement) {
+      this.kind = kind;
+      this.vecCount = vecCount;
+      this.vecElement = vecElement;
+    }
+
+    private static Rep scalar(Kind kind) {
+      return new Rep(kind, 0, null);
+    }
+
+    public static Rep vec(int count, String element) {
+      return new Rep(Kind.VEC, count, element);
+    }
+
+    /** Scalar from a lowercase type name (numbers, floats). */
+    public static Rep scalarNamed(String lower) {
+      return switch (lower) {
+        case "lifted" -> LIFTED;
+        case "unlifted" -> UNLIFTED;
+        case "boxed" -> BOXED;
+        case "int" -> INT;
+        case "int8" -> INT8;
+        case "int16" -> INT16;
+        case "int32" -> INT32;
+        case "int64" -> INT64;
+        case "word" -> WORD;
+        case "word8" -> WORD8;
+        case "word16" -> WORD16;
+        case "word32" -> WORD32;
+        case "word64" -> WORD64;
+        case "addr" -> ADDR;
+        case "float" -> FLOAT;
+        case "double" -> DOUBLE;
+        default -> throw new IllegalArgumentException("not a scalar representation: " + lower);
+      };
+    }
+
+    public Kind kind() {
+      return kind;
+    }
+
+    public int vecCount() {
+      return vecCount;
+    }
+
+    public String vecElement() {
+      return vecElement;
+    }
 
     public boolean isRef() {
-      return this == LIFTED || this == UNLIFTED || this == BOXED;
+      return kind == Kind.LIFTED || kind == Kind.UNLIFTED || kind == Kind.BOXED;
+    }
+
+    /**
+     * Manifest / diagnostic name. Scalars are the enum name (callers
+     * lower-case); vec is the full {@code vec:N:E} spelling.
+     */
+    public String name() {
+      if (kind == Kind.VEC) {
+        return "vec:" + vecCount + ":" + vecElement;
+      }
+      return kind.name();
+    }
+
+    /** Lowercase form for refusal text (scalars and the word {@code vec}). */
+    public String diagnosticName() {
+      return kind == Kind.VEC ? "vec" : kind.name().toLowerCase(Locale.ROOT);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      }
+      if (!(o instanceof Rep other)) {
+        return false;
+      }
+      return kind == other.kind && vecCount == other.vecCount && Objects.equals(vecElement, other.vecElement);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(kind, vecCount, vecElement);
+    }
+
+    @Override
+    public String toString() {
+      return kind == Kind.VEC ? name() : kind.name().toLowerCase(Locale.ROOT);
     }
   }
 
@@ -61,7 +178,11 @@ public final class Jstg {
   /** {@code typeReps} is the result type's representation (spec V5.3), or null when the document gives none. */
   public record Closure(String update, String ccs, List<Ident> free, List<Binder> args, Expr body, List<Rep> typeReps) implements Rhs {}
 
-  public record ConRhs(String ccs, Ident con, List<Arg> args, boolean ticks) implements Rhs {}
+  /**
+   * Constructor RHS. {@code ticks} is empty when absent; otherwise the non-empty
+   * kinds array from the document (spec V5.4; feature {@code ticks}).
+   */
+  public record ConRhs(String ccs, Ident con, List<Arg> args, List<String> ticks) implements Rhs {}
 
   // --------------------------------------------------------- expressions
 
@@ -91,12 +212,34 @@ public final class Jstg {
    * A literal (spec section 7). {@code kind} is the {@code l} field. For
    * {@code number}, {@code type} and {@code value}; for {@code char}, {@code
    * value}; for {@code float} and {@code double}, {@code bits}; for {@code
-   * string}, {@code bytes}.
+   * string}, {@code bytes}; for {@code rubbish}, {@code rubbishReps}; for
+   * {@code label}, {@code labelName} and {@code labelWhat}.
    */
-  public record Lit(String kind, String type, String value, String bits, byte[] bytes) {}
+  public record Lit(
+      String kind,
+      String type,
+      String value,
+      String bits,
+      byte[] bytes,
+      List<Rep> rubbishReps,
+      String labelName,
+      String labelWhat) {}
 
-  /** An operation: {@code k} is primop, primcall or foreign; {@code name} the primop or label. */
-  public record Op(String k, String name) {}
+  /**
+   * An operation: {@code k} is primop, primcall or foreign. For primop,
+   * {@code name} is the primop; for primcall/foreign, {@code name} is the
+   * label (or {@code <dynamic>}). Primcall carries {@code unit}; foreign
+   * carries {@code conv}, {@code safety}, {@code target}, and optionally
+   * {@code isFunction}.
+   */
+  public record Op(
+      String k,
+      String name,
+      String unit,
+      String conv,
+      String safety,
+      String target,
+      Boolean isFunction) {}
 
   /** {@code t} is poly, multi, alg or prim. */
   public record AltType(String t, int arity, Ident tycon, Rep rep) {}

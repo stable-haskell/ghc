@@ -120,6 +120,9 @@ public final class Admission {
   }
 
   public Verdict admitBind(Doc doc, Bind bind) {
+    // FE-3: Doc.requires() is consulted so known-but-unsupported features stay
+    // per-binding (ADR 0012 §8), not whole-document refusals.
+    Features.unsupportedDeclared(doc.requires());
     Check c = new Check(doc, bind.binder().id());
     try {
       c.reps(bind.binder().reps(), "binder");
@@ -164,7 +167,7 @@ public final class Admission {
         }
         case ConRhs con -> {
           c.ccs(con.ccs());
-          if (con.ticks()) {
+          if (!con.ticks().isEmpty()) {
             c.refuse("ticks");
           }
           c.con(con.con());
@@ -238,10 +241,10 @@ public final class Admission {
 
     void reps(List<Rep> reps, String what) throws Refusal {
       for (Rep r : reps) {
-        switch (r) {
+        switch (r.kind()) {
           case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
               FLOAT, DOUBLE -> {}
-          default -> refuse(what + " representation " + r.name().toLowerCase() + " is not supported");
+          default -> refuse(what + " representation " + r.diagnosticName() + " is not supported");
         }
       }
     }
@@ -372,6 +375,8 @@ public final class Admission {
         }
         case OpE op -> {
           if (!op.op().k().equals("primop")) {
+            // ffi / prim-call are known Features but not SUPPORTED: refuse the
+            // binding (ADR 0012 §8). Diagnostic text is pinned by N03 EXPECT.
             refuse(op.op().k() + " operation " + op.op().name());
           }
           if (!Primops.supported(op.op().name())) {
@@ -451,7 +456,7 @@ public final class Admission {
               }
               case ConRhs con -> {
                 ccs(con.ccs());
-                if (con.ticks()) {
+                if (!con.ticks().isEmpty()) {
                   refuse("ticks");
                 }
                 con(con.con());
@@ -514,7 +519,7 @@ public final class Admission {
     List<Rep> argReps(Arg a) {
       return switch (a) {
         case LitArg la -> switch (la.lit().kind()) {
-          case "number" -> List.of(Rep.valueOf(la.lit().type().toUpperCase(java.util.Locale.ROOT)));
+          case "number" -> List.of(Rep.scalarNamed(la.lit().type()));
           case "double" -> List.of(Rep.DOUBLE);
           case "float" -> List.of(Rep.FLOAT);
           default -> null;
@@ -681,7 +686,7 @@ public final class Admission {
   }
 
   private static List<String> names(List<Rep> reps) {
-    return reps.stream().map(r -> r.name().toLowerCase(java.util.Locale.ROOT)).toList();
+    return reps.stream().map(r -> r.kind() == Rep.Kind.VEC ? r.name() : r.diagnosticName()).toList();
   }
 
   /** The constructor identity of a constructor worker's binding identity. */

@@ -46,13 +46,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Builds the {@link Jstg} model from a canonical JSON document.
  *
  * <p>The validator in {@code jstg2/} is the independent judge of a document;
  * the driver runs it first. This reader still refuses every shape it does not
- * understand, so the compiler never proceeds on a guess.
+ * understand, so the compiler never proceeds on a guess. Spec-carried fields
+ * this compiler does not code-generate yet are read into the model and refused
+ * per binding by {@link Admission} (FE-2, ADR 0012 §8). Unknown {@code requires}
+ * names are document-malformed ({@code V2.4}); known-but-unsupported names are
+ * carried for admission (FE-3). Non-empty {@code arg_reps} is refused ({@code
+ * V6.2}, FE-5).
  */
 public final class Reader {
   private Reader() {}
@@ -61,6 +68,16 @@ public final class Reader {
       Set.of("bindings", "constructors", "externals", "format", "interface", "module", "opt", "opt_flags", "producer", "profile", "requires", "tycons", "version");
 
   private static final Set<String> PROFILE_KEYS = Set.of("jstg_abi", "machine_model", "profile_id", "source_profile", "word_bits");
+
+  private static final Set<String> TICK_KINDS = Set.of("prof", "hpc", "breakpoint", "source");
+  private static final Set<String> CONV = Set.of("ccall", "capi", "stdcall", "prim", "javascript");
+  private static final Set<String> SAFETY = Set.of("safe", "interruptible", "unsafe");
+  private static final Set<String> LABEL_WHAT = Set.of("function", "data");
+  private static final Set<String> VEC_ELEMENTS =
+      Set.of("int8", "int16", "int32", "int64", "word8", "word16", "word32", "word64", "float", "double");
+
+  private static final Pattern VEC =
+      Pattern.compile("^vec:(0|[1-9][0-9]*):(int8|int16|int32|int64|word8|word16|word32|word64|float|double)$");
 
   public static Doc read(byte[] bytes) throws Refused {
     Map<String, Object> top = obj(Json.parse(bytes), "document");
@@ -98,7 +115,11 @@ public final class Reader {
     Interface iface = new Interface(hash(get(ifaceObj, "hash", "interface")), Map.copyOf(importHashes));
     List<String> requires = new ArrayList<>();
     for (Object o : arr(get(top, "requires", "document"), "requires")) {
-      requires.add(str(o, "requires"));
+      String feature = str(o, "requires");
+      if (!Features.isKnown(feature)) {
+        throw new Refused("V2.4: feature " + feature + " is not one of " + Features.KNOWN_LIST);
+      }
+      requires.add(feature);
     }
     List<Item> items = new ArrayList<>();
     for (Object o : arr(get(top, "bindings", "document"), "bindings")) {
@@ -177,7 +198,22 @@ public final class Reader {
 
   private static Rep rep(String s) throws Refused {
     if (s.startsWith("vec:")) {
-      return Rep.VEC;
+      Matcher m = VEC.matcher(s);
+      if (!m.matches()) {
+        if (s.length() > 4 && s.charAt(4) == '0' && s.length() > 5 && s.charAt(5) != ':') {
+          throw new Refused("V8.1: vec count has a leading zero: " + s);
+        }
+        int colon = s.indexOf(':', 4);
+        if (colon < 0) {
+          throw new Refused("V8.1: unknown representation " + s);
+        }
+        String el = s.substring(colon + 1);
+        if (!VEC_ELEMENTS.contains(el)) {
+          throw new Refused("V8.1: unknown vec element " + el);
+        }
+        throw new Refused("V8.1: malformed vec representation " + s);
+      }
+      return Rep.vec(Integer.parseInt(m.group(1)), m.group(2));
     }
     return switch (s) {
       case "lifted" -> Rep.LIFTED;
@@ -240,9 +276,31 @@ public final class Reader {
         yield new Closure(str(get(m, "update", "closure"), "update"), ccs, List.copyOf(free), List.copyOf(args), expr(get(m, "body", "closure")),
             m.containsKey("type_reps") ? reps(m.get("type_reps")) : null);
       }
-      case "con" -> new ConRhs(ccs, ident(get(m, "con", "con rhs")), args(get(m, "args", "con rhs")), m.containsKey("ticks"));
+      case "con" -> {
+        List<String> ticks = List.of();
+        if (m.containsKey("ticks")) {
+          ticks = tickKinds(get(m, "ticks", "con rhs"));
+        }
+        yield new ConRhs(ccs, ident(get(m, "con", "con rhs")), args(get(m, "args", "con rhs")), ticks);
+      }
       default -> throw new Refused("V5.3: unknown rhs kind " + kind);
     };
+  }
+
+  private static List<String> tickKinds(Object o) throws Refused {
+    List<Object> raw = arr(o, "ticks");
+    if (raw.isEmpty()) {
+      throw new Refused("V5.4: ticks must be non-empty");
+    }
+    List<String> out = new ArrayList<>();
+    for (Object t : raw) {
+      String kind = str(t, "tick kind");
+      if (!TICK_KINDS.contains(kind)) {
+        throw new Refused("V5.4: unknown tick kind " + kind);
+      }
+      out.add(kind);
+    }
+    return List.copyOf(out);
   }
 
   private static List<Arg> args(Object o) throws Refused {
@@ -262,11 +320,19 @@ public final class Reader {
     Map<String, Object> m = obj(o, "literal");
     String l = str(get(m, "l", "literal"), "l");
     return switch (l) {
-      case "number" -> new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null);
-      case "char" -> new Lit(l, null, str(get(m, "value", "char"), "value"), null, null);
-      case "float", "double" -> new Lit(l, null, null, str(get(m, "bits", l), "bits"), null);
-      case "string" -> new Lit(l, null, null, null, HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")));
-      case "null-addr", "rubbish", "label" -> new Lit(l, null, null, null, null);
+      case "number" -> new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null, null, null, null);
+      case "char" -> new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
+      case "float", "double" -> new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
+      case "string" -> new Lit(l, null, null, null, HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")), null, null, null);
+      case "null-addr" -> new Lit(l, null, null, null, null, null, null, null);
+      case "rubbish" -> new Lit(l, null, null, null, null, reps(get(m, "reps", "rubbish")), null, null);
+      case "label" -> {
+        String what = str(get(m, "what", "label"), "what");
+        if (!LABEL_WHAT.contains(what)) {
+          throw new Refused("V7.2: label what must be function or data, not " + what);
+        }
+        yield new Lit(l, null, null, null, null, null, str(get(m, "name", "label"), "name"), what);
+      }
       default -> throw new Refused("V7.2: unknown literal kind " + l);
     };
   }
@@ -280,8 +346,12 @@ public final class Reader {
       case "lit":
         return new LitE(lit(get(m, "lit", "lit")));
       case "con": {
+        List<Object> rawArgReps = arr(get(m, "arg_reps", "con"), "arg_reps");
+        if (!rawArgReps.isEmpty()) {
+          throw new Refused("V6.2: arg_reps must be empty in codegen-input STG");
+        }
         List<List<Rep>> argReps = new ArrayList<>();
-        for (Object r : arr(get(m, "arg_reps", "con"), "arg_reps")) {
+        for (Object r : rawArgReps) {
           argReps.add(reps(r));
         }
         return new ConE(ident(get(m, "con", "con")), args(get(m, "args", "con")), List.copyOf(argReps));
@@ -289,12 +359,16 @@ public final class Reader {
       case "op": {
         Map<String, Object> op = obj(get(m, "op", "op"), "op");
         String k = str(get(op, "k", "op"), "k");
-        String name = switch (k) {
-          case "primop" -> str(get(op, "name", "primop"), "name");
-          case "primcall", "foreign" -> op.containsKey("label") ? str(op.get("label"), "label") : "<dynamic>";
+        Op parsed = switch (k) {
+          case "primop" -> new Op(k, str(get(op, "name", "primop"), "name"), null, null, null, null, null);
+          case "primcall" -> {
+            exactKeys(op, Set.of("k", "label", "unit"), "primcall");
+            yield new Op(k, str(get(op, "label", "primcall"), "label"), str(get(op, "unit", "primcall"), "unit"), null, null, null, null);
+          }
+          case "foreign" -> foreignOp(op);
           default -> throw new Refused("V6.3: unknown operation kind " + k);
         };
-        return new OpE(new Op(k, name), args(get(m, "args", "op")), reps(get(m, "result_reps", "op")));
+        return new OpE(parsed, args(get(m, "args", "op")), reps(get(m, "result_reps", "op")));
       }
       case "case": {
         Map<String, Object> at = obj(get(m, "alt_type", "case"), "alt_type");
@@ -327,11 +401,46 @@ public final class Reader {
       case "let":
       case "let-no-escape":
         return new LetE(e.equals("let-no-escape"), bool(get(m, "rec", e), "rec"), binds(get(m, "binds", e)), expr(get(m, "body", e)));
-      case "tick":
-        return new TickE(str(get(m, "tick", "tick"), "tick"), expr(get(m, "body", "tick")));
+      case "tick": {
+        String tick = str(get(m, "tick", "tick"), "tick");
+        if (!TICK_KINDS.contains(tick)) {
+          throw new Refused("V6.1: unknown tick kind " + tick);
+        }
+        return new TickE(tick, expr(get(m, "body", "tick")));
+      }
       default:
         throw new Refused("V6.1: unknown expression " + e);
     }
+  }
+
+  private static Op foreignOp(Map<String, Object> op) throws Refused {
+    String target = str(get(op, "target", "foreign"), "target");
+    String conv = str(get(op, "conv", "foreign"), "conv");
+    String safety = str(get(op, "safety", "foreign"), "safety");
+    if (!CONV.contains(conv)) {
+      throw new Refused("V6.3: unknown foreign convention " + conv);
+    }
+    if (!SAFETY.contains(safety)) {
+      throw new Refused("V6.3: unknown foreign safety " + safety);
+    }
+    return switch (target) {
+      case "dynamic" -> {
+        exactKeys(op, Set.of("conv", "k", "safety", "target"), "foreign");
+        yield new Op("foreign", "<dynamic>", null, conv, safety, target, null);
+      }
+      case "static" -> {
+        exactKeys(op, Set.of("conv", "is_function", "k", "label", "safety", "target"), "foreign");
+        yield new Op(
+            "foreign",
+            str(get(op, "label", "foreign"), "label"),
+            null,
+            conv,
+            safety,
+            target,
+            bool(get(op, "is_function", "foreign"), "is_function"));
+      }
+      default -> throw new Refused("V6.3: unknown foreign target " + target);
+    };
   }
 
   private static Constructor constructor(Map<String, Object> m) throws Refused {

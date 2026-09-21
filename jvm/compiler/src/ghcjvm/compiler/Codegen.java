@@ -2378,7 +2378,7 @@ final class Codegen {
         b.put("arity", cl.args().size());
         b.put("arg_reps", repNames(cl.args()));
         if (cl.typeReps() != null) {
-          b.put("result_reps", cl.typeReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+          b.put("result_reps", cl.typeReps().stream().map(r -> (Object) manifestRep(r)).toList());
         }
       } else if (top != null && top.kind() == Admission.TopKind.THUNK) {
         b.put("kind", "caf");
@@ -2394,7 +2394,7 @@ final class Codegen {
       Map<String, Object> e = new LinkedHashMap<>();
       e.put("id", parse(i.id().key()));
       e.put("arity", i.arity());
-      e.put("arg_reps", i.argReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+      e.put("arg_reps", i.argReps().stream().map(r -> (Object) manifestRep(r)).toList());
       imp.add(e);
     }
     m.put("imports", imp);
@@ -2412,7 +2412,7 @@ final class Codegen {
       Map<String, Object> e = new LinkedHashMap<>();
       e.put("id", parse(key));
       e.put("tag", c.tag());
-      e.put("field_reps", c.fieldReps() == null ? List.of() : c.fieldReps().stream().map(r -> (Object) r.name().toLowerCase()).toList());
+      e.put("field_reps", c.fieldReps() == null ? List.of() : c.fieldReps().stream().map(r -> (Object) manifestRep(r)).toList());
       cs.add(e);
     }
     m.put("constructors", cs);
@@ -2442,10 +2442,15 @@ final class Codegen {
     List<Object> out = new ArrayList<>();
     for (Binder b : args) {
       for (Rep r : b.reps()) {
-        out.add(r.name().toLowerCase());
+        out.add(manifestRep(r));
       }
     }
     return out;
+  }
+
+  /** Link-manifest spelling of a representation (scalars lowercased; vec keeps count/element). */
+  private static String manifestRep(Rep r) {
+    return r.kind() == Rep.Kind.VEC ? r.name() : r.diagnosticName();
   }
 
   private static Object parse(String canonical) throws Failure {
