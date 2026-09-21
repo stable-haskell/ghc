@@ -96,3 +96,15 @@ Checked at tip `c28383c0` (worktree `jvm-ghc-wt-0010-repair2`) by reading source
 | R2-7..10 | **ACCEPTED as open** | Code hooks `beforeValueRecheck`/`duringResample` public on `TVar:57-78`; parent-fail provenance to re-check when porting. NioWait wake-credit not re-measured this step. |
 | R2-12 | **REFUTED (per review)** | Add progress bound only; no livelock fix claimed. |
 
+
+## Update after directive 2 branch setup (same day)
+
+| Branch | Tip | Notes |
+|---|---|---|
+| `master` | `79a3e924` | + repair2 review evidence `127d8bfd`, hash refresh |
+| `agent/grok/0010-repair2` | `c28383c0` | Frozen DO-NOT-INTEGRATE |
+| `agent/grok/0010-repair3` | `d3001d1a` | Worktree `jvm-ghc-wt-0010-repair3`; next: R2-2/H4 then R2-3..10 |
+| `agent/grok/review-1334-infra` | 16883167563b99abff675e9fc021aef3f4c1ae8a | Master-based; C1–C4 + design note cherry-picked |
+| `agent/grok/review-1334-repairs` | `1d9de7d1` | Stacked on c28383c0; **not rewritten**; C5/C6 wait for repair3 |
+
+Infra tip filled in after hash refresh commit.
