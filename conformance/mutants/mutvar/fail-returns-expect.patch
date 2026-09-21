@@ -1,0 +1,15 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+@@ -874,9 +874,11 @@
+           cb.dup(); // prev, prev
+           cb.aload(a[1]); // prev, prev, expect
+           cb.if_acmpeq(ok);
+-          // fail: flag=1, result=prev
++          // MUTANT: fail-returns-expect — return expect instead of prev
++          cb.pop(); // drop prev
+           cb.lconst_1();
+           cb.lstore(r[0]);
++          cb.aload(a[1]);
+           cb.astore(r[1]);
+           cb.goto_(done);
+           cb.labelBinding(ok);
