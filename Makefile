@@ -218,7 +218,7 @@ check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
 check-compiler: compiler-build compiler-test ## Compiler module gate
 
-ready: spikes-build-check check-report review-status resources ## Scaffold AND spike gates (no-fail-fast report)
+ready: spikes-build-check check-report conformance-mutation-check review-status resources ## Scaffold + spike gates + conformance mutants (no-fail-fast report; CM builds jars)
 	@echo "ready: scaffold gates and spike gates passed"
 
 worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a .cache symlink)
@@ -303,7 +303,8 @@ rts-mutation-check: ## Scratch-export RTS mutations; assert named OwnershipCheck
 
 # Family wrong-answer mutants: conformance/mutants/<feature>/<name>.patch
 # (scratch jvm export + --check-jvm; all-same fails). Twin of rts-mutation-check.
-conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT + exit=1
+# Wired into `ready` (builds jars); intentionally NOT in `check` / CHECKS.
+conformance-mutation-check: ## Scratch-export conformance mutants; require ≥1 check-jvm DIFFERENT + exit=1 (ready-only; not check)
 	@$(PYTHON) scripts/conformance_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",) $(if $(FEATURE),--feature "$(FEATURE)",) $(if $(ONLY),--only "$(ONLY)",) $(if $(ALLOW_EMPTY),--allow-empty,)
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).

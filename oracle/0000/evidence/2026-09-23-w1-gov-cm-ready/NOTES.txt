@@ -1,0 +1,12 @@
+tip=a895838eb2c8c1fcce0ab263ea07d478e66d2963
+UTC=2026-09-23T08:57:48Z
+FAILING_FIRST: test_ready_wires... RED before Makefile patch (assertIn conformance-mutation-check)
+GREEN:
+test_ready_wires_conformance_mutation_check_not_fast_check (tests.foundation.test_build_root_layout.BuildRootLayoutTests)
+W1.GOV-CM-ready: committed mutants keep running under make ready. ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.002s
+
+OK
+ready_prereqs: ready: spikes-build-check check-report conformance-mutation-check review-status resources ## Scaffold + spike gates + conformance mutants (no-fail-fast report; CM builds jars)

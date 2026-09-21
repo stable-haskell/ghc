@@ -185,6 +185,45 @@ class BuildRootLayoutTests(unittest.TestCase):
         self.assertIn("check-report", prereqs)
         self.assertNotIn("check", prereqs)
 
+    def test_ready_wires_conformance_mutation_check_not_fast_check(self) -> None:
+        """W1.GOV-CM-ready: committed mutants keep running under make ready.
+
+        Operator (W1.11-r2 review): wire conformance-mutation-check into ready
+        (builds jars) — not into the fast check / CHECKS leaf set.
+        """
+        prereqs = _prereqs("ready")
+        self.assertIn(
+            "conformance-mutation-check",
+            prereqs,
+            "make ready must run conformance-mutation-check so committed "
+            "conformance/mutants/** keep killing",
+        )
+        lines = _makefile().splitlines()
+        checks_tokens: list[str] = []
+        for i, line in enumerate(lines):
+            if not line.startswith("CHECKS :="):
+                continue
+            blob = line.split(":=", 1)[1]
+            j = i
+            while blob.rstrip().endswith("\\"):
+                j += 1
+                blob = blob.rstrip()[:-1] + " " + lines[j]
+            checks_tokens = blob.split()
+            break
+        self.assertTrue(checks_tokens, "CHECKS := not found")
+        self.assertNotIn(
+            "conformance-mutation-check",
+            checks_tokens,
+            "conformance-mutation-check must stay out of CHECKS (not fast path)",
+        )
+        check_line = re.search(r"(?m)^check: ([^#\n]+)", _makefile())
+        self.assertIsNotNone(check_line)
+        self.assertNotIn(
+            "conformance-mutation-check",
+            check_line.group(1).split(),
+            "conformance-mutation-check must stay out of check: (not fast path)",
+        )
+
     def test_worktree_bootstrap_and_wp_next_targets_exist(self) -> None:
         text = _makefile()
         self.assertRegex(text, r"(?m)^worktree-bootstrap:")
