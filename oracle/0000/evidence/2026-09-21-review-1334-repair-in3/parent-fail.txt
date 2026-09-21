@@ -1,0 +1,25 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs' is dirty
+test_timeout_returns_despite_setsid_grandchild (tests.foundation.test_procgroup.SetsidGrandchildDoesNotHangCleanup.test_timeout_returns_despite_setsid_grandchild) ... FAIL
+
+======================================================================
+FAIL: test_timeout_returns_despite_setsid_grandchild (tests.foundation.test_procgroup.SetsidGrandchildDoesNotHangCleanup.test_timeout_returns_despite_setsid_grandchild)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs/tests/foundation/test_procgroup.py", line 122, in test_timeout_returns_despite_setsid_grandchild
+    fut.result(timeout=8)
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/concurrent/futures/_base.py", line 458, in result
+    raise TimeoutError()
+TimeoutError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs/tests/foundation/test_procgroup.py", line 125, in test_timeout_returns_despite_setsid_grandchild
+    self.fail(
+AssertionError: procgroup.run hung after killpg; post-kill communicate is unbounded
+
+----------------------------------------------------------------------
+Ran 1 test in 8.019s
+
+FAILED (failures=1)
+EXIT:1

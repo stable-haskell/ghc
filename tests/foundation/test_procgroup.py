@@ -87,3 +87,46 @@ class TimeoutEndsTheProcessGroup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetsidGrandchildDoesNotHangCleanup(unittest.TestCase):
+    """IN-3: post-kill communicate must not block forever on a setsid pipe holder."""
+
+    def setsid_hold_argv(self) -> list[str]:
+        return [
+            sys.executable,
+            "-c",
+            "import os, sys, time\n"
+            "if os.fork() == 0:\n"
+            "    os.setsid()\n"
+            "    while True:\n"
+            "        try:\n"
+            "            sys.stdout.write('x' * 4096); sys.stdout.flush()\n"
+            "        except BrokenPipeError:\n"
+            "            os._exit(0)\n"
+            "        time.sleep(0.05)\n"
+            "time.sleep(120)\n",
+        ]
+
+    def test_timeout_returns_despite_setsid_grandchild(self) -> None:
+        import concurrent.futures
+
+        def call():
+            return procgroup.run(self.setsid_hold_argv(), timeout=1)
+
+        t0 = time.monotonic()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = pool.submit(call)
+            try:
+                fut.result(timeout=8)
+                self.fail("expected TimeoutExpired")
+            except concurrent.futures.TimeoutError:
+                self.fail(
+                    "procgroup.run hung after killpg; post-kill communicate is unbounded"
+                )
+            except subprocess.TimeoutExpired:
+                pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        self.assertLess(time.monotonic() - t0, 7.0)
