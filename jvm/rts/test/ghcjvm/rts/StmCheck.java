@@ -111,8 +111,15 @@ public final class StmCheck {
     Fiber w = s.newFiber(0);
     Stm.atomically(w, t, txn -> txn.write(tv, 1));
     check("h7-woke", t.contains("stm-wake"), t.toString());
-    s.step(); // should resume f
-    check("h7-resumed", t.contains("stm-resume") && Integer.valueOf(2).equals(tv.readRaw()), t.toString());
+    // Park dequeues under RtsLock (O2T-2); wake enqueues at the runq tail behind
+    // the writer fiber — step until the parked fiber is resumed.
+    boolean resumed = false;
+    for (int i = 0; i < 8 && !resumed; i++) {
+      s.caps.get(0).drainInbox();
+      s.step();
+      resumed = t.contains("stm-resume") && Integer.valueOf(2).equals(tv.readRaw());
+    }
+    check("h7-resumed", resumed, t.toString());
   }
 
   /** C2: abort of a multi-TVar commit must not leave the first write applied. */

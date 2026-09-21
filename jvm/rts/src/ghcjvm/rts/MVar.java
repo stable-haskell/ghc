@@ -53,12 +53,6 @@ public final class MVar implements Blocker {
   /** Queue {@link #link} targets under {@link RtsLock#LOCK}. */
   private ArrayDeque<Waiter> linkingInto;
 
-  /**
-   * OwnershipCheck mutation pin (Addition C): when true, skip the under-lock
-   * re-check so a concurrent put can strand a taker. Always false in production.
-   */
-  static volatile boolean bypassRecheckForMutationPin;
-
   public MVar(List<String> trace) {
     this.trace = trace;
   }
@@ -166,9 +160,7 @@ public final class MVar implements Blocker {
    */
   private int takeOrPark(Fiber f) {
     synchronized (RtsLock.LOCK) {
-      // bypassRecheckForMutationPin: skip re-check so put-after-CAS-miss strands
-      // (OwnershipCheck Addition C unlock pin).
-      if (!bypassRecheckForMutationPin && STATE.compareAndSet(this, FULL, EMPTY)) {
+      if (STATE.compareAndSet(this, FULL, EMPTY)) {
         Object v = value;
         value = null;
         f.r[0] = v;
@@ -205,15 +197,6 @@ public final class MVar implements Blocker {
     }
     trace.add("mvar-wake-put");
     postHandOff(putter, pv);
-  }
-
-  /**
-   * Package mutation pin: enter the locked take path as if the fast-path CAS
-   * already missed. With {@link #bypassRecheckForMutationPin}, parks even when
-   * FULL (lost-wakeup). Production re-check CONTINUEs.
-   */
-  int takeAfterCasMiss(Fiber f) {
-    return takeOrPark(f);
   }
 
   public int tryPut(Fiber f) {
@@ -288,12 +271,11 @@ public final class MVar implements Blocker {
 
   /**
    * Caller holds {@link RtsLock#LOCK}. Link → BLOCKED only; condition already
-   * re-checked by the caller.
+   * re-checked by the caller. Does <em>not</em> synthesise a resume frame —
+   * the caller must install ReEnter / {@link Abi#RETURN_POINT} Info (W0.7);
+   * {@link Fiber#park} faults loudly when {@code f.next} is missing that.
    */
   private int parkLocked(Fiber f, ArrayDeque<Waiter> q, String traceLine) {
-    if (f.next == null || !Dispatcher.hasResumeNext(f.next)) {
-      f.next = ContinueResume.frame();
-    }
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.MVAR,

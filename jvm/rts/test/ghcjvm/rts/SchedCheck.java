@@ -112,6 +112,7 @@ public final class SchedCheck {
       Scheduler s = new Scheduler(1);
       Fiber f = s.newFiber(0);
       f.scheduler = s;
+      f.next = ContinueResume.frame();
       int st = m.take(f);
       boolean cancelled = m.cancel(f);
       boolean twice = !m.cancel(f);

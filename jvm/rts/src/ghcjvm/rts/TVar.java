@@ -100,6 +100,10 @@ public final class TVar {
         f.state = FiberState.BLOCKED;
       }
       trace.add("stm-retry");
+      // Same dequeue-under-lock path as MVar.parkLocked (O2T-2).
+      if (f.scheduler != null) {
+        f.scheduler.block(f);
+      }
     }
   }
 

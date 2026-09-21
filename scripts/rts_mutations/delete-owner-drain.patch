@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -508,8 +508,7 @@
+       Thread self = Thread.currentThread();
+       bindCarrier(c.id);
+       try {
+-        // O2-10: owner-only drain — this capability only.
+-        drainOwnerInbox(c);
++        // MUTANT: owner drain deleted
+         Fiber f = takeNext(c);
+         if (f == null) {
+           continue;

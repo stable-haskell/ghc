@@ -9,14 +9,17 @@ package ghcjvm.rts;
  * does not treat them as forgotten holes.
  *
  * <ul>
- *   <li>{@link Scheduler#throwTo} — still may {@code ready(target)} for a
- *       foreign fiber; conversion is <b>W1.6</b> ({@link MessageThrowTo} via
- *       {@link Waker#postToOwner}).
+ *   <li>{@link Scheduler#throwTo} — delivery still uses the sync
+ *       {@link AsyncHarness} path on the owner carrier; foreign callers must
+ *       {@link Waker#postToOwner} {@link MessageThrowTo} (never bypass
+ *       {@link Scheduler#ready}'s owner check). Full MessageThrowTo-only
+ *       conversion remains <b>W1.6</b>.
  *   <li>{@link Thunk} black-hole park/publish — still clears {@code blockedOn}
  *       from the publishing carrier and does not use {@link Fiber#park};
  *       conversion is <b>W1.7</b> ({@link MessageBlackHoleWake}).
  *   <li>Message kinds posted only by the iface harness today (production WP
- *       that will post each): {@link MessageThrowTo} (W1.6),
+ *       that will post each): {@link MessageThrowTo} (W1.6; also posted by
+ *       foreign {@code throwTo} as of this delta),
  *       {@link MessageBlackHoleWake} (W1.7), {@link MessageBlockedIndefinitely}
  *       (Timer/NIO close posts it as of W1.2-r3; HRP detection remains Goal
  *       0012), {@link MessageShutdown} (scheduler teardown / W1.2 apply path).

@@ -8,8 +8,8 @@ package ghcjvm.rts;
  * <p>Unlike {@link ReEnter} (ENTER of {@code r[0]} as a closure), this frame
  * returns {@link Abi#RETURN}: the handed-off value is already in {@code r[0]},
  * and the dispatcher resumes the caller's frame (typically {@link Stop}).
- * Used by {@link MVar} when the caller did not install a compiler
- * {@link Abi#RETURN_POINT}.
+ * Callers that opt in install {@link #frame()} into {@link Fiber#next} before
+ * a blocking primop; {@link MVar} never fabricates this frame (O2T-3).
  */
 public final class ContinueResume extends Code implements ResumePoint {
   private static final ContinueResume CODE = new ContinueResume();

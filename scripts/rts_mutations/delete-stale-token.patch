@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -249,7 +249,8 @@
+         trace.add(kind + "-noop " + fiber.id + " state=" + fiber.state);
+         return;
+       }
+-      if (fiber.waitToken == null || fiber.waitToken != token) {
++      // MUTANT: stale-token check deleted
++      if (false) {
+         staleWakeRefused++;
+         trace.add(kind + "-stale " + fiber.id);
+         return;

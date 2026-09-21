@@ -1,0 +1,18 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -160,14 +160,7 @@
+    */
+   private int takeOrPark(Fiber f) {
+     synchronized (RtsLock.LOCK) {
+-      if (STATE.compareAndSet(this, FULL, EMPTY)) {
+-        Object v = value;
+-        value = null;
+-        f.r[0] = v;
+-        trace.add("mvar-take");
+-        wakePutterLocked();
+-        return Abi.CONTINUE;
+-      }
++      // MUTANT: Decision-1 re-check deleted
+       return parkLocked(f, takeQ, "mvar-block-take");
+     }
+   }

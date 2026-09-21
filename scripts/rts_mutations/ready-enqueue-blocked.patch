@@ -1,0 +1,24 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -98,20 +98,11 @@
+    */
+   void ready(Fiber f) {
+     synchronized (RtsLock.LOCK) {
+-      Capability c = caps.get(f.capId);
+-      Thread owner = c.carrier;
+-      if (owner != null && owner != Thread.currentThread()) {
+-        trace.add("ready-refuse-foreign " + f.id);
+-        return;
+-      }
++      // MUTANT: r2-shaped ready — refuse only DONE
+       if (f.state == FiberState.DONE) {
+         trace.add("ready-refuse-done " + f.id);
+         return;
+       }
+-      if (f.state == FiberState.BLOCKED || f.waitToken != null) {
+-        trace.add("ready-refuse-blocked " + f.id);
+-        return;
+-      }
+       if (enqueueLocked(f)) {
+         trace.add("ready " + f.id);
+       }

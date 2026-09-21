@@ -88,14 +88,18 @@ public final class NioWait implements AutoCloseable {
     synchronized (regs) {
       regs.add(reg);
       edges.add(edge);
+    }
+    // BLOCKED + dequeue under RtsLock (same path as MVar.parkLocked / O2T-2).
+    synchronized (RtsLock.LOCK) {
       fiber.blockedOn = reg;
       fiber.waitToken = edge;
       if (fiber.state == FiberState.RUNNING) {
         fiber.state = FiberState.BLOCKED;
       }
-    }
-    synchronized (RtsLock.LOCK) {
       trace.add("nio-wait");
+      if (fiber.scheduler != null) {
+        fiber.scheduler.block(fiber);
+      }
     }
     return reg;
   }

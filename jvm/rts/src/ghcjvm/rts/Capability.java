@@ -9,7 +9,7 @@ import java.util.ArrayDeque;
  * <p><b>Ownership (W1.2 Addition A):</b> at most one carrier thread may run
  * this capability at a time ({@link Scheduler#stepCapability}). A second
  * concurrent carrier breaks the post-park drain safety argument and requires
- * an ADR.
+ * an ADR. {@link #carrier} records that thread when the capability loop starts.
  */
 public final class Capability {
   public final int id;
@@ -22,6 +22,13 @@ public final class Capability {
    * polls under that lock then applies without holding it across apply (WD-4).
    */
   final ArrayDeque<Message> inbox = new ArrayDeque<>();
+
+  /**
+   * Owning carrier thread for this capability (Addition A / O2T-2). Written when
+   * {@link Scheduler#step} / {@link Scheduler#stepCapability} starts work on
+   * this capability; null until first bind. A second distinct carrier throws.
+   */
+  volatile Thread carrier;
 
   /** Back-reference for apply / forward; set by {@link Scheduler}. */
   Scheduler scheduler;
