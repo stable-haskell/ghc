@@ -10,6 +10,7 @@ export BUILD_ROOT
 
 .PHONY: oracle-gcroot frontend frontend-build frontend-test jvm jvm-fast protect-gcroots \
   rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
+  compiler-test-build compiler-test-build-fast rts-iface-check \
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
@@ -105,28 +106,23 @@ adapter-tests: ## Goal 0002/0003 suites under patches/ghc/ (347 tests)
 	  (cd patches/ghc/$$d && PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s . -p 'test_*.py') || exit 1; \
 	done
 
-# Wave 0 suite leaves. Targets always exist; when the suite directory is
-# absent the recipe exits 0 (fail-open until that WP lands). When present,
-# discover/check runs and fails closed. See docs/operations/BUILD-LAYOUT.md.
-# Each guard is a single recipe line: a bare `exit 0` on one line does not
-# stop subsequent recipe lines under make.
+# Wave 0 suite leaves (B3R-3): unguarded. unittest discover exits non-zero on a
+# missing directory (rc 1) or an empty one (rc 5). Integrate in one batch with
+# the WPs that add the directories (W0.5/W0.6 present on this tip; W0.9/W0.10
+# still absent until their batch partners land).
 bench-check: ## Run measurement-only bench suite (W0.10)
-	@if [ -d tests/bench ]; then $(PYTHON) -m unittest discover -s tests/bench; \
-	else echo "bench-check: tests/bench absent (W0.10 not landed)"; fi
+	@$(PYTHON) -m unittest discover -s tests/bench
 
 primops-check: ## Primop table regen/mapping gates (W0.5)
-	@if [ -d tests/primops ]; then \
-	  $(PYTHON) -m unittest discover -s tests/primops -v && \
-	  $(PYTHON) scripts/check_primops.py; \
-	else echo "primops-check: tests/primops absent (W0.5 not landed)"; fi
+	@$(PYTHON) -m unittest discover -s tests/primops -v && \
+	  $(PYTHON) scripts/check_primops.py
 
 conformance-check: ## Conformance harness unit tests (W0.6)
-	@if [ -d tests/conformance ]; then $(PYTHON) -m unittest discover -s tests/conformance -v; \
-	else echo "conformance-check: tests/conformance absent (W0.6 not landed)"; fi
+	@$(PYTHON) -m unittest discover -s tests/conformance -v
 
 jstg-reader-check: ## Reader FE-2/3/5 refusal tests (W0.9)
-	@if [ -d tests/jstg_reader ]; then $(PYTHON) -m unittest discover -s tests/jstg_reader -v; \
-	else echo "jstg-reader-check: tests/jstg_reader absent (W0.9 not landed)"; fi
+	@$(MAKE) --no-print-directory jvm
+	@$(PYTHON) -m unittest discover -s tests/jstg_reader -v
 
 # The checks `check-report` runs. `check` keeps its LITERAL
 # prerequisite list, because tests/foundation/test_gate_covers_all_suites.py
@@ -141,9 +137,10 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   goal-status-consistency-check manifest-inputs-check \
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
   jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
-  bench-check primops-check conformance-check jstg-reader-check
+  bench-check primops-check conformance-check jstg-reader-check \
+  rts-iface-check compiler-test
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -181,7 +178,7 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 gate-records: validate source-verify goal-status-consistency-check no-tracked-build-artifacts-check ## Handoff / records module gate
 gate-adapter: adapter-tests corpus-phase-check ## patches/ghc adapter + corpus phase gate
 gate-infra: backend-tests foundation-tests progress-report-check supervisor-launch-check ## Foundation / supervisor / backend gate
-gate-jvm: goal0000-tests e2e ## JVM runtime/compiler smoke reachable from check
+gate-jvm: goal0000-tests e2e rts-iface-check compiler-test ## JVM runtime/compiler smoke reachable from check
 gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
 gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
 gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe ## Provenance / bootstrap recipe gate
@@ -204,12 +201,14 @@ worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a
 	@# GATE_INPUTS (exact; scripts/worktree_bootstrap.py; never whole .cache; never symlink):
 	@#   file patches/ghc/sentinel/build/Sentinel.o
 	@#   file patches/ghc/sentinel/build/Sentinel.hi
-	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o
-	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/a/Hub.o
+	@#   file oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-supply-surface/runs/nondet-pair/b/Hub.o
 	@#   file .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
 	@#   dir  .cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14
-	@test -n "$(DONOR)" || { echo "worktree-bootstrap: set DONOR=/path/to/donor-tree (or GHC_JVM_DONOR)" >&2; exit 2; }
-	@$(PYTHON) scripts/worktree_bootstrap.py --donor "$(DONOR)" --dest .
+	@# APFS clone (cp -Rc); refuses main tree / existing inputs without FORCE=1.
+	@donor="$(DONOR)"; if [ -z "$$donor" ]; then donor="$$GHC_JVM_DONOR"; fi; \
+	  test -n "$$donor" || { echo "worktree-bootstrap: set DONOR=/path/to/donor-tree (or GHC_JVM_DONOR)" >&2; exit 2; }; \
+	  $(PYTHON) scripts/worktree_bootstrap.py --donor "$$donor" --dest . $(if $(FORCE),--force,)
 
 wp-next: ## List unblocked work packages from state/goal-state.json (W0.1 schema)
 	@$(PYTHON) scripts/wp_next.py
@@ -253,11 +252,25 @@ compiler-build: rts-build ## Nix-pinned compiler installed under $(BUILD_ROOT)/j
 rts-test-build: rts-build ## Nix-pinned RTS test classes under $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_install_nix.py rts-test
 
+compiler-test-build-fast: ## Host-javac compiler tests into $(BUILD_ROOT)/jvm/compiler-test
+	@$(PYTHON) scripts/jvm_module_build_fast.py compiler-test
+
+compiler-test-build: compiler-build ## Nix-pinned compiler tests under $(BUILD_ROOT)/jvm/compiler-test
+	@$(PYTHON) scripts/jvm_module_install_nix.py compiler-test
+
 rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck
 
-compiler-test: compiler-build ## Compiler module placeholder (corpus suites live under gate-goals)
-	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
+# B3R-4: W0.7 RtsIfaceCheck. Recipe builds (not make prereqs) so CHECKS stays
+# leaf-only for check-report. Fails loud until W0.7 lands the class.
+rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck)
+	@$(MAKE) --no-print-directory rts-test-build
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsIfaceCheck
+
+# B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
+compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)
+	@$(MAKE) --no-print-directory compiler-test-build
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CompilerAbiCheck
 
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
