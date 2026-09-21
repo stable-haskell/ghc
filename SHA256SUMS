@@ -614,6 +614,7 @@ fce6288ef63fa3af2f925ea77f2887014be4ea397d90b7512bd6cefc9cddccdd  oracle/0000/ev
 b6a526c813414ccdc62d233d2979b264176e8873294474720ce97df2fca71d58  oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/validate.log
 c0289355b193f6f9bf90954a8869ec09f97884af5c077607f6a35849045065b6  oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-timing.txt
 f0d7588db0124634d80f8ac72953f70872d31667277c48542a724c4001d96306  oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report.log
+d0a361976b4fb28a62cfc5e882636d6c6e9200c268d9b5673502beb67c4d9e52  oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/make-ready.log
 b8f077888277720ae13a72382370f9a74288e27d39c4f0420bd6e1c029525a7e  oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/spikes-build-check.log
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
