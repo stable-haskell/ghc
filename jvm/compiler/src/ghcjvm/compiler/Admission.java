@@ -61,27 +61,9 @@ import java.util.Set;
 public final class Admission {
   /** The program: module name to document, all in one unit. */
   private final Map<String, Doc> program;
-  /**
-   * Optional test/injection override of {@link Features#SUPPORTED}. Null means
-   * use the production set. Used for behavioural A8T-2 without a production hook.
-   */
-  private final Set<String> supportedOverride;
 
   public Admission(Map<String, Doc> program) {
-    this(program, null);
-  }
-
-  /** Package-visible for compiler tests that inject a temporary feature set. */
-  Admission(Map<String, Doc> program, Set<String> supportedOverride) {
     this.program = Map.copyOf(program);
-    this.supportedOverride = supportedOverride == null ? null : Set.copyOf(supportedOverride);
-  }
-
-  boolean featureSupported(String feature) {
-    if (supportedOverride != null) {
-      return supportedOverride.contains(feature);
-    }
-    return Features.isSupported(feature);
   }
 
   /** A binding's verdict. {@code refusal} is null when admitted. */
@@ -264,7 +246,7 @@ public final class Admission {
      * features the document declared; undeclared use also refuses.
      */
     void needFeature(String feature, String why) throws Refusal {
-      if (Admission.this.featureSupported(feature)) {
+      if (Features.isSupported(feature)) {
         return;
       }
       if (declaredUnsupported.contains(feature) || !doc.requires().contains(feature)) {

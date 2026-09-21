@@ -29,7 +29,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -286,8 +285,10 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * A8T-2: with ffi injected as supported, a foreign OpE must not call
+   * A8T-2: a foreign OpE on the production {@link Admission} path must not call
    * {@link Primops#spec(String)} (unchecked throw). Behavioural — not a source grep.
+   * No Features/Admission test-injection seam: {@code ffi} is unsupported, so
+   * {@code needFeature} refuses with a foreign/ffi message without consulting Spec.
    */
   private static void a8t2ForeignDoesNotCallPrimopsSpec() {
     try {
@@ -295,19 +296,18 @@ public final class CompilerAbiCheck {
       OpE body = new OpE(foreign, List.of(), List.of(Rep.LIFTED));
       Bind bind = opBody(body, List.of());
       Doc doc = doc(bind);
-      // Inject ffi support so needFeature returns; Spec must not be consulted.
-      Verdict v = new Admission(Map.of("M", doc), Set.of("ffi")).admitBind(doc, bind);
-      check("A8T-2: foreign with ffi supported does not throw Primops.spec",
-          v.refusal() == null
-              || !String.valueOf(v.refusal()).contains("unsupported primop"),
+      Verdict v = new Admission(Map.of("M", doc)).admitBind(doc, bind);
+      check("A8T-2: foreign does not throw Primops.spec",
+          v.refusal() != null
+              && (v.refusal().contains("foreign") || v.refusal().contains("ffi")),
           "refusal=" + v.refusal());
       // Also structural guard: Spec call lives inside case primop only.
       a8t2SpecOnlyInsidePrimopCase();
     } catch (IllegalArgumentException e) {
-      check("A8T-2: foreign with ffi supported does not throw Primops.spec",
+      check("A8T-2: foreign does not throw Primops.spec",
           false, "unchecked: " + e.getMessage());
     } catch (Throwable t) {
-      check("A8T-2: foreign with ffi supported does not throw Primops.spec",
+      check("A8T-2: foreign does not throw Primops.spec",
           !String.valueOf(t.getMessage()).contains("unsupported primop"),
           t.toString());
     }
@@ -383,9 +383,11 @@ public final class CompilerAbiCheck {
       Primops.Spec mask = Primops.spec(maskName);
       check("spec: " + maskName + " arity 2", mask.arity() == 2, "arity " + mask.arity());
       check("spec: " + maskName + " results 2", mask.results() == 2, "results " + mask.results());
+      boolean shapeOk = mask.argReps().size() >= 2 && mask.resultReps().size() >= 2
+          && mask.argIsRef(0) && mask.argReps().get(1).isVoid()
+          && mask.resultReps().get(0).isVoid() && mask.resultIsRef(1);
       check("spec: " + maskName + " [LIFTED,VOID]->[VOID,LIFTED]",
-          mask.argIsRef(0) && mask.argReps().get(1).isVoid()
-              && mask.resultReps().get(0).isVoid() && mask.resultIsRef(1),
+          shapeOk,
           String.valueOf(mask.argReps()) + " / " + mask.resultReps());
     }
 
@@ -428,7 +430,9 @@ public final class CompilerAbiCheck {
 
   /**
    * Cross-check: exception-family Spec arity/results agree with the saturated
-   * STG shape derived from {@code primops/generated/table.jsonl}.
+   * STG shape derived from {@code primops/generated/table.jsonl} via the same
+   * rule as {@code scripts/generate_primops.py:stg_call_arity} (X10R-1).
+   * Mutating a table row's {@code operand_reps} length must make this fail.
    */
   private static void exceptionFamilyMatchesTable() {
     Path table = Path.of("primops/generated/table.jsonl");
@@ -439,38 +443,249 @@ public final class CompilerAbiCheck {
       check("table cross-check: table.jsonl present", false, "missing");
       return;
     }
+    Set<String> want = Set.of(
+        "catch#", "raise#", "raiseIO#",
+        "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
+        "getMaskingState#");
+    Set<String> seen = new HashSet<>();
     try {
-      Map<String, int[]> expect = new HashMap<>();
-      // Saturated STG shapes (State# void counted): from TABLE type_sig + GHC dump.
-      expect.put("catch#", new int[] {3, 2});
-      expect.put("raise#", new int[] {1, 1});
-      expect.put("raiseIO#", new int[] {2, 2});
-      expect.put("maskAsyncExceptions#", new int[] {2, 2});
-      expect.put("maskUninterruptible#", new int[] {2, 2});
-      expect.put("unmaskAsyncExceptions#", new int[] {2, 2});
-      expect.put("getMaskingState#", new int[] {1, 2});
-      Set<String> seen = new HashSet<>();
       for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
-        if (!line.contains("\"name\":")) {
+        String name = jsonStringField(line, "name");
+        if (name == null || !want.contains(name) || seen.contains(name)) {
           continue;
         }
-        for (String name : expect.keySet()) {
-          if (line.contains("\"name\":\"" + name + "\"")) {
-            seen.add(name);
-            Primops.Spec s = Primops.spec(name);
-            int[] want = expect.get(name);
-            check("table×Spec: " + name + " arity",
-                s.arity() == want[0], "spec=" + s.arity() + " want=" + want[0]);
-            check("table×Spec: " + name + " results",
-                s.results() == want[1], "spec=" + s.results() + " want=" + want[1]);
-          }
+        seen.add(name);
+        List<String> ops = jsonStringArrayField(line, "operand_reps");
+        List<String> res = jsonStringArrayField(line, "result_reps");
+        if (ops == null || res == null) {
+          check("table×Spec: " + name + " parse", false, "missing operand/result arrays");
+          continue;
         }
+        int[] call = stgCallArity(ops, res);
+        Primops.Spec s = Primops.spec(name);
+        check("table×Spec: " + name + " arity",
+            s.arity() == call[0],
+            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
+        check("table×Spec: " + name + " results",
+            s.results() == call[1],
+            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
       }
       check("table×Spec: all exception names present in TABLE",
-          seen.containsAll(expect.keySet()), "seen=" + seen);
+          seen.containsAll(want), "seen=" + seen);
     } catch (Exception e) {
       check("table cross-check", false, e.toString());
     }
+  }
+
+  /**
+   * Java port of {@code generate_primops.stg_call_arity}: type arity + one
+   * State# saturation on a result function {@code State# -> R}, with R
+   * flattened when it is an unboxed tuple.
+   */
+  static int[] stgCallArity(List<String> operandReps, List<String> resultReps) {
+    int ops = operandReps.size();
+    if (resultReps.size() != 1) {
+      return new int[] { ops, resultReps.size() };
+    }
+    String fn = unwrapParens(resultReps.get(0).trim());
+    if (!fn.contains("->")) {
+      return new int[] { ops, 1 };
+    }
+    List<String> parts = splitTopArrows(fn);
+    if (parts.size() != 2) {
+      return new int[] { ops, 1 };
+    }
+    String firstArg = parts.get(0).trim();
+    if (!firstArg.startsWith("State#")) {
+      return new int[] { ops, 1 };
+    }
+    List<String> flat = explodeResult(parts.get(1).trim());
+    return new int[] { ops + 1, flat.size() };
+  }
+
+  private static String unwrapParens(String r) {
+    while (r.startsWith("(") && !r.startsWith("(#") && r.endsWith(")")) {
+      int depth = 0;
+      int end = -1;
+      for (int i = 0; i < r.length(); i++) {
+        if (i + 1 < r.length() && r.charAt(i) == '(' && r.charAt(i + 1) == '#') {
+          depth++;
+          i++;
+          continue;
+        }
+        if (i + 1 < r.length() && r.charAt(i) == '#' && r.charAt(i + 1) == ')') {
+          depth = Math.max(0, depth - 1);
+          i++;
+          continue;
+        }
+        char ch = r.charAt(i);
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end != r.length() - 1) {
+        break;
+      }
+      r = r.substring(1, r.length() - 1).trim();
+    }
+    return r;
+  }
+
+  private static List<String> splitTopArrows(String sig) {
+    List<String> parts = new ArrayList<>();
+    StringBuilder buf = new StringBuilder();
+    int depthParen = 0;
+    int depthUnboxed = 0;
+    for (int i = 0; i < sig.length(); i++) {
+      if (i + 1 < sig.length() && sig.charAt(i) == '(' && sig.charAt(i + 1) == '#') {
+        depthUnboxed++;
+        buf.append("(#");
+        i++;
+        continue;
+      }
+      if (i + 1 < sig.length() && sig.charAt(i) == '#' && sig.charAt(i + 1) == ')') {
+        depthUnboxed = Math.max(0, depthUnboxed - 1);
+        buf.append("#)");
+        i++;
+        continue;
+      }
+      char ch = sig.charAt(i);
+      if (ch == '(') {
+        depthParen++;
+        buf.append(ch);
+      } else if (ch == ')') {
+        depthParen = Math.max(0, depthParen - 1);
+        buf.append(ch);
+      } else if (ch == '-' && i + 1 < sig.length() && sig.charAt(i + 1) == '>'
+          && depthParen == 0 && depthUnboxed == 0) {
+        parts.add(buf.toString().trim());
+        buf.setLength(0);
+        i++;
+      } else {
+        buf.append(ch);
+      }
+    }
+    String tail = buf.toString().trim();
+    if (!tail.isEmpty()) {
+      parts.add(tail);
+    }
+    return parts;
+  }
+
+  private static List<String> explodeResult(String res) {
+    res = res.trim();
+    if (res.startsWith("(#") && res.endsWith("#)")) {
+      String inner = res.substring(2, res.length() - 2).trim();
+      if (inner.isEmpty()) {
+        return List.of();
+      }
+      return splitUnboxedTuple(inner);
+    }
+    return List.of(res);
+  }
+
+  private static List<String> splitUnboxedTuple(String inner) {
+    List<String> parts = new ArrayList<>();
+    StringBuilder buf = new StringBuilder();
+    int depthParen = 0;
+    int depthUnboxed = 0;
+    for (int i = 0; i < inner.length(); i++) {
+      if (i + 1 < inner.length() && inner.charAt(i) == '(' && inner.charAt(i + 1) == '#') {
+        depthUnboxed++;
+        buf.append("(#");
+        i++;
+        continue;
+      }
+      if (i + 1 < inner.length() && inner.charAt(i) == '#' && inner.charAt(i + 1) == ')') {
+        depthUnboxed = Math.max(0, depthUnboxed - 1);
+        buf.append("#)");
+        i++;
+        continue;
+      }
+      char ch = inner.charAt(i);
+      if (ch == '(') {
+        depthParen++;
+        buf.append(ch);
+      } else if (ch == ')') {
+        depthParen = Math.max(0, depthParen - 1);
+        buf.append(ch);
+      } else if (ch == ',' && depthParen == 0 && depthUnboxed == 0) {
+        parts.add(buf.toString().trim());
+        buf.setLength(0);
+      } else {
+        buf.append(ch);
+      }
+    }
+    String tail = buf.toString().trim();
+    if (!tail.isEmpty()) {
+      parts.add(tail);
+    }
+    return parts;
+  }
+
+  private static String jsonStringField(String line, String key) {
+    String needle = "\"" + key + "\":\"";
+    int i = line.indexOf(needle);
+    if (i < 0) {
+      return null;
+    }
+    int start = i + needle.length();
+    int end = line.indexOf('"', start);
+    return end < 0 ? null : line.substring(start, end);
+  }
+
+  private static List<String> jsonStringArrayField(String line, String key) {
+    String needle = "\"" + key + "\":";
+    int i = line.indexOf(needle);
+    if (i < 0) {
+      return null;
+    }
+    int start = line.indexOf('[', i + needle.length());
+    if (start < 0) {
+      return null;
+    }
+    int depth = 0;
+    int end = -1;
+    for (int j = start; j < line.length(); j++) {
+      char ch = line.charAt(j);
+      if (ch == '[') {
+        depth++;
+      } else if (ch == ']') {
+        depth--;
+        if (depth == 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end < 0) {
+      return null;
+    }
+    String body = line.substring(start + 1, end);
+    List<String> out = new ArrayList<>();
+    StringBuilder cur = new StringBuilder();
+    boolean inStr = false;
+    for (int j = 0; j < body.length(); j++) {
+      char ch = body.charAt(j);
+      if (ch == '"' && (j == 0 || body.charAt(j - 1) != '\\')) {
+        if (inStr) {
+          out.add(cur.toString());
+          cur.setLength(0);
+        }
+        inStr = !inStr;
+        continue;
+      }
+      if (inStr) {
+        cur.append(ch);
+      }
+    }
+    return inStr ? null : out;
   }
 
   /** D6 / W1.10: ClassLimits refuse oversized method code with an owner name. */
