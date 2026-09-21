@@ -1016,8 +1016,8 @@
     },
     {
       "path": "goal-prompts/GOVERNOR-2026-09-22-WAVE-PLAN.goal",
-      "bytes": 24121,
-      "sha256": "e563636ac63f03f6b3926fabf7fb6e7a53f9b617c0fde5de3b106aec55fb20b5"
+      "bytes": 24720,
+      "sha256": "a8b5245021251779e6e4ae5b1017ecfd95bdf0d05eb2e3611e34d505ba2ca3bb"
     },
     {
       "path": "goal-prompts/ORCHESTRATOR.goal",
