@@ -14,7 +14,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -121,9 +120,18 @@ def compile_module(
             jars_dir = root / "jvm"
             jars_dir.mkdir(parents=True, exist_ok=True)
             dest_jar = jars_dir / jar_name
-            tmp_jar = dest_jar.with_suffix(".jar.tmp")
-            shutil.copy2(jar_path, tmp_jar)
-            os.replace(tmp_jar, dest_jar)
+            # B3R-6: unique staging name (same pattern as class-tree mkdtemp).
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=f".{jar_name}-", suffix=".tmp", dir=str(jars_dir)
+            )
+            os.close(fd)
+            tmp_jar = Path(tmp_name)
+            try:
+                shutil.copy2(jar_path, tmp_jar)
+                os.replace(tmp_jar, dest_jar)
+            except Exception:
+                tmp_jar.unlink(missing_ok=True)
+                raise
         atomic_replace_dir(classes, final)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -131,7 +139,9 @@ def compile_module(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("module", choices=("rts", "compiler", "rts-test"))
+    p.add_argument(
+        "module", choices=("rts", "compiler", "rts-test", "compiler-test")
+    )
     args = p.parse_args(argv)
     if args.module == "rts":
         compile_module(
@@ -151,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             classpath=[rts],
             jar_name="ghc-jvm-compiler.jar",
         )
-    else:
+    elif args.module == "rts-test":
         rts = build_root() / "jvm" / "rts"
         if not rts.is_dir():
             raise SystemExit("rts-test-build-fast requires rts-build-fast first")
@@ -160,6 +170,21 @@ def main(argv: list[str] | None = None) -> int:
             src=ROOT / "jvm" / "rts" / "test",
             out_rel="jvm/rts-test",
             classpath=[rts],
+        )
+    else:
+        rts = build_root() / "jvm" / "rts"
+        compiler = build_root() / "jvm" / "compiler"
+        if not rts.is_dir() or not compiler.is_dir():
+            raise SystemExit(
+                "compiler-test-build-fast requires rts-build-fast and "
+                "compiler-build-fast first"
+            )
+        compile_module(
+            name="compiler-test",
+            src=ROOT / "jvm" / "compiler" / "test",
+            out_rel="jvm/compiler-test",
+            classpath=[rts, compiler],
+            jar_name="ghc-jvm-compiler-test.jar",
         )
     print(f"{args.module}-build-fast: ok under {build_root()}")
     return 0
