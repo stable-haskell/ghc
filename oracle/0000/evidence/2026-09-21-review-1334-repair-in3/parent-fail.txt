@@ -1,4 +1,3 @@
-warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-repairs' is dirty
 test_timeout_returns_despite_setsid_grandchild (tests.foundation.test_procgroup.SetsidGrandchildDoesNotHangCleanup.test_timeout_returns_despite_setsid_grandchild) ... FAIL
 
 ======================================================================

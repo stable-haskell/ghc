@@ -1,23 +1,28 @@
-# Parent at 1cc7c7ea: scripts/run_spike_gates.py uses subprocess.run + os.environ.copy,
-# no timeout, no process group. Restored via git show HEAD:scripts/run_spike_gates.py
-# for this run; fixed script restored afterward.
 test_runner_uses_procgroup_and_sanitized_env (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_uses_procgroup_and_sanitized_env)
-IN-2: spike makes must be timed, process-grouped, and credential-free. ... FAIL
+IN-2 / IF-7: child env from spike_env must not carry credentials. ... ERROR
 test_sleeping_spike_fails_the_timeout (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_sleeping_spike_fails_the_timeout) ... ERROR
 
 ======================================================================
-ERROR: test_sleeping_spike_fails_the_timeout
+ERROR: test_runner_uses_procgroup_and_sanitized_env (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_runner_uses_procgroup_and_sanitized_env)
+IN-2 / IF-7: child env from spike_env must not carry credentials.
 ----------------------------------------------------------------------
-TypeError: run_one() got an unexpected keyword argument 'timeout'
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/foundation/test_run_spike_gates.py", line 102, in test_runner_uses_procgroup_and_sanitized_env
+    env = self.mod.spike_env(dest)
+          ^^^^^^^^^^^^^^^^^^
+AttributeError: module 'rsg' has no attribute 'spike_env'
 
 ======================================================================
-FAIL: test_runner_uses_procgroup_and_sanitized_env
+ERROR: test_sleeping_spike_fails_the_timeout (tests.foundation.test_run_spike_gates.RunSpikeGatesTests.test_sleeping_spike_fails_the_timeout)
 ----------------------------------------------------------------------
-AssertionError: 'procgroup' not found in parent scripts/run_spike_gates.py
-(parent uses os.environ.copy() and subprocess.run(cmd, ...) with no wall timeout)
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-review-1334-infra2/tests/foundation/test_run_spike_gates.py", line 149, in test_sleeping_spike_fails_the_timeout
+    code = self.mod.run_one(root, spike, scratch, timeout=1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: run_one() got an unexpected keyword argument 'timeout'
 
 ----------------------------------------------------------------------
-Ran 2 tests in 0.090s
+Ran 2 tests in 0.027s
 
-FAILED (failures=1, errors=1)
+FAILED (errors=2)
 EXIT:1
