@@ -1,0 +1,14 @@
+READY_CM_VIA_READY_START 2026-09-23T11:25:11Z tip=894aa6e5b24e99dbc7611c66b3a54fe0241277c8
+NOTE: spikes already green this session; check-report red (foundation-tests, phase0-ac6) would stop ready before CM.
+Invoking: make -o spikes-build-check -o check-report ready  (still the ready target; runs CM+review-status+resources)
+### conformance-mutation array/cas-ignore-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/casArr-fail-returns-expected -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation array/collapse-indices -> rc=1 same=2 DIFFERENT=12 RED-ok
+### conformance-mutation array/copyTo-forward-overlap -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation numeric/quotrem-swap-results -> rc=1 same=4 DIFFERENT=4 RED-ok
+conformance-mutation-check: 5 mutants RED-ok
+last review tag: review-1421
+commits since review: 154
+REVIEW REQUIRED: stop feature work
+make: *** [Makefile:431: review-status] Error 1
+READY_CM_EXIT:2
