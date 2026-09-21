@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/Scheduler.java
++++ b/jvm/rts/src/ghcjvm/rts/Scheduler.java
+@@ -631,8 +631,8 @@
+     }
+     Capability c = caps.get(target.capId);
+     Thread owner = c.carrier;
+-    // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
+-    boolean onOwner = owner != null && owner == Thread.currentThread();
++    // MUTANT OU-5 / OT-1: restore pre-OT-1 unbound-as-owner sync delivery.
++    boolean onOwner = owner == null || owner == Thread.currentThread();
+     if (!onOwner) {
+       // Foreign or unbound: do not call ready(); owner applies at next drain.
+       postToOwner(target, new MessageThrowTo(target, sender, ex, true));

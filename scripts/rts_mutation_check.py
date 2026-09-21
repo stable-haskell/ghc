@@ -25,6 +25,8 @@ MUTANTS: dict[str, str] = {
     "delete-owner-drain": "mut-M1: step drain applies wake",
     "d1-bind-read-then-write": "O2T-D1: every race one bind + one loud fault",
     "d2-drop-unbound-ready-refuse": "O2T-D2: unbound ready not enqueued",
+    # OU-5: must go RED via named OT-1 P1 check, not OU-2 IllegalStateException.
+    "ou-ot1-unbound-throwto-sync": "OT-1 P1: unbound throwTo blocked ack",
 }
 
 

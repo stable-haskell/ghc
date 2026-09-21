@@ -1034,8 +1034,23 @@ public final class OwnershipCheck {
     }
     Dispatcher.run(target1);
     check("OT-1 P1: parked", target1.state == FiberState.BLOCKED, "got " + target1.state);
-    String ack1 = s1.throwTo(sender1, target1, new HsException(HsException.USER, "p1"));
-    check("OT-1 P1: unbound throwTo blocked ack", "blocked".equals(ack1), "ack=" + ack1);
+    String ack1 = null;
+    Throwable p1Boom = null;
+    try {
+      ack1 = s1.throwTo(sender1, target1, new HsException(HsException.USER, "p1"));
+    } catch (IllegalStateException e) {
+      // OU-5: unbound-as-owner mutant sync-delivers then ready() refuses unbound —
+      // surface as the named OT-1 P1 FAIL (not an uncaught exception).
+      p1Boom = e;
+    }
+    check(
+        "OT-1 P1: unbound throwTo blocked ack",
+        p1Boom == null && "blocked".equals(ack1),
+        p1Boom != null ? ("threw " + p1Boom) : ("ack=" + ack1));
+    if (p1Boom != null || !"blocked".equals(ack1)) {
+      // Mutant / wrong-ack path: named check RED; skip rest of OT-1 to avoid cascade.
+      return;
+    }
     check(
         "OT-1 P1: posted MessageThrowTo",
         s1.trace.stream().anyMatch(t -> t.startsWith("post MessageThrowTo")),
