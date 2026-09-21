@@ -1,0 +1,14 @@
+--- a/jvm/rts/src/ghcjvm/rts/HsArray.java
++++ b/jvm/rts/src/ghcjvm/rts/HsArray.java
+@@ -158,7 +158,10 @@
+         || destOff > dest.logical || n > dest.logical - destOff) {
+       throw new IndexOutOfBoundsException("copyTo");
+     }
+-    System.arraycopy(payload, srcOff, dest.payload, destOff, n);
++    // MUTANT: forward element loop (breaks overlapping same-array copies)
++    for (int i = 0; i < n; i++) {
++      dest.payload[destOff + i] = payload[srcOff + i];
++    }
+   }
+ 
+   /**

@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/HsArray.java
++++ b/jvm/rts/src/ghcjvm/rts/HsArray.java
+@@ -167,7 +167,9 @@
+    */
+   public Object compareAndExchange(int i, Object expect, Object update) {
+     bounds(i);
+-    return ELEM.compareAndExchange(payload, i, expect, update);
++    // MUTANT: ignore expected; always store update and pretend success
++    ELEM.set(payload, i, update);
++    return expect;
+   }
+ 
+   private void bounds(int i) {

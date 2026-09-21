@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/HsArray.java
++++ b/jvm/rts/src/ghcjvm/rts/HsArray.java
+@@ -83,6 +83,9 @@
+    * the mutable name still refers to this closure (MM-8 / GHC).
+    */
+   public void write(int i, Object v) {
++    if (frozen) {
++      throw new IllegalStateException("frozen");
++    }
+     bounds(i);
+     ELEM.set(payload, i, v);
+   }

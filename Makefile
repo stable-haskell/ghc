@@ -12,6 +12,7 @@ export BUILD_ROOT
   rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
   compiler-test-build compiler-test-build-fast rts-iface-check rts-mutation-check \
   conformance-mutation-check \
+  array-mutation-check \
   rts-test-build rts-test-build-fast jstg-build jstg-test \
   gate-records gate-adapter gate-infra gate-jvm gate-jstg gate-goals gate-provenance \
   gate-bench gate-primops gate-conformance gate-jstg-reader \
@@ -121,15 +122,19 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
 
-conformance-check: ## Conformance harness + exception/numeric/addr validate/census/native; JVM exception+numeric (W1.14/W1.16)
+conformance-check: ## Conformance harness + exception/numeric/addr/array validate/census/native; JVM exception+numeric+array (AT-3)
 	@$(PYTHON) -m unittest discover -s tests/conformance -v
-	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr --no-adapters --jobs 2
+	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array --no-adapters
+	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array --no-adapters
+	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array --no-adapters --jobs 2
 	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
 	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
-	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric only.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric --no-adapters --jobs 1
+	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array.
+	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array --no-adapters --jobs 1
+
+# MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
+array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)
+	@$(PYTHON) scripts/array_mutation_check.py $(if $(EVIDENCE),--evidence "$(EVIDENCE)",)
 
 jstg-reader-check: ## Reader FE-2/3/5 refusal tests (W0.9)
 	@$(MAKE) --no-print-directory jvm

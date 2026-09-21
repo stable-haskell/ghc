@@ -1,0 +1,103 @@
+=== MUTANT collapse-indices ===
+ok mut-read 0
+ok mut-write 0
+ok mut-cas 0
+ok mut-read 1
+ok mut-write 1
+ok mut-cas 1
+ok mut-read 2
+ok mut-write 2
+ok mut-cas 2
+ok mut-read 3
+ok mut-write 3
+ok mut-cas 3
+ok mut-read 4
+ok mut-write 4
+ok mut-cas 4
+ok mut-read 5
+ok mut-write 5
+ok mut-cas 5
+ok mut-read 6
+ok mut-write 6
+ok mut-cas 6
+ok mut-read 7
+ok mut-write 7
+ok mut-cas 7
+ok mut-read 8
+ok mut-write 8
+ok mut-cas 8
+ok mut-read 9
+ok mut-write 9
+ok mut-cas 9
+ok mut-read 10
+ok mut-write 10
+ok mut-cas 10
+ok mut-read 11
+ok mut-write 11
+ok mut-cas 11
+ok mut-read 12
+ok mut-write 12
+ok mut-cas 12
+ok mut-read 13
+ok mut-write 13
+ok mut-cas 13
+ok mut-read 14
+ok mut-write 14
+ok mut-cas 14
+ok mut-read 15
+ok mut-write 15
+ok mut-cas 15
+ok mut-read 16
+ok mut-write 16
+ok mut-cas 16
+ok mut-read 17
+ok mut-write 17
+ok mut-cas 17
+ok mut-read 18
+ok mut-write 18
+ok mut-cas 18
+ok mut-read 19
+ok mut-write 19
+ok mut-cas 19
+ok arr-shrink-logical 0
+ok arr-freezeCopy-isol 0
+ok arr-shrink-logical 1
+ok arr-freezeCopy-isol 1
+ok arr-shrink-logical 2
+ok arr-freezeCopy-isol 2
+ok arr-shrink-logical 3
+ok arr-freezeCopy-isol 3
+ok arr-shrink-logical 4
+ok arr-freezeCopy-isol 4
+ok arr-shrink-logical 5
+ok arr-freezeCopy-isol 5
+ok arr-shrink-logical 6
+ok arr-freezeCopy-isol 6
+ok arr-shrink-logical 7
+ok arr-freezeCopy-isol 7
+ok arr-shrink-logical 8
+ok arr-freezeCopy-isol 8
+ok arr-shrink-logical 9
+ok arr-freezeCopy-isol 9
+ok arr-shrink-logical 10
+ok arr-freezeCopy-isol 10
+ok arr-shrink-logical 11
+ok arr-freezeCopy-isol 11
+ok arr-shrink-logical 12
+ok arr-freezeCopy-isol 12
+ok arr-shrink-logical 13
+ok arr-freezeCopy-isol 13
+ok arr-shrink-logical 14
+ok arr-freezeCopy-isol 14
+ok arr-newFilled-init
+ok arr-unsafeFreeze-id
+ok arr-unsafeFreeze-write
+ok arr-unsafeFreeze-shrink
+ok arr-unsafeThaw-id
+FAIL arr-index-distinct: 
+ok arr-freezeSlice-isol
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "java.lang.Integer.intValue()" because the return value of "ghcjvm.rts.HsArray.read(int)" is null
+	at ghcjvm.rts.MemCheck.snapshot(MemCheck.java:162)
+	at ghcjvm.rts.MemCheck.arrays(MemCheck.java:112)
+	at ghcjvm.rts.MemCheck.main(MemCheck.java:29)
+exit=1

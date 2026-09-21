@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/HsArray.java
++++ b/jvm/rts/src/ghcjvm/rts/HsArray.java
+@@ -55,9 +55,7 @@
+   /** {@code newArray#} / {@code newSmallArray#}: allocate and fill with {@code init}. */
+   public static HsArray newFilled(int n, Object init) {
+     HsArray a = new HsArray(n);
+-    for (int i = 0; i < n; i++) {
+-      ELEM.set(a.payload, i, init);
+-    }
++    // MUTANT ignore-init: skip fill
+     return a;
+   }
+ 
