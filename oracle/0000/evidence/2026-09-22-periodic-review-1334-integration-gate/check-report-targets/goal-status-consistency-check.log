@@ -1,0 +1,19 @@
+test_goal_file_headers_match_state (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_goal_file_headers_match_state) ... ok
+test_handoff_claims_match_state_or_are_marked_stale (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_handoff_claims_match_state_or_are_marked_stale)
+A handoff doc may not silently contradict goal-state.json. ... ok
+test_index_rows_match_state (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_index_rows_match_state) ... ok
+test_is_without_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_is_without_still_is_a_claim) ... ok
+test_original_is_still_phrasing_still_fires (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_original_is_still_phrasing_still_fires)
+The phrasing the first pattern covered must keep firing. ... ok
+test_paragraph_stale_mark_exempts_only_that_paragraph (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_paragraph_stale_mark_exempts_only_that_paragraph)
+SUPERSEDED in one paragraph must not exempt an unrelated claim. ... ok
+test_remains_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_still_is_a_claim) ... ok
+test_remains_without_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_remains_without_still_is_a_claim)
+The M3 instance: 'remains blocked' used to pass clean. ... ok
+test_stays_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_still_is_a_claim) ... ok
+test_stays_without_still_is_a_claim (tests.foundation.test_goal_status_consistency.GoalStatusConsistencyTests.test_stays_without_still_is_a_claim) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.127s
+
+OK

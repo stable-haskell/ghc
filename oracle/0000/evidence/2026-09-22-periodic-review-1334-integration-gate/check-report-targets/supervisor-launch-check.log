@@ -1,0 +1,11 @@
+test_wire11_measurements_classified_infrastructure_invalid (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationEvidenceTests.test_wire11_measurements_classified_infrastructure_invalid) ... ok
+test_hand_promoted_note_rejected (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests.test_hand_promoted_note_rejected) ... ok
+test_ok_true_without_heartbeat_in_logs_rejected (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests.test_ok_true_without_heartbeat_in_logs_rejected) ... ok
+test_wire10_committed_launch_verification_audits (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests.test_wire10_committed_launch_verification_audits) ... ok
+test_wire11_audit_fails (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests.test_wire11_audit_fails) ... ok
+test_wire11_logs_have_no_done_footer (tests.provenance.test_supervisor_launch_verification.SupervisorLaunchVerificationFailFirstTests.test_wire11_logs_have_no_done_footer) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK

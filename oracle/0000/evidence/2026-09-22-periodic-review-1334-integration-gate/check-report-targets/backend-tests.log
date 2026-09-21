@@ -1,0 +1,404 @@
+test_no_module_outside_lowering_or_admit_calls_lower (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_no_module_outside_lowering_or_admit_calls_lower) ... ok
+test_the_scan_finds_the_known_callers (backend.tests.test_admission_is_the_only_path.AdmissionIsTheOnlyPathTests.test_the_scan_finds_the_known_callers)
+Control. A scan finding nothing would make the assertion vacuous. ... ok
+test_empty_requires_is_also_refused (backend.tests.test_admit.FeatureMismatchTests.test_empty_requires_is_also_refused) ... ok
+test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty (backend.tests.test_admit.FeatureMismatchTests.test_requires_is_refused_because_SUPPORTED_FEATURES_is_empty) ... ok
+test_a_non_Admitted_token_cannot_lower (backend.tests.test_admit.KernelEntryTests.test_a_non_Admitted_token_cannot_lower) ... ok
+test_admit_returns_only_Admitted (backend.tests.test_admit.KernelEntryTests.test_admit_returns_only_Admitted) ... ok
+test_forged_Admitted_is_refused (backend.tests.test_admit.KernelEntryTests.test_forged_Admitted_is_refused)
+M2: a public dataclass is not a check. Only admit() seals the token. ... ok
+test_ghost_identity_is_refused_even_when_the_bundle_is_golden (backend.tests.test_admit.KernelEntryTests.test_ghost_identity_is_refused_even_when_the_bundle_is_golden)
+F5: admit the text, then lower Ghost.f — not an export. ... ok
+test_refusal_is_typed_not_a_crash (backend.tests.test_admit.KernelEntryTests.test_refusal_is_typed_not_a_crash) ... ok
+test_refuse_status_is_not_admitted_for_lowering (backend.tests.test_admit.KernelEntryTests.test_refuse_status_is_not_admitted_for_lowering)
+M3: C7Reject.inspect is exported but the module status is REFUSE. ... ok
+test_unadmitted_bundle_never_reaches_lower (backend.tests.test_admit.KernelEntryTests.test_unadmitted_bundle_never_reaches_lower)
+THE control: lowering an unadmitted bundle is impossible here. ... ok
+test_empty_bundle_is_refused (backend.tests.test_admit.MagicTests.test_empty_bundle_is_refused) ... ok
+test_wrong_magic_is_refused_then_restored (backend.tests.test_admit.MagicTests.test_wrong_magic_is_refused_then_restored) ... ok
+test_a_validation_error_is_refused_naming_the_rule (backend.tests.test_admit.ValidationTests.test_a_validation_error_is_refused_naming_the_rule) ... ok
+test_an_identity_outside_r23_is_a_typed_refusal (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_an_identity_outside_r23_is_a_typed_refusal)
+Control: not an admitted identity, not a crash. ... ok
+test_r23_alphabet_identities_emit_and_run (backend.tests.test_adversarial_corpus.HostileIdentifierTests.test_r23_alphabet_identities_emit_and_run) ... ok
+test_duplicate_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_duplicate_is_a_typed_refusal_not_silence) ... ok
+test_missing_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_missing_is_a_typed_refusal_not_silence) ... ok
+test_profile_mismatch_is_a_typed_refusal_not_silence (backend.tests.test_adversarial_corpus.LinkAndProfileTests.test_profile_mismatch_is_a_typed_refusal_not_silence) ... ok
+test_oversized_function_splits_emits_and_runs (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_oversized_function_splits_emits_and_runs) ... ok
+test_unsplit_oversized_is_over_budget (backend.tests.test_adversarial_corpus.OversizedFunctionTests.test_unsplit_oversized_is_over_budget)
+Control: the fixture really is over 8000 without the plan. ... ok
+test_many_bindings_of_one_module_emit_and_load (backend.tests.test_adversarial_corpus.OversizedModuleTests.test_many_bindings_of_one_module_emit_and_load) ... ok
+test_many_unique_lits_emit_under_pool_max (backend.tests.test_adversarial_corpus.PoolPressureTests.test_many_unique_lits_emit_under_pool_max) ... ok
+test_pool_estimate_over_max_is_a_typed_refusal (backend.tests.test_adversarial_corpus.PoolPressureTests.test_pool_estimate_over_max_is_a_typed_refusal)
+Control: enough unique lits that the plan refuses POOL_MAX. ... ok
+test_every_golden_export_lowers_or_refuses_by_rule (backend.tests.test_corpus_lower.CorpusLowerTests.test_every_golden_export_lowers_or_refuses_by_rule)
+Any export that cannot be lowered is named here, not skipped. ... ok
+test_the_bundle_has_fifteen_exports (backend.tests.test_corpus_lower.CorpusLowerTests.test_the_bundle_has_fifteen_exports) ... ok
+test_emit_class_bytes_do_not_depend_on_presentation_order (backend.tests.test_determinism.DeterminismTests.test_emit_class_bytes_do_not_depend_on_presentation_order)
+F3: emit_class((add, mki)) and emit_class((mki, add)) must match. ... ok
+test_n_clean_emits_are_byte_identical (backend.tests.test_determinism.DeterminismTests.test_n_clean_emits_are_byte_identical)
+0 variations in 20 builds -- a count over one fixture, not a rate. ... ok
+test_planted_clinit_is_observed_failing (backend.tests.test_emit.ClinitControlTests.test_planted_clinit_is_observed_failing) ... ok
+test_restored_emit_has_absent_clinit (backend.tests.test_emit.ClinitControlTests.test_restored_emit_has_absent_clinit) ... ok
+test_clinit_is_absent (backend.tests.test_emit.EmitTests.test_clinit_is_absent) ... ok
+test_emitted_add_runs_and_adds (backend.tests.test_emit.EmitTests.test_emitted_add_runs_and_adds) ... ok
+test_emitted_swapTup_passes_Xverify_all (backend.tests.test_emit.EmitTests.test_emitted_swapTup_passes_Xverify_all) ... ok
+test_ir_has_no_bytecode_library_import (backend.tests.test_emit.EmitTests.test_ir_has_no_bytecode_library_import) ... ok
+test_names_come_from_naming (backend.tests.test_emit.EmitTests.test_names_come_from_naming) ... ok
+test_missing_class_is_observed_failing (backend.tests.test_emit.LoaderControlTests.test_missing_class_is_observed_failing) ... ok
+test_restored_emit_loads (backend.tests.test_emit.LoaderControlTests.test_restored_emit_loads) ... ok
+test_emit_main_library_verify_refuses_fall_through (backend.tests.test_emit.VerifyControlTests.test_emit_main_library_verify_refuses_fall_through)
+Emit.main ClassFile.verify: APPLY then no return. Loader is not in this path. ... ok
+test_planted_bad_stack_is_verify_error (backend.tests.test_emit.VerifyControlTests.test_planted_bad_stack_is_verify_error)
+Loader.check cf.verify: underflow not in <clinit>. ... ok
+test_planted_bad_verify_is_observed_failing (backend.tests.test_emit.VerifyControlTests.test_planted_bad_verify_is_observed_failing) ... ok
+test_restored_emit_passes_Xverify_all (backend.tests.test_emit.VerifyControlTests.test_restored_emit_passes_Xverify_all) ... ok
+test_aliased_pair_dests_collapse_components (backend.tests.test_execute.DestAliasControlTests.test_aliased_pair_dests_collapse_components) ... ok
+test_addPrim_strict_seq_from_corpus_runs (backend.tests.test_execute.ExecuteTests.test_addPrim_strict_seq_from_corpus_runs)
+C1Prim.addPrim after F4: 1# + I#3, 2.0## + D#4.0 + int2Double 4 = 10.0. ... ok
+test_add_double (backend.tests.test_execute.ExecuteTests.test_add_double) ... ok
+test_add_int_negative_operand (backend.tests.test_execute.ExecuteTests.test_add_int_negative_operand) ... ok
+test_add_int_observes_the_sum_not_the_dest_index (backend.tests.test_execute.ExecuteTests.test_add_int_observes_the_sum_not_the_dest_index) ... ok
+test_add_of_literals (backend.tests.test_execute.ExecuteTests.test_add_of_literals) ... ok
+test_box_D_hash (backend.tests.test_execute.ExecuteTests.test_box_D_hash) ... ok
+test_box_I_hash (backend.tests.test_execute.ExecuteTests.test_box_I_hash) ... ok
+test_branching_bound_shadows_and_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_shadows_and_runs)
+H2: STG `of i` on a two-alt case. i=1,n=-1 is 0, not old i. ... ok
+test_branching_bound_without_shadow_runs (backend.tests.test_execute.ExecuteTests.test_branching_bound_without_shadow_runs) ... ok
+test_corpus_double_hash_literal_runs (backend.tests.test_execute.ExecuteTests.test_corpus_double_hash_literal_runs) ... ok
+test_dotless_exponent_double_runs (backend.tests.test_execute.ExecuteTests.test_dotless_exponent_double_runs)
+M7: 1e5## must not die as NumberFormatException inside Emit. ... ok
+test_double_literal (backend.tests.test_execute.ExecuteTests.test_double_literal) ... ok
+test_int2Double (backend.tests.test_execute.ExecuteTests.test_int2Double) ... ok
+test_int_hash_and_default_case_tags_still_run (backend.tests.test_execute.ExecuteTests.test_int_hash_and_default_case_tags_still_run)
+Over-refusal control: admitted Int# and __DEFAULT still emit and run. ... ok
+test_int_literal (backend.tests.test_execute.ExecuteTests.test_int_literal) ... ok
+test_isZero_of_2_32_is_not_zero (backend.tests.test_execute.ExecuteTests.test_isZero_of_2_32_is_not_zero)
+F1: case n of 0#; 2^32 truncated is 0. Expected 0 (false). ... ok
+test_java_long_boundary_case_tags_still_run (backend.tests.test_execute.ExecuteTests.test_java_long_boundary_case_tags_still_run)
+Over-refusal: Long.MIN_VALUE, Long.MAX_VALUE, and 0# still emit and run. ... ok
+test_jump_passes_a_boxed_value (backend.tests.test_execute.ExecuteTests.test_jump_passes_a_boxed_value)
+HIGH-3: copyLong drops Bank.getObj; a boxed join arg must survive. ... ok
+test_jump_then_unbox_I (backend.tests.test_execute.ExecuteTests.test_jump_then_unbox_I) ... ok
+test_pair_of_boxed_values (backend.tests.test_execute.ExecuteTests.test_pair_of_boxed_values) ... ok
+test_pickSum_default_returns_payload (backend.tests.test_execute.ExecuteTests.test_pickSum_default_returns_payload) ... ok
+test_pickSum_emits (backend.tests.test_execute.ExecuteTests.test_pickSum_emits) ... ok
+test_pickSum_scrutinee_above_2_32_is_not_tag_2 (backend.tests.test_execute.ExecuteTests.test_pickSum_scrutinee_above_2_32_is_not_tag_2)
+F1: l2i turns 2^32+2 into 2, so tag 2# fires. Expected DEFAULT. ... ok
+test_pickSum_tag_2_returns_zero (backend.tests.test_execute.ExecuteTests.test_pickSum_tag_2_returns_zero) ... ok
+test_self_jump_k_0_5_returns_5 (backend.tests.test_execute.ExecuteTests.test_self_jump_k_0_5_returns_5) ... ok
+test_self_jump_permute_k_1_0_returns_1 (backend.tests.test_execute.ExecuteTests.test_self_jump_permute_k_1_0_returns_1)
+F2: sequential copy clobbers k(y,x). k(1,0) must become k(0,1)=1. ... ok
+test_unbox_D_hash (backend.tests.test_execute.ExecuteTests.test_unbox_D_hash) ... ok
+test_unbox_I_hash (backend.tests.test_execute.ExecuteTests.test_unbox_I_hash) ... ok
+test_unboxed_pair_keeps_distinct_components (backend.tests.test_execute.ExecuteTests.test_unboxed_pair_keeps_distinct_components)
+(#,#) of (10, 20) swapped is 20,10. Dest aliasing yields 10,10. ... ok
+test_word2Int (backend.tests.test_execute.ExecuteTests.test_word2Int) ... ok
+test_generated_names_agree (backend.tests.test_identity_agree.IdentityAgreeTests.test_generated_names_agree) ... ok
+test_leading_zero_shard_is_a_known_split (backend.tests.test_identity_agree.IdentityAgreeTests.test_leading_zero_shard_is_a_known_split)
+Demonstrated LIVE twin: Java ignores non-canonical shard text. ... ok
+test_an_identity_the_AUTHORITY_rejects_is_not_silently_named (backend.tests.test_identity_binding.IdentityBindingTests.test_an_identity_the_AUTHORITY_rejects_is_not_silently_named)
+The other direction, bounded: no dotted module may slip through. ... ok
+test_every_corpus_identity_is_admitted_by_the_backend (backend.tests.test_identity_binding.IdentityBindingTests.test_every_corpus_identity_is_admitted_by_the_backend)
+The binding. A narrower backend acceptor would refuse real input. ... ok
+test_the_authority_still_defines_the_scheme_this_binds_to (backend.tests.test_identity_binding.IdentityBindingTests.test_the_authority_still_defines_the_scheme_this_binds_to)
+Control. If the authority's scheme moved, this test is stale. ... ok
+test_a_join_body_ending_in_a_jump_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_jump_still_plans) ... ok
+test_a_join_body_ending_in_a_terminating_case_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_ending_in_a_terminating_case_still_plans)
+A CASE whose every alt terminates is fine -- the alts decide. ... ok
+test_a_join_body_that_falls_through_is_refused (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused)
+Before the fix this planned and ran to an empty result. ... ok
+test_a_join_body_that_falls_through_is_refused_by_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_join_body_that_falls_through_is_refused_by_emit_block)
+HIGH-M2: emit_block must not bypass check_plan. ... ok
+test_a_returning_join_body_still_plans (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_body_still_plans)
+The control: the rule must not refuse every join. ... ok
+test_a_returning_join_still_emits_through_emit_block (backend.tests.test_join_termination.JoinTerminationTests.test_a_returning_join_still_emits_through_emit_block)
+A legitimate unsplit block still emits. ... ok
+test_plan_and_emit_ldc_agree (backend.tests.test_ldc_agree.LdcAgreeTests.test_plan_and_emit_ldc_agree) ... ok
+test_emitted_class_on_classpath_still_loads_through_loader (backend.tests.test_loader_door.ClinitDoorTests.test_emitted_class_on_classpath_still_loads_through_loader) ... ok
+test_planted_caf_clinit_is_refused_from_classpath (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_from_classpath)
+The Class.forName hole: no --bytes, class lives on -cp. ... ok
+test_planted_caf_clinit_is_refused_via_bytes (backend.tests.test_loader_door.ClinitDoorTests.test_planted_caf_clinit_is_refused_via_bytes) ... ok
+test_a_foreign_head_is_refused (backend.tests.test_lower.AlphabetTests.test_a_foreign_head_is_refused) ... ok
+test_admitted_forms_bind_the_R4_1_table (backend.tests.test_lower.AlphabetTests.test_admitted_forms_bind_the_R4_1_table)
+Copied set must not drift from refuse.ALLOW_FORMS / DENY_FORMS. ... ok
+test_corpus_double_hash_literal_lowers (backend.tests.test_lower.AlphabetTests.test_corpus_double_hash_literal_lowers)
+F8: C6Xmod-stg.txt writes 2.0## and 0.0##. ... ok
+test_dotless_exponent_double_is_not_an_opaque_java_crash (backend.tests.test_lower.AlphabetTests.test_dotless_exponent_double_is_not_an_opaque_java_crash)
+M7: 1e5## and -3e2## are Double#; Emit.java keys on '.'. ... ok
+test_double_hash_atom_literals_are_refused_as_case_tags (backend.tests.test_lower.AlphabetTests.test_double_hash_atom_literals_are_refused_as_case_tags)
+Atom position admits Double#; emitCase parseLongs every non-default tag. ... ok
+test_every_admitted_form_lowers (backend.tests.test_lower.AlphabetTests.test_every_admitted_form_lowers) ... ok
+test_float_hash_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_float_hash_case_tag_is_refused_naming_the_rule)
+2.5# is Float#. Diagnostic only: tags do not gain Float# support. ... ok
+test_float_hash_is_not_silently_a_double (backend.tests.test_lower.AlphabetTests.test_float_hash_is_not_silently_a_double)
+F8: GHC 1.5# is Float#, which R4.1 does not admit. ... ok
+test_int_hash_and_default_case_tags_still_lower (backend.tests.test_lower.AlphabetTests.test_int_hash_and_default_case_tags_still_lower)
+Over-refusal control: admitted Int# and __DEFAULT still lower. ... ok
+test_java_long_boundary_case_tags_are_determinate (backend.tests.test_lower.AlphabetTests.test_java_long_boundary_case_tags_are_determinate)
+Int# tags at Long.MIN/MAX/0 lower; neighbours refuse by name. ... ok
+test_junk_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_junk_case_tag_is_refused_naming_the_rule)
+A tag that is not an unboxed literal must not reach parseLong. ... ok
+test_leading_zero_int_hash_case_tags_still_lower (backend.tests.test_lower.AlphabetTests.test_leading_zero_int_hash_case_tags_still_lower)
+Leading zeros are a spelling of a representable Java long. ... ok
+test_oversized_decimal_case_tag_is_a_named_refusal (backend.tests.test_lower.AlphabetTests.test_oversized_decimal_case_tag_is_a_named_refusal)
+5000 nines: int() would ValueError. Named Refusal names length and limit. ... ok
+test_reviewer_case_tags_refuse_or_lower (backend.tests.test_lower.AlphabetTests.test_reviewer_case_tags_refuse_or_lower)
+Saved probe: 0# lowers; 2.5#, 5##, nonsense refuse by name. ... ok
+test_reviewer_probe_shapes_come_from_the_tracked_fixture (backend.tests.test_lower.AlphabetTests.test_reviewer_probe_shapes_come_from_the_tracked_fixture)
+Provenance: tracked backend/tests fixture, not untracked scratch. ... ok
+test_there_is_no_default_that_guesses (backend.tests.test_lower.AlphabetTests.test_there_is_no_default_that_guesses) ... ok
+test_unicode_int_literal_is_refused (backend.tests.test_lower.AlphabetTests.test_unicode_int_literal_is_refused)
+N1: ``\d`` is ASCII. Fullwidth / Arabic-Indic are not Int#. ... ok
+test_unknown_form_is_a_refusal_not_a_gap (backend.tests.test_lower.AlphabetTests.test_unknown_form_is_a_refusal_not_a_gap)
+Control: mystery# refuses. Restored +# passes. ... ok
+test_unpackClosure_is_denied_never_lowered (backend.tests.test_lower.AlphabetTests.test_unpackClosure_is_denied_never_lowered) ... ok
+test_word_hash_case_tag_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_word_hash_case_tag_is_refused_naming_the_rule)
+5## is Word#. Diagnostic only: tags do not gain Word# support. ... ok
+test_word_hash_literal_is_refused_naming_the_rule (backend.tests.test_lower.AlphabetTests.test_word_hash_literal_is_refused_naming_the_rule)
+F8: 5## is Word#. word2Int# exists; a Word# atom is not R4.1. ... ok
+test_branching_bound_shadows_the_outer_slot (backend.tests.test_lower.BranchBoundTests.test_branching_bound_shadows_the_outer_slot)
+H2: bound=i on a two-alt case; alts must see the scrutinee, not old i. ... ok
+test_branching_bound_without_shadow_is_the_scrutinee (backend.tests.test_lower.BranchBoundTests.test_branching_bound_without_shadow_is_the_scrutinee) ... ok
+test_branching_case_as_a_value_is_a_typed_refusal (backend.tests.test_lower.BranchingCaseAsValueTests.test_branching_case_as_a_value_is_a_typed_refusal) ... ok
+test_default_only_inner_case_as_a_value_still_lowers (backend.tests.test_lower.BranchingCaseAsValueTests.test_default_only_inner_case_as_a_value_still_lowers) ... ok
+test_fresh_bound_colliding_with_unbox_is_a_named_collision (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_colliding_with_unbox_is_a_named_collision) ... ok
+test_fresh_bound_with_a_distinct_unbox_still_lowers (backend.tests.test_lower.CaseBinderCollisionTests.test_fresh_bound_with_a_distinct_unbox_still_lowers) ... ok
+test_a_join_as_a_separate_block_is_observed_failing (backend.tests.test_lower.JoinLocalTests.test_a_join_as_a_separate_block_is_observed_failing)
+Control: two Blocks for one binding. Restored: one Block. ... ok
+test_a_jump_to_an_unknown_join_is_refused (backend.tests.test_lower.JoinLocalTests.test_a_jump_to_an_unknown_join_is_refused) ... ok
+test_joins_are_labels_inside_one_block (backend.tests.test_lower.JoinLocalTests.test_joins_are_labels_inside_one_block) ... ok
+test_lowering_is_independent_of_presentation_order_of_joins (backend.tests.test_lower.LocalControlTests.test_lowering_is_independent_of_presentation_order_of_joins) ... ok
+test_unbox_I_hash_then_add (backend.tests.test_lower.LocalControlTests.test_unbox_I_hash_then_add) ... ok
+test_unboxed_sum_case (backend.tests.test_lower.LocalControlTests.test_unboxed_sum_case) ... ok
+test_wrong_form_arity_is_refused (backend.tests.test_lower.LocalControlTests.test_wrong_form_arity_is_refused) ... ok
+test_1500_nested_strict_cases_lower (backend.tests.test_lower.NestingDepthTests.test_1500_nested_strict_cases_lower) ... ok
+test_lower_restores_the_recursion_limit (backend.tests.test_lower.NestingDepthTests.test_lower_restores_the_recursion_limit)
+Independent of suite order. A prior lower() used to raise the ... ok
+test_nesting_past_the_stated_depth_is_a_refusal (backend.tests.test_lower.NestingDepthTests.test_nesting_past_the_stated_depth_is_a_refusal)
+Control: the bound can fail. RecursionError is not a refusal. ... ok
+test_a_clinit_form_is_observed_failing_then_restored (backend.tests.test_lower.NoClinitTests.test_a_clinit_form_is_observed_failing_then_restored) ... ok
+test_the_IR_type_cannot_express_clinit (backend.tests.test_lower.NoClinitTests.test_the_IR_type_cannot_express_clinit) ... ok
+test_the_generated_name_comes_from_naming_not_clinit (backend.tests.test_lower.NoClinitTests.test_the_generated_name_comes_from_naming_not_clinit) ... ok
+test_no_dead_return_after_a_terminating_alt_body (backend.tests.test_lower.RoundBTests.test_no_dead_return_after_a_terminating_alt_body)
+LOW, declared. The alt and join sites tested only ... ok
+test_one_python_terminates_implementation (backend.tests.test_lower.RoundBTests.test_one_python_terminates_implementation)
+MEDIUM, declared. The repair added a THIRD implementation of a rule ... ok
+test_terminating_scrutinee_diagnostic_names_the_terminator (backend.tests.test_lower.RoundBTests.test_terminating_scrutinee_diagnostic_names_the_terminator)
+LOW, declared. A `Jump`/`Ret` scrutinee yields `dests=()`, so ... ok
+test_sibling_alts_may_bind_the_same_name (backend.tests.test_lower.SiblingAltTests.test_sibling_alts_may_bind_the_same_name)
+M1: without snapshot, the second alt hits a slot-name collision. ... ok
+test_source_arity_is_not_an_input_to_lowering (backend.tests.test_lower.SlotsNotArityTests.test_source_arity_is_not_an_input_to_lowering) ... ok
+test_swapTup_has_two_slots_despite_Arity_1 (backend.tests.test_lower.SlotsNotArityTests.test_swapTup_has_two_slots_despite_Arity_1)
+The trap in GOAL-0004-JVM-IR-AND-BLOCK-ABI.md §2. ... ok
+test_trusting_Arity_is_observed_failing_then_restored (backend.tests.test_lower.SlotsNotArityTests.test_trusting_Arity_is_observed_failing_then_restored)
+Control: params=range(Arity=) has width 1. Real lower has width 2. ... ok
+test_addPrim_strict_seq_from_the_dump_lowers (backend.tests.test_lower.StrictSeqTests.test_addPrim_strict_seq_from_the_dump_lowers)
+C1Prim-stg.txt:23 nested case +# / int2Double# / +## / D#. ... ok
+test_case_app_of_default_lowers_as_apply_then_body (backend.tests.test_lower.StrictSeqTests.test_case_app_of_default_lowers_as_apply_then_body)
+F4: case +# [i n] of sat { DEFAULT -> sat } is sequencing. ... ok
+test_branching_outer_case_with_terminating_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_branching_outer_case_with_terminating_scrutinee_is_refused)
+Coverage gap: every other case here exercises the STRICT-SEQ path. ... ok
+test_case_tags_equal_by_value_are_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_case_tags_equal_by_value_are_refused)
+HIGH 2. `_int_hash_as_java_long` admits leading zeros and ... ok
+test_distinct_tag_values_are_still_admitted (backend.tests.test_lower.TerminatorAndTagValueTests.test_distinct_tag_values_are_still_admitted)
+Positive control: the repair must not refuse legitimate alts. ... ok
+test_jump_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_jump_scrutinee_is_refused)
+`OpJump` is the other terminator `_ops_terminate` recognises, and ... ok
+test_terminating_ret_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_terminating_ret_scrutinee_is_refused)
+HIGH 1(b). A `Ret` scrutinee has NON-empty dests, so emptiness of ... ok
+test_terminating_scrutinee_without_binder_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_terminating_scrutinee_without_binder_is_refused)
+HIGH 1(a). `Case.bound` defaults to None, so the old guard -- ... ok
+test_wrapped_terminating_scrutinee_is_refused (backend.tests.test_lower.TerminatorAndTagValueTests.test_wrapped_terminating_scrutinee_is_refused)
+The terminator is not the immediate scrutinee but the last op of a ... ok
+test_a_swapped_pairing_is_not_a_bijection (backend.tests.test_manifest.DuplicateSymbolTests.test_a_swapped_pairing_is_not_a_bijection)
+Identity → name is a function; crossing two names is a defect. ... ok
+test_same_case_modules_are_not_refused_as_casefold_duplicates (backend.tests.test_manifest.DuplicateSymbolTests.test_same_case_modules_are_not_refused_as_casefold_duplicates)
+The check must not refuse every pair; Xml.render and Xml.size share a class. ... ok
+test_two_entries_sharing_a_name_are_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_two_entries_sharing_a_name_are_duplicate)
+Control: copy C1Prim.addPrim's name onto C2Data.size. ... ok
+test_xml_xml_class_names_are_a_duplicate (backend.tests.test_manifest.DuplicateSymbolTests.test_xml_xml_class_names_are_a_duplicate)
+HIGH-1: Xml.render and XML.render share an inode on APFS/NTFS. ... ok
+test_a_duplicate_bundle_identity_is_refused_at_build (backend.tests.test_manifest.ManifestBuildTests.test_a_duplicate_bundle_identity_is_refused_at_build) ... ok
+test_build_is_independent_of_presentation_order (backend.tests.test_manifest.ManifestBuildTests.test_build_is_independent_of_presentation_order) ... ok
+test_entries_name_the_haskell_identity (backend.tests.test_manifest.ManifestBuildTests.test_entries_name_the_haskell_identity) ... ok
+test_write_parse_is_byte_identical (backend.tests.test_manifest.ManifestBuildTests.test_write_parse_is_byte_identical) ... ok
+test_diagnostics_name_the_haskell_identity (backend.tests.test_manifest.ManifestSurfaceTests.test_diagnostics_name_the_haskell_identity) ... ok
+test_leaky_token_in_a_manifest_line_is_refused (backend.tests.test_manifest.ManifestSurfaceTests.test_leaky_token_in_a_manifest_line_is_refused) ... ok
+test_a_good_manifest_has_no_missing_symbol (backend.tests.test_manifest.MissingSymbolTests.test_a_good_manifest_has_no_missing_symbol) ... ok
+test_bundle_identity_absent_from_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_bundle_identity_absent_from_manifest_is_missing)
+Control: drop C2Data.size. Observed failing, then restored. ... ok
+test_identity_appearing_twice_in_the_manifest_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_identity_appearing_twice_in_the_manifest_is_missing) ... ok
+test_manifest_identity_absent_from_bundle_is_missing (backend.tests.test_manifest.MissingSymbolTests.test_manifest_identity_absent_from_bundle_is_missing)
+The other direction: manifest ⊈ bundle. ... ok
+test_entry_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_entry_digest_not_equal_to_frozen_is_profile)
+Control: rewrite one entry's profile field, keep the name. ... ok
+test_header_digest_not_equal_to_frozen_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_header_digest_not_equal_to_frozen_is_profile) ... ok
+test_name_minted_under_another_profile_is_profile (backend.tests.test_manifest.ProfileMismatchTests.test_name_minted_under_another_profile_is_profile)
+The other direction: the field matches, the name does not. ... ok
+test_distinct_modules_are_refused_as_one_class (backend.tests.test_module_class.ModuleClassTests.test_distinct_modules_are_refused_as_one_class) ... ok
+test_methods_count_u2_is_an_exact_bound (backend.tests.test_module_class.ModuleClassTests.test_methods_count_u2_is_an_exact_bound)
+HIGH-2: 65536 members refuse; 65535 admit. Full emit is not exercised. ... ok
+test_two_bindings_of_one_module_load_and_both_run (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_of_one_module_load_and_both_run) ... ok
+test_two_bindings_share_a_class_name (backend.tests.test_module_class.ModuleClassTests.test_two_bindings_share_a_class_name)
+The naming claim that made class-per-block a LinkageError. ... ok
+test_two_separately_emitted_classes_of_one_module_cannot_both_define (backend.tests.test_module_class.ModuleClassTests.test_two_separately_emitted_classes_of_one_module_cannot_both_define)
+Control: class-per-block is LinkageError in one loader. ... ok
+test_unknown_continue_target_is_refused (backend.tests.test_module_class.ModuleClassTests.test_unknown_continue_target_is_refused)
+M5: continue must name a member of this class, not a lazy NoSuchMethodError. ... ok
+test_xml_then_XML_does_not_overwrite_a_classfile (backend.tests.test_module_class.ModuleClassTests.test_xml_then_XML_does_not_overwrite_a_classfile)
+HIGH-1: emit_class refuses a target path that already holds other bytes. ... ok
+test_a_negative_shard_is_refused (backend.tests.test_names.NameMappingTests.test_a_negative_shard_is_refused) ... ok
+test_a_non_digest_profile_is_refused (backend.tests.test_names.NameMappingTests.test_a_non_digest_profile_is_refused) ... ok
+test_a_non_identity_is_refused_not_hashed (backend.tests.test_names.NameMappingTests.test_a_non_identity_is_refused_not_hashed)
+Total on the admitted set; no 'unnameable' fallback. ... ok
+test_distinct_identities_never_share_a_name (backend.tests.test_names.NameMappingTests.test_distinct_identities_never_share_a_name) ... ok
+test_every_admitted_identity_maps (backend.tests.test_names.NameMappingTests.test_every_admitted_identity_maps) ... ok
+test_leading_zero_shard_in_a_name_is_refused (backend.tests.test_names.NameMappingTests.test_leading_zero_shard_in_a_name_is_refused) ... ok
+test_names_carry_none_of_LEAKYs_six_arms (backend.tests.test_names.NameMappingTests.test_names_carry_none_of_LEAKYs_six_arms) ... ok
+test_presentation_order_is_not_an_input (backend.tests.test_names.NameMappingTests.test_presentation_order_is_not_an_input)
+AC2: the same identities name the same, whatever the call order. ... ok
+test_roundtrip_recovers_identity_profile_and_shard (backend.tests.test_names.NameMappingTests.test_roundtrip_recovers_identity_profile_and_shard) ... ok
+test_the_profile_is_part_of_the_name (backend.tests.test_names.NameMappingTests.test_the_profile_is_part_of_the_name) ... ok
+test_there_is_no_hash_on_collision_path (backend.tests.test_names.NameMappingTests.test_there_is_no_hash_on_collision_path)
+A collision is a bug. hashlib is not part of this mapping. ... ok
+test_unicode_shard_digits_are_refused (backend.tests.test_names.NameMappingTests.test_unicode_shard_digits_are_refused)
+R17: Arabic-Indic / fullwidth / superscript are not canonical shards. ... ok
+test_HOME_is_not_an_admission (backend.tests.test_sandbox.SandboxTests.test_HOME_is_not_an_admission)
+Control 2: putting HOME back on the allowlist must fail. ... ok
+test_a_trailing_users_allow_reopens_only_its_own_subtree (backend.tests.test_sandbox.SandboxTests.test_a_trailing_users_allow_reopens_only_its_own_subtree)
+MEDIUM-X: behavioural. The previous version launched nothing. ... ok
+test_admission_prefixes_are_exactly_LC (backend.tests.test_sandbox.SandboxTests.test_admission_prefixes_are_exactly_LC)
+MEDIUM-C: prefix growth (NIX_, AWS_) is a second allowlist. ... ok
+test_admitted_env_name_rejects_inline_nix_and_docker_config (backend.tests.test_sandbox.SandboxTests.test_admitted_env_name_rejects_inline_nix_and_docker_config)
+MEDIUM-C: behaviour, not the tuple. ... ok
+test_allowlist_drops_aws_and_the_count (backend.tests.test_sandbox.SandboxTests.test_allowlist_drops_aws_and_the_count)
+F7: planted AWS_SECRET_ACCESS_KEY must not reach the child. ... ok
+test_allowlist_has_no_credential_shaped_names (backend.tests.test_sandbox.SandboxTests.test_allowlist_has_no_credential_shaped_names)
+MEDIUM-C: allowlist growth is caught even if the name is never planted. ... ok
+test_credential_shape_covers_measured_slips (backend.tests.test_sandbox.SandboxTests.test_credential_shape_covers_measured_slips) ... ok
+test_credential_shape_matches_a_word_anywhere_not_a_suffix (backend.tests.test_sandbox.SandboxTests.test_credential_shape_matches_a_word_anywhere_not_a_suffix)
+A suffix list admitted VAULT_SECRET_ID; a word rule does not. ... ok
+test_credential_shape_names_tokens_and_not_PATH (backend.tests.test_sandbox.SandboxTests.test_credential_shape_names_tokens_and_not_PATH)
+Positive control: the predicate is a shape, not an enumeration of plants. ... ok
+test_each_measured_allow_is_necessary (backend.tests.test_sandbox.SandboxTests.test_each_measured_allow_is_necessary)
+Drop any one remaining allow → the emit+Launch workload fails. ... ok
+test_emitted_add_still_runs_inside_the_sandbox (backend.tests.test_sandbox.SandboxTests.test_emitted_add_still_runs_inside_the_sandbox) ... ok
+test_no_read_allow_under_users_follows_the_deny (backend.tests.test_sandbox.SandboxTests.test_no_read_allow_under_users_follows_the_deny)
+sandbox-exec is last-match: an allow after the deny wins. ... ok
+test_omit_work_write_denies_the_work_write_plant (backend.tests.test_sandbox.SandboxTests.test_omit_work_write_denies_the_work_write_plant)
+Drop-one: the work write allow is the only write entry. ... ok
+test_open_copy_leaks_a_planted_aws_secret (backend.tests.test_sandbox.SandboxTests.test_open_copy_leaks_a_planted_aws_secret)
+Positive control, hermetic: an unfiltered env delivers the canary. ... ok
+test_passwd_home_list_fails_sandboxed_succeeds_open (backend.tests.test_sandbox.SandboxTests.test_passwd_home_list_fails_sandboxed_succeeds_open)
+Real /Users path, no dotfile dependence. listdir count/fail only. ... ok
+test_prefix_admission_drops_credential_shapes (backend.tests.test_sandbox.SandboxTests.test_prefix_admission_drops_credential_shapes) ... ok
+test_profile_denies_passwd_home_credentials (backend.tests.test_sandbox.SandboxTests.test_profile_denies_passwd_home_credentials)
+HIGH-H: deny /Users, not an enumeration of secret paths. ... ok
+test_profile_does_not_allow_slash_or_all_tmpdir (backend.tests.test_sandbox.SandboxTests.test_profile_does_not_allow_slash_or_all_tmpdir)
+Allow-/ is how /var/folders stayed readable. It must not return. ... ok
+test_sandboxed_probe_attempts_fail (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_attempts_fail) ... ok
+test_sandboxed_probe_cannot_read_home_credentials (backend.tests.test_sandbox.SandboxTests.test_sandboxed_probe_cannot_read_home_credentials)
+MEDIUM-D: a planted file under a fake HOME is denied; work-dir reads succeed. ... ok
+test_sibling_tmpdir_file_is_denied (backend.tests.test_sandbox.SandboxTests.test_sibling_tmpdir_file_is_denied)
+Control 3: a file under TMPDIR but outside work must not read. ... ok
+test_the_order_guard_flags_every_allow_form (backend.tests.test_sandbox.SandboxTests.test_the_order_guard_flags_every_allow_form)
+MEDIUM-Y: the control the LOW-T commit claimed and did not add. ... ok
+test_unsandboxed_probe_is_observed_succeeding (backend.tests.test_sandbox.SandboxTests.test_unsandboxed_probe_is_observed_succeeding)
+Control. If this is silent, the sandbox test is vacuous. ... ok
+test_users_deny_beats_an_allow_placed_before_it (backend.tests.test_sandbox.SandboxTests.test_users_deny_beats_an_allow_placed_before_it)
+_DENY_USERS is load-bearing against a /Users allow before it. ... ok
+test_writes_outside_work_are_denied_and_work_write_succeeds (backend.tests.test_sandbox.SandboxTests.test_writes_outside_work_are_denied_and_work_write_succeeds)
+Sibling TMPDIR and /private/tmp writes fail; work write succeeds. ... ok
+test_an_apply_reads_DISTINCT_argument_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_an_apply_reads_DISTINCT_argument_slots) ... ok
+test_distinct_params_get_DISTINCT_slot_indices (backend.tests.test_slot_identity.SlotIdentityTests.test_distinct_params_get_DISTINCT_slot_indices) ... ok
+test_the_fixture_really_has_two_distinct_slots (backend.tests.test_slot_identity.SlotIdentityTests.test_the_fixture_really_has_two_distinct_slots)
+Control. If the fixture collapsed, everything below is vacuous. ... ok
+test_n_emitted_loaders_are_reclaimed (backend.tests.test_soak.SoakTests.test_n_emitted_loaders_are_reclaimed)
+0 remaining of 20 generations -- a count in one JVM, not a rate. ... ok
+test_planted_static_registry_keeps_loaders_alive (backend.tests.test_soak.SoakTests.test_planted_static_registry_keeps_loaders_alive)
+Control. A soak that cannot see a leak is not an instrument. ... ok
+test_the_clean_arm_actually_executes_the_emitted_code (backend.tests.test_soak.SoakTests.test_the_clean_arm_actually_executes_the_emitted_code)
+Witness that the clean arm RUNS the class, not just defines it. ... ok
+test_budgets_are_goal_0001s (backend.tests.test_split.BudgetPinTests.test_budgets_are_goal_0001s) ... ok
+test_plan_module_does_not_emit (backend.tests.test_split.BudgetPinTests.test_plan_module_does_not_emit) ... ok
+test_nested_cases_do_not_recursion_error_the_class_pool (backend.tests.test_split.ClassPoolTests.test_nested_cases_do_not_recursion_error_the_class_pool)
+R09: emit_class charges the class pool before encode. Iterative. ... ok
+test_two_bindings_cannot_overflow_the_shared_class_pool (backend.tests.test_split.ClassPoolTests.test_two_bindings_cannot_overflow_the_shared_class_pool)
+R09: per-identity plans can each look legal while the class overflows. ... ok
+test_a_three_shard_chain_is_accepted (backend.tests.test_split.ContinueChainTests.test_a_three_shard_chain_is_accepted) ... ok
+test_continue_cycle_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_cycle_is_refused) ... ok
+test_continue_permutation_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_permutation_is_refused) ... ok
+test_continue_skip_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_skip_is_refused)
+LOW-E': 0→2 skips a live shard. ... ok
+test_continue_to_a_missing_shard_is_refused (backend.tests.test_split.ContinueChainTests.test_continue_to_a_missing_shard_is_refused) ... ok
+test_deep_nesting_is_a_typed_refusal (backend.tests.test_split.ContinueChainTests.test_deep_nesting_is_a_typed_refusal) ... ok
+test_emit_class_refuses_a_continue_cycle (backend.tests.test_split.ContinueChainTests.test_emit_class_refuses_a_continue_cycle)
+Consolidation: a cycle rule on check_plan reaches emit_class for free. ... ok
+test_four_hundred_nested_cases_is_not_recursion_error (backend.tests.test_split.ContinueChainTests.test_four_hundred_nested_cases_is_not_recursion_error) ... ok
+test_plain_plus_sharded_of_one_module_emits_and_runs (backend.tests.test_split.ContinueChainTests.test_plain_plus_sharded_of_one_module_emits_and_runs)
+MEDIUM-J: one class, one plain binding and one sharded binding. ... ok
+test_self_continue_is_refused (backend.tests.test_split.ContinueChainTests.test_self_continue_is_refused) ... ok
+test_case_tags_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_case_tags_are_pool_constants)
+Control: 23 unique CASE tags under-shot POOL_BASE+POOL_PER_SHARD=72. ... ok
+test_estimate_is_an_upper_bound_on_emitted_code (backend.tests.test_split.EstimateBoundTests.test_estimate_is_an_upper_bound_on_emitted_code) ... ok
+test_ldc_slot_indices_are_pool_constants (backend.tests.test_split.EstimateBoundTests.test_ldc_slot_indices_are_pool_constants)
+Control: loadInt uses ldc past sipush; those Integers were uncounted. ... ok
+test_wide_jump_estimate_covers_sipush_copySlot (backend.tests.test_split.EstimateBoundTests.test_wide_jump_estimate_covers_sipush_copySlot)
+F6: 300-arg jump over slots 128..727. COST_COPY_SLOT=24 under-shot. ... ok
+test_estimate_bounds_every_enumerated_form (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_estimate_bounds_every_enumerated_form) ... ok
+test_every_admitted_apply_form_has_an_explicit_cost (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_every_admitted_apply_form_has_an_explicit_cost) ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_split.ExhaustiveEstimateBoundTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_check_plan_refuses_a_broken_continue_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_a_broken_continue_chain)
+Non-final shard with continue_to=None is a typed refusal. ... ok
+test_check_plan_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_check_plan_refuses_nonfinal_fallthrough_case)
+A: continue_to set is not enough if the shard ends on fall-through CASE. ... ok
+test_emit_class_refuses_nonfinal_fallthrough_case (backend.tests.test_split.FallthroughCaseSplitTests.test_emit_class_refuses_nonfinal_fallthrough_case)
+MEDIUM-B: emit_class must not accept a shape check_plan would refuse. ... ok
+test_fallthrough_case_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_fallthrough_case_split_runs_the_whole_chain)
+Unsplit and split both print values=204. continue_to must be set. ... ok
+test_mid_body_return_still_plans (backend.tests.test_split.FallthroughCaseSplitTests.test_mid_body_return_still_plans)
+B: a terminating non-final shard needs no continue (dead code after). ... ok
+test_nested_fallthrough_case_runs_the_ops_after (backend.tests.test_split.FallthroughCaseSplitTests.test_nested_fallthrough_case_runs_the_ops_after)
+HIGH-A: Emit.terminates must recurse into CASE alts, like plan._terminates. ... ok
+test_two_fallthrough_cases_split_runs_the_whole_chain (backend.tests.test_split.FallthroughCaseSplitTests.test_two_fallthrough_cases_split_runs_the_whole_chain)
+A: peel must be while. ncase=2 used to leave shard 0 ending on CASE. ... ok
+test_emit_block_refuses_final_shard_fallthrough_into_a_join (backend.tests.test_split.FinalShardTerminationTests.test_emit_block_refuses_final_shard_fallthrough_into_a_join) ... ok
+test_final_shard_body_must_terminate_when_joins_are_present (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_body_must_terminate_when_joins_are_present)
+Reverting the final-shard rule reddens this test. ... ok
+test_final_shard_fallthrough_case_with_join_is_refused (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_fallthrough_case_with_join_is_refused) ... ok
+test_final_shard_without_joins_is_left_to_the_verifier (backend.tests.test_split.FinalShardTerminationTests.test_final_shard_without_joins_is_left_to_the_verifier)
+No-join APPLY fall-through is library-verify, not this rule. ... ok
+test_a_join_does_not_cross_a_shard (backend.tests.test_split.JoinLocalTests.test_a_join_does_not_cross_a_shard) ... ok
+test_jump_nested_in_a_case_alt_stays_in_the_same_shard (backend.tests.test_split.JoinLocalTests.test_jump_nested_in_a_case_alt_stays_in_the_same_shard)
+MEDIUM-N: jump_targets must descend into CASE alts. ... ok
+test_lowered_parity_joins_stay_in_one_shard (backend.tests.test_split.JoinLocalTests.test_lowered_parity_joins_stay_in_one_shard) ... ok
+test_planted_join_crossing_is_observed_failing (backend.tests.test_split.JoinLocalTests.test_planted_join_crossing_is_observed_failing)
+Control: JUMP in shard 0, join body in shard 1. ... ok
+test_one_shard_plan_of_oversized_is_refused (backend.tests.test_split.OversizedTests.test_one_shard_plan_of_oversized_is_refused)
+Control: a planner that does not split fails check_plan. ... ok
+test_plan_splits_and_each_shard_fits (backend.tests.test_split.OversizedTests.test_plan_splits_and_each_shard_fits) ... ok
+test_shards_emit_verify_and_run (backend.tests.test_split.OversizedTests.test_shards_emit_verify_and_run) ... ok
+test_the_fixture_is_over_the_split_threshold (backend.tests.test_split.OversizedTests.test_the_fixture_is_over_the_split_threshold) ... ok
+test_unsplit_oversized_code_exceeds_8000 (backend.tests.test_split.OversizedTests.test_unsplit_oversized_code_exceeds_8000)
+Control: without the plan, one method is over the split budget. ... ok
+test_a_small_block_is_one_shard (backend.tests.test_split.SmallBlockTests.test_a_small_block_is_one_shard) ... ok
+test_unsplit_nonzero_shard_message_expects_s0 (backend.tests.test_split.UnsplitShardIndexTests.test_unsplit_nonzero_shard_message_expects_s0)
+LOW-P: emit_block of lower(..., shard=3) must name the mismatch. ... ok
+test_unused_join_that_does_not_fit_is_dropped (backend.tests.test_split.UnusedJoinTests.test_unused_join_that_does_not_fit_is_dropped)
+Empty-bodied final shard used to fall into the unused join. ... ok
+test_n_clean_split_emits_are_byte_identical (backend.tests.test_split_determinism.SplitDeterminismTests.test_n_clean_split_emits_are_byte_identical)
+0 variations in 20 builds -- a count over one fixture, not a rate. ... ok
+test_ir_op_union_is_exactly_the_fixture_set (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_ir_op_union_is_exactly_the_fixture_set) ... ok
+test_plan_and_emit_terminates_agree (backend.tests.test_terminates_agree.TerminatesAgreeTests.test_plan_and_emit_terminates_agree) ... ok
+test_a_non_generated_name_is_not_invented (backend.tests.test_verify.IdentityDiagnosticTests.test_a_non_generated_name_is_not_invented) ... ok
+test_identity_of_uses_parse_qualified (backend.tests.test_verify.IdentityDiagnosticTests.test_identity_of_uses_parse_qualified) ... ok
+test_loader_java_identity_matches_parse_qualified (backend.tests.test_verify.LoaderPreconditionTests.test_loader_java_identity_matches_parse_qualified)
+The Java inverse used in the refusal line is bound to naming. ... ok
+test_planted_unverified_class_is_refused_not_executed (backend.tests.test_verify.LoaderPreconditionTests.test_planted_unverified_class_is_refused_not_executed)
+THE control: loader consults verification; the method does not run. ... ok
+test_restored_verified_emit_executes (backend.tests.test_verify.LoaderPreconditionTests.test_restored_verified_emit_executes) ... ok
+
+----------------------------------------------------------------------
+Ran 262 tests in 128.321s
+
+OK

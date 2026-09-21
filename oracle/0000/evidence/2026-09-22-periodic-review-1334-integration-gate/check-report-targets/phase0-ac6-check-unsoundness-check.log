@@ -1,0 +1,18 @@
+test_selfref_drvpath (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0EvalDrvPathTests.test_selfref_drvpath) ... ok
+test_selfref_nonce_drvpath (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0EvalDrvPathTests.test_selfref_nonce_drvpath) ... ok
+test_usagefile_drvpath (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0EvalDrvPathTests.test_usagefile_drvpath) ... ok
+test_neither_fixture_references_native_ghc_oracle (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0FixtureRecipeTests.test_neither_fixture_references_native_ghc_oracle) ... ok
+test_selfref_nix_recipe_text (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0FixtureRecipeTests.test_selfref_nix_recipe_text) ... ok
+test_usagefile_nix_recipe_text (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0FixtureRecipeTests.test_usagefile_nix_recipe_text) ... ok
+test_flag_hash_channel_attribution (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_flag_hash_channel_attribution) ... ok
+test_selfref_A_and_C_same_path_and_narhash (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_selfref_A_and_C_same_path_and_narhash) ... ok
+test_selfref_check_stale_hash_signature (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_selfref_check_stale_hash_signature) ... ok
+test_selfref_nonce_differs_only_in_nonce_file (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_selfref_nonce_differs_only_in_nonce_file) ... ok
+test_usagefile_E1_E3_byte_identical (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_usagefile_E1_E3_byte_identical) ... ok
+test_usagefile_check_field_by_field_split (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_usagefile_check_field_by_field_split) ... ok
+test_usagefile_pass_and_no_kill (tests.provenance.test_phase0_ac6_check_unsoundness_recipe.Phase0RecordedOutcomesPinTests.test_usagefile_pass_and_no_kill) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 3.375s
+
+OK

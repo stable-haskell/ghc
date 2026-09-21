@@ -1,0 +1,9 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar
+test_at_least_one_hundred_programs (test_corpus_differential.Corpus.test_at_least_one_hundred_programs) ... ok
+test_every_program_matches_expected_at_both_levels (test_corpus_differential.Corpus.test_every_program_matches_expected_at_both_levels) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 145.748s
+
+OK

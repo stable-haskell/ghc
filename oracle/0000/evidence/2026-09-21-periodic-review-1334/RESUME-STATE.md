@@ -115,3 +115,9 @@ Checked at tip `c28383c0` (worktree `jvm-ghc-wt-0010-repair2`) by reading source
 - **Open next (one concern per commit, failing-first):** R2-3 (trace-counted rerun budget), R2-5 (throwTo FIFO), R2-6 (`atomicallyValue` N4), R2-7 (re-capture n1/h2 parent-fail with provenance + threaded TVar litmus), R2-8 (rewrite superseded tests — partly done), R2-9 (TVar test hooks seam), R2-10 (NioWait wake credit), R2-12 (progress bound only).
 - Then port C5 (`628c73ec` Thunk) and C6 (`4d13939c` MVar hand-off) from `review-1334-repairs` onto repair3, sharing Blocker-cancel.
 - Nothing integrates until a fresh read-only review of the new tip.
+
+## Directive 17 — gate scratch stays outside the tree
+
+Never place `TMPDIR`, build output, or scratch data of a gate inside the tree that the gate validates. Copy logs in afterwards.
+
+The first integration `check-report` on `9cc9b323` failed `test_sibling_tmpdir_file_is_denied` and `test_handoff_validate_passes` only because `TMPDIR` pointed at `oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-tmp`. The sandbox plant precondition requires `/tmp` or `/var/folders`. Handoff validation then walked a planted `.docker/config.json`. That was a gate-setup defect. The rerun with the default `TMPDIR` passed 28/28.

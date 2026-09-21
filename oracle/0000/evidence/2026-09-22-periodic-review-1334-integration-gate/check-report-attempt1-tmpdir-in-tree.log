@@ -1,0 +1,40 @@
+tip: 9cc9b3234a0e68291b73febd6f4dbeb67635d93e
+start: 2026-09-21T15:34:08Z
+command: perl -e 'setpgrp; alarm shift; exec @ARGV' 5400 nix develop --offline --command bash -c 'export TMPDIR CHECK_REPORT_TMP CHECK_REPORT_TIMING REVIEW_1334_WRAP PATH; make check-report'
+note: PATH prefixes a make wrapper that records each invocation's wall time, and an rm wrapper that moves check-report's temp directory under check-report-tmp/kept instead of deleting it. The make target is check-report, unchanged.
+
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                PASS
+  backend-tests                                FAIL (rc=2)
+  foundation-tests                             FAIL (rc=2)
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  PASS
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            PASS
+  jstg2-tests                                  PASS
+  goal0000-tests                               PASS
+  goal0005-tests                               PASS
+  goal0006-tests                               PASS
+  goal0007-tests                               PASS
+  goal0008-tests                               PASS
+  goal0009-tests                               PASS
+  goal0010-tests                               PASS
+  goal0011-tests                               PASS
+  e2e                                          PASS
+
+check-report: 26/28 passed, 2 failed
+logs: /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-tmp/nix-shell.xS37Ut/tmp.sJ7Jo0Iwb1
+make: *** [Makefile:118: check-report] Error 1
+
+exit: 2
+end: 2026-09-21T16:00:59Z

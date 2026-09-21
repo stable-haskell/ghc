@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10115,
+  "file_count": 10151,
   "files": [
     {
       "path": ".envrc",
@@ -2566,8 +2566,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/RESUME-STATE.md",
-      "bytes": 8527,
-      "sha256": "4a189e245783571bdd8b2e32b6d4d0731ce64002d0560417b2bd05845e0c4737"
+      "bytes": 9177,
+      "sha256": "ad0d325ba6ab26e6da2448e5c7265814541e24b80ab093a21e0eb4b37191896f"
     },
     {
       "path": "oracle/0000/evidence/2026-09-21-periodic-review-1334/infra-branch-independent-review/REVIEW.md",
@@ -2908,6 +2908,186 @@
       "path": "oracle/0000/evidence/2026-09-21-review-1334-repair-in3/parent-fail.txt",
       "bytes": 1375,
       "sha256": "4086c624b22b22aa3ed83c84a9dfeaaa07d028d7b99c087bc68b98c6ab35a668"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/NOTES.md",
+      "bytes": 1822,
+      "sha256": "90420f9c71f2fff39f4c11f37b9d7e6f878dceb4e3fc6040b5acc5e64403a237"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/RECORD.md",
+      "bytes": 7584,
+      "sha256": "6715f6f8d153df77814fc684fc26bf89d8d6de839acf1227de8bdb247db49381"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-attempt1-tmpdir-in-tree-timing.txt",
+      "bytes": 39,
+      "sha256": "6c2e3425ff196e23eb878f4b05d1be4e5659b2540152eb3e39f69d33142a7dca"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-attempt1-tmpdir-in-tree.log",
+      "bytes": 2252,
+      "sha256": "0a1298d38e9e213588a1651add5955b4a378401d18cc7fa6f7b5ab854c87541b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-attempt2-stale-make-wrapper.log",
+      "bytes": 703,
+      "sha256": "b5f0863d511784efc29a39d25ca6e106676bfc554d3daaf7047f4f013262ab8c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/adapter-tests.log",
+      "bytes": 6186,
+      "sha256": "ff55396f3f889d5c18193c401af8992d00e347ba8d05ad9ef76a6ac7884ec749"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/backend-tests.log",
+      "bytes": 45229,
+      "sha256": "fcec4db094fd7a5573e6584d4e6bdcc66d65c443f3a796741be356f43b9918f4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/corpus-phase-check.log",
+      "bytes": 477,
+      "sha256": "721e63491e77dbe02b2cad75941c5c3f94a18b050c34371bc70108f8de6489b9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/d9c-attribution-probe-check.log",
+      "bytes": 123249,
+      "sha256": "dccb0e0e82d97b992183ae2fa2b4fd98d276f3f2e374f8d34947af5958d6534b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/e2e.log",
+      "bytes": 9352,
+      "sha256": "fcaad5fe5c739e702964fd30561cfdb146607a85d49beff8247c958bb23b3519"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/foundation-tests.log",
+      "bytes": 35633,
+      "sha256": "2813fe18356070c20acc7efdab37bcc0f7e6b29ac99b93f4349228e619f34da9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal-status-consistency-check.log",
+      "bytes": 1910,
+      "sha256": "ad9b31be3178119f6b7261a86d6fe8d16b7a54b5bdcae465c9d93d4e7b7bfa76"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0000-tests.log",
+      "bytes": 1357,
+      "sha256": "ed7fdf969d4ec5ba77846a17d463831527644a010c6b57e40034835a1d00daee"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0005-tests.log",
+      "bytes": 32154,
+      "sha256": "41feb5175066645227bf47f694c0b61bf3d31726eea69b909c8efe107a3eebd7"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0006-tests.log",
+      "bytes": 514,
+      "sha256": "a07f8ed677b0672ed8ac8dc991f61087bad58bab98e859a524dae5730ffe1a5a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0007-tests.log",
+      "bytes": 504,
+      "sha256": "813770dc1f859eeaf24543717589e9a893381bdac9046b7609ac8cf27637e128"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0008-tests.log",
+      "bytes": 619,
+      "sha256": "ad144c9599586df8a08dcfc56649157d723bad7290e667d0ce57b92a53bb9692"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0009-tests.log",
+      "bytes": 384,
+      "sha256": "09eb13af0cbb74d6368a3e1dae89ff1f390589c8f110a4f507be21b5ee683ffc"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0010-tests.log",
+      "bytes": 569,
+      "sha256": "7e9d5c85829f37ce47f1661c3f37a1d20f456d76caa66fd43c926b446585fb27"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/goal0011-tests.log",
+      "bytes": 356,
+      "sha256": "98248eae9d2a8578a6efd3417ac1fe297ed5d6aee8c4ea3de630086c0a0ba4b7"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/host-link-serial-jobs-check.log",
+      "bytes": 7157,
+      "sha256": "e5a519724ee82a79f1d589de9185c37fbc345d68b420e054f3470389acc42b0f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/jstg2-tests.log",
+      "bytes": 6768,
+      "sha256": "03743a12f009267131bc4ed27a2723301b25c2868352b04dc2f0a7d0facf3d7a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/manifest-inputs-check.log",
+      "bytes": 816,
+      "sha256": "da0f6e1d40ed8c07fdc4f03c36e7c89be794e43a49e5d7fc2b83c76af2a15dc5"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/native-ghc-recipe.log",
+      "bytes": 121485,
+      "sha256": "c576cda69f94678e4bd0e592ee375c66d360f4eda5b7325aae18571b5e9bb649"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/nix-realization-evaluate-check.log",
+      "bytes": 3893,
+      "sha256": "6f92cbb1fd9a98d2f7e16c722ef03a498a33cf2cac9e224ebd24997df0289d30"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/no-live-authorized-check.log",
+      "bytes": 566,
+      "sha256": "747a811b100ab3c4d6a2245eb01d8f4312ed3841ba5d37844d1c2b28bf8f4217"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/no-tracked-build-artifacts-check.log",
+      "bytes": 1028,
+      "sha256": "4b9614377ff26adc1fcd26b231f65fa538153f5fc20cf7b2b7415472080dc601"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/phase0-ac6-check-unsoundness-check.log",
+      "bytes": 2241,
+      "sha256": "b28f3bc954930f8dafcc84efb58d34bf58df78cf1d12d4c9a7a148561b3a0e37"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/progress-report-check.log",
+      "bytes": 529,
+      "sha256": "be5569f9cd8295a054a2cd212a0a552886e46a3be270dd4d27f439485079aa1f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/source-verify.log",
+      "bytes": 96,
+      "sha256": "05f6b7f09c56a4ef2bc0053457abf4f741f42674824e1b52545646ce8eb696e6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/supervise-realization-check.log",
+      "bytes": 3776,
+      "sha256": "fce6288ef63fa3af2f925ea77f2887014be4ea397d90b7512bd6cefc9cddccdd"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/supervisor-launch-check.log",
+      "bytes": 1227,
+      "sha256": "923ef43c8f379f1f07ac06b9090c7c172de1609a57d371d78a7bfd3289997466"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-targets/validate.log",
+      "bytes": 99,
+      "sha256": "b6a526c813414ccdc62d233d2979b264176e8873294474720ce97df2fca71d58"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report-timing.txt",
+      "bytes": 1039,
+      "sha256": "c0289355b193f6f9bf90954a8869ec09f97884af5c077607f6a35849045065b6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/check-report.log",
+      "bytes": 2271,
+      "sha256": "f0d7588db0124634d80f8ac72953f70872d31667277c48542a724c4001d96306"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-22-periodic-review-1334-integration-gate/spikes-build-check.log",
+      "bytes": 84467,
+      "sha256": "b8f077888277720ae13a72382370f9a74288e27d39c4f0420bd6e1c029525a7e"
     },
     {
       "path": "oracle/0001/contract.json",

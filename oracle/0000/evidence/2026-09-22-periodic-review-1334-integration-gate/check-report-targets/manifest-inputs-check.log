@@ -1,0 +1,9 @@
+test_derivation_hash_matches_the_bound_drv (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_derivation_hash_matches_the_bound_drv) ... ok
+test_drv_file_sha256_matches_the_bound_drv (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_drv_file_sha256_matches_the_bound_drv) ... ok
+test_manifest_exists_and_names_a_drv (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_manifest_exists_and_names_a_drv) ... ok
+test_superseded_binding_is_recorded_not_dropped (tests.provenance.test_manifest_inputs_match_live_drv.ManifestInputsMatchLiveDrvTests.test_superseded_binding_is_recorded_not_dropped) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.068s
+
+OK

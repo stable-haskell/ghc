@@ -1,0 +1,8 @@
+test_consumed_markers_are_the_convention (tests.provenance.test_no_live_authorized_markers.NoLiveAuthorizedMarkerTests.test_consumed_markers_are_the_convention) ... ok
+test_evidence_tree_exists (tests.provenance.test_no_live_authorized_markers.NoLiveAuthorizedMarkerTests.test_evidence_tree_exists) ... ok
+test_no_file_named_exactly_AUTHORIZED (tests.provenance.test_no_live_authorized_markers.NoLiveAuthorizedMarkerTests.test_no_file_named_exactly_AUTHORIZED) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.138s
+
+OK

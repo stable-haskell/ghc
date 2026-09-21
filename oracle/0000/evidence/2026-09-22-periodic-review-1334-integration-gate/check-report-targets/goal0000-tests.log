@@ -1,0 +1,18 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar
+test_makefile_discovers_goal0000 (test_cg1_rec_mut_capture.Goal0000GateWiring.test_makefile_discovers_goal0000) ... ok
+test_builds_verifies_matches_native_and_emits_seal (test_cg1_rec_mut_capture.RecursiveEscapingFun.test_builds_verifies_matches_native_and_emits_seal) ... goal0000-seal-wall-s=5.388
+ok
+test_one_matched_store_does_not_meet_the_known_count (test_cg1_rec_mut_capture.SealOrder.test_one_matched_store_does_not_meet_the_known_count)
+I4-3: a shrinking match set must not pass. ... ok
+test_seal_after_the_last_store_is_accepted (test_cg1_rec_mut_capture.SealOrder.test_seal_after_the_last_store_is_accepted) ... ok
+test_seal_between_store_lanes_is_rejected (test_cg1_rec_mut_capture.SealOrder.test_seal_between_store_lanes_is_rejected) ... ok
+test_two_let_groups_in_one_method_are_accepted (test_cg1_rec_mut_capture.SealOrder.test_two_let_groups_in_one_method_are_accepted)
+I4-3: two seals in one method are two groups, not a false red. ... ok
+test_sharing_path_is_executed (test_pap_unsafe_sharing_env.PapUnsafeSharingEnv.test_sharing_path_is_executed) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 5.433s
+
+OK
+ok PapUnsafeSharingEnvTest

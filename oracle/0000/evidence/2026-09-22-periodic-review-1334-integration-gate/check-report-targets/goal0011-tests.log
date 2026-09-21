@@ -1,0 +1,8 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar
+test_at_least_one_hundred_mem_cases (test_mem.MemCases.test_at_least_one_hundred_mem_cases) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.096s
+
+OK

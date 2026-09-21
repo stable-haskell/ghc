@@ -1,0 +1,27 @@
+test_kill_when_both_signals_flat_past_no_output_cap (tests.provenance.test_supervise_nix_realization.BothSignalsSilentTests.test_kill_when_both_signals_flat_past_no_output_cap) ... ok
+test_assert_envelope_rejects_check_and_rebuild (tests.provenance.test_supervise_nix_realization.EnvelopeTests.test_assert_envelope_rejects_check_and_rebuild) ... ok
+test_assert_envelope_rejects_flake_refs (tests.provenance.test_supervise_nix_realization.EnvelopeTests.test_assert_envelope_rejects_flake_refs) ... ok
+test_build_argv_shape (tests.provenance.test_supervise_nix_realization.EnvelopeTests.test_build_argv_shape) ... ok
+test_kill_fires_cap_seconds_after_growth_stops (tests.provenance.test_supervise_nix_realization.GrowthThenStallTests.test_kill_fires_cap_seconds_after_growth_stops) ... ok
+test_new_file_appearing_counts_as_growth (tests.provenance.test_supervise_nix_realization.NewOutLogFileTests.test_new_file_appearing_counts_as_growth) ... ok
+test_no_kill_while_out_logs_grow_and_nix_log_never_moves (tests.provenance.test_supervise_nix_realization.OutLogGrowthKeepsAliveTests.test_no_kill_while_out_logs_grow_and_nix_log_never_moves) ... ok
+test_no_output_cap_uses_nix_log_growth_alone_when_out_absent (tests.provenance.test_supervise_nix_realization.OutMissingFallsBackTests.test_no_output_cap_uses_nix_log_growth_alone_when_out_absent) ... ok
+test_real_missing_directory_end_to_end_no_crash (tests.provenance.test_supervise_nix_realization.OutMissingFallsBackTests.test_real_missing_directory_end_to_end_no_crash)
+Exercise sample_out_logs -> poll_progress -> stop_reason back ... ok
+test_sample_out_logs_on_dir_with_no_stage_logs_yet_returns_empty (tests.provenance.test_supervise_nix_realization.OutMissingFallsBackTests.test_sample_out_logs_on_dir_with_no_stage_logs_yet_returns_empty) ... ok
+test_sample_out_logs_on_missing_path_returns_empty_no_raise (tests.provenance.test_supervise_nix_realization.OutMissingFallsBackTests.test_sample_out_logs_on_missing_path_returns_empty_no_raise) ... ok
+test_evaluate_success_out_absent_short_circuits_without_calling_run (tests.provenance.test_supervise_nix_realization.PathInfoOkCallSignatureTests.test_evaluate_success_out_absent_short_circuits_without_calling_run) ... ok
+test_evaluate_success_passes_run_as_keyword_and_succeeds (tests.provenance.test_supervise_nix_realization.PathInfoOkCallSignatureTests.test_evaluate_success_passes_run_as_keyword_and_succeeds) ... ok
+test_evaluate_success_reports_failure_from_stub (tests.provenance.test_supervise_nix_realization.PathInfoOkCallSignatureTests.test_evaluate_success_reports_failure_from_stub) ... ok
+test_supervise_nix_realization_call_site_always_passes_run_keyword (tests.provenance.test_supervise_nix_realization.PathInfoOkCallSignatureTests.test_supervise_nix_realization_call_site_always_passes_run_keyword)
+Static guard alongside the behavioural one above: the only ... ok
+test_the_original_bug_reproduced_directly_against_path_info_ok (tests.provenance.test_supervise_nix_realization.PathInfoOkCallSignatureTests.test_the_original_bug_reproduced_directly_against_path_info_ok)
+path_info_ok(expected_out, *, run) declares run keyword-only ... ok
+test_ROOT_is_the_repository_root (tests.provenance.test_supervise_nix_realization.SupervisorRootAnchorTests.test_ROOT_is_the_repository_root) ... ok
+test_SCRIPTS_exists_and_holds_the_evaluator_it_imports (tests.provenance.test_supervise_nix_realization.SupervisorRootAnchorTests.test_SCRIPTS_exists_and_holds_the_evaluator_it_imports) ... ok
+test_wall_cap_fires_even_with_continuous_growth (tests.provenance.test_supervise_nix_realization.WallCapIndependentTests.test_wall_cap_fires_even_with_continuous_growth) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.003s
+
+OK

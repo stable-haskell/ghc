@@ -1,0 +1,10 @@
+tip: 9cc9b3234a0e68291b73febd6f4dbeb67635d93e
+start: 2026-09-21T16:06:33Z
+command: perl -e 'setpgrp; alarm shift; exec @ARGV' 5400 nix develop --offline --command bash -c 'export PATH="/Users/angerman/Projects/zw3rk/jvm-ghc-gates/review-1334-wrap:$PATH"; make check-report'
+tmpdir: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/
+note: TMPDIR was not pointed at the repository. An rm wrapper outside the tree relocates check-report's temp directory only when it contains validate.log and e2e.log, so those logs can be copied here after this process exits.
+
+/Users/angerman/Projects/zw3rk/jvm-ghc-gates/review-1334-wrap/make: fork: Resource temporarily unavailable
+
+exit: 128
+end: 2026-09-21T16:09:57Z

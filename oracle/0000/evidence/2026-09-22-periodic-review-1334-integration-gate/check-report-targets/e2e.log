@@ -1,0 +1,81 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o .build/frontend
+jvm: .build/jvm/ghc-jvm-rts.jar .build/jvm/ghc-jvm-compiler.jar
+test_a_recursive_join_point_loop_yields_per_fuel_interval (test_compiler_regressions.BackedgePolls.test_a_recursive_join_point_loop_yields_per_fuel_interval) ... ok
+test_mutual_tail_recursion_yields_per_fuel_interval (test_compiler_regressions.BackedgePolls.test_mutual_tail_recursion_yields_per_fuel_interval) ... ok
+test_a_reachable_call_of_a_refused_function_is_refused_at_link (test_compiler_regressions.RefusedCallee.test_a_reachable_call_of_a_refused_function_is_refused_at_link) ... ok
+test_an_unreachable_call_of_a_refused_function_links_and_runs (test_compiler_regressions.RefusedCallee.test_an_unreachable_call_of_a_refused_function_links_and_runs) ... ok
+test_a_too_deep_document_is_refused_not_crashed (test_execution.DeepNesting.test_a_too_deep_document_is_refused_not_crashed) ... ok
+test_a_failing_step_keeps_its_phase_and_leaves_no_partial_jar (test_execution.DriverDiagnostics.test_a_failing_step_keeps_its_phase_and_leaves_no_partial_jar)
+Control: the same stub compiler failing at once exits 4, not 6, and its ... ok
+test_a_slow_step_ends_in_the_timeout_phase_with_no_partial_jar (test_execution.DriverDiagnostics.test_a_slow_step_ends_in_the_timeout_phase_with_no_partial_jar)
+Freeze §11 and §7.3: a planted slow compiler, which has already written ... ok
+test_a_trailing_jvm_flag_is_a_usage_error (test_execution.DriverDiagnostics.test_a_trailing_jvm_flag_is_a_usage_error) ... ok
+test_a_validator_refusal_is_reported_and_leaves_no_jar (test_execution.DriverDiagnostics.test_a_validator_refusal_is_reported_and_leaves_no_jar)
+A stub validator that refuses every document stands in for a real refusal; ... ok
+test_an_entry_with_another_result_representation_is_refused_at_link (test_execution.EntryContract.test_an_entry_with_another_result_representation_is_refused_at_link) ... ok
+test_a_wrong_output_would_be_seen (test_execution.Execution.test_a_wrong_output_would_be_seen)
+Control: the comparison distinguishes programs. ... ok
+test_every_positive_program_matches_its_native_output (test_execution.Execution.test_every_positive_program_matches_its_native_output) ... ok
+test_deep_recursion_needs_no_java_stack (test_execution.JavaStackIndependence.test_deep_recursion_needs_no_java_stack) ... ok
+test_recursion_past_the_stack_limit_is_a_typed_fault (test_execution.JavaStackIndependence.test_recursion_past_the_stack_limit_is_a_typed_fault) ... ok
+test_the_allocation_scan_sees_constructor_allocation (test_execution.NoAbiTuple.test_the_allocation_scan_sees_constructor_allocation)
+Control: S07Data allocates constructors in its block methods. ... ok
+test_unboxed_tuple_paths_allocate_nothing (test_execution.NoAbiTuple.test_unboxed_tuple_paths_allocate_nothing) ... ok
+test_a_non_allocating_loop_yields_per_fuel_interval (test_execution.NoHiddenStateAndPolls.test_a_non_allocating_loop_yields_per_fuel_interval) ... ok
+test_generated_classes_hold_no_mutable_state (test_execution.NoHiddenStateAndPolls.test_generated_classes_hold_no_mutable_state) ... ok
+test_live_extent_holds_at_every_safe_point (test_execution.NoHiddenStateAndPolls.test_live_extent_holds_at_every_safe_point) ... ok
+test_the_state_scan_sees_a_planted_write (test_execution.NoHiddenStateAndPolls.test_the_state_scan_sees_a_planted_write)
+Control: a static write, and a generated-class field write outside a constructor. ... ok
+test_negative_programs_are_refused_at_link_and_leave_no_jar (test_execution.Refusals.test_negative_programs_are_refused_at_link_and_leave_no_jar) ... ok
+test_two_builds_give_byte_identical_jars (test_execution.ReproducibleJar.test_two_builds_give_byte_identical_jars) ... ok
+test_a_missing_identity_is_refused_before_running (test_execution.VerificationAndLinking.test_a_missing_identity_is_refused_before_running) ... ok
+test_a_representation_mismatch_is_refused_before_running (test_execution.VerificationAndLinking.test_a_representation_mismatch_is_refused_before_running) ... ok
+test_an_arity_mismatch_is_refused_before_running (test_execution.VerificationAndLinking.test_an_arity_mismatch_is_refused_before_running) ... ok
+test_an_untampered_copy_links (test_execution.VerificationAndLinking.test_an_untampered_copy_links)
+Control: rewriting the JAR without an edit still runs. ... ok
+test_generated_classes_run_under_xverify_all (test_execution.VerificationAndLinking.test_generated_classes_run_under_xverify_all) ... ok
+test_frontend_adds_no_ghc_beyond_the_bound_oracle (test_frontend.FrontendBuild.test_frontend_adds_no_ghc_beyond_the_bound_oracle)
+The frontend references the bound oracle directly and no other GHC. ... ok
+test_frontend_and_oracle_exist (test_frontend.FrontendBuild.test_frontend_and_oracle_exist) ... ok
+test_frontend_derivation_builds_no_ghc (test_frontend.FrontendBuild.test_frontend_derivation_builds_no_ghc)
+No derivation in the frontend derivation's whole closure builds a GHC. ... ok
+test_every_compiled_module_gets_a_document_even_when_up_to_date (test_frontend.FrontendRefusesAndFailsClosed.test_every_compiled_module_gets_a_document_even_when_up_to_date)
+A second run over up-to-date outputs still recompiles and writes every document. ... ok
+test_unmeasured_flags_are_refused_with_status_2 (test_frontend.FrontendRefusesAndFailsClosed.test_unmeasured_flags_are_refused_with_status_2) ... ok
+test_frontend_stg_equals_the_oracle_binary_except_the_timestamp (test_frontend.HookTransparency.test_frontend_stg_equals_the_oracle_binary_except_the_timestamp) ... ok
+test_hooked_and_unhooked_products_are_byte_identical_in_one_directory (test_frontend.HookTransparency.test_hooked_and_unhooked_products_are_byte_identical_in_one_directory) ... ok
+test_the_dump_comparison_can_fail (test_frontend.HookTransparency.test_the_dump_comparison_can_fail)
+Control: the timestamp filter removes only timestamps; -O0 and -O1 dumps still differ. ... ok
+test_the_product_comparison_can_fail (test_frontend.HookTransparency.test_the_product_comparison_can_fail)
+Control: -O0 and -O1 products of C4Rec differ, and the comparison sees it. ... ok
+test_unique_allocation_flags_act_as_in_the_oracle_binary (test_frontend.HookTransparency.test_unique_allocation_flags_act_as_in_the_oracle_binary)
+Regression, 2026-09-14: the frontend ignored -dinitial-unique and ... ok
+test_documents_are_canonical_json (test_jstg_export.DocumentsAreWellFormed.test_documents_are_canonical_json) ... ok
+test_documents_match_the_schema (test_jstg_export.DocumentsAreWellFormed.test_documents_match_the_schema) ... ok
+test_the_canonical_check_refuses_reordered_keys (test_jstg_export.DocumentsAreWellFormed.test_the_canonical_check_refuses_reordered_keys)
+Control: the canonical check used above fails on bytes whose keys are out of order. ... ok
+test_the_schema_refuses_a_unique_in_an_identity (test_jstg_export.DocumentsAreWellFormed.test_the_schema_refuses_a_unique_in_an_identity)
+Control: an identity carrying a key outside spec section 3 is refused. ... ok
+test_the_run_comparison_can_fail (test_jstg_export.ExportIsCompleteAndDeterministic.test_the_run_comparison_can_fail)
+Control: the -O0 and -O1 documents of C4Rec differ, and a byte comparison sees it. ... ok
+test_three_runs_write_every_document_byte_identically (test_jstg_export.ExportIsCompleteAndDeterministic.test_three_runs_write_every_document_byte_identically) ... ok
+test_a_general_flag_outside_the_optimisation_levels_is_recorded (test_jstg_export.HeaderRecordsTheEffectiveFlagsAndProfile.test_a_general_flag_outside_the_optimisation_levels_is_recorded) ... ok
+test_options_ghc_decides_the_recorded_flags (test_jstg_export.HeaderRecordsTheEffectiveFlagsAndProfile.test_options_ghc_decides_the_recorded_flags) ... ok
+test_the_profile_header_equals_the_profile (test_jstg_export.HeaderRecordsTheEffectiveFlagsAndProfile.test_the_profile_header_equals_the_profile) ... ok
+test_without_a_pragma_the_levels_record_different_flags (test_jstg_export.HeaderRecordsTheEffectiveFlagsAndProfile.test_without_a_pragma_the_levels_record_different_flags)
+Control: the flag comparison above can fail. ... ok
+test_each_reader_accepts_its_own_version (test_jstg_export.ReadersRefuseTheOtherVersion.test_each_reader_accepts_its_own_version)
+Control: the invocations above can succeed. ... ok
+test_the_v1_reader_refuses_a_v2_document_by_its_first_line (test_jstg_export.ReadersRefuseTheOtherVersion.test_the_v1_reader_refuses_a_v2_document_by_its_first_line) ... ok
+test_the_v2_reader_refuses_the_v1_bundle (test_jstg_export.ReadersRefuseTheOtherVersion.test_the_v2_reader_refuses_the_v1_bundle) ... ok
+test_l1_through_l5_pass_with_plants (test_litmus.LitmusCheck.test_l1_through_l5_pass_with_plants) ... ok
+test_the_profile_equals_the_runtime_constants (test_profile.Profile.test_the_profile_equals_the_runtime_constants) ... ok
+test_the_profile_validates (test_profile.Profile.test_the_profile_validates) ... ok
+test_the_route_is_the_frontend_driver (test_profile.Profile.test_the_route_is_the_frontend_driver) ... ok
+test_the_schema_refuses_bad_profiles (test_profile.Profile.test_the_schema_refuses_bad_profiles) ... ok
+test_every_self_check_passes (test_runtime.RuntimeSelfCheck.test_every_self_check_passes) ... ok
+
+----------------------------------------------------------------------
+Ran 56 tests in 114.750s
+
+OK

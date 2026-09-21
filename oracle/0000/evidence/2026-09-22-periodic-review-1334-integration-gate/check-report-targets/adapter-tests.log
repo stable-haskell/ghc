@@ -1,0 +1,105 @@
+== patches/ghc/adapter
+............................................................................
+----------------------------------------------------------------------
+Ran 76 tests in 0.186s
+
+OK
+== patches/ghc/identity
+..FAIL-CLOSED: MISSING_DENY_ROOT emit (empty scan is not a pass)
+FORBIDDEN_CMM path=emit/C1Prim.txt line=2 needle=Cmm.Reg
+FAIL-CLOSED: 1 forbidden hit(s)
+.FAIL-CLOSED: EMPTY_SCAN backend/ no scannable files
+.FORBIDDEN_GHC_INTERNAL path=backend/src/P.java line=1 needle=GHC.Stg
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+.FAIL-CLOSED: MISSING_DENY_ROOT backend/ (empty scan is not a pass)
+..FORBIDDEN_CMM path=emit/C7Reject.refuse line=1 needle=INFO_TBL
+FAIL-CLOSED: 1 forbidden hit(s)
+..FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Exts.Heap
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Plugins
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Runtime.Heap.Layout
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Linker.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.ByteCode.Types
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+FORBIDDEN_GHC_INTERNAL path=backend/B.hs line=2 needle=GHC.Utils.Outputable
+FAIL-CLOSED: 1 forbidden GHC-internal hit(s)
+......................
+----------------------------------------------------------------------
+Ran 31 tests in 0.027s
+
+OK
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=1 deny=backend/ no GHC-internal import
+PASS: scanned=3 root=emit no Cmm
+PASS: scanned=1 deny=backend/ no GHC-internal import
+== patches/ghc/sentinel
+FAIL-CLOSED: recorded compiler exit '1\n' from /tmp/nix-shell.LzfiNI/tmpxsvvfx48/disabled.exit is not 0; the disabled compile did not succeed
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(postdates recorded exit)']; existence alone is not evidence a compile produced them
+.FAIL-CLOSED: disabled-path dump still contains ['GHC-JVM-ADAPTER-STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+.FAIL-CLOSED: disabled-path dump still contains ['Initial STG:']; ordinary compilation must not emit STG dumps
+.FAIL-CLOSED: disabled compile produced no ['/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/build/NoSuch.o']; an empty dump with no build product is not a compile
+.FAIL-CLOSED: --disabled needs --disabled-exit and --disabled-product; an empty dump alone cannot show a compile ran
+..FAIL-CLOSED: build products inconsistent with the recorded run: ['Sentinel.o(predates source)']; existence alone is not evidence a compile produced them
+.......FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.FAIL-CLOSED: POST does not BIND witness 'Sentinel.swapTup'; an empty, truncated or foreign dump cannot be read as 'unarise removed the needles'
+.
+----------------------------------------------------------------------
+Ran 18 tests in 1.617s
+
+OK
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/tmp/nix-shell.LzfiNI/tmpsw7v21zu/out/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/fixtures/adapter-stg-real.txt bytes=1225 dump_headers=['GHC-JVM-ADAPTER-STG:']
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+disabled=/tmp/nix-shell.LzfiNI/tmp6bmf3dez/j.txt bytes=36 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o'] all_present=True
+PASS: disabled path emitted no STG dump header
+disabled=/tmp/nix-shell.LzfiNI/tmpz7kxhsc7/d.txt bytes=55 dump_headers=['Initial STG:']
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+disabled=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/disabled.txt bytes=0 dump_headers=[]
+compiler_exit=0 products=['Sentinel.o', 'Sentinel.hi'] all_present=True
+PASS: disabled path emitted no STG dump header
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.LzfiNI/tmp6_9h5hiw/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=True
+binders pre=7 post=7
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+PASS: every unarise-sensitive needle is present in PRE and absent in POST
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.LzfiNI/tmp6id5nti0/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+pre=/Users/angerman/Projects/zw3rk/jvm-ghc/patches/ghc/sentinel/observed/pre.txt
+post=/tmp/nix-shell.LzfiNI/tmpzv_av304/post.txt
+pre_header='Initial STG:' present=True
+post_header='Unarised STG:' present=True
+witness='Sentinel.swapTup' bound_pre=True bound_post=False
+binders pre=7 post=0
+needle SUM_CON_LEFT '(# _| #)' pre=1 post=0
+needle SUM_CON_RIGHT '(# |_ #)' pre=1 post=0
+needle TUPLE_PAT '(#,#) a' pre=1 post=0
+== patches/ghc/jstg
+..............................................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 222 tests in 16.825s
+
+OK

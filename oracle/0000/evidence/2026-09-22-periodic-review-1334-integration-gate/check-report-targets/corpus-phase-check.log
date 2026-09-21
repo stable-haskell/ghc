@@ -1,0 +1,8 @@
+AC1	ok 	exit=0	want=0	committed dumps: adapter phase is post-unarise
+AC1	ok 	exit=2	want=2	CONTROL comparing the initial dump with ITSELF must fail
+AC4	ok 	exit=0	want=0	committed bundle.txt matches what bundle.py builds
+AC2	ok 	exit=0	want=0	no GHC-internal import under backend/
+AC3	ok 	exit=0	want=0	no Cmm-level token in emitted output
+AC5	ok 	exit=0	want=0	deterministic, referentially complete symbols
+AC6	ok 	exit=0	want=0	six accepted, C7Reject refused
+arms=7 failed=0

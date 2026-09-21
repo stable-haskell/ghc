@@ -1,0 +1,41 @@
+tip: 9cc9b3234a0e68291b73febd6f4dbeb67635d93e
+start: 2026-09-21T16:10:44Z
+command: perl -e 'setpgrp; alarm shift; exec @ARGV' 5400 nix develop --offline --command bash -c 'export PATH="/Users/angerman/Projects/zw3rk/jvm-ghc-gates/review-1334-wrap:$PATH"; make check-report'
+tmpdir: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/
+note: TMPDIR is the process default and is outside the repository. PATH prefixes only an rm wrapper, outside the tree, which relocates check-report's temp directory after every target has been written. Those logs are copied into this directory after the process exits.
+
+MAKE=/nix/store/531m4zdgqpmqnfqi19y3lj4rnkr98yy0-gnumake-4.4.1/bin/make
+RM=/Users/angerman/Projects/zw3rk/jvm-ghc-gates/review-1334-wrap/rm
+  validate                                     PASS
+  source-verify                                PASS
+  adapter-tests                                PASS
+  backend-tests                                PASS
+  foundation-tests                             PASS
+  corpus-phase-check                           PASS
+  progress-report-check                        PASS
+  supervisor-launch-check                      PASS
+  nix-realization-evaluate-check               PASS
+  d9c-attribution-probe-check                  PASS
+  phase0-ac6-check-unsoundness-check           PASS
+  host-link-serial-jobs-check                  PASS
+  no-live-authorized-check                     PASS
+  goal-status-consistency-check                PASS
+  manifest-inputs-check                        PASS
+  no-tracked-build-artifacts-check             PASS
+  supervise-realization-check                  PASS
+  native-ghc-recipe                            PASS
+  jstg2-tests                                  PASS
+  goal0000-tests                               PASS
+  goal0005-tests                               PASS
+  goal0006-tests                               PASS
+  goal0007-tests                               PASS
+  goal0008-tests                               PASS
+  goal0009-tests                               PASS
+  goal0010-tests                               PASS
+  goal0011-tests                               PASS
+  e2e                                          PASS
+
+check-report: 28/28 passed, 0 failed
+
+exit: 0
+end: 2026-09-21T16:34:29Z

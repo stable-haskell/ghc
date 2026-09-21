@@ -1,0 +1,8 @@
+test_document_is_self_contained_and_accessible (tests.docs.test_progress_report.ProgressReportTests.test_document_is_self_contained_and_accessible) ... ok
+test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests.test_local_links_resolve) ... ok
+test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests.test_required_sections_and_current_gate_are_present) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.061s
+
+OK

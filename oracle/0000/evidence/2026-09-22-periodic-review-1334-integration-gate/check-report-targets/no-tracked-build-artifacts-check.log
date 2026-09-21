@@ -1,0 +1,12 @@
+test_no_ds_store (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_ds_store) ... ok
+test_no_editor_swap_files (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_editor_swap_files) ... ok
+test_no_nix_result_symlinks (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_nix_result_symlinks)
+Nix build/`nix build --out-link` writes exactly `result` or ... ok
+test_no_object_or_interface_files_outside_evidence (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_object_or_interface_files_outside_evidence) ... ok
+test_no_pycache_directories (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_pycache_directories) ... ok
+test_no_python_bytecode (tests.provenance.test_no_tracked_build_artifacts.NoTrackedBuildArtifactsTests.test_no_python_bytecode) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.032s
+
+OK
