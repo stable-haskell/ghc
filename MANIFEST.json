@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10293,
+  "file_count": 10294,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 30134,
-      "sha256": "220c72c7a290ae0509e676f188d12b23d301415cc2cace9e7a87834162004ef5"
+      "bytes": 30301,
+      "sha256": "7758b8093b3d4a9d671d6c91a0b2bae651ca96282debbb6fdabd8018248c5c94"
     },
     {
       "path": "README.md",
@@ -441,13 +441,13 @@
     },
     {
       "path": "bench/samples.py",
-      "bytes": 4733,
-      "sha256": "880bc352d4311bcf620e495a25e9b2cf755577a7692a1a8bd175e7fc27fe9d55"
+      "bytes": 9330,
+      "sha256": "4f984099c983d7e300dedf7cf0213cef4f8a679b9189c9da68fc10e444a41d02"
     },
     {
       "path": "bench/schema/raw-sample.schema.json",
-      "bytes": 1964,
-      "sha256": "43685d0b4fdf83d1b02a4842d252c0470e0bb2765cda8d33ff879aa9596b6ccf"
+      "bytes": 3404,
+      "sha256": "5886296f490e46ed1c11fecfe798785f6eccfd8e22930704858305a1b2e9b216"
     },
     {
       "path": "conformance/adapters.toml",
@@ -3361,8 +3361,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-followups/FOLLOWUPS.md",
-      "bytes": 3899,
-      "sha256": "205b46be477645e5ec09b600aebc7f9720cf0c451cdee499597623879a62d180"
+      "bytes": 3900,
+      "sha256": "eae351b4b513aed04b562676f4c32b0ee6d3a97ecf1aed59e90f28792fc00789"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-independent-review/REVIEW.md",
@@ -48855,6 +48855,11 @@
       "sha256": "7a19bb08eee31103f0b69eb9463f50f40ed30472376212bc68de59aa90d7dec8"
     },
     {
+      "path": "scripts/d9c_stimulus_gcroot.py",
+      "bytes": 3316,
+      "sha256": "62aff8b231a2ee21f4b5bd405cee2d0a55ad17183e86329dab4eebdc70b2dc8e"
+    },
+    {
       "path": "scripts/d9c_subprocess_budget.py",
       "bytes": 114996,
       "sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0"
@@ -49716,8 +49721,8 @@
     },
     {
       "path": "tests/bench/test_sample_schema.py",
-      "bytes": 2287,
-      "sha256": "828c5a7cfc8cc42274c828d1fa59c03eb92b5ecdf998ea2dc07518d7f8ac9565"
+      "bytes": 4448,
+      "sha256": "dadb9e07b5cf5337751095efefc432a2d41678611ab8f073895fdd9eff6e88fb"
     },
     {
       "path": "tests/conformance/__init__.py",

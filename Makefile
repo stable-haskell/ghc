@@ -17,7 +17,7 @@ export BUILD_ROOT
   check-rts check-compiler check-jstg check-frontend check-infra check-records \
   worktree-bootstrap wp-next \
   bench-check primops-check conformance-check jstg-reader-check \
-  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check nix-gate-path-check
+  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run d9c-stimulus-gcroot nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check nix-gate-path-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -233,6 +233,9 @@ agent-status: ## Show active leases and agent run directories
 oracle-gcroot: ## Root the Goal 0020 oracle store path under .gcroots/ (path from artifacts/native-ghc/manifest.json)
 	@o=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); \
 	  mkdir -p .gcroots && nix-store --option substitute false --add-root .gcroots/native-ghc-oracle --indirect --realise "$$o"
+
+d9c-stimulus-gcroot: ## Realise+root pinned d9c stimulus.drv (network OK here only; not a CHECKS leaf)
+	@$(PYTHON) scripts/d9c_stimulus_gcroot.py
 
 frontend: ## Build the JSTG v2 frontend into $(BUILD_ROOT)/frontend (Goal 0022; --impure only for builtins.storePath)
 	@mkdir -p "$(BUILD_ROOT)"

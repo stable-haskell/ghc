@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/ghc-jvm/bench-raw-sample-v1.schema.json",
-  "title": "GHC-JVM bench raw sample v1",
-  "description": "One raw measurement sample. No thresholds, aggregates, or pass/fail verdicts.",
+  "$id": "https://example.invalid/ghc-jvm/bench-raw-sample-v2.schema.json",
+  "title": "GHC-JVM bench raw sample v2",
+  "description": "One raw measurement sample. N10-2: host/JVM/provenance fields must not be weaker than spikes/storage/results/host-config.txt. No thresholds or pass/fail verdicts.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,12 +13,13 @@
     "phases_enabled",
     "host",
     "jvm",
+    "provenance",
     "argv",
     "raw"
   ],
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "sample_id": {
       "type": "string",
@@ -45,18 +46,24 @@
       "required": [
         "os_name",
         "os_release",
-        "machine"
+        "os_build",
+        "machine",
+        "cpu_brand",
+        "hw_ncpu",
+        "hw_physicalcpu",
+        "hw_memsize_bytes",
+        "cpu_clock_hz"
       ],
       "properties": {
-        "os_name": {
-          "type": "string"
-        },
-        "os_release": {
-          "type": "string"
-        },
-        "machine": {
-          "type": "string"
-        }
+        "os_name": { "type": "string" },
+        "os_release": { "type": "string" },
+        "os_build": { "type": "string" },
+        "machine": { "type": "string" },
+        "cpu_brand": { "type": "string" },
+        "hw_ncpu": { "type": "integer", "minimum": 0 },
+        "hw_physicalcpu": { "type": "integer", "minimum": 0 },
+        "hw_memsize_bytes": { "type": "integer", "minimum": 0 },
+        "cpu_clock_hz": { "type": "integer", "minimum": 0 }
       }
     },
     "jvm": {
@@ -64,22 +71,49 @@
       "additionalProperties": false,
       "required": [
         "java_home",
-        "java_version_line"
+        "java_version_lines",
+        "java_vm_line",
+        "jvm_flags",
+        "gc_name",
+        "heap_initial_bytes",
+        "heap_max_bytes",
+        "warmup_policy"
       ],
       "properties": {
-        "java_home": {
-          "type": "string"
+        "java_home": { "type": "string" },
+        "java_version_lines": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
         },
-        "java_version_line": {
-          "type": "string"
+        "java_vm_line": { "type": "string" },
+        "jvm_flags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "gc_name": { "type": "string" },
+        "heap_initial_bytes": { "type": "integer", "minimum": 0 },
+        "heap_max_bytes": { "type": "integer", "minimum": 0 },
+        "warmup_policy": { "type": "string" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git_tip", "program_hash"],
+      "properties": {
+        "git_tip": { "type": "string", "minLength": 1 },
+        "program_hash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },
     "argv": {
       "type": "array",
-      "items": {
-        "type": "string"
-      }
+      "items": { "type": "string" }
     },
     "raw": {
       "type": "object",
