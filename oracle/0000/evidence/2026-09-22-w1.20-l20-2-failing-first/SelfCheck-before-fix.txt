@@ -1,0 +1,55 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.20-rts-link' is dirty
+ok live extent: a stale reference register is detected
+ok live extent: a clean fiber runs
+ok live extent: popping clears the reference slots
+ok live extent: a planted stale stack slot is detected
+ok stack limit: reserving past the limit fails
+ok stack limit: reserving up to the limit succeeds
+ok loader: a reference outside the allowlist is rejected
+ok loader: a <clinit> is rejected
+ok loader: a class within the allowlist passes
+ok loader: a runtime class outside the runtime allowlist is rejected
+ok loader: a runtime class within the runtime allowlist passes
+ok loader: Thunk is on the runtime allowlist
+ok loader: Pap is on the runtime allowlist
+ok loader: Apply is on the runtime allowlist
+ok loader: ApplyFrame is on the runtime allowlist
+ok loader: Goal 0007 frames are on the runtime allowlist
+ok json: canonical input parses
+ok json: whitespace is refused
+ok json: unsorted keys are refused
+ok json: duplicate keys are refused
+ok json: a short escape is refused
+ok json: an escaped printable character is refused
+ok json: a leading zero is refused
+ok json: null is refused
+ok json: a trailing newline is refused
+ok json: rendering round-trips
+ok con: shapes follow the field counts
+ok linker: a dependency's constructor runs once linking succeeds (control)
+ok linker: every link check finishes before any class is instantiated
+ok linker: unknown representation is refused (RC-9)
+ok linker: malformed static word is refused (RC-9)
+ok linker: static_def with unknown constructor is refused (RC-9)
+ok linker: well-formed module links (RC-9 control)
+ok linker: module class outside unit/module namespace is refused (RC-16)
+FAIL linker: final java.lang.String superclass is rejected (L20-2): linkage: java.lang.IncompatibleClassChangeError: class hs.main.A cannot inherit from final class java.lang.String
+FAIL linker: absent own-namespace superclass is rejected (L20-2): linkage: java.lang.NoClassDefFoundError: hs/main/A$Base
+ok linker: deep module import chain does not overflow (RC-10)
+ok linker: three-module import chain links (RC-10 control)
+ok linker: two-module import cycle is refused (RC-10 control)
+ok main: well-formed jar --link-only exits 0
+ghc-jvm: link refused: representation NOT-A-REP
+ok main: unknown representation exits 3 not 1 (RC-9 exit contract)
+ghc-jvm: link refused: A: class ghcjvm/rts/PlantedMain is outside unit/module namespace hs/main/A
+ok main: unnamespaced module class exits 3 (RC-16 exit contract)
+Exception in thread "main" java.lang.IncompatibleClassChangeError: class hs.main.A cannot inherit from final class java.lang.String
+	at java.base/java.lang.ClassLoader.defineClass1(Native Method)
+	at java.base/java.lang.ClassLoader.defineClass(ClassLoader.java:962)
+	at java.base/java.lang.ClassLoader.defineClass(ClassLoader.java:826)
+	at ghcjvm.rts.Loader.load(Loader.java:100)
+	at ghcjvm.rts.Linker.instance(Linker.java:329)
+	at ghcjvm.rts.Linker.link(Linker.java:178)
+	at ghcjvm.rts.Main.run(Main.java:82)
+	at ghcjvm.rts.SelfCheck.mainExitContract(SelfCheck.java:501)
+	at ghcjvm.rts.SelfCheck.main(SelfCheck.java:58)

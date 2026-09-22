@@ -48,7 +48,11 @@ class RuntimeSelfCheck(unittest.TestCase):
                        "unknown representation is refused",
                        "deep module import chain does not overflow",
                        "module class outside unit/module namespace is refused",
-                       "unknown representation exits 3"):
+                       "final java.lang.String superclass is rejected",
+                       "absent own-namespace superclass is rejected",
+                       "unknown representation exits 3",
+                       "final String superclass exits 5",
+                       "absent superclass exits 5"):
             self.assertTrue(any(needed in line for line in lines), f"missing check: {needed}")
 
 

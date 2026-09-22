@@ -97,7 +97,14 @@ public final class Loader extends ClassLoader {
     if (c != null) {
       return c;
     }
-    return defineClass(binary, bytes, 0, bytes.length);
+    try {
+      return defineClass(binary, bytes, 0, bytes.length);
+    } catch (LinkageError e) {
+      // HotSpot can still refuse what the Class-File API accepted (final
+      // superclass, missing superclass, …). Map those to Rejected so link
+      // stays on the typed exit-5 contract (L20-2).
+      throw new Rejected(internalName + ": host linkage failed: " + e);
+    }
   }
 
   /**
@@ -127,12 +134,20 @@ public final class Loader extends ClassLoader {
     if (!model.thisClass().asInternalName().equals(internalName)) {
       throw new Rejected(internalName + ": class file names " + model.thisClass().asInternalName());
     }
+    // Generated modules always extend Code (Codegen). Refuse any other
+    // superclass before defineClass: java.lang.String is allowlisted for
+    // references but is final, and absent own-namespace supers blow up as
+    // LinkageError at defineClass (L20-2).
+    ClassEntry superEntry = model.superclass()
+        .orElseThrow(() -> new IllegalStateException("no superclass"));
+    String superInternal = superEntry.asInternalName();
+    if (!"ghcjvm/rts/Code".equals(superInternal)) {
+      throw new Rejected(internalName + ": superclass must be ghcjvm/rts/Code, got " + superInternal);
+    }
     // The verifier must know the class under check, which no class loader can
     // find yet; everything else it resolves from the runtime's own classes.
     ClassDesc self = model.thisClass().asSymbol();
-    ClassDesc superclass = model.superclass()
-        .map(ClassEntry::asSymbol)
-        .orElseThrow(() -> new IllegalStateException("no superclass"));
+    ClassDesc superclass = superEntry.asSymbol();
     ClassHierarchyResolver resolver =
         ClassHierarchyResolver.of(List.of(), Map.of(self, superclass)).orElse(ClassHierarchyResolver.defaultResolver());
     List<VerifyError> errors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver)).verify(model);

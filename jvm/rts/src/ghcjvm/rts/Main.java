@@ -27,9 +27,7 @@ import java.util.jar.JarFile;
  * <p>Exit status (Abi): 0 success; 2 usage; 3 link refused; 4 runtime fault,
  * including the stack limit; 5 a class or manifest failed its checks.
  * Manifest and link-time host failures never escape as an undocumented exit 1
- * (RC-9/RC-10): they map to 3 or 5. {@link VirtualMachineError} other than a
- * handled {@link StackOverflowError}, and {@link LinkageError}, are rethrown
- * (RC-18).
+ * (RC-9/RC-10/L20-2): they map to 3 or 5.
  */
 public final class Main {
   private Main() {}
@@ -86,6 +84,11 @@ public final class Main {
     } catch (Loader.Rejected | Json.Refused | IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return Abi.EXIT_LOAD;
+    } catch (LinkageError e) {
+      // Residual host linkage failures during link (not the run path) stay on
+      // the typed exit-5 contract; Loader.load already maps most of these.
+      System.err.println("ghc-jvm: load failed: " + e);
+      return Abi.EXIT_LOAD;
     } catch (StackOverflowError e) {
       // Deep module graphs must be work-listed (RC-10); a residual host overflow
       // at link time is still a load failure, never an undocumented exit 1.
@@ -117,9 +120,6 @@ public final class Main {
     } catch (StackOverflowError e) {
       System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
       return Abi.EXIT_FAULT;
-    } catch (VirtualMachineError | LinkageError e) {
-      // OOM / LinkageError are not Haskell faults (RC-18).
-      throw e;
     } catch (RuntimeException | Error e) {
       System.err.println("ghc-jvm: fault: " + e);
       return Abi.EXIT_FAULT;

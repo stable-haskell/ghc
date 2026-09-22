@@ -234,16 +234,23 @@ public final class SelfCheck {
    * makes the constructor fail after super(), so instantiation is observable.
    */
   private static byte[] module(String name, boolean throwing) {
+    return module(name, throwing, ClassDesc.of("ghcjvm.rts.Code"));
+  }
+
+  /**
+   * Like {@link #module(String, boolean)} but with a chosen superclass. Used to
+   * plant final / absent superclasses that HotSpot would refuse at {@code defineClass}.
+   */
+  private static byte[] module(String name, boolean throwing, ClassDesc superclass) {
     ClassDesc self = ClassDesc.ofInternalName(name);
-    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
     ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
     MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(), ConstantDescs.CD_Object.arrayType(), info.arrayType());
     return ClassFile.of().build(self, clb -> {
-      clb.withSuperclass(code);
+      clb.withSuperclass(superclass);
       clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
       clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
         cb.aload(0);
-        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        cb.invokespecial(superclass, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
         if (throwing) {
           cb.aconst_null();
           cb.athrow();
@@ -328,6 +335,8 @@ public final class SelfCheck {
       return "json: " + e.getMessage();
     } catch (StackOverflowError e) {
       return "soe";
+    } catch (LinkageError e) {
+      return "linkage: " + e;
     } catch (RuntimeException e) {
       return "rte: " + e;
     }
@@ -335,8 +344,14 @@ public final class SelfCheck {
 
   private static Map<String, byte[]> singleModuleJar(String classInternal, String manifestClass, List<Object> constructors,
       List<Object> statics, List<Object> staticDefs, List<Object> bindings) {
+    return singleModuleJar(classInternal, manifestClass, constructors, statics, staticDefs, bindings,
+        module(classInternal, false));
+  }
+
+  private static Map<String, byte[]> singleModuleJar(String classInternal, String manifestClass, List<Object> constructors,
+      List<Object> statics, List<Object> staticDefs, List<Object> bindings, byte[] classBytes) {
     Map<String, byte[]> jar = new HashMap<>();
-    jar.put(classInternal + ".class", module(classInternal, false));
+    jar.put(classInternal + ".class", classBytes);
     jar.put("hs/main/A.link.json", Json.render(Map.ofEntries(
         Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", "A"), Map.entry("class", manifestClass),
@@ -389,6 +404,24 @@ public final class SelfCheck {
     String evilOut = linkerCaught(evil, "A", "entry");
     check("linker: module class outside unit/module namespace is refused (RC-16)",
         evilOut.startsWith("refused: ") && evilOut.contains("outside unit/module namespace"), evilOut);
+
+    // L20-2: final allowlisted superclass (java/lang/String) must be a typed refusal,
+    // not an escaping IncompatibleClassChangeError from defineClass.
+    Map<String, byte[]> finalSuper = singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())),
+        module("hs/main/A", false, ClassDesc.of("java.lang.String")));
+    String finalSuperOut = linkerCaught(finalSuper, "A", "entry");
+    check("linker: final java.lang.String superclass is rejected (L20-2)",
+        finalSuperOut.startsWith("rejected: ") && finalSuperOut.contains("superclass"), finalSuperOut);
+
+    // L20-2: absent own-namespace superclass must be a typed refusal, not
+    // NoClassDefFoundError escaping from defineClass.
+    Map<String, byte[]> absentSuper = singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())),
+        module("hs/main/A", false, ClassDesc.ofInternalName("hs/main/A$Base")));
+    String absentSuperOut = linkerCaught(absentSuper, "A", "entry");
+    check("linker: absent own-namespace superclass is rejected (L20-2)",
+        absentSuperOut.startsWith("rejected: ") && absentSuperOut.contains("superclass"), absentSuperOut);
 
     // RC-10: deep import chain must not StackOverflowError (review: 50_000).
     String deep = linkerCaught(importChain(50_000), "M0", "entry");
@@ -464,6 +497,20 @@ public final class SelfCheck {
     int nsExit = Main.run(new String[] {"--link-only", evil.toString(), "A.entry", "0"});
     check("main: unnamespaced module class exits 3 (RC-16 exit contract)",
         nsExit == Abi.EXIT_LINK, "exit " + nsExit);
+
+    Path finalSuper = writeTempJar(singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())),
+        module("hs/main/A", false, ClassDesc.of("java.lang.String"))));
+    int finalExit = Main.run(new String[] {"--link-only", finalSuper.toString(), "A.entry", "0"});
+    check("main: final String superclass exits 5 not 1 (L20-2 exit contract)",
+        finalExit == Abi.EXIT_LOAD, "exit " + finalExit);
+
+    Path absentSuper = writeTempJar(singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())),
+        module("hs/main/A", false, ClassDesc.ofInternalName("hs/main/A$Base"))));
+    int absentExit = Main.run(new String[] {"--link-only", absentSuper.toString(), "A.entry", "0"});
+    check("main: absent superclass exits 5 not 1 (L20-2 exit contract)",
+        absentExit == Abi.EXIT_LOAD, "exit " + absentExit);
 
     int usage = Main.run(new String[] {"--bogus"});
     check("main: bad usage exits 2", usage == Abi.EXIT_USAGE, "exit " + usage);
