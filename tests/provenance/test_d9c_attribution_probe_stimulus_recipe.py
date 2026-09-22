@@ -58,6 +58,27 @@ class D9cAttributionProbeStimulusRecipeTests(unittest.TestCase):
         contract = json.loads(PROBE_CONTRACT.read_text(encoding="utf-8"))
         self.assertEqual(proc.stdout.strip(), contract["stimulus_derivation"]["pinned_drv_path"])
 
+    def test_pinned_stimulus_drv_present_in_local_store(self) -> None:
+        """Unmocked store presence guard (WAVE0-CLOSE SG-5 / attempt-7 flake).
+
+        Reachable from ``d9c-attribution-probe-check``. Fails when the pinned
+        stimulus ``.drv`` is GC-collected and unrealised. Root it under
+        ``.gcroots/d9c-attribution-probe-stimulus``.
+        """
+        contract = json.loads(PROBE_CONTRACT.read_text(encoding="utf-8"))
+        drv = Path(contract["stimulus_derivation"]["pinned_drv_path"])
+        self.assertTrue(
+            drv.is_file(),
+            f"pinned stimulus.drv absent from store (re-realise + root): {drv}",
+        )
+        proc = subprocess.run(
+            ["nix-store", "-q", "--hash", str(drv)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((proc.stdout or "").strip())
+
     def test_stimulus_recipe_does_not_reference_rev47(self) -> None:
         text = STIMULUS_NIX.read_text(encoding="utf-8")
         self.assertNotIn("./nix/native-ghc.nix", text)

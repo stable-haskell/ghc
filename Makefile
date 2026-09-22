@@ -17,7 +17,7 @@ export BUILD_ROOT
   check-rts check-compiler check-jstg check-frontend check-infra check-records \
   worktree-bootstrap wp-next \
   bench-check primops-check conformance-check jstg-reader-check \
-  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check
+  jstg2-tests goal0000-tests goal0005-tests goal0005-corpus goal0005-negative goal0005-heavy goal0005-bundles goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e adapter-tests help validate check check-report ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run nix-realization-evaluate-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check goal-status-consistency-check no-live-authorized-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check corpus-phase-check d9c-attribution-probe-check spikes-build-check supervisor-launch-check nix-gate-path-check
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -75,6 +75,9 @@ no-live-authorized-check: ## Fail if any live AUTHORIZED launch gate remains in 
 
 no-tracked-build-artifacts-check: ## Fail if the git index carries any build-artifact class (pyc, __pycache__, .DS_Store, stray .o/.hi, swap files, result symlinks)
 	@$(PYTHON) -m unittest tests.provenance.test_no_tracked_build_artifacts -v
+
+nix-gate-path-check: ## Fail while any BUILD_ROOT/W0.3-NIX-OFFLINE-FALLBACK-*.txt marker exists (SG-1; red until W0.3j)
+	@$(PYTHON) scripts/nix_gate_path_check.py
 
 supervise-realization-check: ## Unit-test the supervised-realization progress detector and evaluator call site
 	@$(PYTHON) -m unittest tests.provenance.test_supervise_nix_realization -v
@@ -138,9 +141,9 @@ CHECKS := validate source-verify adapter-tests backend-tests foundation-tests co
   no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe \
   jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e \
   bench-check primops-check conformance-check jstg-reader-check \
-  rts-iface-check compiler-test
+  rts-iface-check compiler-test nix-gate-path-check
 
-check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test ## Run all currently available checks
+check: validate source-verify adapter-tests backend-tests foundation-tests corpus-phase-check progress-report-check supervisor-launch-check nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check goal-status-consistency-check manifest-inputs-check no-tracked-build-artifacts-check supervise-realization-check native-ghc-recipe jstg2-tests goal0000-tests goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests e2e bench-check primops-check conformance-check jstg-reader-check rts-iface-check compiler-test nix-gate-path-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-fast)
@@ -166,6 +169,14 @@ check-report: ## Run every check INDEPENDENTLY and report all outcomes (no fail-
 	done; \
 	echo; \
 	echo "check-report: $$((n-fail))/$$n passed, $$fail failed"; \
+	echo "=== W0.3 NIX-OFFLINE FALLBACK MARKERS (BUILD_ROOT=$(BUILD_ROOT)) ==="; \
+	ls -la "$(BUILD_ROOT)"/W0.3-NIX-OFFLINE-FALLBACK-*.txt 2>/dev/null || echo "(none)"; \
+	for m in "$(BUILD_ROOT)"/W0.3-NIX-OFFLINE-FALLBACK-*.txt; do \
+	  [ -f "$$m" ] || continue; \
+	  echo "--- $$m ---"; \
+	  cat "$$m"; \
+	done; \
+	echo "=== END FALLBACK MARKERS ==="; \
 	if [ $$fail -ne 0 ]; then \
 	  echo "logs: $$d"; \
 	  exit 1; \
@@ -181,7 +192,7 @@ gate-infra: backend-tests foundation-tests progress-report-check supervisor-laun
 gate-jvm: goal0000-tests e2e rts-iface-check compiler-test ## JVM runtime/compiler smoke reachable from check
 gate-jstg: jstg2-tests ## Independent JSTG v2 validator gate
 gate-goals: goal0005-tests goal0006-tests goal0007-tests goal0008-tests goal0009-tests goal0010-tests goal0011-tests ## Goal corpus gates
-gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe ## Provenance / bootstrap recipe gate
+gate-provenance: nix-realization-evaluate-check d9c-attribution-probe-check phase0-ac6-check-unsoundness-check host-link-serial-jobs-check no-live-authorized-check manifest-inputs-check supervise-realization-check native-ghc-recipe nix-gate-path-check ## Provenance / bootstrap recipe gate
 gate-bench: bench-check ## Measurement-only bench suite (W0.10)
 gate-primops: primops-check ## Primop table regen/mapping (W0.5)
 gate-conformance: conformance-check ## Conformance harness (W0.6)

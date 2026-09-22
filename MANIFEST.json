@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10291,
+  "file_count": 10293,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 29537,
-      "sha256": "dd7f69219b06948e614a192ba0b933fccf7e01d32e634dd0f3743707e99c4487"
+      "bytes": 30134,
+      "sha256": "220c72c7a290ae0509e676f188d12b23d301415cc2cace9e7a87834162004ef5"
     },
     {
       "path": "README.md",
@@ -3361,8 +3361,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-followups/FOLLOWUPS.md",
-      "bytes": 1381,
-      "sha256": "4b3264f79dd3ada7f82c2e472455dbfd3e84b356ab986dc025bec26f5c420783"
+      "bytes": 3899,
+      "sha256": "205b46be477645e5ec09b600aebc7f9720cf0c451cdee499597623879a62d180"
     },
     {
       "path": "oracle/0000/evidence/2026-09-22-w0.3-r3-independent-review/REVIEW.md",
@@ -48876,8 +48876,8 @@
     },
     {
       "path": "scripts/doctor.py",
-      "bytes": 630,
-      "sha256": "adfc7cf1366c4b6072a7c00a3e9ddec298b31f3615ccc179fe6f74c27899cad2"
+      "bytes": 2465,
+      "sha256": "c4645a2e5a2e9dbfb13c336d901053fdac2b457073471d134887fac4d1764860"
     },
     {
       "path": "scripts/filter_cabal_bootstrap_plan.py",
@@ -48958,6 +48958,11 @@
       "path": "scripts/next_goal.py",
       "bytes": 2232,
       "sha256": "74eedeb7e3c0d570a8d961308d9faf62caacabd2cf7cf5fa5b16e3de5b8653e9"
+    },
+    {
+      "path": "scripts/nix_gate_path_check.py",
+      "bytes": 1764,
+      "sha256": "dc4017d772b341e1cade9df0c45fce019e2281e35324eb8fe3ae2dcaf2a925fa"
     },
     {
       "path": "scripts/nix_realization_evaluate.py",
@@ -49945,6 +49950,11 @@
       "sha256": "30e9105acb6e4ebff937d0787f501c5aadf5b8c22db631fe201f06187502b74a"
     },
     {
+      "path": "tests/foundation/test_nix_gate_path_check.py",
+      "bytes": 2041,
+      "sha256": "6f99f2dfb2f588852448a105a78d35bdd944d7071912a4637cc5117a0d6451bf"
+    },
+    {
       "path": "tests/foundation/test_no_test_hides_after_main.py",
       "bytes": 3094,
       "sha256": "e66831045ce71ee406cbae03aba788d7ef454ea70a0cb21e797a62daccada505"
@@ -50446,8 +50456,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_attribution_probe_stimulus_recipe.py",
-      "bytes": 3179,
-      "sha256": "61419d84749dd0ba4993f14ee3d23f804ea77fd66cb7e95f1679eb530be90dc1"
+      "bytes": 4095,
+      "sha256": "f22bbc1b5ecc1b4f9f4f0ff1eba898b162cda01fed317a8a25c9aaba02cb821e"
     },
     {
       "path": "tests/provenance/test_d9c_bounded_sampler_design.py",
