@@ -44,7 +44,11 @@ class RuntimeSelfCheck(unittest.TestCase):
         for needed in ("stale reference register is detected", "stale stack slot is detected",
                        "outside the allowlist is rejected", "<clinit> is rejected",
                        "outside the runtime allowlist is rejected",
-                       "every link check finishes before any class is instantiated"):
+                       "every link check finishes before any class is instantiated",
+                       "unknown representation is refused",
+                       "deep module import chain does not overflow",
+                       "module class outside unit/module namespace is refused",
+                       "unknown representation exits 3"):
             self.assertTrue(any(needed in line for line in lines), f"missing check: {needed}")
 
 

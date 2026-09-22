@@ -6,9 +6,14 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 /**
  * In-process checks of the runtime kernel, run from a plain main (ADR 0011).
@@ -49,6 +54,8 @@ public final class SelfCheck {
     canonicalJson();
     shapes();
     linkOrder();
+    linkHardening();
+    mainExitContract();
     thunkEnter();
     syncFrames();
     if (RtsIfaceCheck.run() != 0) {
@@ -303,6 +310,166 @@ public final class SelfCheck {
     String mismatch = linkOutcome(true);
     check("linker: every link check finishes before any class is instantiated",
         mismatch.startsWith("refused: ") && mismatch.contains("B.g") && mismatch.contains("arity"), mismatch);
+  }
+
+  private static Map<String, Object> conId(String module, String name) {
+    return Map.of("entity", "constructor", "module", module, "name", name, "ns", "d", "unit", "main");
+  }
+
+  private static String linkerCaught(Map<String, byte[]> jar, String module, String entry) {
+    try {
+      new Linker(jar).link(module, entry, 1, List.of("int"), List.of("int"));
+      return "linked";
+    } catch (Linker.Refused e) {
+      return "refused: " + e.getMessage();
+    } catch (Loader.Rejected e) {
+      return "rejected: " + e.getMessage();
+    } catch (Json.Refused e) {
+      return "json: " + e.getMessage();
+    } catch (StackOverflowError e) {
+      return "soe";
+    } catch (RuntimeException e) {
+      return "rte: " + e;
+    }
+  }
+
+  private static Map<String, byte[]> singleModuleJar(String classInternal, String manifestClass, List<Object> constructors,
+      List<Object> statics, List<Object> staticDefs, List<Object> bindings) {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put(classInternal + ".class", module(classInternal, false));
+    jar.put("hs/main/A.link.json", Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("unit", "main"), Map.entry("module", "A"), Map.entry("class", manifestClass),
+        Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
+        Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8));
+    return jar;
+  }
+
+  private static void linkHardening() {
+    // RC-9: unknown representation is a typed refusal, not IllegalArgumentException.
+    Map<String, Object> badCon = Map.of("id", conId("A", "K"), "tag", 1, "field_reps", List.of("NOT-A-REP"));
+    Map<String, byte[]> badRep = singleModuleJar("hs/main/A", "hs/main/A", List.of(badCon), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())));
+    String badRepOut = linkerCaught(badRep, "A", "entry");
+    check("linker: unknown representation is refused (RC-9)",
+        badRepOut.startsWith("refused: ") && badRepOut.contains("representation NOT-A-REP"), badRepOut);
+
+    // RC-9: bad static word literal.
+    Map<String, Object> wordCon = Map.of("id", conId("A", "W"), "tag", 1, "field_reps", List.of("int"));
+    Map<String, Object> wordBind = Map.of("id", id("A", "w"), "refs", List.of(), "kind", "static", "label", 0);
+    Map<String, Object> wordDef = Map.of("id", id("A", "w"), "con", conId("A", "W"),
+        "args", List.of(Map.of("word", "not-a-number")));
+    Map<String, Object> entryRefsWord = function("A", "entry", 0, List.of(id("A", "w")));
+    Map<String, byte[]> badWord = singleModuleJar("hs/main/A", "hs/main/A", List.of(wordCon),
+        List.of(Map.of("id", id("A", "w"), "kind", "binding")), List.of(wordDef), List.of(entryRefsWord, wordBind));
+    String badWordOut = linkerCaught(badWord, "A", "entry");
+    check("linker: malformed static word is refused (RC-9)",
+        badWordOut.startsWith("refused: ") && badWordOut.contains("word "), badWordOut);
+
+    // RC-9: static_def names an unknown constructor.
+    Map<String, Object> knownCon = Map.of("id", conId("A", "K"), "tag", 1, "field_reps", List.of());
+    Map<String, Object> staticBind = Map.of("id", id("A", "s"), "refs", List.of(), "kind", "static", "label", 0);
+    Map<String, Object> badDef = Map.of("id", id("A", "s"), "con", conId("A", "Missing"), "args", List.of());
+    Map<String, byte[]> badStaticCon = singleModuleJar("hs/main/A", "hs/main/A", List.of(knownCon),
+        List.of(Map.of("id", id("A", "s"), "kind", "binding")), List.of(badDef),
+        List.of(function("A", "entry", 0, List.of(id("A", "s"))), staticBind));
+    String badStaticOut = linkerCaught(badStaticCon, "A", "entry");
+    check("linker: static_def with unknown constructor is refused (RC-9)",
+        badStaticOut.startsWith("refused: ") && badStaticOut.contains("unknown constructor"), badStaticOut);
+
+    // Control: well-formed single module still links.
+    String ok = linkerCaught(
+        singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(), List.of(function("A", "entry", 0, List.of()))),
+        "A", "entry");
+    check("linker: well-formed module links (RC-9 control)", ok.equals("linked"), ok);
+
+    // RC-16: class outside hs/<unit>/<module> is refused.
+    Map<String, byte[]> evil = singleModuleJar("ghcjvm/rts/PlantedMain", "ghcjvm/rts/PlantedMain", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())));
+    String evilOut = linkerCaught(evil, "A", "entry");
+    check("linker: module class outside unit/module namespace is refused (RC-16)",
+        evilOut.startsWith("refused: ") && evilOut.contains("outside unit/module namespace"), evilOut);
+
+    // RC-10: deep import chain must not StackOverflowError (review: 50_000).
+    String deep = linkerCaught(importChain(50_000), "M0", "entry");
+    check("linker: deep module import chain does not overflow (RC-10)", !deep.equals("soe") && !deep.startsWith("rte:"), deep);
+
+    // RC-10 control: short chain links; two-module cycle is refused.
+    String shortChain = linkerCaught(importChain(3), "M0", "entry");
+    check("linker: three-module import chain links (RC-10 control)", shortChain.equals("linked"), shortChain);
+    String cycle = linkerCaught(importCycle(), "A", "entry");
+    check("linker: two-module import cycle is refused (RC-10 control)",
+        cycle.startsWith("refused: ") && cycle.contains("cycle"), cycle);
+  }
+
+  private static Map<String, byte[]> importChain(int n) {
+    Map<String, byte[]> jar = new HashMap<>();
+    for (int i = 0; i < n; i++) {
+      String m = "M" + i;
+      List<Object> refs = new ArrayList<>();
+      List<Object> imports = new ArrayList<>();
+      if (i + 1 < n) {
+        String next = "M" + (i + 1);
+        refs.add(id(next, "f"));
+        imports.add(Map.of("id", id(next, "f"), "arity", 1, "arg_reps", List.of("int")));
+      }
+      String binding = i == 0 ? "entry" : "f";
+      jar.put("hs/main/" + m + ".class", module("hs/main/" + m, false));
+      jar.put("hs/main/" + m + ".link.json", manifest(m, List.of(function(m, binding, 0, refs)), imports));
+    }
+    return jar;
+  }
+
+  private static Map<String, byte[]> importCycle() {
+    Map<String, byte[]> jar = new HashMap<>();
+    List<Object> aImports = List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int")));
+    List<Object> bImports = List.of(Map.of("id", id("A", "entry"), "arity", 1, "arg_reps", List.of("int")));
+    jar.put("hs/main/A.class", module("hs/main/A", false));
+    jar.put("hs/main/A.link.json",
+        manifest("A", List.of(function("A", "entry", 0, List.of(id("B", "f")))), aImports));
+    jar.put("hs/main/B.class", module("hs/main/B", false));
+    jar.put("hs/main/B.link.json",
+        manifest("B", List.of(function("B", "f", 0, List.of(id("A", "entry")))), bImports));
+    return jar;
+  }
+
+  private static Path writeTempJar(Map<String, byte[]> files) throws Exception {
+    Path dir = Files.createTempDirectory("ghc-jvm-linkcheck-");
+    Path jar = dir.resolve("prog.jar");
+    try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+      for (Map.Entry<String, byte[]> e : files.entrySet()) {
+        out.putNextEntry(new JarEntry(e.getKey()));
+        out.write(e.getValue());
+        out.closeEntry();
+      }
+    }
+    return jar;
+  }
+
+  private static void mainExitContract() throws Exception {
+    Path good = writeTempJar(
+        singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(), List.of(function("A", "entry", 0, List.of()))));
+    int ok = Main.run(new String[] {"--link-only", good.toString(), "A.entry", "0"});
+    check("main: well-formed jar --link-only exits 0", ok == Abi.EXIT_OK, "exit " + ok);
+
+    Map<String, Object> badCon = Map.of("id", conId("A", "K"), "tag", 1, "field_reps", List.of("NOT-A-REP"));
+    Path badRep = writeTempJar(singleModuleJar("hs/main/A", "hs/main/A", List.of(badCon), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of()))));
+    int repExit = Main.run(new String[] {"--link-only", badRep.toString(), "A.entry", "0"});
+    check("main: unknown representation exits 3 not 1 (RC-9 exit contract)",
+        repExit == Abi.EXIT_LINK, "exit " + repExit);
+
+    Path evil = writeTempJar(singleModuleJar("ghcjvm/rts/PlantedMain", "ghcjvm/rts/PlantedMain", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of()))));
+    int nsExit = Main.run(new String[] {"--link-only", evil.toString(), "A.entry", "0"});
+    check("main: unnamespaced module class exits 3 (RC-16 exit contract)",
+        nsExit == Abi.EXIT_LINK, "exit " + nsExit);
+
+    int usage = Main.run(new String[] {"--bogus"});
+    check("main: bad usage exits 2", usage == Abi.EXIT_USAGE, "exit " + usage);
+
+    int missing = Main.run(new String[] {"--link-only", good.resolveSibling("missing.jar").toString(), "A.entry", "0"});
+    check("main: missing jar exits 5", missing == Abi.EXIT_LOAD, "exit " + missing);
   }
 
   /** A thunk body that yields a fixed constructor in {@code r[0]}. */

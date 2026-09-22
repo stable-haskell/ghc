@@ -24,7 +24,9 @@ import java.util.Set;
  * and the constructor shapes {@code Con$*}) and an allowlist of
  * {@code java.lang} classes. Generated classes never name another module's
  * classes, so the only classes resolved through the parent are the runtime's.
- * The runtime allowlist keeps the launcher, linker and loader out of reach: a
+ * The module class itself must live under {@code hs/<unit>/<module>} (RC-16);
+ * {@link #load} / {@link #verify} refuse a class outside that prefix. The
+ * runtime allowlist keeps the launcher, linker and loader out of reach: a
  * generated class that names {@code ghcjvm.rts.Main} could exit the JVM.
  */
 public final class Loader extends ClassLoader {
@@ -73,12 +75,13 @@ public final class Loader extends ClassLoader {
   }
 
   /** Check one module class without defining it. */
-  public void verify(String internalName) throws Rejected {
+  public void verify(String internalName, String modulePrefix) throws Rejected {
     byte[] bytes = classes.get(internalName);
     if (bytes == null) {
       throw new Rejected("no class " + internalName);
     }
-    check(internalName, internalName, bytes);
+    underPrefix(internalName, modulePrefix);
+    check(internalName, modulePrefix, bytes);
   }
 
   /** Check and define one module class (and nothing it names but itself). */
@@ -87,6 +90,7 @@ public final class Loader extends ClassLoader {
     if (bytes == null) {
       throw new Rejected("no class " + internalName);
     }
+    underPrefix(internalName, modulePrefix);
     check(internalName, modulePrefix, bytes);
     String binary = internalName.replace('/', '.');
     Class<?> c = findLoadedClass(binary);
@@ -94,6 +98,16 @@ public final class Loader extends ClassLoader {
       return c;
     }
     return defineClass(binary, bytes, 0, bytes.length);
+  }
+
+  /**
+   * A module class must live under its unit/module prefix (RC-16 / L-rts-1).
+   * Passing the class name as its own prefix previously admitted {@code ghcjvm/rts/*}.
+   */
+  private static void underPrefix(String internalName, String modulePrefix) throws Rejected {
+    if (!internalName.equals(modulePrefix) && !internalName.startsWith(modulePrefix + "$")) {
+      throw new Rejected(internalName + ": outside unit/module namespace " + modulePrefix);
+    }
   }
 
   @Override

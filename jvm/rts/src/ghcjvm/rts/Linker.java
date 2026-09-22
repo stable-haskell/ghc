@@ -25,6 +25,12 @@ import java.util.Set;
  * the entry needs, including the class checks, and builds the statics; only
  * then does {@link #instance} define and construct classes. A generated
  * class's constructor therefore never runs for a program that is refused.
+ *
+ * <p>Both {@code plan} and {@code instance} walk the module-import graph with
+ * an explicit work list (RC-10): a chain of imports can be longer than the
+ * Java stack allows. Manifest field representations and static word literals
+ * become {@link Refused}, never unchecked parse exceptions (RC-9). Module
+ * classes must live under {@code hs/<unit>/<module>} (RC-16).
  */
 public final class Linker {
   /** A link refusal. */
@@ -38,8 +44,9 @@ public final class Linker {
 
   private record Binding(String module, Map<String, Object> entry) {}
 
-  /** A checked module: its class, the module and label of each needed import, its statics and constructors. */
-  private record Plan(String className, String[] importModules, int[] importLabels, Object[] statics, Info[] constructors) {}
+  /** A checked module: its class, namespace prefix, imports, statics and constructors. */
+  private record Plan(
+      String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics, Info[] constructors) {}
 
   /** A static under construction: its arguments, the next one to visit, and the words and references so far. */
   private static final class StaticFrame {
@@ -56,6 +63,22 @@ public final class Linker {
       this.info = info;
       this.reps = reps;
       this.args = args;
+    }
+  }
+
+  /** Iterative plan/instance frame: phase 0 expands imports; phase 1 finishes the module. */
+  private static final class ModuleFrame {
+    final String module;
+    int phase;
+    String[] importModules;
+    int[] importLabels;
+    Object[] statics;
+    Info[] constructors;
+    String className;
+    String modulePrefix;
+
+    ModuleFrame(String module) {
+      this.module = module;
     }
   }
 
@@ -184,79 +207,137 @@ public final class Linker {
     }
   }
 
-  /** Check {@code module} and every module it needs; construct nothing. */
-  private void plan(String module) throws Refused, Loader.Rejected, Json.Refused {
-    if (plans.containsKey(module)) {
-      return;
-    }
-    if (!planning.add(module)) {
-      throw new Refused("module import cycle through " + planning);
-    }
-    Map<String, Object> m = manifests.get(module);
-    if (m == null) {
-      throw new Refused("no manifest for module " + module);
-    }
-    List<Object> imp = Json.arr(m.get("imports"), "imports");
-    String[] importModules = new String[imp.size()];
-    int[] importLabels = new int[imp.size()];
-    for (int j = 0; j < importModules.length; j++) {
-      Map<String, Object> im = Json.obj(imp.get(j), "import");
-      String k = key(im.get("id"));
-      if (!reachable.contains(k)) {
+  /**
+   * Check {@code module} and every module it needs; construct nothing.
+   *
+   * <p>Walks the import graph with an explicit stack so a long import chain
+   * cannot overflow the host Java stack (RC-10).
+   */
+  private void plan(String start) throws Refused, Loader.Rejected, Json.Refused {
+    Deque<ModuleFrame> stack = new ArrayDeque<>();
+    stack.push(new ModuleFrame(start));
+    while (!stack.isEmpty()) {
+      ModuleFrame frame = stack.peek();
+      String module = frame.module;
+      if (plans.containsKey(module)) {
+        stack.pop();
         continue;
       }
-      Binding target = bindings.get(k);
-      if (target == null || !"function".equals(target.entry().get("kind"))) {
-        throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
+      if (frame.phase == 0) {
+        if (!planning.add(module)) {
+          throw new Refused("module import cycle through " + planning);
+        }
+        Map<String, Object> m = manifests.get(module);
+        if (m == null) {
+          throw new Refused("no manifest for module " + module);
+        }
+        List<Object> imp = Json.arr(m.get("imports"), "imports");
+        String[] importModules = new String[imp.size()];
+        int[] importLabels = new int[imp.size()];
+        for (int j = 0; j < importModules.length; j++) {
+          Map<String, Object> im = Json.obj(imp.get(j), "import");
+          String k = key(im.get("id"));
+          if (!reachable.contains(k)) {
+            continue;
+          }
+          Binding target = bindings.get(k);
+          if (target == null || !"function".equals(target.entry().get("kind"))) {
+            throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
+          }
+          if (!im.get("arity").equals(target.entry().get("arity")) || !im.get("arg_reps").equals(target.entry().get("arg_reps"))) {
+            throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + im.get("arity") + " and representations "
+                + im.get("arg_reps") + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
+          }
+          importModules[j] = target.module();
+          importLabels[j] = Json.num(target.entry().get("label"), "label");
+        }
+        List<Object> st = Json.arr(m.get("statics"), "statics");
+        Object[] statics = new Object[st.size()];
+        for (int k = 0; k < statics.length; k++) {
+          Map<String, Object> sm = Json.obj(st.get(k), "static");
+          String sk = key(sm.get("id"));
+          statics[k] = staticValue(sk, Json.str(sm.get("kind"), "kind"));
+        }
+        List<Object> cs = Json.arr(m.get("constructors"), "constructors");
+        Info[] cons = new Info[cs.size()];
+        for (int c = 0; c < cons.length; c++) {
+          cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
+        }
+        String unit = Json.str(m.get("unit"), "unit");
+        String className = Json.str(m.get("class"), "class");
+        String modulePrefix = modulePrefix(unit, module);
+        if (!className.equals(modulePrefix) && !className.startsWith(modulePrefix + "$")) {
+          throw new Refused(module + ": class " + className + " is outside unit/module namespace " + modulePrefix);
+        }
+        loader.verify(className, modulePrefix);
+        frame.importModules = importModules;
+        frame.importLabels = importLabels;
+        frame.statics = statics;
+        frame.constructors = cons;
+        frame.className = className;
+        frame.modulePrefix = modulePrefix;
+        frame.phase = 1;
+        for (int j = importModules.length - 1; j >= 0; j--) {
+          String dep = importModules[j];
+          if (dep != null && !plans.containsKey(dep)) {
+            stack.push(new ModuleFrame(dep));
+          }
+        }
+      } else {
+        planning.remove(module);
+        plans.put(
+            module,
+            new Plan(frame.className, frame.modulePrefix, frame.importModules, frame.importLabels, frame.statics, frame.constructors));
+        stack.pop();
       }
-      if (!im.get("arity").equals(target.entry().get("arity")) || !im.get("arg_reps").equals(target.entry().get("arg_reps"))) {
-        throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + im.get("arity") + " and representations "
-            + im.get("arg_reps") + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
-      }
-      plan(target.module());
-      importModules[j] = target.module();
-      importLabels[j] = Json.num(target.entry().get("label"), "label");
     }
-    List<Object> st = Json.arr(m.get("statics"), "statics");
-    Object[] statics = new Object[st.size()];
-    for (int k = 0; k < statics.length; k++) {
-      Map<String, Object> sm = Json.obj(st.get(k), "static");
-      String sk = key(sm.get("id"));
-      statics[k] = staticValue(sk, Json.str(sm.get("kind"), "kind"));
-    }
-    List<Object> cs = Json.arr(m.get("constructors"), "constructors");
-    Info[] cons = new Info[cs.size()];
-    for (int c = 0; c < cons.length; c++) {
-      cons[c] = constructors.get(key(Json.obj(cs.get(c), "constructor").get("id")));
-    }
-    String className = Json.str(m.get("class"), "class");
-    loader.verify(className);
-    planning.remove(module);
-    plans.put(module, new Plan(className, importModules, importLabels, statics, cons));
   }
 
-  /** Define and construct a planned module and the modules it imports. */
-  private Code instance(String module) throws Loader.Rejected {
-    Code done = instances.get(module);
-    if (done != null) {
-      return done;
-    }
-    Plan p = plans.get(module);
-    Info[] imports = new Info[p.importModules().length];
-    for (int j = 0; j < imports.length; j++) {
-      if (p.importModules()[j] != null) {
-        imports[j] = instance(p.importModules()[j]).info(p.importLabels()[j]);
+  /**
+   * Define and construct a planned module and the modules it imports.
+   *
+   * <p>Like {@link #plan}, uses an explicit stack over the import graph (RC-10).
+   */
+  private Code instance(String start) throws Loader.Rejected {
+    Deque<ModuleFrame> stack = new ArrayDeque<>();
+    stack.push(new ModuleFrame(start));
+    while (!stack.isEmpty()) {
+      ModuleFrame frame = stack.peek();
+      String module = frame.module;
+      Code done = instances.get(module);
+      if (done != null) {
+        stack.pop();
+        continue;
+      }
+      Plan p = plans.get(module);
+      if (frame.phase == 0) {
+        frame.phase = 1;
+        String[] deps = p.importModules();
+        for (int j = deps.length - 1; j >= 0; j--) {
+          String dep = deps[j];
+          if (dep != null && !instances.containsKey(dep)) {
+            stack.push(new ModuleFrame(dep));
+          }
+        }
+      } else {
+        Info[] imports = new Info[p.importModules().length];
+        for (int j = 0; j < imports.length; j++) {
+          if (p.importModules()[j] != null) {
+            imports[j] = instances.get(p.importModules()[j]).info(p.importLabels()[j]);
+          }
+        }
+        Class<?> cls = loader.load(p.className(), p.modulePrefix());
+        Code code;
+        try {
+          code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(imports, p.statics(), p.constructors());
+        } catch (ReflectiveOperationException e) {
+          throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+        }
+        instances.put(module, code);
+        stack.pop();
       }
     }
-    Class<?> cls = loader.load(p.className(), p.className());
-    Code code;
-    try {
-      code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(imports, p.statics(), p.constructors());
-    } catch (ReflectiveOperationException e) {
-      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
-    }
-    instances.put(module, code);
-    return code;
+    return instances.get(start);
   }
 
   /**
@@ -302,7 +383,7 @@ public final class Linker {
       Map<String, Object> am = Json.obj(f.args.get(f.next), "arg");
       boolean ref = repCode(Json.str(f.reps.get(f.next), "rep")) == Abi.REP_REF;
       if (am.containsKey("word")) {
-        f.words.add(Long.parseLong(Json.str(am.get("word"), "word")));
+        f.words.add(parseWord(Json.str(am.get("word"), "word")));
       } else {
         String ak = key(am.get("static"));
         Object v = null;
@@ -343,6 +424,9 @@ public final class Linker {
       throw new Refused("cyclic top-level constructors: " + prettyKey(k));
     }
     Binding b = bindings.get(k);
+    if (b == null) {
+      throw new Refused("missing identity " + prettyKey(k));
+    }
     Map<String, Object> def = null;
     for (Object d : Json.arr(manifests.get(b.module()).get("static_defs"), "static_defs")) {
       Map<String, Object> dm = Json.obj(d, "static_def");
@@ -354,10 +438,19 @@ public final class Linker {
       throw new Refused("reachable binding " + prettyKey(k) + " is not a static constructor");
     }
     String conKey = key(def.get("con"));
-    return new StaticFrame(k, constructors.get(conKey), constructorReps.get(conKey), Json.arr(def.get("args"), "args"));
+    Info info = constructors.get(conKey);
+    List<Object> reps = constructorReps.get(conKey);
+    if (info == null || reps == null) {
+      throw new Refused("static " + prettyKey(k) + " names unknown constructor " + prettyKey(conKey));
+    }
+    return new StaticFrame(k, info, reps, Json.arr(def.get("args"), "args"));
   }
 
-  static byte repCode(String rep) {
+  /**
+   * Representation code for a manifest field; unknown names are a typed refusal
+   * (RC-9), not {@link IllegalArgumentException}.
+   */
+  static byte repCode(String rep) throws Refused {
     return switch (rep) {
       case "lifted", "unlifted", "boxed" -> Abi.REP_REF;
       case "int", "int64" -> Abi.REP_INT;
@@ -370,8 +463,21 @@ public final class Linker {
       case "word32" -> Abi.REP_WORD32;
       case "double" -> Abi.REP_DOUBLE;
       case "float" -> Abi.REP_FLOAT;
-      default -> throw new IllegalArgumentException("representation " + rep);
+      default -> throw new Refused("representation " + rep);
     };
+  }
+
+  private static long parseWord(String text) throws Refused {
+    try {
+      return Long.parseLong(text);
+    } catch (NumberFormatException e) {
+      throw new Refused("word " + text);
+    }
+  }
+
+  /** Internal class prefix for unit/module, matching the compiler's {@code classNameOf}. */
+  static String modulePrefix(String unit, String module) {
+    return "hs/" + unit + "/" + module.replace('.', '/');
   }
 
   private static String key(Object id) {
