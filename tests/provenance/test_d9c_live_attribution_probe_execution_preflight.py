@@ -614,6 +614,9 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
             with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ), mock.patch(
                 "d9c_probe_execution_preflight.check_probe_resources",
                 return_value=(True, ""),
             ), mock.patch(
@@ -645,6 +648,9 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
             with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ), mock.patch(
                 "d9c_probe_execution_preflight.check_probe_resources",
                 return_value=(True, ""),
             ), mock.patch(
@@ -945,6 +951,9 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
             with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ), mock.patch(
                 "d9c_probe_execution_preflight.check_probe_resources",
                 return_value=(False, "memory stop threshold exceeded"),
             ), mock.patch(
