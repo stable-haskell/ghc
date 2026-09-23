@@ -5851,8 +5851,8 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/RECORD.md",
-      "bytes": 1092,
-      "sha256": "4db461a58317f904bab7e18903c4bd179b2dd1ac85bcd4bad96f5cf4a0ebe384"
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.13-integrate-cm/array__cas-ignore-expected.log",
@@ -51746,8 +51746,8 @@
     },
     {
       "path": "scripts/check_manifest_fresh.py",
-      "bytes": 3210,
-      "sha256": "1ab630c0138d080d3980c6beabd20dca2dfd5cdf3703e7ff03ff553ab914c34e"
+      "bytes": 3907,
+      "sha256": "f22d6e861174858005926e8dc090e7428ffd26fa0e642607be2820bfd7c6c7b8"
     },
     {
       "path": "scripts/check_primops.py",
@@ -52886,8 +52886,8 @@
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 14600,
-      "sha256": "df68441be4b06f5c619aeb29541fbcb3f5a88e21fe8476bd9aecb889e652b727"
+      "bytes": 14953,
+      "sha256": "993ee10364c9d378f5fb465e70a96be4fc798d2ba8beeac1233c2d60335add78"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
@@ -53011,8 +53011,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 4180,
-      "sha256": "0d5c22de5462c29ce81c3b721aaec161fa6d381df5b07e8b7954d6d9dc3a7430"
+      "bytes": 7124,
+      "sha256": "00b16b0d58d06b6cba9ee0ab730a40e91b3fcbfb36f900862b124656c9dd8111"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
