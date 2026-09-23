@@ -228,6 +228,16 @@ class BuildRootLayoutTests(unittest.TestCase):
             check_line.group(1).split(),
             "conformance-mutation-check must stay out of check: (not fast path)",
         )
+        self.assertNotIn(
+            "manifest-fresh-check",
+            check_line.group(1).split(),
+            "PG-1: live manifest freshness is ready-only, not make check",
+        )
+        self.assertNotIn(
+            "manifest-fresh-check",
+            checks_tokens,
+            "PG-1: manifest-fresh-check must stay out of CHECKS",
+        )
 
     def test_worktree_bootstrap_and_wp_next_targets_exist(self) -> None:
         text = _makefile()

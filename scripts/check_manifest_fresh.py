@@ -6,35 +6,40 @@ ADR 0014 §6 / wave plan §6.4: the governor refreshes ``MANIFEST.json`` and
 ``SHA256SUMS`` in every integration commit. A silent skip leaves validate red
 until a batch regen (G2, 2026-09-23). This leaf fails as soon as HEAD has any
 content commit after the tip that last touched ``MANIFEST.json``.
+
+Live enforcement belongs on ``make ready`` only (PG-1 / POSTHOC-a14384a0):
+``make check`` / foundation-tests must not require a fresh MANIFEST on every
+WP branch. Hermetic behaviour is covered by unit tests on a temporary git repo.
 """
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 
 MANIFEST = "MANIFEST.json"
 HASH_FILES = frozenset({"MANIFEST.json", "SHA256SUMS"})
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
+def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         args,
-        cwd=ROOT,
+        cwd=root,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
 
 
-def main() -> int:
-    if run("git", "rev-parse", "--is-inside-work-tree").returncode != 0:
+def check(root: Path) -> int:
+    if run(root, "git", "rev-parse", "--is-inside-work-tree").returncode != 0:
         print("manifest-fresh-check: OK (not a git repository yet)")
         return 0
 
-    last = run("git", "log", "-1", "--format=%H", "--", MANIFEST)
+    last = run(root, "git", "log", "-1", "--format=%H", "--", MANIFEST)
     if last.returncode != 0 or not last.stdout.strip():
         print(
             "manifest-fresh-check: FAIL — no commit touches MANIFEST.json",
@@ -44,7 +49,7 @@ def main() -> int:
     tip = last.stdout.strip()
 
     # Commits after the last MANIFEST-touching commit (exclusive tip..HEAD).
-    after = run("git", "rev-list", "--reverse", f"{tip}..HEAD")
+    after = run(root, "git", "rev-list", "--reverse", f"{tip}..HEAD")
     if after.returncode != 0:
         print(
             "manifest-fresh-check: FAIL — cannot list commits after "
@@ -61,7 +66,9 @@ def main() -> int:
 
     offenders: list[str] = []
     for sha in shas:
-        names = run("git", "diff-tree", "--no-commit-id", "--name-only", "-r", sha)
+        names = run(
+            root, "git", "diff-tree", "--no-commit-id", "--name-only", "-r", sha
+        )
         if names.returncode != 0:
             print(
                 f"manifest-fresh-check: FAIL — cannot list files for {sha[:8]}",
@@ -71,7 +78,7 @@ def main() -> int:
         changed = {p for p in names.stdout.splitlines() if p}
         content = changed - HASH_FILES
         if content:
-            subj = run("git", "log", "-1", "--format=%s", sha)
+            subj = run(root, "git", "log", "-1", "--format=%s", sha)
             summary = subj.stdout.strip() if subj.returncode == 0 else ""
             offenders.append(f"{sha[:8]} {summary}".rstrip())
 
@@ -92,6 +99,18 @@ def main() -> int:
     for line in offenders:
         print(f"  {line}", file=sys.stderr)
     return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=DEFAULT_ROOT,
+        help="repository root to inspect (default: checkout containing this script)",
+    )
+    args = parser.parse_args(argv)
+    return check(args.root.resolve())
 
 
 if __name__ == "__main__":

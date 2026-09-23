@@ -68,23 +68,88 @@ class ReviewStatusClockTests(unittest.TestCase):
 
 
 class ManifestFreshCheckTests(unittest.TestCase):
+    """Hermetic tests only (PG-1): live tree freshness is make ready, not check."""
+
+    SCRIPT = ROOT / "scripts" / "check_manifest_fresh.py"
+
     def test_script_exists_and_mentions_adr(self) -> None:
-        script = ROOT / "scripts" / "check_manifest_fresh.py"
-        self.assertTrue(script.is_file())
-        text = script.read_text(encoding="utf-8")
+        self.assertTrue(self.SCRIPT.is_file())
+        text = self.SCRIPT.read_text(encoding="utf-8")
         self.assertIn("ADR 0014", text)
         self.assertIn("make hashes", text)
+        self.assertIn("--root", text)
 
-    def test_live_manifest_is_fresh_at_head(self) -> None:
-        script = ROOT / "scripts" / "check_manifest_fresh.py"
+    def test_no_live_head_freshness_in_this_module(self) -> None:
+        """Regression: foundation-tests must not require live MANIFEST==HEAD."""
+        text = Path(__file__).read_text(encoding="utf-8")
+        banned = "test_live_manifest" + "_is_fresh_at_head"
+        self.assertNotIn("def " + banned, text)
+        # Live enforcement is only `make ready` → manifest-fresh-check.
+
+    def _git(self, cwd: Path, *args: str) -> None:
         proc = subprocess.run(
-            [sys.executable, str(script)],
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+    def _init_repo(self, root: Path) -> None:
+        self._git(root, "init")
+        self._git(root, "config", "user.name", "pg1-test")
+        self._git(root, "config", "user.email", "pg1-test@example.com")
+        (root / "MANIFEST.json").write_text("{}\n", encoding="utf-8")
+        (root / "SHA256SUMS").write_text("", encoding="utf-8")
+        self._git(root, "add", "MANIFEST.json", "SHA256SUMS")
+        self._git(root, "commit", "-m", "manifest tip")
+
+    def _run_check(self, root: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--root", str(root)],
             cwd=ROOT,
             capture_output=True,
             text=True,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertIn("OK", proc.stdout)
+
+    def test_temp_repo_fresh_at_head_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+            proc = self._run_check(root)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            self.assertIn("OK", proc.stdout)
+
+    def test_temp_repo_content_after_manifest_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+            (root / "payload.txt").write_text("drift\n", encoding="utf-8")
+            self._git(root, "add", "payload.txt")
+            self._git(root, "commit", "-m", "content after manifest")
+            proc = self._run_check(root)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("FAIL", proc.stderr)
+            self.assertIn("content commits after last MANIFEST", proc.stderr)
+
+    def test_temp_repo_hash_only_after_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+            (root / "SHA256SUMS").write_text("deadbeef  MANIFEST.json\n", encoding="utf-8")
+            self._git(root, "add", "SHA256SUMS")
+            self._git(root, "commit", "-m", "hash-only refresh companion")
+            proc = self._run_check(root)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            self.assertIn("hash-only", proc.stdout)
+
+    def test_non_git_directory_ok(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = self._run_check(root)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            self.assertIn("not a git repository", proc.stdout)
 
 
 class NixFallbackClearTests(unittest.TestCase):
