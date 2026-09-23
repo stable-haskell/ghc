@@ -72,6 +72,10 @@ public final class OwnershipCheck {
     o2t2ProducersDequeueUnderLock();
     realThreadTwoCapValueConservation();
     ownerStepPhasesPresent();
+    MVarCheck.OwnershipCheckHarness sink = (name, ok, detail) -> check(name, ok, detail);
+    MVarCheck.putHandOffReadersThenTaker(sink);
+    MVarCheck.takeRefillLeavesFull(sink);
+    MVarCheck.o2t4ValueBeforeFull(sink);
     return FAILURES.size();
   }
 
@@ -81,8 +85,9 @@ public final class OwnershipCheck {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 26);
+    System.out.println("ownership-ok " + 29);
     System.out.println("lost-wakeup-fn-bound " + LOST_WAKEUP_FN_BOUND);
+    System.out.println("o2t4-fn-bound " + MVarCheck.O2T4_FN_BOUND);
   }
 
   /** O2-1: production wake helpers post; bare ready is not the wake success path. */

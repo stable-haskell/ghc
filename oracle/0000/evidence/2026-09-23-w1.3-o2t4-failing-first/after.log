@@ -1,0 +1,3 @@
+O2T-4 nullContinues=0/200000 elapsed_ms=432267
+O2T-4 fn-bound N=200000; historical≥3/200000 ⇒ P(0|rate≥3/N)≤e^-3≈0.05; tip requires 0
+O2T-4 tip=fixed

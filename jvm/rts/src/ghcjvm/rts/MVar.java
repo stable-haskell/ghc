@@ -8,16 +8,19 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * MVar (Goal 0009 / W1.2). Empty/full, FIFO single wakeup for take/put, read does
- * not consume. State moves by {@link VarHandle} CAS. Blocking uses
- * {@link Fiber#park}; wakes go through {@link Waker#postToOwner}. Wait queues
- * store {@link Waiter} records carrying the link-time token (Decision 5).
+ * MVar (Goal 0009 / W1.3). Empty/full with GHC-faithful single hand-off
+ * ({@code PrimOps.cmm}): one logical waiter queue — readers head-inserted
+ * (LIFO among readers), takers/putters tail FIFO. Put serves consecutive
+ * readers then one taker; MVar stays EMPTY after a taker, FULL after
+ * readers-only. Take refill from a putter leaves FULL.
  *
- * <p>Decision 1: the blocking path holds {@link RtsLock#LOCK} across
- * <em>re-check → link → BLOCKED</em>. A CAS miss outside the lock is only a
- * hint; under the lock the producer re-checks and either CONTINUEs (condition
- * changed) or parks. That closes the lost-wakeup window that wakeCredits tried
- * (and failed) to paper over.
+ * <p>O2T-4 / CC-12: payload is stored <em>before</em> FULL is published
+ * (release). Takers observe the value only after a FULL→EMPTY acquire CAS.
+ * State and value transitions run under {@link RtsLock#LOCK} so a losing
+ * putter cannot clobber a winner (R3-1).
+ *
+ * <p>Blocking uses {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
+ * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
  */
 public final class MVar implements Blocker {
   private static final VarHandle STATE;
@@ -52,6 +55,8 @@ public final class MVar implements Blocker {
   private final AtomicLong nextEdge = new AtomicLong(1L);
   /** Queue {@link #link} targets under {@link RtsLock#LOCK}. */
   private ArrayDeque<Waiter> linkingInto;
+  /** Readers are head-inserted (GHC LIFO among readers). */
+  private boolean linkingReader;
 
   public MVar(List<String> trace) {
     this.trace = trace;
@@ -68,7 +73,12 @@ public final class MVar implements Blocker {
 
   @Override
   public void link(Fiber fiber, WaitEdge edge) {
-    linkingInto.addLast(new Waiter(fiber, edge));
+    Waiter w = new Waiter(fiber, edge);
+    if (linkingReader) {
+      linkingInto.addFirst(w);
+    } else {
+      linkingInto.addLast(w);
+    }
   }
 
   @Override
@@ -97,68 +107,16 @@ public final class MVar implements Blocker {
   /** Put. Blocks the fiber when full. Value to put is {@code f.r[1]}. */
   public int put(Fiber f) {
     Object v = f.r[1];
-    // Fast path: uncontended empty.
-    if (STATE.compareAndSet(this, EMPTY, FULL)) {
-      value = v;
-      synchronized (RtsLock.LOCK) {
-        trace.add("mvar-put");
-        wakeOne(takeQ, v);
-        wakeAll(readQ, v);
+    synchronized (RtsLock.LOCK) {
+      if ((int) STATE.get(this) == EMPTY) {
+        putIntoEmptyLocked(v);
+        return Abi.CONTINUE;
       }
-      return Abi.CONTINUE;
+      return parkLocked(f, putQ, false, "mvar-block-put");
     }
-    // Decision 1: re-check under lock; may CONTINUE if emptied since CAS miss.
-    return putOrPark(f, v);
   }
 
   public int take(Fiber f) {
-    if (STATE.compareAndSet(this, FULL, EMPTY)) {
-      Object v = value;
-      value = null;
-      f.r[0] = v;
-      synchronized (RtsLock.LOCK) {
-        trace.add("mvar-take");
-        wakePutterLocked();
-      }
-      return Abi.CONTINUE;
-    }
-    // Decision 1: re-check under lock; may CONTINUE if filled since CAS miss.
-    return takeOrPark(f);
-  }
-
-  public int read(Fiber f) {
-    if ((int) STATE.getAcquire(this) == FULL) {
-      f.r[0] = value;
-      synchronized (RtsLock.LOCK) {
-        trace.add("mvar-read");
-      }
-      return Abi.CONTINUE;
-    }
-    return readOrPark(f);
-  }
-
-  /**
-   * Under {@link RtsLock}: re-check EMPTY; if still FULL, link→BLOCKED on putQ.
-   * If emptied, install value and CONTINUE (no park).
-   */
-  private int putOrPark(Fiber f, Object v) {
-    synchronized (RtsLock.LOCK) {
-      if (STATE.compareAndSet(this, EMPTY, FULL)) {
-        value = v;
-        trace.add("mvar-put");
-        wakeOne(takeQ, v);
-        wakeAll(readQ, v);
-        return Abi.CONTINUE;
-      }
-      return parkLocked(f, putQ, "mvar-block-put");
-    }
-  }
-
-  /**
-   * Under {@link RtsLock}: re-check FULL; if still EMPTY, link→BLOCKED on takeQ.
-   * If filled, consume value and CONTINUE (closes lost-wakeup).
-   */
-  private int takeOrPark(Fiber f) {
     synchronized (RtsLock.LOCK) {
       if (STATE.compareAndSet(this, FULL, EMPTY)) {
         Object v = value;
@@ -168,70 +126,91 @@ public final class MVar implements Blocker {
         wakePutterLocked();
         return Abi.CONTINUE;
       }
-      return parkLocked(f, takeQ, "mvar-block-take");
+      return parkLocked(f, takeQ, false, "mvar-block-take");
     }
   }
 
-  /** Under {@link RtsLock}: re-check FULL; else park on readQ. */
-  private int readOrPark(Fiber f) {
+  public int read(Fiber f) {
     synchronized (RtsLock.LOCK) {
       if ((int) STATE.getAcquire(this) == FULL) {
         f.r[0] = value;
         trace.add("mvar-read");
         return Abi.CONTINUE;
       }
-      return parkLocked(f, readQ, "mvar-block-read");
+      return parkLocked(f, readQ, true, "mvar-block-read");
     }
   }
 
-  /** Caller holds {@link RtsLock#LOCK}. */
+  public int tryPut(Fiber f) {
+    Object v = f.r[1];
+    synchronized (RtsLock.LOCK) {
+      if ((int) STATE.get(this) == EMPTY) {
+        putIntoEmptyLocked(v);
+        f.w[0] = 1;
+        trace.add("mvar-try-put");
+        return Abi.CONTINUE;
+      }
+      f.w[0] = 0;
+      trace.add("mvar-try-put-fail");
+      return Abi.CONTINUE;
+    }
+  }
+
+  public int tryTake(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      if (STATE.compareAndSet(this, FULL, EMPTY)) {
+        f.r[0] = value;
+        value = null;
+        f.w[0] = 1;
+        trace.add("mvar-try-take");
+        wakePutterLocked();
+        return Abi.CONTINUE;
+      }
+      f.w[0] = 0;
+      trace.add("mvar-try-take-fail");
+      return Abi.CONTINUE;
+    }
+  }
+
+  /**
+   * GHC put-into-empty hand-off under lock. Serve all queued readers, then at
+   * most one taker. Leave EMPTY if a taker was served; otherwise publish value
+   * then FULL (O2T-4).
+   */
+  private void putIntoEmptyLocked(Object v) {
+    wakeAll(readQ, v);
+    Waiter taker = takeQ.pollFirst();
+    if (taker != null) {
+      // Hand off without publishing FULL — cell stays EMPTY.
+      trace.add("mvar-put");
+      postHandOff(taker, v);
+      trace.add("mvar-wake");
+      return;
+    }
+    // O2T-4: payload before FULL release.
+    value = v;
+    STATE.setRelease(this, FULL);
+    trace.add("mvar-put");
+  }
+
+  /**
+   * After a successful take (cell EMPTY). Refill from the oldest putter and
+   * leave FULL (GHC PerformPut), or leave EMPTY if none. Under the lock,
+   * takeQ/readQ are empty whenever the cell was FULL, so this only wakes the
+   * putter.
+   */
   private void wakePutterLocked() {
     Waiter putter = putQ.pollFirst();
     if (putter == null) {
       return;
     }
     Object pv = putter.fiber.r[1];
-    if (STATE.compareAndSet(this, EMPTY, FULL)) {
-      value = pv;
-      trace.add("mvar-put");
-    }
+    // O2T-4: value before FULL; lock excludes concurrent takers until unlock.
+    value = pv;
+    STATE.setRelease(this, FULL);
+    trace.add("mvar-put");
     trace.add("mvar-wake-put");
     postHandOff(putter, pv);
-  }
-
-  public int tryPut(Fiber f) {
-    if (STATE.compareAndSet(this, EMPTY, FULL)) {
-      value = f.r[1];
-      f.w[0] = 1;
-      synchronized (RtsLock.LOCK) {
-        trace.add("mvar-try-put");
-        wakeOne(takeQ, value);
-        wakeAll(readQ, value);
-      }
-      return Abi.CONTINUE;
-    }
-    f.w[0] = 0;
-    synchronized (RtsLock.LOCK) {
-      trace.add("mvar-try-put-fail");
-    }
-    return Abi.CONTINUE;
-  }
-
-  public int tryTake(Fiber f) {
-    if (STATE.compareAndSet(this, FULL, EMPTY)) {
-      f.r[0] = value;
-      value = null;
-      f.w[0] = 1;
-      synchronized (RtsLock.LOCK) {
-        trace.add("mvar-try-take");
-      }
-      return Abi.CONTINUE;
-    }
-    f.w[0] = 0;
-    synchronized (RtsLock.LOCK) {
-      trace.add("mvar-try-take-fail");
-    }
-    return Abi.CONTINUE;
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
@@ -275,7 +254,7 @@ public final class MVar implements Blocker {
    * the caller must install ReEnter / {@link Abi#RETURN_POINT} Info (W0.7);
    * {@link Fiber#park} faults loudly when {@code f.next} is missing that.
    */
-  private int parkLocked(Fiber f, ArrayDeque<Waiter> q, String traceLine) {
+  private int parkLocked(Fiber f, ArrayDeque<Waiter> q, boolean reader, String traceLine) {
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.MVAR,
@@ -284,10 +263,12 @@ public final class MVar implements Blocker {
             f,
             nextEdge.getAndIncrement());
     linkingInto = q;
+    linkingReader = reader;
     try {
       Fiber.park(f, this, edge);
     } finally {
       linkingInto = null;
+      linkingReader = false;
     }
     trace.add(traceLine);
     if (f.state != FiberState.BLOCKED) {
@@ -297,16 +278,6 @@ public final class MVar implements Blocker {
       f.scheduler.block(f);
     }
     return Abi.BLOCK;
-  }
-
-  /** Caller holds {@link RtsLock#LOCK}. */
-  private void wakeOne(ArrayDeque<Waiter> q, Object v) {
-    Waiter w = q.pollFirst();
-    if (w == null) {
-      return;
-    }
-    postHandOff(w, v);
-    trace.add("mvar-wake");
   }
 
   /** Caller holds {@link RtsLock#LOCK}. */
