@@ -171,7 +171,9 @@ NORMATIVE_DOCS = {
     # 2026-09-22: ADR 0014 parallel module work (operator D9), accepted at W0.1.
     # W0.1 correcting commit: parallel_with + interface_freeze_ref prose. Was d9d0e77e843c99da.
     "docs/adr/0014-parallel-module-work.md": "ea06f0a91d9c8faf",
-    "docs/architecture/COMPATIBILITY-CONTRACT.md": "ee07156682438690",
+    # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
+    # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "e446fceed0aeb754",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
     "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",
