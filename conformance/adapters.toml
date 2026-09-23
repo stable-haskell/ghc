@@ -3,6 +3,8 @@
 # copying sources or editing oracle/*/expected (INV-TEST-001).
 # observes = ["value"] is intentional: these programs print integers and cannot
 # honestly claim sharing/exception observation (TI-8 / TI-5).
+# RTS flavour: adapters inherit rts = "threaded" (default); the capture tool
+# always links with -threaded (OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23).
 
 [[adapter]]
 feature = "strict"

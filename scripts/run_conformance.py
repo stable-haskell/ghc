@@ -26,7 +26,9 @@ explicitly allowed — adapter roots are protected and refuse writes) plus a
 transcript beside the case. Expected oracle trees under ``oracle/*/expected``
 are never overwritten. Capture runs the same admission as ``--validate``
 before any write (C6-1). Transcripts record the **real** build argv and run
-exit code (C6D-2).
+exit code (C6D-2). Every oracle binary is linked with ``-threaded``; the
+transcript records ``rts`` (must be ``threaded``) and any declared
+``runtime_flags`` (OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23).
 """
 from __future__ import annotations
 
@@ -74,12 +76,29 @@ class NativeCapture:
 
 def native_capture(case: lib.Case, level: str) -> NativeCapture:
     """Compile with the pinned oracle GHC and run the binary under the sandbox."""
+    if case.rts not in lib.RTS_ALLOWED:
+        raise lib.ConformanceError(
+            f"{case.case_id}: rts={case.rts!r} refused at capture; only "
+            f"{sorted(lib.RTS_ALLOWED)} admitted "
+            f"(OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23)"
+        )
     work = lib.outside_tempdir(prefix="conf-run-")
     try:
         for src in case.hs_sources():
             shutil.copy(src, work / src.name)
         ghc = lib.oracle_ghc(ROOT)
-        build_argv = [str(ghc), "--make", level, "-outputdir", "out", "-o", "prog", "Main.hs"]
+        # Threaded RTS only: every oracle binary is linked with -threaded.
+        build_argv = [
+            str(ghc),
+            "--make",
+            level,
+            "-threaded",
+            "-outputdir",
+            "out",
+            "-o",
+            "prog",
+            "Main.hs",
+        ]
         build = procgroup.run(
             build_argv,
             cwd=work,
@@ -94,6 +113,8 @@ def native_capture(case: lib.Case, level: str) -> NativeCapture:
         run_argv = [str(prog)]
         if case.args != "":
             run_argv.append(case.args)
+        if case.runtime_flags:
+            run_argv.extend(case.runtime_flags)
         record = jvm_sandbox.launch(
             run_argv,
             readable=jvm_sandbox.native_inputs(prog),
@@ -199,6 +220,8 @@ def write_transcript(
         "level": level,
         "mode": mode,
         "oracle_mode": case.oracle_mode,
+        "rts": case.rts,
+        "runtime_flags": list(case.runtime_flags),
         "args": case.args,
         "command": list(command),
         "exit_code": int(exit_code),
@@ -254,7 +277,11 @@ def protected_expected(case: lib.Case) -> bool:
 def cmd_list(cases: list[lib.Case]) -> int:
     for case in cases:
         origin = f"adapter:{case.adapter}" if case.adapter else "native"
-        print(f"{case.case_id}\t{origin}\tobserves={','.join(case.observes)}\tmode={case.oracle_mode}")
+        flags = ",".join(case.runtime_flags) if case.runtime_flags else "-"
+        print(
+            f"{case.case_id}\t{origin}\tobserves={','.join(case.observes)}\t"
+            f"mode={case.oracle_mode}\trts={case.rts}\truntime_flags={flags}"
+        )
     print(f"# {len(cases)} cases", file=sys.stderr)
     return 0
 

@@ -25,6 +25,156 @@ def load_module(name: str, path: Path):
     return module
 
 
+class RtsFlavourTests(unittest.TestCase):
+    """W1.RO-RTS: threaded-only oracle flavour (OPERATOR-DECISION 2026-09-23)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.lib = load_module("conformance_lib", SCRIPTS / "conformance_lib.py")
+        cls.runner = load_module("run_conformance", SCRIPTS / "run_conformance.py")
+
+    def _write_case(self, root: Path, name: str, toml_extra: str = "") -> Path:
+        case_dir = root / "conformance" / "harness" / name
+        case_dir.mkdir(parents=True)
+        (case_dir / "TEST.toml").write_text(
+            'owner_goal = "w0.6"\nopt_levels = ["-O0"]\nargs = "1"\n'
+            'timeout_s = 60\noracle_mode = "stdout"\nobserves = ["value"]\n'
+            + toml_extra,
+            encoding="utf-8",
+        )
+        (case_dir / "Main.hs").write_text(
+            "module Main where\nmain = print (1 :: Int)\n",
+            encoding="utf-8",
+        )
+        return case_dir
+
+    def test_default_rts_is_threaded(self) -> None:
+        case_dir = ROOT / "conformance" / "harness" / "ValuePrint"
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.assertEqual(case.rts, "threaded")
+        self.assertEqual(case.runtime_flags, ())
+
+    def test_non_threaded_rts_refused_at_validate(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-refuse-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(Path(tmp.name), "VanillaRts", 'rts = "vanilla"\n')
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.assertEqual(case.rts, "vanilla")
+        errors = self.lib.validate_cases([case])
+        self.assertTrue(errors)
+        self.assertTrue(any("rts=" in e and "vanilla" in e for e in errors))
+        self.assertTrue(any("threaded" in e for e in errors))
+
+    def test_non_threaded_rts_refused_at_capture(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-cap-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(Path(tmp.name), "NonThreadedCap", 'rts = "nonthreaded"\n')
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.runner.native_capture(case, "-O0")
+        self.assertIn("nonthreaded", str(ctx.exception))
+
+    def test_runtime_flags_parsed_for_later_bound_thread_cases(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-flags-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "WithN",
+            'rts = "threaded"\nruntime_flags = ["+RTS", "-N", "-RTS"]\n',
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.assertEqual(case.rts, "threaded")
+        self.assertEqual(case.runtime_flags, ("+RTS", "-N", "-RTS"))
+        errors = self.lib.validate_cases([case])
+        self.assertEqual(errors, [])
+
+    def test_transcript_records_rts_and_runtime_flags(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-tx-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "TxRts",
+            'rts = "threaded"\nruntime_flags = ["+RTS", "-N1", "-RTS"]\n',
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        payload = b"1\n"
+        real_argv = [
+            "/nix/store/fake/bin/ghc",
+            "--make",
+            "-O0",
+            "-threaded",
+            "-outputdir",
+            "out",
+            "-o",
+            "prog",
+            "Main.hs",
+        ]
+
+        def fake_prov(c, level):
+            cap = self.runner.NativeCapture(
+                build_argv=real_argv,
+                build_rc=0,
+                run_argv=["./prog", "1", "+RTS", "-N1", "-RTS"],
+                run_rc=0,
+                stdout=payload,
+                stderr=b"",
+            )
+            return payload, cap
+
+        with mock.patch.object(self.runner, "capture_with_provenance", fake_prov):
+            with mock.patch.object(self.runner.subprocess, "run") as run_mock:
+                run_mock.return_value = mock.Mock(stdout="9.14.1\n", returncode=0)
+                rc = self.runner.cmd_capture([case], jobs=1)
+        self.assertEqual(rc, 0)
+        import json
+
+        record = json.loads((case_dir / "transcripts" / "TxRts-O0.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["rts"], "threaded")
+        self.assertEqual(record["runtime_flags"], ["+RTS", "-N1", "-RTS"])
+        self.assertIn("-threaded", record["command"])
+
+    def test_build_argv_includes_threaded(self) -> None:
+        """Capture tool always inserts -threaded for admitted cases."""
+        case_dir = ROOT / "conformance" / "harness" / "ValuePrint"
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        seen: list[list[str]] = []
+
+        class FakeBuild:
+            returncode = 0
+            stderr = ""
+
+        class FakeRecord:
+            ended = None
+            status = 0
+            stdout = b"42\n"
+            stderr = b""
+
+        def fake_run(argv, **kwargs):
+            seen.append(list(argv))
+            return FakeBuild()
+
+        with mock.patch.object(self.runner.procgroup, "run", fake_run):
+            with mock.patch.object(self.runner.jvm_sandbox, "launch", return_value=FakeRecord()):
+                with mock.patch.object(self.runner.lib, "oracle_ghc", return_value=Path("/nix/store/fake/bin/ghc")):
+                    with mock.patch.object(self.runner.shutil, "copy"):
+                        with mock.patch.object(
+                            self.runner.lib,
+                            "outside_tempdir",
+                            return_value=Path(tempfile.mkdtemp(prefix="conf-thr-", dir="/tmp")),
+                        ) as work_mock:
+                            work = work_mock.return_value
+                            (work / "prog").write_bytes(b"")
+                            try:
+                                cap = self.runner.native_capture(case, "-O0")
+                            finally:
+                                import shutil as _sh
+
+                                _sh.rmtree(work, ignore_errors=True)
+        self.assertTrue(seen)
+        self.assertIn("-threaded", seen[0])
+        self.assertIn("-threaded", cap.build_argv)
+
+
 class ObservesRefusalTests(unittest.TestCase):
     """A case that declares sharing without evidence must be refused."""
 

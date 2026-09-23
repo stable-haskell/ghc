@@ -35,6 +35,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFORMANCE_ROOT = ROOT / "conformance"
 ADAPTERS_PATH = CONFORMANCE_ROOT / "adapters.toml"
 LEVELS_DEFAULT = ("-O0", "-O1")
+# Operator decision 2026-09-23: differential oracle is GHC threaded RTS only.
+RTS_THREADED = "threaded"
+RTS_ALLOWED = frozenset({RTS_THREADED})
 ARGS_RE = re.compile(r"-?(0|[1-9][0-9]*)")
 INT64 = (-(2 ** 63), 2 ** 63 - 1)
 PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
@@ -126,6 +129,14 @@ class Case:
     # JVM differential entry (Module.name). When set, --check-jvm builds all
     # *.hs except Main.hs via ghc_jvm and runs this Int# entry.
     jvm_entry: str | None = None
+    # Oracle RTS flavour (W1.RO-RTS / OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23).
+    # Default and only admitted value is "threaded". Other flavours are refused
+    # at validate; capture always links with -threaded.
+    rts: str = RTS_THREADED
+    # Extra argv after the program path / case.args when running the oracle
+    # binary (e.g. ["+RTS", "-N", "-RTS"]). Empty unless the case declares them.
+    # BoundThread* / registerDelay cases may return under threaded via this.
+    runtime_flags: tuple[str, ...] = ()
 
     @property
     def case_id(self) -> str:
@@ -398,9 +409,33 @@ def cases_from_adapter(spec: AdapterSpec, root: Path = ROOT) -> list[Case]:
                 owner_goal=spec.owner_goal,
                 adapter=spec.oracle_goal,
                 category=cat,
+                rts=RTS_THREADED,
+                runtime_flags=(),
             )
         )
     return cases
+
+
+def parse_rts_field(data: dict[str, Any], _case_label: str) -> str:
+    """Read rts; default threaded. Non-threaded values are refused at validate."""
+    raw = data.get("rts", RTS_THREADED)
+    return str(raw).strip() if raw is not None else RTS_THREADED
+
+
+def parse_runtime_flags(data: dict[str, Any], case_label: str) -> tuple[str, ...]:
+    """Optional post-program argv (e.g. +RTS -N -RTS). Declared only when needed."""
+    raw = data.get("runtime_flags", data.get("rts_flags", []))
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        raise ConformanceError(
+            f"{case_label}: runtime_flags must be a TOML array of strings, not a string"
+        )
+    flags = tuple(str(x) for x in raw)
+    for flag in flags:
+        if flag == "" or "\x00" in flag:
+            raise ConformanceError(f"{case_label}: invalid runtime_flags entry {flag!r}")
+    return flags
 
 
 def parse_test_toml(case_dir: Path, feature: str) -> Case:
@@ -408,6 +443,7 @@ def parse_test_toml(case_dir: Path, feature: str) -> Case:
     if not toml_path.is_file():
         raise ConformanceError(f"missing TEST.toml in {case_dir}")
     data = load_toml(toml_path)
+    label = f"{feature}/{case_dir.name}"
     source_rel = data.get("source_dir")
     source_dir = (ROOT / source_rel).resolve() if source_rel else case_dir
     expected_rel = data.get("expected_root")
@@ -417,22 +453,24 @@ def parse_test_toml(case_dir: Path, feature: str) -> Case:
         expected_root = case_dir / "expected"
     observes = data.get("observes")
     if observes is None:
-        raise ConformanceError(f"{feature}/{case_dir.name}: TEST.toml must declare observes = [...]")
+        raise ConformanceError(f"{label}: TEST.toml must declare observes = [...]")
     if isinstance(observes, str):
         observes = [observes]
     levels = data.get("opt_levels", list(LEVELS_DEFAULT))
     args = str(data.get("args", read_args(source_dir)))
     mode = str(data.get("oracle_mode", "stdout"))
     if mode not in ("stdout", "status"):
-        raise ConformanceError(f"{feature}/{case_dir.name}: oracle_mode must be stdout or status")
+        raise ConformanceError(f"{label}: oracle_mode must be stdout or status")
     expected_exit = data.get("expected_exit")
     jvm_entry = data.get("jvm_entry")
     if jvm_entry is not None:
         jvm_entry = str(jvm_entry).strip()
         if not jvm_entry or "." not in jvm_entry:
             raise ConformanceError(
-                f"{feature}/{case_dir.name}: jvm_entry must be Module.name, got {jvm_entry!r}"
+                f"{label}: jvm_entry must be Module.name, got {jvm_entry!r}"
             )
+    rts = parse_rts_field(data, label)
+    runtime_flags = parse_runtime_flags(data, label)
     return Case(
         feature=feature,
         name=case_dir.name,
@@ -449,6 +487,8 @@ def parse_test_toml(case_dir: Path, feature: str) -> Case:
         imported=str(data["imported"]) if "imported" in data else None,
         category=str(data.get("category", "")),
         jvm_entry=jvm_entry,
+        rts=rts,
+        runtime_flags=runtime_flags,
     )
 
 
@@ -514,6 +554,12 @@ def validate_cases(cases: Sequence[Case]) -> list[str]:
             for kind in case.observes:
                 if kind not in OBSERVATION_EVIDENCE:
                     raise ConformanceError(f"{case.case_id}: unknown observation {kind!r}")
+            if case.rts not in RTS_ALLOWED:
+                raise ConformanceError(
+                    f"{case.case_id}: rts={case.rts!r} refused; only "
+                    f"{sorted(RTS_ALLOWED)} admitted "
+                    f"(OPERATOR-DECISION-RTS-FLAVOUR-2026-09-23)"
+                )
             refuse_unobservable(case)
             if case.adapter is None and case.imported is None:
                 if not ARGS_RE.fullmatch(case.args) or not INT64[0] <= int(case.args) <= INT64[1]:

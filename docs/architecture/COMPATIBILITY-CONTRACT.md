@@ -39,6 +39,10 @@ The JVM target supplies a documented answer where GHC exposes implementation det
 
 Target-defined behavior must be deterministic or explicitly state its variability.
 
+#### Out of profile (not tested)
+
+The differential oracle and the JVM RTS profile correspond to GHC's **threaded** RTS (`ghc -threaded`). Behaviour that exists only under the non-threaded RTS (for example `rtsSupportsBoundThreads == False`, or APIs that refuse without `-threaded`) is **target-defined out-of-profile**: it is recorded here so claims stay honest, and it is **not** exercised by the conformance harness. Cases declaring any RTS flavour other than `rts = "threaded"` are refused at validate. Optional `runtime_flags` (for example `+RTS -N -RTS`) may be declared when a threaded case needs them; they are recorded in the capture transcript.
+
 ### Implementation-dependent
 
 Behavior may vary between builds/configurations within documented bounds:
