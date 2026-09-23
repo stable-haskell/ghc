@@ -162,10 +162,12 @@ exit status, the phase and a diagnostic substring that includes the reason and,
 wherever the tool reports one, the refused identity. **A case counts only if it
 is refused as `EXPECT` states at both `-O0` and `-O1`.** (2026-09-23: floor
 was 26; W1.10 supported `catch#` / mask* so N05Catch and N05Masking retired as
-negatives — see `oracle/0000/evidence/2026-09-23-w1.10-n05-retired/`. N05Raise
-remains an N05 negative, but its refuse **category** moved from unsupported
-primop to missing `ghc-internal` symbol at link — not a silent reclassify; see
-that README.)
+negatives — see `oracle/0000/evidence/2026-09-23-w1.10-n05-retired/`.
+Operator decision 2026-09-23: **N05Raise** primary `CATEGORY` reclassified
+**N05 → N09** (link/load missing `ghc-internal` identity, not unsupported
+primop). Counted programs: **N05 5→4** (N05Atomic, N05Fork, N05MutVar,
+N05Weak); **N09 2→3** (N09DropIdentity, N09OtherAbi, N05Raise). Both remain
+at or above §7.3 minima (N05≥3, N09≥2). Directory name unchanged.)
 
 Phases and exit statuses, each documented in `USAGE.md` before a case that uses
 it is frozen: driver `build` — `frontend` 1, `validator` 3, `compiler` 4,

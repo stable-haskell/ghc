@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Goal 0005 — acceptance status
 
+
+**2026-09-23 (W1.10-N05 fix / operator decision):** `N05Raise` primary CATEGORY reclassified N05→N09. Counted category sizes: N05 5→4, N09 2→3 (minima still met). Directory name unchanged; EXPECT untouched.
+
 **This file is authoritative** over every other document in this goal. A row is
 not satisfied by source presence or by an agent's report. Freeze:
 `docs/testing/GOAL-0005-FREEZE.md` (pin `91527fbc78717045` since Revision 4,

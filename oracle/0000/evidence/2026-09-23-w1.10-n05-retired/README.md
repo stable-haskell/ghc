@@ -23,20 +23,25 @@ required by the operator decision. Both levels use honest native-GHC capture
 transcripts; cases declare `observes = ["value"]` and are gated by
 `--check-jvm`.
 
-## N05Raise: remains negative; refusal **category** changed
+## N05Raise: remains negative; primary **CATEGORY N05 → N09**
 
-`oracle/0005/corpus/N05Raise` stays a Goal 0005 negative (primary category
-`N05`). It is **not** reclassified as a positive and is **not** silently kept
-under the old refuse reason.
+Operator decision 2026-09-23 (question tool / verdict W1.10-N05): change
+`oracle/0005/corpus/N05Raise/CATEGORY` from `N05` to `N09`. Directory name
+unchanged. Not a positive; not a silent keep under the old refuse reason.
 
-| | Before W1.10 | After W1.10 |
+| | Before W1.10 | After W1.10 / this decision |
 |---|---|---|
 | Phase / status | link / 5 | link / 5 |
-| Diagnostic shape | unsupported primop (`raise# is not supported`) | missing base/`ghc-internal` symbol (link-level) |
-| Current `EXPECT` substring | — | `divZeroException from unit ghc-internal is not in the program` |
+| Primary CATEGORY | N05 (unsupported primop) | **N09** (link/load: missing identity) |
+| Diagnostic shape | unsupported primop (`raise# is not supported`) | missing `ghc-internal` symbol (`divZeroException…`) |
+| Counts | — | **N05 5→4**, **N09 2→3** (both ≥ minima) |
 
-Record: the program still refuses at link, but the refuse reason moved from
-“unsupported primop” to “missing `ghc-internal` definition” once `raise#`
-itself was admitted. See `docs/testing/GOAL-0005-FREEZE.md` §7.3 footnote
-(2026-09-23). Remaining N05 negatives: N05Atomic, N05Fork, N05MutVar, N05Weak,
-N05Raise (≥ 3 required).
+Remaining **N05** counted: N05Atomic, N05Fork, N05MutVar, N05Weak.
+**N09** counted: N09DropIdentity, N09OtherAbi, N05Raise.
+
+## Scope notes (N5-2 / N5-3)
+
+- **N05MaskingObserve** only reads unmasked and inside `maskAsyncExceptions#`;
+  `CatchMask` (stdout fingerprint 210) covers all four masking states.
+- **N05Catch** only shows a non-throwing action through `catch#`;
+  `CatchThrowIO` and `CatchNested` cover the handler path.

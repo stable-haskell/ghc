@@ -224,7 +224,8 @@ NORMATIVE_DOCS = {
     # 2026-09-23: W1.10 retired N05Catch/N05Masking; negative floor 26→25.
     # Was 91527fbc78717045.
     # 2026-09-23: W1.10-N05 N05Raise refuse-category footnote; was 4ff3c717332ddb01.
-    "docs/testing/GOAL-0005-FREEZE.md": "6d23eeec12229e0c",
+    # 2026-09-23: N05Raise CATEGORY N05→N09 (operator); was 6d23eeec12229e0c.
+    "docs/testing/GOAL-0005-FREEZE.md": "25828b8d1769f344",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.
