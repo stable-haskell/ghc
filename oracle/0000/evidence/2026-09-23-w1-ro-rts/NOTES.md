@@ -18,7 +18,10 @@
    `OPTIONS_GHC` linking (which never affected the link step).
 5. Identity re-capture under `-threaded` of corpora that already had expected
    outputs (see `IDENTITY-REPORT.md`). Diffs would be findings; expected files
-   are never silently re-frozen.
+   are never silently re-frozen. RT-2 (integration): the harness pass covered
+   138 of 188 oracle/0005 expected files (P-case `.out` only); the 50 N-case
+   `.status` files, master's exception N05\*, and oracle/0022 (20/20) were
+   re-proved under `-threaded` with commands recorded in the identity logs.
 
 ## W1.RO plan supersession
 

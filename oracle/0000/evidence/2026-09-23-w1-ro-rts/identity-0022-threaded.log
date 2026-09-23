@@ -1,0 +1,44 @@
+GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+CMD_TEMPLATE: /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc --make <level> -threaded -outputdir out -o prog Main.hs
+PROGRAMS=10 EXPECTED_FILES=20
+  expected/S01Lit-O0.out
+  expected/S01Lit-O1.out
+  expected/S02Arith-O0.out
+  expected/S02Arith-O1.out
+  expected/S03Loop-O0.out
+  expected/S03Loop-O1.out
+  expected/S04Deep-O0.out
+  expected/S04Deep-O1.out
+  expected/S05Mutual-O0.out
+  expected/S05Mutual-O1.out
+  expected/S06Tuple-O0.out
+  expected/S06Tuple-O1.out
+  expected/S07Data-O0.out
+  expected/S07Data-O1.out
+  expected/S08Xmod-O0.out
+  expected/S08Xmod-O1.out
+  expected/S09Join-O0.out
+  expected/S09Join-O1.out
+  expected/S10Unused-O0.out
+  expected/S10Unused-O1.out
+S01Lit -O0: same (S01Lit-O0.out)
+S01Lit -O1: same (S01Lit-O1.out)
+S02Arith -O0: same (S02Arith-O0.out)
+S02Arith -O1: same (S02Arith-O1.out)
+S03Loop -O0: same (S03Loop-O0.out)
+S03Loop -O1: same (S03Loop-O1.out)
+S04Deep -O0: same (S04Deep-O0.out)
+S04Deep -O1: same (S04Deep-O1.out)
+S05Mutual -O0: same (S05Mutual-O0.out)
+S05Mutual -O1: same (S05Mutual-O1.out)
+S06Tuple -O0: same (S06Tuple-O0.out)
+S06Tuple -O1: same (S06Tuple-O1.out)
+S07Data -O0: same (S07Data-O0.out)
+S07Data -O1: same (S07Data-O1.out)
+S08Xmod -O0: same (S08Xmod-O0.out)
+S08Xmod -O1: same (S08Xmod-O1.out)
+S09Join -O0: same (S09Join-O0.out)
+S09Join -O1: same (S09Join-O1.out)
+S10Unused -O0: same (S10Unused-O0.out)
+S10Unused -O1: same (S10Unused-O1.out)
+SUMMARY same=20 different=0 of 20
