@@ -1,33 +1,28 @@
-# O2T-4 — MVar value published before FULL
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# O2T-4 / CC-1 — MVar under RtsLock (W1.3)
 
-**WP:** W1.3 MVar (RTS)  
+**WP:** W1.3 MVar (RTS) / fix tip  
 **Base tip (before):** `88714cfa`  
-**Defect:** `tryPut`/`put` published `FULL` via CAS then wrote `value`. A racing
-`tryTake`/`take` could `CAS(FULL→EMPTY)` and CONTINUE with `r[0]==null`.
+**Defect (O2T-4):** unlocked `tryPut`/`put` published `FULL` then wrote `value`; a
+racing `tryTake` could CONTINUE with `r[0]==null`.
 
-## Stated sample
-
-`N=200000` (W1.2 verdict band ~3–13/200000 on a milder probe). This probe
-uses concurrent `tryPut` + spinning `tryTake` and is more sensitive.
-
-FN note: historical ≥3/200000 ⇒ P(miss in one N) ≤ e^{−3} ≈ 0.05; tip requires 0.
-
-## Failing-first (unfixed `MVar` at `88714cfa`)
+## O2T-4 — failing-first (unfixed at `88714cfa`)
 
 ```
 O2T-4 nullContinues=2301/200000 elapsed_ms=218417
 ```
 
-See `before.log`.
+See `before.log`. After fix under `RtsLock`: `0/200000` (see `after.log` /
+`after2.log`). Fix tip gate uses **N=20000** with progress prints (MR-6); under
+the lock, in-lock value-before-FULL store order is **unobservable** to concurrent
+tryTake (same monitor) — the permanent gate is **null-CONTINUE=0**, not a
+store-order litmus (MR-5).
 
-## After fix (value then `STATE.setRelease(FULL)` under `RtsLock`)
+## CC-1 — failing-first (MR-7)
 
-```
-O2T-4 nullContinues=0/200000 elapsed_ms=432267
-O2T-4 nullContinues=0/200000 elapsed_ms=264491   # second run
-```
-
-See `after.log` / `after2.log`.
+N-putter × N-taker value conservation was red at base (reviewer probe / R3-1:
+put to a blocked taker left FULL). Tip + fix tip: permanent
+`nxnTwoCapValueConservation` in `MVarCheck` (two capabilities, real threads).
 
 ## Driver
 

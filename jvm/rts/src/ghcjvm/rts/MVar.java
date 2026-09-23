@@ -83,14 +83,17 @@ public final class MVar implements Blocker {
 
   @Override
   public CancelResult cancel(Fiber fiber, Object token) {
-    // Caller holds RtsLock (applyWake / park paths). Match token identity.
-    if (!unlink(takeQ, fiber, token)
-        && !unlink(putQ, fiber, token)
-        && !unlink(readQ, fiber, token)) {
-      return CancelResult.LOST;
+    // Must hold RtsLock: async delivery (Fiber.clearBlockForAsync) unlinks
+    // without the park/applyWake lock. Reentrant with callers that already hold it.
+    synchronized (RtsLock.LOCK) {
+      if (!unlink(takeQ, fiber, token)
+          && !unlink(putQ, fiber, token)
+          && !unlink(readQ, fiber, token)) {
+        return CancelResult.LOST;
+      }
+      trace.add("mvar-cancel");
+      return CancelResult.REMOVED;
     }
-    trace.add("mvar-cancel");
-    return CancelResult.REMOVED;
   }
 
   private static boolean unlink(ArrayDeque<Waiter> q, Fiber fiber, Object token) {

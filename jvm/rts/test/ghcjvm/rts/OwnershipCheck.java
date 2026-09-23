@@ -75,7 +75,10 @@ public final class OwnershipCheck {
     MVarCheck.OwnershipCheckHarness sink = (name, ok, detail) -> check(name, ok, detail);
     MVarCheck.putHandOffReadersThenTaker(sink);
     MVarCheck.takeRefillLeavesFull(sink);
-    MVarCheck.o2t4ValueBeforeFull(sink);
+    MVarCheck.readerWakeOrderLifo(sink);
+    MVarCheck.cancelTakesRtsLock(sink);
+    MVarCheck.nxnTwoCapValueConservation(sink);
+    MVarCheck.o2t4NoNullContinue(sink);
     return FAILURES.size();
   }
 
