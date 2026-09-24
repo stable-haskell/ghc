@@ -2,12 +2,17 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11041,
+  "file_count": 11046,
   "files": [
     {
       "path": ".envrc",
       "bytes": 48,
       "sha256": "f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b"
+    },
+    {
+      "path": ".githooks/commit-msg",
+      "bytes": 1032,
+      "sha256": "3a7e375af3a527565deeaef5691b82d32da6a35b7fbb922d19e216a581be3b04"
     },
     {
       "path": ".gitignore",
@@ -7118,6 +7123,16 @@
       "path": "oracle/0000/evidence/2026-09-23-w1.gov-pg1/AUTHOR-DATE.md",
       "bytes": 958,
       "sha256": "1275544f1ff553cd7bcefbc3e1faffad2a8359e683233756795f93ceefd217eb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/NOTES.md",
+      "bytes": 833,
+      "sha256": "6b0fda9ac04b8f7556f47c947dc023af1f0cba219e5f503d3463b1e508dd4c77"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt",
+      "bytes": 305,
+      "sha256": "8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -52575,6 +52590,11 @@
       "sha256": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
     },
     {
+      "path": "scripts/pre_integrate_trailer_check.py",
+      "bytes": 2900,
+      "sha256": "184ecb7d1230689a4b80e15946aa164a7382c6dee134bc44a7d4e5bca9a99e63"
+    },
+    {
       "path": "scripts/procgroup.py",
       "bytes": 6216,
       "sha256": "6e739c428eb55771955d64a96c32d6a77ef916ada6406212069ab2d3cfccfbc7"
@@ -53908,6 +53928,11 @@
       "path": "tests/goal0005/test_polymorphic_result.py",
       "bytes": 4957,
       "sha256": "6700b07bef61b4f1823044838e5b96f0118fefbd2c848680a740d0f93f3af3b8"
+    },
+    {
+      "path": "tests/goal0005/test_pre_integrate_trailer_check.py",
+      "bytes": 4231,
+      "sha256": "cd073af2cc5c36b2e687eb5fc1edeec7a9b3c17dde0159dd97b9f27c2998e44d"
     },
     {
       "path": "tests/goal0005/test_r2_counted.py",
