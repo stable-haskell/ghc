@@ -2,8 +2,15 @@
 # R-1 / R-2 — recursive let (thunk↔fun-value, mutual fun-values)
 
 **WP:** R-1/R-2 compiler recursion gaps  
-**Base tip (RED):** `4856e61c`  
-**Programs:** `src/RecMix.hs` (mixed rec thunk + fun-value), `src/RecFun.hs` (mutual escaping fun-values)
+**Base tip (RED):** `4856e61c` (pre-rebase); fix tip rebased onto `6ff6f66a`  
+**Programs:** `src/RecMix.hs` (mixed rec thunk + fun-value), `src/RecFun.hs`
+(mutual escaping fun-values; always-1, not RL-2-discriminating),
+`src/RecFunOdd.hs` (asymmetric mutual fun-values; args 5 → 58)
+
+**Corpus:** `conformance/letrec/` (RecMix, RecFunOdd) +
+`tests/goal0000/test_r1_r2_rec_let.py` (failing-first driver).
+Wrong-sibling mutant: `conformance/mutants/letrec/` (see
+`oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/`).
 
 ## RED (parent, unfixed)
 
@@ -22,10 +29,11 @@ See `red/RecMix-O0.log`, `red/RecFun-O0.log`.
 Both programs build at `-O0` and `-O1` (`green/*-build.log`). JVM run vs native
 oracle match (`compare/*.ok`):
 
-| Program | arg | expected | -O0 | -O1 |
-|---------|-----|----------|-----|-----|
-| RecMix  | 7   | 12       | OK  | OK  |
-| RecFun  | 3   | 1        | OK  | OK  |
+| Program   | arg | expected | -O0 | -O1 |
+|-----------|-----|----------|-----|-----|
+| RecMix    | 7   | 12       | OK  | OK  |
+| RecFun    | 3   | 1        | OK  | OK  |
+| RecFunOdd | 5   | 58       | OK  | OK  (conformance/letrec) |
 
 ## Fix
 
