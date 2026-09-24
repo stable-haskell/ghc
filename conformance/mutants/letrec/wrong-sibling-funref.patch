@@ -1,0 +1,20 @@
+--- a/jvm/compiler/src/ghcjvm/compiler/Codegen.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Codegen.java
+@@ -980,7 +980,16 @@
+         cb.aload(p.slot().slot());
+         cb.getfield(CD_PAP, "refs", CD_OBJECT_ARR);
+         cb.ldc(i);
+-        cb.aload(envLocals.get(refs.get(i).key()).slot());
++        // MUTANT: sibling fun-value refs store this Pap instead of the sibling.
++        Ident ref = refs.get(i);
++        boolean sib = false;
++        for (FunPlan q : plans) {
++          if (q.bind().binder().id().key().equals(ref.key())) {
++            sib = true;
++            break;
++          }
++        }
++        cb.aload(sib ? p.slot().slot() : envLocals.get(ref.key()).slot());
+         cb.aastore();
+       }
+       for (int i = 0; i < reps.size(); i++) {
