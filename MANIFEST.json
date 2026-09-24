@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 10964,
+  "file_count": 11039,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 34671,
-      "sha256": "c8e03bfaed2a04d984061a26fb7d9c366f99291db33d82fe10b41a06c601955a"
+      "bytes": 34720,
+      "sha256": "73e058bc59277b3cb83f31377a9ad9be19a9e8f25456ecce51f44a453b3c7c40"
     },
     {
       "path": "README.md",
@@ -1490,6 +1490,26 @@
       "sha256": "0eb72786d7b348c9abb329fa837968ee2d64b7361982620609bf1f1bee324da3"
     },
     {
+      "path": "conformance/mutants/mutvar/MIN",
+      "bytes": 2,
+      "sha256": "1121cfccd5913f0a63fec40a6ffd44ea64f9dc135c66634ba001d10bcf4302a2"
+    },
+    {
+      "path": "conformance/mutants/mutvar/fail-returns-expect.patch",
+      "bytes": 556,
+      "sha256": "7f51bfde413607297fab96b87d143521b1a2701e96c186b81a9552af1dab2d1d"
+    },
+    {
+      "path": "conformance/mutants/mutvar/old-value-on-success.patch",
+      "bytes": 544,
+      "sha256": "e0f4deab96885a7a0727b4c55fa0942759b131e5b14a47a5486abcfc0926b322"
+    },
+    {
+      "path": "conformance/mutants/mutvar/payload-eq.patch",
+      "bytes": 826,
+      "sha256": "6546fd9d3b8153a854c74cd15ca89d5b7805967792ad1ddf4047a8f3a6b141fe"
+    },
+    {
       "path": "conformance/mutants/numeric/MIN",
       "bytes": 2,
       "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
@@ -1498,6 +1518,146 @@
       "path": "conformance/mutants/numeric/quotrem-swap-results.patch",
       "bytes": 797,
       "sha256": "4c60b72d4896ab54bebb3ea8f7cadacbb89f3cd7838e648ab3d381d7b8974fa6"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/Main.hs",
+      "bytes": 745,
+      "sha256": "83d4213286d7ea6428b3e74e25be249efec5f7d33478877cb4e626bf1e1782d6"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/MutVarCas.hs",
+      "bytes": 842,
+      "sha256": "8753487f1bf5dc0180c2ca6243434faceb6e951ded257d5ab8abacf4c330741c"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/TEST.toml",
+      "bytes": 187,
+      "sha256": "9d58c264f52e84e7181fd9a7a75aaca3335bd4c33e93fdc279543c5ee5b791e6"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/expected/MutVarCas-O0.out",
+      "bytes": 5,
+      "sha256": "1e87641792a695c3f94115db43757bf620755361e4e62e9bddc8114b0866f03c"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/expected/MutVarCas-O1.out",
+      "bytes": 5,
+      "sha256": "1e87641792a695c3f94115db43757bf620755361e4e62e9bddc8114b0866f03c"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/transcripts/MutVarCas-O0.json",
+      "bytes": 858,
+      "sha256": "2d477d09f46122a24799a9bf6cb1e833bce70a0dc616811ba67682368fcce68b"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCas/transcripts/MutVarCas-O1.json",
+      "bytes": 858,
+      "sha256": "4543d43a5bbdd8122fb00abcaba1fdaae77b0fa17a0398d63125c7fb3e08958c"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/Main.hs",
+      "bytes": 1667,
+      "sha256": "0033beaf6dcc7938da6d0553b5175f6310fc9bc484c99b076495db8942ab85a3"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/MutVarCasDistinct.hs",
+      "bytes": 1601,
+      "sha256": "b37c299e944e0b0d628155189b3bd6aeb1fad253af696e35b57e098b12714768"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/TEST.toml",
+      "bytes": 195,
+      "sha256": "f0aeb0e0a2e66542443a1146f378f8b83c63316ac6cc7458cd44b2402779f371"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/expected/MutVarCasDistinct-O0.out",
+      "bytes": 5,
+      "sha256": "b126b4067385ab59ebe64117457a46419c44f946ad4166020e165b5ee0ffc9d2"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/expected/MutVarCasDistinct-O1.out",
+      "bytes": 5,
+      "sha256": "b126b4067385ab59ebe64117457a46419c44f946ad4166020e165b5ee0ffc9d2"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/transcripts/MutVarCasDistinct-O0.json",
+      "bytes": 882,
+      "sha256": "8e9156c8f979fcbd51821bb3aeb0fe00ecfa610b3893360050a08dbb2ee55bb6"
+    },
+    {
+      "path": "conformance/mutvar/MutVarCasDistinct/transcripts/MutVarCasDistinct-O1.json",
+      "bytes": 882,
+      "sha256": "a867e27c7b8b8a241fec090950cbe969e4f623260fd79ff93e0a55920f95df15"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/Main.hs",
+      "bytes": 314,
+      "sha256": "de7566b4be944a74855c59511e81b7b8dd567e7b458770dafe2075c2b7c1bd31"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/MutVarRW.hs",
+      "bytes": 516,
+      "sha256": "36690d07e801b3ab30615a39ce54063cf34f613fb7c35c05509051bdbb7e06fa"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/TEST.toml",
+      "bytes": 186,
+      "sha256": "665dd019640a5190b05699c056b7f076fe6e3f71fe8198e90b5cc75822ec3409"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/expected/MutVarRW-O0.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/expected/MutVarRW-O1.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/transcripts/MutVarRW-O0.json",
+      "bytes": 855,
+      "sha256": "a9732474d72d929f1d8007fdf0a295341e491651323c218e432f790a2bea7864"
+    },
+    {
+      "path": "conformance/mutvar/MutVarRW/transcripts/MutVarRW-O1.json",
+      "bytes": 855,
+      "sha256": "059f1fc0f774ae0f46454c7d3abf1c7de7e4e9ea249d8be6aa116d9abaefb7a2"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/Main.hs",
+      "bytes": 540,
+      "sha256": "80d5e8f2ec0bd199787195cc5b46cbc3aa3afce610c377ef471afff23e5ed660"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/MutVarSame.hs",
+      "bytes": 633,
+      "sha256": "fd114f213803e541e54d7a55ec611895ad91739bc81f051adae3a1bebae050de"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/TEST.toml",
+      "bytes": 188,
+      "sha256": "1a827a03f6b24f8dc4b385f41fd72341bdadeabf00b7d87b2a9846c069ea4e59"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/expected/MutVarSame-O0.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/expected/MutVarSame-O1.out",
+      "bytes": 3,
+      "sha256": "917df3320d778ddbaa5c5c7742bc4046bf803c36ed2b050f30844ed206783469"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/transcripts/MutVarSame-O0.json",
+      "bytes": 861,
+      "sha256": "94ef76614a1794bbe6c1ff1adf9991aa47f7bc9a1abce102431c3cc3774b2040"
+    },
+    {
+      "path": "conformance/mutvar/MutVarSame/transcripts/MutVarSame-O1.json",
+      "bytes": 861,
+      "sha256": "d102135bccc804c5809cca8b91faecdd850b79f2a04f028fcf1d3b511d1bd4f6"
     },
     {
       "path": "conformance/numeric/Int16Mul/Int16Mul.hs",
@@ -3516,8 +3676,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
-      "bytes": 73879,
-      "sha256": "67e93e0c09a6b327a8983842b04b071b7972e31e0036e961760ec69dbfa2a02d"
+      "bytes": 78472,
+      "sha256": "67d2341fcae7fe7ce2bb2dbd71114582f8114883f65dc49a1805f690b9d30fc2"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
@@ -3526,8 +3686,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 45812,
-      "sha256": "8bbc4328082d769b680dab2385148e4392b783c990a781da3c4fef23b6363815"
+      "bytes": 47829,
+      "sha256": "0cce150affdef6c275ce74f5745effe05f3eea50872252969facad26a50d53e5"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -3681,8 +3841,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 8982,
-      "sha256": "ea65b2305118ecb2b2da7bc84110d6141ce0564853d9e3b3f01ba9b88cff406d"
+      "bytes": 9009,
+      "sha256": "c6e6d983272d57193daadf3a99c4971454ca67cbdc291804ff100899ae333f2b"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
@@ -3736,8 +3896,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MutVar.java",
-      "bytes": 836,
-      "sha256": "a51dd8612c54a71f28edb754514c2da502c168990d9100910f7188546a8dd7bc"
+      "bytes": 1303,
+      "sha256": "317cf9f6fa7d0e266cb31f3db7649159259bfed65264a0af4fe1dbda3c2fc631"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/NativeSegment.java",
@@ -3946,8 +4106,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 41813,
-      "sha256": "4034ef523ac7dc9b5a1117a9e26e963db989c96e7a21e053f08db4e818514593"
+      "bytes": 42004,
+      "sha256": "38e072c88b39971d3f5f163132c4d9673c6f288a0906146cee95c2a59781f806"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -4980,6 +5140,26 @@
       "sha256": "d88bc10de4e1c4d7499970c2f970bf9055c73407572e0a302e3c56e5238572f5"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-23-w1.1-r3-gate-integrate/RECORD.md",
+      "bytes": 1354,
+      "sha256": "516422c88f710e96e2c2384aa64f0d56f294888810413d0330bdf8b304df99f6"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.1-r3-gate-integrate/gate.out",
+      "bytes": 10,
+      "sha256": "1e16a57698798566b2d6875af9cdaea4fd2b9660caa94158059fbf76f6e24327"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.1-r3-gate-integrate/rts-test-build.out",
+      "bytes": 2529,
+      "sha256": "87a66e73016e8508722d8272b61caa5f1959df642ac661e145059dac3efb5f27"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.1-r3-gate-integrate/rts-wait-litmus.out",
+      "bytes": 9798,
+      "sha256": "ce853fc4e077adef93e81ae986b512de1e960829a528e8e029470426c9226ede"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-23-w1.1-r3-gate-mutations/M1-drain-noop.log",
       "bytes": 13201,
       "sha256": "6c98de19de0e4df48321f01b463371e2a1b992fe427e041c4876ade893a0cf46"
@@ -5248,6 +5428,201 @@
       "path": "oracle/0000/evidence/2026-09-23-w1.10-r3/MUTATION-X10R-2.md",
       "bytes": 1046,
       "sha256": "7283bb79734b2689b53304d6acff41325c50bc45a4ce2441f0a6557f9342e2a0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/CompilerAbiCheck.log",
+      "bytes": 17016,
+      "sha256": "ee500f7fb9db3017ff52d5c929edd7219b78e045fe8094156bd72ad1b99caf5a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/GATES.txt",
+      "bytes": 308,
+      "sha256": "7dbb287b3e3e2ffaf461801dcbc26ee1ea4736e6f1e8dec25f040086be8bd23e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/RESOLUTION.md",
+      "bytes": 1280,
+      "sha256": "c0117f19ad7ff68cc1a34391af66fd99d85b254e0d0f77d46e295997c6b4ee7f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/build-fast.out",
+      "bytes": 147,
+      "sha256": "62ab519d1a2833af729e880e53b69bfc24529c4caf0e811249f53e448b7c5e09"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/check_primops.log",
+      "bytes": 186,
+      "sha256": "e74611cb7aead4c72547bf74ef1fc67ff37af042cc2e51ed07000e83c48b5564"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conflict-resolution.diff",
+      "bytes": 15348,
+      "sha256": "488bc9422f131aadf813282acee1d48941cc7539c1bb98a029de319e3720eb50"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-check.log",
+      "bytes": 50915,
+      "sha256": "d56ea09404cb47a664ffbd0ad2f92f86640e0c15b6831cb4abc450a29da80c09"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-mutation-check-full.log",
+      "bytes": 2909,
+      "sha256": "2c239fd1ab77bb126eec9d1de03d26bd17ee8309d059814a207124846067de71"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump.out",
+      "bytes": 105,
+      "sha256": "48a993b84d930714495e1c1a7392434ffa89612d40aaa8bfa8c1e46d1eda0014"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/abi.txt",
+      "bytes": 19,
+      "sha256": "a5fc73c5e8362475931755a059c6d9cd5e954947378bac1a979783c916149f6a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/digest.txt",
+      "bytes": 65,
+      "sha256": "03c6c4119fa04e92221491b8a754a502056c077174dc034f699441fc5bb327df"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/names.txt",
+      "bytes": 5135,
+      "sha256": "f030d7e72b8fc4d959e4437c453b01a2cfc79a4332932741f30ac19d205bd8d9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/specs.tsv",
+      "bytes": 6603,
+      "sha256": "5e958b70bc4fb015b056957a1765d792e334ada68342467ebf37e5e18fdd7b7e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/frontend-jvm.out",
+      "bytes": 223,
+      "sha256": "803581f7bff4d30fc1aa3df93a9efd5d3b4ba91d1243dd418d5b823db98301c4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/generate_primops.out",
+      "bytes": 112,
+      "sha256": "af7512ef81b91aa3dc08821d5f8dad02852bbcb1dda7704ae09b137309843866"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/jvm.out",
+      "bytes": 6087,
+      "sha256": "ef76f67d476d6f03417c420dfaa70bdbf5938962c028ffed7fb66aa4f61fe7ee"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/test_primop_table.log",
+      "bytes": 3782,
+      "sha256": "66de87e61b942188bd1ab06a471f647d2e56c0b3fe10dbb867cdc84c5b2b2964"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/CompilerAbiCheck.log",
+      "bytes": 7064,
+      "sha256": "a449db3bd353842a96f6c2e7f2a2f4a6a069225e57cf451fef698ca03283c63e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/README.md",
+      "bytes": 2705,
+      "sha256": "cae8778cda7046ea12ff4bbfbf72e80e90397a70f70ec78a5958633ac216b36b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__cas-ignore-expected.log",
+      "bytes": 10446,
+      "sha256": "a178d9912134ab82f187054844cc8e1cd9f78a7914847eb56b743fc8d5590886"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__cas-ignore-expected.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__casArr-fail-returns-expected.log",
+      "bytes": 10459,
+      "sha256": "21e60d6b5854e61017e3ca49682798b3a9decfad449197860ebec4d0582cc04f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__casArr-fail-returns-expected.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__collapse-indices.log",
+      "bytes": 10489,
+      "sha256": "dd8cb4e594c67ac670fab5c2e90b280edefc03fb5c4575ef20ece17f19364a68"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__collapse-indices.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__copyTo-forward-overlap.log",
+      "bytes": 10449,
+      "sha256": "5a4c169419bf6abfc21556efc280da79be6b4890334fa8abbd143dc345b7284b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/array__copyTo-forward-overlap.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/check-jvm-green.log",
+      "bytes": 29660,
+      "sha256": "3a7280b1ae217cc2189a5f6a0255e61d68d46a98996d9e0db5b1b3d73a352665"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/conformance-mutation-check-full.log",
+      "bytes": 736,
+      "sha256": "6679d35e46beeed46fa59e49b9b8d6659db13d6ce53a0776bbc01d5fa5eeb3fc"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/conformance-mutation-check-mutvar.log",
+      "bytes": 295,
+      "sha256": "de539d0b302e509f0e2cb512804b97e2f6031d2d0ba768b0d56bb6c42fa6f499"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/conformance-mutation-check.log",
+      "bytes": 295,
+      "sha256": "de539d0b302e509f0e2cb512804b97e2f6031d2d0ba768b0d56bb6c42fa6f499"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__fail-returns-expect.log",
+      "bytes": 6468,
+      "sha256": "14da95f9ffaa57af66efa89144f8ea55b6e24c6a4a0375612b2dc314b3bbb229"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__fail-returns-expect.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__old-value-on-success.log",
+      "bytes": 6483,
+      "sha256": "82ce38b20312471bda3e24e74328c0c6a90d18d7f98fa4e7b5aa7607fc3d0c41"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__old-value-on-success.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__payload-eq.log",
+      "bytes": 6467,
+      "sha256": "26ac74be0ccf0d92cda25d7d146cc52d04f21a5a897cd682db9e1818d4ffbf06"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/mutvar__payload-eq.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/numeric__quotrem-swap-results.log",
+      "bytes": 4782,
+      "sha256": "8bed4cfe6d1881bdf193f46d37109df31eef8949c3d3a587d15d07897e1a2c16"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-w1.11-mutvar-r3-recut/numeric__quotrem-swap-results.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.12-array-r3/GATES.txt",
@@ -51822,7 +52197,7 @@
     {
       "path": "primops/README.md",
       "bytes": 3229,
-      "sha256": "58b66d78e353272752f8499294517b7042d82bb881444cfdfff4c54c93ea49eb"
+      "sha256": "f84bbb60ddee6ad006c9db7f3f21164e0fed3c625864b051723352a91c4eed44"
     },
     {
       "path": "primops/generated/SOURCE_SHA256",
@@ -51831,48 +52206,48 @@
     },
     {
       "path": "primops/generated/compiler-stubs/RefusingPrimopTable.java",
-      "bytes": 75621,
-      "sha256": "97051aa05d007062de649ba6176786b3acea7017dbfcb7ae66cc257c57875a1c"
+      "bytes": 74636,
+      "sha256": "b03c6d8f82e768dd3b68ccd0c5d726bae2eb6c2ee838fe2c501af8ce121fc72a"
     },
     {
       "path": "primops/generated/doc-rows.md",
       "bytes": 87236,
-      "sha256": "0fef8e599d26462c399714ac7b33b0cdeb2c172c9af3388969011b52672b2548"
+      "sha256": "19b4f7dcb3bc8a0d97a04dd901b14b390c40bec24e028b10cb292434d5ba7a19"
     },
     {
       "path": "primops/generated/rts-stubs/RefusingPrimopRts.java",
-      "bytes": 12684,
-      "sha256": "488593ccbcda137ab232779b8f5c34ece1ed92544a621601fef9ad1596275d56"
+      "bytes": 12542,
+      "sha256": "fe7df0fb114e166889726204082982df3f2fb538c4b3e58778af2af1ec95a796"
     },
     {
       "path": "primops/generated/table.jsonl",
-      "bytes": 282194,
-      "sha256": "4a76923234cea5b4db460dc07a5a5a6a29740cc676a87c24538ae1af284d45b4"
+      "bytes": 282189,
+      "sha256": "543d1293b5bde56dcdc54b056a16009ddba4a9e09a3107fa7e3f4bc37c520730"
     },
     {
       "path": "primops/generated/table.meta.json",
       "bytes": 187,
-      "sha256": "2331b6d85289fc16936ca785e53a432e529ec0180b5c94c728923e208aba0759"
+      "sha256": "af747bed824ed6228e4be7dd9cb3a848f4739274734462803a63657f80478baf"
     },
     {
       "path": "primops/generated/table.tsv",
-      "bytes": 133168,
-      "sha256": "fe9fad8727c4a83dccea362a568c7166055edd42f25fd24e8d54c40f16f8f845"
+      "bytes": 133163,
+      "sha256": "1ddb915ac354512f5f21238a6bb8aeb988c099f5e7ee5590022c0c897054e7f0"
     },
     {
       "path": "primops/generated/test-skeletons/test_unimplemented_primop_skeletons.py",
-      "bytes": 93703,
-      "sha256": "167ff2ee6788688b6a208a2678a56583869ff9762e025d28aee295212b43e552"
+      "bytes": 92567,
+      "sha256": "72d6b2fa4941f0a73cd5e22b58b615723e0f5558f9f42c9a8cb4e5100a5ea637"
     },
     {
       "path": "primops/implemented-names.txt",
-      "bytes": 5063,
-      "sha256": "7bb296953a34d1ea55c5cc937fb603d8dd1a65cc785c051f35d67fe12a5225d3"
+      "bytes": 5135,
+      "sha256": "f030d7e72b8fc4d959e4437c453b01a2cfc79a4332932741f30ac19d205bd8d9"
     },
     {
       "path": "primops/implemented-specs.tsv",
-      "bytes": 6511,
-      "sha256": "f0aed028a7c3d3e4d1978bfa14bab0df1a5e22d3f07c0367acef8f141eda1bd0"
+      "bytes": 6603,
+      "sha256": "5e958b70bc4fb015b056957a1765d792e334ada68342467ebf37e5e18fdd7b7e"
     },
     {
       "path": "primops/target_defined.json",
@@ -52101,8 +52476,8 @@
     },
     {
       "path": "scripts/generate_primops.py",
-      "bytes": 46476,
-      "sha256": "9811659ff0d06e283a2994e09700f7da9918d766e6790e79e44a08acc1694f36"
+      "bytes": 46477,
+      "sha256": "7e37453f9752d8beff11ed8a1a28bb9cca029ca0cdddbf6469dff265e7c78cbf"
     },
     {
       "path": "scripts/ghc_jvm.py",
@@ -53647,7 +54022,7 @@
     {
       "path": "tests/primops/test_primop_table.py",
       "bytes": 10235,
-      "sha256": "296b4ca8b6169da456bd133d711dd3895be7a64f04f35e5f189b2a060a624ad9"
+      "sha256": "9cd35f963415d5f8d948e385240850ef8ea25dc4c559422e7fc723639bf541cd"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",

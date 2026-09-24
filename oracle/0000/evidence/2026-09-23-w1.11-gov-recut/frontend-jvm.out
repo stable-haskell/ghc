@@ -1,0 +1,3 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/frontend"
+/bin/sh: timeout: command not found
+make: *** [frontend] Error 127

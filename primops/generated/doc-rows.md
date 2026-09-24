@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 362. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
+Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined: 12.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -628,13 +628,13 @@ Rows: 765. Implemented: 362. CanFail: 112. can_fail_warning: 190. Target-defined
 | 619 | `fetchXorWordAddr#` | `Addr#, Word#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 620 | `atomicReadWordAddr#` | `Addr#, State# s` | `State# s, Word#` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
 | 621 | `atomicWriteWordAddr#` | `Addr#, Word#, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | Addr# |
-| 622 | `newMutVar#` | `a_levpoly, State# s` | `State# s, MutVar# s a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 623 | `readMutVar#` | `MutVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 624 | `writeMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Mutable variables |
+| 622 | `newMutVar#` | `a_levpoly, State# s` | `State# s, MutVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
+| 623 | `readMutVar#` | `MutVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
+| 624 | `writeMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 625 | `atomicSwapMutVar#` | `MutVar# s a_levpoly, a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
 | 626 | `atomicModifyMutVar2#` | `MutVar# s a, (a -> c), State# s` | `State# s, a, c` | N | — | ReadWriteEffect | N | N | Mutable variables |
 | 627 | `atomicModifyMutVar_#` | `MutVar# s a, (a -> a), State# s` | `State# s, a, a` | N | — | ReadWriteEffect | N | N | Mutable variables |
-| 628 | `casMutVar#` | `MutVar# s a_levpoly, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Mutable variables |
+| 628 | `casMutVar#` | `MutVar# s a_levpoly, a_levpoly, a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Mutable variables |
 | 629 | `catch#` | `(State# RealWorld -> (# State# RealWorld, a_reppoly #) ), (b_levpoly -> State# RealWorld -> (# State# RealWorld, a_reppoly #) ), State# RealWorld` | `State# RealWorld, a_reppoly` | N | — | ReadWriteEffect | N | Y | Exceptions |
 | 630 | `raise#` | `a_levpoly` | `b_reppoly` | N | — | ThrowsException | N | Y | Exceptions |
 | 631 | `raiseUnderflow#` | `(# #)` | `b_reppoly` | N | — | ThrowsException | N | N | Exceptions |
@@ -700,7 +700,7 @@ Rows: 765. Implemented: 362. CanFail: 112. can_fail_warning: 190. Target-defined
 | 691 | `compactAdd#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 692 | `compactAddWithSharing#` | `Compact#, a, State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Compact normal form |
 | 693 | `compactSize#` | `Compact#, State# RealWorld` | `State# RealWorld, Word#` | N | — | ReadWriteEffect | N | N | Compact normal form |
-| 694 | `reallyUnsafePtrEquality#` | `a_levpoly, b_levpoly` | `Int#` | Y | DoNotWarnCanFail | CanFail | N | N | Unsafe pointer equality |
+| 694 | `reallyUnsafePtrEquality#` | `a_levpoly, b_levpoly` | `Int#` | Y | DoNotWarnCanFail | CanFail | N | Y | Unsafe pointer equality |
 | 695 | `par#` | `a` | `Int#` | N | — | ReadWriteEffect | N | N | Parallelism |
 | 696 | `spark#` | `a, State# s` | `State# s, a` | N | — | ReadWriteEffect | N | N | Parallelism |
 | 697 | `getSpark#` | `State# s` | `State# s, Int#, a` | N | — | ReadWriteEffect | N | N | Parallelism |

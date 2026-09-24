@@ -1,0 +1,99 @@
+array/ArrayCasIdentity -O0: same (1019)
+array/ArrayCasIdentity -O1: same (1019)
+array/ArrayClone -O0: same (2099)
+array/ArrayClone -O1: same (2099)
+array/ArrayCopyOverlapBwd -O0: same (12344)
+array/ArrayCopyOverlapBwd -O1: same (12344)
+array/ArrayCopyOverlapFwd -O0: DIFFERENT (0)
+array/ArrayCopyOverlapFwd -O1: DIFFERENT (0)
+array/ArrayFreezeVsUnsafe -O0: same (21)
+array/ArrayFreezeVsUnsafe -O1: same (21)
+array/ArrayRW -O0: same (7123)
+array/ArrayRW -O1: same (7123)
+array/SmallArrayRW -O0: same (59)
+array/SmallArrayRW -O1: same (59)
+ghc-jvm-frontend: wrote 1 documents: ArrayCasIdentity
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCasIdentity
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayClone
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayClone
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapBwd
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapBwd
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapFwd
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapFwd
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayFreezeVsUnsafe
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayFreezeVsUnsafe
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayRW
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayRW
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: SmallArrayRW
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: SmallArrayRW
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+### conformance-mutation array/copyTo-forward-overlap -> rc=1 same=12 DIFFERENT=2 RED-ok
+exit=1

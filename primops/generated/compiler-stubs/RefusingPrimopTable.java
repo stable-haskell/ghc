@@ -301,13 +301,9 @@ public final class RefusingPrimopTable {
     m.put("FetchXorAddrOp_Word", new Row("FetchXorAddrOp_Word", "fetchXorWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicReadAddrOp_Word", new Row("AtomicReadAddrOp_Word", "atomicReadWordAddr#", new String[] {"Addr#", "State# s"}, new String[] {"State# s", "Word#"}, false, "ReadWriteEffect", false));
     m.put("AtomicWriteAddrOp_Word", new Row("AtomicWriteAddrOp_Word", "atomicWriteWordAddr#", new String[] {"Addr#", "Word#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("NewMutVarOp", new Row("NewMutVarOp", "newMutVar#", new String[] {"a_levpoly", "State# s"}, new String[] {"State# s", "MutVar# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("ReadMutVarOp", new Row("ReadMutVarOp", "readMutVar#", new String[] {"MutVar# s a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("WriteMutVarOp", new Row("WriteMutVarOp", "writeMutVar#", new String[] {"MutVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("AtomicSwapMutVarOp", new Row("AtomicSwapMutVarOp", "atomicSwapMutVar#", new String[] {"MutVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("AtomicModifyMutVar2Op", new Row("AtomicModifyMutVar2Op", "atomicModifyMutVar2#", new String[] {"MutVar# s a", "(a -> c)", "State# s"}, new String[] {"State# s", "a", "c"}, false, "ReadWriteEffect", false));
     m.put("AtomicModifyMutVar_Op", new Row("AtomicModifyMutVar_Op", "atomicModifyMutVar_#", new String[] {"MutVar# s a", "(a -> a)", "State# s"}, new String[] {"State# s", "a", "a"}, false, "ReadWriteEffect", false));
-    m.put("CasMutVarOp", new Row("CasMutVarOp", "casMutVar#", new String[] {"MutVar# s a_levpoly", "a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s", "Int#", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("RaiseUnderflowOp", new Row("RaiseUnderflowOp", "raiseUnderflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
     m.put("RaiseOverflowOp", new Row("RaiseOverflowOp", "raiseOverflow#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
     m.put("RaiseDivZeroOp", new Row("RaiseDivZeroOp", "raiseDivZero#", new String[] {"(# #)"}, new String[] {"b_reppoly"}, false, "ThrowsException", false));
@@ -366,7 +362,6 @@ public final class RefusingPrimopTable {
     m.put("CompactAdd", new Row("CompactAdd", "compactAdd#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
     m.put("CompactAddWithSharing", new Row("CompactAddWithSharing", "compactAddWithSharing#", new String[] {"Compact#", "a", "State# RealWorld"}, new String[] {"State# RealWorld", "a"}, false, "ReadWriteEffect", false));
     m.put("CompactSize", new Row("CompactSize", "compactSize#", new String[] {"Compact#", "State# RealWorld"}, new String[] {"State# RealWorld", "Word#"}, false, "ReadWriteEffect", false));
-    m.put("ReallyUnsafePtrEqualityOp", new Row("ReallyUnsafePtrEqualityOp", "reallyUnsafePtrEquality#", new String[] {"a_levpoly", "b_levpoly"}, new String[] {"Int#"}, true, "CanFail", false));
     m.put("ParOp", new Row("ParOp", "par#", new String[] {"a"}, new String[] {"Int#"}, false, "ReadWriteEffect", false));
     m.put("SparkOp", new Row("SparkOp", "spark#", new String[] {"a", "State# s"}, new String[] {"State# s", "a"}, false, "ReadWriteEffect", false));
     m.put("GetSparkOp", new Row("GetSparkOp", "getSpark#", new String[] {"State# s"}, new String[] {"State# s", "Int#", "a"}, false, "ReadWriteEffect", false));

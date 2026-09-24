@@ -1,0 +1,92 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut' is dirty
+this derivation will be built:
+  /nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv
+error: Cannot build '/nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut' is dirty
+these 2 derivations will be built:
+  /nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv
+  /nix/store/7nywxmhdyszhx50ksd41saq2s0mdaika-ghc-jvm-compiler-0.1.drv
+error: Cannot build '/nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/7nywxmhdyszhx50ksd41saq2s0mdaika-ghc-jvm-compiler-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/nfl93fc6pmgc07dc0r4d9jjizx76y23b-ghc-jvm-compiler-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+compiler-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut' is dirty
+these 2 derivations will be built:
+  /nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv
+  /nix/store/86ngrx6hgpgw83q93qcglmzw93jwhrh5-ghc-jvm-rts-test-0.1.drv
+error: Cannot build '/nix/store/jddciy5j0mklrcf5qqyk7k0vw43szwan-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/86ngrx6hgpgw83q93qcglmzw93jwhrh5-ghc-jvm-rts-test-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/jkjp215shymqx8yfvbvfscgfsyi03vz1-ghc-jvm-rts-test-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build
+jvm: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/jvm/ghc-jvm-rts.jar /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.11-gov-recut/.build/jvm/ghc-jvm-compiler.jar

@@ -1,0 +1,325 @@
+diff --git a/Makefile b/Makefile
+index dbb0bafb..86d20176 100644
+--- a/Makefile
++++ b/Makefile
+@@ -124,15 +124,15 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
+ 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
+ 	  $(PYTHON) scripts/check_primops.py
+ 
+-conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray validate/census/native; JVM exception+numeric+array+bytearray
++conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray/mutvar validate/census/native; JVM exception+numeric+array+bytearray+mutvar
+ 	@$(PYTHON) -m unittest discover -s tests/conformance -v
+-	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray --no-adapters
+-	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray --no-adapters
+-	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray --no-adapters --jobs 2
++	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar --no-adapters
++	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray,mutvar --no-adapters
++	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray,mutvar --no-adapters --jobs 2
+ 	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
+ 	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
+-	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array+bytearray.
+-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray --no-adapters --jobs 1
++	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array+bytearray+mutvar.
++	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar --no-adapters --jobs 1
+ 
+ # MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
+ array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)
+diff --git a/jvm/compiler/src/ghcjvm/compiler/Primops.java b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+index 447ae8b9..c0352110 100644
+--- a/jvm/compiler/src/ghcjvm/compiler/Primops.java
++++ b/jvm/compiler/src/ghcjvm/compiler/Primops.java
+@@ -123,17 +123,19 @@ public final class Primops {
+    * Frozen Spec inventory pin (Abi.RTS_ABI precedent). Changing any production
+    * row's name, arity, results, or reps requires a freeze-document revision and
+    * a new digest. W1.10 extended the inventory with the exception family
+-   * (reference lanes + {@code State#} void positions).
++   * (reference lanes + {@code State#} void positions). W1.14 is the
++   * governor Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar
++   * / pointer-identity rows.
+    */
+-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.13";
++  public static final String SPEC_ABI = "ghc-jvm-spec-w1.14";
+ 
+   /**
+    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
+    * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
+-   * Array-family registration (W1.12).
++   * W1.14 Spec union (W1.13 ByteArray + W1.11 MutVar).
+    */
+   public static final String SPEC_INVENTORY_DIGEST =
+-      "2d7c50d429618ae8959796d87c2a524e061d190edde69dc6e0a583590734a35e";
++      "d9c0e28c5c216beb7785ce56ac52bd1da3ea20581b7367598cb9628c9cfa52d6";
+ 
+   /** Exception-family primops owned by Goal 0024 / W1.10. */
+   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
+@@ -171,6 +173,15 @@ public final class Primops {
+       "indexArray#",
+       "indexSmallArray#");
+ 
++  /** MutVar + pointer-identity primops owned by Goal 0024 / W1.11. */
++  private static final java.util.Set<String> MUTVAR_FAMILY = java.util.Set.of(
++      "newMutVar#",
++      "readMutVar#",
++      "writeMutVar#",
++      "casMutVar#",
++      "reallyUnsafePtrEquality#");
++
++
+   /** True for the W1.10 exception-family production rows. */
+   public static boolean isExceptionFamily(String name) {
+     return EXCEPTION_FAMILY.contains(name);
+@@ -181,6 +192,11 @@ public final class Primops {
+     return ARRAY_FAMILY.contains(name);
+   }
+ 
++  /** True for the W1.11 MutVar-family production rows. */
++  public static boolean isMutVarFamily(String name) {
++    return MUTVAR_FAMILY.contains(name);
++  }
++
+   /**
+    * Levity/rep-polymorphic argument position (document lane may be any non-void).
+    * Spec still carries a representative {@link Rep#LIFTED} for inventory.
+@@ -193,6 +209,11 @@ public final class Primops {
+       case "newArray#", "newSmallArray#" -> i == 1; // a_levpoly init
+       case "writeArray#", "writeSmallArray#" -> i == 2; // a_levpoly value
+       case "casArray#", "casSmallArray#" -> i == 2 || i == 3; // old/new
++      case "newMutVar#" -> i == 0; // a_levpoly
++      case "readMutVar#" -> false; // MutVar# is UNLIFTED
++      case "writeMutVar#" -> i == 1; // a_levpoly
++      case "casMutVar#" -> i == 1 || i == 2; // old/new a_levpoly
++      case "reallyUnsafePtrEquality#" -> true; // a_levpoly, b_levpoly
+       default -> false;
+     };
+   }
+@@ -209,6 +230,8 @@ public final class Primops {
+       case "readArray#", "readSmallArray#" -> i == 1; // a_levpoly
+       case "casArray#", "casSmallArray#" -> i == 2; // a_levpoly witness
+       case "indexArray#", "indexSmallArray#" -> i == 0; // a_levpoly
++      case "readMutVar#" -> i == 1; // a_levpoly
++      case "casMutVar#" -> i == 2; // a_levpoly witness
+       default -> false;
+     };
+   }
+@@ -782,11 +805,22 @@ public final class Primops {
+     registerArrayFamily();
+     // W1.13 ByteArray# / MutableByteArray# corpus ops (Goal 0011).
+     registerByteArrayFamily();
++    // W1.11 MutVar + pointer identity (governor Spec-union into W1.14).
++    registerMutVarFamily();
+   }
+ 
+   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+   private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
+   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
++  private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
++  private static final MethodTypeDesc MT_MUTVAR_INIT =
++      MethodTypeDesc.of(CD_void, CD_Object);
++  private static final MethodTypeDesc MT_MUTVAR_READ =
++      MethodTypeDesc.of(CD_Object);
++  private static final MethodTypeDesc MT_MUTVAR_WRITE =
++      MethodTypeDesc.of(CD_void, CD_Object);
++  private static final MethodTypeDesc MT_MUTVAR_CAX =
++      MethodTypeDesc.of(CD_Object, CD_Object, CD_Object);
+   private static final MethodTypeDesc MT_HS_EXCEPTION =
+       MethodTypeDesc.of(CD_void, CD_String, CD_Object);
+   private static final MethodTypeDesc MT_RAISE = MethodTypeDesc.of(CD_int, CD_HS_EXCEPTION);
+@@ -2023,4 +2057,86 @@ public final class Primops {
+           cb.invokestatic(CD_BA_OPS, "set", MT_OJJJ_V);
+         }));
+   }
++
++  /**
++   * W1.11 MutVar-family Spec rows. Call shapes match {@code table.jsonl}
++   * under {@code stg_call_arity} (no result-function saturation for this
++   * family). Blocking is not used; RC-2 RETURN_POINT is not required.
++   */
++  private static void registerMutVarFamily() {
++    // newMutVar#: a → State# → (# State#, MutVar# #)
++    SPECS.put("newMutVar#", new Spec(2, 2,
++        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
++          cb.new_(CD_MUTVAR);
++          cb.dup();
++          cb.aload(a[0]);
++          cb.invokespecial(CD_MUTVAR, "<init>", MT_MUTVAR_INIT);
++          cb.astore(r[0]);
++        }));
++
++    // readMutVar#: MutVar# → State# → (# State#, a #)
++    SPECS.put("readMutVar#", new Spec(2, 2,
++        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
++          cb.aload(a[0]);
++          cb.checkcast(CD_MUTVAR);
++          cb.invokevirtual(CD_MUTVAR, "read", MT_MUTVAR_READ);
++          cb.astore(r[0]);
++        }));
++
++    // writeMutVar#: MutVar# → a → State# → State#
++    SPECS.put("writeMutVar#", new Spec(3, 1,
++        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
++          cb.aload(a[0]);
++          cb.checkcast(CD_MUTVAR);
++          cb.aload(a[1]);
++          cb.invokevirtual(CD_MUTVAR, "write", MT_MUTVAR_WRITE);
++        }));
++
++    // casMutVar#: mv → old → new → State# → (# State#, Int#, a #)
++    // GHC: 0# = swapped, 1# = no swap; result a is final cell value.
++    SPECS.put("casMutVar#", new Spec(4, 3,
++        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.LIFTED, Rep.VOID),
++        List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
++          Label ok = cb.newLabel();
++          Label done = cb.newLabel();
++          cb.aload(a[0]);
++          cb.checkcast(CD_MUTVAR);
++          cb.aload(a[1]);
++          cb.aload(a[2]);
++          cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
++          // stack: prev
++          cb.dup(); // prev, prev
++          cb.aload(a[1]); // prev, prev, expect
++          cb.if_acmpeq(ok);
++          // fail: flag=1, result=prev
++          cb.lconst_1();
++          cb.lstore(r[0]);
++          cb.astore(r[1]);
++          cb.goto_(done);
++          cb.labelBinding(ok);
++          // success: flag=0, result=update (final cell value)
++          cb.pop(); // drop prev
++          cb.lconst_0();
++          cb.lstore(r[0]);
++          cb.aload(a[2]);
++          cb.astore(r[1]);
++          cb.labelBinding(done);
++        }));
++
++    // reallyUnsafePtrEquality#: a → b → Int#  (sameMutVar# desugars here)
++    SPECS.put("reallyUnsafePtrEquality#", new Spec(2, 1,
++        List.of(Rep.LIFTED, Rep.LIFTED), List.of(Rep.INT), (cb, a, r) -> {
++          Label yes = cb.newLabel();
++          Label done = cb.newLabel();
++          cb.aload(a[0]);
++          cb.aload(a[1]);
++          cb.if_acmpeq(yes);
++          cb.lconst_0();
++          cb.goto_(done);
++          cb.labelBinding(yes);
++          cb.lconst_1();
++          cb.labelBinding(done);
++          cb.lstore(r[0]);
++        }));
++  }
+ }
+diff --git a/jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java b/jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java
+index 4a082d02..08ee32c8 100644
+--- a/jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java
++++ b/jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java
+@@ -73,6 +73,7 @@ public final class CompilerAbiCheck {
+     a8t2ForeignDoesNotCallPrimopsSpec();
+     exceptionFamilySpecs();
+     arrayFamilySpecs();
++    mutVarFamilyMatchesTable();
+     arrayOutOfIntExact();
+     sizeLimitPreCheck();
+     implementedNamesMatchPrimops();
+@@ -89,11 +90,11 @@ public final class CompilerAbiCheck {
+ 
+   private static void specInventory() {
+     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
+-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.13"), Primops.SPEC_ABI);
++    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.14"), Primops.SPEC_ABI);
+     check("spec: inventory digest",
+         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
+         "got " + Primops.inventoryDigest());
+-    check("spec: 362 production rows", names.size() == 362, "got " + names.size());
++    check("spec: 367 production rows", names.size() == 367, "got " + names.size());
+     check("spec: +# present", Primops.supported("+#"), "missing");
+     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
+     Primops.Spec plus = Primops.spec("+#");
+@@ -156,8 +157,8 @@ public final class CompilerAbiCheck {
+           fromPrimops.add(n);
+         }
+       }
+-      check("AR-6 names gate: count 362",
+-          fromFile.size() == 362 && fromPrimops.size() == 362 && fromSpecs.size() == 362,
++      check("AR-6 names gate: count 367",
++          fromFile.size() == 367 && fromPrimops.size() == 367 && fromSpecs.size() == 367,
+           "file=" + fromFile.size() + " primops=" + fromPrimops.size()
+               + " specs=" + fromSpecs.size());
+       TreeSet<String> onlyFile = new TreeSet<>(fromFile);
+@@ -620,6 +621,7 @@ public final class CompilerAbiCheck {
+         vw.refusal() == null, String.valueOf(vw.refusal()));
+ 
+     arrayFamilyMatchesTable();
++    mutVarFamilyMatchesTable();
+   }
+ 
+   /**
+@@ -776,6 +778,52 @@ public final class CompilerAbiCheck {
+     }
+   }
+ 
++  /**
++   * Cross-check: MutVar-family Spec arity/results agree with table.jsonl under
++   * {@code stg_call_arity} (no function-result saturation for this family).
++   */
++  private static void mutVarFamilyMatchesTable() {
++    Path table = Path.of("primops/generated/table.jsonl");
++    if (!Files.isRegularFile(table)) {
++      table = Path.of("../primops/generated/table.jsonl");
++    }
++    if (!Files.isRegularFile(table)) {
++      check("mutvar table cross-check: table.jsonl present", false, "missing");
++      return;
++    }
++    Set<String> want = Set.of(
++        "newMutVar#", "readMutVar#", "writeMutVar#", "casMutVar#",
++        "reallyUnsafePtrEquality#");
++    Set<String> seen = new HashSet<>();
++    try {
++      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
++        String name = jsonStringField(line, "name");
++        if (name == null || !want.contains(name) || seen.contains(name)) {
++          continue;
++        }
++        seen.add(name);
++        List<String> ops = jsonStringArrayField(line, "operand_reps");
++        List<String> res = jsonStringArrayField(line, "result_reps");
++        if (ops == null || res == null) {
++          check("table×Spec mutvar: " + name + " parse", false, "missing operand/result arrays");
++          continue;
++        }
++        int[] call = stgCallArity(ops, res);
++        Primops.Spec s = Primops.spec(name);
++        check("table×Spec mutvar: " + name + " arity",
++            s.arity() == call[0],
++            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
++        check("table×Spec mutvar: " + name + " results",
++            s.results() == call[1],
++            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
++      }
++      check("table×Spec: all mutvar names present in TABLE",
++          seen.containsAll(want), "seen=" + seen);
++    } catch (Exception e) {
++      check("mutvar table cross-check", false, e.toString());
++    }
++  }
++
+   /**
+    * Cross-check: exception-family Spec arity/results agree with the saturated
+    * STG shape derived from {@code primops/generated/table.jsonl} via the same
+diff --git a/jvm/rts/src/ghcjvm/rts/Loader.java b/jvm/rts/src/ghcjvm/rts/Loader.java
+index 2c677c48..2b5c2b94 100644
+--- a/jvm/rts/src/ghcjvm/rts/Loader.java
++++ b/jvm/rts/src/ghcjvm/rts/Loader.java
+@@ -58,7 +58,8 @@ public final class Loader extends ClassLoader {
+       "ghcjvm/rts/AsyncReq",
+       "ghcjvm/rts/AsyncResume",
+       "ghcjvm/rts/ByteArray",
+-      "ghcjvm/rts/ByteArrayOps");
++      "ghcjvm/rts/ByteArrayOps",
++      "ghcjvm/rts/MutVar");
+ 
+   /** A generated class that failed a check. */
+   public static final class Rejected extends Exception {

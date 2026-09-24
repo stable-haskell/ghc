@@ -1,0 +1,4 @@
+CompilerAbiCheck: exit 0 (spec ABI w1.14; 367 rows; AR-6 names gate 367; mutvar table×Spec OK)
+check_primops: PASS (367 names; byte-identical regen)
+conformance-check: exit 0 (features include array+bytearray+mutvar; all check-jvm same)
+conformance-mutation-check (no FEATURE): exit 0 — 34 mutants RED-ok

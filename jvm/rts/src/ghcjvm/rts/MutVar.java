@@ -33,4 +33,17 @@ public final class MutVar {
   public boolean cas(Object expect, Object update) {
     return VALUE.compareAndSet(this, expect, update);
   }
+
+  /**
+   * Atomic compare-and-exchange (casMutVar#). Returns the previous cell value.
+   * Caller maps {@code prev == expect} to GHC success flag {@code 0#}, else {@code 1#}.
+   */
+  public Object compareAndExchange(Object expect, Object update) {
+    return VALUE.compareAndExchange(this, expect, update);
+  }
+
+  /** Atomic swap (atomicSwapMutVar#). Returns the previous cell value. */
+  public Object getAndSet(Object v) {
+    return VALUE.getAndSet(this, v);
+  }
 }

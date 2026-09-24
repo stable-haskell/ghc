@@ -1,0 +1,23 @@
+--- a/jvm/rts/src/ghcjvm/rts/MutVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MutVar.java
+@@ -39,7 +39,19 @@
+    * Caller maps {@code prev == expect} to GHC success flag {@code 0#}, else {@code 1#}.
+    */
+   public Object compareAndExchange(Object expect, Object update) {
+-    return VALUE.compareAndExchange(this, expect, update);
++    Object prev = VALUE.compareAndExchange(this, expect, update);
++    if (prev == expect) {
++      return prev;
++    }
++    // MUTANT: payload-equality CAS — treat equal Con.W1 payloads as success.
++    if (prev instanceof Con.W1 pw
++        && expect instanceof Con.W1 ew
++        && pw.info == ew.info
++        && pw.w0 == ew.w0) {
++      VALUE.set(this, update);
++      return expect;
++    }
++    return prev;
+   }
+ 
+   /** Atomic swap (atomicSwapMutVar#). Returns the previous cell value. */

@@ -280,13 +280,9 @@ public final class RefusingPrimopRts {
     s.add("fetchXorWordAddr#");
     s.add("atomicReadWordAddr#");
     s.add("atomicWriteWordAddr#");
-    s.add("newMutVar#");
-    s.add("readMutVar#");
-    s.add("writeMutVar#");
     s.add("atomicSwapMutVar#");
     s.add("atomicModifyMutVar2#");
     s.add("atomicModifyMutVar_#");
-    s.add("casMutVar#");
     s.add("raiseUnderflow#");
     s.add("raiseOverflow#");
     s.add("raiseDivZero#");
@@ -345,7 +341,6 @@ public final class RefusingPrimopRts {
     s.add("compactAdd#");
     s.add("compactAddWithSharing#");
     s.add("compactSize#");
-    s.add("reallyUnsafePtrEquality#");
     s.add("par#");
     s.add("spark#");
     s.add("getSpark#");

@@ -278,13 +278,9 @@ UNIMPLEMENTED = [
     "fetchXorWordAddr#",
     "atomicReadWordAddr#",
     "atomicWriteWordAddr#",
-    "newMutVar#",
-    "readMutVar#",
-    "writeMutVar#",
     "atomicSwapMutVar#",
     "atomicModifyMutVar2#",
     "atomicModifyMutVar_#",
-    "casMutVar#",
     "raiseUnderflow#",
     "raiseOverflow#",
     "raiseDivZero#",
@@ -343,7 +339,6 @@ UNIMPLEMENTED = [
     "compactAdd#",
     "compactAddWithSharing#",
     "compactSize#",
-    "reallyUnsafePtrEquality#",
     "par#",
     "spark#",
     "getSpark#",
@@ -420,7 +415,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 403)
+        self.assertEqual(len(UNIMPLEMENTED), 398)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2018,24 +2013,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_newMutVar_(self) -> None:
-        self.fail(
-            'primop newMutVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readMutVar_(self) -> None:
-        self.fail(
-            'primop readMutVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeMutVar_(self) -> None:
-        self.fail(
-            'primop writeMutVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_atomicSwapMutVar_(self) -> None:
         self.fail(
             'primop atomicSwapMutVar# still lacks differential evidence; '
@@ -2051,12 +2028,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_atomicModifyMutVar__(self) -> None:
         self.fail(
             'primop atomicModifyMutVar_# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_casMutVar_(self) -> None:
-        self.fail(
-            'primop casMutVar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
@@ -2405,12 +2376,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_compactSize_(self) -> None:
         self.fail(
             'primop compactSize# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_reallyUnsafePtrEquality_(self) -> None:
-        self.fail(
-            'primop reallyUnsafePtrEquality# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

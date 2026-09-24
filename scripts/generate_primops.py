@@ -617,8 +617,8 @@ def stg_call_arity(
     return ops + [normalize_rep(fn_ops[0])], list(fn_res)
 
 
-# Distinct names in Primops.java / implemented-names.txt (W1.13 = 265 + ByteArray family).
-IMPLEMENTED_COUNT = 362
+# Distinct names in Primops.java / implemented-names.txt (W1.14 = 362 + MutVar family (5)).
+IMPLEMENTED_COUNT = 367
 
 
 def is_vector_row(vector: str) -> bool:

@@ -24,6 +24,7 @@ andWord16#
 andWord32#
 andWord8#
 casArray#
+casMutVar#
 casSmallArray#
 castDoubleToWord64#
 castFloatToWord32#
@@ -180,6 +181,7 @@ negateInt8#
 newAlignedPinnedByteArray#
 newArray#
 newByteArray#
+newMutVar#
 newPinnedByteArray#
 newSmallArray#
 not#
@@ -228,6 +230,7 @@ readInt32Array#
 readInt64Array#
 readInt8Array#
 readIntArray#
+readMutVar#
 readSmallArray#
 readWideCharArray#
 readWord16Array#
@@ -247,6 +250,7 @@ readWord8ArrayAsWord16#
 readWord8ArrayAsWord32#
 readWord8ArrayAsWord64#
 readWordArray#
+reallyUnsafePtrEquality#
 remInt#
 remInt16#
 remInt32#
@@ -335,6 +339,7 @@ writeInt32Array#
 writeInt64Array#
 writeInt8Array#
 writeIntArray#
+writeMutVar#
 writeSmallArray#
 writeWideCharArray#
 writeWord16Array#

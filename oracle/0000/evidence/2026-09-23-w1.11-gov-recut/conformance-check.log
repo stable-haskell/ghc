@@ -1,0 +1,540 @@
+test_allow_empty_ok (test_conformance_mutation_check.Cm1FilterTests.test_allow_empty_ok) ... ok
+test_feature_typo_fails (test_conformance_mutation_check.Cm1FilterTests.test_feature_typo_fails) ... ok
+test_only_typo_fails (test_conformance_mutation_check.Cm1FilterTests.test_only_typo_fails) ... ok
+test_zero_mutants_without_allow_empty_fails (test_conformance_mutation_check.Cm1FilterTests.test_zero_mutants_without_allow_empty_fails) ... ok
+test_accept_compiler_src (test_conformance_mutation_check.Cm4AllowlistTests.test_accept_compiler_src) ... ok
+test_refuse_corpus_path (test_conformance_mutation_check.Cm4AllowlistTests.test_refuse_corpus_path) ... ok
+test_refuse_empty_patch (test_conformance_mutation_check.Cm4AllowlistTests.test_refuse_empty_patch) ... ok
+test_refuse_rts_test_path (test_conformance_mutation_check.Cm4AllowlistTests.test_refuse_rts_test_path) ... ok
+test_all_same_rc0_not_red (test_conformance_mutation_check.RedOkTests.test_all_same_rc0_not_red) ... ok
+test_p1_same_preview_containing_different_not_red (test_conformance_mutation_check.RedOkTests.test_p1_same_preview_containing_different_not_red) ... ok
+test_p2_traceback_quoting_different_not_red (test_conformance_mutation_check.RedOkTests.test_p2_traceback_quoting_different_not_red) ... ok
+test_p3_crash_stderr_different_not_red (test_conformance_mutation_check.RedOkTests.test_p3_crash_stderr_different_not_red) ... ok
+test_p4_different_with_exit_0_not_red (test_conformance_mutation_check.RedOkTests.test_p4_different_with_exit_0_not_red) ... ok
+test_well_formed_different_rc1_is_red (test_conformance_mutation_check.RedOkTests.test_well_formed_different_rc1_is_red) ... ok
+test_all_same_raises_and_records_exit (test_conformance_mutation_check.RunOneStillRecordsExit.test_all_same_raises_and_records_exit) ... CaseA -O0: same (1)
+CaseA -O1: same (1)
+
+### conformance-mutation numeric/vacuous -> rc=0 same=2 DIFFERENT=0 UNEXPECTED
+exit=0
+ok
+test_adapter_check_matches_existing_oracle_out (test_harness.AdapterCheckSmokeTests.test_adapter_check_matches_existing_oracle_out) ... ok
+test_adapter_check_reports_different_without_mutating (test_harness.AdapterCheckSmokeTests.test_adapter_check_reports_different_without_mutating) ... ok
+test_adapter_expected_roots_point_at_oracle_without_copy (test_harness.AdapterDiscoveryTests.test_adapter_expected_roots_point_at_oracle_without_copy) ... ok
+test_adapter_validate_passes_with_honest_value_observes (test_harness.AdapterDiscoveryTests.test_adapter_validate_passes_with_honest_value_observes) ... ok
+test_adapters_expose_expected_counts (test_harness.AdapterDiscoveryTests.test_adapters_expose_expected_counts) ... ok
+test_capture_refuses_existing_expected_file (test_harness.CaptureRefuseTests.test_capture_refuses_existing_expected_file) ... ok
+test_capture_refuses_fabricated_transcript_command (test_harness.CaptureRefuseTests.test_capture_refuses_fabricated_transcript_command)
+C6D-2: write_transcript refuses the old literal native-ghc argv. ... ok
+test_capture_refuses_protected_oracle_expected (test_harness.CaptureRefuseTests.test_capture_refuses_protected_oracle_expected) ... ok
+test_capture_refuses_unobservable_and_writes_nothing (test_harness.CaptureRefuseTests.test_capture_refuses_unobservable_and_writes_nothing)
+C6-1: a case --validate refuses must not be captured or frozen. ... ok
+test_capture_writes_transcript_before_expected (test_harness.CaptureRefuseTests.test_capture_writes_transcript_before_expected)
+Follow-up: transcript is durable before the expected file appears. ... ok
+test_capture_writes_transcript_json (test_harness.CaptureRefuseTests.test_capture_writes_transcript_json) ... ok
+test_check_jvm_requires_jvm_entry (test_harness.CaptureRefuseTests.test_check_jvm_requires_jvm_entry)
+--check-jvm refuses cases that lack jvm_entry. ... ok
+test_check_native_zero_cases_returns_one (test_harness.CaptureRefuseTests.test_check_native_zero_cases_returns_one)
+C6D-1: --check-native must refuse an empty selection. ... ok
+test_census_reports_shapes_not_just_file_counts (test_harness.CensusTests.test_census_reports_shapes_not_just_file_counts) ... ok
+test_dry_run_reports_zero_admitted_until_pipeline (test_harness.ImporterTests.test_dry_run_reports_zero_admitted_until_pipeline)
+C6-3: admitted fraction is zero until compile+differential pipeline exists. ... ok
+test_emit_refuses_stubs_without_hs (test_harness.ImporterTests.test_emit_refuses_stubs_without_hs)
+C6-3: do not emit stubs that --validate would refuse for missing .hs. ... REFUSED: --emit disabled until stubs include .hs (or source_dir) that --validate would accept; regex admission must not mint empty TEST.toml trees
+ok
+test_live_pinned_tree_when_available (test_harness.ImporterTests.test_live_pinned_tree_when_available) ... ok
+test_comment_only_ioref_with_integer_expected_refused (test_harness.ObservesRefusalTests.test_comment_only_ioref_with_integer_expected_refused)
+C6-2: source greps must not admit from comments; output must carry sharing. ... ok
+test_sharing_output_marker_accepted_when_expected_exists (test_harness.ObservesRefusalTests.test_sharing_output_marker_accepted_when_expected_exists) ... ok
+test_sharing_source_markers_but_integer_expected_refused (test_harness.ObservesRefusalTests.test_sharing_source_markers_but_integer_expected_refused)
+TI-8 / wave plan: when expected exists, observation must appear in output. ... ok
+test_sharing_source_markers_without_expected_still_admitted (test_harness.ObservesRefusalTests.test_sharing_source_markers_without_expected_still_admitted)
+Pre-capture: source evidence admits the case until expected exists. ... ok
+test_sharing_without_evidence_is_refused (test_harness.ObservesRefusalTests.test_sharing_without_evidence_is_refused) ... ok
+test_stack_observation_with_integer_output_refused (test_harness.ObservesRefusalTests.test_stack_observation_with_integer_output_refused)
+C6-2: stack/bottom/partial/lazy need defined output evidence or are refused. ... ok
+test_undefined_output_kinds_refused_even_pre_capture (test_harness.ObservesRefusalTests.test_undefined_output_kinds_refused_even_pre_capture)
+C6-2: bottom/stack/partial/lazy refused until output patterns are defined. ... ok
+test_value_observation_is_accepted (test_harness.ObservesRefusalTests.test_value_observation_is_accepted) ... ok
+test_oracle_make_argv_includes_threaded (test_harness.OracleThreadedLinkGuardTests.test_oracle_make_argv_includes_threaded) ... ok
+test_outside_tempdir_is_not_under_repo (test_harness.OutsideTmpdirTests.test_outside_tempdir_is_not_under_repo) ... ok
+test_build_argv_includes_threaded (test_harness.RtsFlavourTests.test_build_argv_includes_threaded)
+Capture tool always inserts -threaded for admitted cases. ... ok
+test_default_rts_is_threaded (test_harness.RtsFlavourTests.test_default_rts_is_threaded) ... ok
+test_non_threaded_rts_refused_at_capture (test_harness.RtsFlavourTests.test_non_threaded_rts_refused_at_capture) ... ok
+test_non_threaded_rts_refused_at_validate (test_harness.RtsFlavourTests.test_non_threaded_rts_refused_at_validate) ... ok
+test_rts_flags_alias_refused (test_harness.RtsFlavourTests.test_rts_flags_alias_refused) ... ok
+test_runtime_flags_appended_to_run_argv (test_harness.RtsFlavourTests.test_runtime_flags_appended_to_run_argv)
+G1/RT-3: declared flags must reach the oracle run argv. ... ok
+test_runtime_flags_bare_n_refused (test_harness.RtsFlavourTests.test_runtime_flags_bare_n_refused) ... ok
+test_runtime_flags_empty_entry_refused (test_harness.RtsFlavourTests.test_runtime_flags_empty_entry_refused) ... ok
+test_runtime_flags_non_string_entry_refused (test_harness.RtsFlavourTests.test_runtime_flags_non_string_entry_refused) ... ok
+test_runtime_flags_outside_allowlist_refused (test_harness.RtsFlavourTests.test_runtime_flags_outside_allowlist_refused) ... ok
+test_runtime_flags_parsed_for_later_bound_thread_cases (test_harness.RtsFlavourTests.test_runtime_flags_parsed_for_later_bound_thread_cases) ... ok
+test_runtime_flags_string_value_refused (test_harness.RtsFlavourTests.test_runtime_flags_string_value_refused) ... ok
+test_runtime_flags_trailing_program_args_refused (test_harness.RtsFlavourTests.test_runtime_flags_trailing_program_args_refused) ... ok
+test_transcript_records_rts_and_runtime_flags (test_harness.RtsFlavourTests.test_transcript_records_rts_and_runtime_flags) ... ok
+test_census_cli (test_harness.RunnerCliTests.test_census_cli) ... ok
+test_list_shard (test_harness.RunnerCliTests.test_list_shard) ... ok
+test_validate_adapters_and_harness (test_harness.RunnerCliTests.test_validate_adapters_and_harness) ... ok
+test_validate_zero_cases_returns_one (test_harness.RunnerCliTests.test_validate_zero_cases_returns_one)
+C6-5: empty discovery must fail like goal0005_expected.py. ... ok
+test_map_jobs_preserves_results (test_harness.ShardAndJobsTests.test_map_jobs_preserves_results) ... ok
+test_shard_partitions_disjoint_cover (test_harness.ShardAndJobsTests.test_shard_partitions_disjoint_cover) ... ok
+
+----------------------------------------------------------------------
+Ran 62 tests in 0.965s
+
+OK
+conformance-mutation-check: 0 mutants (--allow-empty); OK
+### conformance-mutation numeric/vacuous -> rc=0 same=2 DIFFERENT=0 UNEXPECTED
+/tmp/conf-cap-order-efzbilmo/conformance/harness/OrderTx/expected/OrderTx-O0.out: 9
+/tmp/conf-rts-tx-j318v1pi/conformance/harness/TxRts/expected/TxRts-O0.out: 1
+validated 259 cases
+validated 33 cases
+total_cases=33 total_shapes=32
+addr: cases=4 shapes=4
+array: cases=7 shapes=6
+bytearray: cases=7 shapes=7
+exception: cases=7 shapes=7
+mutvar: cases=4 shapes=4
+numeric: cases=4 shapes=4
+addr/AddrPlusEq -O0: same (18)
+addr/AddrPlusEq -O1: same (18)
+addr/AddrUnsignedOrdRem -O0: same (13)
+addr/AddrUnsignedOrdRem -O1: same (13)
+addr/StableNameEq -O0: same ((True,False))
+addr/StableNameEq -O1: same ((True,False))
+addr/StablePtrRoundTrip -O0: same (99)
+addr/StablePtrRoundTrip -O1: same (99)
+array/ArrayCasIdentity -O0: same (1019)
+array/ArrayCasIdentity -O1: same (1019)
+array/ArrayClone -O0: same (2099)
+array/ArrayClone -O1: same (2099)
+array/ArrayCopyOverlapBwd -O0: same (12344)
+array/ArrayCopyOverlapBwd -O1: same (12344)
+array/ArrayCopyOverlapFwd -O0: same (123)
+array/ArrayCopyOverlapFwd -O1: same (123)
+array/ArrayFreezeVsUnsafe -O0: same (21)
+array/ArrayFreezeVsUnsafe -O1: same (21)
+array/ArrayRW -O0: same (7123)
+array/ArrayRW -O1: same (7123)
+array/SmallArrayRW -O0: same (59)
+array/SmallArrayRW -O1: same (59)
+bytearray/ByteArrayChar -O0: same (131596551)
+bytearray/ByteArrayChar -O1: same (131596551)
+bytearray/ByteArrayCompare -O0: same (12)
+bytearray/ByteArrayCompare -O1: same (12)
+bytearray/ByteArrayCopy -O0: same (36612620801)
+bytearray/ByteArrayCopy -O1: same (36612620801)
+bytearray/ByteArrayLEWidths -O0: same (105799952348839391)
+bytearray/ByteArrayLEWidths -O1: same (105799952348839391)
+bytearray/ByteArrayPinned -O0: same (6)
+bytearray/ByteArrayPinned -O1: same (6)
+bytearray/ByteArrayResizeShrink -O0: same (2753026)
+bytearray/ByteArrayResizeShrink -O1: same (2753026)
+bytearray/ByteArrayWord8 -O0: same (255)
+bytearray/ByteArrayWord8 -O1: same (255)
+exception/CatchEvaluate -O0: same (1)
+exception/CatchEvaluate -O1: same (1)
+exception/CatchMask -O0: same (210)
+exception/CatchMask -O1: same (210)
+exception/CatchNested -O0: same (2)
+exception/CatchNested -O1: same (2)
+exception/CatchThrowIO -O0: same (1)
+exception/CatchThrowIO -O1: same (1)
+exception/N05Catch -O0: same (8)
+exception/N05Catch -O1: same (8)
+exception/N05Masking -O0: same (7)
+exception/N05Masking -O1: same (7)
+exception/N05MaskingObserve -O0: same (9)
+exception/N05MaskingObserve -O1: same (9)
+mutvar/MutVarCas -O0: same (9109)
+mutvar/MutVarCas -O1: same (9109)
+mutvar/MutVarCasDistinct -O0: same (1309)
+mutvar/MutVarCasDistinct -O1: same (1309)
+mutvar/MutVarRW -O0: same (10)
+mutvar/MutVarRW -O1: same (10)
+mutvar/MutVarSame -O0: same (10)
+mutvar/MutVarSame -O1: same (10)
+numeric/Int16Mul -O0: same (-5536)
+numeric/Int16Mul -O1: same (-5536)
+numeric/IntAddWrap -O0: same (-9223372036854775808)
+numeric/IntAddWrap -O1: same (-9223372036854775808)
+numeric/IntQuotRem -O0: same (-14)
+numeric/IntQuotRem -O1: same (-14)
+numeric/WordQuotRem -O0: same (-6148914691236517206)
+numeric/WordQuotRem -O1: same (-6148914691236517206)
+# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array+bytearray+mutvar.
+ghc-jvm-frontend: wrote 1 documents: ArrayCasIdentity
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCasIdentity
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: ArrayCasIdentity: refused ArrayCasIdentity.$tc'Box2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayClone
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayClone
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayClone: refused ArrayClone.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapBwd
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapBwd
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapBwd: refused ArrayCopyOverlapBwd.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapFwd
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayCopyOverlapFwd
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayCopyOverlapFwd: refused ArrayCopyOverlapFwd.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayFreezeVsUnsafe
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayFreezeVsUnsafe
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayFreezeVsUnsafe: refused ArrayFreezeVsUnsafe.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayRW
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ArrayRW
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ArrayRW: refused ArrayRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: SmallArrayRW
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: SmallArrayRW
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: SmallArrayRW: refused SmallArrayRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayChar
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayChar
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCompare
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCompare
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCopy
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCopy
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayLEWidths
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayLEWidths
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayPinned
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayPinned
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayResizeShrink
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayResizeShrink
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayWord8
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayWord8
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchEvaluate
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchEvaluate
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchEvaluate: refused CatchEvaluate.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchMask
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchMask
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchMask: refused CatchMask.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchNested
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchNested
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchNested: refused CatchNested.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchThrowIO
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchThrowIO
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchThrowIO: refused CatchThrowIO.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05Catch
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05Catch
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Catch: refused N05Catch.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05Masking
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05Masking
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Masking: refused N05Masking.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05MaskingObserve
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05MaskingObserve
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05MaskingObserve: refused N05MaskingObserve.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCas
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCas
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCas: refused MutVarCas.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCasDistinct
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarCasDistinct
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tcBox: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: MutVarCasDistinct: refused MutVarCasDistinct.$tc'Box2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarRW
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarRW
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarRW: refused MutVarRW.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarSame
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MutVarSame
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MutVarSame: refused MutVarSame.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: Int16Mul
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: Int16Mul
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: Int16Mul: refused Int16Mul.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntAddWrap
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntAddWrap
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntAddWrap: refused IntAddWrap.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntQuotRem
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: IntQuotRem
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: IntQuotRem: refused IntQuotRem.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: WordQuotRem
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: WordQuotRem
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: WordQuotRem: refused WordQuotRem.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+array/ArrayCasIdentity -O0: same (1019)
+array/ArrayCasIdentity -O1: same (1019)
+array/ArrayClone -O0: same (2099)
+array/ArrayClone -O1: same (2099)
+array/ArrayCopyOverlapBwd -O0: same (12344)
+array/ArrayCopyOverlapBwd -O1: same (12344)
+array/ArrayCopyOverlapFwd -O0: same (123)
+array/ArrayCopyOverlapFwd -O1: same (123)
+array/ArrayFreezeVsUnsafe -O0: same (21)
+array/ArrayFreezeVsUnsafe -O1: same (21)
+array/ArrayRW -O0: same (7123)
+array/ArrayRW -O1: same (7123)
+array/SmallArrayRW -O0: same (59)
+array/SmallArrayRW -O1: same (59)
+bytearray/ByteArrayChar -O0: same (131596551)
+bytearray/ByteArrayChar -O1: same (131596551)
+bytearray/ByteArrayCompare -O0: same (12)
+bytearray/ByteArrayCompare -O1: same (12)
+bytearray/ByteArrayCopy -O0: same (36612620801)
+bytearray/ByteArrayCopy -O1: same (36612620801)
+bytearray/ByteArrayLEWidths -O0: same (105799952348839391)
+bytearray/ByteArrayLEWidths -O1: same (105799952348839391)
+bytearray/ByteArrayPinned -O0: same (6)
+bytearray/ByteArrayPinned -O1: same (6)
+bytearray/ByteArrayResizeShrink -O0: same (2753026)
+bytearray/ByteArrayResizeShrink -O1: same (2753026)
+bytearray/ByteArrayWord8 -O0: same (255)
+bytearray/ByteArrayWord8 -O1: same (255)
+exception/CatchEvaluate -O0: same (1)
+exception/CatchEvaluate -O1: same (1)
+exception/CatchMask -O0: same (210)
+exception/CatchMask -O1: same (210)
+exception/CatchNested -O0: same (2)
+exception/CatchNested -O1: same (2)
+exception/CatchThrowIO -O0: same (1)
+exception/CatchThrowIO -O1: same (1)
+exception/N05Catch -O0: same (8)
+exception/N05Catch -O1: same (8)
+exception/N05Masking -O0: same (7)
+exception/N05Masking -O1: same (7)
+exception/N05MaskingObserve -O0: same (9)
+exception/N05MaskingObserve -O1: same (9)
+mutvar/MutVarCas -O0: same (9109)
+mutvar/MutVarCas -O1: same (9109)
+mutvar/MutVarCasDistinct -O0: same (1309)
+mutvar/MutVarCasDistinct -O1: same (1309)
+mutvar/MutVarRW -O0: same (10)
+mutvar/MutVarRW -O1: same (10)
+mutvar/MutVarSame -O0: same (10)
+mutvar/MutVarSame -O1: same (10)
+numeric/Int16Mul -O0: same (-5536)
+numeric/Int16Mul -O1: same (-5536)
+numeric/IntAddWrap -O0: same (-9223372036854775808)
+numeric/IntAddWrap -O1: same (-9223372036854775808)
+numeric/IntQuotRem -O0: same (-14)
+numeric/IntQuotRem -O1: same (-14)
+numeric/WordQuotRem -O0: same (-6148914691236517206)
+numeric/WordQuotRem -O1: same (-6148914691236517206)
