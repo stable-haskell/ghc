@@ -33,6 +33,8 @@ public final class ThrowToDeliveryCheck {
     migrateRepointsHarness();
     unmaskedBlackHoleRaise();
     targetDeathReleasesPending();
+    distinctThrowToBlockers();
+    senderKillRevokesPending();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -293,8 +295,10 @@ public final class ThrowToDeliveryCheck {
       String ack = s.throwTo(sender, target, ex);
       check("death: sender blocked while MU", "blocked".equals(ack), "ack=" + ack);
       check("death: pending present", target.pendingAsyncCount() == 1, "n=" + target.pendingAsyncCount());
-      sender.blockedOn = target;
-      sender.state = FiberState.BLOCKED;
+      check(
+          "death: sender on throwTo Blocker",
+          sender.blockedOn instanceof ThrowToBlocker,
+          "blockedOn=" + sender.blockedOn);
       target.state = FiberState.DONE;
       s.ackThrowers(target, "dead");
       check(
@@ -306,6 +310,74 @@ public final class ThrowToDeliveryCheck {
           sender.blockedOn == null,
           "blockedOn=" + sender.blockedOn);
       check("death: no raise on DONE target", target.raised == null, "raised=" + target.raised);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * ACCEPT bbb764a0 / FR-2 remaining: while A and B are both blocked on throwTo,
+   * {@code A.blockedOn != B.blockedOn} (distinct ThrowToBlocker objects). Added
+   * in Slice B tests — does not edit the frozen RtsIface/Ownership checks.
+   */
+  private static void distinctThrowToBlockers() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber senderA = s.newFiber(0);
+      Fiber senderB = s.newFiber(0);
+      s.caps.get(0).runq.clear();
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      HsException exA = new HsException(HsException.USER, "a");
+      HsException exB = new HsException(HsException.USER, "b");
+      String ackA = s.throwTo(senderA, target, exA);
+      String ackB = s.throwTo(senderB, target, exB);
+      check("distinct-blockers: both blocked ack", "blocked".equals(ackA) && "blocked".equals(ackB),
+          "ackA=" + ackA + " ackB=" + ackB);
+      check(
+          "distinct-blockers: A and B on ThrowToBlocker",
+          senderA.blockedOn instanceof ThrowToBlocker && senderB.blockedOn instanceof ThrowToBlocker,
+          "A=" + senderA.blockedOn + " B=" + senderB.blockedOn);
+      check(
+          "distinct-blockers: A.blockedOn != B.blockedOn",
+          senderA.blockedOn != senderB.blockedOn,
+          "shared=" + senderA.blockedOn);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** Sender kill: CAS PENDING→REVOKED on sender's owner; target pending untouched by revoke. */
+  private static void senderKillRevokesPending() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      s.caps.get(0).runq.clear();
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      HsException ex = new HsException(HsException.USER, "rev");
+      String ack = s.throwTo(sender, target, ex);
+      check("revoke: blocked", "blocked".equals(ack), "ack=" + ack);
+      int pendingBefore = target.pendingAsyncCount();
+      check("revoke: pending before", pendingBefore == 1, "n=" + pendingBefore);
+      ThrowToBlocker b = (ThrowToBlocker) sender.blockedOn;
+      AsyncReq req = b.request();
+      CancelResult cr = b.cancel(sender, sender.waitToken);
+      check("revoke: CAS REMOVED", cr == CancelResult.REMOVED && req.state() == AsyncReq.State.REVOKED,
+          "cr=" + cr + " state=" + req.state());
+      check(
+          "revoke: target pending untouched",
+          target.pendingAsyncCount() == pendingBefore,
+          "pending=" + target.pendingAsyncCount());
+      // Owner poll treats REVOKED as absent.
+      target.mask = Abi.UNMASKED;
+      int st = s.async.tryDeliver(target, "revoke-poll");
+      check(
+          "revoke: tryDeliver skips REVOKED",
+          st != Abi.RAISE && target.raised == null && target.pendingAsyncCount() == 0,
+          "st=" + st + " raised=" + target.raised + " pending=" + target.pendingAsyncCount());
     } finally {
       s.unbindCarrier(0);
     }

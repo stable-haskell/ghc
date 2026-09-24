@@ -5,7 +5,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +41,15 @@ public final class OwnershipCheck {
    */
   private static final String LOST_WAKEUP_FN_BOUND =
       "N=20000; FN≤(1-65/20000)^20000≈e^-65<1e-28 vs mutant rate 65/20000";
+
+  /**
+   * R-3 / ProbeAsyncRace budget (re-cut onto W1.6 Slice B ThrowToBlocker design):
+   * two foreign carriers × {@code per} throwTo × {@code rounds}. Foreign callers
+   * must not mutate shared {@link AsyncHarness} / {@code target.pending}.
+   */
+  private static final int R3_THROWTO_PER = 2000;
+
+  private static final int R3_THROWTO_ROUNDS = 200;
 
   public static int run() {
     FAILURES.clear();
@@ -74,6 +85,7 @@ public final class OwnershipCheck {
     o2tD2LoopBindingAndUnboundReady();
     o2t1ThrowToUnboundPostsAndReachesDone();
     ou2DeferredLostThrowToNoThrow();
+    r3ForeignThrowToAsyncHarnessRace();
     realThreadTwoCapValueConservation();
     ownerStepPhasesPresent();
     ot2PoolLoopUnbindsInFinally();
@@ -121,12 +133,23 @@ public final class OwnershipCheck {
       System.out.println("ot2-stress-ok " + n + "/" + n);
       return;
     }
+    if (args.length >= 1 && "--r3-async-race".equals(args[0])) {
+      int per = args.length >= 2 ? Integer.parseInt(args[1]) : R3_THROWTO_PER;
+      int rounds = args.length >= 3 ? Integer.parseInt(args[2]) : R3_THROWTO_ROUNDS;
+      R3RaceStats stats = runR3ForeignThrowToRace(per, rounds);
+      System.out.println(stats.summaryLine());
+      if (stats.firstBad != null) {
+        System.out.println("  first bad " + stats.firstBad);
+      }
+      System.exit(stats.badRounds == 0 ? 0 : 1);
+      return;
+    }
     int n = run();
     if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 32);
+    System.out.println("ownership-ok " + 33);
     System.out.println("lost-wakeup-fn-bound " + LOST_WAKEUP_FN_BOUND);
     System.out.println("o2t4-fn-bound " + MVarCheck.O2T4_FN_BOUND);
   }
@@ -1225,6 +1248,243 @@ public final class OwnershipCheck {
     } finally {
       s.unbindCarrier(0);
     }
+  }
+
+  /**
+   * R-3: ProbeAsyncRace re-cut onto ThrowToBlocker park SPI. Two foreign carriers
+   * call {@link Scheduler#throwTo} concurrently against one fiber on an unbound
+   * capability. Foreign callers must not mutate shared {@link AsyncHarness} /
+   * {@code target.pending} — only {@link ThrowToBlocker#link} →
+   * {@link Scheduler#postToOwner} → owner {@code applyThrowToMessage} may enqueue.
+   */
+  private static void r3ForeignThrowToAsyncHarnessRace() {
+    R3RaceStats stats = runR3ForeignThrowToRace(R3_THROWTO_PER, R3_THROWTO_ROUNDS);
+    System.out.println(stats.summaryLine());
+    if (stats.firstBad != null) {
+      System.out.println("  first bad " + stats.firstBad);
+    }
+    check(
+        "R-3: foreign throwTo AsyncHarness race 0 corrupt",
+        stats.badRounds == 0,
+        "badRounds="
+            + stats.badRounds
+            + "/"
+            + R3_THROWTO_ROUNDS
+            + " eventsCorrupt(NPE)="
+            + stats.npeRounds
+            + " foreignPendingLeak="
+            + stats.pendingLeakRounds
+            + " duplicateSeq="
+            + stats.dupRounds
+            + " targetPendingDequeCorrupt="
+            + stats.pqRounds
+            + " drainMismatch="
+            + stats.drainMismatchRounds);
+  }
+
+  /** Aggregate counters for R-3 ProbeAsyncRace budget runs. */
+  private static final class R3RaceStats {
+    final int per;
+    final int rounds;
+    int badRounds;
+    int npeRounds;
+    int pqRounds;
+    int pendingLeakRounds;
+    int dupRounds;
+    int drainMismatchRounds;
+    String firstBad;
+
+    R3RaceStats(int per, int rounds) {
+      this.per = per;
+      this.rounds = rounds;
+    }
+
+    String summaryLine() {
+      return "R-3-async-race rounds="
+          + rounds
+          + " per-thread throwTo="
+          + per
+          + " badRounds="
+          + badRounds
+          + " eventsCorrupt(NPE)="
+          + npeRounds
+          + " foreignPendingLeak="
+          + pendingLeakRounds
+          + " duplicateSeq="
+          + dupRounds
+          + " targetPendingDequeCorrupt="
+          + pqRounds
+          + " drainMismatch="
+          + drainMismatchRounds;
+    }
+  }
+
+  /**
+   * One ProbeAsyncRace-equivalent campaign. Tip success: after concurrent foreign
+   * throwTo, inbox holds all messages and AsyncHarness/pending are untouched;
+   * owner drain then yields exactly {@code 2*per} enqueued events and
+   * pending+raised+deferred slots, with no duplicate seqs or collection corruption.
+   */
+  private static R3RaceStats runR3ForeignThrowToRace(int per, int rounds) {
+    R3RaceStats stats = new R3RaceStats(per, rounds);
+    for (int r = 0; r < rounds; r++) {
+      Scheduler s = new Scheduler(3);
+      Fiber target = s.newFiber(2); // unbound cap → foreign path for every caller
+      // MU: owner enqueue must not raise during drain (events == 2*per enqueues only).
+      target.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      Fiber s0 = s.newFiber(0);
+      Fiber s1 = s.newFiber(1);
+      CyclicBarrier bar = new CyclicBarrier(2);
+      List<Throwable> errs = new CopyOnWriteArrayList<>();
+      Runnable body0 =
+          () -> {
+            try {
+              bar.await();
+              for (int i = 0; i < per; i++) {
+                s.throwTo(s0, target, new HsException(HsException.USER, "x"));
+              }
+            } catch (Throwable e) {
+              errs.add(e);
+            }
+          };
+      Runnable body1 =
+          () -> {
+            try {
+              bar.await();
+              for (int i = 0; i < per; i++) {
+                s.throwTo(s1, target, new HsException(HsException.USER, "y"));
+              }
+            } catch (Throwable e) {
+              errs.add(e);
+            }
+          };
+      Thread a = new Thread(body0, "r3-throwto-a");
+      Thread b = new Thread(body1, "r3-throwto-b");
+      a.start();
+      b.start();
+      try {
+        a.join();
+        b.join();
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        errs.add(ie);
+      }
+
+      int pending = target.pendingAsyncCount();
+      int events = -1;
+      String evErr = null;
+      try {
+        events = s.async.events().size();
+      } catch (NullPointerException npe) {
+        evErr = "events() NPE: null slot in shared ArrayList";
+      }
+
+      // Foreign path must not enqueue: pending/events stay 0 until owner drain.
+      boolean pendingLeak = pending != 0 || (evErr == null && events != 0);
+
+      int inbox;
+      synchronized (RtsLock.LOCK) {
+        inbox = s.caps.get(2).inbox.size();
+      }
+      boolean inboxWrong = inbox != 2 * per;
+
+      int dupSeq = 0;
+      String pqErr = null;
+      int drainedPending = -1;
+      int drainedEvents = -1;
+      int slots = -1;
+      try {
+        s.bindCarrier(2);
+        try {
+          s.caps.get(2).drainInbox();
+        } finally {
+          s.unbindCarrier(2);
+        }
+        drainedPending = target.pendingAsyncCount();
+        try {
+          drainedEvents = s.async.events().size();
+        } catch (NullPointerException npe) {
+          if (evErr == null) {
+            evErr = "events() NPE after drain";
+          }
+        }
+        slots =
+            drainedPending
+                + (target.raised != null ? 1 : 0)
+                + (target.deferredAsync != null ? 1 : 0);
+        Set<Long> seqs = new HashSet<>();
+        try {
+          AsyncReq q;
+          while ((q = target.pollAsync()) != null) {
+            if (!seqs.add(q.seq)) {
+              dupSeq++;
+            }
+          }
+          if (target.deferredAsync != null && !seqs.add(target.deferredAsync.seq)) {
+            dupSeq++;
+          }
+        } catch (RuntimeException ex) {
+          pqErr = ex.toString();
+        }
+      } catch (RuntimeException ex) {
+        pqErr = "drain: " + ex;
+      }
+
+      boolean drainOk =
+          evErr == null
+              && pqErr == null
+              && drainedEvents == 2 * per
+              && slots == 2 * per
+              && dupSeq == 0;
+      if (!drainOk) {
+        stats.drainMismatchRounds++;
+      }
+      if (evErr != null) {
+        stats.npeRounds++;
+      }
+      if (pqErr != null) {
+        stats.pqRounds++;
+      }
+      if (pendingLeak) {
+        stats.pendingLeakRounds++;
+      }
+      if (dupSeq != 0) {
+        stats.dupRounds++;
+      }
+
+      boolean bad = pendingLeak || inboxWrong || !drainOk || !errs.isEmpty();
+      if (bad) {
+        stats.badRounds++;
+        if (stats.firstBad == null) {
+          stats.firstBad =
+              "round "
+                  + r
+                  + ": expectedInbox="
+                  + (2 * per)
+                  + " inbox="
+                  + inbox
+                  + " pendingPre="
+                  + pending
+                  + " eventsPre="
+                  + events
+                  + " pendingPost="
+                  + drainedPending
+                  + " eventsPost="
+                  + drainedEvents
+                  + " slotsPost="
+                  + slots
+                  + " dupSeq="
+                  + dupSeq
+                  + " evErr="
+                  + evErr
+                  + " pqErr="
+                  + pqErr
+                  + " errs="
+                  + (errs.isEmpty() ? "none" : errs.get(0).toString());
+        }
+      }
+    }
+    return stats;
   }
 
   /**
