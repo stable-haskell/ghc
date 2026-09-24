@@ -193,7 +193,10 @@ NORMATIVE_DOCS = {
     # 2026-09-22: W0.7 RTS interface freeze (GOAL-0023), pinned with W0.7-r2
     # tip b0531aca in the same batch step (F7R-6 / F7D). Digest at that tip
     # (foundation _normalise + sha256[:16]): 15ce66a0ddf8befa.
-    "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md": "15ce66a0ddf8befa",
+    # 2026-09-24: W1.6 freeze Rev 1 (DO-1 / TT-5 / FR-1..FR-6 revise). Reader
+    # impact: throwTo sender BlockedOnMsgThrowTo semantics; LOST-deferred;
+    # StubBlocker fixtures; per-row GHC cites. Was 15ce66a0ddf8befa.
+    "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md": "d00a13b0e9ec8c7c",
     # 2026-09-22: W0.8 compiler ABI freeze (GOAL-0024), pinned with W0.8-r3
     # tip e3a33719 in the same batch step (A8R). Digest: 316386546d2dd72d.
     # 2026-09-23: W1.10 integrate (A8-7): SPEC_ABI ghc-jvm-spec-w1.10, 247 rows,

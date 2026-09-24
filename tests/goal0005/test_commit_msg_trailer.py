@@ -36,6 +36,16 @@ class CommitMsgTrailerCheck(unittest.TestCase):
         msg = "lower P03\n\nGoal-0005-Category: none\n"
         self.assertIsNone(self.mod.check(msg, ["jvm/compiler/src/ghcjvm/compiler/Primops.java"]))
 
+    def test_architecture_trailer_refused(self) -> None:
+        msg = "docs\n\nGoal-0005-Category: architecture\n"
+        err = self.mod.check(msg, ["jvm/rts/src/ghcjvm/rts/Fiber.java"])
+        self.assertIsNotNone(err)
+        self.assertIn("names no id and is not 'none'", err)
+
+    def test_pn_id_trailer_accepted(self) -> None:
+        msg = "lower\n\nGoal-0005-Category: P03\n"
+        self.assertIsNone(self.mod.check(msg, ["jvm/rts/src/ghcjvm/rts/Fiber.java"]))
+
     def test_mid_line_trailer_refused(self) -> None:
         msg = "inventory. Goal-0005-Category: none\n"
         err = self.mod.check(msg, ["jvm/compiler/src/ghcjvm/compiler/Primops.java"])

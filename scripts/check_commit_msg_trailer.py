@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "goal0005"))
-from test_order import LOWERING, TRAILER  # noqa: E402
+from test_order import ID, LOWERING, TRAILER  # noqa: E402
 
 
 def touches_lowering(paths: list[str]) -> list[str]:
@@ -39,8 +39,23 @@ def touches_lowering(paths: list[str]) -> list[str]:
     return hit
 
 
+def line_start_trailers(message: str) -> list[str]:
+    return TRAILER.findall(message)
+
+
+def trailer_ids_or_none_ok(message: str) -> bool:
+    """True when every line-start trailer names a P/N id or is ``none`` (test_order)."""
+    trailers = line_start_trailers(message)
+    if not trailers:
+        return False
+    ids = {i for t in trailers for i in ID.findall(t)}
+    if ids:
+        return True
+    return any(t.strip().startswith("none") for t in trailers)
+
+
 def has_line_start_trailer(message: str) -> bool:
-    return TRAILER.search(message) is not None
+    return bool(line_start_trailers(message))
 
 
 def check(message: str, paths: list[str]) -> str | None:
@@ -48,12 +63,17 @@ def check(message: str, paths: list[str]) -> str | None:
     lowering = touches_lowering(paths)
     if not lowering:
         return None
-    if has_line_start_trailer(message):
-        return None
-    return (
-        f"refused: changes lowering path {lowering[0]} without a line-start "
-        f"Goal-0005-Category: trailer"
-    )
+    if not has_line_start_trailer(message):
+        return (
+            f"refused: changes lowering path {lowering[0]} without a line-start "
+            f"Goal-0005-Category: trailer"
+        )
+    if not trailer_ids_or_none_ok(message):
+        return (
+            f"refused: Goal-0005-Category trailer names no id and is not 'none' "
+            f"(path {lowering[0]})"
+        )
+    return None
 
 
 def staged_paths(repo: Path) -> list[str]:

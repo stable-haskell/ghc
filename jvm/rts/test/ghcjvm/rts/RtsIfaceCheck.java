@@ -777,16 +777,25 @@ public final class RtsIfaceCheck {
       String ackA = s.throwTo(senderA, target, exA);
       check("throwto-ack: A blocked after LOST defer", "blocked".equals(ackA), "ackA=" + ackA);
       check("throwto-ack: A deferred present", target.deferredAsync != null, "no deferred");
-      // W0.7 freeze Rev 1 (DO-1 MATCH GHC): BlockedOnMsgThrowTo — Blocker, not target Fiber.
+      // W0.7 freeze Rev 1 (DO-1 / FR-2): BlockedOnMsgThrowTo — per-request Blocker,
+      // not the target Fiber and not the target's own wait (Exception.cmm:352).
       check(
           "throwto-ack: A blocked on throwTo Blocker",
-          senderA.blockedOn instanceof Blocker && senderA.blockedOn != target,
-          "A.blockedOn=" + senderA.blockedOn);
+          senderA.blockedOn instanceof Blocker
+              && senderA.blockedOn != target
+              && senderA.blockedOn != target.blockedOn
+              && senderA.blockedOn != b,
+          "A.blockedOn=" + senderA.blockedOn + " targetWait=" + target.blockedOn);
 
       String ackB = s.throwTo(senderB, target, exB);
       check("throwto-ack: B not delivered for A's raise", "blocked".equals(ackB), "ackB=" + ackB);
       check("throwto-ack: raised exception is A's", target.raised == exA, "raised=" + target.raised);
-      // Rev 1: no shared s.async.lastRaised obligation (per-owner harness); target.raised is enough.
+      // FR-1: move shared s.async.lastRaised → per-owner harness (DN-3); keep attribution.
+      AsyncReq delivered = target.asyncHarness == null ? null : target.asyncHarness.lastRaised();
+      check(
+          "throwto-ack: A's request delivered",
+          delivered != null && delivered.exception == exA && delivered.sender == senderA,
+          "last=" + delivered);
       check(
           "throwto-ack: A released when its exception raised",
           senderA.blockedOn == null,
@@ -795,6 +804,8 @@ public final class RtsIfaceCheck {
           "throwto-ack: B waits on throwTo Blocker; B's request still pending",
           senderB.blockedOn instanceof Blocker
               && senderB.blockedOn != target
+              && senderB.blockedOn != b
+              && senderB.blockedOn != target.blockedOn
               && target.pendingAsyncCount() == 1,
           "B.blockedOn=" + senderB.blockedOn + " pending=" + target.pendingAsyncCount());
       boolean aAcked =

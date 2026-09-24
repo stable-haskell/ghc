@@ -247,42 +247,57 @@ Shape checks here are single-threaded; no concurrency property is evidenced.
 ### Revision 1 — throwTo sender blocks until raise or target death (2026-09-24)
 
 **Authority:** operator decision DO-1 on W1.6-r2 note (`coord/verdicts/W1.6-r2-f01febc7.md`):
-MATCH GHC. Own commit; reviewed before depending RTS code.
+MATCH GHC. Own commit; reviewed before depending RTS code. FR-1..FR-6 revise
+(`coord/verdicts/W1.6-freeze-rev-do1-cc1798dc.md`).
 
 **Normative behaviour (GHC):** a `throwTo` sender is blocked on
 `BlockedOnMsgThrowTo` until its exception is **raised** in the target or the
 target **dies**. Release is at the raise site (or death drain), via owner wake —
 not a synchronous clear when another caller’s `throwTo` merely runs. Sender
-`blockedOn` is the throwTo `Blocker`, not the target `Fiber`.
-Cites: `rts/RaiseAsync.c` (blockedThrowTo / maybePerformBlockedException /
-doneWithMsgThrowTo, esp. 318–343, 523–524, 551–557, 573–576, 594–613);
-`rts/Exception.cmm` (`stg_block_throwto`, 352–356); `rts/Schedule.c` (death /
-ack throwers, ~1343).
+`blockedOn` is the throwTo `Blocker` (per-request; `Exception.cmm:352`
+`block_info = msg`), not the target `Fiber` and not the target's own wait.
 
-**Frozen assertion moves (none dropped; each renamed to GHC):**
+**Frozen assertion moves (none dropped; each listed with a GHC/design cite):**
 
-| Check id (was) | File | Was | Becomes (GHC) |
-|---|---|---|---|
-| `throwto-ack: A still blocked on target` | `RtsIfaceCheck.throwToAckTiedToDelivered` | `senderA.blockedOn == target` | `senderA.blockedOn instanceof Blocker && senderA.blockedOn != target` |
-| `throwto-ack: A's request delivered` via `s.async.lastRaised()` | same | shared `s.async.lastRaised().exception == exA` | keep `target.raised == exA`; drop shared-harness `lastRaised` obligation (per-owner harness) |
-| `throwto-ack: A released when its exception raised` | same | `senderA.blockedOn == null` after B’s call raises A | **kept** — release when **A’s** exception is raised (GHC); not when an unrelated request is merely posted |
-| `throwto-ack: B waits; B's request still pending` | same | `senderB.blockedOn == target` | `senderB.blockedOn instanceof Blocker && != target`; pending count still 1 |
-| `OU-2 P5: A still blockedOn` | `OwnershipCheck` OU-2 P5 | `senderA.blockedOn == taker` | same Blocker identity as above |
-| `OU-2 P5: A acked (blockedOn cleared)` | same | cleared when A’s exception raised | **kept** (GHC raise-site release) |
-| `OU-2 P5: B waits pending` | same | `senderB.blockedOn == taker` | Blocker identity; pending count 1 |
+| Check id (was) | File | Was | Becomes | Cite |
+|---|---|---|---|---|
+| `throwto-ack: A still blocked on target` | `RtsIfaceCheck.throwToAckTiedToDelivered` | `senderA.blockedOn == target` | `instanceof Blocker && != target && != target.blockedOn` (per-request Blocker) | `Exception.cmm:352–356` (`block_info = msg`) |
+| `throwto-ack: A's request delivered` via `s.async.lastRaised()` | same | shared `s.async.lastRaised().exception == exA` | `target.asyncHarness.lastRaised()` with `exception == exA && sender == senderA` (per-owner; DN-3) | DN-3 per-owner harness; raise/wake `Threads.c` `tryWakeupThread` / `BlockedOnMsgThrowTo` |
+| `throwto-ack: A released when its exception raised` | same | `senderA.blockedOn == null` after B’s call raises A | **kept** — release when **A’s** exception is raised | `Threads.c` `tryWakeupThread` case `BlockedOnMsgThrowTo`; `RaiseAsync.c:318–343` |
+| `throwto-ack: B waits; B's request still pending` | same | `senderB.blockedOn == target` | `instanceof Blocker && != target && != target.blockedOn`; pending count 1 | `Exception.cmm:352–356`; pending `RaiseAsync.c:523–524` |
+| `OU-2 P5: A still blockedOn` | `OwnershipCheck` OU-2 P5 | `senderA.blockedOn == taker` | same per-request Blocker identity (`!= taker && != taker.blockedOn`) | `Exception.cmm:352–356` |
+| `OU-2 P5: A acked (blockedOn cleared)` | same | cleared when A’s exception raised | **kept** (GHC raise-site release) | `Threads.c` `tryWakeupThread` / `BlockedOnMsgThrowTo` |
+| `OU-2 P5: B waits pending` | same | `senderB.blockedOn == taker` | per-request Blocker identity; pending count 1 | `Exception.cmm:352–356` |
+
+Also cite (pooled context): `RaiseAsync.c` 318–343, 523–524, 551–557, 573–576,
+594–613; `Schedule.c` ~1343 (death drain).
+
+**FR-6 — slice B fixture allowance (assertions unchanged):** under note SPI option
+(a), `Scheduler.throwTo` returns `"blocked"` without parking. The four frozen
+checks below stay red until slice B parks the sender after `throwTo` (ResumePoint
+in `next`, then `Fiber.park` on the throwTo `Blocker`). Slice B may edit **only**
+those fixtures to add the park; assertion names and predicates above stay.
+Permitted reds until the freeze+slice-B combined tip is green (`make check`):
+
+1. `throwto-ack: A blocked on throwTo Blocker` (`RtsIfaceCheck`)
+2. `throwto-ack: B waits on throwTo Blocker; B's request still pending` (`RtsIfaceCheck`)
+3. `OU-2 P5: A blocked on throwTo Blocker` (`OwnershipCheck`)
+4. `OU-2 P5: B waits on throwTo Blocker pending` (`OwnershipCheck`)
 
 Related gate cases that still require `"blocked"` ack (O2T-2 foreign throwTo,
 OT-1 P1) **keep** the ack assertion; fixtures gain ResumePoint / park SPI with
 W1.6 slice B (not dropped).
 
-**Also in this Revision 1 tip (same numbered freeze revision):**
+**Also in this Revision 1 tip:**
 - TT-5 §3.3 additive paragraphs: LOST-means-deferred (with GHC cites),
   interruptibility-by-kind for non-`Blocker` waits, UNMASKED black-hole raise.
-- TT-5b StubBlocker fixture swap in `AsyncCheck` / `SchedCheck` (eight matrix
-  cells; assertions and expected results unchanged).
+- TT-5b StubBlocker fixture swap in `AsyncCheck` / `SchedCheck` (two fixture
+  sites covering the blocked matrix cells; assertions unchanged).
 - §4 writer rows: `deferredAsync` includes Owner throwTo apply (LOST) and Owner
   death drain; `asyncHarness` is Dispatcher/Owner (Scheduler ctor; migrate
   re-point) — was "Test | null in production".
 
-Do **not** integrate until tip-exact ACCEPT. Slice A/B must not land until this
-freeze tip is accepted.
+**Integration:** this revision integrates **only** in the same batch as slice B,
+immediately before it, and only when `make check` is green on the combined tip.
+No xfail. Do not FF this tip alone onto master.
+
