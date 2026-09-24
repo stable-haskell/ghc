@@ -777,22 +777,25 @@ public final class RtsIfaceCheck {
       String ackA = s.throwTo(senderA, target, exA);
       check("throwto-ack: A blocked after LOST defer", "blocked".equals(ackA), "ackA=" + ackA);
       check("throwto-ack: A deferred present", target.deferredAsync != null, "no deferred");
-      check("throwto-ack: A still blocked on target", senderA.blockedOn == target, "A not blocked");
+      // W0.7 freeze Rev 1 (DO-1 MATCH GHC): BlockedOnMsgThrowTo — Blocker, not target Fiber.
+      check(
+          "throwto-ack: A blocked on throwTo Blocker",
+          senderA.blockedOn instanceof Blocker && senderA.blockedOn != target,
+          "A.blockedOn=" + senderA.blockedOn);
 
       String ackB = s.throwTo(senderB, target, exB);
       check("throwto-ack: B not delivered for A's raise", "blocked".equals(ackB), "ackB=" + ackB);
       check("throwto-ack: raised exception is A's", target.raised == exA, "raised=" + target.raised);
-      check(
-          "throwto-ack: A's request delivered",
-          s.async.lastRaised() != null && s.async.lastRaised().exception == exA,
-          "last=" + s.async.lastRaised());
+      // Rev 1: no shared s.async.lastRaised obligation (per-owner harness); target.raised is enough.
       check(
           "throwto-ack: A released when its exception raised",
           senderA.blockedOn == null,
           "A still blockedOn=" + senderA.blockedOn);
       check(
-          "throwto-ack: B waits; B's request still pending",
-          senderB.blockedOn == target && target.pendingAsyncCount() == 1,
+          "throwto-ack: B waits on throwTo Blocker; B's request still pending",
+          senderB.blockedOn instanceof Blocker
+              && senderB.blockedOn != target
+              && target.pendingAsyncCount() == 1,
           "B.blockedOn=" + senderB.blockedOn + " pending=" + target.pendingAsyncCount());
       boolean aAcked =
           s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));

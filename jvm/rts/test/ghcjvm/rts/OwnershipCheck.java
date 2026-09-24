@@ -1180,7 +1180,11 @@ public final class OwnershipCheck {
       String ackA = s.throwTo(senderA, taker, e1);
       check("OU-2 P5: A blocked (LOST deferred)", "blocked".equals(ackA), "ackA=" + ackA);
       check("OU-2 P5: A deferred present", taker.deferredAsync != null, "no deferred");
-      check("OU-2 P5: A still blockedOn", senderA.blockedOn == taker, "A.blockedOn=" + senderA.blockedOn);
+      // W0.7 freeze Rev 1 (DO-1 MATCH GHC): BlockedOnMsgThrowTo Blocker, not target Fiber.
+      check(
+          "OU-2 P5: A blocked on throwTo Blocker",
+          senderA.blockedOn instanceof Blocker && senderA.blockedOn != taker,
+          "A.blockedOn=" + senderA.blockedOn);
 
       String ackB = null;
       Throwable boom = null;
@@ -1200,8 +1204,10 @@ public final class OwnershipCheck {
           senderA.blockedOn == null,
           "A.blockedOn=" + senderA.blockedOn);
       check(
-          "OU-2 P5: B waits pending",
-          senderB.blockedOn == taker && taker.pendingAsyncCount() == 1,
+          "OU-2 P5: B waits on throwTo Blocker pending",
+          senderB.blockedOn instanceof Blocker
+              && senderB.blockedOn != taker
+              && taker.pendingAsyncCount() == 1,
           "B.blockedOn=" + senderB.blockedOn + " pending=" + taker.pendingAsyncCount());
       boolean aAcked =
           s.trace.stream().anyMatch(t -> t.equals("throwto-ack " + senderA.id + " delivered"));

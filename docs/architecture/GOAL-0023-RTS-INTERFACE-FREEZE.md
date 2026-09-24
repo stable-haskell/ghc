@@ -159,7 +159,7 @@ Legend: **Owner** = capability owning `capId`; **Self** = carrier inside
 | `state` | Owner; Self; Test | **park / Owner wake / Owner cancel / Self (dispatch entry)** | WE-1: READY→RUNNING at CONTINUE |
 | `blockedOn` | Owner; Self; legacy | **park / Owner cancel / Owner wake** | Foreign clears illegal |
 | `waitToken` | Owner; Self | **park / Owner cancel / Owner wake** | WaitEdge identity |
-| `deferredAsync` | Dispatcher / AsyncHarness | Dispatcher LOST path | WE-5 defer |
+| `deferredAsync` | Dispatcher / AsyncHarness | Dispatcher LOST path; Owner throwTo apply (LOST); Owner death drain | WE-5 defer; W1.6-r2 Rev 1 |
 | `stmWatchTokens` | Self / STM | Self / STM | |
 | `stmResumeBody` / `stmResumeTrace` | Scheduler / STM / Test | STM | |
 | `stackLimit` | Self | ctor | |
@@ -169,7 +169,7 @@ Legend: **Owner** = capability owning `capId`; **Self** = carrier inside
 | `raised` | Self / unwind | Self; Owner async | |
 | `deliveringAsync` | Dispatcher | Owner deliver / raise | |
 | `skipAsyncPoll` | Dispatcher | Self / catch | |
-| `asyncHarness` | Dispatcher | Test | null in production |
+| `asyncHarness` | Dispatcher / Owner | Scheduler ctor; Owner `migrate` re-point | Per-capability; W1.6-r2 Rev 1 (was "Test \| null in production") |
 | `pending` | Owner | Owner enqueue / poll | owner-only |
 | `fault` | Self / launcher | Self | |
 
@@ -219,3 +219,39 @@ Shape checks here are single-threaded; no concurrency property is evidenced.
 - RC-2 option B (compiler resume labels) is Goal 0024.
 - If Goal 0024 emits direct `Fiber.park` calls, add `Blocker` / `WaitEdge` to
   `Loader.RTS_ALLOWLIST` with an `Abi.RTS_ABI` bump.
+
+## 7. Revisions
+
+### Revision 1 — throwTo sender blocks until raise or target death (2026-09-24)
+
+**Authority:** operator decision DO-1 on W1.6-r2 note (`coord/verdicts/W1.6-r2-f01febc7.md`):
+MATCH GHC. Own commit; reviewed before depending RTS code.
+
+**Normative behaviour (GHC):** a `throwTo` sender is blocked on
+`BlockedOnMsgThrowTo` until its exception is **raised** in the target or the
+target **dies**. Release is at the raise site (or death drain), via owner wake —
+not a synchronous clear when another caller’s `throwTo` merely runs. Sender
+`blockedOn` is the throwTo `Blocker`, not the target `Fiber`.
+Cites: `rts/RaiseAsync.c` (blockedThrowTo / maybePerformBlockedException /
+doneWithMsgThrowTo, esp. 318–343, 523–524, 551–557, 573–576, 594–613);
+`rts/Exception.cmm` (`stg_block_throwto`, 352–356); `rts/Schedule.c` (death /
+ack throwers, ~1343).
+
+**Frozen assertion moves (none dropped; each renamed to GHC):**
+
+| Check id (was) | File | Was | Becomes (GHC) |
+|---|---|---|---|
+| `throwto-ack: A still blocked on target` | `RtsIfaceCheck.throwToAckTiedToDelivered` | `senderA.blockedOn == target` | `senderA.blockedOn instanceof Blocker && senderA.blockedOn != target` |
+| `throwto-ack: A's request delivered` via `s.async.lastRaised()` | same | shared `s.async.lastRaised().exception == exA` | keep `target.raised == exA`; drop shared-harness `lastRaised` obligation (per-owner harness) |
+| `throwto-ack: A released when its exception raised` | same | `senderA.blockedOn == null` after B’s call raises A | **kept** — release when **A’s** exception is raised (GHC); not when an unrelated request is merely posted |
+| `throwto-ack: B waits; B's request still pending` | same | `senderB.blockedOn == target` | `senderB.blockedOn instanceof Blocker && != target`; pending count still 1 |
+| `OU-2 P5: A still blockedOn` | `OwnershipCheck` OU-2 P5 | `senderA.blockedOn == taker` | same Blocker identity as above |
+| `OU-2 P5: A acked (blockedOn cleared)` | same | cleared when A’s exception raised | **kept** (GHC raise-site release) |
+| `OU-2 P5: B waits pending` | same | `senderB.blockedOn == taker` | Blocker identity; pending count 1 |
+
+Related gate cases that still require `"blocked"` ack (O2T-2 foreign throwTo,
+OT-1 P1) **keep** the ack assertion; fixtures gain ResumePoint / park SPI with
+W1.6 slice B (not dropped).
+
+**Not in this revision:** TT-5b StubBlocker fixture swap (assertions unchanged);
+TT-5 §3.3 LOST-means-deferred additive paragraphs (separate additive text).
