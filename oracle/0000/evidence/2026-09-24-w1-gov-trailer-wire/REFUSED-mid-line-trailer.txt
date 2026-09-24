@@ -1,0 +1,6 @@
+command: scripts/check_commit_msg_trailer.py --message-file midtrail --paths jvm/compiler/src/ghcjvm/compiler/Primops.java
+message:
+inventory. Goal-0005-Category: none
+---
+refused: changes lowering path jvm/compiler/src/ghcjvm/compiler/Primops.java without a line-start Goal-0005-Category: trailer
+exit=1

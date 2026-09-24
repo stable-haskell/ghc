@@ -232,9 +232,15 @@ worktree-bootstrap: ## Copy untracked gate inputs from DONOR= tree (D10; never a
 	@#   file .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
 	@#   dir  .cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14
 	@# APFS clone (cp -Rc); refuses main tree / existing inputs without FORCE=1.
+	@# Also sets core.hooksPath=.githooks when .githooks/commit-msg is present (trailer IWFU).
 	@donor="$(DONOR)"; if [ -z "$$donor" ]; then donor="$$GHC_JVM_DONOR"; fi; \
 	  test -n "$$donor" || { echo "worktree-bootstrap: set DONOR=/path/to/donor-tree (or GHC_JVM_DONOR)" >&2; exit 2; }; \
 	  $(PYTHON) scripts/worktree_bootstrap.py --donor "$$donor" --dest . $(if $(FORCE),--force,)
+
+pre-integrate-trailer-check: ## Refuse master..TIP commits that touch LOWERING without a line-start Goal-0005 trailer (BASE= TIP=)
+	@test -n "$(TIP)" || { echo "pre-integrate-trailer-check: set TIP=<sha>" >&2; exit 2; }; \
+	  base="$(BASE)"; if [ -z "$$base" ]; then base="master"; fi; \
+	  $(PYTHON) scripts/pre_integrate_trailer_check.py --base "$$base" --tip "$(TIP)"
 
 wp-next: ## List unblocked work packages from state/goal-state.json (W0.1 schema)
 	@$(PYTHON) scripts/wp_next.py

@@ -135,6 +135,31 @@ def _remove_dest(dest: Path) -> None:
         dest.unlink()
 
 
+def configure_hooks_path(dest: Path) -> str:
+    """Set ``core.hooksPath=.githooks`` when dest is a git checkout with the hook.
+
+    Returns ``"set"``, ``"skip-no-git"``, or ``"skip-missing-hook"``.
+    """
+    hooks_msg = dest / ".githooks" / "commit-msg"
+    if not hooks_msg.is_file():
+        return "skip-missing-hook"
+    try:
+        subprocess.run(
+            ["git", "rev-parse", "--git-dir"],
+            cwd=str(dest),
+            capture_output=True,
+            check=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "skip-no-git"
+    subprocess.run(
+        ["git", "config", "core.hooksPath", ".githooks"],
+        cwd=str(dest),
+        check=True,
+    )
+    return "set"
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -296,6 +321,18 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    # W1.GOV-trailer-check IWFU: tracked hooks under .githooks.
+    hook_status = configure_hooks_path(dest)
+    if hook_status == "set":
+        print("worktree-bootstrap: core.hooksPath=.githooks")
+    elif hook_status == "skip-missing-hook":
+        print(
+            "worktree-bootstrap: warning: .githooks/commit-msg missing; "
+            "core.hooksPath not set",
+            file=sys.stderr,
+        )
+    # skip-no-git: hermetic tests use plain dirs; linked worktrees always set.
 
     print("worktree-bootstrap: ok")
     return 0

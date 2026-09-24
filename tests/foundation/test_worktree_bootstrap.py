@@ -325,6 +325,36 @@ class WorktreeBootstrapTests(unittest.TestCase):
                 any("Hub.o" in line for line in (r.stdout + r.stderr).splitlines())
             )
 
+    def test_sets_core_hooks_path_on_git_dest(self) -> None:
+        """IWFU W1.GOV-trailer-check: bootstrap sets core.hooksPath=.githooks."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("wtb_hooks", SCRIPT)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory(prefix="w0.3-bootstrap-hooks-") as td:
+            donor = Path(td) / "donor"
+            dest = Path(td) / "dest"
+            donor.mkdir()
+            dest.mkdir()
+            _populate_donor(donor)
+            subprocess.run(["git", "init"], cwd=str(dest), check=True, capture_output=True)
+            hooks = dest / ".githooks"
+            hooks.mkdir()
+            (hooks / "commit-msg").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            with mock.patch.object(mod, "is_main_working_tree", return_value=False):
+                rc = mod.main(["--donor", str(donor), "--dest", str(dest)])
+            self.assertEqual(rc, 0)
+            cfg = subprocess.run(
+                ["git", "config", "--get", "core.hooksPath"],
+                cwd=str(dest),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+            self.assertEqual(cfg, ".githooks")
+
 
 if __name__ == "__main__":
     unittest.main()

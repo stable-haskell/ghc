@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11039,
+  "file_count": 11041,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 34720,
-      "sha256": "73e058bc59277b3cb83f31377a9ad9be19a9e8f25456ecce51f44a453b3c7c40"
+      "bytes": 35184,
+      "sha256": "5d479c537a8cdcb966a2a8c3d454be934c6fa1cf99d444a7829d0123495185fb"
     },
     {
       "path": "README.md",
@@ -52375,6 +52375,11 @@
       "sha256": "39e2e65502086364f3f67699cfaa26c025428635eb1ac9a2110e73e09f341d78"
     },
     {
+      "path": "scripts/check_commit_msg_trailer.py",
+      "bytes": 3409,
+      "sha256": "0710da37b4055f1c80e54e666f946c461f76d8fcbae09c52d73d5637b71fefa9"
+    },
+    {
       "path": "scripts/check_manifest_fresh.py",
       "bytes": 3907,
       "sha256": "f22d6e861174858005926e8dc090e7428ffd26fa0e642607be2820bfd7c6c7b8"
@@ -52761,8 +52766,8 @@
     },
     {
       "path": "scripts/worktree_bootstrap.py",
-      "bytes": 10104,
-      "sha256": "14c51d9305c6a3c075d8119f3c785e3b2f16883bf70f7020b104fd750ac5fbc1"
+      "bytes": 11331,
+      "sha256": "aaea3b42f359c202f28b8e2e26c0451248f71f2402c4e782038d27d5f896a26c"
     },
     {
       "path": "scripts/wp_next.py",
@@ -53756,8 +53761,8 @@
     },
     {
       "path": "tests/foundation/test_worktree_bootstrap.py",
-      "bytes": 14454,
-      "sha256": "ba8b570136588fffa802c93200112de10ff8bfd2cf8309fd3087606d58db1dbb"
+      "bytes": 15831,
+      "sha256": "b455772e2b9f3c1bb00b0ca024f3bb5b4f8de86478bd73f9cf1455bfa183ae3c"
     },
     {
       "path": "tests/foundation/test_wp_next.py",
@@ -53803,6 +53808,11 @@
       "path": "tests/goal0005/test_classify.py",
       "bytes": 13461,
       "sha256": "095c0550f0454820299ed79c92cca0c3b3bf656c6c8351e6d47ac6758699f665"
+    },
+    {
+      "path": "tests/goal0005/test_commit_msg_trailer.py",
+      "bytes": 2524,
+      "sha256": "6a2be04d987a3976d5250e9027305a8669b5f194c1f497e00f634c9ef30a2ef0"
     },
     {
       "path": "tests/goal0005/test_continuation_capacity.py",
