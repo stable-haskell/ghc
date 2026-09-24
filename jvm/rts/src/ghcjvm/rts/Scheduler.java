@@ -220,6 +220,9 @@ public final class Scheduler implements Waker {
       ArrayDequeDrain.moveFiberMessages(from.inbox, caps.get(to).inbox, f);
       dequeueLocked(f);
       f.capId = to;
+      // DO-5: pending/deferred live on Fiber; re-point harness to this scheduler.
+      f.asyncHarness = async;
+      f.scheduler = this;
       if (f.blockedOn == null && f.state != FiberState.BLOCKED && f.state != FiberState.DONE) {
         enqueueLocked(f);
       }
@@ -325,10 +328,9 @@ public final class Scheduler implements Waker {
       releaseThrowToSender(sender, target, "dead");
       return;
     }
-    // Prefer an already-queued request (foreign sync throwTo); else enqueue.
-    if (!target.hasPendingAsync() && target.deferredAsync == null && target.raised == null) {
-      async.throwTo(target, msg.exception(), "postToOwner", sender);
-    }
+    // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
+    // owner always enqueues here. No "prefer already-queued" drop.
+    async.throwTo(target, msg.exception(), "postToOwner", sender);
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
       if (!ready(target)) {
@@ -340,6 +342,7 @@ public final class Scheduler implements Waker {
       boolean wasBlocked = target.blockedOn != null;
       int st = async.tryDeliver(target, "throwto-msg");
       if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
+        releaseRaisedSender(target);
         if (!ready(target)) {
           synchronized (RtsLock.LOCK) {
             trace.add("ready-refuse-after-throwto-msg " + target.id);
@@ -397,6 +400,8 @@ public final class Scheduler implements Waker {
 
   private void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
     synchronized (RtsLock.LOCK) {
+      // Pre-Slice-B: sender blocks on target Fiber. Slice B parks on throwTo
+      // Blocker and clears that identity at wake; do not clear unrelated Blockers.
       if (sender.blockedOn == target) {
         sender.blockedOn = null;
       }
@@ -407,6 +412,16 @@ public final class Scheduler implements Waker {
         enqueueLocked(sender);
       }
       trace.add("throwto-ack " + sender.id + " " + ack);
+    }
+  }
+
+  /** Release the sender of the request most recently raised on {@code target}. */
+  private void releaseRaisedSender(Fiber target) {
+    AsyncReq raised =
+        target.asyncHarness != null ? target.asyncHarness.lastRaised() : async.lastRaised();
+    Fiber acked = raised != null ? raised.sender : null;
+    if (acked != null) {
+      releaseThrowToSender(acked, target, "delivered");
     }
   }
 
@@ -619,22 +634,24 @@ public final class Scheduler implements Waker {
    * {@link #postToOwner} → owner {@link #applyThrowToMessage} (inbox until the
    * owner binds and drains). Never sync-deliver then {@link #ready} on an
    * unbound cap — that strands READY off every run queue.
+   *
+   * <p>Self-throw (W1.6 §6): immediate RAISE under every mask (no classify).
    */
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
-    AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
+    if (sender == target) {
+      return selfThrow(sender, ex);
+    }
     if (targetDone(target)) {
-      String ack = "dead";
-      synchronized (RtsLock.LOCK) {
-        trace.add("throwto-ack " + sender.id + " " + ack);
-      }
-      return ack;
+      releaseThrowToSender(sender, target, "dead");
+      return "dead";
     }
     Capability c = caps.get(target.capId);
     Thread owner = c.carrier;
     // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
     boolean onOwner = owner != null && owner == Thread.currentThread();
     if (!onOwner) {
-      // Foreign or unbound: do not call ready(); owner applies at next drain.
+      // Foreign/unbound: do not mutate pending (design §2); owner enqueues
+      // exactly once in applyThrowToMessage.
       postToOwner(target, new MessageThrowTo(target, sender, ex, true));
       sender.blockedOn = target;
       synchronized (RtsLock.LOCK) {
@@ -642,6 +659,7 @@ public final class Scheduler implements Waker {
       }
       return "blocked";
     }
+    AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
     if (AsyncHarness.deliverable(target)) {
       boolean wasBlocked = target.blockedOn != null;
       int st = async.tryDeliver(target, "throwto");
@@ -658,17 +676,7 @@ public final class Scheduler implements Waker {
                 "ready refused after throwTo deliver fiber=" + target.id);
           }
         }
-        // Always run sender ack bookkeeping (even on deferred LOST RAISE).
-        AsyncReq raised = async.lastRaised();
-        Fiber acked = raised != null && raised.sender != null ? raised.sender : null;
-        if (acked != null) {
-          synchronized (RtsLock.LOCK) {
-            if (acked.blockedOn == target) {
-              acked.blockedOn = null;
-            }
-            trace.add("throwto-ack " + acked.id + " delivered");
-          }
-        }
+        releaseRaisedSender(target);
         if (mine.delivered()) {
           return "delivered";
         }
@@ -681,9 +689,66 @@ public final class Scheduler implements Waker {
     return "blocked";
   }
 
-  /** Release senders blocked on {@code target} once it has died. */
-  public void ackThrowers(Fiber target, String ack) {
+  /**
+   * Self-throw: raise immediately under every mask (no classify). Sets
+   * {@link Fiber#deliveringAsync} so the DO-2 raise gate enters the RAISE arm.
+   */
+  private String selfThrow(Fiber self, HsException ex) {
+    if (targetDone(self)) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-ack " + self.id + " dead");
+      }
+      return "dead";
+    }
+    AsyncReq req = new AsyncReq(0L, ex, "self", self);
+    if (!req.claimRaised()) {
+      throw new IllegalStateException("self-throw claim failed");
+    }
+    if (self.raised != null && self.raised != ex) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("throwto-self-refuse-overwrite " + self.id);
+      }
+      return "blocked";
+    }
+    self.deliveringAsync = true;
+    self.raised = ex;
+    if (self.asyncHarness != null) {
+      self.asyncHarness.record("self-throw " + req + " mask=" + self.mask);
+    }
     synchronized (RtsLock.LOCK) {
+      trace.add("throwto-ack " + self.id + " delivered");
+    }
+    return "delivered";
+  }
+
+  /**
+   * Release senders blocked on {@code target} once it has died. Clears pending
+   * and deferred; claims RELEASED on unraised requests; no raise on DONE.
+   */
+  public void ackThrowers(Fiber target, String ack) {
+    java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
+    if (target.deferredAsync != null) {
+      drained.add(target.deferredAsync);
+      target.deferredAsync = null;
+    }
+    drained.addAll(target.drainPendingAsync());
+    for (AsyncReq req : drained) {
+      if (req.state() == AsyncReq.State.PENDING) {
+        req.claimReleased();
+      }
+      if (req.sender != null) {
+        releaseThrowToSender(req.sender, target, ack);
+      }
+    }
+    synchronized (RtsLock.LOCK) {
+      for (Fiber f : registry) {
+        if (f != target && f.blockedOn == target) {
+          releaseThrowToSender(f, target, ack);
+        }
+      }
+      if (target.asyncHarness != null) {
+        target.asyncHarness.noteDeath(target);
+      }
       trace.add("throwto-release " + target.id + " " + ack);
     }
   }
