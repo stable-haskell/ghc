@@ -3,7 +3,7 @@
 meet every §7.2 and §7.3 minimum, by category.
 
 `tests/goal0005/test_order.py` asserts the totals (at least 60 counted positive
-programs and 25 counted negative cases) and that no program is named before its
+programs and 24 counted negative cases) and that no program is named before its
 adding commit. It does not look at the categories, and nothing else reported
 the uncounted programs. A program is uncounted when its adding commit is not an
 ancestor of every commit naming its category, which is what adding a case
@@ -14,7 +14,7 @@ it.
 This reads the minimums from the freeze itself (§7.2 and §7.3), so a freeze
 revision moves them here too, and asserts:
 * every category's counted programs meet its minimum;
-* the counted totals meet §7.2's 60 and §7.3's 25.
+* the counted totals meet §7.2's 60 and §7.3's 24.
 
 Controls: a counted set one program short of a category's minimum is reported,
 and so is one short of a total.
@@ -43,7 +43,7 @@ FREEZE = ROOT / "docs" / "testing" / "GOAL-0005-FREEZE.md"
 CORPUS = ROOT / "oracle" / "0005" / "corpus"
 ROW = re.compile(r"^\|\s*((?:P|N)\d+)\s*\|.*\|\s*(\d+)\b[^|]*\|\s*$", re.M)
 POSITIVE_TOTAL = 60
-NEGATIVE_TOTAL = 25
+NEGATIVE_TOTAL = 24
 
 
 def minimums() -> dict[str, int]:

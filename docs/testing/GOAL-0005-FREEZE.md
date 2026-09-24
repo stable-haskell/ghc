@@ -150,7 +150,7 @@ Minimums count **primary categories** (§7.5) only.
 | P11 | flattened multiple results consumed without allocation | 5, of which 2 return an unboxed sum in source that survives as a multi-value return at both levels |
 | P12 | cross-module linking: calls and constructors across two or more modules; at least one program builds and matches a constructor from another module at both levels (Goal 0022 R2) | 5 |
 
-### 7.3 Negative corpus: at least 25 cases
+### 7.3 Negative corpus: at least 24 cases
 
 A **negative case** is a triple (program, mutation, argv). The mutation is
 frozen with the case: none, or a named script that alters a built JAR or a
@@ -160,7 +160,8 @@ mutation runs the compiler or the validator directly, because the driver
 regenerates every document. `EXPECT` names, per level, the tool, its argv, the
 exit status, the phase and a diagnostic substring that includes the reason and,
 wherever the tool reports one, the refused identity. **A case counts only if it
-is refused as `EXPECT` states at both `-O0` and `-O1`.** (§14 Revision 5:
+is refused as `EXPECT` states at both `-O0` and `-O1`.** (§14 Revision 6:
+floor 25→24 after W1.11 MutVar admission; do not restore 25. Revision 5:
 floor 26→25 after W1.10; N05Raise `CATEGORY` N05→N09 — do not restore 26.)
 
 Phases and exit statuses, each documented in `USAGE.md` before a case that uses
@@ -576,4 +577,29 @@ again in `OPERATOR-DECISION-REVIEW-IN-PARALLEL-2026-09-23`):
    the authority for this threshold move.
 
 **Measured effect.** Counted Goal 0005 negatives at the Revision 5 pin: **25**
+(equals the floor; zero margin). Per-category minima still met.
+
+### Revision 6 — negative floor 25→24 after W1.11 MutVar admission (2026-09-24)
+
+**What was learned.** W1.11 admitted `newMutVar#` / `readMutVar#` /
+`writeMutVar#` / CAS / sameMutVar on the shipped path. Goal 0005 negative
+`N05MutVar` asserted “unsupported primop refused” and now exits 0 at both
+levels, so keeping it as a §7.3 N05 negative would desync `EXPECT` from
+behaviour (INV-TEST-003).
+
+**Revision.** On the operator decision of 2026-09-24
+(`coord/verdicts/OPERATOR-DECISION-N05MUTVAR-2026-09-24.md`):
+
+1. The §7.3 total negative floor is **24** (was 25 at Revision 5). Do **not**
+   restore 25.
+2. `N05MutVar` is archived under
+   `oracle/0000/evidence/2026-09-24-n05mutvar-retired/` (sources byte-identical)
+   and converted to a positive differential under `conformance/mutvar/N05MutVar/`;
+   it is not a Goal 0005 counted negative.
+3. Counted **N05** programs: **4→3** (N05Atomic, N05Fork, N05Weak). N05 minimum
+   remains 3 (still met). N09 unchanged.
+4. Acceptance criteria are unchanged; INV-TEST-003’s operator-reserved path is
+   the authority for this threshold move.
+
+**Measured effect.** Counted Goal 0005 negatives at the Revision 6 pin: **24**
 (equals the floor; zero margin). Per-category minima still met.

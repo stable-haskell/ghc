@@ -230,7 +230,9 @@ NORMATIVE_DOCS = {
     # 2026-09-23: N05Raise CATEGORY N05→N09 (operator); was 6d23eeec12229e0c.
     # 2026-09-23: §14 Revision 5 records floor 26→25 (operator; do not restore 26).
     # Was 25828b8d1769f344.
-    "docs/testing/GOAL-0005-FREEZE.md": "70c7374529024bdb",
+    # 2026-09-24: §14 Revision 6 floor 25→24 after W1.11 N05MutVar retirement
+    # (OPERATOR-DECISION-N05MUTVAR-2026-09-24). Was 70c7374529024bdb.
+    "docs/testing/GOAL-0005-FREEZE.md": "8863821c1d445d1f",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.
