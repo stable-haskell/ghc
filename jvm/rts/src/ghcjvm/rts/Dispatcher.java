@@ -23,13 +23,21 @@ public final class Dispatcher {
 
   /** Run until the fiber is done or faults. Returns DONE or FAULT. */
   public static int run(Fiber f) {
-    int status = Abi.CONTINUE;
+    // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
+    // any CONTINUE body / new delivery decision.
+    int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
     while (true) {
       switch (status) {
         case Abi.CONTINUE -> {
           // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
           // across the rest of this dispatch iteration (park would throw).
           drainAtSafePoint(f);
+          // Inbox drain may commit deliveringAsync on the running fiber; re-check
+          // before READY→RUNNING / f.next (DO-2 companion to pollAsync gate).
+          if (f.deliveringAsync) {
+            status = Abi.RAISE;
+            continue;
+          }
           // READY → RUNNING at dispatch entry (owner-only; F7R-1). Leaves
           // BLOCKED alone so a LOST-deferred fiber can still run its body.
           if (f.state == FiberState.READY) {
@@ -167,6 +175,11 @@ public final class Dispatcher {
    * <p>Returns RAISE when delivered, else -1. Never uses Java interruption.
    */
   private static int pollAsync(Fiber f, String site) {
+    // W1.6 DO-2: raise gate at top of pollAsync — never CONTINUE-to-DONE over
+    // a committed deliveringAsync (inbox drain / throwTo may set it mid-loop).
+    if (f.deliveringAsync) {
+      return Abi.RAISE;
+    }
     if (f.skipAsyncPoll) {
       f.skipAsyncPoll = false;
       return -1;
@@ -175,6 +188,8 @@ public final class Dispatcher {
       return f.asyncHarness.tryDeliver(f, site);
     }
     // Deferred LOST delivery: same mask gate as a READY pending request (F7R-2).
+    // Preferential over pending preserves throwto-ack A-first (freeze Rev 1);
+    // ordinary pending is LIFO (DO-3).
     if (f.deferredAsync != null) {
       if (!AsyncHarness.deliverable(f)) {
         return -1;
@@ -188,6 +203,10 @@ public final class Dispatcher {
     if (req == null) {
       return -1;
     }
+    // REVOKED requests are absent (DO-4); do not deliver.
+    if (req.state() == AsyncReq.State.REVOKED) {
+      return pollAsync(f, site);
+    }
     CancelResult result = f.clearBlockForAsync();
     return applyCancelResult(f, req, result, site);
   }
@@ -196,20 +215,25 @@ public final class Dispatcher {
   static int applyCancelResult(Fiber f, AsyncReq req, CancelResult result, String site) {
     switch (result) {
       case REMOVED -> {
-        if (!req.markDelivered()) {
+        if (!req.claimRaised()) {
           return f.fault("double delivery of " + req);
+        }
+        if (f.raised != null && f.raised != req.exception) {
+          return f.fault("overwrite committed raise with " + req);
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
         return Abi.RAISE;
       }
       case LOST -> {
-        // Do not mark delivered; raise at the next safe point (WE-5).
+        // Do not mark delivered; raise at the next safe point (WE-5 / MR-3).
+        // Keep as deferred marker (preferential for throwto-ack); request is
+        // also an ordinary LIFO peer once re-queued by a later enqueue.
         f.deferredAsync = req;
         return -1;
       }
       case NOT_INTERRUPTIBLE -> {
-        // Leave the one-shot request pending; do not unwind.
+        // Leave the one-shot request pending (LIFO front); do not unwind.
         f.enqueueAsync(req);
         return -1;
       }
@@ -225,8 +249,14 @@ public final class Dispatcher {
     if (req == null) {
       return -1;
     }
-    if (!req.markDelivered()) {
+    if (req.state() == AsyncReq.State.REVOKED) {
+      return -1;
+    }
+    if (!req.claimRaised()) {
       return f.fault("double delivery of deferred " + req + " at " + site);
+    }
+    if (f.raised != null && f.raised != req.exception) {
+      return f.fault("overwrite committed raise with deferred " + req + " at " + site);
     }
     f.deliveringAsync = true;
     f.raised = req.exception;

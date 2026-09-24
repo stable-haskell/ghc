@@ -80,16 +80,31 @@ public final class AsyncHarness {
   /**
    * Attempt delivery at a semantic safe point. Returns {@link Abi#RAISE} when
    * a request was installed into {@link Fiber#raised}, else -1.
+   *
+   * <p>W1.6 DO-2: refuse new delivery while {@link Fiber#deliveringAsync} is
+   * set (raise gate lives in {@link Dispatcher}; this is the harness twin).
    */
   public int tryDeliver(Fiber f, String site) {
+    if (f.deliveringAsync) {
+      return Abi.RAISE;
+    }
+    // Deferred LOST preferential (MR-3 / freeze throwto-ack A-first). Ordinary
+    // pending is LIFO (DO-3) when no deferred marker.
     if (f.deferredAsync != null) {
       if (!maskAllows(f)) {
         return -1;
       }
       AsyncReq req = f.deferredAsync;
       f.deferredAsync = null;
-      if (!req.markDelivered()) {
+      if (req.state() == AsyncReq.State.REVOKED) {
+        return tryDeliver(f, site);
+      }
+      if (!req.claimRaised()) {
         return f.fault("double delivery of deferred " + req);
+      }
+      // Never overwrite a committed raise (design §1).
+      if (f.raised != null && f.raised != req.exception) {
+        return f.fault("overwrite committed raise with deferred " + req);
       }
       f.deliveringAsync = true;
       f.raised = req.exception;
@@ -103,6 +118,9 @@ public final class AsyncHarness {
     AsyncReq req = f.pollAsync();
     if (req == null) {
       return -1;
+    }
+    if (req.state() == AsyncReq.State.REVOKED) {
+      return tryDeliver(f, site);
     }
     CancelResult result = f.clearBlockForAsync();
     int status = Dispatcher.applyCancelResult(f, req, result, site);

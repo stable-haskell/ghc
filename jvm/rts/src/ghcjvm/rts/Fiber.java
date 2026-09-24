@@ -418,8 +418,13 @@ public final class Fiber implements Stack {
     return Abi.RAISE;
   }
 
+  /**
+   * Enqueue an async request LIFO (W1.6 DO-3): later requests are raised
+   * before earlier ones (RaiseAsync.c:523–524). {@code addFirst} so
+   * {@link #pollAsync()} returns the most recently enqueued request.
+   */
   void enqueueAsync(AsyncReq req) {
-    pending.addLast(req);
+    pending.addFirst(req);
   }
 
   boolean hasPendingAsync() {
@@ -430,8 +435,18 @@ public final class Fiber implements Stack {
     return pending.size();
   }
 
+  /** Pop the most recently enqueued pending request (LIFO). */
   AsyncReq pollAsync() {
     return pending.pollFirst();
+  }
+
+  /** Clear pending queue on target death; returns drained requests. */
+  java.util.List<AsyncReq> drainPendingAsync() {
+    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size());
+    while (!pending.isEmpty()) {
+      out.add(pending.pollFirst());
+    }
+    return out;
   }
 
   /**
