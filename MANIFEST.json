@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11098,
+  "file_count": 11106,
   "files": [
     {
       "path": ".envrc",
@@ -1745,6 +1745,41 @@
       "sha256": "d102135bccc804c5809cca8b91faecdd850b79f2a04f028fcf1d3b511d1bd4f6"
     },
     {
+      "path": "conformance/mutvar/N05MutVar/Main.hs",
+      "bytes": 337,
+      "sha256": "576a00df8a346e0ccab6357de425e8c3b33d419710d53d6c2936c5c9f98d539d"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/N05MutVar.hs",
+      "bytes": 311,
+      "sha256": "3b5a358238fda911bcc43f94c121d818edb78e1bd42226540df023433a5f9d3a"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/TEST.toml",
+      "bytes": 281,
+      "sha256": "b0c424f052881ea0295aa01da3653107f5ddfd51e2896185a66777bd1fdd952c"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/expected/N05MutVar-O0.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/expected/N05MutVar-O1.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/transcripts/N05MutVar-O0.json",
+      "bytes": 858,
+      "sha256": "52bbb06968c5a6357877c6efe27ce1cd09fdefc6c85dbd22aa7b5977a38cd92d"
+    },
+    {
+      "path": "conformance/mutvar/N05MutVar/transcripts/N05MutVar-O1.json",
+      "bytes": 858,
+      "sha256": "b423dc5ca12c61af2979ad234ecc631e66fcd7e71e3d4b8932690776f3cef8f1"
+    },
+    {
       "path": "conformance/numeric/Int16Mul/Int16Mul.hs",
       "bytes": 673,
       "sha256": "7471416325a2c8aaa0c5b4b0481ec1340913f72597b526d5ffaf6c5d95093cea"
@@ -2306,8 +2341,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 35143,
-      "sha256": "a66f6b5b8714146dea31fef52ecc7a67d2a810950d706b2c2078045fe684a5d2"
+      "bytes": 36464,
+      "sha256": "7fcdfccb6592a19d2af0963e40b1d6b5e0d6c368237eca5ce324156ec356dc02"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -7363,6 +7398,46 @@
       "path": "oracle/0000/evidence/2026-09-23-w1.gov-pg1/AUTHOR-DATE.md",
       "bytes": 958,
       "sha256": "1275544f1ff553cd7bcefbc3e1faffad2a8359e683233756795f93ceefd217eb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar-O0.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar-O1.status",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar/ARGS",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar/CATEGORY",
+      "bytes": 4,
+      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar/EXPECT",
+      "bytes": 735,
+      "sha256": "4ccbb01c69d5bcaa32579006b7bca2c13a93cddf367e9bf58ec9fda1311277c9"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar/Main.hs",
+      "bytes": 337,
+      "sha256": "576a00df8a346e0ccab6357de425e8c3b33d419710d53d6c2936c5c9f98d539d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/N05MutVar/N05MutVar.hs",
+      "bytes": 311,
+      "sha256": "3b5a358238fda911bcc43f94c121d818edb78e1bd42226540df023433a5f9d3a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-n05mutvar-retired/README.md",
+      "bytes": 1211,
+      "sha256": "be29513dcc3ab54a1ef89bd0985c2f9194a1904d51a79abb5ecaac7ee5a3f7b6"
     },
     {
       "path": "oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/letrec__wrong-sibling-funref.log",
@@ -41610,31 +41685,6 @@
       "sha256": "036e95298df289bfd96310761dfb3376c514896b810343694c30e6999382bddf"
     },
     {
-      "path": "oracle/0005/corpus/N05MutVar/ARGS",
-      "bytes": 2,
-      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
-    },
-    {
-      "path": "oracle/0005/corpus/N05MutVar/CATEGORY",
-      "bytes": 4,
-      "sha256": "490d80ce85baf701afb4f71175ac24394fb852b443d8fad2dab153a43032adbb"
-    },
-    {
-      "path": "oracle/0005/corpus/N05MutVar/EXPECT",
-      "bytes": 735,
-      "sha256": "4ccbb01c69d5bcaa32579006b7bca2c13a93cddf367e9bf58ec9fda1311277c9"
-    },
-    {
-      "path": "oracle/0005/corpus/N05MutVar/Main.hs",
-      "bytes": 337,
-      "sha256": "576a00df8a346e0ccab6357de425e8c3b33d419710d53d6c2936c5c9f98d539d"
-    },
-    {
-      "path": "oracle/0005/corpus/N05MutVar/N05MutVar.hs",
-      "bytes": 311,
-      "sha256": "3b5a358238fda911bcc43f94c121d818edb78e1bd42226540df023433a5f9d3a"
-    },
-    {
       "path": "oracle/0005/corpus/N05Raise/ARGS",
       "bytes": 2,
       "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
@@ -44031,16 +44081,6 @@
     },
     {
       "path": "oracle/0005/expected/N05Fork-O1.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N05MutVar-O0.status",
-      "bytes": 2,
-      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
-    },
-    {
-      "path": "oracle/0005/expected/N05MutVar-O1.status",
       "bytes": 2,
       "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
@@ -53956,8 +53996,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 28701,
-      "sha256": "d7c9858ce7f51df2deec8f296e9cdb7e213bc0abe3f188b6e7724aa00719bfc9"
+      "bytes": 28852,
+      "sha256": "9a3f2bb4de4fe472d2a1b6cad2b94c77adbc5c27319e1322e0e6389a95ccfd36"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -54112,7 +54152,7 @@
     {
       "path": "tests/goal0005/test_counted_corpus.py",
       "bytes": 4862,
-      "sha256": "d6363bd38cfa471fa722efc1a3e296441e3ee6b669000c8e01f30024d1cb5d26"
+      "sha256": "579aacc102d8c17f3bd8536b3de766baed7ce16fbc15cc4100eb197441b316ed"
     },
     {
       "path": "tests/goal0005/test_declared_floors.py",
@@ -54182,7 +54222,7 @@
     {
       "path": "tests/goal0005/test_order.py",
       "bytes": 14890,
-      "sha256": "96495421f707e781ee69506bf616a928109c2acba55b47f8fe123e300cbf39d5"
+      "sha256": "bf458dfd175833b67a05b605e98bdb5fe1c996cb6b7450acda3ee301fed7530b"
     },
     {
       "path": "tests/goal0005/test_polymorphic_result.py",
