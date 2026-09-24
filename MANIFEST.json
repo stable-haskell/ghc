@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11046,
+  "file_count": 11098,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35184,
-      "sha256": "5d479c537a8cdcb966a2a8c3d454be934c6fa1cf99d444a7829d0123495185fb"
+      "bytes": 35233,
+      "sha256": "3bbf17bbb663e3c69f261f35af0d1d12e4efbbab4ff05c0e28464e333a91c185"
     },
     {
       "path": "README.md",
@@ -1330,6 +1330,76 @@
       "sha256": "8275aa162ba36237a846a46111f0f5e2404fae2db771a52020fa702595e77f88"
     },
     {
+      "path": "conformance/letrec/RecFunOdd/Main.hs",
+      "bytes": 341,
+      "sha256": "aed91bee25e8362c23b8f22aa68915d97af93ac5b1e54fe9faf0f24b0e178f93"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/RecFunOdd.hs",
+      "bytes": 560,
+      "sha256": "3a50ab4bfbb8f8284151054e56520e4768e794e2e8417edb190e8eaf58996a40"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/TEST.toml",
+      "bytes": 204,
+      "sha256": "1a694d3a52ea1b9844affc671c550afa510a9382d1e4f52dcaee949beb88ae84"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/expected/RecFunOdd-O0.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/expected/RecFunOdd-O1.out",
+      "bytes": 3,
+      "sha256": "1a62e878f334291869f88f4b71f8c157ee774b6bdb11d2ca86cccf2b48cef87b"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/transcripts/RecFunOdd-O0.json",
+      "bytes": 858,
+      "sha256": "a011eb07ae311da0ef757ecda15ea7107af2f70358026b27858de283fc078c9b"
+    },
+    {
+      "path": "conformance/letrec/RecFunOdd/transcripts/RecFunOdd-O1.json",
+      "bytes": 858,
+      "sha256": "8e8becb9bfdc55fb16fdb67ba9f23838b8c9d1b0be7febeccb9baeafe7d8507c"
+    },
+    {
+      "path": "conformance/letrec/RecMix/Main.hs",
+      "bytes": 335,
+      "sha256": "751871852ac2e3458b466a3286751e518c51293471d8cc458c0026a2d0dff20e"
+    },
+    {
+      "path": "conformance/letrec/RecMix/RecMix.hs",
+      "bytes": 445,
+      "sha256": "2ee8ea8430c7ecf1feba847c3740dc2d46ea6ad309063f3c55f4285d191adcac"
+    },
+    {
+      "path": "conformance/letrec/RecMix/TEST.toml",
+      "bytes": 201,
+      "sha256": "0281a36fcd69e95320e6ce0ef3a6c15453291f46ed0c20b59c7f660be9adc61b"
+    },
+    {
+      "path": "conformance/letrec/RecMix/expected/RecMix-O0.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "conformance/letrec/RecMix/expected/RecMix-O1.out",
+      "bytes": 3,
+      "sha256": "a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164"
+    },
+    {
+      "path": "conformance/letrec/RecMix/transcripts/RecMix-O0.json",
+      "bytes": 849,
+      "sha256": "0c0e4b3f3e4320a021dc9c3e51657b67a7e4b79aa552cdd7f5406cb19e324ce0"
+    },
+    {
+      "path": "conformance/letrec/RecMix/transcripts/RecMix-O1.json",
+      "bytes": 849,
+      "sha256": "c9539e4377deda5bf1f4a356487588daf7a119835c36d7fa04b9796805261808"
+    },
+    {
       "path": "conformance/mutants/README.md",
       "bytes": 1561,
       "sha256": "6442d9c80ebe2fb6b4ff9e74a06d34b287840d38fdef7572c4867a761a98ad17"
@@ -1493,6 +1563,16 @@
       "path": "conformance/mutants/bytearray/word64-be.patch",
       "bytes": 394,
       "sha256": "0eb72786d7b348c9abb329fa837968ee2d64b7361982620609bf1f1bee324da3"
+    },
+    {
+      "path": "conformance/mutants/letrec/MIN",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "conformance/mutants/letrec/wrong-sibling-funref.patch",
+      "bytes": 764,
+      "sha256": "74cd85061a922e4c57ed2e28f1a8e347fca61b2521fd3dc411d1b61a8e24c76b"
     },
     {
       "path": "conformance/mutants/mutvar/MIN",
@@ -3646,8 +3726,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 32969,
-      "sha256": "71c56195a9f8d86580b8f26c76526abe20c8197535ea53428bd6aee572fc2431"
+      "bytes": 33178,
+      "sha256": "d93d1c321cb225c359e8b2ff3b631dc12f1899267218f9563993c05e5ab5f0ff"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/ClassLimits.java",
@@ -3656,8 +3736,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 98464,
-      "sha256": "8e96afb547e2816ed9bb31e9425a4b8698e4f2f25808064f1bcff69354353902"
+      "bytes": 100895,
+      "sha256": "ab0e4ec8be99038b4ad8a4debee62eaab706399ef1100ff10bf555d089378947"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
@@ -4908,6 +4988,166 @@
       "path": "oracle/0000/evidence/2026-09-22-w1.20-rc9-rc10/FAILING-FIRST.md",
       "bytes": 1155,
       "sha256": "db0d6d398bbc5b3bc55a3bb7e36bfd83cbe5d7b5aa8a62773e986c716b951180"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/README.md",
+      "bytes": 1672,
+      "sha256": "fc281a0664e70eddcb54ecd547316ac92c88344e51cce40f5072dd7970826d29"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/compare/RecFun-O0.ok",
+      "bytes": 3,
+      "sha256": "a12b7cb43c9d9134b5bb1b35e9096b66775d9e92e7611d1cc92b02edd6782a87"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/compare/RecFun-O1.ok",
+      "bytes": 3,
+      "sha256": "a12b7cb43c9d9134b5bb1b35e9096b66775d9e92e7611d1cc92b02edd6782a87"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/compare/RecMix-O0.ok",
+      "bytes": 3,
+      "sha256": "a12b7cb43c9d9134b5bb1b35e9096b66775d9e92e7611d1cc92b02edd6782a87"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/compare/RecMix-O1.ok",
+      "bytes": 3,
+      "sha256": "a12b7cb43c9d9134b5bb1b35e9096b66775d9e92e7611d1cc92b02edd6782a87"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecFun-O0-build.log",
+      "bytes": 1236,
+      "sha256": "2f444dcc28a6d51ad95f744461a53916cbaa5ae6c1c1b83974bfdfa829af699c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecFun-O0-run.log",
+      "bytes": 38,
+      "sha256": "ef451f023fec2bcace282c5da0b8892acfa02a069d2ab0bf1de333736b4cf39b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecFun-O1-build.log",
+      "bytes": 1220,
+      "sha256": "f8f3266e0a569ba65081116514c72cd42395e2c5e7b15f22df8fb96b9a522cdd"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecFun-O1-run.log",
+      "bytes": 38,
+      "sha256": "e251a00940c906c66190edba56a4dfb2875ff52592976b10bcbff9bc6ce08661"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecMix-O0-build.log",
+      "bytes": 1236,
+      "sha256": "a4e0099722ab3681d798476685b49374aed3f8af6d8ebd9374e3f0bf0e5d4af0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecMix-O0-run.log",
+      "bytes": 39,
+      "sha256": "2b8d2fe619358839bebb53af7ff58dcbdface9dab1f4c5cece87f425879c621b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecMix-O1-build.log",
+      "bytes": 1220,
+      "sha256": "0d6fda88e906667e621c4e1f42b804af82b09b574c3f49e6d5699196685fa396"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/green/RecMix-O1-run.log",
+      "bytes": 39,
+      "sha256": "28107e7ebde7f4009b82539e0a4ebfae45af82d26ccbf82f1d8acbe7456a39ce"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O0.log",
+      "bytes": 204,
+      "sha256": "100743942a44fe620f2571f98e029e74fc5345fe1585db0121faa0fdd401bf42"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O0/Main.hs",
+      "bytes": 183,
+      "sha256": "e5dfc32a71cd76b158f0803b97bf81e1e3da2387ee796de824342eb4f23c91d5"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O0/RecFun.hs",
+      "bytes": 385,
+      "sha256": "c13e474728f7542ab9d55c4698c49b244940ea289ecbe61740935782db11aae8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O1.log",
+      "bytes": 204,
+      "sha256": "4d8da1a5042d5c2dff9b8eced17b6cfd152f4b028c8000ecf1439608a1e75b43"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O1/Main.hs",
+      "bytes": 183,
+      "sha256": "e5dfc32a71cd76b158f0803b97bf81e1e3da2387ee796de824342eb4f23c91d5"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecFun-O1/RecFun.hs",
+      "bytes": 385,
+      "sha256": "c13e474728f7542ab9d55c4698c49b244940ea289ecbe61740935782db11aae8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O0.log",
+      "bytes": 205,
+      "sha256": "d534a4889370db3ce205417e4425159f3140871a834a3611f95c159f40a75a29"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O0/Main.hs",
+      "bytes": 183,
+      "sha256": "59d70f2ee0aa529fa6e1d4b11e2ab23c9b0c3e754ba9ae3c5f0d4254b58c417b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O0/RecMix.hs",
+      "bytes": 373,
+      "sha256": "25fbc137f5563fb545cc583f3a9ffb6c27503a279b192072258169bfd2d37762"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O1.log",
+      "bytes": 205,
+      "sha256": "855c9e6ca32f4ef4a3c717fa8d6911ae9a122123337e03f05d917c621fa876a1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O1/Main.hs",
+      "bytes": 183,
+      "sha256": "59d70f2ee0aa529fa6e1d4b11e2ab23c9b0c3e754ba9ae3c5f0d4254b58c417b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/native/RecMix-O1/RecMix.hs",
+      "bytes": 373,
+      "sha256": "25fbc137f5563fb545cc583f3a9ffb6c27503a279b192072258169bfd2d37762"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/red/COMMANDS.txt",
+      "bytes": 573,
+      "sha256": "4cc25bdb0e437d4a53552858e3702423030590fb181c605d17b33396b9da88ec"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/red/META.txt",
+      "bytes": 76,
+      "sha256": "672b6d63dc5f8fefe80d1cd138628455fd475dab29ae27c5a04c1d533e9f711f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/red/RecFun-O0.log",
+      "bytes": 1464,
+      "sha256": "7b65534cbc2890b058f389bcbba74163a118b2ede9b9fd9599f3229f4b0946c3"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/red/RecMix-O0.log",
+      "bytes": 1448,
+      "sha256": "620099dd1025e5b1d64942cb52dbf87c910bc21ad7938fda62818c3d03bce12c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/src/RecFun.hs",
+      "bytes": 385,
+      "sha256": "c13e474728f7542ab9d55c4698c49b244940ea289ecbe61740935782db11aae8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/src/RecFunOdd.hs",
+      "bytes": 560,
+      "sha256": "3a50ab4bfbb8f8284151054e56520e4768e794e2e8417edb190e8eaf58996a40"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-23-r1-r2-rec/src/RecMix.hs",
+      "bytes": 373,
+      "sha256": "25fbc137f5563fb545cc583f3a9ffb6c27503a279b192072258169bfd2d37762"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1-gov-ar6/GATES.txt",
@@ -7123,6 +7363,21 @@
       "path": "oracle/0000/evidence/2026-09-23-w1.gov-pg1/AUTHOR-DATE.md",
       "bytes": 958,
       "sha256": "1275544f1ff553cd7bcefbc3e1faffad2a8359e683233756795f93ceefd217eb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/letrec__wrong-sibling-funref.log",
+      "bytes": 5167,
+      "sha256": "40215e655ba330e3be0e9b0dc97f9427ea0a9bc3d3048f064698e461a0b3191d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/letrec__wrong-sibling-funref.rc",
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/mutation-run.log",
+      "bytes": 132,
+      "sha256": "be6584da02f30c058b338a8bc2e82a32f4d924027ea86db18dc446fd2d9993b6"
     },
     {
       "path": "oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/NOTES.md",
@@ -53798,6 +54053,11 @@
       "path": "tests/goal0000/test_pap_unsafe_sharing_env.py",
       "bytes": 1344,
       "sha256": "0bdd9b4afa731d78e8028d9fc550718c888ddcfe8813d7a03acf363aca2bbcad"
+    },
+    {
+      "path": "tests/goal0000/test_r1_r2_rec_let.py",
+      "bytes": 4434,
+      "sha256": "60fe0be3c8520dba3434133ad834272add85ac2d1e69437ab577f269440bb5bc"
     },
     {
       "path": "tests/goal0005/SandboxProbe.java",
