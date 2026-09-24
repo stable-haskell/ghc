@@ -33,3 +33,4 @@
 ### conformance-mutation mutvar/payload-eq -> rc=1 same=6 DIFFERENT=2 RED-ok
 ### conformance-mutation numeric/quotrem-swap-results -> rc=1 same=4 DIFFERENT=4 RED-ok
 conformance-mutation-check: 34 mutants RED-ok
+conformance-mutation-check-full: exit=0

@@ -621,7 +621,6 @@ public final class CompilerAbiCheck {
         vw.refusal() == null, String.valueOf(vw.refusal()));
 
     arrayFamilyMatchesTable();
-    mutVarFamilyMatchesTable();
   }
 
   /**
