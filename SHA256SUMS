@@ -734,7 +734,7 @@ c8e7a35a307b6369c607fe82eea3363fea0964ed41043493fcefbe46b71c54a2  jvm/compiler/s
 82ab2d9cdcc3702f7b917310cbd9dc2982f48a4f0e16aa8b11e7b8984e3671ce  jvm/compiler/src/ghcjvm/compiler/Main.java
 67d2341fcae7fe7ce2bb2dbd71114582f8114883f65dc49a1805f690b9d30fc2  jvm/compiler/src/ghcjvm/compiler/Primops.java
 2d9159c5935f3cc601cdc0e9c23b07d15e273f1a01378a452340486b40243c84  jvm/compiler/src/ghcjvm/compiler/Reader.java
-0cce150affdef6c275ce74f5745effe05f3eea50872252969facad26a50d53e5  jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java
+9a09f3ba3b85bfc89959fecb89839774666dd2ed3eb108484819667f0ebfd314  jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java
 e5b97476d9f3d329f6099298013c8f53731c07298ec2dfe1e8b725a8571359f1  jvm/rts/src/ghcjvm/rts/Abi.java
 fb9a5ee4c757cbdad510ae231091f819513e7c66af0eb39796d14438469400f9  jvm/rts/src/ghcjvm/rts/Addr.java
 74ab82965ab178ff8506df871fa0331f05d10d12376e0a8e90a8312c907abef4  jvm/rts/src/ghcjvm/rts/ApStack.java
@@ -1089,8 +1089,8 @@ c0117f19ad7ff68cc1a34391af66fd99d85b254e0d0f77d46e295997c6b4ee7f  oracle/0000/ev
 62ab519d1a2833af729e880e53b69bfc24529c4caf0e811249f53e448b7c5e09  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/build-fast.out
 e74611cb7aead4c72547bf74ef1fc67ff37af042cc2e51ed07000e83c48b5564  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/check_primops.log
 488bc9422f131aadf813282acee1d48941cc7539c1bb98a029de319e3720eb50  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conflict-resolution.diff
-d56ea09404cb47a664ffbd0ad2f92f86640e0c15b6831cb4abc450a29da80c09  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-check.log
-2c239fd1ab77bb126eec9d1de03d26bd17ee8309d059814a207124846067de71  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-mutation-check-full.log
+7733bfa16a92875bb1f2f1cbd8901c6eddfbcf895f7a726e5384a6d9dbbb240b  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-check.log
+85da768d41d68836d24e7af75cf19f3c6b0dd83c04dd0da653a76292119f8765  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-mutation-check-full.log
 48a993b84d930714495e1c1a7392434ffa89612d40aaa8bfa8c1e46d1eda0014  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump.out
 a5fc73c5e8362475931755a059c6d9cd5e954947378bac1a979783c916149f6a  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/abi.txt
 03c6c4119fa04e92221491b8a754a502056c077174dc034f699441fc5bb327df  oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump/digest.txt

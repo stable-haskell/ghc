@@ -3686,8 +3686,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 47829,
-      "sha256": "0cce150affdef6c275ce74f5745effe05f3eea50872252969facad26a50d53e5"
+      "bytes": 47797,
+      "sha256": "9a09f3ba3b85bfc89959fecb89839774666dd2ed3eb108484819667f0ebfd314"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -5461,13 +5461,13 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-check.log",
-      "bytes": 50915,
-      "sha256": "d56ea09404cb47a664ffbd0ad2f92f86640e0c15b6831cb4abc450a29da80c09"
+      "bytes": 50934,
+      "sha256": "7733bfa16a92875bb1f2f1cbd8901c6eddfbcf895f7a726e5384a6d9dbbb240b"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/conformance-mutation-check-full.log",
-      "bytes": 2909,
-      "sha256": "2c239fd1ab77bb126eec9d1de03d26bd17ee8309d059814a207124846067de71"
+      "bytes": 2949,
+      "sha256": "85da768d41d68836d24e7af75cf19f3c6b0dd83c04dd0da653a76292119f8765"
     },
     {
       "path": "oracle/0000/evidence/2026-09-23-w1.11-gov-recut/dump.out",
