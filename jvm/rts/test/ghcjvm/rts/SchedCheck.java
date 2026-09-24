@@ -96,7 +96,8 @@ public final class SchedCheck {
             Fiber sender = s.newFiber(0);
             target.mask = mask;
             if (blocked == 1) {
-              target.blockedOn = new Object();
+              // TT-5b / W0.7 Rev 1: interruptible StubBlocker (not raw Object).
+              target.blockedOn = new ThrowToStubBlocker();
             }
             String ack = s.throwTo(sender, target, new HsException(HsException.USER, "t" + n));
             boolean expectNow = mask == Abi.UNMASKED || (mask == Abi.MASKED_INTERRUPTIBLE && blocked == 1);
@@ -156,5 +157,21 @@ public final class SchedCheck {
 
   private static int nonDaemon() {
     return (int) Thread.getAllStackTraces().keySet().stream().filter(t -> !t.isDaemon() && t.isAlive()).count();
+  }
+
+  /** TT-5b: interruptible stand-in for the former {@code new Object()} blocked fixture. */
+  private static final class ThrowToStubBlocker implements Blocker {
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {}
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      return CancelResult.REMOVED;
+    }
   }
 }

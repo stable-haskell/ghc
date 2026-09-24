@@ -54,7 +54,8 @@ public final class AsyncCheck {
           AsyncHarness h = f.asyncHarness;
           f.mask = mask;
           if (blocked == 1) {
-            f.blockedOn = new Object();
+            // TT-5b / W0.7 Rev 1: interruptible StubBlocker (not raw Object).
+            f.blockedOn = new MatrixStubBlocker();
           }
           f.pushInfo(Stop.frame(0, 0));
           TakesException handler = new TakesException();
@@ -319,6 +320,22 @@ public final class AsyncCheck {
     @Override
     public Info info(int label) {
       return Info.thunk(this, 0, "eff");
+    }
+  }
+
+  /** TT-5b: interruptible stand-in for the former {@code new Object()} blocked fixture. */
+  private static final class MatrixStubBlocker implements Blocker {
+    @Override
+    public Interruptibility interruptibility() {
+      return Interruptibility.INTERRUPTIBLE;
+    }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {}
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      return CancelResult.REMOVED;
     }
   }
 }

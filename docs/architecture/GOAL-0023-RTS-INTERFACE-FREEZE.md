@@ -117,6 +117,28 @@ from `blockedOn != null`. Normative cancel mechanism for park waits is
 `Blocker.cancel`; `WaitEdge.tryCancel` is Goal 0010 edge settlement and is not
 the park-token path.
 
+A `LOST` outcome makes the fiber *not blocked* for delivery purposes although
+`blockedOn`/`waitToken` stay until the owner wake applies. The request becomes
+`deferredAsync` and records the lost wait's token. It is raised at the first
+safe point where `mask == UNMASKED`, or `mask == MASKED_INTERRUPTIBLE` while the
+fiber is parked on a *different* wait whose interruptibility is
+`INTERRUPTIBLE`; never under `MASKED_UNINTERRUPTIBLE` (GHC RaiseAsync.c:276–283,
+380–388; ThreadPaused.c:214). The deferred request is an ordinary entry of the
+target's LIFO pending order at the time of LOST; a later request is raised
+before it (RaiseAsync.c:523–524, 573–576).
+
+Waits not yet implementing `Blocker` declare interruptibility by kind:
+TVar/STM, timer, NIO → `INTERRUPTIBLE`; `Thunk` (black hole) → `UNINTERRUPTIBLE`
+(RaiseAsync.c:404–409). Interruptibility is consulted only under
+`MASKED_INTERRUPTIBLE`; an `UNMASKED` target is always unlinked and raised,
+including a black hole (RaiseAsync.c:410–418).
+
+**TT-5b (operator 2026-09-24):** harness fixtures that used `blockedOn = new
+Object()` for an interruptible wait (AsyncCheck `deliveryMaskMatrix` blocked
+cells; SchedCheck `throwTos` blocked cells — eight matrix cases) use an
+explicit interruptible `StubBlocker`. Assertions and expected results are
+**unchanged** (not a weakening).
+
 ### 3.4 `Stack`
 
 `Fiber` implements `Stack`. Public push/pop/reserve semantics are unchanged.
@@ -253,5 +275,14 @@ Related gate cases that still require `"blocked"` ack (O2T-2 foreign throwTo,
 OT-1 P1) **keep** the ack assertion; fixtures gain ResumePoint / park SPI with
 W1.6 slice B (not dropped).
 
-**Not in this revision:** TT-5b StubBlocker fixture swap (assertions unchanged);
-TT-5 §3.3 LOST-means-deferred additive paragraphs (separate additive text).
+**Also in this Revision 1 tip (same numbered freeze revision):**
+- TT-5 §3.3 additive paragraphs: LOST-means-deferred (with GHC cites),
+  interruptibility-by-kind for non-`Blocker` waits, UNMASKED black-hole raise.
+- TT-5b StubBlocker fixture swap in `AsyncCheck` / `SchedCheck` (eight matrix
+  cells; assertions and expected results unchanged).
+- §4 writer rows: `deferredAsync` includes Owner throwTo apply (LOST) and Owner
+  death drain; `asyncHarness` is Dispatcher/Owner (Scheduler ctor; migrate
+  re-point) — was "Test | null in production".
+
+Do **not** integrate until tip-exact ACCEPT. Slice A/B must not land until this
+freeze tip is accepted.
