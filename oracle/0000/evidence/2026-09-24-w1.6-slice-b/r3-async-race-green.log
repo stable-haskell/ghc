@@ -1,0 +1,1 @@
+R-3-async-race rounds=200 per-thread throwTo=2000 badRounds=0 eventsCorrupt(NPE)=0 foreignPendingLeak=0 duplicateSeq=0 targetPendingDequeCorrupt=0 drainMismatch=0
