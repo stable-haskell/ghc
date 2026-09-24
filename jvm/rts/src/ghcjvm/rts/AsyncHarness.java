@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Deterministic pre-scheduler async harness (Goal 0008).
@@ -21,7 +22,7 @@ public final class AsyncHarness {
   public static final int MASKED_UNINTERRUPTIBLE = Abi.MASKED_UNINTERRUPTIBLE;
   public static final int MASKED_INTERRUPTIBLE = Abi.MASKED_INTERRUPTIBLE;
 
-  private long nextSeq = 1;
+  private final AtomicLong nextSeq = new AtomicLong(1);
   private final List<String> events = new ArrayList<>();
   private final ArrayDeque<AsyncReq> all = new ArrayDeque<>();
   /** Request most recently raised by {@link #tryDeliver}; for sender ack (F7R-2). */
@@ -50,11 +51,37 @@ public final class AsyncHarness {
    * so {@link Scheduler#throwTo} can ack the delivered sender (F7R-2).
    */
   public AsyncReq throwTo(Fiber target, HsException ex, String source, Fiber sender) {
-    AsyncReq req = new AsyncReq(nextSeq++, ex, source, sender);
-    target.enqueueAsync(req);
-    all.addLast(req);
-    record("enqueue " + req);
+    AsyncReq req = prepare(ex, source, sender);
+    enqueuePrepared(target, req);
     return req;
+  }
+
+  /**
+   * Allocate a PENDING {@link AsyncReq} without enqueue (Slice B: foreign path
+   * builds the request before park; revoke may win before owner apply).
+   */
+  public AsyncReq prepare(HsException ex, String source, Fiber sender) {
+    return new AsyncReq(nextSeq.getAndIncrement(), ex, source, sender);
+  }
+
+  /**
+   * Owner enqueue of a prepared request. REVOKED requests are treated as absent
+   * (design §4) and are not placed on the target's pending list. Does not mutate
+   * {@link #events} from a foreign caller — only the owner invokes this.
+   */
+  public void enqueuePrepared(Fiber target, AsyncReq req) {
+    if (req == null) {
+      throw new NullPointerException("enqueuePrepared");
+    }
+    if (req.state() == AsyncReq.State.REVOKED) {
+      record("skip-revoked " + req);
+      return;
+    }
+    target.enqueueAsync(req);
+    synchronized (all) {
+      all.addLast(req);
+    }
+    record("enqueue " + req);
   }
 
   /** True when a deferred or pending request exists and the mask permits delivery. */

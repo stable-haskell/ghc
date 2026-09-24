@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Deterministic capability scheduler (Goal 0009 / W1.2 ownership core).
@@ -49,6 +50,13 @@ public final class Scheduler implements Waker {
   private int nextId = 1;
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
+  /**
+   * Prepared {@link AsyncReq} for a posted {@link MessageThrowTo} (Slice B).
+   * Survives sender re-park so owner apply can honour revoke without a second
+   * allocate (R-3 reuses senders across many posts).
+   */
+  private final ConcurrentHashMap<MessageThrowTo, AsyncReq> throwToRequests =
+      new ConcurrentHashMap<>();
 
   public Scheduler(int ncaps) {
     if (ncaps < 1) {
@@ -329,8 +337,25 @@ public final class Scheduler implements Waker {
       return;
     }
     // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
-    // owner always enqueues here. No "prefer already-queued" drop.
-    async.throwTo(target, msg.exception(), "postToOwner", sender);
+    // owner always enqueues here. Prefer the AsyncReq prepared at throwTo time
+    // (revoke may have won before apply); fall back to sender's current blocker.
+    AsyncReq prepared = throwToRequests.remove(msg);
+    if (prepared == null
+        && sender.blockedOn instanceof ThrowToBlocker tb
+        && tb.message() == msg) {
+      prepared = tb.request();
+    }
+    if (prepared != null) {
+      if (prepared.state() == AsyncReq.State.REVOKED) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
+        }
+        return;
+      }
+      async.enqueuePrepared(target, prepared);
+    } else {
+      async.throwTo(target, msg.exception(), "postToOwner", sender);
+    }
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
       if (!ready(target)) {
@@ -398,19 +423,56 @@ public final class Scheduler implements Waker {
     }
   }
 
+  /**
+   * Release a throwTo sender at raise or target death (design §5). Wake only via
+   * {@link #postToOwner}{@link MessageWakeup} when the caller is not the sender's
+   * owner; the sender's owner applies the wake directly (same semantics as
+   * draining that message).
+   */
   private void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
+    Object token = null;
+    boolean throwToBlocker = false;
     synchronized (RtsLock.LOCK) {
-      // Pre-Slice-B: sender blocks on target Fiber. Slice B parks on throwTo
-      // Blocker and clears that identity at wake; do not clear unrelated Blockers.
-      if (sender.blockedOn == target) {
+      if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target) {
+        token = sender.waitToken;
+        throwToBlocker = true;
+      } else if (sender.blockedOn == target) {
+        // Legacy harness that still pins blockedOn to the target Fiber.
         sender.blockedOn = null;
+        if (sender.state == FiberState.BLOCKED) {
+          sender.state = FiberState.READY;
+        }
+        if (sender.state != FiberState.DONE) {
+          enqueueLocked(sender);
+        }
+        trace.add("throwto-ack " + sender.id + " " + ack);
+        return;
       }
-      if (sender.state == FiberState.BLOCKED) {
-        sender.state = FiberState.READY;
+    }
+    if (throwToBlocker && token != null) {
+      Capability sc = caps.get(sender.capId);
+      boolean onSenderOwner =
+          sc.carrier != null && sc.carrier == Thread.currentThread();
+      if (onSenderOwner) {
+        applyWake(sender, token, "throwto-wake");
+      } else {
+        postToOwner(sender, new MessageWakeup(sender, token));
       }
-      if (sender.state != FiberState.DONE) {
-        enqueueLocked(sender);
+    } else if (throwToBlocker) {
+      synchronized (RtsLock.LOCK) {
+        if (sender.blockedOn instanceof ThrowToBlocker tb && tb.target() == target) {
+          sender.blockedOn = null;
+          sender.waitToken = null;
+          if (sender.state == FiberState.BLOCKED) {
+            sender.state = FiberState.READY;
+          }
+          if (sender.state != FiberState.DONE) {
+            enqueueLocked(sender);
+          }
+        }
       }
+    }
+    synchronized (RtsLock.LOCK) {
       trace.add("throwto-ack " + sender.id + " " + ack);
     }
   }
@@ -636,6 +698,12 @@ public final class Scheduler implements Waker {
    * unbound cap — that strands READY off every run queue.
    *
    * <p>Self-throw (W1.6 §6): immediate RAISE under every mask (no classify).
+   *
+   * <p>Slice B park SPI (design §2 option a): foreign/unbound builds
+   * {@link MessageThrowTo} / {@link AsyncReq}, parks on {@link ThrowToBlocker}
+   * (link → {@code postToOwner}); owner sync-enqueues then parks when the
+   * request remains pending. {@code sender.blockedOn} is the throwTo Blocker,
+   * never the target Fiber.
    */
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
     if (sender == target) {
@@ -649,11 +717,14 @@ public final class Scheduler implements Waker {
     Thread owner = c.carrier;
     // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
     boolean onOwner = owner != null && owner == Thread.currentThread();
+    MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
     if (!onOwner) {
-      // Foreign/unbound: do not mutate pending (design §2); owner enqueues
-      // exactly once in applyThrowToMessage.
-      postToOwner(target, new MessageThrowTo(target, sender, ex, true));
-      sender.blockedOn = target;
+      // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
+      // Never mutate shared AsyncHarness / target.pending (R-3).
+      AsyncReq req = async.prepare(ex, "fiber" + sender.id, sender);
+      ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
+      throwToRequests.put(msg, req);
+      ThrowToBlocker.arrangePark(sender, blocker);
       synchronized (RtsLock.LOCK) {
         trace.add("throwto-block " + sender.id + " target=" + target.id);
       }
@@ -682,7 +753,9 @@ public final class Scheduler implements Waker {
         }
       }
     }
-    sender.blockedOn = target;
+    // Still pending: park on throwTo Blocker (owner already enqueued; no post).
+    ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
+    ThrowToBlocker.arrangePark(sender, blocker);
     synchronized (RtsLock.LOCK) {
       trace.add("throwto-block " + sender.id + " target=" + target.id);
     }
@@ -724,6 +797,7 @@ public final class Scheduler implements Waker {
   /**
    * Release senders blocked on {@code target} once it has died. Clears pending
    * and deferred; claims RELEASED on unraised requests; no raise on DONE.
+   * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
     java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
@@ -740,16 +814,24 @@ public final class Scheduler implements Waker {
         releaseThrowToSender(req.sender, target, ack);
       }
     }
+    java.util.ArrayList<Fiber> blockedSenders = new java.util.ArrayList<>();
     synchronized (RtsLock.LOCK) {
       for (Fiber f : registry) {
-        if (f != target && f.blockedOn == target) {
-          releaseThrowToSender(f, target, ack);
+        if (f == target) {
+          continue;
+        }
+        if (f.blockedOn == target
+            || (f.blockedOn instanceof ThrowToBlocker tb && tb.target() == target)) {
+          blockedSenders.add(f);
         }
       }
       if (target.asyncHarness != null) {
         target.asyncHarness.noteDeath(target);
       }
       trace.add("throwto-release " + target.id + " " + ack);
+    }
+    for (Fiber f : blockedSenders) {
+      releaseThrowToSender(f, target, ack);
     }
   }
 

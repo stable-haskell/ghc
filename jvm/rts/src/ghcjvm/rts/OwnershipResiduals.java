@@ -9,11 +9,11 @@ package ghcjvm.rts;
  * does not treat them as forgotten holes.
  *
  * <ul>
- *   <li>{@link Scheduler#throwTo} — delivery still uses the sync
- *       {@link AsyncHarness} path on the owner carrier; foreign callers must
- *       {@link Waker#postToOwner} {@link MessageThrowTo} (never bypass
- *       {@link Scheduler#ready}'s owner check). Full MessageThrowTo-only
- *       conversion remains <b>W1.6</b>.
+ *   <li>{@link Scheduler#throwTo} — owner-carrier delivery still uses the sync
+ *       {@link AsyncHarness} path; foreign / unbound callers park on
+ *       {@link ThrowToBlocker} whose {@code link} {@link Waker#postToOwner}
+ *       {@link MessageThrowTo} only (R-3 / OU-6: never mutate shared
+ *       AsyncHarness / {@code pending} before the ownership check).
  *   <li>{@link Thunk} black-hole park/publish — still clears {@code blockedOn}
  *       from the publishing carrier and does not use {@link Fiber#park};
  *       conversion is <b>W1.7</b> ({@link MessageBlackHoleWake}).
