@@ -302,6 +302,7 @@ rts-iface-check: ## W0.7 RTS interface freeze harness (RtsIfaceCheck) + W1.2 own
 	@$(MAKE) --no-print-directory rts-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RtsIfaceCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.OwnershipCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThrowToDeliveryCheck
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HarnessSeamDriver
 
 # W1.1-r3: A′ owner-step wait/wake harness + RC-4 layer 3. No expectDefect.

@@ -35,6 +35,17 @@ public final class ThrowToDeliveryCheck {
     targetDeathReleasesPending();
     distinctThrowToBlockers();
     senderKillRevokesPending();
+    // W1.6 A+B fix tip (TD-1..TD-6, DN-3, TT-2): end-to-end through Dispatcher.run /
+    // stepCapability, observed via handler result.
+    releaseOnLaterRaise(false);
+    releaseOnLaterRaise(true);
+    miRaisedAtInterruptiblePark();
+    do3MiLostLaterFirst();
+    miValuePreserved();
+    blackHoleMiHold();
+    tt2RaiseTable();
+    twoOwnerRaiseRace();
+    throwToRequestsNoLeakOnDeath();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -243,17 +254,21 @@ public final class ThrowToDeliveryCheck {
         "raised=" + f.raised + " deferred=" + f.deferredAsync + " st=" + st);
   }
 
-  /** DO-5: migrate re-points asyncHarness. */
+  /** DO-5 / DN-3: migrate re-points asyncHarness to the destination capability. */
   private static void migrateRepointsHarness() {
     Scheduler s = new Scheduler(2);
     s.bindCarrier(0);
     try {
       Fiber f = s.newFiber(0);
       AsyncHarness before = f.asyncHarness;
+      AsyncHarness cap0 = s.caps.get(0).async;
+      AsyncHarness cap1 = s.caps.get(1).async;
+      check("migrate: distinct per-cap harnesses", cap0 != cap1, "shared harness");
+      check("migrate: spawn on cap0 harness", before == cap0, "before=" + before);
       s.migrate(f, 1);
       check(
           "migrate: asyncHarness re-pointed",
-          f.capId == 1 && f.asyncHarness == s.async && f.asyncHarness == before,
+          f.capId == 1 && f.asyncHarness == cap1 && f.asyncHarness != before,
           "cap=" + f.capId + " harness=" + f.asyncHarness);
     } finally {
       s.unbindCarrier(0);
@@ -373,13 +388,480 @@ public final class ThrowToDeliveryCheck {
           "pending=" + target.pendingAsyncCount());
       // Owner poll treats REVOKED as absent.
       target.mask = Abi.UNMASKED;
-      int st = s.async.tryDeliver(target, "revoke-poll");
+      int st = target.asyncHarness.tryDeliver(target, "revoke-poll");
       check(
           "revoke: tryDeliver skips REVOKED",
           st != Abi.RAISE && target.raised == null && target.pendingAsyncCount() == 0,
           "st=" + st + " raised=" + target.raised + " pending=" + target.pendingAsyncCount());
     } finally {
       s.unbindCarrier(0);
+    }
+  }
+
+  /** TD-1: masked target raising later releases its sender (owner / foreign). */
+  private static void releaseOnLaterRaise(boolean foreign) {
+    Scheduler s = new Scheduler(2);
+    if (!foreign) {
+      s.bindCarrier(0);
+    }
+    try {
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "rl-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.UNMASKED);
+      Fiber snd = s.newFiber(foreign ? 1 : 0);
+      clearRunq(s);
+      t.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      t.next = ContinueResume.frame();
+      if (!foreign) {
+        addRunq(s, t);
+      }
+      String ack = s.throwTo(snd, t, new HsException(HsException.USER, "L"));
+      if (foreign) {
+        s.bindCarrier(0);
+        s.caps.get(0).drainInbox();
+      }
+      check(
+          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": blocked while MU",
+          "blocked".equals(ack) && snd.blockedOn instanceof ThrowToBlocker,
+          "ack=" + ack + " snd.blockedOn=" + snd.blockedOn);
+      t.mask = Abi.UNMASKED;
+      addRunq(s, t);
+      steps(s, 0, 10);
+      s.unbindCarrier(0);
+      steps(s, 1, 3);
+      s.unbindCarrier(1);
+      check(
+          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": handler ran",
+          saw.get(),
+          "saw=" + saw.get());
+      check(
+          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": sender READY",
+          snd.state == FiberState.READY || snd.blockedOn == null,
+          "snd.state=" + snd.state + " blockedOn=" + snd.blockedOn);
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+      try {
+        s.unbindCarrier(1);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /** TD-1 / check 7: MI raised at interruptible park; sender released. */
+  private static void miRaisedAtInterruptiblePark() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "mi-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.MASKED_INTERRUPTIBLE);
+      Fiber snd = s.newFiber(0);
+      clearRunq(s);
+      t.mask = Abi.MASKED_INTERRUPTIBLE;
+      MVar m = new MVar(s.trace);
+      Code parkBody =
+          new Code() {
+            @Override
+            public int run(int label, Fiber f) {
+              f.next = ContinueResume.frame();
+              return m.take(f);
+            }
+
+            @Override
+            public Info info(int label) {
+              return Info.block(this, 0, Abi.FUNCTION, "mi-pb", 0, 0, 0, 0);
+            }
+          };
+      t.next = Info.block(parkBody, 0, Abi.FUNCTION, "mi-pb", 0, 0, 0, 0);
+      addRunq(s, t);
+      String ack = s.throwTo(snd, t, new HsException(HsException.USER, "MI"));
+      steps(s, 0, 10);
+      check("TD-1 MI-park: ack blocked", "blocked".equals(ack), "ack=" + ack);
+      check("TD-1 MI-park: handler ran", saw.get(), "saw=" + saw.get());
+      check(
+          "TD-1 MI-park: sender READY",
+          snd.blockedOn == null,
+          "blockedOn=" + snd.blockedOn);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * TD-3: under MASKED_INTERRUPTIBLE + LOST, later request raised first (DO-3).
+   * Frozen UNMASKED A-first cases stay elsewhere.
+   */
+  private static void do3MiLostLaterFirst() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      AtomicReferenceEx order = new AtomicReferenceEx();
+      TakesExceptionTagged outer = new TakesExceptionTagged(order);
+      outer.self = Info.block(outer, 0, Abi.FUNCTION, "do3-o", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, outer.self, Abi.UNMASKED);
+      AtomicReferenceEx innerTag = new AtomicReferenceEx();
+      TakesExceptionTagged inner = new TakesExceptionTagged(innerTag);
+      inner.self = Info.block(inner, 0, Abi.FUNCTION, "do3-i", 0, 0, 0, 0);
+      CatchFrame.push(t, inner.self, Abi.UNMASKED);
+      Fiber a = s.newFiber(0);
+      Fiber b = s.newFiber(0);
+      clearRunq(s);
+      t.mask = Abi.MASKED_INTERRUPTIBLE;
+      WaitEdge edge =
+          new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "do3", t, 6L);
+      t.next = ContinueResume.frame();
+      t.state = FiberState.RUNNING;
+      Fiber.park(t, new StubLostBlocker(), edge);
+      s.throwTo(a, t, new HsException(HsException.USER, "A"));
+      s.postToOwner(t, new MessageWakeup(t, edge));
+      s.caps.get(0).drainInbox();
+      s.throwTo(b, t, new HsException(HsException.USER, "B"));
+      t.mask = Abi.UNMASKED;
+      clearRunq(s);
+      addRunq(s, t);
+      steps(s, 0, 8);
+      check(
+          "TD-3 DO3-MI-LOST: later (B) raised first",
+          "B".equals(innerTag.tag),
+          "inner=" + innerTag.tag + " outer=" + order.tag);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** TD-4: MI + LOST on completed take must not raise / must keep V. */
+  private static void miValuePreserved() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "miv-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.MASKED_INTERRUPTIBLE);
+      Cont cont = new Cont();
+      t.pushInfo(cont.self);
+      Fiber s1 = s.newFiber(0);
+      Fiber s2 = s.newFiber(0);
+      clearRunq(s);
+      MVar m = new MVar(s.trace);
+      t.mask = Abi.MASKED_INTERRUPTIBLE;
+      t.next = ContinueResume.frame();
+      m.take(t);
+      Fiber putter = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      putter.r[1] = "V";
+      putter.next = ContinueResume.frame();
+      m.put(putter);
+      String a1 = s.throwTo(s1, t, new HsException(HsException.USER, "E1"));
+      String a2 = s.throwTo(s2, t, new HsException(HsException.USER, "E2"));
+      steps(s, 0, 10);
+      check(
+          "TD-4 MI-value: no raise while on lost wait",
+          !saw.get() && t.raised == null,
+          "saw=" + saw.get() + " raised=" + t.raised + " a1=" + a1 + " a2=" + a2);
+      check("TD-4 MI-value: V present on taker", "V".equals(t.r[0]), "r0=" + t.r[0]);
+      check("TD-4 MI-value: MVar empty after hand-off", !m.isFull(), "full=" + m.isFull());
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** TD-6: black-hole wait under MI is not raised (Thunk UNINTERRUPTIBLE). */
+  private static void blackHoleMiHold() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "bhmi-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.MASKED_INTERRUPTIBLE);
+      Fiber snd = s.newFiber(0);
+      clearRunq(s);
+      t.mask = Abi.MASKED_INTERRUPTIBLE;
+      Thunk th =
+          new Thunk(
+              Info.thunk(
+                  new Code() {
+                    @Override
+                    public int run(int l, Fiber f) {
+                      return Abi.RETURN;
+                    }
+
+                    @Override
+                    public Info info(int l) {
+                      return Info.thunk(this, 0, "bh");
+                    }
+                  },
+                  0,
+                  "bh"));
+      th.tryClaimForTest();
+      synchronized (RtsLock.LOCK) {
+        t.blockedOn = th;
+        t.state = FiberState.BLOCKED;
+      }
+      String ack = s.throwTo(snd, t, new HsException(HsException.USER, "BH"));
+      check("TD-6 BH-MI: ack blocked", "blocked".equals(ack), "ack=" + ack);
+      check(
+          "TD-6 BH-MI: not raised",
+          !saw.get() && t.raised == null && t.pendingAsyncCount() == 1,
+          "saw=" + saw.get() + " raised=" + t.raised + " pending=" + t.pendingAsyncCount());
+      check(
+          "TD-6 BH-MI: still on thunk",
+          t.blockedOn == th && t.state == FiberState.BLOCKED,
+          "blockedOn=" + t.blockedOn + " state=" + t.state);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** TD-5 / TT-2: timer/NIO/STM/MVar/running raise (handler observed). */
+  private static void tt2RaiseTable() {
+    String[] kinds = {"mvar", "timer", "nio", "stm", "running"};
+    for (String kind : kinds) {
+      tt2One(kind, false);
+    }
+    for (String kind : new String[] {"mvar", "timer", "nio", "running"}) {
+      tt2One(kind, true);
+    }
+  }
+
+  private static void tt2One(String kind, boolean foreign) {
+    Scheduler s = new Scheduler(foreign ? 2 : 1);
+    TimerService ts = new TimerService(TimerService.Mode.VIRTUAL, s.trace);
+    s.attachTimers(ts);
+    NioWait nio = null;
+    try {
+      if (!foreign) {
+        s.bindCarrier(0);
+      }
+      AtomicBoolean saw = new AtomicBoolean();
+      TakesException handler = new TakesException(saw);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "tt2-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.UNMASKED);
+      Cont cont = new Cont();
+      t.pushInfo(cont.self);
+      Fiber snd = s.newFiber(foreign ? 1 : 0);
+      clearRunq(s);
+      t.mask = Abi.UNMASKED;
+      t.next = ContinueResume.frame();
+      switch (kind) {
+        case "mvar" -> new MVar(s.trace).take(t);
+        case "timer" -> ts.arm(t, 100000);
+        case "nio" -> {
+          nio = new NioWait(s.trace);
+          nio.waitReadable(t);
+        }
+        case "stm" -> {
+          TVar tv = Stm.newTVar(0, s.trace);
+          Stm.atomically(
+              t,
+              s.trace,
+              txn -> {
+                if ((Integer) txn.read(tv) == 0) {
+                  Stm.retry();
+                }
+              });
+        }
+        case "running" -> addRunq(s, t);
+        default -> throw new IllegalArgumentException(kind);
+      }
+      String ack = s.throwTo(snd, t, new HsException(HsException.USER, "E-" + kind));
+      if (foreign) {
+        s.bindCarrier(0);
+      }
+      steps(s, 0, 20);
+      s.unbindCarrier(0);
+      if (foreign) {
+        steps(s, 1, 2);
+        s.unbindCarrier(1);
+      }
+      String label = "TD-5 TT-2 " + (foreign ? "foreign-" : "owner-") + kind;
+      check(label + ": handler ran", saw.get(), "ack=" + ack + " saw=" + saw.get());
+      check(
+          label + ": not stranded BLOCKED",
+          t.state != FiberState.BLOCKED,
+          "state=" + t.state + " blockedOn=" + t.blockedOn);
+    } catch (Exception e) {
+      check("TD-5 TT-2 " + kind + " no exception", false, e.toString());
+    } finally {
+      if (nio != null) {
+        try {
+          nio.close();
+        } catch (Exception ignored) {
+          // best-effort
+        }
+      }
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+      if (foreign) {
+        try {
+          s.unbindCarrier(1);
+        } catch (RuntimeException ignored) {
+          // already unbound
+        }
+      }
+    }
+  }
+
+  /** TD-2 / DN-3: two-owner raise race — 0 stuck / 200 over 3 runs. */
+  private static void twoOwnerRaiseRace() {
+    int per = 200;
+    int rounds = 200;
+    for (int run = 0; run < 3; run++) {
+      int stuckTotal = 0;
+      int badRounds = 0;
+      int excRounds = 0;
+      for (int r = 0; r < rounds; r++) {
+        Scheduler s = new Scheduler(4);
+        java.util.ArrayList<Fiber> senders = new java.util.ArrayList<>();
+        java.util.ArrayList<Fiber> targets = new java.util.ArrayList<>();
+        for (int i = 0; i < per; i++) {
+          for (int cap = 0; cap < 2; cap++) {
+            Fiber t = s.newFiber(cap);
+            Fiber snd = s.newFiber(cap + 2);
+            targets.add(t);
+            senders.add(snd);
+          }
+        }
+        clearRunq(s);
+        for (int i = 0; i < senders.size(); i++) {
+          s.throwTo(senders.get(i), targets.get(i), new HsException(HsException.USER, "r" + i));
+        }
+        java.util.concurrent.CyclicBarrier bar = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.CopyOnWriteArrayList<Throwable> errs =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+        Thread[] th = new Thread[2];
+        for (int cap = 0; cap < 2; cap++) {
+          final int c = cap;
+          th[cap] =
+              new Thread(
+                  () -> {
+                    try {
+                      s.bindCarrier(c);
+                      bar.await();
+                      s.caps.get(c).drainInbox();
+                    } catch (Throwable e) {
+                      errs.add(e);
+                    } finally {
+                      s.unbindCarrier(c);
+                    }
+                  });
+          th[cap].start();
+        }
+        try {
+          th[0].join();
+          th[1].join();
+        } catch (InterruptedException ie) {
+          Thread.currentThread().interrupt();
+          errs.add(ie);
+        }
+        for (int cap = 2; cap < 4; cap++) {
+          s.bindCarrier(cap);
+          s.caps.get(cap).drainInbox();
+          s.unbindCarrier(cap);
+        }
+        int stuck = 0;
+        for (Fiber snd : senders) {
+          if (snd.blockedOn instanceof ThrowToBlocker tb
+              && tb.request().state() == AsyncReq.State.RAISED) {
+            stuck++;
+          }
+        }
+        if (!errs.isEmpty()) {
+          excRounds++;
+        }
+        if (stuck > 0) {
+          badRounds++;
+        }
+        stuckTotal += stuck;
+      }
+      check(
+          "TD-2 two-owner race run " + run + ": 0/200 stuck",
+          badRounds == 0 && excRounds == 0,
+          "badRounds=" + badRounds + " stuckTotal=" + stuckTotal + " excRounds=" + excRounds);
+    }
+  }
+
+  /** TD-8: throwToRequests map empty after death drain. */
+  private static void throwToRequestsNoLeakOnDeath() {
+    Scheduler s = new Scheduler(2);
+    try {
+      Fiber t = s.newFiber(0);
+      int n = 50;
+      java.util.ArrayList<Fiber> senders = new java.util.ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        senders.add(s.newFiber(1));
+      }
+      clearRunq(s);
+      t.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      for (Fiber f : senders) {
+        s.throwTo(f, t, new HsException(HsException.USER, "z"));
+      }
+      synchronized (RtsLock.LOCK) {
+        t.state = FiberState.DONE;
+      }
+      s.ackThrowers(t, "dead");
+      s.bindCarrier(0);
+      s.caps.get(0).drainInbox();
+      s.unbindCarrier(0);
+      java.lang.reflect.Field fld = Scheduler.class.getDeclaredField("throwToRequests");
+      fld.setAccessible(true);
+      int left = ((java.util.Map<?, ?>) fld.get(s)).size();
+      s.bindCarrier(1);
+      s.caps.get(1).drainInbox();
+      s.unbindCarrier(1);
+      check("TD-8 throwToRequests empty after death drain", left == 0, "size=" + left);
+    } catch (ReflectiveOperationException e) {
+      check("TD-8 throwToRequests leak probe", false, e.toString());
+    }
+  }
+
+  private static void clearRunq(Scheduler s) {
+    synchronized (RtsLock.LOCK) {
+      for (Capability c : s.caps) {
+        c.runq.clear();
+      }
+    }
+  }
+
+  private static void addRunq(Scheduler s, Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(f.capId).runq.addLast(f);
+    }
+  }
+
+  private static void steps(Scheduler s, int cap, int n) {
+    for (int i = 0; i < n; i++) {
+      s.stepCapability(cap);
+    }
+  }
+
+  private static final class Cont extends Code {
+    final Info self = Info.block(this, 0, Abi.RETURN_POINT, "cont", 0, 0, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
     }
   }
 

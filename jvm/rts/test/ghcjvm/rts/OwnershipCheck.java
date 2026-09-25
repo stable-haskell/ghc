@@ -1374,7 +1374,7 @@ public final class OwnershipCheck {
       int events = -1;
       String evErr = null;
       try {
-        events = s.async.events().size();
+        events = target.asyncHarness.events().size();
       } catch (NullPointerException npe) {
         evErr = "events() NPE: null slot in shared ArrayList";
       }
@@ -1402,7 +1402,7 @@ public final class OwnershipCheck {
         }
         drainedPending = target.pendingAsyncCount();
         try {
-          drainedEvents = s.async.events().size();
+          drainedEvents = target.asyncHarness.events().size();
         } catch (NullPointerException npe) {
           if (evErr == null) {
             evErr = "events() NPE after drain";
