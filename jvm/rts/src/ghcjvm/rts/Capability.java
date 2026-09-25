@@ -19,6 +19,11 @@ public final class Capability {
 
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
+  /**
+   * Per-capability async harness (DN-3 / TD-2). Bookkeeping only ({@code events} /
+   * {@code nextSeq} / {@code lastRaised}); pending/deferred live on the Fiber.
+   */
+  public final AsyncHarness async = new AsyncHarness();
   /** Per-capability spark deque owned by the scheduler's {@link SparkPool}. */
   public SparkPool sparks;
 

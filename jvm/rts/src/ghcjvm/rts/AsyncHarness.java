@@ -15,6 +15,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>W0.7: delivery respects {@link CancelResult} three-way (F7-4): REMOVED
  * raises now; LOST defers to the next safe point; NOT_INTERRUPTIBLE leaves the
  * request pending.
+ *
+ * <p>W1.6 DN-3 / TD-2: one harness per capability/owner. Pending and deferred
+ * live on the Fiber; this object is bookkeeping only.
  */
 public final class AsyncHarness {
   /** Mirror {@link Abi} masking constants (GHC Exception.cmm encoding). */
@@ -25,7 +28,11 @@ public final class AsyncHarness {
   private final AtomicLong nextSeq = new AtomicLong(1);
   private final List<String> events = new ArrayList<>();
   private final ArrayDeque<AsyncReq> all = new ArrayDeque<>();
-  /** Request most recently raised by {@link #tryDeliver}; for sender ack (F7R-2). */
+  /**
+   * Request most recently raised by {@link #tryDeliver} (attribution / FR-1).
+   * Not a release source — raise-site release uses {@link AsyncReq#sender}
+   * directly (TD-1).
+   */
   private AsyncReq lastRaised;
 
   public List<String> events() {
@@ -86,22 +93,64 @@ public final class AsyncHarness {
 
   /** True when a deferred or pending request exists and the mask permits delivery. */
   public static boolean deliverable(Fiber f) {
-    if (f.deferredAsync == null && !f.hasPendingAsync()) {
+    boolean hasDeferredPreferential =
+        f.deferredAsync != null && f.mask == UNMASKED;
+    if (!hasDeferredPreferential && !f.hasPendingAsync()) {
       return false;
     }
     return maskAllows(f);
   }
 
-  /** Mask predicate shared by pending and deferred (LOST) delivery (F7R-2). */
+  /**
+   * Mask predicate shared by pending and deferred (LOST) delivery (F7R-2 / TD-4).
+   *
+   * <p>Interruptibility comes from {@link Blocker#interruptibility()} and the
+   * non-Blocker kind table (freeze §3.3), not from {@code blockedOn != null}.
+   * Under {@link Abi#MASKED_INTERRUPTIBLE}, a LOST-deferred request raises only
+   * on a <em>different</em> interruptible wait than {@link Fiber#deferredLostToken}.
+   */
   public static boolean maskAllows(Fiber f) {
     int m = f.mask;
     if (m == UNMASKED) {
       return true;
     }
     if (m == MASKED_INTERRUPTIBLE) {
-      return f.blockedOn != null;
+      if (!currentWaitInterruptible(f)) {
+        return false;
+      }
+      Object lost = f.deferredLostToken;
+      if (lost == null) {
+        return true;
+      }
+      // Still on the lost wait itself → blockedThrowTo (keep V / no raise).
+      return f.waitToken != null && f.waitToken != lost;
     }
     return false;
+  }
+
+  /**
+   * Interruptibility of the fiber's current wait (TT-5 table). No wait → not
+   * interruptible under MI.
+   */
+  static boolean currentWaitInterruptible(Fiber f) {
+    Object block = f.blockedOn;
+    if (block == null) {
+      return false;
+    }
+    if (block instanceof Blocker blocker) {
+      return blocker.interruptibility() == Interruptibility.INTERRUPTIBLE;
+    }
+    // Non-Blocker kind table (freeze §3.3): STM/timer/NIO interruptible; Thunk not.
+    if (block instanceof Thunk) {
+      return false;
+    }
+    if (block instanceof TimerService.Handle
+        || block instanceof NioWait.Registration
+        || block instanceof TVar) {
+      return true;
+    }
+    // Legacy STM retry may pin blockedOn to a non-TVar watch object.
+    return f.stmWatchTokens != null && !f.stmWatchTokens.isEmpty();
   }
 
   /**
@@ -110,14 +159,16 @@ public final class AsyncHarness {
    *
    * <p>W1.6 DO-2: refuse new delivery while {@link Fiber#deliveringAsync} is
    * set (raise gate lives in {@link Dispatcher}; this is the harness twin).
+   *
+   * <p>TD-3: preferential {@link Fiber#deferredAsync} only while UNMASKED.
+   * Masked LOST requests are ordinary LIFO pending peers.
    */
   public int tryDeliver(Fiber f, String site) {
     if (f.deliveringAsync) {
       return Abi.RAISE;
     }
-    // Deferred LOST preferential (MR-3 / freeze throwto-ack A-first). Ordinary
-    // pending is LIFO (DO-3) when no deferred marker.
-    if (f.deferredAsync != null) {
+    // UNMASKED + LOST preferential (RaiseAsync.c:276–279 / freeze throwto-ack).
+    if (f.deferredAsync != null && f.mask == UNMASKED) {
       if (!maskAllows(f)) {
         return -1;
       }
@@ -135,8 +186,10 @@ public final class AsyncHarness {
       }
       f.deliveringAsync = true;
       f.raised = req.exception;
+      f.deferredLostToken = null;
       lastRaised = req;
       record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+      releaseSenderAtRaise(f, req);
       return Abi.RAISE;
     }
     if (!deliverable(f)) {
@@ -154,6 +207,7 @@ public final class AsyncHarness {
     if (status == Abi.RAISE) {
       lastRaised = req;
       record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
+      // applyCancelResult already released the sender (TD-1).
     } else if (result == CancelResult.LOST) {
       record("defer-lost " + req + " at " + site);
     } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
@@ -164,5 +218,17 @@ public final class AsyncHarness {
 
   public void noteDeath(Fiber f) {
     record("death pending=" + f.pendingAsyncCount());
+  }
+
+  /** Raise-site release (TD-1): wake the request's sender when claimRaised wins. */
+  static void releaseSenderAtRaise(Fiber target, AsyncReq req) {
+    if (req == null || req.sender == null) {
+      return;
+    }
+    Scheduler s = target.scheduler;
+    if (s == null) {
+      return;
+    }
+    s.releaseThrowToSender(req.sender, target, "delivered");
   }
 }

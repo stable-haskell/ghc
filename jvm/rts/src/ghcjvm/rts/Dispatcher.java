@@ -187,11 +187,9 @@ public final class Dispatcher {
     if (f.asyncHarness != null) {
       return f.asyncHarness.tryDeliver(f, site);
     }
-    // Deferred LOST delivery: same mask gate as a READY pending request (F7R-2).
-    // Preferential over pending preserves throwto-ack A-first (freeze Rev 1);
-    // ordinary pending is LIFO (DO-3).
-    if (f.deferredAsync != null) {
-      if (!AsyncHarness.deliverable(f)) {
+    // Deferred LOST delivery: preferential only while UNMASKED (TD-3).
+    if (f.deferredAsync != null && f.mask == Abi.UNMASKED) {
+      if (!AsyncHarness.maskAllows(f)) {
         return -1;
       }
       return raiseDeferred(f, site);
@@ -223,13 +221,19 @@ public final class Dispatcher {
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
+        f.deferredLostToken = null;
+        AsyncHarness.releaseSenderAtRaise(f, req);
         return Abi.RAISE;
       }
       case LOST -> {
-        // Do not mark delivered; raise at the next safe point (WE-5 / MR-3).
-        // Keep as deferred marker (preferential for throwto-ack); request is
-        // also an ordinary LIFO peer once re-queued by a later enqueue.
-        f.deferredAsync = req;
+        // Record lost wait token (freeze §3.3 / TD-4). Preferential deferred
+        // marker only while UNMASKED (TD-3); masked LOST is ordinary LIFO.
+        f.deferredLostToken = f.waitToken;
+        if (f.mask == Abi.UNMASKED) {
+          f.deferredAsync = req;
+        } else {
+          f.enqueueAsync(req);
+        }
         return -1;
       }
       case NOT_INTERRUPTIBLE -> {
@@ -260,6 +264,8 @@ public final class Dispatcher {
     }
     f.deliveringAsync = true;
     f.raised = req.exception;
+    f.deferredLostToken = null;
+    AsyncHarness.releaseSenderAtRaise(f, req);
     return Abi.RAISE;
   }
 }

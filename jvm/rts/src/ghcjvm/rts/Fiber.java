@@ -97,8 +97,18 @@ public final class Fiber implements Stack {
   /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the
    * <em>next</em> safe point without undoing the hand-off (WE-5 / F7-4).
+   *
+   * <p>Preferential only while {@link #mask} is {@link Abi#UNMASKED} (TD-3).
+   * Under masked, LOST requests enter ordinary LIFO pending instead.
    */
   AsyncReq deferredAsync;
+
+  /**
+   * Wait token recorded at {@link CancelResult#LOST} (freeze §3.3). Under
+   * {@link Abi#MASKED_INTERRUPTIBLE}, delivery waits until the fiber parks on a
+   * <em>different</em> interruptible wait (TD-4).
+   */
+  Object deferredLostToken;
 
   /** Active STM retry watches (Goal 0010); cleared on wake or cancel. */
   public java.util.ArrayList<StmTxn.StmWatch> stmWatchTokens;
@@ -487,8 +497,14 @@ public final class Fiber implements Stack {
     } else {
       Stm.cancel(this);
     }
+    // TD-5 / TT-2: non-Blocker REMOVED must match Blocker REMOVED — clear
+    // waitToken and leave READY so the raise path is not stranded BLOCKED.
     if (blockedOn == block) {
       blockedOn = null;
+    }
+    waitToken = null;
+    if (state == FiberState.BLOCKED) {
+      state = FiberState.READY;
     }
     return CancelResult.REMOVED;
   }

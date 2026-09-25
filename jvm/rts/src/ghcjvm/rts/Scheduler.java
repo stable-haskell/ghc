@@ -37,7 +37,11 @@ public final class Scheduler implements Waker {
   public final List<String> trace = Collections.synchronizedList(new ArrayList<>());
 
   public final List<Capability> caps = new ArrayList<>();
-  public final AsyncHarness async = new AsyncHarness();
+  /**
+   * Cap-0 harness alias for single-capability callers. Multi-cap delivery uses
+   * {@link #harnessOf(Fiber)} / {@link Capability#async} (DN-3 / TD-2).
+   */
+  public final AsyncHarness async;
   public final SparkPool sparks;
   /** All fibers ever spawned (shutdown outcomes; O2-6). */
   private final List<Fiber> registry = new ArrayList<>();
@@ -67,6 +71,7 @@ public final class Scheduler implements Waker {
       c.scheduler = this;
       caps.add(c);
     }
+    this.async = caps.get(0).async;
     this.sparks = new SparkPool(ncaps, trace);
     for (Capability c : caps) {
       c.sparks = sparks;
@@ -88,7 +93,7 @@ public final class Scheduler implements Waker {
     f.id = nextId++;
     f.capId = cap;
     f.yieldToScheduler = true;
-    f.asyncHarness = async;
+    f.asyncHarness = caps.get(cap).async;
     f.scheduler = this;
     f.state = FiberState.RUNNING;
     f.pushInfo(Stop.frame(0, 0));
@@ -228,8 +233,8 @@ public final class Scheduler implements Waker {
       ArrayDequeDrain.moveFiberMessages(from.inbox, caps.get(to).inbox, f);
       dequeueLocked(f);
       f.capId = to;
-      // DO-5: pending/deferred live on Fiber; re-point harness to this scheduler.
-      f.asyncHarness = async;
+      // DO-5 / DN-3: pending/deferred live on Fiber; re-point harness to dest cap.
+      f.asyncHarness = caps.get(to).async;
       f.scheduler = this;
       if (f.blockedOn == null && f.state != FiberState.BLOCKED && f.state != FiberState.DONE) {
         enqueueLocked(f);
@@ -329,9 +334,19 @@ public final class Scheduler implements Waker {
     }
   }
 
+  /** Per-owner harness for {@code fiber}'s capability (DN-3). */
+  AsyncHarness harnessOf(Fiber fiber) {
+    if (fiber.asyncHarness != null) {
+      return fiber.asyncHarness;
+    }
+    return caps.get(fiber.capId).async;
+  }
+
   private void applyThrowToMessage(MessageThrowTo msg) {
     Fiber target = msg.target();
     Fiber sender = msg.sender();
+    // TD-8: drop map entry before DONE check so death cannot leak the slot.
+    AsyncReq prepared = throwToRequests.remove(msg);
     if (target.state == FiberState.DONE || target.faultMessage() != null) {
       releaseThrowToSender(sender, target, "dead");
       return;
@@ -339,12 +354,12 @@ public final class Scheduler implements Waker {
     // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
     // owner always enqueues here. Prefer the AsyncReq prepared at throwTo time
     // (revoke may have won before apply); fall back to sender's current blocker.
-    AsyncReq prepared = throwToRequests.remove(msg);
     if (prepared == null
         && sender.blockedOn instanceof ThrowToBlocker tb
         && tb.message() == msg) {
       prepared = tb.request();
     }
+    AsyncHarness h = harnessOf(target);
     if (prepared != null) {
       if (prepared.state() == AsyncReq.State.REVOKED) {
         synchronized (RtsLock.LOCK) {
@@ -352,9 +367,9 @@ public final class Scheduler implements Waker {
         }
         return;
       }
-      async.enqueuePrepared(target, prepared);
+      h.enqueuePrepared(target, prepared);
     } else {
-      async.throwTo(target, msg.exception(), "postToOwner", sender);
+      h.throwTo(target, msg.exception(), "postToOwner", sender);
     }
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
@@ -365,9 +380,9 @@ public final class Scheduler implements Waker {
       }
     } else if (AsyncHarness.deliverable(target)) {
       boolean wasBlocked = target.blockedOn != null;
-      int st = async.tryDeliver(target, "throwto-msg");
+      int st = h.tryDeliver(target, "throwto-msg");
       if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
-        releaseRaisedSender(target);
+        // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
         if (!ready(target)) {
           synchronized (RtsLock.LOCK) {
             trace.add("ready-refuse-after-throwto-msg " + target.id);
@@ -429,7 +444,7 @@ public final class Scheduler implements Waker {
    * owner; the sender's owner applies the wake directly (same semantics as
    * draining that message).
    */
-  private void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
+  void releaseThrowToSender(Fiber sender, Fiber target, String ack) {
     Object token = null;
     boolean throwToBlocker = false;
     synchronized (RtsLock.LOCK) {
@@ -477,15 +492,6 @@ public final class Scheduler implements Waker {
     }
   }
 
-  /** Release the sender of the request most recently raised on {@code target}. */
-  private void releaseRaisedSender(Fiber target) {
-    AsyncReq raised =
-        target.asyncHarness != null ? target.asyncHarness.lastRaised() : async.lastRaised();
-    Fiber acked = raised != null ? raised.sender : null;
-    if (acked != null) {
-      releaseThrowToSender(acked, target, "delivered");
-    }
-  }
 
   /** Poll attached timer/NIO completion ingress without dispatching fibers. */
   public void pollIngress() {
@@ -718,10 +724,11 @@ public final class Scheduler implements Waker {
     // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
     boolean onOwner = owner != null && owner == Thread.currentThread();
     MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
+    AsyncHarness h = harnessOf(target);
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
       // Never mutate shared AsyncHarness / target.pending (R-3).
-      AsyncReq req = async.prepare(ex, "fiber" + sender.id, sender);
+      AsyncReq req = h.prepare(ex, "fiber" + sender.id, sender);
       ThrowToBlocker blocker = new ThrowToBlocker(this, msg, req, true);
       throwToRequests.put(msg, req);
       ThrowToBlocker.arrangePark(sender, blocker);
@@ -730,10 +737,10 @@ public final class Scheduler implements Waker {
       }
       return "blocked";
     }
-    AsyncReq mine = async.throwTo(target, ex, "fiber" + sender.id, sender);
+    AsyncReq mine = h.throwTo(target, ex, "fiber" + sender.id, sender);
     if (AsyncHarness.deliverable(target)) {
       boolean wasBlocked = target.blockedOn != null;
-      int st = async.tryDeliver(target, "throwto");
+      int st = h.tryDeliver(target, "throwto");
       if (st == Abi.RAISE) {
         // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
         // hand-off/wake is in flight — do not call ready(); the owner drain
@@ -747,7 +754,7 @@ public final class Scheduler implements Waker {
                 "ready refused after throwTo deliver fiber=" + target.id);
           }
         }
-        releaseRaisedSender(target);
+        // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
         if (mine.delivered()) {
           return "delivered";
         }
@@ -805,6 +812,7 @@ public final class Scheduler implements Waker {
       drained.add(target.deferredAsync);
       target.deferredAsync = null;
     }
+    target.deferredLostToken = null;
     drained.addAll(target.drainPendingAsync());
     for (AsyncReq req : drained) {
       if (req.state() == AsyncReq.State.PENDING) {
