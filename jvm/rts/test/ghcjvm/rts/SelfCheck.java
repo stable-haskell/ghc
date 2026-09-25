@@ -55,6 +55,7 @@ public final class SelfCheck {
     shapes();
     linkOrder();
     linkHardening();
+    linkRemediationR9();
     mainExitContract();
     thunkEnter();
     syncFrames();
@@ -291,9 +292,9 @@ public final class SelfCheck {
   private static String linkOutcome(boolean mismatch) {
     Map<String, byte[]> jar = new java.util.HashMap<>();
     List<Object> imports = new ArrayList<>();
-    imports.add(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int")));
+    imports.add(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
     if (mismatch) {
-      imports.add(Map.of("id", id("B", "g"), "arity", 2, "arg_reps", List.of("int", "int")));
+      imports.add(Map.of("id", id("B", "g"), "arity", 2, "arg_reps", List.of("int", "int"), "result_reps", List.of("int")));
     }
     List<Object> refs = mismatch ? List.of(id("B", "f"), id("B", "g")) : List.of(id("B", "f"));
     jar.put("hs/main/A.class", module("hs/main/A", false));
@@ -446,7 +447,7 @@ public final class SelfCheck {
       if (i + 1 < n) {
         String next = "M" + (i + 1);
         refs.add(id(next, "f"));
-        imports.add(Map.of("id", id(next, "f"), "arity", 1, "arg_reps", List.of("int")));
+        imports.add(Map.of("id", id(next, "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
       }
       String binding = i == 0 ? "entry" : "f";
       jar.put("hs/main/" + m + ".class", module("hs/main/" + m, false));
@@ -457,8 +458,8 @@ public final class SelfCheck {
 
   private static Map<String, byte[]> importCycle() {
     Map<String, byte[]> jar = new HashMap<>();
-    List<Object> aImports = List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int")));
-    List<Object> bImports = List.of(Map.of("id", id("A", "entry"), "arity", 1, "arg_reps", List.of("int")));
+    List<Object> aImports = List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
+    List<Object> bImports = List.of(Map.of("id", id("A", "entry"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
     jar.put("hs/main/A.class", module("hs/main/A", false));
     jar.put("hs/main/A.link.json",
         manifest("A", List.of(function("A", "entry", 0, List.of(id("B", "f")))), aImports));
@@ -519,6 +520,158 @@ public final class SelfCheck {
 
     int missing = Main.run(new String[] {"--link-only", good.resolveSibling("missing.jar").toString(), "A.entry", "0"});
     check("main: missing jar exits 5", missing == Abi.EXIT_LOAD, "exit " + missing);
+  }
+
+  /** Zero the super_class u2 (audit C7 reproducer). */
+  private static byte[] zeroSuper(byte[] b) {
+    int n = ((b[8] & 0xff) << 8) | (b[9] & 0xff);
+    int p = 10;
+    for (int i = 1; i < n; i++) {
+      int tag = b[p] & 0xff;
+      switch (tag) {
+        case 1 -> p += 3 + (((b[p + 1] & 0xff) << 8) | (b[p + 2] & 0xff));
+        case 3, 4, 9, 10, 11, 12, 17, 18 -> p += 5;
+        case 5, 6 -> {
+          p += 9;
+          i++;
+        }
+        case 7, 8, 16, 19, 20 -> p += 3;
+        case 15 -> p += 4;
+        default -> throw new IllegalStateException("tag " + tag);
+      }
+    }
+    byte[] c = b.clone();
+    c[p + 4] = 0;
+    c[p + 5] = 0;
+    return c;
+  }
+
+  private static byte[] fullManifest(String module, List<Object> cons, List<Object> statics, List<Object> defs,
+      List<Object> bindings, List<Object> imports) {
+    return Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module),
+        Map.entry("bindings", bindings), Map.entry("imports", imports), Map.entry("statics", statics),
+        Map.entry("constructors", cons), Map.entry("static_defs", defs))).getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** Single-module static constructor jar (audit C1 Repro.staticJar). */
+  private static Map<String, byte[]> staticJar(List<Object> reps, List<Object> args) {
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/main/A.class", module("hs/main/A", false));
+    jar.put("hs/main/A.link.json", fullManifest("A",
+        List.of(Map.of("id", conId("A", "K"), "tag", 1, "field_reps", reps)),
+        List.of(Map.of("id", id("A", "s"), "kind", "binding")),
+        List.of(Map.of("id", id("A", "s"), "con", conId("A", "K"), "args", args)),
+        List.of(function("A", "entry", 0, List.of(id("A", "s"))),
+            Map.of("id", id("A", "s"), "refs", List.of(), "kind", "static", "label", 0)),
+        List.of()));
+    return jar;
+  }
+
+  /**
+   * R-9: C1/C7/C8/FE-08/N1–N3 linker hardening (AUDIT-2026-09-23-VERIFY-LINKER Repro cases).
+   * Typed {@link Linker.Refused} → exit 3; {@link Loader.Rejected} → exit 5.
+   */
+  private static void linkRemediationR9() throws Exception {
+    String control = linkerCaught(staticJar(List.of("int"), List.of(Map.of("word", "7"))), "A", "entry");
+    check("R-9 C1-control: word into int links", control.equals("linked"), control);
+
+    String c1a = linkerCaught(staticJar(List.of("lifted"), List.of(Map.of("word", "7"))), "A", "entry");
+    check("R-9 C1a: word into lifted is refused",
+        c1a.startsWith("refused: ") && c1a.contains("word in a reference field"), c1a);
+
+    String c1b = linkerCaught(staticJar(List.of("int", "int"), List.of(Map.of("word", "1"))), "A", "entry");
+    check("R-9 C1b: undersized args refused",
+        c1b.startsWith("refused: ") && c1b.contains("args for"), c1b);
+
+    String c1c = linkerCaught(staticJar(List.of("int"), List.of(Map.of("word", "1"), Map.of("word", "2"))), "A", "entry");
+    check("R-9 C1c: oversized args refused (not unchecked)",
+        c1c.startsWith("refused: ") && c1c.contains("args for") && !c1c.startsWith("rte:"), c1c);
+
+    String c1d = linkerCaught(
+        staticJar(List.of("int", "lifted", "int"), List.of(Map.of("word", "1"), Map.of("word", "2"), Map.of("word", "3"))),
+        "A", "entry");
+    check("R-9 C1d: ConN word-into-ref shift refused",
+        c1d.startsWith("refused: ") && c1d.contains("word in a reference field"), c1d);
+
+    String c1e = linkerCaught(staticJar(List.of("word8"), List.of(Map.of("word", "300"))), "A", "entry");
+    check("R-9 N2/C1e: word8 out of range refused",
+        c1e.startsWith("refused: ") && c1e.contains("out of range"), c1e);
+
+    Map<String, byte[]> c7 = staticJar(List.of(), List.of());
+    c7.put("hs/main/A.class", zeroSuper(module("hs/main/A", false)));
+    String c7Out = linkerCaught(c7, "A", "entry");
+    check("R-9 C7: super_class 0 is Rejected (not IllegalStateException)",
+        c7Out.startsWith("rejected: ") && c7Out.contains("no superclass") && !c7Out.startsWith("rte:"), c7Out);
+    Path c7Jar = writeTempJar(c7);
+    int c7Exit = Main.run(new String[] {"--link-only", c7Jar.toString(), "A.entry", "0"});
+    check("R-9 C7: Main exit 5 (EXIT_LOAD)", c7Exit == Abi.EXIT_LOAD, "exit " + c7Exit);
+
+    Map<String, byte[]> c8 = new HashMap<>();
+    c8.put("hs/main/A.class", module("hs/main/A", false));
+    c8.put("hs/main/B.class", module("hs/main/B", false));
+    c8.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of(id("B", "f")))),
+        List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int")))));
+    c8.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("B", "f"), "refs", List.of(), "kind", "function", "label", 0,
+            "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("double"))), List.of()));
+    String c8Out = linkerCaught(c8, "A", "entry");
+    check("R-9 C8: import result_reps mismatch refused",
+        c8Out.startsWith("refused: ") && c8Out.contains("result representations"), c8Out);
+    Path c8Jar = writeTempJar(c8);
+    int c8Exit = Main.run(new String[] {"--link-only", c8Jar.toString(), "A.entry", "0"});
+    check("R-9 C8: Main exit 3 (EXIT_LINK)", c8Exit == Abi.EXIT_LINK, "exit " + c8Exit);
+
+    Map<String, byte[]> fe08 = new HashMap<>();
+    fe08.put("hs/main/A.class", module("hs/main/A", false));
+    fe08.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("A", "entry"), "refs", List.of(), "kind", "refused", "refusal", "planted")), List.of()));
+    fe08.put("zz/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())), List.of()));
+    String fe08Out = linkerCaught(fe08, "A", "entry");
+    check("R-9 FE-08: duplicate module manifest refused",
+        fe08Out.startsWith("refused: ") && fe08Out.contains("duplicate manifest"), fe08Out);
+
+    Map<String, byte[]> n1 = new HashMap<>();
+    n1.put("hs/main/A.class", module("hs/main/A", false));
+    n1.put("hs/main/B.class", module("hs/main/B", false));
+    n1.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("A", "entry"), "refs", List.of(), "kind", "refused", "refusal", "planted")), List.of()));
+    n1.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of())), List.of()));
+    String n1Out = linkerCaught(n1, "A", "entry");
+    check("R-9 N1: foreign binding id in other manifest refused",
+        n1Out.startsWith("refused: ") && (n1Out.contains("declared in module") || n1Out.contains("names module")), n1Out);
+
+    Map<String, byte[]> fe08c = new HashMap<>();
+    fe08c.put("hs/main/A.class", module("hs/main/A", false));
+    fe08c.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("A", "entry"), "refs", List.of(), "kind", "refused", "refusal", "planted"),
+            function("A", "entry", 0, List.of())), List.of()));
+    String fe08cOut = linkerCaught(fe08c, "A", "entry");
+    check("R-9 FE-08c: duplicate binding in one manifest refused",
+        fe08cOut.startsWith("refused: ") && fe08cOut.contains("duplicate binding"), fe08cOut);
+
+    Map<String, byte[]> n3 = new HashMap<>();
+    n3.put("hs/main/A.class", module("hs/main/A", false));
+    n3.put("hs/main/B.class", module("hs/main/B", false));
+    n3.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of(id("B", "f")))),
+        List.of(Map.of("id", id("B", "f"), "arg_reps", List.of("int"), "result_reps", List.of("int")))));
+    n3.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(function("B", "f", 0, List.of())), List.of()));
+    String n3Out = linkerCaught(n3, "A", "entry");
+    check("R-9 N3: import missing arity is Refused (not NPE)",
+        n3Out.startsWith("refused: ") && n3Out.contains("missing arity") && !n3Out.startsWith("rte:"), n3Out);
+
+    Map<String, byte[]> n3id = singleModuleJar("hs/main/A", "hs/main/A", List.of(), List.of(), List.of(),
+        List.of(Map.of("refs", List.of(), "kind", "function", "label", 0, "arity", 1,
+            "arg_reps", List.of("int"), "result_reps", List.of("int"))));
+    String n3idOut = linkerCaught(n3id, "A", "entry");
+    check("R-9 N3: binding missing id is Refused",
+        n3idOut.startsWith("refused: ") && n3idOut.contains("missing id") && !n3idOut.startsWith("rte:"), n3idOut);
   }
 
   /** A thunk body that yields a fixed constructor in {@code r[0]}. */

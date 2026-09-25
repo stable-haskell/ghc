@@ -117,6 +117,10 @@ public final class Linker {
           throw new Refused(name + ": built for RTS ABI " + m.get("rts_abi") + ", this runtime is " + Abi.RTS_ABI);
         }
         String module = Json.str(m.get("module"), "module");
+        // FE-08: a second manifest for the same module silently overwrote the first.
+        if (manifests.containsKey(module)) {
+          throw new Refused(name + ": duplicate manifest for module " + module);
+        }
         manifests.put(module, m);
       }
     }
@@ -124,7 +128,23 @@ public final class Linker {
     for (Map.Entry<String, Map<String, Object>> e : manifests.entrySet()) {
       for (Object b : Json.arr(e.getValue().get("bindings"), "bindings")) {
         Map<String, Object> bm = Json.obj(b, "binding");
-        bindings.put(key(bm.get("id")), new Binding(e.getKey(), bm));
+        Object idRaw = bm.get("id");
+        // N3: missing id must be Refused, not IllegalArgumentException from Json.render(null).
+        if (idRaw == null) {
+          throw new Refused("binding in module " + e.getKey() + " is missing id");
+        }
+        Map<String, Object> idObj = Json.obj(idRaw, "id");
+        // N1: binding identity module must match the declaring manifest.
+        if (!e.getKey().equals(idObj.get("module"))) {
+          throw new Refused("binding " + pretty(idRaw) + " is declared in module " + e.getKey()
+              + " but names module " + idObj.get("module"));
+        }
+        String bk = key(idRaw);
+        // FE-08: duplicate binding entries silently overwrote.
+        if (bindings.containsKey(bk)) {
+          throw new Refused("duplicate binding " + pretty(idRaw));
+        }
+        bindings.put(bk, new Binding(e.getKey(), bm));
       }
       for (Object c : Json.arr(e.getValue().get("constructors"), "constructors")) {
         Map<String, Object> cm = Json.obj(c, "constructor");
@@ -244,9 +264,22 @@ public final class Linker {
           if (target == null || !"function".equals(target.entry().get("kind"))) {
             throw new Refused(module + " imports " + pretty(im.get("id")) + ", which is not a function");
           }
-          if (!im.get("arity").equals(target.entry().get("arity")) || !im.get("arg_reps").equals(target.entry().get("arg_reps"))) {
-            throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + im.get("arity") + " and representations "
-                + im.get("arg_reps") + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
+          // N3: missing import fields are Refused, not NPE.
+          Object imArity = im.get("arity");
+          Object imArgs = im.get("arg_reps");
+          if (imArity == null || imArgs == null) {
+            throw new Refused(module + " import " + pretty(im.get("id")) + " is missing arity or arg_reps");
+          }
+          if (!imArity.equals(target.entry().get("arity")) || !imArgs.equals(target.entry().get("arg_reps"))) {
+            throw new Refused(module + " imports " + pretty(im.get("id")) + " with arity " + imArity + " and representations "
+                + imArgs + ", but it has arity " + target.entry().get("arity") + " and representations " + target.entry().get("arg_reps"));
+          }
+          // C8: result reps must agree (tampered JARs from separate builds).
+          Object imResult = im.get("result_reps");
+          Object targetResult = target.entry().get("result_reps");
+          if (!java.util.Objects.equals(imResult, targetResult)) {
+            throw new Refused(module + " imports " + pretty(im.get("id")) + " with result representations "
+                + imResult + ", but it returns " + targetResult);
           }
           importModules[j] = target.module();
           importLabels[j] = Json.num(target.entry().get("label"), "label");
@@ -381,9 +414,17 @@ public final class Linker {
         continue;
       }
       Map<String, Object> am = Json.obj(f.args.get(f.next), "arg");
-      boolean ref = repCode(Json.str(f.reps.get(f.next), "rep")) == Abi.REP_REF;
+      String repName = Json.str(f.reps.get(f.next), "rep");
+      boolean ref = repCode(repName) == Abi.REP_REF;
       if (am.containsKey("word")) {
-        f.words.add(parseWord(Json.str(am.get("word"), "word")));
+        // C1: a word in a reference field was accepted and shifted ConN lanes.
+        if (ref) {
+          throw new Refused("static " + prettyKey(f.key) + " puts a word in a reference field");
+        }
+        long word = parseWord(Json.str(am.get("word"), "word"));
+        // N2: sub-word reps must be in range (word8 "300" was accepted).
+        checkWordRange(word, repName, f.key);
+        f.words.add(word);
       } else {
         String ak = key(am.get("static"));
         Object v = null;
@@ -443,7 +484,12 @@ public final class Linker {
     if (info == null || reps == null) {
       throw new Refused("static " + prettyKey(k) + " names unknown constructor " + prettyKey(conKey));
     }
-    return new StaticFrame(k, info, reps, Json.arr(def.get("args"), "args"));
+    List<Object> args = Json.arr(def.get("args"), "args");
+    // C1: args length must match field_reps (undersized linked; oversized threw unchecked).
+    if (args.size() != reps.size()) {
+      throw new Refused("static " + prettyKey(k) + " has " + args.size() + " args for " + reps.size() + " fields");
+    }
+    return new StaticFrame(k, info, reps, args);
   }
 
   /**
@@ -472,6 +518,23 @@ public final class Linker {
       return Long.parseLong(text);
     } catch (NumberFormatException e) {
       throw new Refused("word " + text);
+    }
+  }
+
+  /** N2: refuse a static word literal outside the named sub-word representation. */
+  private static void checkWordRange(long word, String rep, String staticKey) throws Refused {
+    boolean ok = switch (rep) {
+      case "word8" -> word >= 0 && word <= 0xffL;
+      case "word16" -> word >= 0 && word <= 0xffffL;
+      case "word32" -> word >= 0 && word <= 0xffffffffL;
+      case "int8" -> word >= Byte.MIN_VALUE && word <= Byte.MAX_VALUE;
+      case "int16" -> word >= Short.MIN_VALUE && word <= Short.MAX_VALUE;
+      case "int32" -> word >= Integer.MIN_VALUE && word <= Integer.MAX_VALUE;
+      case "float" -> word >= 0 && word <= 0xffffffffL;
+      default -> true; // int/int64/word/word64/double: full signed long from parseWord
+    };
+    if (!ok) {
+      throw new Refused("static " + prettyKey(staticKey) + " word " + word + " is out of range for " + rep);
     }
   }
 

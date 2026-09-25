@@ -142,8 +142,10 @@ public final class Loader extends ClassLoader {
     // superclass before defineClass: java.lang.String is allowlisted for
     // references but is final, and absent own-namespace supers blow up as
     // LinkageError at defineClass (L20-2).
+    // C7: super_class=0 parses but has no superclass; refuse as Rejected (exit 5),
+    // never IllegalStateException.
     ClassEntry superEntry = model.superclass()
-        .orElseThrow(() -> new IllegalStateException("no superclass"));
+        .orElseThrow(() -> new Rejected(internalName + ": no superclass"));
     String superInternal = superEntry.asInternalName();
     if (!"ghcjvm/rts/Code".equals(superInternal)) {
       throw new Rejected(internalName + ": superclass must be ghcjvm/rts/Code, got " + superInternal);

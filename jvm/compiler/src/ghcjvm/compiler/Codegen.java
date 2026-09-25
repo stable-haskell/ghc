@@ -157,7 +157,7 @@ final class Codegen {
   /** The top-level binding whose code is being emitted: the owner of new blocks and of failures. */
   private Ident owner;
 
-  record Import(Ident id, int arity, List<Rep> argReps) {}
+  record Import(Ident id, int arity, List<Rep> argReps, List<Rep> resultReps) {}
 
   /** A block: its descriptor fields and the code that fills its method. */
   static final class BlockSpec {
@@ -2491,7 +2491,9 @@ final class Codegen {
       for (Binder a : callee.args()) {
         reps.addAll(a.reps());
       }
-      return new Import(f, callee.args().size(), List.copyOf(reps));
+      // C8: record callee result reps so the linker can refuse a spliced JAR.
+      List<Rep> results = callee.typeReps() == null ? List.of() : List.copyOf(callee.typeReps());
+      return new Import(f, callee.args().size(), List.copyOf(reps), results);
     });
     int index = new ArrayList<>(imports.keySet()).indexOf(f.key());
     return cb -> {
@@ -2833,6 +2835,9 @@ final class Codegen {
       e.put("id", parse(i.id().key()));
       e.put("arity", i.arity());
       e.put("arg_reps", i.argReps().stream().map(r -> (Object) manifestRep(r)).toList());
+      if (!i.resultReps().isEmpty()) {
+        e.put("result_reps", i.resultReps().stream().map(r -> (Object) manifestRep(r)).toList());
+      }
       imp.add(e);
     }
     m.put("imports", imp);
