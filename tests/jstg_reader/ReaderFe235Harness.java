@@ -46,6 +46,8 @@ public final class ReaderFe235Harness {
     failures += fe2ReadsFields(fixtures);
     failures += fe2AdmissionPerBinding(fixtures);
     failures += readerValidatorAgreement(fixtures);
+    failures += r10ExactKeysAndV65(fixtures);
+    failures += r10LneConRhs(fixtures);
     if (failures != 0) {
       System.err.println("ReaderFe235Harness: " + failures + " failure(s)");
       System.exit(1);
@@ -546,6 +548,178 @@ public final class ReaderFe235Harness {
           "FAIL " + label + ": NumberFormatException (exit-1 class), want typed Refused: " + e.getMessage());
       return 1;
     }
+  }
+
+  /**
+   * R-10 / V6.1 / V6.5: Reader refuses unexpected expr/rhs keys and non-rec multi-bind lets
+   * (AUDIT-2026-09-23-VERIFY-COMPILER C-V6.1 / NEW-2).
+   */
+  private static int r10ExactKeysAndV65(Path fixtures) throws Exception {
+    int failures = 0;
+    Map<String, Object> base = parseObj(Files.readAllBytes(fixtures.resolve("pos.C1Prim-O1.json")));
+
+    Map<String, Object> junkApp = copyDoc(base);
+    injectAppJunk(junkApp);
+    failures += expectRefused(render(junkApp), "V6.1", "R-10 V6.1 (−) app extra key");
+    if (failures == 0) {
+      System.out.println("ok R-10 V6.1 (−) app extra key");
+    }
+
+    Map<String, Object> junkRhs = copyDoc(base);
+    injectLetRhsJunk(junkRhs);
+    int before = failures;
+    failures += expectRefused(render(junkRhs), "V6.1", "R-10 V6.1 (−) let/rhs extra key");
+    if (failures == before) {
+      System.out.println("ok R-10 V6.1 (−) let/rhs extra key");
+    }
+
+    Map<String, Object> twoBinds = copyDoc(base);
+    injectNonRecTwoBinds(twoBinds);
+    before = failures;
+    failures += expectRefused(render(twoBinds), "V6.5", "R-10 V6.5 (−) non-rec let with two binds");
+    if (failures == before) {
+      System.out.println("ok R-10 V6.5 (−) non-rec let with two binds");
+    }
+
+    int ctl = expectOk(Files.readAllBytes(fixtures.resolve("pos.C1Prim-O1.json")), "R-10 (+) fixture control");
+    if (ctl != 0) {
+      failures++;
+    } else {
+      System.out.println("ok R-10 (+) fixture control");
+    }
+    return failures;
+  }
+
+  /**
+   * R-10 / C6: let-no-escape with ConRhs must be a typed Reader refusal (exit 3 path),
+   * not ClassCastException in Codegen.
+   */
+  private static int r10LneConRhs(Path fixtures) throws Exception {
+    int failures = 0;
+    Map<String, Object> base = parseObj(Files.readAllBytes(fixtures.resolve("pos.C1Prim-O1.json")));
+    Map<String, Object> lne = copyDoc(base);
+    injectLneCon(lne);
+    int before = failures;
+    failures += expectRefused(render(lne), "V6.5", "R-10 C6 (−) LNE with ConRhs");
+    if (failures == before) {
+      System.out.println("ok R-10 C6 (−) LNE with ConRhs");
+    }
+
+    Map<String, Object> plain = copyDoc(base);
+    injectPlainLetCon(plain);
+    // Ordinary let + ConRhs remains readable (control from VERIFY).
+    int ctl = expectOk(render(plain), "R-10 C6 (+) plain let + ConRhs reads");
+    if (ctl != 0) {
+      failures++;
+    } else {
+      System.out.println("ok R-10 C6 (+) plain let + ConRhs reads");
+    }
+    return failures;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void injectAppJunk(Map<String, Object> doc) {
+    Map<String, Object> body = firstClosureBody(doc);
+    body.put("junk", 1);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void injectLetRhsJunk(Map<String, Object> doc) {
+    Map<String, Object> body = firstClosureBody(doc);
+    Map<String, Object> let = new LinkedHashMap<>();
+    let.put("e", "let");
+    let.put("rec", false);
+    Map<String, Object> binder = Map.of(
+        "id", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0),
+        "reps", List.of("lifted"));
+    Map<String, Object> rhs = new LinkedHashMap<>();
+    rhs.put("kind", "closure");
+    rhs.put("update", "updatable");
+    rhs.put("ccs", "current");
+    rhs.put("free", List.of());
+    rhs.put("args", List.of());
+    rhs.put("body", Map.of("e", "app", "fun", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0), "args", List.of()));
+    rhs.put("type_reps", List.of("lifted"));
+    rhs.put("junk", "z");
+    let.put("binds", List.of(Map.of("binder", binder, "rhs", rhs)));
+    let.put("body", Map.of("e", "app", "fun", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0), "args", List.of()));
+    let.put("junk", true);
+    firstClosureRhs(doc).put("body", let);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void injectNonRecTwoBinds(Map<String, Object> doc) {
+    Map<String, Object> let = new LinkedHashMap<>();
+    let.put("e", "let");
+    let.put("rec", false);
+    Map<String, Object> bt = Map.of(
+        "id", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0),
+        "reps", List.of("lifted"));
+    Map<String, Object> bu = Map.of(
+        "id", Map.of("entity", "binding", "name", "u", "ns", "v", "ord", 0),
+        "reps", List.of("lifted"));
+    Map<String, Object> thunk = new LinkedHashMap<>();
+    thunk.put("kind", "closure");
+    thunk.put("update", "updatable");
+    thunk.put("ccs", "current");
+    thunk.put("free", List.of());
+    thunk.put("args", List.of());
+    thunk.put("body", Map.of("e", "app", "fun", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0), "args", List.of()));
+    thunk.put("type_reps", List.of("lifted"));
+    let.put("binds", List.of(Map.of("binder", bt, "rhs", thunk), Map.of("binder", bu, "rhs", copyMap(thunk))));
+    let.put("body", Map.of("e", "app", "fun", Map.of("entity", "binding", "name", "t", "ns", "v", "ord", 0), "args", List.of()));
+    firstClosureRhs(doc).put("body", let);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void injectLneCon(Map<String, Object> doc) {
+    Map<String, Object> lne = lneOrLetCon(true);
+    firstClosureRhs(doc).put("body", lne);
+    // I# needs int arg: set entry arg rep to int like VERIFY gen.py.
+    List<Object> args = (List<Object>) firstClosureRhs(doc).get("args");
+    if (!args.isEmpty()) {
+      Map<String, Object> a0 = (Map<String, Object>) args.get(0);
+      a0.put("reps", List.of("int"));
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void injectPlainLetCon(Map<String, Object> doc) {
+    firstClosureRhs(doc).put("body", lneOrLetCon(false));
+    List<Object> args = (List<Object>) firstClosureRhs(doc).get("args");
+    if (!args.isEmpty()) {
+      Map<String, Object> a0 = (Map<String, Object>) args.get(0);
+      a0.put("reps", List.of("int"));
+    }
+  }
+
+  private static Map<String, Object> lneOrLetCon(boolean noEscape) {
+    Map<String, Object> icon = Map.of(
+        "entity", "constructor", "module", "GHC.Internal.Types", "name", "I#", "ns", "d", "unit", "ghc-internal");
+    Map<String, Object> binder = Map.of(
+        "id", Map.of("entity", "binding", "name", "j", "ns", "v", "ord", 0),
+        "reps", List.of("lifted"));
+    Map<String, Object> rhs = new LinkedHashMap<>();
+    rhs.put("kind", "con");
+    rhs.put("ccs", "current");
+    rhs.put("con", icon);
+    rhs.put("args", List.of(Map.of("var", Map.of("entity", "binding", "name", "x", "ns", "v", "ord", 0))));
+    Map<String, Object> let = new LinkedHashMap<>();
+    let.put("e", noEscape ? "let-no-escape" : "let");
+    let.put("rec", false);
+    let.put("binds", List.of(Map.of("binder", binder, "rhs", rhs)));
+    let.put("body", Map.of("e", "app", "fun", Map.of("entity", "binding", "name", "j", "ns", "v", "ord", 0), "args", List.of()));
+    return let;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> firstClosureBody(Map<String, Object> doc) {
+    return (Map<String, Object>) firstClosureRhs(doc).get("body");
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> copyMap(Map<String, Object> m) {
+    return (Map<String, Object>) deepMutableValue(m);
   }
 
   private static int expectOk(byte[] bytes, String label) {

@@ -175,6 +175,19 @@ public final class Reader {
     }
   }
 
+  /**
+   * Refuse unexpected keys while allowing a declared optional set (jstg2
+   * {@code additionalProperties: false} with optional fields). Rule id is for
+   * V6.1 expr/rhs agreement with the independent validator.
+   */
+  private static void allowedKeys(Map<String, Object> m, Set<String> allowed, String rule, String what) throws Refused {
+    for (String k : m.keySet()) {
+      if (!allowed.contains(k)) {
+        throw new Refused(rule + ": " + what + ": '" + k + "' was unexpected");
+      }
+    }
+  }
+
   static Ident ident(Object o) throws Refused {
     Map<String, Object> m = obj(o, "identity");
     String entity = str(get(m, "entity", "identity"), "entity");
@@ -281,6 +294,7 @@ public final class Reader {
     String ccs = str(get(m, "ccs", "rhs"), "ccs");
     return switch (kind) {
       case "closure" -> {
+        allowedKeys(m, Set.of("args", "body", "ccs", "free", "kind", "type_reps", "update"), "V6.1", "closure rhs");
         List<Ident> free = new ArrayList<>();
         for (Object f : arr(get(m, "free", "closure"), "free")) {
           free.add(ident(f));
@@ -293,6 +307,7 @@ public final class Reader {
             m.containsKey("type_reps") ? reps(m.get("type_reps")) : null);
       }
       case "con" -> {
+        allowedKeys(m, Set.of("args", "ccs", "con", "kind", "ticks"), "V6.1", "con rhs");
         List<String> ticks = List.of();
         if (m.containsKey("ticks")) {
           ticks = tickKinds(get(m, "ticks", "con rhs"));
@@ -324,9 +339,13 @@ public final class Reader {
     for (Object a : arr(o, "args")) {
       Map<String, Object> m = obj(a, "arg");
       if (m.containsKey("var")) {
+        exactKeys(m, Set.of("var"), "arg");
         out.add(new VarArg(ident(m.get("var"))));
-      } else {
+      } else if (m.containsKey("lit")) {
+        exactKeys(m, Set.of("lit"), "arg");
         out.add(new LitArg(lit(get(m, "lit", "arg"))));
+      } else {
+        throw new Refused("V7.1: argument must have var or lit");
       }
     }
     return List.copyOf(out);
@@ -358,10 +377,13 @@ public final class Reader {
     String e = str(get(m, "e", "expression"), "e");
     switch (e) {
       case "app":
+        allowedKeys(m, Set.of("args", "e", "fun"), "V6.1", "app");
         return new App(ident(get(m, "fun", "app")), args(get(m, "args", "app")));
       case "lit":
+        allowedKeys(m, Set.of("e", "lit"), "V6.1", "lit");
         return new LitE(lit(get(m, "lit", "lit")));
       case "con": {
+        allowedKeys(m, Set.of("arg_reps", "args", "con", "e"), "V6.1", "con");
         List<Object> rawArgReps = arr(get(m, "arg_reps", "con"), "arg_reps");
         if (!rawArgReps.isEmpty()) {
           throw new Refused("V6.2: arg_reps must be empty in codegen-input STG");
@@ -373,6 +395,7 @@ public final class Reader {
         return new ConE(ident(get(m, "con", "con")), args(get(m, "args", "con")), List.copyOf(argReps));
       }
       case "op": {
+        allowedKeys(m, Set.of("args", "e", "op", "result_reps"), "V6.1", "op");
         Map<String, Object> op = obj(get(m, "op", "op"), "op");
         String k = str(get(op, "k", "op"), "k");
         Op parsed = switch (k) {
@@ -387,6 +410,7 @@ public final class Reader {
         return new OpE(parsed, args(get(m, "args", "op")), reps(get(m, "result_reps", "op")));
       }
       case "case": {
+        allowedKeys(m, Set.of("alt_type", "alts", "binder", "e", "scrut"), "V6.1", "case");
         Map<String, Object> at = obj(get(m, "alt_type", "case"), "alt_type");
         String t = str(get(at, "t", "alt_type"), "t");
         AltType altType = switch (t) {
@@ -415,9 +439,27 @@ public final class Reader {
         return new CaseE(expr(get(m, "scrut", "case")), binder(get(m, "binder", "case")), altType, List.copyOf(alts));
       }
       case "let":
-      case "let-no-escape":
-        return new LetE(e.equals("let-no-escape"), bool(get(m, "rec", e), "rec"), binds(get(m, "binds", e)), expr(get(m, "body", e)));
+      case "let-no-escape": {
+        allowedKeys(m, Set.of("binds", "body", "e", "rec"), "V6.1", e);
+        boolean noEscape = e.equals("let-no-escape");
+        boolean rec = bool(get(m, "rec", e), "rec");
+        List<Bind> bs = binds(get(m, "binds", e));
+        // V6.5: a non-recursive let has exactly one bind (jstg2).
+        if (!rec && bs.size() != 1) {
+          throw new Refused("V6.5: a non-recursive " + e + " has exactly one element in binds, not " + bs.size());
+        }
+        // C6: LNE + ConRhs crashed Codegen with ClassCastException (exit 1).
+        if (noEscape) {
+          for (Bind b : bs) {
+            if (b.rhs() instanceof ConRhs) {
+              throw new Refused("V6.5: let-no-escape binder " + b.binder().id() + " has a constructor RHS");
+            }
+          }
+        }
+        return new LetE(noEscape, rec, bs, expr(get(m, "body", e)));
+      }
       case "tick": {
+        allowedKeys(m, Set.of("body", "e", "tick"), "V6.1", "tick");
         String tick = str(get(m, "tick", "tick"), "tick");
         if (!TICK_KINDS.contains(tick)) {
           throw new Refused("V6.1: unknown tick kind " + tick);
