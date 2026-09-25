@@ -1,0 +1,3 @@
+total_cases=8 total_shapes=7
+fork-mvar: cases=2 shapes=2
+mvar: cases=6 shapes=5

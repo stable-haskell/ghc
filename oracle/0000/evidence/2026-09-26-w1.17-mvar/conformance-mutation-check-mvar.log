@@ -1,0 +1,2 @@
+### conformance-mutation mvar/invert-isempty -> rc=1 same=10 DIFFERENT=2 RED-ok
+conformance-mutation-check: 1 mutants RED-ok

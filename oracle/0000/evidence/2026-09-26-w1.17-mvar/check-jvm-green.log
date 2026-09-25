@@ -1,0 +1,96 @@
+ghc-jvm-frontend: wrote 1 documents: ForkPutTake
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ForkPutTake
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ForkPutTake: refused ForkPutTake.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: YieldMVar
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: YieldMVar
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: YieldMVar: refused YieldMVar.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarFifo
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarFifo
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarFifo: refused MVarFifo.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarIsEmpty
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarIsEmpty
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarIsEmpty: refused MVarIsEmpty.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarReaderOrder
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarReaderOrder
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarReaderOrder: refused MVarReaderOrder.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTakePut
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTakePut
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTakePut: refused MVarTakePut.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTryEmpty
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTryEmpty
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTryEmpty: refused MVarTryEmpty.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTryRead
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: MVarTryRead
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: MVarTryRead: refused MVarTryRead.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+fork-mvar/ForkPutTake -O0: same (10)
+fork-mvar/ForkPutTake -O1: same (10)
+fork-mvar/YieldMVar -O0: same (11)
+fork-mvar/YieldMVar -O1: same (11)
+mvar/MVarFifo -O0: same (2040)
+mvar/MVarFifo -O1: same (2040)
+mvar/MVarIsEmpty -O0: same (101)
+mvar/MVarIsEmpty -O1: same (101)
+mvar/MVarReaderOrder -O0: same (2919)
+mvar/MVarReaderOrder -O1: same (2919)
+mvar/MVarTakePut -O0: same (42)
+mvar/MVarTakePut -O1: same (42)
+mvar/MVarTryEmpty -O0: same (1)
+mvar/MVarTryEmpty -O1: same (1)
+mvar/MVarTryRead -O0: same (1112)
+mvar/MVarTryRead -O1: same (1112)
