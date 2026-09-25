@@ -1,0 +1,29 @@
+=== v61_app_extra ===
+exit=0
+=== v65_nonrec_two_binds ===
+exit=0
+=== c6_lne_con ===
+Exception in thread "main" java.lang.ClassCastException: class ghcjvm.compiler.Jstg$ConRhs cannot be cast to class ghcjvm.compiler.Jstg$Closure (ghcjvm.compiler.Jstg$ConRhs and ghcjvm.compiler.Jstg$Closure are in unnamed module of loader 'app')
+	at ghcjvm.compiler.Codegen.let(Codegen.java:557)
+	at ghcjvm.compiler.Codegen.expr(Codegen.java:517)
+	at ghcjvm.compiler.Codegen.lambda$entryBlock$1(Codegen.java:508)
+	at ghcjvm.compiler.Codegen.guarded(Codegen.java:2391)
+	at ghcjvm.compiler.Codegen.lambda$entryBlock$0(Codegen.java:484)
+	at java.base/jdk.internal.classfile.impl.DirectCodeBuilder.build(DirectCodeBuilder.java:93)
+	at java.base/jdk.internal.classfile.impl.DirectMethodBuilder.withCode(DirectMethodBuilder.java:118)
+	at java.base/jdk.internal.classfile.impl.DirectMethodBuilder.withCode(DirectMethodBuilder.java:125)
+	at java.base/jdk.internal.classfile.impl.Util$1WithCodeMethodHandler.accept(Util.java:78)
+	at java.base/jdk.internal.classfile.impl.Util$1WithCodeMethodHandler.accept(Util.java:75)
+	at java.base/jdk.internal.classfile.impl.DirectMethodBuilder.run(DirectMethodBuilder.java:139)
+	at java.base/jdk.internal.classfile.impl.DirectClassBuilder.withMethod(DirectClassBuilder.java:117)
+	at java.base/java.lang.classfile.ClassBuilder.withMethod(ClassBuilder.java:313)
+	at java.base/java.lang.classfile.ClassBuilder.withMethodBody(ClassBuilder.java:342)
+	at ghcjvm.compiler.Codegen.buildClass(Codegen.java:366)
+	at java.base/jdk.internal.classfile.impl.ClassFileImpl.build(ClassFileImpl.java:144)
+	at java.base/java.lang.classfile.ClassFile.build(ClassFile.java:558)
+	at ghcjvm.compiler.Codegen.compile(Codegen.java:326)
+	at ghcjvm.compiler.Main.compileModule(Main.java:187)
+	at ghcjvm.compiler.Main.compile(Main.java:120)
+	at ghcjvm.compiler.Main.run(Main.java:71)
+	at ghcjvm.compiler.Main.main(Main.java:52)
+exit=1

@@ -1,0 +1,15 @@
+ok J9R-1 (−) vec:2147483648:int32
+ok J9R-1 (−) vec:99999999999999999999:int32
+ok J9R-1 (+) vec:2147483647:int32 read; admission refuses binding
+ok FE-3 (+) known-but-unsupported ffi carried on Doc.requires()
+ok FE-3 (+) Features.unsupportedDeclared drives vec per-binding refusal
+ok FE-2 (+) synthetic multi-feature document read (ticks seen=true)
+ok FE-2/ADR0012 (+) per-binding foreign operation llabs
+ok agreement (+) reader/validator on 175 fixtures; in-scope negs=18
+ok R-10 V6.1 (−) app extra key
+ok R-10 V6.1 (−) let/rhs extra key
+ok R-10 V6.5 (−) non-rec let with two binds
+ok R-10 (+) fixture control
+ok R-10 C6 (−) LNE with ConRhs
+ok R-10 C6 (+) plain let + ConRhs reads
+ok ReaderFe235Harness

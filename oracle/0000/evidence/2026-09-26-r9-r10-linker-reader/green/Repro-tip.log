@@ -1,0 +1,13 @@
+C1-control-word-into-int: LINKED; static Con class=W1 info.fieldCount=1 info.fieldReps=[1]
+C1a-word-into-lifted: Linker.Refused: static A.s puts a word in a reference field
+C1b-undersized-args: Linker.Refused: static A.s has 1 args for 2 fields
+C1c-oversized-args: Linker.Refused: static A.s has 2 args for 1 fields
+C1d-ConN-shifted: Linker.Refused: static A.s puts a word in a reference field
+C1e-word8-out-of-range: Linker.Refused: static A.s word 300 is out of range for word8
+C7-super-class-0: Loader.Rejected: hs/main/A: no superclass
+C8-import-result-rep-mismatch: Linker.Refused: A imports B.f with result representations null, but it returns [double]
+FE08-duplicate-module-manifest: Linker.Refused: zz/A.link.json: duplicate manifest for module A
+FE08b-foreign-binding-id-in-other-manifest: Linker.Refused: binding A.entry is declared in module B but names module A
+FE08c-duplicate-binding-in-one-manifest: Linker.Refused: duplicate binding A.entry
+FE07 bounded: Json.Refused V1.1: nesting deeper than 128 at offset 128
+FE07 unbounded: StackOverflowError

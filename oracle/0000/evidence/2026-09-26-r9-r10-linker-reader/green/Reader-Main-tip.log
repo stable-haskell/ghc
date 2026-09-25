@@ -1,0 +1,9 @@
+=== v61_app_extra ===
+ghc-jvm-compiler: v61_app_extra.json: V6.1: app: 'junk' was unexpected
+exit=3
+=== v65_nonrec_two_binds ===
+ghc-jvm-compiler: v65_nonrec_two_binds.json: V6.5: a non-recursive let has exactly one element in binds, not 2
+exit=3
+=== c6_lne_con ===
+ghc-jvm-compiler: c6_lne_con.json: V6.5: let-no-escape binder j#0 has a constructor RHS
+exit=3

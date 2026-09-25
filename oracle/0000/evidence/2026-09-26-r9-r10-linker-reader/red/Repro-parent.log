@@ -1,0 +1,13 @@
+C1-control-word-into-int: LINKED; static Con class=W1 info.fieldCount=1 info.fieldReps=[1]
+C1a-word-into-lifted: LINKED; static Con class=W1 info.fieldCount=1 info.fieldReps=[0]
+C1b-undersized-args: LINKED; static Con class=W1 info.fieldCount=2 info.fieldReps=[1, 1]
+C1c-oversized-args: UNCHECKED java.lang.IndexOutOfBoundsException: Index 1 out of bounds for length 1
+C1d-ConN-shifted: LINKED; static Con class=ConN info.fieldCount=3 info.fieldReps=[1, 0, 1] w(0)=1 w(1)=2 r(0)= r(0) -> java.lang.ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0
+C1e-word8-out-of-range: LINKED; static Con class=W1 info.fieldCount=1 info.fieldReps=[6]
+C7-super-class-0: UNCHECKED java.lang.IllegalStateException: no superclass
+C8-import-result-rep-mismatch: LINKED
+FE08-duplicate-module-manifest: LINKED
+FE08b-foreign-binding-id-in-other-manifest: Linker.Refused: no exported binding A.entry
+FE08c-duplicate-binding-in-one-manifest: LINKED
+FE07 bounded: Json.Refused V1.1: nesting deeper than 128 at offset 128
+FE07 unbounded: StackOverflowError
