@@ -69,11 +69,6 @@ public final class HsArray {
     return payload.length;
   }
 
-  /** Test seam (same package): payload slot without logical bounds (R-11). */
-  Object rawSlot(int i) {
-    return payload[i];
-  }
-
   public boolean isFrozen() {
     return frozen;
   }

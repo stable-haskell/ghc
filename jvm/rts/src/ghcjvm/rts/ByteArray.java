@@ -18,9 +18,13 @@ import java.util.Arrays;
  * unsafeFreezeByteArray#}).
  *
  * <p>R-11 / MM-4/5/8/12/13: shrink refuses grow and zeros the dropped tail;
- * {@link #pin()} heap-wraps so host writes alias the view (no orphaning second
- * pin); freeze shares {@link Length} and {@link Pin}; {@link #migrateFromPin()}
- * / {@link #unpin()} refuse frozen; bounds use overflow-safe end checks.
+ * {@link #pin()} returns a <em>native</em> (direct) buffer ({@code isNative}
+ * true). While pinned with a live view, Haskell R/W route to that buffer so
+ * host and guest share one copy; {@link #migrateFromPin()} copies back once.
+ * Freeze shares {@link Length} and {@link Pin}; {@link #migrateFromPin()} /
+ * {@link #unpin()} refuse frozen; bounds use overflow-safe end checks.
+ * {@code pin()} on a frozen unpinned alias returns an ephemeral native
+ * snapshot and does <em>not</em> mutate shared pin state.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
@@ -110,90 +114,139 @@ public final class ByteArray {
 
   public byte readInt8(int i) {
     bounds(i, 1);
-    return payload[i];
+    return load8(i);
   }
 
   public void writeInt8(int i, byte v) {
     mutate();
     bounds(i, 1);
-    payload[i] = v;
+    store8(i, v);
   }
 
   public short readInt16(int i) {
     bounds(i, 2);
+    if (usePinView()) {
+      return pin.nativeView.getShort(i);
+    }
     return (short) VH_SHORT.get(payload, i);
   }
 
   public void writeInt16(int i, short v) {
     mutate();
     bounds(i, 2);
+    if (usePinView()) {
+      pin.nativeView.putShort(i, v);
+      return;
+    }
     VH_SHORT.set(payload, i, v);
   }
 
   public int readInt32(int i) {
     bounds(i, 4);
+    if (usePinView()) {
+      return pin.nativeView.getInt(i);
+    }
     return (int) VH_INT.get(payload, i);
   }
 
   public void writeInt32(int i, int v) {
     mutate();
     bounds(i, 4);
+    if (usePinView()) {
+      pin.nativeView.putInt(i, v);
+      return;
+    }
     VH_INT.set(payload, i, v);
   }
 
   public long readInt64(int i) {
     bounds(i, 8);
+    if (usePinView()) {
+      return pin.nativeView.getLong(i);
+    }
     return (long) VH_LONG.get(payload, i);
   }
 
   public void writeInt64(int i, long v) {
     mutate();
     bounds(i, 8);
+    if (usePinView()) {
+      pin.nativeView.putLong(i, v);
+      return;
+    }
     VH_LONG.set(payload, i, v);
   }
 
   public float readFloat(int i) {
     bounds(i, 4);
+    if (usePinView()) {
+      return pin.nativeView.getFloat(i);
+    }
     return (float) VH_FLOAT.get(payload, i);
   }
 
   public void writeFloat(int i, float v) {
     mutate();
     bounds(i, 4);
+    if (usePinView()) {
+      pin.nativeView.putFloat(i, v);
+      return;
+    }
     VH_FLOAT.set(payload, i, v);
   }
 
   public double readDouble(int i) {
     bounds(i, 8);
+    if (usePinView()) {
+      return pin.nativeView.getDouble(i);
+    }
     return (double) VH_DOUBLE.get(payload, i);
   }
 
   public void writeDouble(int i, double v) {
     mutate();
     bounds(i, 8);
+    if (usePinView()) {
+      pin.nativeView.putDouble(i, v);
+      return;
+    }
     VH_DOUBLE.set(payload, i, v);
   }
 
   /** Explicit-order accessors (tests / non-primop). */
   public int readInt32(int i, ByteOrder order) {
     bounds(i, 4);
+    if (usePinView()) {
+      return pin.nativeView.duplicate().order(order).getInt(i);
+    }
     return ByteBuffer.wrap(payload, i, 4).order(order).getInt();
   }
 
   public void writeInt32(int i, int v, ByteOrder order) {
     mutate();
     bounds(i, 4);
+    if (usePinView()) {
+      pin.nativeView.duplicate().order(order).putInt(i, v);
+      return;
+    }
     ByteBuffer.wrap(payload, i, 4).order(order).putInt(v);
   }
 
   public long readInt64(int i, ByteOrder order) {
     bounds(i, 8);
+    if (usePinView()) {
+      return pin.nativeView.duplicate().order(order).getLong(i);
+    }
     return ByteBuffer.wrap(payload, i, 8).order(order).getLong();
   }
 
   public void writeInt64(int i, long v, ByteOrder order) {
     mutate();
     bounds(i, 8);
+    if (usePinView()) {
+      pin.nativeView.duplicate().order(order).putLong(i, v);
+      return;
+    }
     ByteBuffer.wrap(payload, i, 8).order(order).putLong(v);
   }
 
@@ -208,6 +261,12 @@ public final class ByteArray {
           "shrink " + newLogical + " of " + logical.value);
     }
     Arrays.fill(payload, newLogical, payload.length, (byte) 0);
+    if (usePinView()) {
+      int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
+      for (int i = newLogical; i < end; i++) {
+        pin.nativeView.put(i, (byte) 0);
+      }
+    }
     logical.value = newLogical;
   }
 
@@ -223,12 +282,18 @@ public final class ByteArray {
     if (newLogical <= payload.length) {
       if (newLogical < logical.value) {
         Arrays.fill(payload, newLogical, payload.length, (byte) 0);
+        if (usePinView()) {
+          int end = Math.min(pin.nativeView.capacity(), pin.nativeView.limit());
+          for (int i = newLogical; i < end; i++) {
+            pin.nativeView.put(i, (byte) 0);
+          }
+        }
       }
       logical.value = newLogical;
       return this;
     }
     ByteArray grown = new ByteArray(newLogical, pin.pinned);
-    System.arraycopy(payload, 0, grown.payload, 0, logical.value);
+    copyBytes(this, 0, grown, 0, logical.value);
     grown.logical.value = newLogical;
     return grown;
   }
@@ -238,6 +303,12 @@ public final class ByteArray {
     bounds(offset, len == 0 ? 0 : 1);
     if (len < 0 || offset > logical.value - len) {
       throw new IndexOutOfBoundsException("set " + offset + "+" + len);
+    }
+    if (usePinView()) {
+      for (int i = 0; i < len; i++) {
+        pin.nativeView.put(offset + i, value);
+      }
+      return;
     }
     Arrays.fill(payload, offset, offset + len, value);
   }
@@ -253,7 +324,7 @@ public final class ByteArray {
     if (srcOff > src.logical.value - n || dstOff > dst.logical.value - n) {
       throw new IndexOutOfBoundsException("copy range");
     }
-    System.arraycopy(src.payload, srcOff, dst.payload, dstOff, n);
+    copyBytes(src, srcOff, dst, dstOff, n);
   }
 
   /** memcmp-style: negative / zero / positive Int# (GHC compareByteArrays#). */
@@ -268,7 +339,7 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException("compare range");
     }
     for (int i = 0; i < n; i++) {
-      int d = (a.payload[aOff + i] & 0xff) - (b.payload[bOff + i] & 0xff);
+      int d = (a.load8(aOff + i) & 0xff) - (b.load8(bOff + i) & 0xff);
       if (d != 0) {
         return d;
       }
@@ -286,29 +357,45 @@ public final class ByteArray {
   }
 
   public ByteArray freezeCopy() {
-    return new ByteArray(
-        Arrays.copyOf(payload, logical.value),
-        new Length(logical.value),
-        true,
-        new Pin(false));
+    byte[] copy = new byte[logical.value];
+    copyBytes(this, 0, copy, 0, logical.value);
+    return new ByteArray(copy, new Length(logical.value), true, new Pin(false));
   }
 
   /**
-   * Pin: expose a heap-aliased {@link ByteBuffer} over {@code payload} (MM-5).
-   * Host writes are visible through the view; a second {@code pin()} returns the
-   * same underlying buffer. Legal on a frozen array ({@code byteArrayContents#}).
-   * When a prior path left a distinct direct buffer, {@link #migrateFromPin()}
-   * copies it back into {@code payload}.
+   * Pin: expose a <em>native</em> (direct) {@link ByteBuffer} for FFI address
+   * profiles (INV-FFI-001). While a live native view is installed, Haskell R/W
+   * route to that buffer (MM-5: one copy); {@link #migrateFromPin()} copies
+   * back to the heap payload. A second {@code pin()} returns a
+   * {@link ByteBuffer#duplicate()} re-ordered to {@link #NATIVE_ORDER} (TA-1).
+   *
+   * <p>On a frozen unpinned alias, returns an ephemeral native snapshot and
+   * does <strong>not</strong> set shared {@code isPinned()} (TA-2 /
+   * {@code byteArrayContents#} does not pin). On a frozen already-pinned
+   * alias, returns a NATIVE-ordered duplicate of the shared view.
    */
   public ByteBuffer pin() {
     if (pin.pinned && pin.nativeView != null) {
-      return pin.nativeView.duplicate().clear().limit(logical.value);
+      return pin.nativeView.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
     }
-    ByteBuffer view = ByteBuffer.wrap(payload, 0, payload.length).order(NATIVE_ORDER);
-    view.limit(logical.value);
-    pin.nativeView = view;
+    if (frozen) {
+      // Ephemeral contents# snapshot; shared Pin state unchanged.
+      ByteBuffer ephemeral = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
+      if (logical.value > 0) {
+        ephemeral.put(payload, 0, logical.value);
+      }
+      ephemeral.flip();
+      return ephemeral;
+    }
+    mutate();
+    ByteBuffer direct = ByteBuffer.allocateDirect(Math.max(logical.value, 0)).order(NATIVE_ORDER);
+    if (logical.value > 0) {
+      direct.put(payload, 0, logical.value);
+    }
+    direct.flip();
+    pin.nativeView = direct;
     pin.pinned = true;
-    return view;
+    return direct.duplicate().order(NATIVE_ORDER).clear().limit(logical.value);
   }
 
   public void migrateFromPin() {
@@ -316,18 +403,62 @@ public final class ByteArray {
     if (!pin.pinned || pin.nativeView == null) {
       throw new IllegalStateException("not pinned");
     }
-    ByteBuffer view = pin.nativeView;
-    if (view.hasArray() && view.array() == payload) {
-      return; // already aliased (MM-5 heap wrap)
-    }
-    view.rewind();
-    view.get(payload, 0, Math.min(logical.value, view.remaining()));
+    ByteBuffer view = pin.nativeView.duplicate().order(NATIVE_ORDER);
+    view.clear().limit(Math.min(logical.value, view.capacity()));
+    view.get(payload, 0, view.remaining());
   }
 
   public void unpin() {
     mutate(); // MM-4: refuse frozen
     pin.pinned = false;
     pin.nativeView = null;
+  }
+
+  private boolean usePinView() {
+    return pin.pinned && pin.nativeView != null;
+  }
+
+  private byte load8(int i) {
+    if (usePinView()) {
+      return pin.nativeView.get(i);
+    }
+    return payload[i];
+  }
+
+  private void store8(int i, byte v) {
+    if (usePinView()) {
+      pin.nativeView.put(i, v);
+      return;
+    }
+    payload[i] = v;
+  }
+
+  private static void copyBytes(
+      ByteArray src, int srcOff, ByteArray dst, int dstOff, int n) {
+    if (n == 0) {
+      return;
+    }
+    if (!src.usePinView() && !dst.usePinView()) {
+      System.arraycopy(src.payload, srcOff, dst.payload, dstOff, n);
+      return;
+    }
+    for (int i = 0; i < n; i++) {
+      dst.store8(dstOff + i, src.load8(srcOff + i));
+    }
+  }
+
+  private static void copyBytes(
+      ByteArray src, int srcOff, byte[] dst, int dstOff, int n) {
+    if (n == 0) {
+      return;
+    }
+    if (!src.usePinView()) {
+      System.arraycopy(src.payload, srcOff, dst, dstOff, n);
+      return;
+    }
+    for (int i = 0; i < n; i++) {
+      dst[dstOff + i] = src.load8(srcOff + i);
+    }
   }
 
   private void mutate() {

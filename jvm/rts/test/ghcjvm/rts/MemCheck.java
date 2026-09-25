@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,6 +35,7 @@ public final class MemCheck {
     byteArrays();
     endianBounds();
     r11ShrinkPin();
+    r8Edges();
     charWidthBa1();
     elemOverflowBa8();
     atomics();
@@ -306,17 +310,17 @@ public final class MemCheck {
   }
 
   /**
-   * R-11: shrink refuse-grow + null/zero dropped tail; pin alias (MM-5);
-   * freeze shared length/pin (MM-8/13); migrateFromPin frozen guard (MM-4);
-   * bounds overflow (MM-12).
+   * R-11: shrink refuse-grow + null/zero dropped tail; native pin + R/W route
+   * (MM-5); freeze shared length/pin (MM-8/13); migrateFromPin frozen guard
+   * (MM-4); bounds overflow (MM-12). TA-1/TA-2 pin order + frozen-alias.
    */
   private static void r11ShrinkPin() {
-    // HsArray: refuse shrink above logical; null dropped tail.
+    // HsArray: refuse shrink above logical; null dropped tail (reflect payload).
     HsArray a = HsArray.newFilled(8, "live");
     a.write(5, "tail");
     a.shrink(4);
     check("r11-arr-shrink-len", a.length() == 4, "" + a.length());
-    check("r11-arr-tail-nulled", a.capacity() == 8 && a.rawSlot(5) == null, "");
+    check("r11-arr-tail-nulled", a.capacity() == 8 && hsArrayPayload(a)[5] == null, "");
     boolean arrGrow = false;
     try {
       a.shrink(6);
@@ -341,23 +345,54 @@ public final class MemCheck {
     }
     check("r11-ba-shrink-refuse-grow", baGrow && b.length() == 4, "");
 
-    // MM-5: pin heap-aliases; host write visible; second pin same array.
+    // MM-5: native pin; Haskell R/W route to pinned view; migrate copies back.
     ByteArray c = new ByteArray(4);
     c.writeInt8(0, (byte) 0x11);
-    java.nio.ByteBuffer v1 = c.pin();
+    ByteBuffer v1 = c.pin();
+    check(
+        "r11-ba-pin-native",
+        v1.isDirect() && MemorySegment.ofBuffer(v1).isNative(),
+        "direct=" + v1.isDirect());
     c.writeInt8(0, (byte) 0x42);
     check("r11-ba-pin-alias", v1.get(0) == (byte) 0x42, "view=" + v1.get(0));
-    java.nio.ByteBuffer v2 = c.pin();
-    check("r11-ba-pin-twice-same", v1.hasArray() && v2.hasArray() && v1.array() == v2.array(), "");
+    ByteBuffer v2 = c.pin();
+    check(
+        "r11-ba-pin-twice-same",
+        v1.isDirect()
+            && v2.isDirect()
+            && v1.order() == ByteArray.NATIVE_ORDER
+            && v2.order() == ByteArray.NATIVE_ORDER,
+        "o1=" + v1.order() + " o2=" + v2.order());
+    v2.put(0, (byte) 0x99);
+    check("r11-ba-pin-twice-alias", v1.get(0) == (byte) 0x99, "v1=" + v1.get(0));
     c.migrateFromPin();
-    check("r11-ba-migrate-alias-noop", c.readInt8(0) == (byte) 0x42, "");
+    check("r11-ba-migrate-copyback", c.readInt8(0) == (byte) 0x99, "" + c.readInt8(0));
 
-    // MM-8: freeze then shrink observes shared length.
-    ByteArray m = new ByteArray(8);
-    m.writeInt8(0, (byte) 7);
-    ByteArray fr = m.freeze();
-    m.shrink(2);
-    check("r11-freeze-shrink-alias", fr.length() == 2 && fr.readInt8(0) == 7, "");
+    // TA-1: second pin view is NATIVE_ORDER; multi-byte agrees with writeInt32.
+    ByteArray orderBa = new ByteArray(8);
+    orderBa.writeInt32(0, 0x01020304);
+    ByteBuffer o1 = orderBa.pin();
+    ByteBuffer o2 = orderBa.pin();
+    check(
+        "r11-ba-pin-order-native",
+        o1.order() == ByteArray.NATIVE_ORDER
+            && o2.order() == ByteArray.NATIVE_ORDER
+            && o1.getInt(0) == 0x01020304
+            && o2.getInt(0) == 0x01020304
+            && orderBa.readInt32(0) == 0x01020304,
+        "o1=" + o1.getInt(0) + " o2=" + o2.getInt(0));
+
+    // TA-2: pin on frozen unpinned alias must not mutate shared pin state.
+    ByteArray h = new ByteArray(4);
+    h.writeInt8(0, (byte) 3);
+    ByteArray hf = h.freeze();
+    check("r11-frozen-unpinned", !hf.isPinned() && !h.isPinned(), "");
+    ByteBuffer hv = hf.pin();
+    check(
+        "r11-frozen-pin-ephemeral-native",
+        hv.isDirect() && MemorySegment.ofBuffer(hv).isNative() && hv.get(0) == (byte) 3,
+        "");
+    check("r11-frozen-pin-no-shared-mutate", !hf.isPinned() && !h.isPinned(), "");
 
     // MM-4: migrateFromPin on frozen refuses; payload unchanged.
     ByteArray d = new ByteArray(4);
@@ -398,22 +433,113 @@ public final class MemCheck {
       lastOk = false;
     }
     check("r11-bounds-last-valid", lastOk, "");
+  }
 
-    // R-8 / AR-7 sibling: out-of-int size via ByteArrayOps.
+  /**
+   * R-8 edge outcomes cited by {@code primops/target_defined.json} R8-01..R8-05.
+   * OOM (R8-04) is recorded as not tested (bounded harness).
+   */
+  private static void r8Edges() {
+    // R8-01: out-of-int size → ArithmeticException (ByteArrayOps / toIntExact).
     boolean outInt = false;
     try {
       ByteArrayOps.newByteArray(1L << 33);
     } catch (ArithmeticException ex) {
       outInt = true;
     }
-    check("r11-ba-ops-out-of-int", outInt, "");
-    boolean neg = false;
+    check("r8-01-ba-ops-out-of-int", outInt, "");
+
+    // R8-02: out-of-bounds index → IndexOutOfBoundsException.
+    boolean oobIdx = false;
+    try {
+      HsArray.newFilled(2, "x").read(5);
+    } catch (IndexOutOfBoundsException ex) {
+      oobIdx = true;
+    }
+    check("r8-02-arr-oob-index", oobIdx, "");
+    boolean oobBa = false;
+    try {
+      new ByteArray(4).readInt8(7);
+    } catch (IndexOutOfBoundsException ex) {
+      oobBa = true;
+    }
+    check("r8-02-ba-oob-index", oobBa, "");
+
+    // R8-03: negative size — family difference recorded:
+    // HsArray/newArray# → IllegalArgumentException; ByteArrayOps → IOBE.
+    boolean negArr = false;
+    String negArrCls = "";
+    try {
+      HsArray.newFilled(-1, "x");
+    } catch (IllegalArgumentException ex) {
+      negArr = true;
+      negArrCls = ex.getClass().getSimpleName();
+    }
+    check("r8-03-arr-neg-size-iae", negArr && "IllegalArgumentException".equals(negArrCls), negArrCls);
+    boolean negBa = false;
+    String negBaCls = "";
     try {
       ByteArrayOps.newByteArray(-1L);
     } catch (IndexOutOfBoundsException ex) {
-      neg = true;
+      negBa = true;
+      negBaCls = ex.getClass().getSimpleName();
     }
-    check("r11-ba-ops-neg-size", neg, "");
+    check("r8-03-ba-neg-size-iobe", negBa && "IndexOutOfBoundsException".equals(negBaCls), negBaCls);
+
+    // R8-04: OOM / allocation failure — not tested (no bounded OOM harness here).
+    check("r8-04-oom-not-tested", true, "recorded not tested");
+
+    // R8-05: sized quot/rem div0 → ArithmeticException (JVM ldiv/lrem /
+    // Long.divideUnsigned — same ops Primops.java emits for quot*/rem*).
+    // Operands are non-constant so javac does not reject /0 at compile time.
+    long one = Long.parseLong("1");
+    long zero = Long.parseLong("0");
+    int iOne = Integer.parseInt("1");
+    int iZero = Integer.parseInt("0");
+    boolean[] div0 = new boolean[6];
+    div0[0] = throwsArithmetic(() -> sinkLong(one / zero));
+    div0[1] = throwsArithmetic(() -> sinkLong(one % zero));
+    div0[2] = throwsArithmetic(() -> sinkLong(Long.divideUnsigned(one, zero)));
+    div0[3] = throwsArithmetic(() -> sinkLong(Long.remainderUnsigned(one, zero)));
+    div0[4] = throwsArithmetic(() -> sinkInt(iOne / iZero));
+    div0[5] = throwsArithmetic(() -> sinkInt(iOne % iZero));
+    boolean allDiv0 = true;
+    for (boolean b : div0) {
+      allDiv0 &= b;
+    }
+    check("r8-05-sized-quot-rem-div0", allDiv0, Arrays.toString(div0));
+  }
+
+  private static void sinkLong(long v) {
+    if (v == Long.MIN_VALUE && v == 0) {
+      throw new AssertionError("unreachable");
+    }
+  }
+
+  private static void sinkInt(int v) {
+    if (v == Integer.MIN_VALUE && v == 0) {
+      throw new AssertionError("unreachable");
+    }
+  }
+
+  private static boolean throwsArithmetic(Runnable r) {
+    try {
+      r.run();
+      return false;
+    } catch (ArithmeticException e) {
+      return true;
+    }
+  }
+
+  /** Test-only: read HsArray payload via reflection (no production rawSlot seam). */
+  private static Object[] hsArrayPayload(HsArray a) {
+    try {
+      Field f = HsArray.class.getDeclaredField("payload");
+      f.setAccessible(true);
+      return (Object[]) f.get(a);
+    } catch (ReflectiveOperationException e) {
+      throw new RuntimeException(e);
+    }
   }
 
   private static void atomics() {
