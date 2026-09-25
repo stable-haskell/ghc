@@ -76,8 +76,25 @@ public final class StmCheck {
   /**
    * R-4: identityHashCode collision must not ABBA-deadlock commit locks.
    * VERIFY ProbeLockOrder: find equal hashes, stress AB vs BA writers.
+   * Adjacent: colliding pair still has distinct {@link TVar#lockOrderId}.
    */
   private static void r4LockOrderUniqueId() {
+    List<String> nl = new DiscardingTrace();
+    Map<Integer, TVar> seen = new HashMap<>();
+    TVar a = null;
+    TVar b = null;
+    while (a == null) {
+      TVar t = new TVar(0L, nl);
+      TVar prev = seen.putIfAbsent(System.identityHashCode(t), t);
+      if (prev != null) {
+        a = prev;
+        b = t;
+      }
+    }
+    check(
+        "r4-lock-order-ids-distinct",
+        a.lockOrderId != b.lockOrderId,
+        "a.id=" + a.lockOrderId + " b.id=" + b.lockOrderId);
     boolean ok = runR4LockOrderNoDeadlock();
     check("r4-lock-order-no-deadlock", ok, "monitor deadlock on colliding identityHashCode pair");
   }

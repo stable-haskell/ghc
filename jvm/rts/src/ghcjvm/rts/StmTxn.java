@@ -12,9 +12,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * One STM transaction (Goal 0010). Nested {@code orElse} creates child
  * transactions that share the outer log on success and discard on left-retry.
  *
- * <p>Commit locks TVars in identity-hash order, revalidates, applies all writes
- * (payload-before-version) with deferred wakeups, then wakes — no partial
- * publish on abort (adversarial C2/C3/H2).
+ * <p>Commit locks TVars in unique {@link TVar#lockOrderId} order, revalidates,
+ * applies all writes (payload-before-version) with deferred wakeups, then wakes
+ * — no partial publish on abort (adversarial C2/C3/H2). Identity-hash order is
+ * not used (R-4 / CC-15).
  */
 public final class StmTxn {
   public enum Outcome {
@@ -149,7 +150,7 @@ public final class StmTxn {
       set.put(tv, Boolean.TRUE);
     }
     List<TVar> order = new ArrayList<>(set.keySet());
-    order.sort(Comparator.comparingInt(System::identityHashCode));
+    order.sort(Comparator.comparingLong(tv -> tv.lockOrderId));
     return order;
   }
 

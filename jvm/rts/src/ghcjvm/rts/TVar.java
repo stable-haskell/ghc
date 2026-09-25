@@ -6,6 +6,7 @@ import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * TVar (Goal 0010). Versioned cell published by {@link VarHandle}. Payload is
@@ -27,6 +28,14 @@ public final class TVar {
 
   /** Commit/park serialization (not the publish VarHandles). */
   final Object commitLock = new Object();
+
+  /**
+   * Unique per-TVar lock-order key (R-4 / CC-15). Never {@link System#identityHashCode},
+   * which collides and makes {@link StmTxn} commit lock order insertion-dependent.
+   */
+  private static final AtomicLong NEXT_LOCK_ORDER_ID = new AtomicLong(1L);
+
+  final long lockOrderId = NEXT_LOCK_ORDER_ID.getAndIncrement();
 
   private long version = 1L;
   private Object value;
@@ -62,26 +71,40 @@ public final class TVar {
   }
 
   /**
-   * R-5 test seam (package-private): optional one-shot callbacks that pin legal
-   * interleavings without public production hook fields. {@code afterFirstValue}
-   * runs after the first VALUE acquire; {@code inRetryBeforeVersion} runs on the
-   * retry path after the resampled VALUE and before VERSION (ProbeStmHooked B).
+   * Snapshot stable across the value read (R-5). Loops until VALUE is unchanged
+   * around the VERSION acquire so two committers cannot publish
+   * {@code (newVersion, staleValue)} that still passes version-only validation.
+   * Optional seam callbacks are one-shot and null on the production path.
    */
   Snapshot snapshotSeam(Runnable afterFirstValue, Runnable inRetryBeforeVersion) {
-    Object val = VALUE.getAcquire(this);
-    if (afterFirstValue != null) {
-      afterFirstValue.run();
-    }
-    long ver = (long) VERSION.getAcquire(this);
-    Object val2 = VALUE.getAcquire(this);
-    if (val != val2) {
+    Runnable after = afterFirstValue;
+    Runnable inRetry = inRetryBeforeVersion;
+    while (true) {
+      Object val = VALUE.getAcquire(this);
+      if (after != null) {
+        Runnable h = after;
+        after = null;
+        h.run();
+      }
+      long ver = (long) VERSION.getAcquire(this);
+      Object val2 = VALUE.getAcquire(this);
+      if (val == val2) {
+        return new Snapshot(ver, val);
+      }
+      // Unstable across the first pair — re-sample (formerly one-shot broken path).
       val = VALUE.getAcquire(this);
-      if (inRetryBeforeVersion != null) {
-        inRetryBeforeVersion.run();
+      if (inRetry != null) {
+        Runnable h = inRetry;
+        inRetry = null;
+        h.run();
       }
       ver = (long) VERSION.getAcquire(this);
+      val2 = VALUE.getAcquire(this);
+      if (val == val2) {
+        return new Snapshot(ver, val);
+      }
+      // Still unstable under concurrent commits — loop until a stable pair.
     }
-    return new Snapshot(ver, val);
   }
 
   /**

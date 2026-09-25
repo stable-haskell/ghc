@@ -25,4 +25,11 @@ not public production hook fields (R2-9).
 
 ## GREEN (post-fix)
 
-Filled after unique `lockOrderId` sort + snapshot loop lands.
+| Probe | Log | Result |
+|-------|-----|--------|
+| R-4 | `green-r4-lock-order.log` | no deadlock; exit 0 |
+| R-5 | `green-r5-snapshot.log` | serializability ok (out=C); exit 0 |
+| Corpus | `stm-check-green.log` | `stm-cases 202`; exit 0 |
+
+Fixes: unique per-TVar `lockOrderId` sort key; `snapshotSeam` loops until
+VALUE is stable around VERSION.

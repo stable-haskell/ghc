@@ -1,0 +1,5 @@
+(B) commit tv:=B -> COMMITTED
+(B) commit tv:=C -> COMMITTED
+(B) reader read tv=C, outcome=COMMITTED; final tv=C ver=3 out=C
+(B) serializability ok
+r5=0

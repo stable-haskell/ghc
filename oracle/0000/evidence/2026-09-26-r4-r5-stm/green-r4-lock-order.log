@@ -1,0 +1,3 @@
+R-4 identityHashCode collision after 105857 TVars: 2134400190 == 2134400190
+R-4 no deadlock observed; A.version=22636255 B.version=22636255
+r4=0
