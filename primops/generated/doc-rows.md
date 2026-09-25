@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined: 45.
+Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -737,9 +737,9 @@ Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined
 | 728 | `quot#` | `VECTOR, VECTOR` | `VECTOR` | Y | — | CanFail | N | N | SIMD Vectors |
 | 729 | `rem#` | `VECTOR, VECTOR` | `VECTOR` | Y | — | CanFail | N | N | SIMD Vectors |
 | 730 | `negate#` | `VECTOR` | `VECTOR` | N | — | NoEffect | N | N | SIMD Vectors |
-| 731 | `indexArray#` | `ByteArray#, Int#` | `VECTOR` | Y | — | CanFail | Y | N | SIMD Vectors |
-| 732 | `readArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, VECTOR` | N | YesWarnCanFail | ReadWriteEffect | Y | N | SIMD Vectors |
-| 733 | `writeArray#` | `MutableByteArray# s, Int#, VECTOR, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | Y | N | SIMD Vectors |
+| 731 | `indexArray#` | `ByteArray#, Int#` | `VECTOR` | Y | — | CanFail | N | N | SIMD Vectors |
+| 732 | `readArray#` | `MutableByteArray# s, Int#, State# s` | `State# s, VECTOR` | N | YesWarnCanFail | ReadWriteEffect | N | N | SIMD Vectors |
+| 733 | `writeArray#` | `MutableByteArray# s, Int#, VECTOR, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | SIMD Vectors |
 | 734 | `indexOffAddr#` | `Addr#, Int#` | `VECTOR` | Y | — | CanFail | N | N | SIMD Vectors |
 | 735 | `readOffAddr#` | `Addr#, Int#, State# s` | `State# s, VECTOR` | N | YesWarnCanFail | ReadWriteEffect | N | N | SIMD Vectors |
 | 736 | `writeOffAddr#` | `Addr#, Int#, VECTOR, State# s` | `State# s` | N | YesWarnCanFail | ReadWriteEffect | N | N | SIMD Vectors |

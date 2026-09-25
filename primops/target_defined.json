@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "source": "docs/research/review-2026-09-21/02-admission-primops.md PR-8; operator decision D5; R-8 remediation 2026-09-23",
-  "description": "Primops with measured JVM-target-defined edge behaviour. Each name receives target_defined=true in the generated table. Differential cases pinning the edges land with Goal 0024 / D5, not this work package. R-8 adds array/alloc and sized quot/rem edges without weakening D5-01..D5-11.",
+  "source": "docs/research/review-2026-09-21/02-admission-primops.md PR-8; operator decision D5; R-8 remediation 2026-09-23; R-8/R-11 fix tip 2026-09-26",
+  "description": "Primops with measured JVM-target-defined edge behaviour. Each name receives target_defined=true in the generated table (scalar rows only; Vec* rows are excluded by vector attribute, AR-6 style). Differential cases pinning the edges land with Goal 0024 / D5, not this work package. R-8 adds array/alloc and sized quot/rem edges without weakening D5-01..D5-11.",
   "names": [
     "+##",
     "chr#",
@@ -58,10 +58,10 @@
     {"id": "D5-09", "primops": ["uncheckedIShiftL#"], "edge": "uncheckedIShiftL# 1# (-1#)"},
     {"id": "D5-10", "primops": ["chr#"], "edge": "chr# (-1#)"},
     {"id": "D5-11", "primops": ["+##"], "edge": "sNaN payload through +##"},
-    {"id": "R8-01", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#", "indexArray#", "readArray#", "writeArray#", "indexInt8Array#", "readInt8Array#", "writeInt8Array#", "shrinkMutableByteArray#"], "edge": "out-of-int size/index (ArithmeticException / toIntExact)"},
-    {"id": "R8-02", "primops": ["indexArray#", "readArray#", "writeArray#", "indexInt8Array#", "readInt8Array#", "writeInt8Array#", "indexWord8Array#", "readWord8Array#", "writeWord8Array#"], "edge": "out-of-bounds index"},
-    {"id": "R8-03", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#", "shrinkMutableByteArray#"], "edge": "negative size"},
-    {"id": "R8-04", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"], "edge": "OOM / allocation failure"},
-    {"id": "R8-05", "primops": ["quotInt8#", "remInt8#", "quotWord8#", "remWord8#", "quotInt16#", "remInt16#", "quotWord16#", "remWord16#", "quotInt32#", "remInt32#", "quotWord32#", "remWord32#", "quotInt64#", "remInt64#", "quotWord64#", "remWord64#"], "edge": "division by zero"}
+    {"id": "R8-01", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#", "indexArray#", "readArray#", "writeArray#", "indexInt8Array#", "readInt8Array#", "writeInt8Array#", "shrinkMutableByteArray#"], "edge": "out-of-int size/index", "outcome": "ArithmeticException (Math.toIntExact / ByteArrayOps.checkSize)", "tests": ["MemCheck.r8-01-ba-ops-out-of-int", "CompilerAbiCheck.arrayOutOfIntExact"]},
+    {"id": "R8-02", "primops": ["indexArray#", "readArray#", "writeArray#", "indexInt8Array#", "readInt8Array#", "writeInt8Array#", "indexWord8Array#", "readWord8Array#", "writeWord8Array#"], "edge": "out-of-bounds index", "outcome": "IndexOutOfBoundsException", "tests": ["MemCheck.r8-02-arr-oob-index", "MemCheck.r8-02-ba-oob-index"]},
+    {"id": "R8-03", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#", "shrinkMutableByteArray#"], "edge": "negative size", "outcome": "family difference: HsArray/newArray# → IllegalArgumentException; ByteArrayOps/newByteArray# → IndexOutOfBoundsException", "tests": ["MemCheck.r8-03-arr-neg-size-iae", "MemCheck.r8-03-ba-neg-size-iobe"]},
+    {"id": "R8-04", "primops": ["newArray#", "newSmallArray#", "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"], "edge": "OOM / allocation failure", "outcome": "OutOfMemoryError (host JVM; not tested in bounded harness)", "tests": [], "tested": false},
+    {"id": "R8-05", "primops": ["quotInt8#", "remInt8#", "quotWord8#", "remWord8#", "quotInt16#", "remInt16#", "quotWord16#", "remWord16#", "quotInt32#", "remInt32#", "quotWord32#", "remWord32#", "quotInt64#", "remInt64#", "quotWord64#", "remWord64#"], "edge": "division by zero", "outcome": "ArithmeticException (JVM ldiv/lrem / Long.divideUnsigned as emitted by Primops.sized)", "tests": ["MemCheck.r8-05-sized-quot-rem-div0"]}
   ]
 }

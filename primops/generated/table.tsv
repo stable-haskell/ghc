@@ -729,9 +729,9 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 728	VecQuotOp	quot#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true		CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
 729	VecRemOp	rem#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true		CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
 730	VecNegOp	negate#	GenPrimOp	SIMD Vectors	["VECTOR"]	["VECTOR"]	false		NoEffect	false	false	SIGNED_VECTOR_TYPES	VECTOR -> VECTOR
-731	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true		CanFail	true	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
-732	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	true	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
-733	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
+731	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true		CanFail	false	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
+732	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
+733	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
 734	VecIndexOffAddrOp	indexOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#"]	["VECTOR"]	true		CanFail	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR
 735	VecReadOffAddrOp	readOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> State# s -> (# State# s, VECTOR #)
 736	VecWriteOffAddrOp	writeOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR -> State# s -> State# s

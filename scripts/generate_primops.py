@@ -780,9 +780,10 @@ def parse_primops(source_text: str, *, target_defined: set[str], implemented: se
                 can_fail=(effect == "CanFail"),
                 can_fail_warning=can_fail_warning,
                 effect_class=effect,
-                target_defined=(name in target_defined),
                 # Scalar rows only: vector ByteArray rows share external names
-                # with Array# index/read/write (AR-6 / generate_primops.py:774).
+                # with Array# index/read/write (AR-6 / TA-4). Do not mark
+                # Vec{Index,Read,Write}ByteArrayOp target_defined by name.
+                target_defined=(name in target_defined and not is_vector_row(vector)),
                 implemented=(name in implemented and not is_vector_row(vector)),
                 vector=vector,
                 type_sig=type_sig,
@@ -1304,6 +1305,11 @@ def generate_into(out_dir: Path, source: Path, pin: dict) -> list[PrimopRow]:
     if vector_impl:
         sample = [(r.internal_name, r.name, r.vector) for r in vector_impl[:5]]
         die(f"vector rows must not be marked implemented: {sample}")
+    # Vector rows must never be flagged target_defined via name collision (TA-4).
+    vector_td = [r for r in rows if r.target_defined and is_vector_row(r.vector)]
+    if vector_td:
+        sample = [(r.internal_name, r.name, r.vector) for r in vector_td[:5]]
+        die(f"vector rows must not be marked target_defined: {sample}")
     # Count distinct implemented names (scalar rows only after the vector trap).
     if len({r.name for r in impl_rows}) != IMPLEMENTED_COUNT:
         die(

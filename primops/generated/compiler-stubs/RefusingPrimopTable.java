@@ -398,9 +398,9 @@ public final class RefusingPrimopTable {
     m.put("VecQuotOp", new Row("VecQuotOp", "quot#", new String[] {"VECTOR", "VECTOR"}, new String[] {"VECTOR"}, true, "CanFail", false));
     m.put("VecRemOp", new Row("VecRemOp", "rem#", new String[] {"VECTOR", "VECTOR"}, new String[] {"VECTOR"}, true, "CanFail", false));
     m.put("VecNegOp", new Row("VecNegOp", "negate#", new String[] {"VECTOR"}, new String[] {"VECTOR"}, false, "NoEffect", false));
-    m.put("VecIndexByteArrayOp", new Row("VecIndexByteArrayOp", "indexArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"VECTOR"}, true, "CanFail", true));
-    m.put("VecReadByteArrayOp", new Row("VecReadByteArrayOp", "readArray#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s", "VECTOR"}, false, "ReadWriteEffect", true));
-    m.put("VecWriteByteArrayOp", new Row("VecWriteByteArrayOp", "writeArray#", new String[] {"MutableByteArray# s", "Int#", "VECTOR", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", true));
+    m.put("VecIndexByteArrayOp", new Row("VecIndexByteArrayOp", "indexArray#", new String[] {"ByteArray#", "Int#"}, new String[] {"VECTOR"}, true, "CanFail", false));
+    m.put("VecReadByteArrayOp", new Row("VecReadByteArrayOp", "readArray#", new String[] {"MutableByteArray# s", "Int#", "State# s"}, new String[] {"State# s", "VECTOR"}, false, "ReadWriteEffect", false));
+    m.put("VecWriteByteArrayOp", new Row("VecWriteByteArrayOp", "writeArray#", new String[] {"MutableByteArray# s", "Int#", "VECTOR", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("VecIndexOffAddrOp", new Row("VecIndexOffAddrOp", "indexOffAddr#", new String[] {"Addr#", "Int#"}, new String[] {"VECTOR"}, true, "CanFail", false));
     m.put("VecReadOffAddrOp", new Row("VecReadOffAddrOp", "readOffAddr#", new String[] {"Addr#", "Int#", "State# s"}, new String[] {"State# s", "VECTOR"}, false, "ReadWriteEffect", false));
     m.put("VecWriteOffAddrOp", new Row("VecWriteOffAddrOp", "writeOffAddr#", new String[] {"Addr#", "Int#", "VECTOR", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));

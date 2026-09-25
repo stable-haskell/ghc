@@ -76,4 +76,5 @@ python3 scripts/check_primops.py
 for a future dual-read. The 367 implemented names are gated to match
 `Primops.java` exactly (CompilerAbiCheck AR-6 names gate). Vector ByteArray
 rows that share external names with Array# (`indexArray#` / `readArray#` /
-`writeArray#`) stay unimplemented in the table.
+`writeArray#`) stay unimplemented **and** not `target_defined` in the table
+(AR-6 / TA-4: match by row/`vector` attribute, not by name alone).
