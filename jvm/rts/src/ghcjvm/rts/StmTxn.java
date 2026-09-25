@@ -52,11 +52,21 @@ public final class StmTxn {
     TVar.Snapshot snap = reads.get(tv);
     if (snap == null) {
       snap = tv.snapshot();
-      reads.put(tv, snap);
-      readOrder.add(tv);
+      recordRead(tv, snap);
     }
     trace.add("stm-read");
     return snap.value;
+  }
+
+  /**
+   * R-5 test seam: install a snapshot taken via {@link TVar#snapshotSeam} into the
+   * read set without a second production {@link TVar#snapshot()} call.
+   */
+  void recordRead(TVar tv, TVar.Snapshot snap) {
+    if (!reads.containsKey(tv)) {
+      reads.put(tv, snap);
+      readOrder.add(tv);
+    }
   }
 
   public void write(TVar tv, Object value) {

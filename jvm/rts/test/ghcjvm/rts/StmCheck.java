@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 /**
  * Goal 0010 corpus: STM, sparks, timers, NIO, bound threads, wait-edge metadata.
- * Minimum 120 cases (freeze).
+ * Minimum 120 cases (freeze). Also gates R-4 (lock-order) and R-5 (snapshot).
  */
 public final class StmCheck {
   private StmCheck() {}
@@ -17,6 +22,9 @@ public final class StmCheck {
   private static final int MINIMUM = 120;
   private static final int STM_SEED = 0x0010001a;
   private static final int SPARK_SEED = 0x0010002b;
+
+  /** R-4 / ProbeLockOrder: how long to stress AB/BA commits looking for ABBA deadlock. */
+  private static final long R4_DEADLOCK_MS = 20_000L;
 
   private static void check(String name, boolean ok, String detail) {
     System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
@@ -28,10 +36,22 @@ public final class StmCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length >= 1 && "--r4-lock-order".equals(args[0])) {
+      boolean ok = runR4LockOrderNoDeadlock();
+      System.exit(ok ? 0 : 1);
+      return;
+    }
+    if (args.length >= 1 && "--r5-snapshot".equals(args[0])) {
+      boolean ok = runR5SnapshotSerializability();
+      System.exit(ok ? 0 : 1);
+      return;
+    }
     remediationPublishOrder();
     remediationAsyncCancelPath();
     remediationStmResume();
     remediationMultiTVarAtomic();
+    r4LockOrderUniqueId();
+    r5SnapshotRecheck();
     stmDeterministic();
     stmOrElse();
     stmAsyncCancel();
@@ -51,6 +71,186 @@ public final class StmCheck {
       System.exit(1);
     }
     System.out.println("stm-cases " + passed);
+  }
+
+  /**
+   * R-4: identityHashCode collision must not ABBA-deadlock commit locks.
+   * VERIFY ProbeLockOrder: find equal hashes, stress AB vs BA writers.
+   */
+  private static void r4LockOrderUniqueId() {
+    boolean ok = runR4LockOrderNoDeadlock();
+    check("r4-lock-order-no-deadlock", ok, "monitor deadlock on colliding identityHashCode pair");
+  }
+
+  /**
+   * R-5: snapshot retry path must not commit a stale value under the current
+   * version (ProbeStmHooked B via {@link TVar#snapshotSeam}).
+   */
+  private static void r5SnapshotRecheck() {
+    boolean ok = runR5SnapshotSerializability();
+    check(
+        "r5-snapshot-serializability",
+        ok,
+        "reader committed stale value paired with newer version");
+  }
+
+  /**
+   * Find two TVars with equal {@link System#identityHashCode}, then run opposite
+   * lock-order writers. Returns true when no monitor deadlock is observed.
+   */
+  static boolean runR4LockOrderNoDeadlock() {
+    List<String> nl = new DiscardingTrace();
+    Map<Integer, TVar> seen = new HashMap<>();
+    TVar a = null;
+    TVar b = null;
+    int made = 0;
+    while (a == null) {
+      TVar t = new TVar(0L, nl);
+      made++;
+      TVar prev = seen.putIfAbsent(System.identityHashCode(t), t);
+      if (prev != null) {
+        a = prev;
+        b = t;
+      }
+    }
+    System.out.println(
+        "R-4 identityHashCode collision after "
+            + made
+            + " TVars: "
+            + System.identityHashCode(a)
+            + " == "
+            + System.identityHashCode(b));
+    final TVar A = a;
+    final TVar B = b;
+    final long end = System.currentTimeMillis() + R4_DEADLOCK_MS;
+    Thread t1 =
+        new Thread(
+            () -> {
+              Fiber f = new Fiber(1000, 64, false);
+              while (System.currentTimeMillis() < end) {
+                StmTxn t = new StmTxn(nl);
+                long x = (Long) t.read(A);
+                long y = (Long) t.read(B);
+                t.write(A, x + 1);
+                t.write(B, y + 1);
+                t.finish(f, false);
+              }
+            },
+            "txn-AB");
+    Thread t2 =
+        new Thread(
+            () -> {
+              Fiber f = new Fiber(1000, 64, false);
+              while (System.currentTimeMillis() < end) {
+                StmTxn t = new StmTxn(nl);
+                long y = (Long) t.read(B);
+                long x = (Long) t.read(A);
+                t.write(B, y + 1);
+                t.write(A, x + 1);
+                t.finish(f, false);
+              }
+            },
+            "txn-BA");
+    t1.setDaemon(true);
+    t2.setDaemon(true);
+    t1.start();
+    t2.start();
+    ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+    boolean deadlocked = false;
+    while (System.currentTimeMillis() < end + 1000) {
+      long[] dl = mx.findMonitorDeadlockedThreads();
+      if (dl != null) {
+        deadlocked = true;
+        for (ThreadInfo ti : mx.getThreadInfo(dl)) {
+          if (ti == null) {
+            continue;
+          }
+          System.out.println(
+              "DEADLOCK: "
+                  + ti.getThreadName()
+                  + " blocked on "
+                  + ti.getLockName()
+                  + " held by "
+                  + ti.getLockOwnerName());
+        }
+        System.out.println("A.version=" + A.version() + " B.version=" + B.version());
+        break;
+      }
+      try {
+        Thread.sleep(50);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+      if (!t1.isAlive() && !t2.isAlive()) {
+        break;
+      }
+    }
+    if (!deadlocked) {
+      System.out.println(
+          "R-4 no deadlock observed; A.version=" + A.version() + " B.version=" + B.version());
+    }
+    return !deadlocked;
+  }
+
+  /**
+   * ProbeStmHooked (B): pin the retry-branch window via {@link TVar#snapshotSeam},
+   * then {@link StmTxn#recordRead} so finish validates the seamed version only.
+   * Serializability holds when the reader does not commit a value the TVar no
+   * longer holds.
+   */
+  static boolean runR5SnapshotSerializability() {
+    List<String> nl = new DiscardingTrace();
+    TVar tv = new TVar("A", nl);
+    TVar out = new TVar("-", nl);
+    TVar.Snapshot snap =
+        tv.snapshotSeam(
+            () -> System.out.println("(B) commit tv:=B -> " + commitWrite(tv, "B", nl)),
+            () -> System.out.println("(B) commit tv:=C -> " + commitWrite(tv, "C", nl)));
+    Object seen = snap.value;
+    StmTxn reader = new StmTxn(nl);
+    reader.recordRead(tv, snap);
+    reader.write(out, seen);
+    StmTxn.Outcome o = reader.finish(new Fiber(1000, 64, false), false);
+    System.out.println(
+        "(B) reader read tv="
+            + seen
+            + ", outcome="
+            + o
+            + "; final tv="
+            + tv.readRaw()
+            + " ver="
+            + tv.version()
+            + " out="
+            + out.readRaw());
+    boolean violated = o == StmTxn.Outcome.COMMITTED && !seen.equals(tv.readRaw());
+    System.out.println(
+        "(B) serializability " + (violated ? "VIOLATED: reader committed stale value" : "ok"));
+    return !violated;
+  }
+
+  private static StmTxn.Outcome commitWrite(TVar tv, Object v, List<String> nl) {
+    StmTxn t = new StmTxn(nl);
+    t.write(tv, v);
+    return t.finish(new Fiber(1000, 64, false), false);
+  }
+
+  /** Trace sink that accepts adds without retaining (ProbeLockOrder NullList). */
+  private static final class DiscardingTrace extends java.util.AbstractList<String> {
+    @Override
+    public boolean add(String s) {
+      return true;
+    }
+
+    @Override
+    public String get(int i) {
+      throw new IndexOutOfBoundsException();
+    }
+
+    @Override
+    public int size() {
+      return 0;
+    }
   }
 
   /** C3: payload before version — observer must not see new version with old value. */

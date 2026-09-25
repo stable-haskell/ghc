@@ -53,13 +53,32 @@ public final class TVar {
     return VALUE.getAcquire(this);
   }
 
-  /** Snapshot: value then version (acquire), recheck value — no torn new-ver/old-val. */
+  /**
+   * Snapshot: value then version (acquire), recheck value — no torn new-ver/old-val.
+   * Production path has no mutable hooks (R2-9); tests use {@link #snapshotSeam}.
+   */
   public Snapshot snapshot() {
+    return snapshotSeam(null, null);
+  }
+
+  /**
+   * R-5 test seam (package-private): optional one-shot callbacks that pin legal
+   * interleavings without public production hook fields. {@code afterFirstValue}
+   * runs after the first VALUE acquire; {@code inRetryBeforeVersion} runs on the
+   * retry path after the resampled VALUE and before VERSION (ProbeStmHooked B).
+   */
+  Snapshot snapshotSeam(Runnable afterFirstValue, Runnable inRetryBeforeVersion) {
     Object val = VALUE.getAcquire(this);
+    if (afterFirstValue != null) {
+      afterFirstValue.run();
+    }
     long ver = (long) VERSION.getAcquire(this);
     Object val2 = VALUE.getAcquire(this);
     if (val != val2) {
       val = VALUE.getAcquire(this);
+      if (inRetryBeforeVersion != null) {
+        inRetryBeforeVersion.run();
+      }
       ver = (long) VERSION.getAcquire(this);
     }
     return new Snapshot(ver, val);

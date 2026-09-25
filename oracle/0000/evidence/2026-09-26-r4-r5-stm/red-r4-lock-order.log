@@ -1,0 +1,5 @@
+R-4 identityHashCode collision after 105857 TVars: 2134400190 == 2134400190
+DEADLOCK: txn-AB blocked on java.lang.Object@42206830 held by txn-BA
+DEADLOCK: txn-BA blocked on java.lang.Object@7535c370 held by txn-AB
+A.version=289 B.version=289
+r4=1

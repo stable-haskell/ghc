@@ -1,0 +1,5 @@
+(B) commit tv:=B -> COMMITTED
+(B) commit tv:=C -> COMMITTED
+(B) reader read tv=B, outcome=COMMITTED; final tv=C ver=3 out=B
+(B) serializability VIOLATED: reader committed stale value
+r5=1
