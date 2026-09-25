@@ -145,6 +145,11 @@ Further family WPs (W1.11+) that add production Spec rows must revise this
 freeze and update `SPEC_INVENTORY_DIGEST` in the same commit. Test-only
 `__test_*` stubs do not affect the digest.
 
+**W1.17:** `SPEC_ABI = ghc-jvm-spec-w1.17` — 375 production rows (= 367 + 8 MVar
+family). Digest re-pinned in the W1.17 Spec commit. `primops/implemented-names.txt`
+serialisation is governor-owned at integrate (STATUS §4); AbiCheck AR-6 accepts
+file ⊆ Primops with MVar-only debt until then.
+
 **A8-9:** `CompilerAbiCheck.referenceLaneEmitRun` exercises a `__test_*` stub
 end-to-end so Wave 1 does not inherit an untested reference path.
 

@@ -125,17 +125,17 @@ public final class Primops {
    * a new digest. W1.10 extended the inventory with the exception family
    * (reference lanes + {@code State#} void positions). W1.14 is the
    * governor Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar
-   * / pointer-identity rows.
+   * / pointer-identity rows. W1.17 adds the MVar family (8 rows).
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.14";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.17";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
    * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
-   * W1.14 Spec union (W1.13 ByteArray + W1.11 MutVar).
+   * W1.17 MVar-family registration (375 rows = 367 + 8).
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "d9c0e28c5c216beb7785ce56ac52bd1da3ea20581b7367598cb9628c9cfa52d6";
+      "b37898b5cd2bfb94ef040a56704be15d7b51e95e4694813322e36ab2db16bf69";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -181,6 +181,17 @@ public final class Primops {
       "casMutVar#",
       "reallyUnsafePtrEquality#");
 
+  /** MVar primops owned by Goal 0024 / W1.17 (RTS semantics from W1.3). */
+  private static final java.util.Set<String> MVAR_FAMILY = java.util.Set.of(
+      "newMVar#",
+      "takeMVar#",
+      "tryTakeMVar#",
+      "putMVar#",
+      "tryPutMVar#",
+      "readMVar#",
+      "tryReadMVar#",
+      "isEmptyMVar#");
+
 
   /** True for the W1.10 exception-family production rows. */
   public static boolean isExceptionFamily(String name) {
@@ -195,6 +206,11 @@ public final class Primops {
   /** True for the W1.11 MutVar-family production rows. */
   public static boolean isMutVarFamily(String name) {
     return MUTVAR_FAMILY.contains(name);
+  }
+
+  /** True for the W1.17 MVar-family production rows. */
+  public static boolean isMVarFamily(String name) {
+    return MVAR_FAMILY.contains(name);
   }
 
   /**
@@ -214,6 +230,8 @@ public final class Primops {
       case "writeMutVar#" -> i == 1; // a_levpoly
       case "casMutVar#" -> i == 1 || i == 2; // old/new a_levpoly
       case "reallyUnsafePtrEquality#" -> true; // a_levpoly, b_levpoly
+      case "putMVar#", "tryPutMVar#" -> i == 1; // a_levpoly
+      case "takeMVar#", "tryTakeMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#", "newMVar#" -> false;
       default -> false;
     };
   }
@@ -232,6 +250,8 @@ public final class Primops {
       case "indexArray#", "indexSmallArray#" -> i == 0; // a_levpoly
       case "readMutVar#" -> i == 1; // a_levpoly
       case "casMutVar#" -> i == 2; // a_levpoly witness
+      case "takeMVar#", "readMVar#" -> i == 1; // a_levpoly
+      case "tryTakeMVar#", "tryReadMVar#" -> i == 2; // a_levpoly
       default -> false;
     };
   }
@@ -807,9 +827,18 @@ public final class Primops {
     registerByteArrayFamily();
     // W1.11 MutVar + pointer identity (governor Spec-union into W1.14).
     registerMutVarFamily();
+    // W1.17 MVar family (RTS semantics W1.3; tryRead MR-9).
+    registerMVarFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+  private static final ClassDesc CD_INFO = ClassDesc.of("ghcjvm.rts.Info");
+  private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
+  private static final ClassDesc CD_CONTINUE_RESUME = ClassDesc.of("ghcjvm.rts.ContinueResume");
+  private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  private static final MethodTypeDesc MT_MVAR_INIT = MethodTypeDesc.of(CD_void);
+  private static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
+  private static final MethodTypeDesc MT_CONTINUE_FRAME = MethodTypeDesc.of(CD_INFO);
   private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
   private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
@@ -2138,5 +2167,157 @@ public final class Primops {
           cb.labelBinding(done);
           cb.lstore(r[0]);
         }));
+  }
+
+  /**
+   * W1.17 MVar-family Spec rows. Call shapes match {@code table.jsonl} under
+   * {@code stg_call_arity}. Blocking paths ({@code takeMVar#}/{@code putMVar#}/
+   * {@code readMVar#}) install {@link ghcjvm.rts.ContinueResume} before the RTS
+   * call (RC-2) and {@code ireturn} {@link ghcjvm.rts.Abi#BLOCK} when parked;
+   * CONTINUE copies results from Fiber registers into emitter slots.
+   */
+  private static void registerMVarFamily() {
+    // newMVar#: State# → (# State#, MVar# #) — creates EMPTY
+    SPECS.put("newMVar#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
+          cb.new_(CD_MVAR);
+          cb.dup();
+          cb.invokespecial(CD_MVAR, "<init>", MT_MVAR_INIT);
+          cb.astore(r[0]);
+        }));
+
+    // takeMVar#: MVar# → State# → (# State#, a #)
+    SPECS.put("takeMVar#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
+          emitMVarBlocking(cb, a[0], "take", /*loadPutArg*/ false, -1);
+          // CONTINUE: value in f.r[0]
+          cb.aload(1);
+          cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+          cb.iconst_0();
+          cb.aaload();
+          cb.astore(r[0]);
+        }));
+
+    // putMVar#: MVar# → a → State# → State#
+    SPECS.put("putMVar#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
+          emitMVarBlocking(cb, a[0], "put", /*loadPutArg*/ true, a[1]);
+        }));
+
+    // readMVar#: MVar# → State# → (# State#, a #)
+    SPECS.put("readMVar#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
+          emitMVarBlocking(cb, a[0], "read", false, -1);
+          cb.aload(1);
+          cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+          cb.iconst_0();
+          cb.aaload();
+          cb.astore(r[0]);
+        }));
+
+    // tryTakeMVar#: MVar# → State# → (# State#, Int#, a #)
+    SPECS.put("tryTakeMVar#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
+          emitMVarTry(cb, a[0], "tryTake", r[0], r[1], /*hasValue*/ true);
+        }));
+
+    // tryPutMVar#: MVar# → a → State# → (# State#, Int# #)
+    SPECS.put("tryPutMVar#", new Spec(3, 2,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
+          // value → f.r[1]
+          cb.aload(1);
+          cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+          cb.iconst_1();
+          cb.aload(a[1]);
+          cb.aastore();
+          cb.aload(a[0]);
+          cb.checkcast(CD_MVAR);
+          cb.aload(1);
+          cb.invokevirtual(CD_MVAR, "tryPut", MT_MVAR_FIBER_I);
+          cb.pop(); // CONTINUE
+          cb.aload(1);
+          cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+          cb.iconst_0();
+          cb.laload();
+          cb.lstore(r[0]);
+        }));
+
+    // tryReadMVar#: MVar# → State# → (# State#, Int#, a #)  (MR-9)
+    SPECS.put("tryReadMVar#", new Spec(2, 3,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT, Rep.LIFTED), (cb, a, r) -> {
+          emitMVarTry(cb, a[0], "tryRead", r[0], r[1], true);
+        }));
+
+    // isEmptyMVar#: MVar# → State# → (# State#, Int# #) — 1# empty, 0# full
+    SPECS.put("isEmptyMVar#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.INT), (cb, a, r) -> {
+          Label empty = cb.newLabel();
+          Label done = cb.newLabel();
+          cb.aload(a[0]);
+          cb.checkcast(CD_MVAR);
+          cb.invokevirtual(CD_MVAR, "isEmpty", MethodTypeDesc.ofDescriptor("()Z"));
+          cb.ifne(empty);
+          cb.lconst_0();
+          cb.goto_(done);
+          cb.labelBinding(empty);
+          cb.lconst_1();
+          cb.labelBinding(done);
+          cb.lstore(r[0]);
+        }));
+  }
+
+  /** Abi.BLOCK = 3; avoid naming Abi from generated bytecode. */
+  private static final int ABI_BLOCK = 3;
+
+  /**
+   * Install ContinueResume, optionally stage put value into {@code f.r[1]},
+   * invoke {@code MVar.method(fiber)}, ireturn on BLOCK.
+   */
+  private static void emitMVarBlocking(
+      CodeBuilder cb, int mvarSlot, String method, boolean loadPutArg, int putArgSlot) {
+    // f.next = ContinueResume.frame()
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    if (loadPutArg) {
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_1();
+      cb.aload(putArgSlot);
+      cb.aastore();
+    }
+    cb.aload(mvarSlot);
+    cb.checkcast(CD_MVAR);
+    cb.aload(1);
+    cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
+    // status on stack
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(ABI_BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn();
+    cb.labelBinding(cont);
+    cb.pop();
+  }
+
+  private static void emitMVarTry(
+      CodeBuilder cb, int mvarSlot, String method, int flagSlot, int valueSlot, boolean hasValue) {
+    cb.aload(mvarSlot);
+    cb.checkcast(CD_MVAR);
+    cb.aload(1);
+    cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
+    cb.pop();
+    cb.aload(1);
+    cb.getfield(CD_FIBER, "w", CD_long.arrayType());
+    cb.iconst_0();
+    cb.laload();
+    cb.lstore(flagSlot);
+    if (hasValue) {
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_0();
+      cb.aaload();
+      cb.astore(valueSlot);
+    }
   }
 }
