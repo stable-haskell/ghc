@@ -1,0 +1,2 @@
+isDirect=true isNative=true order1=LITTLE_ENDIAN order2=LITTLE_ENDIAN getInt1=16909060 getInt2=16909060 readInt32=16909060
+frozen pin isNative=true mutablePinned=false frozenPinned=false

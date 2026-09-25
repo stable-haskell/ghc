@@ -1,0 +1,3 @@
+731	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true		CanFail	false	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
+732	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
+733	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
