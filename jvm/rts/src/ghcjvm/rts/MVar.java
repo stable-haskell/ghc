@@ -62,8 +62,24 @@ public final class MVar implements Blocker {
     this.trace = trace;
   }
 
+  /** Production ctor: no administrative trace (compiler {@code newMVar#}). */
+  public MVar() {
+    this(new java.util.ArrayList<>());
+  }
+
   public boolean isFull() {
     return (int) STATE.getAcquire(this) == FULL;
+  }
+
+  /**
+   * MR-9 / {@code isEmptyMVar#}: empty iff not FULL. Under {@link RtsLock#LOCK}
+   * during refill the cell is EMPTY until {@code setRelease(FULL)}, so a locked
+   * observer never sees a FULL-without-value transient; unlocked acquire reads
+   * see either pre-refill EMPTY or post-publish FULL with value already stored
+   * (O2T-4).
+   */
+  public boolean isEmpty() {
+    return !isFull();
   }
 
   @Override
@@ -171,6 +187,24 @@ public final class MVar implements Blocker {
       }
       f.w[0] = 0;
       trace.add("mvar-try-take-fail");
+      return Abi.CONTINUE;
+    }
+  }
+
+  /**
+   * MR-9 {@code tryReadMVar#}: observe without consuming. Flag {@code 1} and
+   * {@code f.r[0]=value} when FULL; flag {@code 0} when EMPTY (no park).
+   */
+  public int tryRead(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      if ((int) STATE.getAcquire(this) == FULL) {
+        f.r[0] = value;
+        f.w[0] = 1;
+        trace.add("mvar-try-read");
+        return Abi.CONTINUE;
+      }
+      f.w[0] = 0;
+      trace.add("mvar-try-read-fail");
       return Abi.CONTINUE;
     }
   }

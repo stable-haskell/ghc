@@ -228,6 +228,35 @@ public final class MVarCheck {
     h.check("reader-order: older saw ORD", "ORD".equals(rOlder.r[0]), "got " + rOlder.r[0]);
   }
 
+  /**
+   * MR-9: tryRead succeeds on FULL without emptying; fails on EMPTY without park;
+   * isEmpty tracks FULL/EMPTY across take-refill (no FULL-without-value).
+   */
+  static void tryReadAndIsEmpty(OwnershipCheckHarness h) {
+    Scheduler s = new Scheduler(1);
+    MVar m = new MVar(s.trace);
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.next = ContinueResume.frame();
+    h.check("tryRead: empty fails", m.tryRead(f) == Abi.CONTINUE && f.w[0] == 0, "w0=" + f.w[0]);
+    h.check("tryRead: empty stays empty", m.isEmpty() && !m.isFull(), "state");
+    Fiber putter = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    putter.r[1] = "TR";
+    putter.next = ContinueResume.frame();
+    h.check("tryRead: put CONTINUE", m.put(putter) == Abi.CONTINUE, "st");
+    h.check("tryRead: full not empty", m.isFull() && !m.isEmpty(), "state");
+    f.w[0] = -1;
+    f.r[0] = null;
+    h.check(
+        "tryRead: full succeeds",
+        m.tryRead(f) == Abi.CONTINUE && f.w[0] == 1 && "TR".equals(f.r[0]),
+        "w0=" + f.w[0] + " r0=" + f.r[0]);
+    h.check("tryRead: still FULL after tryRead", m.isFull() && !m.isEmpty(), "emptied");
+    Fiber taker = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    taker.next = ContinueResume.frame();
+    h.check("tryRead: take gets TR", m.take(taker) == Abi.CONTINUE && "TR".equals(taker.r[0]), "");
+    h.check("tryRead: empty after take", m.isEmpty() && !m.isFull(), "state");
+  }
+
   /** Take refill from a waiting putter leaves FULL. */
   static void takeRefillLeavesFull(OwnershipCheckHarness h) {
     Scheduler s = new Scheduler(1);
