@@ -1,0 +1,6 @@
+test_at_least_one_hundred_mem_cases (tests.goal0011.test_mem.MemCases) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.207s
+
+OK

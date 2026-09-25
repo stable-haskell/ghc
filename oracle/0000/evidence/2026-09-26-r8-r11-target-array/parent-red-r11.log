@@ -1,0 +1,5 @@
+FAIL parent-arr-shrink-grow-accepted: grew=true len=6
+FAIL parent-ba-tail-not-zeroed: payload[5]=6
+FAIL parent-ba-shrink-grow-accepted: grew=true
+FAIL parent-ba-pin-alias: view=17
+parent-red-failures 4

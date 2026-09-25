@@ -16,6 +16,11 @@ import java.util.Arrays;
  * length. {@link #freeze()} aliases payload and logical length so a later
  * {@link #shrink(int)} is visible through the frozen view (GHC {@code
  * unsafeFreezeByteArray#}).
+ *
+ * <p>R-11 / MM-4/5/8/12/13: shrink refuses grow and zeros the dropped tail;
+ * {@link #pin()} heap-wraps so host writes alias the view (no orphaning second
+ * pin); freeze shares {@link Length} and {@link Pin}; {@link #migrateFromPin()}
+ * / {@link #unpin()} refuse frozen; bounds use overflow-safe end checks.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
@@ -41,11 +46,21 @@ public final class ByteArray {
     }
   }
 
+  /** Shared pin slot so freeze cannot fork pin ownership (MM-13). */
+  private static final class Pin {
+    boolean pinned;
+    ByteBuffer nativeView;
+
+    Pin(boolean pinned) {
+      this.pinned = pinned;
+      this.nativeView = null;
+    }
+  }
+
   private final byte[] payload;
   private final Length logical;
   private final boolean frozen;
-  private boolean pinned;
-  private ByteBuffer nativeView; // non-null when a direct pin view exists
+  private final Pin pin;
 
   public ByteArray(int capacity) {
     this(capacity, false);
@@ -58,17 +73,14 @@ public final class ByteArray {
     this.payload = new byte[capacity];
     this.logical = new Length(capacity);
     this.frozen = false;
-    this.pinned = pinned;
-    this.nativeView = null;
+    this.pin = new Pin(pinned);
   }
 
-  private ByteArray(
-      byte[] payload, Length logical, boolean frozen, boolean pinned, ByteBuffer nativeView) {
+  private ByteArray(byte[] payload, Length logical, boolean frozen, Pin pin) {
     this.payload = payload;
     this.logical = logical;
     this.frozen = frozen;
-    this.pinned = pinned;
-    this.nativeView = nativeView;
+    this.pin = pin;
   }
 
   public int length() {
@@ -84,12 +96,12 @@ public final class ByteArray {
   }
 
   public boolean isPinned() {
-    return pinned;
+    return pin.pinned;
   }
 
   /** Weakly-pinned matches pinned on this host (no moving GC of Java arrays). */
   public boolean isWeaklyPinned() {
-    return pinned;
+    return pin.pinned;
   }
 
   public byte[] payload() {
@@ -185,11 +197,17 @@ public final class ByteArray {
     ByteBuffer.wrap(payload, i, 8).order(order).putLong(v);
   }
 
+  /**
+   * R-11: refuse sizes above the current logical length (no resurrect); zero
+   * the dropped tail through capacity.
+   */
   public void shrink(int newLogical) {
     mutate();
-    if (newLogical < 0 || newLogical > payload.length) {
-      throw new IndexOutOfBoundsException("shrink " + newLogical);
+    if (newLogical < 0 || newLogical > logical.value) {
+      throw new IndexOutOfBoundsException(
+          "shrink " + newLogical + " of " + logical.value);
     }
+    Arrays.fill(payload, newLogical, payload.length, (byte) 0);
     logical.value = newLogical;
   }
 
@@ -203,10 +221,13 @@ public final class ByteArray {
       throw new IndexOutOfBoundsException("resize " + newLogical);
     }
     if (newLogical <= payload.length) {
+      if (newLogical < logical.value) {
+        Arrays.fill(payload, newLogical, payload.length, (byte) 0);
+      }
       logical.value = newLogical;
       return this;
     }
-    ByteArray grown = new ByteArray(newLogical, pinned);
+    ByteArray grown = new ByteArray(newLogical, pin.pinned);
     System.arraycopy(payload, 0, grown.payload, 0, logical.value);
     grown.logical.value = newLogical;
     return grown;
@@ -256,12 +277,12 @@ public final class ByteArray {
   }
 
   public ByteArray freeze() {
-    return new ByteArray(payload, logical, true, pinned, nativeView);
+    return new ByteArray(payload, logical, true, pin);
   }
 
   public ByteArray thaw() {
     // GHC unsafeThaw: same payload, mutable view.
-    return new ByteArray(payload, logical, false, pinned, nativeView);
+    return new ByteArray(payload, logical, false, pin);
   }
 
   public ByteArray freezeCopy() {
@@ -269,38 +290,44 @@ public final class ByteArray {
         Arrays.copyOf(payload, logical.value),
         new Length(logical.value),
         true,
-        false,
-        null);
+        new Pin(false));
   }
 
   /**
-   * Pin: expose a direct {@link ByteBuffer} copy for native address profiles.
-   * Aliases observe the copied storage; further host writes do not migrate
-   * automatically (explicit {@link #migrateFromPin()}).
+   * Pin: expose a heap-aliased {@link ByteBuffer} over {@code payload} (MM-5).
+   * Host writes are visible through the view; a second {@code pin()} returns the
+   * same underlying buffer. Legal on a frozen array ({@code byteArrayContents#}).
+   * When a prior path left a distinct direct buffer, {@link #migrateFromPin()}
+   * copies it back into {@code payload}.
    */
   public ByteBuffer pin() {
-    mutate();
-    ByteBuffer direct = ByteBuffer.allocateDirect(logical.value);
-    direct.put(payload, 0, logical.value);
-    direct.flip();
-    nativeView = direct;
-    pinned = true;
-    return direct;
+    if (pin.pinned && pin.nativeView != null) {
+      return pin.nativeView.duplicate().clear().limit(logical.value);
+    }
+    ByteBuffer view = ByteBuffer.wrap(payload, 0, payload.length).order(NATIVE_ORDER);
+    view.limit(logical.value);
+    pin.nativeView = view;
+    pin.pinned = true;
+    return view;
   }
 
   public void migrateFromPin() {
     mutate(); // MM-4: refuse frozen
-    if (!pinned || nativeView == null) {
+    if (!pin.pinned || pin.nativeView == null) {
       throw new IllegalStateException("not pinned");
     }
-    nativeView.rewind();
-    nativeView.get(payload, 0, Math.min(logical.value, nativeView.remaining()));
+    ByteBuffer view = pin.nativeView;
+    if (view.hasArray() && view.array() == payload) {
+      return; // already aliased (MM-5 heap wrap)
+    }
+    view.rewind();
+    view.get(payload, 0, Math.min(logical.value, view.remaining()));
   }
 
   public void unpin() {
     mutate(); // MM-4: refuse frozen
-    pinned = false;
-    nativeView = null;
+    pin.pinned = false;
+    pin.nativeView = null;
   }
 
   private void mutate() {
@@ -310,7 +337,7 @@ public final class ByteArray {
   }
 
   private void bounds(int i, int width) {
-    // MM-12: refuse overflow before i+width wraps.
+    // MM-12: refuse overflow before i+width wraps; i > logical - width.
     long end = (long) i + (long) width;
     if (i < 0 || width < 0 || end > logical.value) {
       throw new IndexOutOfBoundsException(i + "+" + width + " of " + logical.value);

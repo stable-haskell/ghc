@@ -291,11 +291,16 @@ public final class ByteArrayOps {
     return ba;
   }
 
+  /** R-8 / AR-7: out-of-int sizes fault with {@link ArithmeticException}. */
   private static int checkSize(long n) {
-    if (n < 0 || n > Integer.MAX_VALUE) {
+    if (n < 0) {
       throw new IndexOutOfBoundsException("size " + n);
     }
-    return (int) n;
+    try {
+      return Math.toIntExact(n);
+    } catch (ArithmeticException e) {
+      throw new ArithmeticException("size " + n);
+    }
   }
 
   private static int elem(long i, int width) {

@@ -31,6 +31,7 @@ public final class MemCheck {
     arrays();
     byteArrays();
     endianBounds();
+    r11ShrinkPin();
     charWidthBa1();
     elemOverflowBa8();
     atomics();
@@ -302,6 +303,117 @@ public final class MemCheck {
       pinThrew = true;
     }
     check("frozen-unpin-refuse", pinThrew, "");
+  }
+
+  /**
+   * R-11: shrink refuse-grow + null/zero dropped tail; pin alias (MM-5);
+   * freeze shared length/pin (MM-8/13); migrateFromPin frozen guard (MM-4);
+   * bounds overflow (MM-12).
+   */
+  private static void r11ShrinkPin() {
+    // HsArray: refuse shrink above logical; null dropped tail.
+    HsArray a = HsArray.newFilled(8, "live");
+    a.write(5, "tail");
+    a.shrink(4);
+    check("r11-arr-shrink-len", a.length() == 4, "" + a.length());
+    check("r11-arr-tail-nulled", a.capacity() == 8 && a.rawSlot(5) == null, "");
+    boolean arrGrow = false;
+    try {
+      a.shrink(6);
+    } catch (IndexOutOfBoundsException e) {
+      arrGrow = true;
+    }
+    check("r11-arr-shrink-refuse-grow", arrGrow && a.length() == 4, "");
+
+    // ByteArray: refuse grow; zero dropped tail.
+    ByteArray b = new ByteArray(8);
+    for (int i = 0; i < 8; i++) {
+      b.writeInt8(i, (byte) (i + 1));
+    }
+    b.shrink(4);
+    check("r11-ba-shrink-len", b.length() == 4, "" + b.length());
+    check("r11-ba-tail-zeroed", b.payload()[5] == 0 && b.payload()[7] == 0, "");
+    boolean baGrow = false;
+    try {
+      b.shrink(6);
+    } catch (IndexOutOfBoundsException e) {
+      baGrow = true;
+    }
+    check("r11-ba-shrink-refuse-grow", baGrow && b.length() == 4, "");
+
+    // MM-5: pin heap-aliases; host write visible; second pin same array.
+    ByteArray c = new ByteArray(4);
+    c.writeInt8(0, (byte) 0x11);
+    java.nio.ByteBuffer v1 = c.pin();
+    c.writeInt8(0, (byte) 0x42);
+    check("r11-ba-pin-alias", v1.get(0) == (byte) 0x42, "view=" + v1.get(0));
+    java.nio.ByteBuffer v2 = c.pin();
+    check("r11-ba-pin-twice-same", v1.hasArray() && v2.hasArray() && v1.array() == v2.array(), "");
+    c.migrateFromPin();
+    check("r11-ba-migrate-alias-noop", c.readInt8(0) == (byte) 0x42, "");
+
+    // MM-8: freeze then shrink observes shared length.
+    ByteArray m = new ByteArray(8);
+    m.writeInt8(0, (byte) 7);
+    ByteArray fr = m.freeze();
+    m.shrink(2);
+    check("r11-freeze-shrink-alias", fr.length() == 2 && fr.readInt8(0) == 7, "");
+
+    // MM-4: migrateFromPin on frozen refuses; payload unchanged.
+    ByteArray d = new ByteArray(4);
+    d.writeInt8(0, (byte) 17);
+    d.pin();
+    ByteArray df = d.freeze();
+    boolean migFrozen = false;
+    try {
+      df.migrateFromPin();
+    } catch (IllegalStateException e) {
+      migFrozen = true;
+    }
+    check("r11-frozen-migrate-refuse", migFrozen && df.readInt8(0) == 17, "");
+
+    // MM-13: unpin on mutable clears shared pin; frozen sees unpinned.
+    ByteArray e = new ByteArray(4);
+    e.pin();
+    ByteArray ef = e.freeze();
+    check("r11-freeze-shares-pin", ef.isPinned() && e.isPinned(), "");
+    e.unpin();
+    check("r11-unpin-shared", !e.isPinned() && !ef.isPinned(), "");
+
+    // MM-12: i > logical - width overflows safely via RTS message.
+    ByteArray f = new ByteArray(8);
+    boolean oob = false;
+    String msg = "";
+    try {
+      f.readInt32(Integer.MAX_VALUE - 1);
+    } catch (IndexOutOfBoundsException ex) {
+      oob = true;
+      msg = String.valueOf(ex.getMessage());
+    }
+    check("r11-bounds-overflow", oob && msg.contains("of 8"), msg);
+    boolean lastOk = true;
+    try {
+      f.readInt32(4);
+    } catch (IndexOutOfBoundsException ex) {
+      lastOk = false;
+    }
+    check("r11-bounds-last-valid", lastOk, "");
+
+    // R-8 / AR-7 sibling: out-of-int size via ByteArrayOps.
+    boolean outInt = false;
+    try {
+      ByteArrayOps.newByteArray(1L << 33);
+    } catch (ArithmeticException ex) {
+      outInt = true;
+    }
+    check("r11-ba-ops-out-of-int", outInt, "");
+    boolean neg = false;
+    try {
+      ByteArrayOps.newByteArray(-1L);
+    } catch (IndexOutOfBoundsException ex) {
+      neg = true;
+    }
+    check("r11-ba-ops-neg-size", neg, "");
   }
 
   private static void atomics() {

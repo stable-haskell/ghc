@@ -69,6 +69,11 @@ public final class HsArray {
     return payload.length;
   }
 
+  /** Test seam (same package): payload slot without logical bounds (R-11). */
+  Object rawSlot(int i) {
+    return payload[i];
+  }
+
   public boolean isFrozen() {
     return frozen;
   }
@@ -90,11 +95,15 @@ public final class HsArray {
   /**
    * Shrink logical length. Not guarded by {@link #frozen} (MM-8): a shrink
    * after {@link #unsafeFreeze()} is visible through the same closure.
+   *
+   * <p>R-11: refuses sizes above the current logical length (no resurrect);
+   * nulls the dropped tail through capacity so stale slots cannot reappear.
    */
   public void shrink(int newLogical) {
-    if (newLogical < 0 || newLogical > payload.length) {
-      throw new IndexOutOfBoundsException("shrink " + newLogical);
+    if (newLogical < 0 || newLogical > logical) {
+      throw new IndexOutOfBoundsException("shrink " + newLogical + " of " + logical);
     }
+    Arrays.fill(payload, newLogical, payload.length, null);
     logical = newLogical;
   }
 
