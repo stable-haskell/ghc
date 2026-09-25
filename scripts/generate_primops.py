@@ -978,8 +978,13 @@ def load_target_defined() -> set[str]:
         for n in edge["primops"]:
             if n not in names:
                 die(f"edge {edge['id']} names {n} missing from target_defined.names")
-    if len(data.get("edge_rows", [])) != 11:
-        die(f"expected 11 D5 edge_rows, found {len(data.get('edge_rows', []))}")
+    edges = data.get("edge_rows", [])
+    d5_ids = {e["id"] for e in edges if str(e.get("id", "")).startswith("D5-")}
+    expected_d5 = {f"D5-{i:02d}" for i in range(1, 12)}
+    if d5_ids != expected_d5:
+        die(f"expected D5-01..D5-11 edge_rows intact, found {sorted(d5_ids)}")
+    if len(edges) < 11:
+        die(f"expected at least 11 edge_rows, found {len(edges)}")
     return names
 
 

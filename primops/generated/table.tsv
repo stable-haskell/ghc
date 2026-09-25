@@ -13,7 +13,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 12	Int8SubOp	subInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
 13	Int8MulOp	timesInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int8# -> Int8#
 14	Int8QuotOp	quotInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true		CanFail	true	true	[]	Int8# -> Int8# -> Int8#
-15	Int8RemOp	remInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true		CanFail	false	true	[]	Int8# -> Int8# -> Int8#
+15	Int8RemOp	remInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#"]	true		CanFail	true	true	[]	Int8# -> Int8# -> Int8#
 16	Int8QuotRemOp	quotRemInt8#	GenPrimOp	Int8#	["Int8#","Int8#"]	["Int8#","Int8#"]	true		CanFail	false	false	[]	Int8# -> Int8# -> (# Int8#, Int8# #)
 17	Int8SllOp	uncheckedShiftLInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false		NoEffect	true	true	[]	Int8# -> Int# -> Int8#
 18	Int8SraOp	uncheckedShiftRAInt8#	GenPrimOp	Int8#	["Int8#","Int#"]	["Int8#"]	false		NoEffect	false	true	[]	Int8# -> Int# -> Int8#
@@ -30,8 +30,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 29	Word8AddOp	plusWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 30	Word8SubOp	subWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 31	Word8MulOp	timesWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
-32	Word8QuotOp	quotWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	false	true	[]	Word8# -> Word8# -> Word8#
-33	Word8RemOp	remWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	false	true	[]	Word8# -> Word8# -> Word8#
+32	Word8QuotOp	quotWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	true	true	[]	Word8# -> Word8# -> Word8#
+33	Word8RemOp	remWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	true		CanFail	true	true	[]	Word8# -> Word8# -> Word8#
 34	Word8QuotRemOp	quotRemWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#","Word8#"]	true		CanFail	false	false	[]	Word8# -> Word8# -> (# Word8#, Word8# #)
 35	Word8AndOp	andWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
 36	Word8OrOp	orWord8#	GenPrimOp	Word8#	["Word8#","Word8#"]	["Word8#"]	false		NoEffect	false	true	[]	Word8# -> Word8# -> Word8#
@@ -52,8 +52,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 51	Int16AddOp	plusInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
 52	Int16SubOp	subInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
 53	Int16MulOp	timesInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int16# -> Int16#
-54	Int16QuotOp	quotInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	false	true	[]	Int16# -> Int16# -> Int16#
-55	Int16RemOp	remInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	false	true	[]	Int16# -> Int16# -> Int16#
+54	Int16QuotOp	quotInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	true	true	[]	Int16# -> Int16# -> Int16#
+55	Int16RemOp	remInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#"]	true		CanFail	true	true	[]	Int16# -> Int16# -> Int16#
 56	Int16QuotRemOp	quotRemInt16#	GenPrimOp	Int16#	["Int16#","Int16#"]	["Int16#","Int16#"]	true		CanFail	false	false	[]	Int16# -> Int16# -> (# Int16#, Int16# #)
 57	Int16SllOp	uncheckedShiftLInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int# -> Int16#
 58	Int16SraOp	uncheckedShiftRAInt16#	GenPrimOp	Int16#	["Int16#","Int#"]	["Int16#"]	false		NoEffect	false	true	[]	Int16# -> Int# -> Int16#
@@ -70,8 +70,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 69	Word16AddOp	plusWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 70	Word16SubOp	subWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 71	Word16MulOp	timesWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
-72	Word16QuotOp	quotWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	false	true	[]	Word16# -> Word16# -> Word16#
-73	Word16RemOp	remWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	false	true	[]	Word16# -> Word16# -> Word16#
+72	Word16QuotOp	quotWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	true	true	[]	Word16# -> Word16# -> Word16#
+73	Word16RemOp	remWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	true		CanFail	true	true	[]	Word16# -> Word16# -> Word16#
 74	Word16QuotRemOp	quotRemWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#","Word16#"]	true		CanFail	false	false	[]	Word16# -> Word16# -> (# Word16#, Word16# #)
 75	Word16AndOp	andWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
 76	Word16OrOp	orWord16#	GenPrimOp	Word16#	["Word16#","Word16#"]	["Word16#"]	false		NoEffect	false	true	[]	Word16# -> Word16# -> Word16#
@@ -92,8 +92,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 91	Int32AddOp	plusInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
 92	Int32SubOp	subInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
 93	Int32MulOp	timesInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int32# -> Int32#
-94	Int32QuotOp	quotInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	false	true	[]	Int32# -> Int32# -> Int32#
-95	Int32RemOp	remInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	false	true	[]	Int32# -> Int32# -> Int32#
+94	Int32QuotOp	quotInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	true	true	[]	Int32# -> Int32# -> Int32#
+95	Int32RemOp	remInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#"]	true		CanFail	true	true	[]	Int32# -> Int32# -> Int32#
 96	Int32QuotRemOp	quotRemInt32#	GenPrimOp	Int32#	["Int32#","Int32#"]	["Int32#","Int32#"]	true		CanFail	false	false	[]	Int32# -> Int32# -> (# Int32#, Int32# #)
 97	Int32SllOp	uncheckedShiftLInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int# -> Int32#
 98	Int32SraOp	uncheckedShiftRAInt32#	GenPrimOp	Int32#	["Int32#","Int#"]	["Int32#"]	false		NoEffect	false	true	[]	Int32# -> Int# -> Int32#
@@ -110,8 +110,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 109	Word32AddOp	plusWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 110	Word32SubOp	subWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 111	Word32MulOp	timesWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
-112	Word32QuotOp	quotWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	false	true	[]	Word32# -> Word32# -> Word32#
-113	Word32RemOp	remWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	false	true	[]	Word32# -> Word32# -> Word32#
+112	Word32QuotOp	quotWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	true	true	[]	Word32# -> Word32# -> Word32#
+113	Word32RemOp	remWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	true		CanFail	true	true	[]	Word32# -> Word32# -> Word32#
 114	Word32QuotRemOp	quotRemWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#","Word32#"]	true		CanFail	false	false	[]	Word32# -> Word32# -> (# Word32#, Word32# #)
 115	Word32AndOp	andWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
 116	Word32OrOp	orWord32#	GenPrimOp	Word32#	["Word32#","Word32#"]	["Word32#"]	false		NoEffect	false	true	[]	Word32# -> Word32# -> Word32#
@@ -132,8 +132,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 131	Int64AddOp	plusInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
 132	Int64SubOp	subInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
 133	Int64MulOp	timesInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int64# -> Int64#
-134	Int64QuotOp	quotInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true		CanFail	false	true	[]	Int64# -> Int64# -> Int64#
-135	Int64RemOp	remInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true		CanFail	false	true	[]	Int64# -> Int64# -> Int64#
+134	Int64QuotOp	quotInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true		CanFail	true	true	[]	Int64# -> Int64# -> Int64#
+135	Int64RemOp	remInt64#	GenPrimOp	Int64#	["Int64#","Int64#"]	["Int64#"]	true		CanFail	true	true	[]	Int64# -> Int64# -> Int64#
 136	Int64SllOp	uncheckedIShiftL64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int# -> Int64#
 137	Int64SraOp	uncheckedIShiftRA64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int# -> Int64#
 138	Int64SrlOp	uncheckedIShiftRL64#	GenPrimOp	Int64#	["Int64#","Int#"]	["Int64#"]	false		NoEffect	false	true	[]	Int64# -> Int# -> Int64#
@@ -149,8 +149,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 148	Word64AddOp	plusWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 149	Word64SubOp	subWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 150	Word64MulOp	timesWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
-151	Word64QuotOp	quotWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true		CanFail	false	true	[]	Word64# -> Word64# -> Word64#
-152	Word64RemOp	remWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true		CanFail	false	true	[]	Word64# -> Word64# -> Word64#
+151	Word64QuotOp	quotWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true		CanFail	true	true	[]	Word64# -> Word64# -> Word64#
+152	Word64RemOp	remWord64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	true		CanFail	true	true	[]	Word64# -> Word64# -> Word64#
 153	Word64AndOp	and64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 154	Word64OrOp	or64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
 155	Word64XorOp	xor64#	GenPrimOp	Word64#	["Word64#","Word64#"]	["Word64#"]	false		NoEffect	false	true	[]	Word64# -> Word64# -> Word64#
@@ -341,12 +341,12 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 340	DoubleFMSub	fmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
 341	DoubleFNMAdd	fnmaddDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
 342	DoubleFNMSub	fnmsubDouble#	GenPrimOp	Fused multiply-add operations	["Double#","Double#","Double#"]	["Double#"]	false		NoEffect	false	false	[]	Double# -> Double# -> Double# -> Double#
-343	NewArrayOp	newArray#	GenPrimOp	Arrays	["Int#","a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false		ReadWriteEffect	false	true	[]	Int# -> a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
-344	ReadArrayOp	readArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
-345	WriteArrayOp	writeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s
+343	NewArrayOp	newArray#	GenPrimOp	Arrays	["Int#","a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false		ReadWriteEffect	true	true	[]	Int# -> a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
+344	ReadArrayOp	readArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
+345	WriteArrayOp	writeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s
 346	SizeofArrayOp	sizeofArray#	GenPrimOp	Arrays	["Array# a_levpoly"]	["Int#"]	false		NoEffect	false	false	[]	Array# a_levpoly -> Int#
 347	SizeofMutableArrayOp	sizeofMutableArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly"]	["Int#"]	false		NoEffect	false	false	[]	MutableArray# s a_levpoly -> Int#
-348	IndexArrayOp	indexArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#"]	["a_levpoly"]	true		CanFail	false	true	[]	Array# a_levpoly -> Int# -> (# a_levpoly #)
+348	IndexArrayOp	indexArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#"]	["a_levpoly"]	true		CanFail	true	true	[]	Array# a_levpoly -> Int# -> (# a_levpoly #)
 349	UnsafeFreezeArrayOp	unsafeFreezeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","State# s"]	["State# s","Array# a_levpoly"]	false		ReadWriteEffect	false	true	[]	MutableArray# s a_levpoly -> State# s -> (# State# s, Array# a_levpoly #)
 350	UnsafeThawArrayOp	unsafeThawArray#	GenPrimOp	Arrays	["Array# a_levpoly","State# s"]	["State# s","MutableArray# s a_levpoly"]	false		ReadWriteEffect	false	false	[]	Array# a_levpoly -> State# s -> (# State# s, MutableArray# s a_levpoly #)
 351	CopyArrayOp	copyArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#","MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Array# a_levpoly -> Int# -> MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> State# s
@@ -356,7 +356,7 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 355	FreezeArrayOp	freezeArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","Array# a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, Array# a_levpoly #)
 356	ThawArrayOp	thawArray#	GenPrimOp	Arrays	["Array# a_levpoly","Int#","Int#","State# s"]	["State# s","MutableArray# s a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	Array# a_levpoly -> Int# -> Int# -> State# s -> (# State# s, MutableArray# s a_levpoly #)
 357	CasArrayOp	casArray#	GenPrimOp	Arrays	["MutableArray# s a_levpoly","Int#","a_levpoly","a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableArray# s a_levpoly -> Int# -> a_levpoly -> a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
-358	NewSmallArrayOp	newSmallArray#	GenPrimOp	Small Arrays	["Int#","a_levpoly","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false		ReadWriteEffect	false	true	[]	Int# -> a_levpoly -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
+358	NewSmallArrayOp	newSmallArray#	GenPrimOp	Small Arrays	["Int#","a_levpoly","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false		ReadWriteEffect	true	true	[]	Int# -> a_levpoly -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
 359	ShrinkSmallMutableArrayOp_Char	shrinkSmallMutableArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	SmallMutableArray# s a_levpoly -> Int# -> State# s -> State# s
 360	ReadSmallArrayOp	readSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","State# s"]	["State# s","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	SmallMutableArray# s a_levpoly -> Int# -> State# s -> (# State# s, a_levpoly #)
 361	WriteSmallArrayOp	writeSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","a_levpoly","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	SmallMutableArray# s a_levpoly -> Int# -> a_levpoly -> State# s -> State# s
@@ -373,16 +373,16 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 372	FreezeSmallArrayOp	freezeSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","Int#","State# s"]	["State# s","SmallArray# a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	SmallMutableArray# s a_levpoly -> Int# -> Int# -> State# s -> (# State# s, SmallArray# a_levpoly #)
 373	ThawSmallArrayOp	thawSmallArray#	GenPrimOp	Small Arrays	["SmallArray# a_levpoly","Int#","Int#","State# s"]	["State# s","SmallMutableArray# s a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	SmallArray# a_levpoly -> Int# -> Int# -> State# s -> (# State# s, SmallMutableArray# s a_levpoly #)
 374	CasSmallArrayOp	casSmallArray#	GenPrimOp	Small Arrays	["SmallMutableArray# s a_levpoly","Int#","a_levpoly","a_levpoly","State# s"]	["State# s","Int#","a_levpoly"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	SmallMutableArray# s a_levpoly -> Int# -> a_levpoly -> a_levpoly -> State# s -> (# State# s, Int#, a_levpoly #)
-375	NewByteArrayOp_Char	newByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	false	true	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
-376	NewPinnedByteArrayOp_Char	newPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	false	true	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
-377	NewAlignedPinnedByteArrayOp_Char	newAlignedPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","Int#","State# s"]	["State# s","MutableByteArray# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	Int# -> Int# -> State# s -> (# State# s, MutableByteArray# s #)
+375	NewByteArrayOp_Char	newByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	true	true	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
+376	NewPinnedByteArrayOp_Char	newPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	true	true	[]	Int# -> State# s -> (# State# s, MutableByteArray# s #)
+377	NewAlignedPinnedByteArrayOp_Char	newAlignedPinnedByteArray#	GenPrimOp	Byte Arrays	["Int#","Int#","State# s"]	["State# s","MutableByteArray# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	Int# -> Int# -> State# s -> (# State# s, MutableByteArray# s #)
 378	MutableByteArrayIsPinnedOp	isMutableByteArrayPinned#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> Int#
 379	ByteArrayIsPinnedOp	isByteArrayPinned#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false		NoEffect	false	true	[]	ByteArray# -> Int#
 380	ByteArrayIsWeaklyPinnedOp	isByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Int#"]	false		NoEffect	false	true	[]	ByteArray# -> Int#
 381	MutableByteArrayIsWeaklyPinnedOp	isMutableByteArrayWeaklyPinned#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Int#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> Int#
 382	ByteArrayContents_Char	byteArrayContents#	GenPrimOp	Byte Arrays	["ByteArray#"]	["Addr#"]	false		NoEffect	false	false	[]	ByteArray# -> Addr#
 383	MutableByteArrayContents_Char	mutableByteArrayContents#	GenPrimOp	Byte Arrays	["MutableByteArray# s"]	["Addr#"]	false		NoEffect	false	false	[]	MutableByteArray# s -> Addr#
-384	ShrinkMutableByteArrayOp_Char	shrinkMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
+384	ShrinkMutableByteArrayOp_Char	shrinkMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> State# s -> State# s
 385	ResizeMutableByteArrayOp_Char	resizeMutableByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","MutableByteArray# s"]	false		ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s,MutableByteArray# s #)
 386	UnsafeFreezeByteArrayOp	unsafeFreezeByteArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","State# s"]	["State# s","ByteArray#"]	false		NoEffect	false	true	[]	MutableByteArray# s -> State# s -> (# State# s, ByteArray# #)
 387	UnsafeThawByteArrayOp	unsafeThawByteArray#	GenPrimOp	Byte Arrays	["ByteArray#","State# s"]	["State# s","MutableByteArray# s"]	false		NoEffect	false	true	[]	ByteArray# -> State# s -> (# State# s, MutableByteArray# s #)
@@ -397,8 +397,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 396	IndexByteArrayOp_Float	indexFloatArray#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Float#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Float#
 397	IndexByteArrayOp_Double	indexDoubleArray#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Double#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Double#
 398	IndexByteArrayOp_StablePtr	indexStablePtrArray#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["StablePtr# a"]	true		CanFail	false	false	[]	ByteArray# -> Int# -> StablePtr# a
-399	IndexByteArrayOp_Int8	indexInt8Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Int8#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Int8#
-400	IndexByteArrayOp_Word8	indexWord8Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Word8#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Word8#
+399	IndexByteArrayOp_Int8	indexInt8Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Int8#"]	true		CanFail	true	true	[]	ByteArray# -> Int# -> Int8#
+400	IndexByteArrayOp_Word8	indexWord8Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Word8#"]	true		CanFail	true	true	[]	ByteArray# -> Int# -> Word8#
 401	IndexByteArrayOp_Int16	indexInt16Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Int16#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Int16#
 402	IndexByteArrayOp_Word16	indexWord16Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Word16#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Word16#
 403	IndexByteArrayOp_Int32	indexInt32Array#	GenPrimOp	Byte Arrays	["ByteArray#","Int#"]	["Int32#"]	true		CanFail	false	true	[]	ByteArray# -> Int# -> Int32#
@@ -427,8 +427,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 426	ReadByteArrayOp_Float	readFloatArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Float#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Float# #)
 427	ReadByteArrayOp_Double	readDoubleArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Double#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Double# #)
 428	ReadByteArrayOp_StablePtr	readStablePtrArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","StablePtr# a"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, StablePtr# a #)
-429	ReadByteArrayOp_Int8	readInt8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Int8#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Int8# #)
-430	ReadByteArrayOp_Word8	readWord8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Word8#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Word8# #)
+429	ReadByteArrayOp_Int8	readInt8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Int8#"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Int8# #)
+430	ReadByteArrayOp_Word8	readWord8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Word8#"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Word8# #)
 431	ReadByteArrayOp_Int16	readInt16Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Int16#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Int16# #)
 432	ReadByteArrayOp_Word16	readWord16Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Word16#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Word16# #)
 433	ReadByteArrayOp_Int32	readInt32Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","State# s"]	["State# s","Int32#"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> State# s -> (# State# s, Int32# #)
@@ -457,8 +457,8 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 456	WriteByteArrayOp_Float	writeFloatArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Float#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Float# -> State# s -> State# s
 457	WriteByteArrayOp_Double	writeDoubleArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Double#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Double# -> State# s -> State# s
 458	WriteByteArrayOp_StablePtr	writeStablePtrArray#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","StablePtr# a","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	[]	MutableByteArray# s -> Int# -> StablePtr# a -> State# s -> State# s
-459	WriteByteArrayOp_Int8	writeInt8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int8#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Int8# -> State# s -> State# s
-460	WriteByteArrayOp_Word8	writeWord8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Word8#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Word8# -> State# s -> State# s
+459	WriteByteArrayOp_Int8	writeInt8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int8#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> Int8# -> State# s -> State# s
+460	WriteByteArrayOp_Word8	writeWord8Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Word8#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	true	[]	MutableByteArray# s -> Int# -> Word8# -> State# s -> State# s
 461	WriteByteArrayOp_Int16	writeInt16Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int16#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Int16# -> State# s -> State# s
 462	WriteByteArrayOp_Word16	writeWord16Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Word16#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Word16# -> State# s -> State# s
 463	WriteByteArrayOp_Int32	writeInt32Array#	GenPrimOp	Byte Arrays	["MutableByteArray# s","Int#","Int32#","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	true	[]	MutableByteArray# s -> Int# -> Int32# -> State# s -> State# s
@@ -729,9 +729,9 @@ index	internal_name	name	category	section	operand_reps	result_reps	can_fail	can_
 728	VecQuotOp	quot#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true		CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
 729	VecRemOp	rem#	GenPrimOp	SIMD Vectors	["VECTOR","VECTOR"]	["VECTOR"]	true		CanFail	false	false	INT_VECTOR_TYPES	VECTOR -> VECTOR -> VECTOR
 730	VecNegOp	negate#	GenPrimOp	SIMD Vectors	["VECTOR"]	["VECTOR"]	false		NoEffect	false	false	SIGNED_VECTOR_TYPES	VECTOR -> VECTOR
-731	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true		CanFail	false	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
-732	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
-733	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
+731	VecIndexByteArrayOp	indexArray#	GenPrimOp	SIMD Vectors	["ByteArray#","Int#"]	["VECTOR"]	true		CanFail	true	false	ALL_VECTOR_TYPES	ByteArray# -> Int# -> VECTOR
+732	VecReadByteArrayOp	readArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	true	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> State# s -> (# State# s, VECTOR #)
+733	VecWriteByteArrayOp	writeArray#	GenPrimOp	SIMD Vectors	["MutableByteArray# s","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	true	false	ALL_VECTOR_TYPES	MutableByteArray# s -> Int# -> VECTOR -> State# s -> State# s
 734	VecIndexOffAddrOp	indexOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#"]	["VECTOR"]	true		CanFail	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR
 735	VecReadOffAddrOp	readOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","State# s"]	["State# s","VECTOR"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> State# s -> (# State# s, VECTOR #)
 736	VecWriteOffAddrOp	writeOffAddr#	GenPrimOp	SIMD Vectors	["Addr#","Int#","VECTOR","State# s"]	["State# s"]	false	YesWarnCanFail	ReadWriteEffect	false	false	ALL_VECTOR_TYPES	Addr# -> Int# -> VECTOR -> State# s -> State# s

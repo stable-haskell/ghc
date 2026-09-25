@@ -30,7 +30,7 @@ Distinct external names: **762**.
 |---|---|
 | `PIN.json` | Flake/manifest pin, sha256, expected row counts, how to obtain the source |
 | `vendor/primops.txt.pp` | Checked-in copy of the pinned file (offline regen) |
-| `target_defined.json` | D5 target-defined marker names and 11 edge rows |
+| `target_defined.json` | D5 target-defined marker names (D5-01..D5-11) plus R-8 array/sized edges |
 | `implemented-names.txt` | The 367 names currently in `Primops.java` |
 | `implemented-specs.tsv` | `name arity results` dumped from `Primops.Spec` |
 | `generated/` | Table, stubs, skeletons, doc rows (checked in) |
