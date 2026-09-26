@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# W1.GOV-N05ATOMIC: retired Goal 0005 negative → positive differential (sources unchanged).
+owner_goal = "w1.4"
+opt_levels = ["-O0", "-O1"]
+args = "7"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+rts = "threaded"
+jvm_entry = "N05Atomic.entry"

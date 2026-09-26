@@ -85,7 +85,7 @@ Not built by this goal: general thunk entry beyond Goal 0006's admitted
 thunks/CAFs/PAPs/function values, exceptions, the IO manager, concurrency,
 weak pointers, STM, Template Haskell, FFI, full `base`, and performance work
 beyond host-stack safety. Those with a JSTG v2 form that remain outside this
-goal's admitted set (`raise#`, `catch#`, `fork#`, `mkWeak#`, `atomically#`,
+goal's admitted set (`raise#`, `catch#`, `fork#`, `mkWeak#`, `compactNew#`,
 foreign operations, calls into other units, oversaturated known applies as
 still refused) are exercised as negative cases (§7.3). Updatable thunks, CAFs,
 function values, PAPs and unknown/under-saturated applies reachable from
@@ -95,7 +95,8 @@ IO manager and performance work do not appear in codegen-input STG and are not
 graded. **Vector representations** are not graded either: the pinned oracle
 cannot compile them on aarch64 at `-O0` (a panic in
 `GHC/CmmToAsm/AArch64/CodeGen.hs`) or at `-O1` ("SIMD operations on AArch64
-currently require the LLVM backend").
+currently require the LLVM backend"). After §14 Revision 7, `atomically#` is
+no longer a Goal 0005 negative; it is a conformance/stm positive (W1.4).
 
 ## 7. The corpus contract
 
@@ -160,7 +161,8 @@ mutation runs the compiler or the validator directly, because the driver
 regenerates every document. `EXPECT` names, per level, the tool, its argv, the
 exit status, the phase and a diagnostic substring that includes the reason and,
 wherever the tool reports one, the refused identity. **A case counts only if it
-is refused as `EXPECT` states at both `-O0` and `-O1`.** (§14 Revision 6:
+is refused as `EXPECT` states at both `-O0` and `-O1`.** (§14 Revision 7:
+N05Atomic→positive + N05Compact replacement; floor stays 24. Revision 6:
 floor 25→24 after W1.11 MutVar admission; do not restore 25. Revision 5:
 floor 26→25 after W1.10; N05Raise `CATEGORY` N05→N09 — do not restore 26.)
 
@@ -179,7 +181,7 @@ status, which may be non-zero (for example `raise#`).
 |---|---|---|
 | N03 | foreign calls and labels | 3 |
 | N04 | calls into another unit (`base`, `ghc-internal`), not inlined away at either level | 3 |
-| N05 | `raise#`, `catch#`, `fork#`, `mkWeak#`, `atomically#` and other `State# RealWorld` effects | 3 |
+| N05 | `raise#`, `catch#`, `fork#`, `mkWeak#`, `compactNew#` and other `State# RealWorld` effects | 3 |
 | N06 | unboxed sums with a pointer slot (`absentSumFieldError` filler), `Addr#` values | 3 |
 | N07 | libm primops (`sinDouble#`, `expDouble#`, `**##`, …) | 2 |
 | N08 | register capacity per binding, including in a join point, a continuation, and a local known function's lifted free variables (F4) | 3 |
@@ -602,4 +604,32 @@ behaviour (INV-TEST-003).
    the authority for this threshold move.
 
 **Measured effect.** Counted Goal 0005 negatives at the Revision 6 pin: **24**
+(equals the floor; zero margin). Per-category minima still met.
+
+### Revision 7 — N05Atomic→positive; N05Compact replaces; floor stays 24 (2026-09-26)
+
+**What was learned.** W1.4 admits `atomically#` on the shipped path. Goal 0005
+negative `N05Atomic` asserted “unsupported primop refused” and now exits 0 at
+both levels, so keeping it as a §7.3 N05 negative would desync `EXPECT` from
+behaviour (INV-TEST-003). Retiring it alone would drop counted N05 below its
+minimum of 3.
+
+**Revision.** On the operator decision of 2026-09-26
+(`coord/verdicts/OPERATOR-DECISION-N05ATOMIC-2026-09-26.md`):
+
+1. The §7.3 total negative floor remains **24** (unchanged from Revision 6). Do
+   **not** drop below 24.
+2. `N05Atomic` is archived under
+   `oracle/0000/evidence/2026-09-26-w1-gov-n05atomic/` (sources byte-identical)
+   and converted to a positive differential under `conformance/stm/N05Atomic/`;
+   it is not a Goal 0005 counted negative.
+3. NEW counted N05 negative **`N05Compact`** (`compactNew#`, long-term
+   unsupported) is admitted with natively measured oracle status and `EXPECT` at
+   both `-O0` and `-O1`.
+4. Counted **N05** programs stay **3** (N05Compact, N05Fork, N05Weak). N05
+   minimum remains 3 (still met). N09 unchanged.
+5. Acceptance criteria are unchanged; INV-TEST-003’s operator-reserved path is
+   the authority for this membership swap without a floor cut.
+
+**Measured effect.** Counted Goal 0005 negatives at the Revision 7 pin: **24**
 (equals the floor; zero margin). Per-category minima still met.
