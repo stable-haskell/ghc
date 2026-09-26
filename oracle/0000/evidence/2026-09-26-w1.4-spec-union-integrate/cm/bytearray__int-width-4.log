@@ -1,0 +1,87 @@
+bytearray/ByteArrayChar -O0: same (131596551)
+bytearray/ByteArrayChar -O1: same (131596551)
+bytearray/ByteArrayCompare -O0: same (12)
+bytearray/ByteArrayCompare -O1: same (12)
+bytearray/ByteArrayCopy -O0: same (36612620801)
+bytearray/ByteArrayCopy -O1: same (36612620801)
+bytearray/ByteArrayLEWidths -O0: DIFFERENT (105799952348839390)
+bytearray/ByteArrayLEWidths -O1: DIFFERENT (105799952348839390)
+bytearray/ByteArrayPinned -O0: same (6)
+bytearray/ByteArrayPinned -O1: same (6)
+bytearray/ByteArrayResizeShrink -O0: same (2753026)
+bytearray/ByteArrayResizeShrink -O1: same (2753026)
+bytearray/ByteArrayWord8 -O0: same (255)
+bytearray/ByteArrayWord8 -O1: same (255)
+ghc-jvm-frontend: wrote 1 documents: ByteArrayChar
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayChar
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayChar: refused ByteArrayChar.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCompare
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCompare
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCompare: refused ByteArrayCompare.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCopy
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayCopy
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayCopy: refused ByteArrayCopy.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayLEWidths
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayLEWidths
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayLEWidths: refused ByteArrayLEWidths.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayPinned
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayPinned
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayPinned: refused ByteArrayPinned.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayResizeShrink
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayResizeShrink
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayResizeShrink: refused ByteArrayResizeShrink.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayWord8
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: ByteArrayWord8
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: ByteArrayWord8: refused ByteArrayWord8.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+### conformance-mutation bytearray/int-width-4 -> rc=1 same=12 DIFFERENT=2 RED-ok
+exit=1

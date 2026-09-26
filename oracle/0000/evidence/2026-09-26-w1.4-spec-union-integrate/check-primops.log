@@ -1,0 +1,3 @@
+check_primops: 382 implemented names map exactly (table+saturation-rule arity/results match Primops.java)
+check_primops: byte-identical regeneration OK (8 artefacts)
+check_primops: PASS

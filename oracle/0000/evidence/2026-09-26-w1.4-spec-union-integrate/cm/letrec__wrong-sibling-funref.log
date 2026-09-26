@@ -1,0 +1,51 @@
+letrec/RecFunOdd -O0: DIFFERENT (32000)
+letrec/RecFunOdd -O1: DIFFERENT (32000)
+letrec/RecMix -O0: same (12)
+letrec/RecMix -O1: same (12)
+ghc-jvm-frontend: wrote 1 documents: RecFunOdd
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tc'F1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tc'F2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: RecFunOdd
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tc'F3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tcF: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecFunOdd: refused RecFunOdd.$tc'F2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: RecMix
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: RecMix
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B3: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: RecMix: refused RecMix.$tcB: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: RecMix: refused RecMix.$tc'B2: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+### conformance-mutation letrec/wrong-sibling-funref -> rc=1 same=2 DIFFERENT=2 RED-ok
+exit=1

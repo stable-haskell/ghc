@@ -1,0 +1,35 @@
+exception: cases=8 shapes=8
+stm: cases=5 shapes=5
+exception/CatchFv -O0: same (111)
+exception/CatchFv -O1: same (111)
+stm/N05Atomic -O0: same (8)
+stm/N05Atomic -O1: same (8)
+stm/StmRetryWake -O0: same (7)
+stm/StmRetryWake -O1: same (7)
+ghc-jvm-frontend: wrote 1 documents: CatchFv
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: CatchFv
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: CatchFv: refused CatchFv.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmRetryWake
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmRetryWake
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+exception/CatchFv -O0: same (111)
+exception/CatchFv -O1: same (111)
+stm/N05Atomic -O0: same (8)
+stm/N05Atomic -O1: same (8)
+stm/StmRetryWake -O0: same (7)
+stm/StmRetryWake -O1: same (7)
+CC_RC=0

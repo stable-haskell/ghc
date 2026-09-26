@@ -1,0 +1,10 @@
+### conformance-mutation mutvar/old-value-on-success -> rc=1 same=6 DIFFERENT=4 RED-ok
+### conformance-mutation mutvar/payload-eq -> rc=1 same=8 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/invert-isempty -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/tryTake-empty -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation numeric/quotrem-swap-results -> rc=1 same=4 DIFFERENT=4 RED-ok
+### conformance-mutation stm/orelse-no-rollback -> rc=1 same=8 DIFFERENT=2 RED-ok
+### conformance-mutation stm/skip-tvar-write -> rc=1 same=8 DIFFERENT=2 RED-ok
+### conformance-mutation stm/skip-validation -> rc=1 same=8 DIFFERENT=2 RED-ok
+conformance-mutation-check: 40 mutants RED-ok
+CM_RC=0

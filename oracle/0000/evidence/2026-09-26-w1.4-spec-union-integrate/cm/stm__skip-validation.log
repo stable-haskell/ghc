@@ -1,0 +1,63 @@
+stm/N05Atomic -O0: same (8)
+stm/N05Atomic -O1: same (8)
+stm/StmOrElse -O0: same (2)
+stm/StmOrElse -O1: same (2)
+stm/StmOrElseRollback -O0: same (0)
+stm/StmOrElseRollback -O1: same (0)
+stm/StmRetryWake -O0: same (7)
+stm/StmRetryWake -O1: same (7)
+stm/StmTVarInc -O0: DIFFERENT (10)
+stm/StmTVarInc -O1: DIFFERENT (10)
+ghc-jvm-frontend: wrote 1 documents: N05Atomic
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: N05Atomic
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmOrElse
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmOrElse
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmOrElseRollback
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmOrElseRollback
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElseRollback: refused StmOrElseRollback.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmRetryWake
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmRetryWake
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmRetryWake: refused StmRetryWake.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmTVarInc
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmTVarInc
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+### conformance-mutation stm/skip-validation -> rc=1 same=8 DIFFERENT=2 RED-ok
+exit=1

@@ -1,0 +1,97 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/frontend"
+this derivation will be built:
+  /nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv
+error: Cannot build '/nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc/.build
+these 2 derivations will be built:
+  /nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv
+  /nix/store/na9nb41qbliif26445ip4i4h03xq1fsl-ghc-jvm-compiler-0.1.drv
+error: Cannot build '/nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/na9nb41qbliif26445ip4i4h03xq1fsl-ghc-jvm-compiler-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/lr4w1348fpvbvpdj1nvia16r8d6x6vpb-ghc-jvm-compiler-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+compiler-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc/.build
+these 2 derivations will be built:
+  /nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv
+  /nix/store/cqq9r953x1rywnc1mjgm23hf2k255cr1-ghc-jvm-rts-test-0.1.drv
+error: Cannot build '/nix/store/kkmr9bqlpzw9cz3nbmlrihclpkgccy1z-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/cqq9r953x1rywnc1mjgm23hf2k255cr1-ghc-jvm-rts-test-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/fy3v47hgsfj2b0ljq97hxpkifj8h221y-ghc-jvm-rts-test-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc/.build
+jvm: /Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-rts.jar /Users/angerman/Projects/zw3rk/jvm-ghc/.build/jvm/ghc-jvm-compiler.jar
+test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 28.704s
+
+OK
+G5_RC=0

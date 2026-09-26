@@ -1,0 +1,10 @@
+ok spec: ABI id
+ok spec: inventory digest
+ok spec: 382 production rows
+ok AR-6 names gate: names == Primops.names()
+ok AR-6 names gate: names == specs keys
+ok SF-1: first run BLOCKs
+ok SF-1: blocked on TVar
+ok SF-1: fiber READY after wake
+ok SF-1: resume DONE
+ok SF-1: w[0]=105 (n+#100# after wake)
