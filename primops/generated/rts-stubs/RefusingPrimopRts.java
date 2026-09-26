@@ -297,14 +297,6 @@ public final class RefusingPrimopRts {
     s.add("readTVar#");
     s.add("readTVarIO#");
     s.add("writeTVar#");
-    s.add("newMVar#");
-    s.add("takeMVar#");
-    s.add("tryTakeMVar#");
-    s.add("putMVar#");
-    s.add("tryPutMVar#");
-    s.add("readMVar#");
-    s.add("tryReadMVar#");
-    s.add("isEmptyMVar#");
     s.add("delay#");
     s.add("waitRead#");
     s.add("waitWrite#");

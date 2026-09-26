@@ -11,7 +11,7 @@ Parent (review harness): blocked `takeMVar#` then `n +# 100#` resumed with
 `w[0]=5` (expected 105) at -O0 and -O1.
 
 This tip: `CompilerAbiCheck.mVarBlockingNonTailResume` compiles
-`block-cont/MVarBlockCont.jstg.json`, parks on take, wakes via registered
+`jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/Bc{Take,Read,Put}.jstg.json` (moved off evidence at Spec-union integrate), parks on take, wakes via registered
 putter, resumes:
 
 ```

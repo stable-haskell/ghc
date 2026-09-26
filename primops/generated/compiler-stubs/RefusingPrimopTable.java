@@ -318,14 +318,6 @@ public final class RefusingPrimopTable {
     m.put("ReadTVarOp", new Row("ReadTVarOp", "readTVar#", new String[] {"TVar# s a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("ReadTVarIOOp", new Row("ReadTVarIOOp", "readTVarIO#", new String[] {"TVar# s a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
     m.put("WriteTVarOp", new Row("WriteTVarOp", "writeTVar#", new String[] {"TVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("NewMVarOp", new Row("NewMVarOp", "newMVar#", new String[] {"State# s"}, new String[] {"State# s", "MVar# s a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("TakeMVarOp", new Row("TakeMVarOp", "takeMVar#", new String[] {"MVar# s a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("TryTakeMVarOp", new Row("TryTakeMVarOp", "tryTakeMVar#", new String[] {"MVar# s a_levpoly", "State# s"}, new String[] {"State# s", "Int#", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("PutMVarOp", new Row("PutMVarOp", "putMVar#", new String[] {"MVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
-    m.put("TryPutMVarOp", new Row("TryPutMVarOp", "tryPutMVar#", new String[] {"MVar# s a_levpoly", "a_levpoly", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
-    m.put("ReadMVarOp", new Row("ReadMVarOp", "readMVar#", new String[] {"MVar# s a_levpoly", "State# s"}, new String[] {"State# s", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("TryReadMVarOp", new Row("TryReadMVarOp", "tryReadMVar#", new String[] {"MVar# s a_levpoly", "State# s"}, new String[] {"State# s", "Int#", "a_levpoly"}, false, "ReadWriteEffect", false));
-    m.put("IsEmptyMVarOp", new Row("IsEmptyMVarOp", "isEmptyMVar#", new String[] {"MVar# s a_levpoly", "State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
     m.put("DelayOp", new Row("DelayOp", "delay#", new String[] {"Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WaitReadOp", new Row("WaitReadOp", "waitRead#", new String[] {"Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));
     m.put("WaitWriteOp", new Row("WaitWriteOp", "waitWrite#", new String[] {"Int#", "State# s"}, new String[] {"State# s"}, false, "ReadWriteEffect", false));

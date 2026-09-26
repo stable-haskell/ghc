@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 375. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -656,14 +656,14 @@ Rows: 765. Implemented: 367. CanFail: 112. can_fail_warning: 190. Target-defined
 | 647 | `readTVar#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
 | 648 | `readTVarIO#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
 | 649 | `writeTVar#` | `TVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 650 | `newMVar#` | `State# s` | `State# s, MVar# s a_levpoly` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 651 | `takeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 652 | `tryTakeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 653 | `putMVar#` | `MVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 654 | `tryPutMVar#` | `MVar# s a_levpoly, a_levpoly, State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 655 | `readMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 656 | `tryReadMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
-| 657 | `isEmptyMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | N | Synchronized Mutable Variables |
+| 650 | `newMVar#` | `State# s` | `State# s, MVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 651 | `takeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 652 | `tryTakeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 653 | `putMVar#` | `MVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 654 | `tryPutMVar#` | `MVar# s a_levpoly, a_levpoly, State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 655 | `readMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 656 | `tryReadMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
+| 657 | `isEmptyMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
 | 658 | `delay#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
 | 659 | `waitRead#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |
 | 660 | `waitWrite#` | `Int#, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | Delay/wait operations |

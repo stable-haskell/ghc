@@ -126,6 +126,7 @@ intToInt64#	1	1
 intToInt8#	1	1
 isByteArrayPinned#	1	1
 isByteArrayWeaklyPinned#	1	1
+isEmptyMVar#	2	2
 isMutableByteArrayPinned#	1	1
 isMutableByteArrayWeaklyPinned#	1	1
 leChar#	2	1
@@ -181,6 +182,7 @@ negateInt8#	1	1
 newAlignedPinnedByteArray#	3	2
 newArray#	3	2
 newByteArray#	2	2
+newMVar#	1	2
 newMutVar#	2	2
 newPinnedByteArray#	2	2
 newSmallArray#	3	2
@@ -207,6 +209,7 @@ plusWord16#	2	1
 plusWord32#	2	1
 plusWord64#	2	1
 plusWord8#	2	1
+putMVar#	3	1
 quotInt#	2	1
 quotInt16#	2	1
 quotInt32#	2	1
@@ -230,6 +233,7 @@ readInt32Array#	3	2
 readInt64Array#	3	2
 readInt8Array#	3	2
 readIntArray#	3	2
+readMVar#	2	2
 readMutVar#	2	2
 readSmallArray#	3	2
 readWideCharArray#	3	2
@@ -275,6 +279,7 @@ subWord16#	2	1
 subWord32#	2	1
 subWord64#	2	1
 subWord8#	2	1
+takeMVar#	2	2
 timesFloat#	2	1
 timesInt16#	2	1
 timesInt32#	2	1
@@ -285,6 +290,9 @@ timesWord16#	2	1
 timesWord32#	2	1
 timesWord64#	2	1
 timesWord8#	2	1
+tryPutMVar#	3	2
+tryReadMVar#	2	3
+tryTakeMVar#	2	3
 uncheckedIShiftL#	2	1
 uncheckedIShiftL64#	2	1
 uncheckedIShiftRA#	2	1

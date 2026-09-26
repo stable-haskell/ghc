@@ -189,12 +189,10 @@ public final class CompilerAbiCheck {
           fromFile.equals(fromSpecs.keySet()),
           "names/specs key mismatch");
       List<String> arityMismatches = new ArrayList<>();
-      // Include every Primops row (MVar family too). Rows not yet serialised into
-      // implemented-specs.tsv are skipped here; mVarFamilyMatchesTable covers them
-      // against table.jsonl until the governor writes primops/** at integrate.
       for (String n : fromPrimops) {
         int[] want = fromSpecs.get(n);
         if (want == null) {
+          arityMismatches.add(n + ": missing from implemented-specs.tsv");
           continue;
         }
         Primops.Spec s = Primops.spec(n);
@@ -1413,20 +1411,37 @@ public final class CompilerAbiCheck {
   }
 
   /**
-   * MV17-1: blocked {@code takeMVar#} in non-tail position must resume the
-   * continuation ({@code n +# 100#} → 105 for n=5), not return the payload / stale n.
-   * Compiles the committed JSTG fixture; a second registered fiber puts to wake.
+   * MV17-1 / MF17 follow-ups: blocked take/read/put in non-tail position must
+   * resume the continuation (BcTake/BcRead → 105 for n=5; BcPut → 1085 for n=85).
+   * Fixtures live under {@code jvm/compiler/test/.../fixtures/mvar-block-cont/}
+   * (not the evidence folder). A second registered fiber wakes the parked one.
    */
   private static void mVarBlockingNonTailResume() {
+    mVarBlockContProbe("BcTake", 5, 105, /*wakeByPut*/ true);
+    mVarBlockContProbe("BcRead", 5, 105, /*wakeByPut*/ true);
+    mVarBlockContProbe("BcPut", 85, 1085, /*wakeByPut*/ false);
+  }
+
+  private static void mVarBlockContProbe(
+      String module, long n, long expect, boolean wakeByPut) {
+    String tag = module;
     try {
       Path src = Path.of(
-          "oracle/0000/evidence/2026-09-26-w1.17-mvar-fix/block-cont/MVarBlockCont.jstg.json");
+          "jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/"
+              + module + ".jstg.json");
       if (!Files.isRegularFile(src)) {
-        check("MV17-1: BlockCont JSTG fixture present", false, src.toAbsolutePath().toString());
-        return;
+        // compiler-test cwd may be jvm/compiler
+        Path alt = Path.of("test/ghcjvm/compiler/fixtures/mvar-block-cont/"
+            + module + ".jstg.json");
+        if (Files.isRegularFile(alt)) {
+          src = alt;
+        } else {
+          check(tag + ": JSTG fixture present", false, src.toAbsolutePath().toString());
+          return;
+        }
       }
-      Path dir = Files.createTempDirectory("ghc-jvm-mv17-block-");
-      Path jstg = dir.resolve("MVarBlockCont.jstg.json");
+      Path dir = Files.createTempDirectory("ghc-jvm-mv17-" + module.toLowerCase() + "-");
+      Path jstg = dir.resolve(module + ".jstg.json");
       Files.copy(src, jstg);
       Map<String, byte[]> entries = Main.compile(List.of(jstg));
       Path jar = dir.resolve("block.jar");
@@ -1444,33 +1459,38 @@ public final class CompilerAbiCheck {
         }
       }
       Info entry = new Linker(jarFiles)
-          .link("MVarBlockCont", "entry", 1, List.of("int"), List.of("int"));
+          .link(module, "entry", 1, List.of("int"), List.of("int"));
       Scheduler sched = new Scheduler(1);
       Fiber f = sched.newFiber(0);
       if (!f.reserve(0, 1)) {
-        check("MV17-1: reserve Stop", false, f.faultMessage());
+        check(tag + ": reserve Stop", false, f.faultMessage());
         return;
       }
       f.pushInfo(Stop.frame(1, 0));
-      f.w[0] = 5;
+      f.w[0] = n;
       f.next = entry;
       int first = Dispatcher.run(f);
-      check("MV17-1: first run BLOCKs", first == Abi.BLOCK, "status=" + first);
-      check("MV17-1: blocked on MVar", f.blockedOn instanceof MVar, "on=" + f.blockedOn);
+      check(tag + ": first run BLOCKs", first == Abi.BLOCK, "status=" + first);
+      check(tag + ": blocked on MVar", f.blockedOn instanceof MVar, "on=" + f.blockedOn);
       MVar m = (MVar) f.blockedOn;
-      Fiber putter = sched.newFiber(0);
-      putter.r[1] = new Object(); // payload ignored; continuation uses free n
-      putter.next = ghcjvm.rts.ContinueResume.frame();
-      int putSt = m.put(putter);
-      check("MV17-1: put wakes (CONTINUE)", putSt == Abi.CONTINUE, "st=" + putSt);
+      Fiber waker = sched.newFiber(0);
+      waker.next = ghcjvm.rts.ContinueResume.frame();
+      int wakeSt;
+      if (wakeByPut) {
+        waker.r[1] = new Object(); // payload ignored; continuation uses free n
+        wakeSt = m.put(waker);
+      } else {
+        wakeSt = m.take(waker);
+      }
+      check(tag + ": wake (CONTINUE)", wakeSt == Abi.CONTINUE, "st=" + wakeSt);
       sched.caps.get(0).drainInbox();
-      check("MV17-1: fiber READY after drain", f.state == FiberState.READY, "state=" + f.state);
+      check(tag + ": fiber READY after drain", f.state == FiberState.READY, "state=" + f.state);
       int second = Dispatcher.run(f);
-      check("MV17-1: resume DONE", second == Abi.DONE, "status=" + second + " fault=" + f.faultMessage());
-      check("MV17-1: w[0]=105 (n+#100# after wake)", f.w[0] == 105,
-          "w0=" + f.w[0] + " (parent tip returned 5)");
+      check(tag + ": resume DONE", second == Abi.DONE,
+          "status=" + second + " fault=" + f.faultMessage());
+      check(tag + ": w[0]=" + expect, f.w[0] == expect, "w0=" + f.w[0]);
     } catch (Throwable t) {
-      check("MV17-1: BlockCont compile+park+wake+resume", false, t.toString());
+      check(tag + ": compile+park+wake+resume", false, t.toString());
     }
   }
 }

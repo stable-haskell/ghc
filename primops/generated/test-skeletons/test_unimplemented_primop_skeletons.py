@@ -295,14 +295,6 @@ UNIMPLEMENTED = [
     "readTVar#",
     "readTVarIO#",
     "writeTVar#",
-    "newMVar#",
-    "takeMVar#",
-    "tryTakeMVar#",
-    "putMVar#",
-    "tryPutMVar#",
-    "readMVar#",
-    "tryReadMVar#",
-    "isEmptyMVar#",
     "delay#",
     "waitRead#",
     "waitWrite#",
@@ -415,7 +407,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 398)
+        self.assertEqual(len(UNIMPLEMENTED), 390)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2112,54 +2104,6 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_unimplemented_writeTVar_(self) -> None:
         self.fail(
             'primop writeTVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newMVar_(self) -> None:
-        self.fail(
-            'primop newMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_takeMVar_(self) -> None:
-        self.fail(
-            'primop takeMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tryTakeMVar_(self) -> None:
-        self.fail(
-            'primop tryTakeMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_putMVar_(self) -> None:
-        self.fail(
-            'primop putMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tryPutMVar_(self) -> None:
-        self.fail(
-            'primop tryPutMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readMVar_(self) -> None:
-        self.fail(
-            'primop readMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_tryReadMVar_(self) -> None:
-        self.fail(
-            'primop tryReadMVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_isEmptyMVar_(self) -> None:
-        self.fail(
-            'primop isEmptyMVar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 
