@@ -178,25 +178,21 @@ public final class CompilerAbiCheck {
           fromFile.size() == fromPrimops.size() && fromSpecs.size() == fromFile.size(),
           "file=" + fromFile.size() + " primops=" + fromPrimops.size()
               + " specs=" + fromSpecs.size());
-      // Family tips may add Specs before governor serialises primops/** (STATUS §4).
       TreeSet<String> onlyFile = new TreeSet<>(fromFile);
       onlyFile.removeAll(fromPrimops);
       TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
       onlyPrimops.removeAll(fromFile);
-      check("AR-6 names gate: no file-only names",
-          onlyFile.isEmpty(),
-          "only-file=" + onlyFile);
-      Set<String> stmDebt = Set.of(
-          "atomically#", "retry#", "catchRetry#",
-          "newTVar#", "readTVar#", "writeTVar#", "readTVarIO#");
-      check("AR-6 names gate: Primops-only debt is W1.4 STM (or empty)",
-          onlyPrimops.isEmpty() || onlyPrimops.equals(stmDebt),
-          "only-primops=" + onlyPrimops);
+      check("AR-6 names gate: names == Primops.names()",
+          onlyFile.isEmpty() && onlyPrimops.isEmpty(),
+          "only-file=" + onlyFile + " only-primops=" + onlyPrimops);
       check("AR-6 names gate: names == specs keys",
           fromFile.equals(fromSpecs.keySet()),
           "names/specs key mismatch");
       List<String> arityMismatches = new ArrayList<>();
-      for (String n : fromFile) {
+      // Include every Primops row (STM family too). Rows not yet serialised into
+      // implemented-specs.tsv are skipped here; stmFamilyMatchesTable covers them
+      // against table.jsonl until the governor writes primops/** at integrate.
+      for (String n : fromPrimops) {
         int[] want = fromSpecs.get(n);
         if (want == null) {
           arityMismatches.add(n + ": missing from implemented-specs.tsv");
