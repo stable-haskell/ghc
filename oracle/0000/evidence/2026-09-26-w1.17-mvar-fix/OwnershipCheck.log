@@ -1,0 +1,292 @@
+ok wake-site: MVar.take parks BLOCK
+ok wake-site: MVar.take BLOCKED
+ok wake-site: MVar.put posted handoff
+ok wake-site: owner handoff READY
+ok wake-site: owner cleared blockedOn
+ok wake-site: unlinked from takeQ
+ok wake-site: bare ready returns false when BLOCKED
+ok wake-site: bare ready leaves BLOCKED
+ok wake-site: bare ready not on runq
+ok F7D-1r2: parked
+ok F7D-1r2: woke and ran
+ok O2-3: RUNNING wake is noop not READY
+ok O2-3: blockedOn preserved
+ok O2R-1: non-BLOCKED wake is noop
+ok O2R-1: noop traced
+ok O2R-1: empty take BLOCKs
+ok O2R-1: still BLOCKED
+ok O2R-1: linked
+ok O2R-1: r[0] untouched
+ok D1: lost-wakeup closed (20000 races)
+ok D1: deterministic taker blocked on RtsLock
+ok D1: deterministic put CONTINUE
+ok D1: deterministic no throw
+ok D1: deterministic re-check CONTINUE
+ok O2R-2: parked on A
+ok O2R-2: woke from A
+ok O2R-2: parked on B
+ok O2R-2: stale A refused
+ok O2R-2: still on B
+ok O2R-2: stale counted
+ok O2R-3: pool ok
+ok O2R-3: no exception
+ok O2R-3: no null trace entries
+ok O2R-3: ops ran
+ok O2R-4: parked
+ok O2R-4: ready returns false
+ok O2R-4: not enqueued
+ok O2R-4: still BLOCKED
+ok O2R-4: refuse traced
+ok O2R-5: timer parked
+ok O2R-5: timer posted closed
+ok O2R-5: timer not stranded BLOCKED
+ok O2R-5: nio parked
+ok O2R-5: nio posted closed
+ok O2R-5: nio not stranded BLOCKED
+ok O2R-5: exception tag RESOURCE_CLOSED
+ok O2R-6: FIFO order
+ok O2R-8: parked on TVar
+ok O2R-8: blockedOn retained
+ok O2R-11: take BLOCK
+ok O2R-11: READY with value
+ok O2R-11: value in r[0]
+ok O2R-11: Dispatcher DONE
+ok O2R-11: value survived
+ok O2T-3: missing resume faults loudly
+ok O2T-3: first step parks
+ok O2T-3: woken READY
+ok O2T-3: second step DONE
+ok O2T-3: body re-entered with value
+ok O2R-13: waitEpoch deleted
+ok O2R-1: wakeCredits deleted
+ok O2-6: parked before shutdown
+ok O2-6: shutdown DONE
+ok O2-10: message on cap1
+ok O2-10: still BLOCKED after foreign drain
+ok O2-10: message still on cap1
+ok O2-10: owner drain READY
+ok mut-M2: safe-point drain repark BLOCK
+ok mut-M2: parked twice
+ok mut-M5: first wake READY
+ok mut-M5: reparks
+ok mut-M5: stale refused still BLOCKED
+ok mut-M5: stale traced
+ok mut-M5: stale counted
+ok mut-M1: first step parks
+ok mut-M1: step drain applies wake
+ok mut-M1: wakeup applied traced
+ok mut-unlock: production never strands
+ok mut-foreign-ready: ready not public
+ok mut-foreign-ready: parked
+ok mut-foreign-ready: joined
+ok mut-foreign-ready: no throw
+ok mut-foreign-ready: production not on runq
+ok mut-foreign-ready: still BLOCKED
+ok O2T-2: foreign ready joined
+ok O2T-2: foreign ready no throw
+ok O2T-2: foreign ready did not enqueue RUNNING
+ok O2T-2: foreign refuse traced
+ok O2T-2: owner ready enqueues
+ok O2T-2: timer BLOCKED
+ok O2T-2: timer dequeued
+ok O2T-2: nio BLOCKED
+ok O2T-2: nio dequeued
+ok O2T-2: tvar BLOCKED
+ok O2T-2: tvar dequeued
+ok O2T-2: foreign throwTo blocked ack
+ok O2T-2: foreign throwTo posted
+ok O2T-2: after arm still BLOCKED
+ok O2T-2: after arm dequeued
+ok O2T-2: step after arm did not die
+ok O2T-D1: every race one bind + one loud fault
+o2t-d1-cas-proof ok=2000/2000 silentDouble=0 otherBad=0
+ok O2T-D2: first step
+ok O2T-D2: carrier still bound after step
+ok O2T-D2: foreign between steps joined
+ok O2T-D2: foreign between steps no throw
+ok O2T-D2: foreign between steps not enqueued
+ok O2T-D2: foreign refuse traced
+ok O2T-D2: still bound after foreign ready
+ok O2T-D2: unbound after unbindCarrier
+ok O2T-D2: unbound ready returns false
+ok O2T-D2: unbound ready not enqueued
+ok O2T-D2: unbound ready refuse traced
+o2t-d2-unbound-ready-refuse evidence=ready-refuse-unbound fiber=1
+ok OT-1 P1: parked
+ok OT-1 P1: unbound throwTo blocked ack
+ok OT-1 P1: posted MessageThrowTo
+ok OT-1 P1: not on runq before drain
+ok OT-1 P1: inbox pending
+ok OT-1 P1: target DONE after owner drain
+ok OT-1 P2: parked on cap1
+ok OT-1 P2: cross-cap unbound ack blocked
+ok OT-1 P2: not on either runq
+ok OT-1 P2: inbox1 pending
+ok OT-1 P2: target DONE after cap1 drain
+ok OT-1 +: bound throwTo delivered
+ok OT-1 +: on runq after deliver
+ok OT-1 +: target DONE
+ok OU-2 P5: take BLOCK
+ok OU-2 P5: taker BLOCKED
+ok OU-2 P5: put CONTINUE
+ok OU-2 P5: hand-off posted undrained
+ok OU-2 P5: taker still BLOCKED pre-drain
+ok OU-2 P5: A blocked (LOST deferred)
+ok OU-2 P5: A deferred present
+ok OU-2 P5: A still blockedOn
+ok OU-2 P5: B throwTo no IllegalStateException
+ok OU-2 P5: B blocked ack
+ok OU-2 P5: raised is A's E1
+ok OU-2 P5: A acked (blockedOn cleared)
+ok OU-2 P5: B waits pending
+ok OU-2 P5: trace acks A
+ok OU-2 P5: after drain READY with E1
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: taker parked
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: put CONTINUE
+ok O2R-10: pool terminated
+ok O2R-10: no carrier exception
+ok O2R-10: cap0 unbound after pool
+ok O2R-10: cap1 unbound after pool
+ok O2R-10: no duplicates
+ok O2R-10: value conservation
+ok O2R-10: no stranded BLOCKED takers
+ok O2R-10: not DONE resurrect
+ok phases: takeNext package
+ok phases: resumeStm package
+ok phases: runOne package
+ok phases: step uses phases
+ok OT-2: pool terminated
+ok OT-2: no pool exception
+ok OT-2: cap0 unbound after loop
+ok OT-2: cap1 unbound after loop
+ok OT-2: sticky bound
+ok OT-2: foreign bind while sticky faults
+ok hand-off: older read parks
+ok hand-off: newer read parks
+ok hand-off: take parks
+ok hand-off: put CONTINUE
+ok hand-off: EMPTY after taker
+ok hand-off: posted MessageHandOffComplete before drain
+ok hand-off: newer reader READY first (LIFO)
+ok hand-off: older reader READY
+ok hand-off: taker READY
+ok hand-off: newer saw H
+ok hand-off: older saw H
+ok hand-off: taker saw H
+ok refill: first put FULL
+ok refill: second put parks
+ok refill: take CONTINUE
+ok refill: took seed
+ok refill: FULL after putter hand-off
+ok refill: posted MessageHandOffComplete before drain
+ok refill: putter READY
+ok refill: second take gets R
+ok reader-order: older parks
+ok reader-order: newer parks
+ok reader-order: put CONTINUE
+ok reader-order: newer posted before older (LIFO; red on FIFO)
+ok reader-order: newer READY
+ok reader-order: older READY
+ok reader-order: newer saw ORD
+ok reader-order: older saw ORD
+ok taker-fifo: older parks
+ok taker-fifo: newer parks
+ok taker-fifo: put A CONTINUE
+ok taker-fifo: put B CONTINUE
+ok taker-fifo: older READY
+ok taker-fifo: newer READY
+ok taker-fifo: older got A (FIFO)
+ok taker-fifo: newer got B (FIFO)
+ok tryRead: empty fails
+ok tryRead: empty stays empty
+ok tryRead: put CONTINUE
+ok tryRead: full not empty
+ok tryRead: full succeeds
+ok tryRead: still FULL after tryRead
+ok tryRead: take gets TR
+ok tryRead: empty after take
+ok cancel-lock: park take
+ok cancel-lock: has token
+ok cancel-lock: canceler blocked while lock held
+ok cancel-lock: no throw
+ok cancel-lock: REMOVED after unlock
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: taker parked
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: put CONTINUE
+ok nxn: posted MessageHandOffComplete before drain
+ok nxn: no throw
+ok nxn: taken multiset == put multiset
+ok nxn: EMPTY after conservation
+o2t4-progress 2000/20000 nulls=0 registered
+o2t4-progress 4000/20000 nulls=0 registered
+o2t4-progress 6000/20000 nulls=0 registered
+o2t4-progress 8000/20000 nulls=0 registered
+o2t4-progress 10000/20000 nulls=0 registered
+o2t4-progress 12000/20000 nulls=0 registered
+o2t4-progress 14000/20000 nulls=0 registered
+o2t4-progress 16000/20000 nulls=0 registered
+o2t4-progress 18000/20000 nulls=0 registered
+o2t4-progress 20000/20000 nulls=0 registered
+ok O2T-4: no null CONTINUE under RtsLock registered (0/20000)
+ownership-ok 32
+lost-wakeup-fn-bound N=20000; FN≤(1-65/20000)^20000≈e^-65<1e-28 vs mutant rate 65/20000
+o2t4-fn-bound N=20000; under RtsLock null-CONTINUE must be 0; historical unlocked race ≥3/200000 ⇒ ≥0.3 expected in 20000 if race returned; in-lock value-before-FULL order is unobservable to concurrent tryTake

@@ -1,0 +1,7 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.17-mvar-fix' is dirty
+### conformance-mutation mvar/invert-isempty -> rc=1 same=10 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/readers-FIFO -> rc=1 same=10 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/takers-LIFO -> rc=1 same=10 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/tryTake-empty -> rc=1 same=10 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/value-hand-off -> rc=1 same=10 DIFFERENT=2 RED-ok
+conformance-mutation-check: 5 mutants RED-ok
