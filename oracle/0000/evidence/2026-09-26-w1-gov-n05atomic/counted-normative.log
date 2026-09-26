@@ -1,0 +1,17 @@
+test_every_category_meets_its_minimum_with_counted_programs_alone (tests.goal0005.test_counted_corpus.CountedCorpus.test_every_category_meets_its_minimum_with_counted_programs_alone) ... ok
+test_the_check_reports_a_category_one_program_short (tests.goal0005.test_counted_corpus.CountedCorpus.test_the_check_reports_a_category_one_program_short)
+Control: dropping one counted N10 case, which sits at its minimum, is reported. ... ok
+test_the_check_reports_a_total_one_short (tests.goal0005.test_counted_corpus.CountedCorpus.test_the_check_reports_a_total_one_short)
+Control. ... ok
+test_every_normative_document_is_frozen (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen) ... ok
+test_every_rule_is_still_in_its_own_section (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_every_rule_is_still_in_its_own_section)
+The attack round 14 used: move a heading, not a rule. ... ok
+test_the_frozen_set_IS_the_derived_set (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_the_frozen_set_IS_the_derived_set)
+AC10 round 16, HIGH 3 -- what makes the derivation load-bearing. ... ok
+test_the_spec_SECTION_ARRANGEMENT_is_frozen (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_the_spec_SECTION_ARRANGEMENT_is_frozen)
+Content freezes do not pin where a rule SITS. ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 54.021s
+
+OK
