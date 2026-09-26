@@ -1,0 +1,2 @@
+### conformance-mutation stm/skip-tvar-write -> rc=1 same=2 DIFFERENT=2 RED-ok
+conformance-mutation-check: 1 mutants RED-ok

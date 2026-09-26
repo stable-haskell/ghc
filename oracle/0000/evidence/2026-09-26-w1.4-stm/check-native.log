@@ -1,0 +1,4 @@
+stm/StmOrElse -O0: same (2)
+stm/StmOrElse -O1: same (2)
+stm/StmTVarInc -O0: same (17)
+stm/StmTVarInc -O1: same (17)

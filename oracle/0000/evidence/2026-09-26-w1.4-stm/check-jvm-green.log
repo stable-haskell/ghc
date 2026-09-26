@@ -1,0 +1,24 @@
+ghc-jvm-frontend: wrote 1 documents: StmOrElse
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmOrElse
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmOrElse: refused StmOrElse.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmTVarInc
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-frontend: wrote 1 documents: StmTVarInc
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: StmTVarInc: refused StmTVarInc.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+stm/StmOrElse -O0: same (2)
+stm/StmOrElse -O1: same (2)
+stm/StmTVarInc -O0: same (17)
+stm/StmTVarInc -O1: same (17)

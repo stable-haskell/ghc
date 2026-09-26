@@ -1,0 +1,404 @@
+ok spec: ABI id
+ok spec: inventory digest
+ok spec: 374 production rows
+ok spec: atomically# present
+ok spec: catchRetry# present
+ok spec: +# present
+ok spec: quotRemInt# present
+ok spec: +# arity 2
+ok spec: +# results 1
+ok spec: +# argReps INT,INT
+ok spec: +# resultReps INT
+ok spec: quotRemInt# results 2
+ok spec: shift count is INT
+ok spec: narrow8Int# result is wide
+ok spec: narrow16Int# result is wide
+ok spec: narrow32Int# result is wide
+ok spec: narrow8Word# result is wide
+ok spec: narrow16Word# result is wide
+ok spec: narrow32Word# result is wide
+ok spec: void argSlots skips State#
+ok spec: void resultSlots skips State#
+ok admit: +# with two int lits
+ok admit: PR-3 wrong arity
+ok admit: PR-3 wrong result count
+ok admit: PR-3 multi binder count
+ok admit: PR-3 multi one binder control
+ok admit: PR-7 word primop given ref
+ok admit: PR-7 DOUBLE into +#
+ok admit: PR-7 DOUBLE result on +#
+ok admit: PR-7 result rep mismatch
+ok spec: test stub is ref lane
+ok emit+run: reference-lane stub returns same object
+ok A8T-2: OpE arm located
+ok A8T-2: case primop located
+ok A8T-2: at least one Primops.spec in OpE
+ok A8T-2: every Primops.spec after case primop
+ok spec: exception family catch#
+ok spec: exception family raise#
+ok spec: exception family raiseIO#
+ok spec: exception family maskAsyncExceptions#
+ok spec: exception family maskUninterruptible#
+ok spec: exception family unmaskAsyncExceptions#
+ok spec: exception family getMaskingState#
+ok spec: catch# arity 3
+ok spec: catch# State# void arg
+ok spec: catch# ref args
+ok spec: catch# argSlots omits State#
+ok spec: catch# resultSlots omits State#
+ok spec: raise# ref arg
+ok spec: raiseIO# void State#
+ok spec: maskAsyncExceptions# arity 2
+ok spec: maskAsyncExceptions# results 2
+ok spec: maskAsyncExceptions# [LIFTED,VOID]->[VOID,LIFTED]
+ok spec: maskUninterruptible# arity 2
+ok spec: maskUninterruptible# results 2
+ok spec: maskUninterruptible# [LIFTED,VOID]->[VOID,LIFTED]
+ok spec: unmaskAsyncExceptions# arity 2
+ok spec: unmaskAsyncExceptions# results 2
+ok spec: unmaskAsyncExceptions# [LIFTED,VOID]->[VOID,LIFTED]
+ok admit: maskAsyncExceptions# GHC shape
+ok admit: catch# wrong arity
+ok admit: catch# wrong lane on io
+ok table×Spec: catch# arity
+ok table×Spec: catch# results
+ok table×Spec: raise# arity
+ok table×Spec: raise# results
+ok table×Spec: raiseIO# arity
+ok table×Spec: raiseIO# results
+ok table×Spec: maskAsyncExceptions# arity
+ok table×Spec: maskAsyncExceptions# results
+ok table×Spec: maskUninterruptible# arity
+ok table×Spec: maskUninterruptible# results
+ok table×Spec: unmaskAsyncExceptions# arity
+ok table×Spec: unmaskAsyncExceptions# results
+ok table×Spec: getMaskingState# arity
+ok table×Spec: getMaskingState# results
+ok table×Spec: all exception names present in TABLE
+ok ba table×Spec: newByteArray# arity
+ok ba table×Spec: newByteArray# results
+ok ba table×Spec: newPinnedByteArray# arity
+ok ba table×Spec: newPinnedByteArray# results
+ok ba table×Spec: newAlignedPinnedByteArray# arity
+ok ba table×Spec: newAlignedPinnedByteArray# results
+ok ba table×Spec: isMutableByteArrayPinned# arity
+ok ba table×Spec: isMutableByteArrayPinned# results
+ok ba table×Spec: isByteArrayPinned# arity
+ok ba table×Spec: isByteArrayPinned# results
+ok ba table×Spec: isByteArrayWeaklyPinned# arity
+ok ba table×Spec: isByteArrayWeaklyPinned# results
+ok ba table×Spec: isMutableByteArrayWeaklyPinned# arity
+ok ba table×Spec: isMutableByteArrayWeaklyPinned# results
+ok ba table×Spec: shrinkMutableByteArray# arity
+ok ba table×Spec: shrinkMutableByteArray# results
+ok ba table×Spec: resizeMutableByteArray# arity
+ok ba table×Spec: resizeMutableByteArray# results
+ok ba table×Spec: unsafeFreezeByteArray# arity
+ok ba table×Spec: unsafeFreezeByteArray# results
+ok ba table×Spec: unsafeThawByteArray# arity
+ok ba table×Spec: unsafeThawByteArray# results
+ok ba table×Spec: sizeofByteArray# arity
+ok ba table×Spec: sizeofByteArray# results
+ok ba table×Spec: sizeofMutableByteArray# arity
+ok ba table×Spec: sizeofMutableByteArray# results
+ok ba table×Spec: getSizeofMutableByteArray# arity
+ok ba table×Spec: getSizeofMutableByteArray# results
+ok ba table×Spec: indexCharArray# arity
+ok ba table×Spec: indexCharArray# results
+ok ba table×Spec: indexWideCharArray# arity
+ok ba table×Spec: indexWideCharArray# results
+ok ba table×Spec: indexIntArray# arity
+ok ba table×Spec: indexIntArray# results
+ok ba table×Spec: indexWordArray# arity
+ok ba table×Spec: indexWordArray# results
+ok ba table×Spec: indexFloatArray# arity
+ok ba table×Spec: indexFloatArray# results
+ok ba table×Spec: indexDoubleArray# arity
+ok ba table×Spec: indexDoubleArray# results
+ok ba table×Spec: indexInt8Array# arity
+ok ba table×Spec: indexInt8Array# results
+ok ba table×Spec: indexWord8Array# arity
+ok ba table×Spec: indexWord8Array# results
+ok ba table×Spec: indexInt16Array# arity
+ok ba table×Spec: indexInt16Array# results
+ok ba table×Spec: indexWord16Array# arity
+ok ba table×Spec: indexWord16Array# results
+ok ba table×Spec: indexInt32Array# arity
+ok ba table×Spec: indexInt32Array# results
+ok ba table×Spec: indexWord32Array# arity
+ok ba table×Spec: indexWord32Array# results
+ok ba table×Spec: indexInt64Array# arity
+ok ba table×Spec: indexInt64Array# results
+ok ba table×Spec: indexWord64Array# arity
+ok ba table×Spec: indexWord64Array# results
+ok ba table×Spec: indexWord8ArrayAsChar# arity
+ok ba table×Spec: indexWord8ArrayAsChar# results
+ok ba table×Spec: indexWord8ArrayAsWideChar# arity
+ok ba table×Spec: indexWord8ArrayAsWideChar# results
+ok ba table×Spec: indexWord8ArrayAsInt# arity
+ok ba table×Spec: indexWord8ArrayAsInt# results
+ok ba table×Spec: indexWord8ArrayAsWord# arity
+ok ba table×Spec: indexWord8ArrayAsWord# results
+ok ba table×Spec: indexWord8ArrayAsFloat# arity
+ok ba table×Spec: indexWord8ArrayAsFloat# results
+ok ba table×Spec: indexWord8ArrayAsDouble# arity
+ok ba table×Spec: indexWord8ArrayAsDouble# results
+ok ba table×Spec: indexWord8ArrayAsInt16# arity
+ok ba table×Spec: indexWord8ArrayAsInt16# results
+ok ba table×Spec: indexWord8ArrayAsWord16# arity
+ok ba table×Spec: indexWord8ArrayAsWord16# results
+ok ba table×Spec: indexWord8ArrayAsInt32# arity
+ok ba table×Spec: indexWord8ArrayAsInt32# results
+ok ba table×Spec: indexWord8ArrayAsWord32# arity
+ok ba table×Spec: indexWord8ArrayAsWord32# results
+ok ba table×Spec: indexWord8ArrayAsInt64# arity
+ok ba table×Spec: indexWord8ArrayAsInt64# results
+ok ba table×Spec: indexWord8ArrayAsWord64# arity
+ok ba table×Spec: indexWord8ArrayAsWord64# results
+ok ba table×Spec: readCharArray# arity
+ok ba table×Spec: readCharArray# results
+ok ba table×Spec: readWideCharArray# arity
+ok ba table×Spec: readWideCharArray# results
+ok ba table×Spec: readIntArray# arity
+ok ba table×Spec: readIntArray# results
+ok ba table×Spec: readWordArray# arity
+ok ba table×Spec: readWordArray# results
+ok ba table×Spec: readFloatArray# arity
+ok ba table×Spec: readFloatArray# results
+ok ba table×Spec: readDoubleArray# arity
+ok ba table×Spec: readDoubleArray# results
+ok ba table×Spec: readInt8Array# arity
+ok ba table×Spec: readInt8Array# results
+ok ba table×Spec: readWord8Array# arity
+ok ba table×Spec: readWord8Array# results
+ok ba table×Spec: readInt16Array# arity
+ok ba table×Spec: readInt16Array# results
+ok ba table×Spec: readWord16Array# arity
+ok ba table×Spec: readWord16Array# results
+ok ba table×Spec: readInt32Array# arity
+ok ba table×Spec: readInt32Array# results
+ok ba table×Spec: readWord32Array# arity
+ok ba table×Spec: readWord32Array# results
+ok ba table×Spec: readInt64Array# arity
+ok ba table×Spec: readInt64Array# results
+ok ba table×Spec: readWord64Array# arity
+ok ba table×Spec: readWord64Array# results
+ok ba table×Spec: readWord8ArrayAsChar# arity
+ok ba table×Spec: readWord8ArrayAsChar# results
+ok ba table×Spec: readWord8ArrayAsWideChar# arity
+ok ba table×Spec: readWord8ArrayAsWideChar# results
+ok ba table×Spec: readWord8ArrayAsInt# arity
+ok ba table×Spec: readWord8ArrayAsInt# results
+ok ba table×Spec: readWord8ArrayAsWord# arity
+ok ba table×Spec: readWord8ArrayAsWord# results
+ok ba table×Spec: readWord8ArrayAsFloat# arity
+ok ba table×Spec: readWord8ArrayAsFloat# results
+ok ba table×Spec: readWord8ArrayAsDouble# arity
+ok ba table×Spec: readWord8ArrayAsDouble# results
+ok ba table×Spec: readWord8ArrayAsInt16# arity
+ok ba table×Spec: readWord8ArrayAsInt16# results
+ok ba table×Spec: readWord8ArrayAsWord16# arity
+ok ba table×Spec: readWord8ArrayAsWord16# results
+ok ba table×Spec: readWord8ArrayAsInt32# arity
+ok ba table×Spec: readWord8ArrayAsInt32# results
+ok ba table×Spec: readWord8ArrayAsWord32# arity
+ok ba table×Spec: readWord8ArrayAsWord32# results
+ok ba table×Spec: readWord8ArrayAsInt64# arity
+ok ba table×Spec: readWord8ArrayAsInt64# results
+ok ba table×Spec: readWord8ArrayAsWord64# arity
+ok ba table×Spec: readWord8ArrayAsWord64# results
+ok ba table×Spec: writeCharArray# arity
+ok ba table×Spec: writeCharArray# results
+ok ba table×Spec: writeWideCharArray# arity
+ok ba table×Spec: writeWideCharArray# results
+ok ba table×Spec: writeIntArray# arity
+ok ba table×Spec: writeIntArray# results
+ok ba table×Spec: writeWordArray# arity
+ok ba table×Spec: writeWordArray# results
+ok ba table×Spec: writeFloatArray# arity
+ok ba table×Spec: writeFloatArray# results
+ok ba table×Spec: writeDoubleArray# arity
+ok ba table×Spec: writeDoubleArray# results
+ok ba table×Spec: writeInt8Array# arity
+ok ba table×Spec: writeInt8Array# results
+ok ba table×Spec: writeWord8Array# arity
+ok ba table×Spec: writeWord8Array# results
+ok ba table×Spec: writeInt16Array# arity
+ok ba table×Spec: writeInt16Array# results
+ok ba table×Spec: writeWord16Array# arity
+ok ba table×Spec: writeWord16Array# results
+ok ba table×Spec: writeInt32Array# arity
+ok ba table×Spec: writeInt32Array# results
+ok ba table×Spec: writeWord32Array# arity
+ok ba table×Spec: writeWord32Array# results
+ok ba table×Spec: writeInt64Array# arity
+ok ba table×Spec: writeInt64Array# results
+ok ba table×Spec: writeWord64Array# arity
+ok ba table×Spec: writeWord64Array# results
+ok ba table×Spec: writeWord8ArrayAsChar# arity
+ok ba table×Spec: writeWord8ArrayAsChar# results
+ok ba table×Spec: writeWord8ArrayAsWideChar# arity
+ok ba table×Spec: writeWord8ArrayAsWideChar# results
+ok ba table×Spec: writeWord8ArrayAsInt# arity
+ok ba table×Spec: writeWord8ArrayAsInt# results
+ok ba table×Spec: writeWord8ArrayAsWord# arity
+ok ba table×Spec: writeWord8ArrayAsWord# results
+ok ba table×Spec: writeWord8ArrayAsFloat# arity
+ok ba table×Spec: writeWord8ArrayAsFloat# results
+ok ba table×Spec: writeWord8ArrayAsDouble# arity
+ok ba table×Spec: writeWord8ArrayAsDouble# results
+ok ba table×Spec: writeWord8ArrayAsInt16# arity
+ok ba table×Spec: writeWord8ArrayAsInt16# results
+ok ba table×Spec: writeWord8ArrayAsWord16# arity
+ok ba table×Spec: writeWord8ArrayAsWord16# results
+ok ba table×Spec: writeWord8ArrayAsInt32# arity
+ok ba table×Spec: writeWord8ArrayAsInt32# results
+ok ba table×Spec: writeWord8ArrayAsWord32# arity
+ok ba table×Spec: writeWord8ArrayAsWord32# results
+ok ba table×Spec: writeWord8ArrayAsInt64# arity
+ok ba table×Spec: writeWord8ArrayAsInt64# results
+ok ba table×Spec: writeWord8ArrayAsWord64# arity
+ok ba table×Spec: writeWord8ArrayAsWord64# results
+ok ba table×Spec: compareByteArrays# arity
+ok ba table×Spec: compareByteArrays# results
+ok ba table×Spec: copyByteArray# arity
+ok ba table×Spec: copyByteArray# results
+ok ba table×Spec: copyMutableByteArray# arity
+ok ba table×Spec: copyMutableByteArray# results
+ok ba table×Spec: copyMutableByteArrayNonOverlapping# arity
+ok ba table×Spec: copyMutableByteArrayNonOverlapping# results
+ok ba table×Spec: setByteArray# arity
+ok ba table×Spec: setByteArray# results
+ok ba table×Spec: all ByteArray names in TABLE
+ok spec: array family newArray#
+ok spec: isArrayFamily newArray#
+ok spec: array family readArray#
+ok spec: isArrayFamily readArray#
+ok spec: array family writeArray#
+ok spec: isArrayFamily writeArray#
+ok spec: array family newSmallArray#
+ok spec: isArrayFamily newSmallArray#
+ok spec: array family readSmallArray#
+ok spec: isArrayFamily readSmallArray#
+ok spec: array family writeSmallArray#
+ok spec: isArrayFamily writeSmallArray#
+ok spec: array family copyMutableArray#
+ok spec: isArrayFamily copyMutableArray#
+ok spec: array family copySmallMutableArray#
+ok spec: isArrayFamily copySmallMutableArray#
+ok spec: array family unsafeFreezeArray#
+ok spec: isArrayFamily unsafeFreezeArray#
+ok spec: array family unsafeFreezeSmallArray#
+ok spec: isArrayFamily unsafeFreezeSmallArray#
+ok spec: array family freezeArray#
+ok spec: isArrayFamily freezeArray#
+ok spec: array family freezeSmallArray#
+ok spec: isArrayFamily freezeSmallArray#
+ok spec: array family cloneMutableArray#
+ok spec: isArrayFamily cloneMutableArray#
+ok spec: array family cloneSmallMutableArray#
+ok spec: isArrayFamily cloneSmallMutableArray#
+ok spec: array family casArray#
+ok spec: isArrayFamily casArray#
+ok spec: array family casSmallArray#
+ok spec: isArrayFamily casSmallArray#
+ok spec: array family indexArray#
+ok spec: isArrayFamily indexArray#
+ok spec: array family indexSmallArray#
+ok spec: isArrayFamily indexSmallArray#
+ok spec: newArray# arity 3
+ok spec: newArray# results 2
+ok spec: newArray# State# void arg
+ok spec: newArray# argSlots omits State#
+ok spec: newArray# resultSlots omits State#
+ok spec: newArray# init poly
+ok spec: writeArray# arity 4
+ok spec: writeArray# results 1 void
+ok spec: writeArray# argSlots 3
+ok spec: readArray# result poly
+ok spec: copyMutableArray# arity 6
+ok spec: copyMutableArray# argSlots 5
+ok spec: casArray# results 3
+ok spec: casArray# resultSlots 2
+ok admit: newArray# GHC shape
+ok admit: writeSmallArray# GHC shape
+ok array table×Spec: newArray# arity
+ok array table×Spec: newArray# results
+ok array table×Spec: readArray# arity
+ok array table×Spec: readArray# results
+ok array table×Spec: writeArray# arity
+ok array table×Spec: writeArray# results
+ok array table×Spec: indexArray# arity
+ok array table×Spec: indexArray# results
+ok array table×Spec: unsafeFreezeArray# arity
+ok array table×Spec: unsafeFreezeArray# results
+ok array table×Spec: copyMutableArray# arity
+ok array table×Spec: copyMutableArray# results
+ok array table×Spec: cloneMutableArray# arity
+ok array table×Spec: cloneMutableArray# results
+ok array table×Spec: freezeArray# arity
+ok array table×Spec: freezeArray# results
+ok array table×Spec: casArray# arity
+ok array table×Spec: casArray# results
+ok array table×Spec: newSmallArray# arity
+ok array table×Spec: newSmallArray# results
+ok array table×Spec: readSmallArray# arity
+ok array table×Spec: readSmallArray# results
+ok array table×Spec: writeSmallArray# arity
+ok array table×Spec: writeSmallArray# results
+ok array table×Spec: indexSmallArray# arity
+ok array table×Spec: indexSmallArray# results
+ok array table×Spec: unsafeFreezeSmallArray# arity
+ok array table×Spec: unsafeFreezeSmallArray# results
+ok array table×Spec: copySmallMutableArray# arity
+ok array table×Spec: copySmallMutableArray# results
+ok array table×Spec: cloneSmallMutableArray# arity
+ok array table×Spec: cloneSmallMutableArray# results
+ok array table×Spec: freezeSmallArray# arity
+ok array table×Spec: freezeSmallArray# results
+ok array table×Spec: casSmallArray# arity
+ok array table×Spec: casSmallArray# results
+ok array table×Spec: all array names present in TABLE
+ok table×Spec mutvar: newMutVar# arity
+ok table×Spec mutvar: newMutVar# results
+ok table×Spec mutvar: readMutVar# arity
+ok table×Spec mutvar: readMutVar# results
+ok table×Spec mutvar: writeMutVar# arity
+ok table×Spec mutvar: writeMutVar# results
+ok table×Spec mutvar: casMutVar# arity
+ok table×Spec mutvar: casMutVar# results
+ok table×Spec mutvar: reallyUnsafePtrEquality# arity
+ok table×Spec mutvar: reallyUnsafePtrEquality# results
+ok table×Spec: all mutvar names present in TABLE
+ok table×Spec stm: atomically# arity
+ok table×Spec stm: atomically# results
+ok table×Spec stm: retry# arity
+ok table×Spec stm: retry# results
+ok table×Spec stm: catchRetry# arity
+ok table×Spec stm: catchRetry# results
+ok table×Spec stm: newTVar# arity
+ok table×Spec stm: newTVar# results
+ok table×Spec stm: readTVar# arity
+ok table×Spec stm: readTVar# results
+ok table×Spec stm: readTVarIO# arity
+ok table×Spec stm: readTVarIO# results
+ok table×Spec stm: writeTVar# arity
+ok table×Spec stm: writeTVar# results
+ok table×Spec: all stm names present in TABLE
+ok AR-7: newArray# 4294967299# faults
+ok AR-7: index 2^32+1 faults
+ok AR-7: newArray# 3# admits
+ok limits: METHOD_CODE_MAX
+ok limits: POOL_MAX
+ok limits: refuse oversized method
+ok limits: admit small method
+ok limits: refuse method count
+ok AR-6 names gate: file ⊆ Primops (count)
+ok AR-6 names gate: no file-only names
+ok AR-6 names gate: Primops-only debt is W1.4 STM (or empty)
+ok AR-6 names gate: names == specs keys
+ok AR-6 names gate: specs arity/results == Spec
+ok AR-6 vector trap: indexArray# Vec* not implemented
+ok AR-6 vector trap: readArray# Vec* not implemented
+ok AR-6 vector trap: writeArray# Vec* not implemented
+ok AR-6 vector trap: zero vector implemented rows

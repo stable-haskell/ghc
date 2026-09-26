@@ -1,0 +1,4 @@
+conformance/stm/StmOrElse/expected/StmOrElse-O0.out: 2
+conformance/stm/StmOrElse/expected/StmOrElse-O1.out: 2
+conformance/stm/StmTVarInc/expected/StmTVarInc-O0.out: 17
+conformance/stm/StmTVarInc/expected/StmTVarInc-O1.out: 17

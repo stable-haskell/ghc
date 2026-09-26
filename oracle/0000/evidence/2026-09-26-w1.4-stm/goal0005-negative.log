@@ -1,0 +1,149 @@
+timeout 1200 nix build --impure --offline --max-jobs 1 -L .#ghc-jvm-frontend -o "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/frontend"
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm' is dirty
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm' is dirty
+this derivation will be built:
+  /nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv
+error: Cannot build '/nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm' is dirty
+these 2 derivations will be built:
+  /nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv
+  /nix/store/c4vlmv9nb95023ikgb2akyrbwa5xc32l-ghc-jvm-compiler-0.1.drv
+error: Cannot build '/nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/c4vlmv9nb95023ikgb2akyrbwa5xc32l-ghc-jvm-compiler-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/7ysdy6h8yb1xww8pcjp87lbrrz71fjl6-ghc-jvm-compiler-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-compiler FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (compiler)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-compiler.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+compiler-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm' is dirty
+these 2 derivations will be built:
+  /nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv
+  /nix/store/hk1blwb96w9irci8qnsm7wa9f2rd8lxr-ghc-jvm-rts-test-0.1.drv
+error: Cannot build '/nix/store/jr8gbgzxd4v7x5mifm6lidj3083x3wh4-ghc-jvm-rts-0.1.drv'.
+       Reason: local builds are disabled (max-jobs = 0)
+       Hint: set 'max-jobs' to a non-zero value to enable local builds, or configure remote builders via 'builders'
+error: Cannot build '/nix/store/hk1blwb96w9irci8qnsm7wa9f2rd8lxr-ghc-jvm-rts-test-0.1.drv'.
+       Reason: 1 dependency failed.
+       Output paths:
+         /nix/store/csyarj2rnjdwgv1xnb5bfapswcj79m2l-ghc-jvm-rts-test-0.1
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+
+************************************************************************
+*** W0.3 STOPGAP: nix build --offline of ghc-jvm-rts-test FAILED
+*** Falling back to scripts/jvm_module_build_fast.py (rts-test)
+*** using JAVA_HOME=/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3
+*** Marker: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/W0.3-NIX-OFFLINE-FALLBACK-ghc-jvm-rts-test.txt
+*** This is NOT the wave-plan gate path. Name the follow-up to pin
+*** nixpkgs / share the dev-shell JDK so offline realisation succeeds.
+************************************************************************
+
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build
+jvm: /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/jvm/ghc-jvm-rts.jar /Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/.build/jvm/ghc-jvm-compiler.jar
+test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) ... 
+  test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) (case='N05Atomic', level='-O0') ... FAIL
+  test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) (case='N05Atomic', level='-O1') ... FAIL
+
+======================================================================
+FAIL: test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) (case='N05Atomic', level='-O0')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/tests/goal0005/test_corpus_negative.py", line 84, in test_every_negative_case_is_refused_as_expected_at_both_levels
+    self.assertEqual(negative.verdict(e, r, out), [], r.stderr[-2000:])
+AssertionError: Lists differ: ['exit status 0, expected 5 (link)', "diag[129 chars]r']"] != []
+
+First list contains 3 additional elements.
+First extra element 0:
+'exit status 0, expected 5 (link)'
+
++ []
+- ['exit status 0, expected 5 (link)',
+-  "diagnostic 'N05Atomic.entry is refused: primop atomically# is not supported' "
+-  'not in the output',
+-  "output directory holds ['program.jar']"] : ghc-jvm-frontend: wrote 1 documents: N05Atomic
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule3#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule1#0: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule2#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule4#0: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+
+======================================================================
+FAIL: test_every_negative_case_is_refused_as_expected_at_both_levels (test_corpus_negative.NegativeCorpus.test_every_negative_case_is_refused_as_expected_at_both_levels) (case='N05Atomic', level='-O1')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.4-stm/tests/goal0005/test_corpus_negative.py", line 84, in test_every_negative_case_is_refused_as_expected_at_both_levels
+    self.assertEqual(negative.verdict(e, r, out), [], r.stderr[-2000:])
+AssertionError: Lists differ: ['exit status 0, expected 5 (link)', "diag[129 chars]r']"] != []
+
+First list contains 3 additional elements.
+First extra element 0:
+'exit status 0, expected 5 (link)'
+
++ []
+- ['exit status 0, expected 5 (link)',
+-  "diagnostic 'N05Atomic.entry is refused: primop atomically# is not supported' "
+-  'not in the output',
+-  "output directory holds ['program.jar']"] : ghc-jvm-frontend: wrote 1 documents: N05Atomic
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule2: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule4: top-level string literal (Addr#) is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule3: field of GHC.Internal.Types.TrNameS representation addr is not supported
+ghc-jvm-compiler: N05Atomic: refused N05Atomic.$trModule1: field of GHC.Internal.Types.TrNameS representation addr is not supported
+
+
+----------------------------------------------------------------------
+Ran 1 test in 86.224s
+
+FAILED (failures=2)
+make: *** [Makefile:373: goal0005-negative] Error 1
