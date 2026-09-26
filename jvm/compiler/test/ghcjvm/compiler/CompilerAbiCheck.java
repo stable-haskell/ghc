@@ -19,7 +19,16 @@ import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.FiberState;
+import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
+import ghcjvm.rts.Linker;
+import ghcjvm.rts.MVar;
+import ghcjvm.rts.Scheduler;
+import ghcjvm.rts.Stop;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
@@ -82,6 +91,7 @@ public final class CompilerAbiCheck {
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
+    mVarBlockingNonTailResume();
     return FAILURES.size();
   }
 
@@ -164,31 +174,25 @@ public final class CompilerAbiCheck {
           fromPrimops.add(n);
         }
       }
-      check("AR-6 names gate: file ⊆ Primops (count)",
-          fromFile.size() <= fromPrimops.size() && fromSpecs.size() == fromFile.size(),
+      check("AR-6 names gate: count",
+          fromFile.size() == fromPrimops.size() && fromSpecs.size() == fromFile.size(),
           "file=" + fromFile.size() + " primops=" + fromPrimops.size()
               + " specs=" + fromSpecs.size());
-      // Family tips may add Specs before governor serialises primops/** (STATUS §4).
-      // Exact equality is restored at integrate; until then require file ⊆ Primops
-      // and that the debt is exactly the W1.17 MVar family (8 names).
       TreeSet<String> onlyFile = new TreeSet<>(fromFile);
       onlyFile.removeAll(fromPrimops);
       TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
       onlyPrimops.removeAll(fromFile);
-      check("AR-6 names gate: no file-only names",
-          onlyFile.isEmpty(),
-          "only-file=" + onlyFile);
-      Set<String> mvarDebt = Set.of(
-          "newMVar#", "takeMVar#", "tryTakeMVar#", "putMVar#",
-          "tryPutMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#");
-      check("AR-6 names gate: Primops-only debt is W1.17 MVar (or empty)",
-          onlyPrimops.isEmpty() || onlyPrimops.equals(mvarDebt),
-          "only-primops=" + onlyPrimops);
+      check("AR-6 names gate: names == Primops.names()",
+          onlyFile.isEmpty() && onlyPrimops.isEmpty(),
+          "only-file=" + onlyFile + " only-primops=" + onlyPrimops);
       check("AR-6 names gate: names == specs keys",
           fromFile.equals(fromSpecs.keySet()),
           "names/specs key mismatch");
       List<String> arityMismatches = new ArrayList<>();
-      for (String n : fromFile) {
+      // Include every Primops row (MVar family too). Rows not yet serialised into
+      // implemented-specs.tsv are skipped here; mVarFamilyMatchesTable covers them
+      // against table.jsonl until the governor writes primops/** at integrate.
+      for (String n : fromPrimops) {
         int[] want = fromSpecs.get(n);
         if (want == null) {
           continue;
@@ -1405,6 +1409,68 @@ public final class CompilerAbiCheck {
       check("LR-1: VA→VB.f prints 42", last.equals("42"), out);
     } catch (Throwable t) {
       check("LR-1: VA→VB.f void-result compile+link+run", false, t.toString());
+    }
+  }
+
+  /**
+   * MV17-1: blocked {@code takeMVar#} in non-tail position must resume the
+   * continuation ({@code n +# 100#} → 105 for n=5), not return the payload / stale n.
+   * Compiles the committed JSTG fixture; a second registered fiber puts to wake.
+   */
+  private static void mVarBlockingNonTailResume() {
+    try {
+      Path src = Path.of(
+          "oracle/0000/evidence/2026-09-26-w1.17-mvar-fix/block-cont/MVarBlockCont.jstg.json");
+      if (!Files.isRegularFile(src)) {
+        check("MV17-1: BlockCont JSTG fixture present", false, src.toAbsolutePath().toString());
+        return;
+      }
+      Path dir = Files.createTempDirectory("ghc-jvm-mv17-block-");
+      Path jstg = dir.resolve("MVarBlockCont.jstg.json");
+      Files.copy(src, jstg);
+      Map<String, byte[]> entries = Main.compile(List.of(jstg));
+      Path jar = dir.resolve("block.jar");
+      Main.writeJar(jar, entries);
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+        java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+        while (en.hasMoreElements()) {
+          java.util.jar.JarEntry e = en.nextElement();
+          if (!e.isDirectory()) {
+            try (InputStream in = jf.getInputStream(e)) {
+              jarFiles.put(e.getName(), in.readAllBytes());
+            }
+          }
+        }
+      }
+      Info entry = new Linker(jarFiles)
+          .link("MVarBlockCont", "entry", 1, List.of("int"), List.of("int"));
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(0, 1)) {
+        check("MV17-1: reserve Stop", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 5;
+      f.next = entry;
+      int first = Dispatcher.run(f);
+      check("MV17-1: first run BLOCKs", first == Abi.BLOCK, "status=" + first);
+      check("MV17-1: blocked on MVar", f.blockedOn instanceof MVar, "on=" + f.blockedOn);
+      MVar m = (MVar) f.blockedOn;
+      Fiber putter = sched.newFiber(0);
+      putter.r[1] = new Object(); // payload ignored; continuation uses free n
+      putter.next = ghcjvm.rts.ContinueResume.frame();
+      int putSt = m.put(putter);
+      check("MV17-1: put wakes (CONTINUE)", putSt == Abi.CONTINUE, "st=" + putSt);
+      sched.caps.get(0).drainInbox();
+      check("MV17-1: fiber READY after drain", f.state == FiberState.READY, "state=" + f.state);
+      int second = Dispatcher.run(f);
+      check("MV17-1: resume DONE", second == Abi.DONE, "status=" + second + " fault=" + f.faultMessage());
+      check("MV17-1: w[0]=105 (n+#100# after wake)", f.w[0] == 105,
+          "w0=" + f.w[0] + " (parent tip returned 5)");
+    } catch (Throwable t) {
+      check("MV17-1: BlockCont compile+park+wake+resume", false, t.toString());
     }
   }
 }
