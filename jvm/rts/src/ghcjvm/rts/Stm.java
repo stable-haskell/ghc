@@ -15,9 +15,69 @@ import java.util.function.Function;
 public final class Stm {
   private Stm() {}
 
+  /** Production / compiled path: mutable trace sink (may stay empty). */
+  public static TVar newTVar(Object initial) {
+    return new TVar(initial, new java.util.ArrayList<>());
+  }
+
   public static TVar newTVar(Object initial, List<String> trace) {
     trace.add("stm-new");
     return new TVar(initial, trace);
+  }
+
+  /** {@code readTVarIO#}: acquire-read without a transaction. */
+  public static Object readTVarIO(TVar tv) {
+    return tv.readRaw();
+  }
+
+  /** {@code readTVar#} against {@link Fiber#currentTxn}. */
+  public static Object readTVar(Fiber fiber, TVar tv) {
+    StmTxn txn = fiber.currentTxn;
+    if (txn == null) {
+      throw new IllegalStateException("readTVar# outside atomically#");
+    }
+    return txn.read(tv);
+  }
+
+  /** {@code writeTVar#} against {@link Fiber#currentTxn}. */
+  public static void writeTVar(Fiber fiber, TVar tv, Object value) {
+    StmTxn txn = fiber.currentTxn;
+    if (txn == null) {
+      throw new IllegalStateException("writeTVar# outside atomically#");
+    }
+    txn.write(tv, value);
+  }
+
+  /** {@code retry#}: mark txn and raise {@link HsException#STM_RETRY}. */
+  public static int retry(Fiber fiber) {
+    StmTxn txn = fiber.currentTxn;
+    if (txn != null) {
+      txn.requestRetry();
+    }
+    return fiber.raise(new HsException(HsException.STM_RETRY, null));
+  }
+
+  /**
+   * Enter a saturated STM action (thunk / zero-arity PAP / bare {@link Info}),
+   * matching Codegen {@code enterNullary}.
+   */
+  public static int enterNullaryAction(Fiber f, Object action) {
+    if (action instanceof Thunk) {
+      f.r[0] = action;
+      return Abi.ENTER;
+    }
+    if (action instanceof Pap pap) {
+      if (pap.arityLeft != 0) {
+        return f.fault("STM action PAP is not saturated");
+      }
+      f.next = pap.fun;
+      return Abi.CONTINUE;
+    }
+    if (action instanceof Info info) {
+      f.next = info;
+      return Abi.CONTINUE;
+    }
+    return f.fault("STM action is not a function value");
   }
 
   /**

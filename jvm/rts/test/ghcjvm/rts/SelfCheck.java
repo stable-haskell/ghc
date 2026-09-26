@@ -198,6 +198,18 @@ public final class SelfCheck {
     check("loader: Goal 0007/0011 frames are on the runtime allowlist", framesOk, bad.toString());
     String mutVar = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts.MutVar")));
     check("loader: MutVar is on the runtime allowlist", mutVar == null, String.valueOf(mutVar));
+    boolean stmOk = true;
+    StringBuilder stmBad = new StringBuilder();
+    for (String cn : new String[] {
+        "Stm", "TVar", "StmTxn", "AtomicallyFrame", "CatchRetryFrame", "ContinueResume"
+    }) {
+      String rej = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts." + cn)));
+      if (rej != null) {
+        stmOk = false;
+        stmBad.append(cn).append('=').append(rej).append(';');
+      }
+    }
+    check("loader: W1.4 STM classes are on the runtime allowlist", stmOk, stmBad.toString());
   }
 
   private static boolean refused(String text) {

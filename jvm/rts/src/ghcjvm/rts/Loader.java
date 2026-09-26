@@ -60,7 +60,15 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ByteArray",
       "ghcjvm/rts/ByteArrayOps",
       "ghcjvm/rts/MutVar",
+<<<<<<< HEAD
       "ghcjvm/rts/MVar",
+=======
+      "ghcjvm/rts/Stm",
+      "ghcjvm/rts/TVar",
+      "ghcjvm/rts/StmTxn",
+      "ghcjvm/rts/AtomicallyFrame",
+      "ghcjvm/rts/CatchRetryFrame",
+>>>>>>> 5fc8c37e (W1.4: STM RTS SPI — currentTxn, frames, Loader allowlist.)
       "ghcjvm/rts/ContinueResume");
 
   /** A generated class that failed a check. */

@@ -17,6 +17,12 @@ public final class HsException {
    * blocked-indefinitely class exception.
    */
   public static final String RESOURCE_CLOSED = "resourceClosed";
+  /**
+   * STM {@code retry#} control transfer (W1.4). Not a Haskell user exception:
+   * {@link CatchFrame} propagates it; {@link AtomicallyFrame} /
+   * {@link CatchRetryFrame} handle it.
+   */
+  public static final String STM_RETRY = "stmRetry";
 
   private final String tag;
   private final Object payload;

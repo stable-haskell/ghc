@@ -35,6 +35,12 @@ public final class CatchFrame extends Code {
   @Override
   public int unwind(Fiber f) {
     f.popR();
+    // STM retry is not a user exception — propagate past catch# (W1.4).
+    if (f.raised != null && HsException.STM_RETRY.equals(f.raised.tag())) {
+      f.popR(); // handler
+      f.mask = (int) f.popW();
+      return Abi.RAISE;
+    }
     Info handler = (Info) f.popR();
     f.mask = (int) f.popW();
     f.r[0] = f.raised;

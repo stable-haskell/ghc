@@ -114,6 +114,13 @@ public final class Fiber implements Stack {
   public java.util.ArrayList<StmTxn.StmWatch> stmWatchTokens;
 
   /**
+   * Current STM transaction for compiled primops (W1.4). Null outside
+   * {@code atomically#} / nested {@code catchRetry#} children. Harness
+   * {@link Stm} still passes {@link StmTxn} explicitly.
+   */
+  public StmTxn currentTxn;
+
+  /**
    * Body to re-run after an STM retry wake (H7). Cleared on commit/abort/cancel.
    * Harness-level resume; Haskell UPDATE-frame STM is a later primop goal.
    */
