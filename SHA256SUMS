@@ -815,9 +815,9 @@ efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73  jvm/rts/src/gh
 cb8d18c552598f9d630d6e872e38d75a8e5dcea554955e3f47053bca28e5d9cf  jvm/rts/src/ghcjvm/rts/Stack.java
 3d2ad24a23ec3e05bb0ee7e16b35c42e424a6f6b41715de62c64a41af149677b  jvm/rts/src/ghcjvm/rts/StackCapture.java
 78f9dd7eced54341b2341e21ad13e05fa6e891dcd64d31a5d9fae5bd33d8dcea  jvm/rts/src/ghcjvm/rts/Stm.java
-c2d17437c3e2f58e895921dc5e64d54ef21296fb1ed7329e173d8cdff4f9a920  jvm/rts/src/ghcjvm/rts/StmTxn.java
+9e0ee4612d100b9dab955002f324807d376c4775c57b42ed7fa6c67eb6bbb783  jvm/rts/src/ghcjvm/rts/StmTxn.java
 99e4c99e432f5a670fc5af345db1f38c9a164320b3906f709604b0fa5bd1dc44  jvm/rts/src/ghcjvm/rts/Stop.java
-2b04b42ca4caf88804841d41b584ce143adbef0492d8e8f1926bc2c8ce6174b1  jvm/rts/src/ghcjvm/rts/TVar.java
+f3f5396da9327ee9480d7dc355ebb612dad3025c263eb4f74756a17185e15c13  jvm/rts/src/ghcjvm/rts/TVar.java
 fbf8296f6e61cf790fdf0fd5f6152803d821c7c44015c33eaad3b163ff1607c8  jvm/rts/src/ghcjvm/rts/Thunk.java
 8b8b998cda6b549cfa1659f2ec9ac59811c3f4dbcfd9fb902bb022d9ba87fe92  jvm/rts/src/ghcjvm/rts/ThunkUpdate.java
 c1f40cad3f6e77929798c571ff6191e2314928de7adcd98e83b854174b8a8c84  jvm/rts/src/ghcjvm/rts/TimerService.java
@@ -843,7 +843,7 @@ c373abb5d0b88ff118f19762326e419bff676409c0ed2510151208b2ed806f6e  jvm/rts/test/g
 0b5c13331198e8f4fd29cfe12d9f2b054c360ef912a18ba3fa05ee4e63c0a18f  jvm/rts/test/ghcjvm/rts/SchedCheck.java
 0046c932b7e9a724328204b615c5a50212c0dd0649804e936349276bff0cd636  jvm/rts/test/ghcjvm/rts/Schedule.java
 38e072c88b39971d3f5f163132c4d9673c6f288a0906146cee95c2a59781f806  jvm/rts/test/ghcjvm/rts/SelfCheck.java
-622fbf50e11dabe190cdb8b3791e0318af9e0567690d3623db01c0619068d7c7  jvm/rts/test/ghcjvm/rts/StmCheck.java
+0dde19badddd8c747747babf46820a8008ddde05cdccd30329b9eca4cc601ce1  jvm/rts/test/ghcjvm/rts/StmCheck.java
 0c36d70d4365d5ee3daaf735ede218bdbaca6a6ed0a6680f887fed506fa1a59a  jvm/rts/test/ghcjvm/rts/StmTraceDump.java
 78b0e7d7be171f19691fcbfe14be87bcb468ee2b5329b481aeabf97fe321d3ae  nix/bootstrap-tools.json
 04e7d5c543d34f805c5f4223cabfe6f8b26c741ed7c439e16e75ed3580360c31  nix/cabal-bootstrap-hackage.nix
@@ -1490,6 +1490,12 @@ be29513dcc3ab54a1ef89bd0985c2f9194a1904d51a79abb5ecaac7ee5a3f7b6  oracle/0000/ev
 be6584da02f30c058b338a8bc2e82a32f4d924027ea86db18dc446fd2d9993b6  oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/mutation-run.log
 6b0fda9ac04b8f7556f47c947dc023af1f0cba219e5f503d3463b1e508dd4c77  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/NOTES.md
 8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt
+76a5ad1d30fbf79d6371c648b257530a83505ad824e91f721571f567d47c13c7  oracle/0000/evidence/2026-09-26-r4-r5-stm/README.md
+42af3be9b70614d111bcadc4a1c4a91e545a088df3cc7e29bad2a3a4a3d13af8  oracle/0000/evidence/2026-09-26-r4-r5-stm/green-r4-lock-order.log
+6bf0070ebf24f4f557570e18b5fd39a8c6ea7651b374031b7ac4e098e7b95240  oracle/0000/evidence/2026-09-26-r4-r5-stm/green-r5-snapshot.log
+4f8392afdd11f42aa41806391f2e6e5920d38f6ef58c74c74c96dd181d1c5d5b  oracle/0000/evidence/2026-09-26-r4-r5-stm/red-r4-lock-order.log
+e4848d96254e080a80af9b04ba57c9f85b8c3008eefb5e911b97b739c1b5c7ca  oracle/0000/evidence/2026-09-26-r4-r5-stm/red-r5-snapshot.log
+86ce75ace41f76e2071c615743f2c517d55c9e64b22ca1129d980f374cb959f2  oracle/0000/evidence/2026-09-26-r4-r5-stm/stm-check-green.log
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json
