@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11354,
+  "file_count": 11360,
   "files": [
     {
       "path": ".envrc",
@@ -8658,6 +8658,36 @@
       "path": "oracle/0000/evidence/2026-09-26-w1.17-mvar/validate.log",
       "bytes": 18,
       "sha256": "a8e5f3ebe4d4bdc1f49019e639dc3f358bffdd58a001c113b4dd84dadedcc276"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/CompilerAbiCheck.log",
+      "bytes": 19483,
+      "sha256": "3054f9434eff20f50802d524615be0ca5e3e58a67d6b1ba4d78197a5b05a90e7"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/README.md",
+      "bytes": 1135,
+      "sha256": "78ad855162a9b03d1e6072fc5ceec44d9c653963349b607ccf066bae951d5d42"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/check-jvm-mvar.log",
+      "bytes": 8336,
+      "sha256": "6ba44256b02de203cabb77f49754d9a123faa6fe7d894bbc20e6ec427e25d491"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/check-primops.log",
+      "bytes": 186,
+      "sha256": "e2d011647f1528a38a76c44e6c0906ff76ad39eb1a28ecb265b4a3352d730f62"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/normative-freeze.log",
+      "bytes": 102,
+      "sha256": "4e021d7f96e6eac31fb17b93dc383dc118c8843e375054819ae2700fbc7bb5be"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.17-spec-union-integrate/rts-iface-check.log",
+      "bytes": 19439,
+      "sha256": "f8db0d056ce688f3a385c212b8eb5895a13573ee7808de3900ab43d59fe86e97"
     },
     {
       "path": "oracle/0000/evidence/2026-09-26-w1.6-ab-fix/MODULE-GATE.log",
