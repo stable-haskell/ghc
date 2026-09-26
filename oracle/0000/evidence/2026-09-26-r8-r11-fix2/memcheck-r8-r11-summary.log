@@ -1,0 +1,12 @@
+ok r11-unpin-keeps-writes
+ok r11-migrate-then-unpin
+ok r11-shrink-pin-grow-same
+ok r11-shrink-pin-grow-write
+ok r11-shrink-pin-grow-repin
+ok r11-pin-resize-within-cap
+ok r8-01-ba-ops-out-of-int
+ok r8-02-arr-oob-index
+ok r8-02-ba-oob-index
+ok r8-03-arr-neg-size-iae
+ok r8-03-ba-neg-size-iobe
+mem-cases 245

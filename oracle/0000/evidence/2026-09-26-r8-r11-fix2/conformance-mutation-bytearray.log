@@ -1,0 +1,27 @@
+### conformance-mutation bytearray/as-word16-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/as-word16-scaled-off -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/as-word32-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/char-4byte -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/compare-bo-uses-ao -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/compare-ignore-off -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/compare-len-plus1 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/compare-signed -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/double-noop -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/float-noop -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/float-width-2 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/float-width-8 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int-be-sym -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int-width-4-sym -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int-width-4 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int16-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int16-width-1 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/int32-width-2 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word-be-sym -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word-width-4-sym -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word-width-4 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word16-width-1 -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word64-be-sym -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation bytearray/word64-be -> rc=1 same=12 DIFFERENT=2 RED-ok
+conformance-mutation-check: 26 mutants RED-ok

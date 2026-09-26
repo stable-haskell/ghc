@@ -1,0 +1,2 @@
+### conformance-mutation bytearray/compare-signed -> rc=1 same=12 DIFFERENT=2 RED-ok
+conformance-mutation-check: 1 mutants RED-ok
