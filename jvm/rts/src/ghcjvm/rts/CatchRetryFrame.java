@@ -47,7 +47,7 @@ public final class CatchRetryFrame extends Code {
     f.popW(); // phase
     StmTxn outer = (StmTxn) f.popR();
     f.popR(); // right
-    f.popR(); // leftTxn
+    f.popR(); // leftTxn (reads already merged on phase-0→1 if phase was 1)
     StmTxn child = f.currentTxn;
     if (outer == null || child == null) {
       return f.fault("catchRetry return without txn");
@@ -70,6 +70,8 @@ public final class CatchRetryFrame extends Code {
     }
     f.raised = null;
     if (phase == 0) {
+      // ST4-4: retain left-branch reads for outer commit serializability.
+      outer.mergeReads(leftTxn);
       StmTxn rightTxn = outer.beginOrElse();
       f.currentTxn = rightTxn;
       if (!f.reserve(2, 4)) {
@@ -83,6 +85,7 @@ public final class CatchRetryFrame extends Code {
       return Stm.enterNullaryAction(f, right);
     }
     StmTxn rightTxn = f.currentTxn;
+    // Left reads were merged on the phase-0→1 switch; merge again is idempotent.
     outer.mergeReads(leftTxn);
     if (rightTxn != null) {
       outer.mergeReads(rightTxn);

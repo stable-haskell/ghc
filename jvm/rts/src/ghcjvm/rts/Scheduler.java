@@ -617,7 +617,9 @@ public final class Scheduler implements Waker {
       }
       return true;
     }
-    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+    if (resumed == StmTxn.Outcome.COMMITTED
+        || resumed == StmTxn.Outcome.ABORTED
+        || resumed == StmTxn.Outcome.CONFLICT) {
       if (!ready(f)) {
         synchronized (RtsLock.LOCK) {
           trace.add("ready-refuse-stm " + f.id);
@@ -671,7 +673,9 @@ public final class Scheduler implements Waker {
         }
         return true;
       }
-      if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+      if (resumed == StmTxn.Outcome.COMMITTED
+          || resumed == StmTxn.Outcome.ABORTED
+          || resumed == StmTxn.Outcome.CONFLICT) {
         if (!ready(f)) {
           synchronized (RtsLock.LOCK) {
             trace.add("ready-refuse-stm " + f.id);

@@ -51,6 +51,25 @@ public final class AsyncUnwind {
         }
         continue;
       }
+      // ST4-8: abort in-flight STM and restore outer txn before packaging.
+      if (top == AtomicallyFrame.frame()) {
+        f.popR(); // Info
+        f.popR(); // action
+        StmTxn parent = (StmTxn) f.popR();
+        Stm.cancel(f);
+        f.currentTxn = parent;
+        continue;
+      }
+      if (top == CatchRetryFrame.frame()) {
+        f.popR(); // Info
+        f.popW(); // phase
+        StmTxn outer = (StmTxn) f.popR();
+        f.popR(); // right
+        f.popR(); // leftTxn
+        Stm.cancel(f);
+        f.currentTxn = outer;
+        continue;
+      }
       accum.add(f.snapAndPop(top));
     }
     f.deliveringAsync = false;

@@ -180,4 +180,18 @@ public final class Pap {
     f.next = sat.fun();
     return Abi.CONTINUE;
   }
+
+  /**
+   * Enter a PAP that already has {@code arityLeft == 0} (free-var env only).
+   * Loads {@link #words}/{@link #refs} then continues at {@link #fun} (ST4-2).
+   */
+  public static int enterSaturated(Fiber f, Pap pap) {
+    if (pap == null) {
+      return f.fault("enterSaturated of null PAP");
+    }
+    if (pap.arityLeft != 0) {
+      return f.fault("PAP is not saturated");
+    }
+    return enter(f, new Saturated(pap.fun, pap.words, pap.refs));
+  }
 }

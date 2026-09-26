@@ -65,6 +65,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/TVar",
       "ghcjvm/rts/StmTxn",
       "ghcjvm/rts/AtomicallyFrame",
+      "ghcjvm/rts/AtomicallyResume",
       "ghcjvm/rts/CatchRetryFrame",
       "ghcjvm/rts/ContinueResume");
 

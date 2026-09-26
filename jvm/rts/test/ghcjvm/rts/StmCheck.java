@@ -50,11 +50,14 @@ public final class StmCheck {
     remediationAsyncCancelPath();
     remediationStmResume();
     remediationMultiTVarAtomic();
+    st4FrameRegressions();
     r4LockOrderUniqueId();
     r5SnapshotRecheck();
     stmDeterministic();
     stmOrElse();
+    stmOrElseLeftReadsRetained();
     stmAsyncCancel();
+    stmAsyncClearsTxn();
     stmRandomized();
     sparks();
     timersVirtual();
@@ -407,6 +410,174 @@ public final class StmCheck {
           txn.write(tv, v ^ 0x5a);
         });
     return List.copyOf(t);
+  }
+
+  /**
+   * ST4-1 / ST4-3: AtomicallyFrame parks with frame kept; wake re-runs; H3 conflict
+   * re-enters (not USER). ST4-validation: stale read set aborts commit.
+   */
+  private static void st4FrameRegressions() {
+    // ST4-1: block on retry, wake, re-enter action under AtomicallyResume.
+    {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      f.pushInfo(Stop.frame(0, 1));
+      TVar tv = Stm.newTVar(0, t);
+      int[] enters = {0};
+      Info[] action = new Info[1];
+      Code body =
+          new Code() {
+            @Override
+            public int run(int label, Fiber fib) {
+              enters[0]++;
+              Object v = Stm.readTVar(fib, tv);
+              if (Integer.valueOf(0).equals(v)) {
+                return Stm.retry(fib);
+              }
+              fib.r[0] = v;
+              return Abi.RETURN;
+            }
+
+            @Override
+            public Info info(int label) {
+              return action[0];
+            }
+          };
+      action[0] = Info.block(body, 0, Abi.FUNCTION, "<st4-1-txn>", 0, 0, 0, 0);
+      check("st4-1: push", AtomicallyFrame.push(f, action[0]), "");
+      f.next = action[0];
+      int first = Dispatcher.run(f);
+      check("st4-1: first BLOCK", first == Abi.BLOCK, "st=" + first);
+      check("st4-1: blocked on TVar", f.blockedOn == tv, "on=" + f.blockedOn);
+      check(
+          "st4-1: resume is AtomicallyResume",
+          AtomicallyResume.isAtomicallyResume(f.next),
+          "next=" + (f.next == null ? "null" : f.next.name));
+      check("st4-1: frame still on stack", f.topInfo() == AtomicallyFrame.frame(), "");
+      Fiber w = s.newFiber(0);
+      Stm.atomically(w, t, txn -> txn.write(tv, 42));
+      s.caps.get(0).drainInbox();
+      check("st4-1: woke", f.blockedOn == null && f.state == FiberState.READY, "state=" + f.state);
+      int second = Dispatcher.run(f);
+      check(
+          "st4-1: resume DONE",
+          second == Abi.DONE,
+          "st=" + second + " fault=" + f.faultMessage());
+      check("st4-1: re-entered", enters[0] >= 2, "enters=" + enters[0]);
+      check("st4-1: r[0]=42", Integer.valueOf(42).equals(f.r[0]), "r0=" + f.r[0]);
+    }
+
+    // ST4-3: conflicting write before park → CONFLICT reenter, not USER raise.
+    {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      f.pushInfo(Stop.frame(0, 0));
+      TVar tv = Stm.newTVar(0, t);
+      Info[] action = new Info[1];
+      Code body =
+          new Code() {
+            @Override
+            public int run(int label, Fiber fib) {
+              return Abi.RETURN;
+            }
+
+            @Override
+            public Info info(int label) {
+              return action[0];
+            }
+          };
+      action[0] = Info.block(body, 0, Abi.FUNCTION, "<st4-3-txn>", 0, 0, 0, 0);
+      check("st4-3: push", AtomicallyFrame.push(f, action[0]), "");
+      Stm.readTVar(f, tv);
+      Fiber w = s.newFiber(0);
+      Stm.atomically(w, t, txn -> txn.write(tv, 1));
+      f.raised = new HsException(HsException.STM_RETRY, null);
+      int st = AtomicallyFrame.frame().code.unwind(f);
+      check("st4-3: not USER raise", st != Abi.RAISE, "st=" + st + " raised=" + f.raised);
+      check(
+          "st4-3: reenter CONTINUE",
+          st == Abi.CONTINUE,
+          "st=" + st);
+      check("st4-3: fresh txn", f.currentTxn != null, "");
+      check(
+          "st4-3: raised cleared",
+          f.raised == null,
+          "raised=" + (f.raised == null ? "null" : f.raised.tag()));
+    }
+
+    // skip-validation kill: stale snapshot must ABORT (ST4-6).
+    {
+      List<String> t = new ArrayList<>();
+      Scheduler s = new Scheduler(1);
+      Fiber f = s.newFiber(0);
+      TVar tv = Stm.newTVar(0, t);
+      TVar.Snapshot snap = tv.snapshot();
+      StmTxn txn = new StmTxn(t);
+      txn.recordRead(tv, snap);
+      List<TVar.Watch> deferred = new ArrayList<>();
+      synchronized (tv.commitLock) {
+        check("st4-val: bump", tv.applyWriteLocked(snap.version, 9, deferred), "");
+      }
+      StmTxn.Outcome out = txn.finish(f, false);
+      check("st4-val: stale read ABORT", out == StmTxn.Outcome.ABORTED, "out=" + out);
+    }
+  }
+
+  /** ST4-4: orElse left reads must invalidate outer commit when those TVars change. */
+  private static void stmOrElseLeftReadsRetained() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    TVar a = Stm.newTVar(0, t);
+    StmTxn outer = new StmTxn(t);
+    f.currentTxn = outer;
+    StmTxn left = outer.beginOrElse();
+    left.read(a);
+    left.requestRetry();
+    // Phase-0→1 switch (CatchRetryFrame / Stm.orElse).
+    outer.mergeReads(left);
+    StmTxn right = outer.beginOrElse();
+    outer.mergeChild(right);
+    List<TVar.Watch> deferred = new ArrayList<>();
+    TVar.Snapshot snap = a.snapshot();
+    synchronized (a.commitLock) {
+      check("st4-4: bump A", a.applyWriteLocked(snap.version, 1, deferred), "");
+    }
+    StmTxn.Outcome out = outer.finish(f, false);
+    check("st4-4: outer ABORT after left-read change", out == StmTxn.Outcome.ABORTED, "out=" + out);
+    f.currentTxn = null;
+  }
+
+  /** ST4-8: async unwind through AtomicallyFrame clears currentTxn. */
+  private static void stmAsyncClearsTxn() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    Fiber f = s.newFiber(0);
+    f.pushInfo(Stop.frame(0, 0));
+    Info[] action = new Info[1];
+    Code body =
+        new Code() {
+          @Override
+          public int run(int label, Fiber fib) {
+            return Abi.RETURN;
+          }
+
+          @Override
+          public Info info(int label) {
+            return action[0];
+          }
+        };
+    action[0] = Info.block(body, 0, Abi.FUNCTION, "<st4-8-txn>", 0, 0, 0, 0);
+    check("st4-8: push", AtomicallyFrame.push(f, action[0]), "");
+    check("st4-8: txn live", f.currentTxn != null, "");
+    f.raised = new HsException(HsException.USER, "async");
+    f.deliveringAsync = true;
+    int st = AsyncUnwind.run(f);
+    check("st4-8: unwind progressed", st == Abi.DONE || st == Abi.RAISE || f.currentTxn == null,
+        "st=" + st);
+    check("st4-8: currentTxn cleared", f.currentTxn == null, "txn=" + f.currentTxn);
   }
 
   private static void stmOrElse() {

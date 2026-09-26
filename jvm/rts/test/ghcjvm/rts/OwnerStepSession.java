@@ -87,7 +87,9 @@ public final class OwnerStepSession {
       }
       return true;
     }
-    if (resumed == StmTxn.Outcome.COMMITTED || resumed == StmTxn.Outcome.ABORTED) {
+    if (resumed == StmTxn.Outcome.COMMITTED
+        || resumed == StmTxn.Outcome.ABORTED
+        || resumed == StmTxn.Outcome.CONFLICT) {
       scheduler.ready(f);
       return true;
     }

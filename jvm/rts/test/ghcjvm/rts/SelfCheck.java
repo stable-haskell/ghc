@@ -201,7 +201,7 @@ public final class SelfCheck {
     boolean stmOk = true;
     StringBuilder stmBad = new StringBuilder();
     for (String cn : new String[] {
-        "Stm", "TVar", "StmTxn", "AtomicallyFrame", "CatchRetryFrame", "ContinueResume"
+        "Stm", "TVar", "StmTxn", "AtomicallyFrame", "AtomicallyResume", "CatchRetryFrame", "ContinueResume"
     }) {
       String rej = rejection(name, planted(name, false, ClassDesc.of("ghcjvm.rts." + cn)));
       if (rej != null) {

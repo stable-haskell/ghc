@@ -59,7 +59,8 @@ public final class Stm {
 
   /**
    * Enter a saturated STM action (thunk / zero-arity PAP / bare {@link Info}),
-   * matching Codegen {@code enterNullary}.
+   * matching Codegen {@code enterNullary}. Saturated PAPs load captured free
+   * variables via {@link Pap#enterSaturated} (ST4-2).
    */
   public static int enterNullaryAction(Fiber f, Object action) {
     if (action instanceof Thunk) {
@@ -67,11 +68,7 @@ public final class Stm {
       return Abi.ENTER;
     }
     if (action instanceof Pap pap) {
-      if (pap.arityLeft != 0) {
-        return f.fault("STM action PAP is not saturated");
-      }
-      f.next = pap.fun;
-      return Abi.CONTINUE;
+      return Pap.enterSaturated(f, pap);
     }
     if (action instanceof Info info) {
       f.next = info;
@@ -81,26 +78,31 @@ public final class Stm {
   }
 
   /**
-   * Run {@code body} inside a fresh transaction. On conflict, abort and return
-   * {@link StmTxn.Outcome#ABORTED} without parking. On retry, park the fiber and
+   * Run {@code body} inside a fresh transaction. On conflict, abort and re-run
+   * until commit, park, or empty-read abort. On retry, park the fiber and
    * retain {@code body} for {@link #resumeIfPending}.
    */
   public static StmTxn.Outcome atomically(Fiber fiber, List<String> trace, Consumer<StmTxn> body) {
-    StmTxn txn = new StmTxn(trace);
-    try {
-      body.accept(txn);
-    } catch (RetrySignal r) {
-      txn.requestRetry();
+    while (true) {
+      StmTxn txn = new StmTxn(trace);
+      try {
+        body.accept(txn);
+      } catch (RetrySignal r) {
+        txn.requestRetry();
+      }
+      StmTxn.Outcome out = txn.finish(fiber, txn.retryRequested());
+      if (out == StmTxn.Outcome.CONFLICT) {
+        continue;
+      }
+      if (out == StmTxn.Outcome.RETRY) {
+        fiber.stmResumeBody = body;
+        fiber.stmResumeTrace = trace;
+        trace.add("stm-resume-armed");
+      } else {
+        clearResume(fiber);
+      }
+      return out;
     }
-    StmTxn.Outcome out = txn.finish(fiber, txn.retryRequested());
-    if (out == StmTxn.Outcome.RETRY) {
-      fiber.stmResumeBody = body;
-      fiber.stmResumeTrace = trace;
-      trace.add("stm-resume-armed");
-    } else {
-      clearResume(fiber);
-    }
-    return out;
   }
 
   /**
@@ -128,29 +130,37 @@ public final class Stm {
   /** Same as {@link #atomically} but returns a value produced by the body. */
   public static <T> Result<T> atomicallyValue(
       Fiber fiber, List<String> trace, Function<StmTxn, T> body) {
-    StmTxn txn = new StmTxn(trace);
-    T value;
-    try {
-      value = body.apply(txn);
-    } catch (RetrySignal r) {
-      txn.requestRetry();
-      StmTxn.Outcome out = txn.finish(fiber, true);
+    while (true) {
+      StmTxn txn = new StmTxn(trace);
+      T value;
+      try {
+        value = body.apply(txn);
+      } catch (RetrySignal r) {
+        txn.requestRetry();
+        StmTxn.Outcome out = txn.finish(fiber, true);
+        if (out == StmTxn.Outcome.CONFLICT) {
+          continue;
+        }
+        if (out == StmTxn.Outcome.RETRY) {
+          fiber.stmResumeBody = t -> body.apply(t);
+          fiber.stmResumeTrace = trace;
+          trace.add("stm-resume-armed");
+        }
+        return new Result<>(out, null);
+      }
+      StmTxn.Outcome out = txn.finish(fiber, txn.retryRequested());
+      if (out == StmTxn.Outcome.CONFLICT) {
+        continue;
+      }
       if (out == StmTxn.Outcome.RETRY) {
         fiber.stmResumeBody = t -> body.apply(t);
         fiber.stmResumeTrace = trace;
         trace.add("stm-resume-armed");
+      } else {
+        clearResume(fiber);
       }
-      return new Result<>(out, null);
+      return new Result<>(out, out == StmTxn.Outcome.COMMITTED ? value : null);
     }
-    StmTxn.Outcome out = txn.finish(fiber, txn.retryRequested());
-    if (out == StmTxn.Outcome.RETRY) {
-      fiber.stmResumeBody = t -> body.apply(t);
-      fiber.stmResumeTrace = trace;
-      trace.add("stm-resume-armed");
-    } else {
-      clearResume(fiber);
-    }
-    return new Result<>(out, out == StmTxn.Outcome.COMMITTED ? value : null);
   }
 
   public static StmTxn.Outcome orElse(
@@ -169,6 +179,8 @@ public final class Stm {
       return out;
     }
     trace.add("stm-orelse");
+    // ST4-4: left-branch reads must validate on the outer commit.
+    outer.mergeReads(l);
     StmTxn rTxn = outer.beginOrElse();
     try {
       right.accept(rTxn);
@@ -181,7 +193,6 @@ public final class Stm {
       clearResume(fiber);
       return out;
     }
-    outer.mergeReads(l);
     outer.mergeReads(rTxn);
     outer.requestRetry();
     StmTxn.Outcome out = outer.finish(fiber, true);

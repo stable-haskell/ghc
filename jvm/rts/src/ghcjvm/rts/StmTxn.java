@@ -20,7 +20,13 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class StmTxn {
   public enum Outcome {
     COMMITTED,
+    /** Empty-read-set retry (M9) or commit validation failure. */
     ABORTED,
+    /**
+     * Read-set changed before retry watches were registered (H3). Callers must
+     * re-run the transaction body (ST4-3); not a USER exception.
+     */
+    CONFLICT,
     RETRY
   }
 
@@ -167,11 +173,11 @@ public final class StmTxn {
 
   private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked, int i) {
     if (i == locked.size()) {
-      // H3: revalidate before watch registration
+      // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
           trace.add("stm-abort");
-          return Outcome.ABORTED;
+          return Outcome.CONFLICT;
         }
       }
       long token = NEXT_TOKEN.getAndIncrement();

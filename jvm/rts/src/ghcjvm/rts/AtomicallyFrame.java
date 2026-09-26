@@ -5,8 +5,12 @@ import java.util.ArrayList;
 
 /**
  * ATOMICALLY frame (W1.4). On success, validates/commits {@link Fiber#currentTxn}.
- * On {@link HsException#STM_RETRY}, parks or aborts via {@link StmTxn#finish}.
+ * On {@link HsException#STM_RETRY}, parks or re-runs via {@link StmTxn#finish}.
  * Nested under optional continuation / mask frames like {@link MaskFrame}.
+ *
+ * <p>ST4-1: a blocked retry keeps this frame (parent + action) on the Haskell
+ * stack and resumes through {@link AtomicallyResume}, which re-enters
+ * {@code action} under a fresh transaction.
  */
 public final class AtomicallyFrame extends Code {
   private AtomicallyFrame() {}
@@ -49,25 +53,12 @@ public final class AtomicallyFrame extends Code {
       f.currentTxn = parent;
       return Abi.RETURN;
     }
-    if (out == StmTxn.Outcome.ABORTED) {
+    if (out == StmTxn.Outcome.ABORTED || out == StmTxn.Outcome.CONFLICT) {
       // Conflict: re-enter the same action under a fresh transaction.
-      f.currentTxn = new StmTxn(new ArrayList<>());
-      if (!f.reserve(1, 3)) {
-        return f.reserveFailed();
-      }
-      f.pushR(parent);
-      f.pushR(action);
-      f.pushInfo(FRAME);
-      return Stm.enterNullaryAction(f, action);
+      return reenter(f, parent, action);
     }
-    // RETRY: finish already parked watches; restore parent for the outer context.
-    f.currentTxn = parent;
-    f.next = ContinueResume.frame();
-    f.stmResumeBody =
-        t -> {
-          /* harness-shaped; compiled resume re-enters via scheduler + action */
-        };
-    return Abi.BLOCK;
+    // RETRY from finish (retryRequested without raise): keep frame across park.
+    return parkKeepingFrame(f, parent, action);
   }
 
   @Override
@@ -86,21 +77,46 @@ public final class AtomicallyFrame extends Code {
     }
     txn.requestRetry();
     StmTxn.Outcome out = txn.finish(f, true);
-    f.currentTxn = parent;
     if (out == StmTxn.Outcome.RETRY) {
-      f.next = ContinueResume.frame();
-      final Object act = action;
-      final StmTxn p = parent;
-      f.stmResumeBody =
-          t -> {
-            f.currentTxn = p;
-            // Harness path only; compiled wake uses ContinueResume into re-push.
-          };
-      return Abi.BLOCK;
+      return parkKeepingFrame(f, parent, action);
+    }
+    if (out == StmTxn.Outcome.CONFLICT) {
+      // ST4-3: read-set changed before park — re-run, do not raise USER.
+      return reenter(f, parent, action);
     }
     // Empty-read-set abort (M9): surface as a user exception.
+    f.currentTxn = parent;
     f.raised = new HsException(HsException.USER, null);
     return Abi.RAISE;
+  }
+
+  /** Re-push this frame and enter {@code action} under a fresh transaction. */
+  private static int reenter(Fiber f, StmTxn parent, Object action) {
+    f.currentTxn = new StmTxn(new ArrayList<>());
+    if (!f.reserve(1, 3)) {
+      return f.reserveFailed();
+    }
+    f.pushR(parent);
+    f.pushR(action);
+    f.pushInfo(FRAME);
+    return Stm.enterNullaryAction(f, action);
+  }
+
+  /**
+   * ST4-1: re-push parent/action/frame, clear harness resume, and install
+   * {@link AtomicallyResume} so wake re-runs the transaction from scratch.
+   */
+  private static int parkKeepingFrame(Fiber f, StmTxn parent, Object action) {
+    Stm.clearResume(f);
+    f.currentTxn = parent;
+    if (!f.reserve(1, 3)) {
+      return f.reserveFailed();
+    }
+    f.pushR(parent);
+    f.pushR(action);
+    f.pushInfo(FRAME);
+    f.next = AtomicallyResume.frame();
+    return Abi.BLOCK;
   }
 
   @Override
