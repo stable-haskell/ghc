@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/StmTxn.java
++++ b/jvm/rts/src/ghcjvm/rts/StmTxn.java
+@@ -75,7 +75,7 @@
+       reads.put(tv, tv.snapshot());
+       readOrder.add(tv);
+     }
+-    writes.put(tv, value);
++    // MUTANT: skip TVar write log — commit leaves the cell unchanged.
+   }
+ 
+   public void requestRetry() {
