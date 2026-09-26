@@ -81,6 +81,10 @@ final class Codegen {
   static final ClassDesc CD_APPLY = ClassDesc.of("ghcjvm.rts.Apply");
   static final ClassDesc CD_APPLY_FRAME = ClassDesc.of("ghcjvm.rts.ApplyFrame");
   static final ClassDesc CD_CATCH_FRAME = ClassDesc.of("ghcjvm.rts.CatchFrame");
+  static final ClassDesc CD_CONTINUE_RESUME = ClassDesc.of("ghcjvm.rts.ContinueResume");
+  static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  static final MethodTypeDesc MT_CONTINUE_FRAME = MethodTypeDesc.of(CD_INFO);
+  static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_MASK_FRAME = ClassDesc.of("ghcjvm.rts.MaskFrame");
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
@@ -1501,6 +1505,14 @@ final class Codegen {
       emitMask(op, k, m, Abi.UNMASKED);
       return;
     }
+    // MV17-1 / RC-2: blocking MVar primops in non-tail position must push a
+    // return frame before the RTS call (same pattern as emitCatch).
+    if ("takeMVar#".equals(op.op().name())
+        || "readMVar#".equals(op.op().name())
+        || "putMVar#".equals(op.op().name())) {
+      emitMVarBlocking(op, k, m);
+      return;
+    }
     int[] argSlots = new int[spec.argSlots()];
     int ai = 0;
     for (int i = 0; i < args.size(); i++) {
@@ -1571,42 +1583,7 @@ final class Codegen {
     int popCatch = catchPopFrame();
 
     // Non-tail: push the real continuation frame first (results come from IO registers).
-    if (!(k instanceof Tail)) {
-      List<Ident> saved = List.copyOf(freeCont(k, m));
-      List<Rep> results = valueReps(k);
-      int returnLabel = returnBlock(k, saved, results, m);
-      int[] savedLanes = laneCountsOfIdents(saved, m);
-      CodeBuilder cb = m.cb;
-      cb.aload(1);
-      cb.ldc(savedLanes[0]);
-      cb.ldc(savedLanes[1] + 1);
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-      Label ok = cb.newLabel();
-      cb.ifne(ok);
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-      cb.ireturn();
-      cb.labelBinding(ok);
-      for (Ident v : saved) {
-        Local l = m.local(v);
-        if (!l.ref()) {
-          cb.aload(1);
-          cb.lload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
-        }
-      }
-      for (Ident v : saved) {
-        Local l = m.local(v);
-        if (l.ref()) {
-          cb.aload(1);
-          cb.aload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-        }
-      }
-      cb.aload(1);
-      infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-    }
+    pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
     // Handler closure under CatchFrame.
@@ -1668,42 +1645,7 @@ final class Codegen {
     }
     ClassLimits.requireMethodCode(owner == null ? op.op().name() : owner.pretty(), 192);
 
-    if (!(k instanceof Tail)) {
-      List<Ident> saved = List.copyOf(freeCont(k, m));
-      List<Rep> results = valueReps(k);
-      int returnLabel = returnBlock(k, saved, results, m);
-      int[] savedLanes = laneCountsOfIdents(saved, m);
-      CodeBuilder cb = m.cb;
-      cb.aload(1);
-      cb.ldc(savedLanes[0]);
-      cb.ldc(savedLanes[1] + 1);
-      cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
-      Label ok = cb.newLabel();
-      cb.ifne(ok);
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
-      cb.ireturn();
-      cb.labelBinding(ok);
-      for (Ident v : saved) {
-        Local l = m.local(v);
-        if (!l.ref()) {
-          cb.aload(1);
-          cb.lload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
-        }
-      }
-      for (Ident v : saved) {
-        Local l = m.local(v);
-        if (l.ref()) {
-          cb.aload(1);
-          cb.aload(l.slot());
-          cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
-        }
-      }
-      cb.aload(1);
-      infoLoad(returnLabel).accept(cb);
-      cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-    }
+    pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
     // MaskFrame.push(f, f.mask); then assign the new mask.
@@ -1723,6 +1665,133 @@ final class Codegen {
     cb.putfield(CD_FIBER, "mask", CD_int);
 
     enterNullary(action.local().slot(), m);
+  }
+
+  /**
+   * MV17-1 / RC-2 / INV-STACK-003: blocking {@code takeMVar#}/{@code readMVar#}/
+   * {@code putMVar#}. Non-tail continuations push a return frame carrying live
+   * free variables before the RTS call; on BLOCK, {@link ghcjvm.rts.ContinueResume}
+   * returns {@link Abi#RETURN} into that frame. On CONTINUE without parking,
+   * return through the same frame (or deliver to {@link Tail}).
+   */
+  private void emitMVarBlocking(OpE op, Cont k, Method m) throws Failure {
+    String name = op.op().name();
+    Primops.Spec spec = Primops.spec(name);
+    List<Arg> args = op.args();
+    ClassLimits.requireMethodCode(owner == null ? name : owner.pretty(), 192);
+
+    boolean isPut = "putMVar#".equals(name);
+    boolean hasValue = !"putMVar#".equals(name); // take/read deliver r[0]
+    Val mvar = argVal(args.get(0), m);
+    if (!mvar.ref() || mvar.local() == null) {
+      throw new Failure(name + " expects an MVar# reference local");
+    }
+    Val putArg = null;
+    if (isPut) {
+      putArg = argVal(args.get(1), m);
+      if (!putArg.ref() || putArg.local() == null) {
+        throw new Failure("putMVar# expects a lifted value local");
+      }
+    }
+
+    boolean nonTail = !(k instanceof Tail);
+    pushReturnFrameIfNeeded(k, m);
+
+    CodeBuilder cb = m.cb;
+    // f.next = ContinueResume.frame()
+    cb.aload(1);
+    cb.invokestatic(CD_CONTINUE_RESUME, "frame", MT_CONTINUE_FRAME);
+    cb.putfield(CD_FIBER, "next", CD_INFO);
+    if (isPut) {
+      cb.aload(1);
+      cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+      cb.iconst_1();
+      cb.aload(putArg.local().slot());
+      cb.aastore();
+    }
+    cb.aload(mvar.local().slot());
+    cb.checkcast(CD_MVAR);
+    cb.aload(1);
+    String method = isPut ? "put" : ("readMVar#".equals(name) ? "read" : "take");
+    cb.invokevirtual(CD_MVAR, method, MT_MVAR_FIBER_I);
+    Label cont = cb.newLabel();
+    cb.dup();
+    cb.ldc(Abi.BLOCK);
+    cb.if_icmpne(cont);
+    cb.ireturn(); // BLOCK — ContinueResume resumes into the return frame (or caller)
+    cb.labelBinding(cont);
+    cb.pop(); // CONTINUE
+
+    if (nonTail) {
+      // Results already in fiber registers (r[0] for take/read). Enter return frame.
+      cb.ldc(Abi.RETURN);
+      cb.ireturn();
+      return;
+    }
+
+    // Tail: deliver into caller registers.
+    List<Val> results = new ArrayList<>();
+    for (int i = 0; i < spec.results(); i++) {
+      if (spec.resultReps().get(i).isVoid()) {
+        continue;
+      }
+      boolean ref = spec.resultIsRef(i);
+      Local r = m.alloc(ref);
+      if (hasValue && ref) {
+        cb.aload(1);
+        cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+        cb.iconst_0();
+        cb.aaload();
+        cb.astore(r.slot());
+      }
+      results.add(new Val(r, null));
+    }
+    deliver(results, k, m);
+  }
+
+  /**
+   * Push a {@link Abi#RETURN_POINT} frame for a non-tail continuation so a later
+   * {@link Abi#RETURN} (including {@link ghcjvm.rts.ContinueResume}) resumes
+   * {@code k} with live free variables restored (shared by catch# / mask* / MVar).
+   */
+  private void pushReturnFrameIfNeeded(Cont k, Method m) throws Failure {
+    if (k instanceof Tail) {
+      return;
+    }
+    List<Ident> saved = List.copyOf(freeCont(k, m));
+    List<Rep> results = valueReps(k);
+    int returnLabel = returnBlock(k, saved, results, m);
+    int[] savedLanes = laneCountsOfIdents(saved, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(savedLanes[0]);
+    cb.ldc(savedLanes[1] + 1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (!l.ref()) {
+        cb.aload(1);
+        cb.lload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushW", MethodTypeDesc.of(CD_void, CD_long));
+      }
+    }
+    for (Ident v : saved) {
+      Local l = m.local(v);
+      if (l.ref()) {
+        cb.aload(1);
+        cb.aload(l.slot());
+        cb.invokevirtual(CD_FIBER, "pushR", MethodTypeDesc.of(CD_void, CD_Object));
+      }
+    }
+    cb.aload(1);
+    infoLoad(returnLabel).accept(cb);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
   /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */

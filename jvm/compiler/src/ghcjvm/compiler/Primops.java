@@ -2173,8 +2173,9 @@ public final class Primops {
    * W1.17 MVar-family Spec rows. Call shapes match {@code table.jsonl} under
    * {@code stg_call_arity}. Blocking paths ({@code takeMVar#}/{@code putMVar#}/
    * {@code readMVar#}) install {@link ghcjvm.rts.ContinueResume} before the RTS
-   * call (RC-2) and {@code ireturn} {@link ghcjvm.rts.Abi#BLOCK} when parked;
-   * CONTINUE copies results from Fiber registers into emitter slots.
+   * call (RC-2). Non-tail continuations are owned by {@code Codegen.emitMVarBlocking},
+   * which pushes a return frame before the call (MV17-1 / INV-STACK-003); emitters
+   * here cover the Spec inventory and tail CONTINUE delivery into result slots.
    */
   private static void registerMVarFamily() {
     // newMVar#: State# → (# State#, MVar# #) — creates EMPTY
