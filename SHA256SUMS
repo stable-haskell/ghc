@@ -1490,6 +1490,7 @@ be29513dcc3ab54a1ef89bd0985c2f9194a1904d51a79abb5ecaac7ee5a3f7b6  oracle/0000/ev
 be6584da02f30c058b338a8bc2e82a32f4d924027ea86db18dc446fd2d9993b6  oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/mutation-run.log
 6b0fda9ac04b8f7556f47c947dc023af1f0cba219e5f503d3463b1e508dd4c77  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/NOTES.md
 8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt
+7c02ece4ca5061bb1f5f1871635e47e8f8e288248a870b39b908127bc5e4e4f7  oracle/0000/evidence/2026-09-26-bare-fiber-audit/README.md
 6db55e2897101b41a4037a1dc2b7ef398fda1bee9e2493fd4344345a823361a0  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/README.md
 036f099ce742665581019e07122de7e0c5aad3c1f77b575cdbed94277d46e8dd  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/o2t4-dual.log
 75f7cb7768e2d9c61af0bd2367805203b05dd59294758fb1bc35e41a179a33a5  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/ownership-check.log

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11133,
+  "file_count": 11134,
   "files": [
     {
       "path": ".envrc",
@@ -7463,6 +7463,11 @@
       "path": "oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt",
       "bytes": 305,
       "sha256": "8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-bare-fiber-audit/README.md",
+      "bytes": 7417,
+      "sha256": "7c02ece4ca5061bb1f5f1871635e47e8f8e288248a870b39b908127bc5e4e4f7"
     },
     {
       "path": "oracle/0000/evidence/2026-09-26-mvar-reg-fiber/README.md",
