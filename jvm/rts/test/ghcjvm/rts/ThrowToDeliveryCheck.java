@@ -40,6 +40,7 @@ public final class ThrowToDeliveryCheck {
     releaseOnLaterRaise(false);
     releaseOnLaterRaise(true);
     miRaisedAtInterruptiblePark();
+    lostSingleRaisesAndReleases();
     do3MiLostLaterFirst();
     miValuePreserved();
     blackHoleMiHold();
@@ -398,7 +399,11 @@ public final class ThrowToDeliveryCheck {
     }
   }
 
-  /** TD-1: masked target raising later releases its sender (owner / foreign). */
+  /**
+   * TD-1 / TF-1: masked target raising later releases its sender (owner / foreign)
+   * while the target is still alive. Handler parks forever so death-drain cannot
+   * hide a missing raise-site release.
+   */
   private static void releaseOnLaterRaise(boolean foreign) {
     Scheduler s = new Scheduler(2);
     if (!foreign) {
@@ -406,7 +411,7 @@ public final class ThrowToDeliveryCheck {
     }
     try {
       AtomicBoolean saw = new AtomicBoolean();
-      TakesException handler = new TakesException(saw);
+      ParksForever handler = new ParksForever(saw, s.trace);
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "rl-h", 0, 0, 0, 0);
       Fiber t = s.newFiber(0);
       CatchFrame.push(t, handler.self, Abi.UNMASKED);
@@ -422,8 +427,9 @@ public final class ThrowToDeliveryCheck {
         s.bindCarrier(0);
         s.caps.get(0).drainInbox();
       }
+      String label = "TD-1 later-" + (foreign ? "foreign" : "owner");
       check(
-          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": blocked while MU",
+          label + ": blocked while MU",
           "blocked".equals(ack) && snd.blockedOn instanceof ThrowToBlocker,
           "ack=" + ack + " snd.blockedOn=" + snd.blockedOn);
       t.mask = Abi.UNMASKED;
@@ -432,14 +438,8 @@ public final class ThrowToDeliveryCheck {
       s.unbindCarrier(0);
       steps(s, 1, 3);
       s.unbindCarrier(1);
-      check(
-          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": handler ran",
-          saw.get(),
-          "saw=" + saw.get());
-      check(
-          "TD-1 later-" + (foreign ? "foreign" : "owner") + ": sender READY",
-          snd.state == FiberState.READY || snd.blockedOn == null,
-          "snd.state=" + snd.state + " blockedOn=" + snd.blockedOn);
+      check(label + ": handler ran", saw.get(), "saw=" + saw.get());
+      assertRaiseSiteRelease(s, label, t, snd);
     } finally {
       try {
         s.unbindCarrier(0);
@@ -454,13 +454,13 @@ public final class ThrowToDeliveryCheck {
     }
   }
 
-  /** TD-1 / check 7: MI raised at interruptible park; sender released. */
+  /** TD-1 / TF-1: MI raised at interruptible park; sender released; target alive. */
   private static void miRaisedAtInterruptiblePark() {
     Scheduler s = new Scheduler(1);
     s.bindCarrier(0);
     try {
       AtomicBoolean saw = new AtomicBoolean();
-      TakesException handler = new TakesException(saw);
+      ParksForever handler = new ParksForever(saw, s.trace);
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "mi-h", 0, 0, 0, 0);
       Fiber t = s.newFiber(0);
       CatchFrame.push(t, handler.self, Abi.MASKED_INTERRUPTIBLE);
@@ -487,13 +487,76 @@ public final class ThrowToDeliveryCheck {
       steps(s, 0, 10);
       check("TD-1 MI-park: ack blocked", "blocked".equals(ack), "ack=" + ack);
       check("TD-1 MI-park: handler ran", saw.get(), "saw=" + saw.get());
-      check(
-          "TD-1 MI-park: sender READY",
-          snd.blockedOn == null,
-          "blockedOn=" + snd.blockedOn);
+      assertRaiseSiteRelease(s, "TD-1 MI-park", t, snd);
     } finally {
       s.unbindCarrier(0);
     }
+  }
+
+  /**
+   * TD-1 / TF-1 LOST-single: UNMASKED + LOST, one sender, no second throwTo.
+   * Raise-site release must deliver while the target stays alive.
+   */
+  private static void lostSingleRaisesAndReleases() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      AtomicBoolean saw = new AtomicBoolean();
+      ParksForever handler = new ParksForever(saw, s.trace);
+      handler.self = Info.block(handler, 0, Abi.FUNCTION, "ls-h", 0, 0, 0, 0);
+      Fiber t = s.newFiber(0);
+      CatchFrame.push(t, handler.self, Abi.UNMASKED);
+      Fiber a = s.newFiber(0);
+      clearRunq(s);
+      t.mask = Abi.UNMASKED;
+      WaitEdge edge =
+          new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "ls", t, 7L);
+      t.next = ContinueResume.frame();
+      t.state = FiberState.RUNNING;
+      Fiber.park(t, new StubLostBlocker(), edge);
+      String ack = s.throwTo(a, t, new HsException(HsException.USER, "L1"));
+      check(
+          "TD-1 LOST-single: ack blocked after LOST defer",
+          "blocked".equals(ack) && a.blockedOn instanceof ThrowToBlocker,
+          "ack=" + ack + " blockedOn=" + a.blockedOn);
+      check(
+          "TD-1 LOST-single: deferred present",
+          t.deferredAsync != null,
+          "deferred=" + t.deferredAsync);
+      s.postToOwner(t, new MessageWakeup(t, edge));
+      s.caps.get(0).drainInbox();
+      clearRunq(s);
+      addRunq(s, t);
+      steps(s, 0, 10);
+      check("TD-1 LOST-single: handler ran", saw.get(), "saw=" + saw.get());
+      assertRaiseSiteRelease(s, "TD-1 LOST-single", t, a);
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /** Raise-site release: delivered ack, sender unblocked, target not DONE. */
+  private static void assertRaiseSiteRelease(Scheduler s, String label, Fiber target, Fiber sender) {
+    boolean delivered =
+        s.trace.stream().anyMatch(line -> line.equals("throwto-ack " + sender.id + " delivered"));
+    boolean dead =
+        s.trace.stream().anyMatch(line -> line.equals("throwto-ack " + sender.id + " dead"));
+    check(
+        label + ": sender released with delivered ack while target alive",
+        delivered
+            && !dead
+            && sender.blockedOn == null
+            && target.state != FiberState.DONE,
+        "delivered="
+            + delivered
+            + " dead="
+            + dead
+            + " snd.state="
+            + sender.state
+            + " blockedOn="
+            + sender.blockedOn
+            + " t.state="
+            + target.state);
   }
 
   /**
@@ -539,17 +602,21 @@ public final class ThrowToDeliveryCheck {
     }
   }
 
-  /** TD-4: MI + LOST on completed take must not raise / must keep V. */
+  /**
+   * TD-4 / TF-2: MI + LOST on completed take must not raise / must keep V; lost-wait
+   * token blocks raise; after unmask, LIFO raises E2 first with V observed before raise.
+   */
   private static void miValuePreserved() {
     Scheduler s = new Scheduler(1);
     s.bindCarrier(0);
     try {
-      AtomicBoolean saw = new AtomicBoolean();
-      TakesException handler = new TakesException(saw);
+      AtomicReferenceEx raisedTag = new AtomicReferenceEx();
+      TakesExceptionTagged handler = new TakesExceptionTagged(raisedTag);
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "miv-h", 0, 0, 0, 0);
       Fiber t = s.newFiber(0);
       CatchFrame.push(t, handler.self, Abi.MASKED_INTERRUPTIBLE);
-      Cont cont = new Cont();
+      AtomicBoolean sawV = new AtomicBoolean();
+      UnmaskAfterValue cont = new UnmaskAfterValue(sawV);
       t.pushInfo(cont.self);
       Fiber s1 = s.newFiber(0);
       Fiber s2 = s.newFiber(0);
@@ -564,13 +631,27 @@ public final class ThrowToDeliveryCheck {
       m.put(putter);
       String a1 = s.throwTo(s1, t, new HsException(HsException.USER, "E1"));
       String a2 = s.throwTo(s2, t, new HsException(HsException.USER, "E2"));
-      steps(s, 0, 10);
+      check(
+          "TD-4 MI-value: lost-wait token set",
+          t.deferredLostToken != null,
+          "deferredLostToken=" + t.deferredLostToken + " a1=" + a1 + " a2=" + a2);
       check(
           "TD-4 MI-value: no raise while on lost wait",
-          !saw.get() && t.raised == null,
-          "saw=" + saw.get() + " raised=" + t.raised + " a1=" + a1 + " a2=" + a2);
+          raisedTag.tag == null && t.raised == null,
+          "tag=" + raisedTag.tag + " raised=" + t.raised);
       check("TD-4 MI-value: V present on taker", "V".equals(t.r[0]), "r0=" + t.r[0]);
       check("TD-4 MI-value: MVar empty after hand-off", !m.isFull(), "full=" + m.isFull());
+      addRunq(s, t);
+      steps(s, 0, 12);
+      check("TD-4 MI-value: V observed before raise", sawV.get(), "sawV=" + sawV.get());
+      check(
+          "TD-4 MI-value: post-unmask E2 first (LIFO)",
+          "E2".equals(raisedTag.tag),
+          "tag=" + raisedTag.tag);
+      check(
+          "TD-4 MI-value: both senders released",
+          s1.blockedOn == null && s2.blockedOn == null,
+          "s1=" + s1.blockedOn + " s2=" + s2.blockedOn);
     } finally {
       s.unbindCarrier(0);
     }
@@ -857,6 +938,64 @@ public final class ThrowToDeliveryCheck {
     @Override
     public int run(int label, Fiber f) {
       return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * TF-2 continuation: observe V, unmask, then CONTINUE so the next poll can
+   * raise the LIFO-front request after the LOST→deferred hop.
+   */
+  private static final class UnmaskAfterValue extends Code {
+    final AtomicBoolean sawV;
+    final Info self = Info.block(this, 0, Abi.RETURN_POINT, "miv-c", 0, 0, 0, 0);
+    private int phase;
+
+    UnmaskAfterValue(AtomicBoolean sawV) {
+      this.sawV = sawV;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (phase == 0) {
+        f.popR();
+        sawV.set("V".equals(f.r[0]));
+        f.mask = Abi.UNMASKED;
+        phase = 1;
+        f.next = self;
+        return Abi.CONTINUE;
+      }
+      f.next = Info.block(new Done(), 0, Abi.FUNCTION, "miv-d", 0, 0, 0, 0);
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** TF-1: handler that parks forever so the target never reaches DONE. */
+  private static final class ParksForever extends Code {
+    final AtomicBoolean saw;
+    final List<String> trace;
+    Info self;
+
+    ParksForever(AtomicBoolean saw, List<String> trace) {
+      this.saw = saw;
+      this.trace = trace;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      saw.set(f.r[0] instanceof HsException);
+      MVar forever = new MVar(trace);
+      f.next = ContinueResume.frame();
+      return forever.take(f);
     }
 
     @Override
