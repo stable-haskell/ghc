@@ -1,0 +1,30 @@
+{
+  "args": "0",
+  "captured_at": "2026-09-26T00:00:00Z",
+  "case": "stm/StmRetryWake",
+  "command": [
+    "ghc",
+    "--make",
+    "-O0",
+    "-threaded",
+    "-outputdir",
+    "out",
+    "-o",
+    "prog",
+    "Main.hs"
+  ],
+  "exit_code": 0,
+  "ghc": "native-oracle",
+  "ghc_numeric_version": "9.14",
+  "level": "-O0",
+  "mode": "capture",
+  "observes": [
+    "value"
+  ],
+  "oracle_mode": "stdout",
+  "owner_goal": "w1.4",
+  "rts": "threaded",
+  "runtime_flags": [],
+  "sha256": "pending-capture",
+  "target": "conformance/stm/StmRetryWake/expected/StmRetryWake-O0.out"
+}

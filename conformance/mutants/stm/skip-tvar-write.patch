@@ -1,6 +1,6 @@
 --- a/jvm/rts/src/ghcjvm/rts/StmTxn.java
 +++ b/jvm/rts/src/ghcjvm/rts/StmTxn.java
-@@ -75,7 +75,7 @@
+@@ -81,7 +81,7 @@
        reads.put(tv, tv.snapshot());
        readOrder.add(tv);
      }

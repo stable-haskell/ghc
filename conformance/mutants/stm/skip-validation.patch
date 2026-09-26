@@ -1,0 +1,30 @@
+--- a/jvm/rts/src/ghcjvm/rts/StmTxn.java
++++ b/jvm/rts/src/ghcjvm/rts/StmTxn.java
+@@ -120,26 +120,9 @@
+ 
+   private Outcome lockRec(List<TVar> locked, int i, List<TVar.Watch> deferred) {
+     if (i == locked.size()) {
+-      for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
+-        if (e.getKey().version() != e.getValue().version) {
+-          trace.add("stm-abort");
+-          return Outcome.ABORTED;
+-        }
+-      }
+-      for (TVar tv : locked) {
+-        if (!writes.containsKey(tv)) {
+-          continue;
+-        }
+-        TVar.Snapshot base = reads.get(tv);
+-        long expect = base == null ? tv.version() : base.version;
+-        if (!tv.applyWriteLocked(expect, writes.get(tv), deferred)) {
+-          trace.add("stm-abort");
+-          return Outcome.ABORTED;
+-        }
+-      }
++      // MUTANT: skip-validation — pretend commit without validating or publishing.
+       trace.add("stm-commit");
+-      TVar.wakeDeferred(deferred, trace);
+       return Outcome.COMMITTED;
+     }
+     synchronized (locked.get(i).commitLock) {
+       return lockRec(locked, i + 1, deferred);

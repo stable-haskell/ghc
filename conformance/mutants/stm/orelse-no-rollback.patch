@@ -1,0 +1,15 @@
+--- a/jvm/rts/src/ghcjvm/rts/CatchRetryFrame.java
++++ b/jvm/rts/src/ghcjvm/rts/CatchRetryFrame.java
+@@ -70,10 +70,8 @@
+     }
+     f.raised = null;
+     if (phase == 0) {
+-      // ST4-4: retain left-branch reads for outer commit serializability.
+-      outer.mergeReads(leftTxn);
+-      StmTxn rightTxn = outer.beginOrElse();
+-      f.currentTxn = rightTxn;
++      // MUTANT: orelse-no-rollback — reuse left child so left writes survive.
++      f.currentTxn = leftTxn;
+       if (!f.reserve(2, 4)) {
+         return f.reserveFailed();
+       }
