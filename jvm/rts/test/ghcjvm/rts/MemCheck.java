@@ -368,6 +368,62 @@ public final class MemCheck {
     c.migrateFromPin();
     check("r11-ba-migrate-copyback", c.readInt8(0) == (byte) 0x99, "" + c.readInt8(0));
 
+    // TB-2: writes while pinned survive unpin (copy-back before drop view).
+    ByteArray pinWrite = new ByteArray(8);
+    pinWrite.writeInt32(0, 0x01020304);
+    ByteBuffer pw = pinWrite.pin();
+    pw.putInt(4, 0x0a0b0c0d);
+    pinWrite.writeInt8(2, (byte) 0x55);
+    pinWrite.unpin();
+    check(
+        "r11-unpin-keeps-writes",
+        pinWrite.readInt8(2) == (byte) 0x55 && pinWrite.readInt32(4) == 0x0a0b0c0d,
+        "b2=" + pinWrite.readInt8(2) + " i4=" + pinWrite.readInt32(4));
+    // (+) pin → migrate → unpin → read still sees migrated bytes.
+    ByteArray pinMig = new ByteArray(4);
+    pinMig.pin();
+    pinMig.writeInt8(0, (byte) 0x7e);
+    pinMig.migrateFromPin();
+    pinMig.unpin();
+    check("r11-migrate-then-unpin", pinMig.readInt8(0) == (byte) 0x7e, "" + pinMig.readInt8(0));
+
+    // TB-3: shrink → pin → in-place grow must enlarge native view.
+    ByteArray sg = new ByteArray(8);
+    for (int i = 0; i < 8; i++) {
+      sg.writeInt8(i, (byte) (i + 1));
+    }
+    sg.shrink(4);
+    sg.pin();
+    ByteArray sg2 = sg.resize(8);
+    check("r11-shrink-pin-grow-same", sg2 == sg, "");
+    boolean growWriteOk = true;
+    try {
+      sg.writeInt8(6, (byte) 0x66);
+    } catch (IndexOutOfBoundsException | IllegalArgumentException ex) {
+      growWriteOk = false;
+    }
+    check("r11-shrink-pin-grow-write", growWriteOk && sg.readInt8(6) == (byte) 0x66, "");
+    boolean growPinOk = true;
+    try {
+      ByteBuffer gpv = sg.pin();
+      growPinOk = gpv.limit() == 8 && gpv.capacity() >= 8;
+    } catch (IllegalArgumentException ex) {
+      growPinOk = false;
+    }
+    check("r11-shrink-pin-grow-repin", growPinOk, "");
+    // (+) pin → resize shrink → resize grow within native capacity.
+    ByteArray within = new ByteArray(8);
+    within.pin();
+    within.resize(4);
+    within.resize(6);
+    boolean withinOk = true;
+    try {
+      within.writeInt8(5, (byte) 0x5a);
+    } catch (RuntimeException ex) {
+      withinOk = false;
+    }
+    check("r11-pin-resize-within-cap", withinOk && within.readInt8(5) == (byte) 0x5a, "");
+
     // TA-1: second pin view is NATIVE_ORDER; multi-byte agrees with writeInt32.
     ByteArray orderBa = new ByteArray(8);
     orderBa.writeInt32(0, 0x01020304);
@@ -436,8 +492,9 @@ public final class MemCheck {
   }
 
   /**
-   * R-8 edge outcomes cited by {@code primops/target_defined.json} R8-01..R8-05.
-   * OOM (R8-04) is recorded as not tested (bounded harness).
+   * R-8 edge outcomes cited by {@code primops/target_defined.json} R8-01..R8-03.
+   * R8-04 OOM is recorded {@code "tested": false} (no harness case).
+   * R8-05 sized quot/rem div0 is exercised by {@code CompilerAbiCheck.sizedQuotRemDiv0}.
    */
   private static void r8Edges() {
     // R8-01: out-of-int size → ArithmeticException (ByteArrayOps / toIntExact).
@@ -486,49 +543,8 @@ public final class MemCheck {
     }
     check("r8-03-ba-neg-size-iobe", negBa && "IndexOutOfBoundsException".equals(negBaCls), negBaCls);
 
-    // R8-04: OOM / allocation failure — not tested (no bounded OOM harness here).
-    check("r8-04-oom-not-tested", true, "recorded not tested");
-
-    // R8-05: sized quot/rem div0 → ArithmeticException (JVM ldiv/lrem /
-    // Long.divideUnsigned — same ops Primops.java emits for quot*/rem*).
-    // Operands are non-constant so javac does not reject /0 at compile time.
-    long one = Long.parseLong("1");
-    long zero = Long.parseLong("0");
-    int iOne = Integer.parseInt("1");
-    int iZero = Integer.parseInt("0");
-    boolean[] div0 = new boolean[6];
-    div0[0] = throwsArithmetic(() -> sinkLong(one / zero));
-    div0[1] = throwsArithmetic(() -> sinkLong(one % zero));
-    div0[2] = throwsArithmetic(() -> sinkLong(Long.divideUnsigned(one, zero)));
-    div0[3] = throwsArithmetic(() -> sinkLong(Long.remainderUnsigned(one, zero)));
-    div0[4] = throwsArithmetic(() -> sinkInt(iOne / iZero));
-    div0[5] = throwsArithmetic(() -> sinkInt(iOne % iZero));
-    boolean allDiv0 = true;
-    for (boolean b : div0) {
-      allDiv0 &= b;
-    }
-    check("r8-05-sized-quot-rem-div0", allDiv0, Arrays.toString(div0));
-  }
-
-  private static void sinkLong(long v) {
-    if (v == Long.MIN_VALUE && v == 0) {
-      throw new AssertionError("unreachable");
-    }
-  }
-
-  private static void sinkInt(int v) {
-    if (v == Integer.MIN_VALUE && v == 0) {
-      throw new AssertionError("unreachable");
-    }
-  }
-
-  private static boolean throwsArithmetic(Runnable r) {
-    try {
-      r.run();
-      return false;
-    } catch (ArithmeticException e) {
-      return true;
-    }
+    // R8-04: OOM / allocation failure — not tested; JSON row keeps "tested": false.
+    // R8-05: sized quot/rem div0 — CompilerAbiCheck.sizedQuotRemDiv0 (emit+run).
   }
 
   /** Test-only: read HsArray payload via reflection (no production rawSlot seam). */

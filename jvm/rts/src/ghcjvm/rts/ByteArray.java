@@ -20,11 +20,11 @@ import java.util.Arrays;
  * <p>R-11 / MM-4/5/8/12/13: shrink refuses grow and zeros the dropped tail;
  * {@link #pin()} returns a <em>native</em> (direct) buffer ({@code isNative}
  * true). While pinned with a live view, Haskell R/W route to that buffer so
- * host and guest share one copy; {@link #migrateFromPin()} copies back once.
- * Freeze shares {@link Length} and {@link Pin}; {@link #migrateFromPin()} /
- * {@link #unpin()} refuse frozen; bounds use overflow-safe end checks.
- * {@code pin()} on a frozen unpinned alias returns an ephemeral native
- * snapshot and does <em>not</em> mutate shared pin state.
+ * host and guest share one copy; {@link #migrateFromPin()} / {@link #unpin()}
+ * copy back to the heap payload. Freeze shares {@link Length} and {@link Pin};
+ * {@link #migrateFromPin()} / {@link #unpin()} refuse frozen; bounds use
+ * overflow-safe end checks. {@code pin()} on a frozen unpinned alias returns
+ * an ephemeral native snapshot and does <em>not</em> mutate shared pin state.
  */
 public final class ByteArray {
   /** Pinned machine-model endianness (INV-COMP-003 / MM-7). */
@@ -289,6 +289,12 @@ public final class ByteArray {
           }
         }
       }
+      // TB-3: pin() sized the native view to the (possibly shrunk) logical
+      // length; in-place grow must enlarge capacity/limit or absolute R/W
+      // and a later pin() throw.
+      if (usePinView()) {
+        ensureNativeViewCapacity(newLogical);
+      }
       logical.value = newLogical;
       return this;
     }
@@ -403,15 +409,47 @@ public final class ByteArray {
     if (!pin.pinned || pin.nativeView == null) {
       throw new IllegalStateException("not pinned");
     }
-    ByteBuffer view = pin.nativeView.duplicate().order(NATIVE_ORDER);
-    view.clear().limit(Math.min(logical.value, view.capacity()));
-    view.get(payload, 0, view.remaining());
+    copyNativeViewToPayload();
   }
 
+  /**
+   * Drop the native view after copying Haskell writes back to {@code payload}
+   * (TB-2 / MM-5: no lost writes while pinned).
+   */
   public void unpin() {
     mutate(); // MM-4: refuse frozen
+    if (pin.pinned && pin.nativeView != null) {
+      copyNativeViewToPayload();
+    }
     pin.pinned = false;
     pin.nativeView = null;
+  }
+
+  private void copyNativeViewToPayload() {
+    ByteBuffer view = pin.nativeView.duplicate().order(NATIVE_ORDER);
+    int n = Math.min(logical.value, view.capacity());
+    view.clear().limit(n);
+    view.get(payload, 0, n);
+  }
+
+  /**
+   * Ensure the pinned native view can address {@code [0, need)} for absolute
+   * R/W and {@link #pin()} limit. Reallocates and copies when capacity is
+   * too small (shrink → pin → in-place grow).
+   */
+  private void ensureNativeViewCapacity(int need) {
+    ByteBuffer cur = pin.nativeView;
+    if (need <= cur.capacity()) {
+      cur.clear().limit(need);
+      return;
+    }
+    ByteBuffer grown = ByteBuffer.allocateDirect(need).order(NATIVE_ORDER);
+    int n = Math.min(logical.value, cur.capacity());
+    for (int i = 0; i < n; i++) {
+      grown.put(i, cur.get(i));
+    }
+    grown.clear().limit(need);
+    pin.nativeView = grown;
   }
 
   private boolean usePinView() {
