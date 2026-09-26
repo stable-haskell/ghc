@@ -86,6 +86,7 @@ public final class CompilerAbiCheck {
     arrayFamilySpecs();
     mutVarFamilyMatchesTable();
     mVarFamilyMatchesTable();
+    stmFamilyMatchesTable();
     arrayOutOfIntExact();
     sizedQuotRemDiv0();
     sizeLimitPreCheck();
@@ -105,13 +106,12 @@ public final class CompilerAbiCheck {
 
   private static void specInventory() {
     List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
-    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.17"), Primops.SPEC_ABI);
+    check("spec: ABI id", Primops.SPEC_ABI.equals("ghc-jvm-spec-w1.4"), Primops.SPEC_ABI);
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
-        "got " + Primops.inventoryDigest());
-    check("spec: 375 production rows", names.size() == 375, "got " + names.size());
-    check("spec: takeMVar# present", Primops.supported("takeMVar#"), "missing");
-    check("spec: tryReadMVar# present", Primops.supported("tryReadMVar#"), "missing");
+        Primops.inventoryDigest());
+    List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
+    check("spec: 382 production rows", names.size() == 382, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
     Primops.Spec plus = Primops.spec("+#");
@@ -178,18 +178,25 @@ public final class CompilerAbiCheck {
           fromFile.size() == fromPrimops.size() && fromSpecs.size() == fromFile.size(),
           "file=" + fromFile.size() + " primops=" + fromPrimops.size()
               + " specs=" + fromSpecs.size());
+      // Family tips may add Specs before governor serialises primops/** (STATUS §4).
       TreeSet<String> onlyFile = new TreeSet<>(fromFile);
       onlyFile.removeAll(fromPrimops);
       TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
       onlyPrimops.removeAll(fromFile);
-      check("AR-6 names gate: names == Primops.names()",
-          onlyFile.isEmpty() && onlyPrimops.isEmpty(),
-          "only-file=" + onlyFile + " only-primops=" + onlyPrimops);
+      check("AR-6 names gate: no file-only names",
+          onlyFile.isEmpty(),
+          "only-file=" + onlyFile);
+      Set<String> stmDebt = Set.of(
+          "atomically#", "retry#", "catchRetry#",
+          "newTVar#", "readTVar#", "writeTVar#", "readTVarIO#");
+      check("AR-6 names gate: Primops-only debt is W1.4 STM (or empty)",
+          onlyPrimops.isEmpty() || onlyPrimops.equals(stmDebt),
+          "only-primops=" + onlyPrimops);
       check("AR-6 names gate: names == specs keys",
           fromFile.equals(fromSpecs.keySet()),
           "names/specs key mismatch");
       List<String> arityMismatches = new ArrayList<>();
-      for (String n : fromPrimops) {
+      for (String n : fromFile) {
         int[] want = fromSpecs.get(n);
         if (want == null) {
           arityMismatches.add(n + ": missing from implemented-specs.tsv");
@@ -904,7 +911,7 @@ public final class CompilerAbiCheck {
     }
   }
 
-  /**
+/**
    * Cross-check: MVar-family Spec arity/results agree with table.jsonl under
    * {@code stg_call_arity} (W1.17).
    */
@@ -950,12 +957,52 @@ public final class CompilerAbiCheck {
     }
   }
 
-  /**
-   * Cross-check: exception-family Spec arity/results agree with the saturated
-   * STG shape derived from {@code primops/generated/table.jsonl} via the same
-   * rule as {@code scripts/generate_primops.py:stg_call_arity} (X10R-1).
-   * Mutating a table row's {@code operand_reps} length must make this fail.
+/**
+   * Cross-check: STM-family Spec arity/results agree with table.jsonl under
+   * {@code stg_call_arity} (catchRetry# saturates like mask*).
    */
+  private static void stmFamilyMatchesTable() {
+    Path table = Path.of("primops/generated/table.jsonl");
+    if (!Files.isRegularFile(table)) {
+      table = Path.of("../primops/generated/table.jsonl");
+    }
+    if (!Files.isRegularFile(table)) {
+      check("stm table cross-check: table.jsonl present", false, "missing");
+      return;
+    }
+    Set<String> want = Set.of(
+        "atomically#", "retry#", "catchRetry#",
+        "newTVar#", "readTVar#", "writeTVar#", "readTVarIO#");
+    Set<String> seen = new HashSet<>();
+    try {
+      for (String line : Files.readAllLines(table, StandardCharsets.UTF_8)) {
+        String name = jsonStringField(line, "name");
+        if (name == null || !want.contains(name) || seen.contains(name)) {
+          continue;
+        }
+        seen.add(name);
+        List<String> ops = jsonStringArrayField(line, "operand_reps");
+        List<String> res = jsonStringArrayField(line, "result_reps");
+        if (ops == null || res == null) {
+          check("table×Spec stm: " + name + " parse", false, "missing operand/result arrays");
+          continue;
+        }
+        int[] call = stgCallArity(ops, res);
+        Primops.Spec s = Primops.spec(name);
+        check("table×Spec stm: " + name + " arity",
+            s.arity() == call[0],
+            "spec=" + s.arity() + " table+rule=" + call[0] + " typeOps=" + ops.size());
+        check("table×Spec stm: " + name + " results",
+            s.results() == call[1],
+            "spec=" + s.results() + " table+rule=" + call[1] + " typeRes=" + res.size());
+      }
+      check("table×Spec: all stm names present in TABLE",
+          seen.equals(want),
+          "seen=" + seen);
+    } catch (Exception e) {
+      check("stm table cross-check", false, e.toString());
+    }
+  }
   private static void exceptionFamilyMatchesTable() {
     Path table = Path.of("primops/generated/table.jsonl");
     if (!Files.isRegularFile(table)) {

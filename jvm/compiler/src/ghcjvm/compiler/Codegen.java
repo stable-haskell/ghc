@@ -86,6 +86,9 @@ final class Codegen {
   static final MethodTypeDesc MT_CONTINUE_FRAME = MethodTypeDesc.of(CD_INFO);
   static final MethodTypeDesc MT_MVAR_FIBER_I = MethodTypeDesc.of(CD_int, CD_FIBER);
   static final ClassDesc CD_MASK_FRAME = ClassDesc.of("ghcjvm.rts.MaskFrame");
+  static final ClassDesc CD_ATOMICALLY_FRAME = ClassDesc.of("ghcjvm.rts.AtomicallyFrame");
+  static final ClassDesc CD_CATCH_RETRY_FRAME = ClassDesc.of("ghcjvm.rts.CatchRetryFrame");
+  static final ClassDesc CD_STM = ClassDesc.of("ghcjvm.rts.Stm");
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
@@ -1493,6 +1496,18 @@ final class Codegen {
       emitCatch(op, k, m);
       return;
     }
+    if ("atomically#".equals(op.op().name())) {
+      emitAtomically(op, k, m);
+      return;
+    }
+    if ("retry#".equals(op.op().name())) {
+      emitRetry(m);
+      return;
+    }
+    if ("catchRetry#".equals(op.op().name())) {
+      emitCatchRetry(op, k, m);
+      return;
+    }
     if ("maskAsyncExceptions#".equals(op.op().name())) {
       emitMask(op, k, m, Abi.MASKED_INTERRUPTIBLE);
       return;
@@ -1750,9 +1765,73 @@ final class Codegen {
   }
 
   /**
+   * {@code atomically# action s}: push {@link ghcjvm.rts.AtomicallyFrame}, enter
+   * {@code action}. Frame commits on return; STM retry parks or aborts.
+   */
+  private void emitAtomically(OpE op, Cont k, Method m) throws Failure {
+    Val action = argVal(op.args().get(0), m);
+    if (!action.ref() || action.local() == null) {
+      throw new Failure("atomically# expects a reference-lane action local");
+    }
+    ClassLimits.requireMethodCode(owner == null ? "atomically#" : owner.pretty(), 192);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(action.local().slot());
+    cb.invokestatic(CD_ATOMICALLY_FRAME, "push",
+        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_Object));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    enterNullary(action.local().slot(), m);
+  }
+
+  /** {@code retry# s}: mark txn + raise {@link ghcjvm.rts.HsException#STM_RETRY}. */
+  private void emitRetry(Method m) throws Failure {
+    ClassLimits.requireMethodCode(owner == null ? "retry#" : owner.pretty(), 32);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.invokestatic(CD_STM, "retry", MethodTypeDesc.of(CD_int, CD_FIBER));
+    cb.ireturn();
+  }
+
+  /**
+   * {@code catchRetry# left right s}: push {@link ghcjvm.rts.CatchRetryFrame},
+   * enter left; on STM retry enter right (saturated Spec shape).
+   */
+  private void emitCatchRetry(OpE op, Cont k, Method m) throws Failure {
+    Val left = argVal(op.args().get(0), m);
+    Val right = argVal(op.args().get(1), m);
+    if (!left.ref() || left.local() == null || !right.ref() || right.local() == null) {
+      throw new Failure("catchRetry# expects reference-lane left and right locals");
+    }
+    ClassLimits.requireMethodCode(owner == null ? "catchRetry#" : owner.pretty(), 192);
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.aload(left.local().slot());
+    cb.aload(right.local().slot());
+    cb.invokestatic(CD_CATCH_RETRY_FRAME, "push",
+        MethodTypeDesc.of(ghcjvm_boolean(), CD_FIBER, CD_Object, CD_Object));
+    Label ok = cb.newLabel();
+    cb.ifne(ok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(ok);
+    enterNullary(left.local().slot(), m);
+  }
+
+  /** Shared non-tail continuation push used by mask / atomically / catchRetry. */
+  private void pushReturnFrameIfNeeded(Cont k, Method m) throws Failure {
+
+  /**
    * Push a {@link Abi#RETURN_POINT} frame for a non-tail continuation so a later
    * {@link Abi#RETURN} (including {@link ghcjvm.rts.ContinueResume}) resumes
-   * {@code k} with live free variables restored (shared by catch# / mask* / MVar).
+   * {@code k} with live free variables restored (shared by catch# / mask* / MVar / STM).
    */
   private void pushReturnFrameIfNeeded(Cont k, Method m) throws Failure {
     if (k instanceof Tail) {
@@ -1794,6 +1873,7 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
+  /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
   /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
   private void enterNullary(int targetSlot, Method m) {
     CodeBuilder cb = m.cb;
@@ -1838,11 +1918,13 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
     cb.ireturn();
     cb.labelBinding(papOk);
-    cb.getfield(CD_PAP, "fun", CD_INFO);
+    // ST4-2: load Pap free-var env then enter fun (Pap.enterSaturated).
     cb.aload(1);
-    cb.swap();
-    cb.putfield(CD_FIBER, "next", CD_INFO);
-    cb.ldc(Abi.CONTINUE);
+    cb.swap(); // fiber, pap
+    cb.invokestatic(
+        CD_PAP,
+        "enterSaturated",
+        MethodTypeDesc.of(CD_int, CD_FIBER, CD_PAP));
     cb.ireturn();
 
     cb.labelBinding(info);

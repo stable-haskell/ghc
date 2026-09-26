@@ -125,17 +125,18 @@ public final class Primops {
    * a new digest. W1.10 extended the inventory with the exception family
    * (reference lanes + {@code State#} void positions). W1.14 is the
    * governor Spec-union of W1.13 (Array+ByteArray) with W1.11 MutVar
-   * / pointer-identity rows. W1.17 adds the MVar family (8 rows).
+   * / pointer-identity rows. W1.17 adds the MVar family (8 rows);
+   * W1.4 adds the STM corpus surface (7 rows) → 382.
    */
-  public static final String SPEC_ABI = "ghc-jvm-spec-w1.17";
+  public static final String SPEC_ABI = "ghc-jvm-spec-w1.4";
 
   /**
    * SHA-256 over sorted {@code name|arity|results|argReps|resultReps} lines for
    * every production Spec row (excludes {@code __test_*} stubs). Re-pin after
-   * W1.17 MVar-family registration (375 rows = 367 + 8).
+   * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "b37898b5cd2bfb94ef040a56704be15d7b51e95e4694813322e36ab2db16bf69";
+      "PENDING_REPIN_AT_INTEGRATE_PLACEHOLDER____________________________";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -192,6 +193,19 @@ public final class Primops {
       "tryReadMVar#",
       "isEmptyMVar#");
 
+  /**
+   * STM primops for the W1.4 corpus surface ({@code StmTVarInc} /
+   * {@code StmOrElse}). {@code catchSTM#} / {@code check#} stay refused.
+   */
+  private static final java.util.Set<String> STM_FAMILY = java.util.Set.of(
+      "atomically#",
+      "retry#",
+      "catchRetry#",
+      "newTVar#",
+      "readTVar#",
+      "writeTVar#",
+      "readTVarIO#");
+
 
   /** True for the W1.10 exception-family production rows. */
   public static boolean isExceptionFamily(String name) {
@@ -211,6 +225,10 @@ public final class Primops {
   /** True for the W1.17 MVar-family production rows. */
   public static boolean isMVarFamily(String name) {
     return MVAR_FAMILY.contains(name);
+
+  /** True for the W1.4 STM-family production rows. */
+  public static boolean isStmFamily(String name) {
+    return STM_FAMILY.contains(name);
   }
 
   /**
@@ -232,6 +250,12 @@ public final class Primops {
       case "reallyUnsafePtrEquality#" -> true; // a_levpoly, b_levpoly
       case "putMVar#", "tryPutMVar#" -> i == 1; // a_levpoly
       case "takeMVar#", "tryTakeMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#", "newMVar#" -> false;
+      case "atomically#" -> false;
+      case "retry#" -> false;
+      case "catchRetry#" -> false;
+      case "newTVar#" -> i == 0; // a_levpoly
+      case "readTVar#", "readTVarIO#" -> false;
+      case "writeTVar#" -> i == 1; // a_levpoly
       default -> false;
     };
   }
@@ -252,6 +276,10 @@ public final class Primops {
       case "casMutVar#" -> i == 2; // a_levpoly witness
       case "takeMVar#", "readMVar#" -> i == 1; // a_levpoly
       case "tryTakeMVar#", "tryReadMVar#" -> i == 2; // a_levpoly
+      case "atomically#" -> i == 1;
+      case "retry#" -> i == 1;
+      case "catchRetry#" -> i == 1;
+      case "readTVar#", "readTVarIO#" -> i == 1;
       default -> false;
     };
   }
@@ -263,7 +291,8 @@ public final class Primops {
   public static boolean isControlEffect(String name) {
     return switch (name) {
       case "raise#", "raiseIO#", "catch#",
-          "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#" -> true;
+          "maskAsyncExceptions#", "maskUninterruptible#", "unmaskAsyncExceptions#",
+          "atomically#", "retry#", "catchRetry#" -> true;
       default -> false;
     };
   }
@@ -829,6 +858,8 @@ public final class Primops {
     registerMutVarFamily();
     // W1.17 MVar family (RTS semantics W1.3; tryRead MR-9).
     registerMVarFamily();
+    // W1.4 STM corpus surface (atomically/retry/catchRetry/TVar).
+    registerStmFamily();
   }
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
@@ -839,6 +870,16 @@ public final class Primops {
   private static final ClassDesc CD_HS_EXCEPTION = ClassDesc.of("ghcjvm.rts.HsException");
   private static final ClassDesc CD_HS_ARRAY = ClassDesc.of("ghcjvm.rts.HsArray");
   private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
+  private static final ClassDesc CD_STM = ClassDesc.of("ghcjvm.rts.Stm");
+  private static final ClassDesc CD_TVAR = ClassDesc.of("ghcjvm.rts.TVar");
+  private static final MethodTypeDesc MT_STM_NEW_TVAR =
+      MethodTypeDesc.of(CD_TVAR, CD_Object);
+  private static final MethodTypeDesc MT_STM_READ_TVAR =
+      MethodTypeDesc.of(CD_Object, CD_FIBER, CD_TVAR);
+  private static final MethodTypeDesc MT_STM_WRITE_TVAR =
+      MethodTypeDesc.of(CD_void, CD_FIBER, CD_TVAR, CD_Object);
+  private static final MethodTypeDesc MT_STM_READ_TVAR_IO =
+      MethodTypeDesc.of(CD_Object, CD_TVAR);
   private static final MethodTypeDesc MT_MUTVAR_INIT =
       MethodTypeDesc.of(CD_void, CD_Object);
   private static final MethodTypeDesc MT_MUTVAR_READ =
@@ -2269,5 +2310,55 @@ public final class Primops {
       cb.aaload();
       cb.astore(valueSlot);
     }
+  }
+
+* W1.4 STM-family Spec rows. {@code atomically#}/{@code retry#}/
+   * {@code catchRetry#} are Codegen-owned control effects; TVar ops are
+   * MutVar-like emitters against {@link ghcjvm.rts.Stm} / {@link ghcjvm.rts.Fiber#currentTxn}.
+   * {@code catchRetry#} is Spec'd saturated (3,2) per {@code stg_call_arity}.
+   */
+  private static void registerStmFamily() {
+    Emitter stmOwned = (cb, a, r) -> {
+      throw new IllegalStateException("STM control primop must be emitted by Codegen");
+    };
+    SPECS.put("atomically#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+    SPECS.put("retry#", new Spec(1, 2,
+        List.of(Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+    SPECS.put("catchRetry#", new Spec(3, 2,
+        List.of(Rep.LIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), stmOwned));
+
+    SPECS.put("newTVar#", new Spec(2, 2,
+        List.of(Rep.LIFTED, Rep.VOID), List.of(Rep.VOID, Rep.UNLIFTED), (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.invokestatic(CD_STM, "newTVar", MT_STM_NEW_TVAR);
+          cb.astore(r[0]);
+        }));
+
+    SPECS.put("readTVar#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
+          cb.aload(1);
+          cb.aload(a[0]);
+          cb.checkcast(CD_TVAR);
+          cb.invokestatic(CD_STM, "readTVar", MT_STM_READ_TVAR);
+          cb.astore(r[0]);
+        }));
+
+    SPECS.put("writeTVar#", new Spec(3, 1,
+        List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.VOID), (cb, a, r) -> {
+          cb.aload(1);
+          cb.aload(a[0]);
+          cb.checkcast(CD_TVAR);
+          cb.aload(a[1]);
+          cb.invokestatic(CD_STM, "writeTVar", MT_STM_WRITE_TVAR);
+        }));
+
+    SPECS.put("readTVarIO#", new Spec(2, 2,
+        List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.VOID, Rep.LIFTED), (cb, a, r) -> {
+          cb.aload(a[0]);
+          cb.checkcast(CD_TVAR);
+          cb.invokestatic(CD_STM, "readTVarIO", MT_STM_READ_TVAR_IO);
+          cb.astore(r[0]);
+        }));
   }
 }
