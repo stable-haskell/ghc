@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -79,7 +79,8 @@
+    * (O2T-4).
+    */
+   public boolean isEmpty() {
+-    return !isFull();
++    // MUTANT secondary: invert isEmpty so check-jvm MVarIsEmpty goes DIFFERENT.
++    return isFull();
+   }
+ 
+   @Override
+@@ -216,7 +217,8 @@
+    */
+   private void putIntoEmptyLocked(Object v) {
+     wakeAll(readQ, v);
+-    Waiter taker = takeQ.pollFirst();
++    // MUTANT: takers-LIFO — serve newest taker first (red vs FIFO / OwnershipCheck).
++    Waiter taker = takeQ.pollLast();
+     if (taker != null) {
+       // Hand off without publishing FULL — cell stays EMPTY.
+       trace.add("mvar-put");

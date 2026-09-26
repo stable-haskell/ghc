@@ -1,0 +1,22 @@
+--- a/jvm/rts/src/ghcjvm/rts/MVar.java
++++ b/jvm/rts/src/ghcjvm/rts/MVar.java
+@@ -79,7 +79,8 @@
+    * (O2T-4).
+    */
+   public boolean isEmpty() {
+-    return !isFull();
++    // MUTANT secondary: invert isEmpty so check-jvm MVarIsEmpty goes DIFFERENT.
++    return isFull();
+   }
+ 
+   @Override
+@@ -333,7 +334,8 @@
+   private void postHandOff(Waiter w, Object v) {
+     Fiber fiber = w.fiber;
+     Object token = w.edge;
+-    fiber.r[0] = v;
++    // MUTANT: value-hand-off — drop the handed-off payload (OwnershipCheck).
++    fiber.r[0] = null;
+     if (fiber.scheduler != null) {
+       fiber.scheduler.postToOwner(
+           fiber, new MessageHandOffComplete(fiber, token, Integer.valueOf(0)));

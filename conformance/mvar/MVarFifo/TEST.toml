@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Native exercises taker FIFO via forkIO + MVar barriers; JVM entry shares
-# the expected fingerprint (honest native check; JVM is order-constant twin —
-# RTS FIFO is covered by OwnershipCheck / MVarCheck).
+# Native exercises taker FIFO via forkIO + MVar barriers; JVM entry calls
+# put/take primops with the same fingerprint (order asserted by OwnershipCheck
+# MVarCheck.takerFifoOrder — not by the single-threaded JVM twin).
 owner_goal = "w1.17"
 opt_levels = ["-O0", "-O1"]
 args = "0"

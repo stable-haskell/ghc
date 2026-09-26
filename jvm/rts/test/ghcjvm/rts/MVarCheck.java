@@ -169,8 +169,10 @@ public final class MVarCheck {
   }
 
   /**
-   * MR-4: observe reader wake order. LIFO (addFirst) wakes newer first.
-   * Goes red if readers are linked FIFO (addLast) — older would wake first.
+   * MR-4: observe reader wake order via per-message post order (LIFO → newer
+   * first). Goes red if readers are linked FIFO ({@code addLast}) — older would
+   * be posted first. Do not infer order from a single {@code drainInbox()} that
+   * applies both messages (MV17-2).
    */
   static void readerWakeOrderLifo(OwnershipCheckHarness h) {
     Scheduler s = new Scheduler(1);
@@ -185,47 +187,51 @@ public final class MVarCheck {
     putter.r[1] = "ORD";
     putter.next = ContinueResume.frame();
     h.check("reader-order: put CONTINUE", m.put(putter) == Abi.CONTINUE, "st");
-    h.check(
-        "reader-order: posted MessageHandOffComplete before drain",
-        s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
-        "trace=" + s.trace);
     List<Long> wakeOrder = new ArrayList<>();
-    Capability cap = s.caps.get(0);
-    // Drain one hand-off at a time; record which reader becomes READY first.
-    for (int i = 0; i < 8 && (rOlder.state == FiberState.BLOCKED || rNewer.state == FiberState.BLOCKED); i++) {
-      int before = wakeOrder.size();
-      cap.drainInbox();
-      if (rNewer.state == FiberState.READY && !wakeOrder.contains(Long.valueOf(rNewer.id))) {
-        wakeOrder.add(Long.valueOf(rNewer.id));
-      }
-      if (rOlder.state == FiberState.READY && !wakeOrder.contains(Long.valueOf(rOlder.id))) {
-        wakeOrder.add(Long.valueOf(rOlder.id));
-      }
-      if (wakeOrder.size() == before && wakeOrder.size() < 2) {
-        // Some inboxes apply both in one drain; fall back to mailbox order via r[0] timing:
-        // re-read states after a forced single-message path is unavailable — use queue probe.
-        break;
-      }
-    }
-    if (wakeOrder.size() < 2) {
-      // Both became READY in one drainInbox; use LIFO queue property via a second put
-      // is not available. Record order from which fiber still had blockedOn cleared first
-      // by inspecting who is first on the runq after drain.
-      wakeOrder.clear();
-      for (Fiber f : cap.runq) {
-        if (f == rNewer || f == rOlder) {
-          wakeOrder.add(Long.valueOf(f.id));
-        }
+    for (String t : s.trace) {
+      if (t.startsWith("post MessageHandOffComplete ")) {
+        wakeOrder.add(Long.valueOf(t.substring("post MessageHandOffComplete ".length()).trim()));
       }
     }
     h.check(
-        "reader-order: newer woken before older (LIFO; red on FIFO)",
+        "reader-order: newer posted before older (LIFO; red on FIFO)",
         wakeOrder.size() >= 2
             && wakeOrder.get(0).longValue() == rNewer.id
             && wakeOrder.get(1).longValue() == rOlder.id,
         "order=" + wakeOrder + " newer=" + rNewer.id + " older=" + rOlder.id);
+    s.caps.get(0).drainInbox();
+    h.check("reader-order: newer READY", rNewer.state == FiberState.READY, "got " + rNewer.state);
+    h.check("reader-order: older READY", rOlder.state == FiberState.READY, "got " + rOlder.state);
     h.check("reader-order: newer saw ORD", "ORD".equals(rNewer.r[0]), "got " + rNewer.r[0]);
     h.check("reader-order: older saw ORD", "ORD".equals(rOlder.r[0]), "got " + rOlder.r[0]);
+  }
+
+  /**
+   * MV17-2: two parked takers + two puts — FIFO delivers first put to older
+   * taker. Goes red if {@code takeQ.pollLast()} (takers-LIFO).
+   */
+  static void takerFifoOrder(OwnershipCheckHarness h) {
+    Scheduler s = new Scheduler(1);
+    MVar m = new MVar(s.trace);
+    Fiber tOlder = s.newFiber(0);
+    tOlder.next = ContinueResume.frame();
+    Fiber tNewer = s.newFiber(0);
+    tNewer.next = ContinueResume.frame();
+    h.check("taker-fifo: older parks", m.take(tOlder) == Abi.BLOCK, "st");
+    h.check("taker-fifo: newer parks", m.take(tNewer) == Abi.BLOCK, "st");
+    Fiber p1 = newUnqueued(s, 0);
+    p1.r[1] = "A";
+    p1.next = ContinueResume.frame();
+    h.check("taker-fifo: put A CONTINUE", m.put(p1) == Abi.CONTINUE, "st");
+    Fiber p2 = newUnqueued(s, 0);
+    p2.r[1] = "B";
+    p2.next = ContinueResume.frame();
+    h.check("taker-fifo: put B CONTINUE", m.put(p2) == Abi.CONTINUE, "st");
+    s.caps.get(0).drainInbox();
+    h.check("taker-fifo: older READY", tOlder.state == FiberState.READY, "got " + tOlder.state);
+    h.check("taker-fifo: newer READY", tNewer.state == FiberState.READY, "got " + tNewer.state);
+    h.check("taker-fifo: older got A (FIFO)", "A".equals(tOlder.r[0]), "got " + tOlder.r[0]);
+    h.check("taker-fifo: newer got B (FIFO)", "B".equals(tNewer.r[0]), "got " + tNewer.r[0]);
   }
 
   /**

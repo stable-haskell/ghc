@@ -93,6 +93,7 @@ public final class OwnershipCheck {
     MVarCheck.putHandOffReadersThenTaker(sink);
     MVarCheck.takeRefillLeavesFull(sink);
     MVarCheck.readerWakeOrderLifo(sink);
+    MVarCheck.takerFifoOrder(sink);
     MVarCheck.tryReadAndIsEmpty(sink);
     MVarCheck.cancelTakesRtsLock(sink);
     MVarCheck.nxnTwoCapValueConservation(sink);

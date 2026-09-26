@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Native: reader head-insert LIFO via forkIO + barriers. JVM shares fingerprint.
+# Native exercises reader LIFO via forkIO; JVM entry calls put/read primops with
+# the same fingerprint (order asserted by OwnershipCheck
+# MVarCheck.readerWakeOrderLifo — not by the single-threaded JVM twin).
 owner_goal = "w1.17"
 opt_levels = ["-O0", "-O1"]
 args = "0"
