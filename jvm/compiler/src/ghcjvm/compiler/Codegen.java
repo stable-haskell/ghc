@@ -1825,9 +1825,6 @@ final class Codegen {
     enterNullary(left.local().slot(), m);
   }
 
-  /** Shared non-tail continuation push used by mask / atomically / catchRetry. */
-  private void pushReturnFrameIfNeeded(Cont k, Method m) throws Failure {
-
   /**
    * Push a {@link Abi#RETURN_POINT} frame for a non-tail continuation so a later
    * {@link Abi#RETURN} (including {@link ghcjvm.rts.ContinueResume}) resumes
@@ -1873,7 +1870,6 @@ final class Codegen {
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
-  /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
   /** Enter a 0-arity function value, thunk, or bare {@link ghcjvm.rts.Info}. */
   private void enterNullary(int targetSlot, Method m) {
     CodeBuilder cb = m.cb;

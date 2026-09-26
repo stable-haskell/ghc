@@ -151,6 +151,8 @@ equality (`implemented-names.txt` names == `Primops.names()`); the governor
 Spec-union integrate serialises `primops/**` (375 names) and re-pins NORMATIVE
 digests so AR-6 is green.
 
+**W1.4:** `SPEC_ABI = ghc-jvm-spec-w1.4` — 382 production rows (= 375 + 7 STM). Spec-union integrate serialises `primops/**` and re-pins NORMATIVE digest `d73853ba824948421b4e54812d9baed2f84fcbc5f4a2d16f86b3e186ba564e56`.
+
 **A8-9:** `CompilerAbiCheck.referenceLaneEmitRun` exercises a `__test_*` stub
 end-to-end so Wave 1 does not inherit an untested reference path.
 

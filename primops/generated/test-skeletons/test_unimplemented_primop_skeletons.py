@@ -287,14 +287,7 @@ UNIMPLEMENTED = [
     "newPromptTag#",
     "prompt#",
     "control0#",
-    "atomically#",
-    "retry#",
-    "catchRetry#",
     "catchSTM#",
-    "newTVar#",
-    "readTVar#",
-    "readTVarIO#",
-    "writeTVar#",
     "delay#",
     "waitRead#",
     "waitWrite#",
@@ -407,7 +400,7 @@ UNIMPLEMENTED = [
 
 class UnimplementedPrimopSkeletons(unittest.TestCase):
     def test_count(self) -> None:
-        self.assertEqual(len(UNIMPLEMENTED), 390)
+        self.assertEqual(len(UNIMPLEMENTED), 383)
 
     def test_unimplemented_quotRemInt8_(self) -> None:
         self.fail(
@@ -2059,51 +2052,9 @@ class UnimplementedPrimopSkeletons(unittest.TestCase):
             'see primops/generated/doc-rows.md'
         )
 
-    def test_unimplemented_atomically_(self) -> None:
-        self.fail(
-            'primop atomically# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_retry_(self) -> None:
-        self.fail(
-            'primop retry# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_catchRetry_(self) -> None:
-        self.fail(
-            'primop catchRetry# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
     def test_unimplemented_catchSTM_(self) -> None:
         self.fail(
             'primop catchSTM# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_newTVar_(self) -> None:
-        self.fail(
-            'primop newTVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readTVar_(self) -> None:
-        self.fail(
-            'primop readTVar# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_readTVarIO_(self) -> None:
-        self.fail(
-            'primop readTVarIO# still lacks differential evidence; '
-            'see primops/generated/doc-rows.md'
-        )
-
-    def test_unimplemented_writeTVar_(self) -> None:
-        self.fail(
-            'primop writeTVar# still lacks differential evidence; '
             'see primops/generated/doc-rows.md'
         )
 

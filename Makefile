@@ -124,28 +124,15 @@ primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
 
-<<<<<<< HEAD
-conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray/mutvar/letrec/mvar/fork-mvar/stm validate/census/native; JVM exception+numeric+array+bytearray+mutvar+letrec+mvar+fork-mvar (stm JVM with W1.4)
+conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray/mutvar/letrec/mvar/fork-mvar/stm validate/census/native; JVM exception+numeric+array+bytearray+mutvar+letrec+mvar+fork-mvar+stm
 	@$(PYTHON) -m unittest discover -s tests/conformance -v
 	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm --no-adapters --jobs 2
 	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
 	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
-	# Addr has no jvm_entry yet; stm JVM differential lands with W1.4 atomically#.
-	# Keep exception+numeric+array+bytearray+mutvar+letrec+mvar+fork-mvar on check-jvm.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar --no-adapters --jobs 1
-=======
-conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearray/mutvar/letrec/stm validate/census/native; JVM exception+numeric+array+bytearray+mutvar+letrec+stm
-	@$(PYTHON) -m unittest discover -s tests/conformance -v
-	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar,letrec,stm --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray,mutvar,letrec,stm --no-adapters
-	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray,mutvar,letrec,stm --no-adapters --jobs 2
-	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
-	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
-	# Addr has no jvm_entry yet — check-jvm refuses addr; keep exception+numeric+array+bytearray+mutvar+letrec+stm.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,stm --no-adapters --jobs 1
->>>>>>> 8af61e57 (W1.4: wire stm into conformance-check; skip-tvar-write mutant.)
+	# Addr has no jvm_entry yet — check-jvm refuses addr.
+	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm --no-adapters --jobs 1
 
 # MemCheck-only array mutants (ignore-init, unsafeFreeze-write-trap): crash corpus, not value DIFFERENT.
 array-mutation-check: ## MemCheck-only HsArray mutants (AT-1 labelled; not CM corpus kills)

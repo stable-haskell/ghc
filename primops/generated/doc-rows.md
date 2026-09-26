@@ -3,7 +3,7 @@
 
 # Primop table (generated)
 
-Rows: 765. Implemented: 375. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
+Rows: 765. Implemented: 382. CanFail: 112. can_fail_warning: 190. Target-defined: 42.
 
 | # | name | operands | results | CanFail | warn | effect | TD | impl | section |
 |---|---|---|---|---|---|---|---|---|---|
@@ -648,14 +648,14 @@ Rows: 765. Implemented: 375. CanFail: 112. can_fail_warning: 190. Target-defined
 | 639 | `newPromptTag#` | `State# RealWorld` | `State# RealWorld, PromptTag# a` | N | — | ReadWriteEffect | N | N | Continuations |
 | 640 | `prompt#` | `PromptTag# a, (State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, a` | N | — | ReadWriteEffect | N | N | Continuations |
 | 641 | `control0#` | `PromptTag# a, (((State# RealWorld -> (# State# RealWorld, b_reppoly #)) -> State# RealWorld -> (# State# RealWorld, a #)) -> State# RealWorld -> (# State# RealWorld, a #)), State# RealWorld` | `State# RealWorld, b_reppoly` | N | YesWarnCanFail | ReadWriteEffect | N | N | Continuations |
-| 642 | `atomically#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 643 | `retry#` | `State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 644 | `catchRetry#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
+| 642 | `atomically#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
+| 643 | `retry#` | `State# RealWorld` | `State# RealWorld, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
+| 644 | `catchRetry#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 645 | `catchSTM#` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) ), (b -> State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | `(State# RealWorld -> (# State# RealWorld, a_levpoly #) )` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 646 | `newTVar#` | `a_levpoly, State# s` | `State# s, TVar# s a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 647 | `readTVar#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 648 | `readTVarIO#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
-| 649 | `writeTVar#` | `TVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | N | STM-accessible Mutable Variables |
+| 646 | `newTVar#` | `a_levpoly, State# s` | `State# s, TVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
+| 647 | `readTVar#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
+| 648 | `readTVarIO#` | `TVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
+| 649 | `writeTVar#` | `TVar# s a_levpoly, a_levpoly, State# s` | `State# s` | N | — | ReadWriteEffect | N | Y | STM-accessible Mutable Variables |
 | 650 | `newMVar#` | `State# s` | `State# s, MVar# s a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
 | 651 | `takeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |
 | 652 | `tryTakeMVar#` | `MVar# s a_levpoly, State# s` | `State# s, Int#, a_levpoly` | N | — | ReadWriteEffect | N | Y | Synchronized Mutable Variables |

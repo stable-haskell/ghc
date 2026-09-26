@@ -136,7 +136,7 @@ public final class Primops {
    * W1.4 Spec-union with W1.17 (382 = 375 + 7 STM). Digest re-pinned at integrate.
    */
   public static final String SPEC_INVENTORY_DIGEST =
-      "PENDING_REPIN_AT_INTEGRATE_PLACEHOLDER____________________________";
+      "d73853ba824948421b4e54812d9baed2f84fcbc5f4a2d16f86b3e186ba564e56";
 
   /** Exception-family primops owned by Goal 0024 / W1.10. */
   private static final java.util.Set<String> EXCEPTION_FAMILY = java.util.Set.of(
@@ -225,6 +225,7 @@ public final class Primops {
   /** True for the W1.17 MVar-family production rows. */
   public static boolean isMVarFamily(String name) {
     return MVAR_FAMILY.contains(name);
+  }
 
   /** True for the W1.4 STM-family production rows. */
   public static boolean isStmFamily(String name) {
@@ -2312,7 +2313,8 @@ public final class Primops {
     }
   }
 
-* W1.4 STM-family Spec rows. {@code atomically#}/{@code retry#}/
+  /**
+   * W1.4 STM-family Spec rows. {@code atomically#}/{@code retry#}/
    * {@code catchRetry#} are Codegen-owned control effects; TVar ops are
    * MutVar-like emitters against {@link ghcjvm.rts.Stm} / {@link ghcjvm.rts.Fiber#currentTxn}.
    * {@code catchRetry#} is Spec'd saturated (3,2) per {@code stg_call_arity}.

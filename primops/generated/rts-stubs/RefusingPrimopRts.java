@@ -289,14 +289,7 @@ public final class RefusingPrimopRts {
     s.add("newPromptTag#");
     s.add("prompt#");
     s.add("control0#");
-    s.add("atomically#");
-    s.add("retry#");
-    s.add("catchRetry#");
     s.add("catchSTM#");
-    s.add("newTVar#");
-    s.add("readTVar#");
-    s.add("readTVarIO#");
-    s.add("writeTVar#");
     s.add("delay#");
     s.add("waitRead#");
     s.add("waitWrite#");

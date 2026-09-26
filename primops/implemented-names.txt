@@ -23,6 +23,7 @@ andI#
 andWord16#
 andWord32#
 andWord8#
+atomically#
 casArray#
 casMutVar#
 casSmallArray#
@@ -31,6 +32,7 @@ castFloatToWord32#
 castWord32ToFloat#
 castWord64ToDouble#
 catch#
+catchRetry#
 chr#
 cloneMutableArray#
 cloneSmallMutableArray#
@@ -186,6 +188,7 @@ newMVar#
 newMutVar#
 newPinnedByteArray#
 newSmallArray#
+newTVar#
 not#
 not64#
 notI#
@@ -236,6 +239,8 @@ readIntArray#
 readMVar#
 readMutVar#
 readSmallArray#
+readTVar#
+readTVarIO#
 readWideCharArray#
 readWord16Array#
 readWord32Array#
@@ -266,6 +271,7 @@ remWord32#
 remWord64#
 remWord8#
 resizeMutableByteArray#
+retry#
 setByteArray#
 shrinkMutableByteArray#
 sizeofByteArray#
@@ -349,6 +355,7 @@ writeInt8Array#
 writeIntArray#
 writeMutVar#
 writeSmallArray#
+writeTVar#
 writeWideCharArray#
 writeWord16Array#
 writeWord32Array#
