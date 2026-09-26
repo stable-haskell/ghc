@@ -196,7 +196,8 @@ public final class RtsIfaceCheck {
    */
   private static void parkTwiceThroughDispatcher() {
     StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.REMOVED);
-    Fiber f = new Fiber(8, 64, false);
+    Scheduler sched = new Scheduler(1);
+    Fiber f = MVarCheck.newUnqueued(sched, 0);
     AtomicInteger parks = new AtomicInteger();
     f.next =
         Info.block(
@@ -350,8 +351,9 @@ public final class RtsIfaceCheck {
   }
 
   private static void wakerMessageShape() {
-    Fiber f = new Fiber(8, 64, false);
-    Fiber sender = new Fiber(8, 64, false);
+    Scheduler sched = new Scheduler(1);
+    Fiber f = MVarCheck.newUnqueued(sched, 0);
+    Fiber sender = MVarCheck.newUnqueued(sched, 0);
     List<Message> inbox = new ArrayList<>();
     Waker waker =
         (fiber, message) -> {
@@ -543,8 +545,8 @@ public final class RtsIfaceCheck {
               return super.cancel(fiber, token);
             }
           };
-      Fiber f = new Fiber(8, 64, false);
-      f.asyncHarness = new AsyncHarness();
+      Scheduler sched = new Scheduler(1);
+      Fiber f = MVarCheck.newUnqueued(sched, 0);
       WaitEdge edge =
           new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "won", f, 20L);
       f.next =
@@ -595,8 +597,8 @@ public final class RtsIfaceCheck {
               return super.cancel(fiber, token);
             }
           };
-      Fiber f = new Fiber(8, 64, false);
-      f.asyncHarness = new AsyncHarness();
+      Scheduler sched = new Scheduler(1);
+      Fiber f = MVarCheck.newUnqueued(sched, 0);
       WaitEdge edge =
           new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "lost", f, 21L);
       f.next =
@@ -654,8 +656,8 @@ public final class RtsIfaceCheck {
               return super.cancel(fiber, token);
             }
           };
-      Fiber f = new Fiber(8, 64, false);
-      f.asyncHarness = new AsyncHarness();
+      Scheduler sched = new Scheduler(1);
+      Fiber f = MVarCheck.newUnqueued(sched, 0);
       WaitEdge edge =
           new WaitEdge(WaitEdge.Kind.NIO, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "ni", f, 22L);
       f.next =
@@ -701,8 +703,8 @@ public final class RtsIfaceCheck {
   private static void deferredRespectsMask() {
     HsException ex = new HsException("deferred-mask", null);
     StubBlocker b = new StubBlocker(Interruptibility.INTERRUPTIBLE, CancelResult.LOST);
-    Fiber f = new Fiber(8, 64, false);
-    f.asyncHarness = new AsyncHarness();
+    Scheduler sched = new Scheduler(1);
+    Fiber f = MVarCheck.newUnqueued(sched, 0);
     WaitEdge edge =
         new WaitEdge(WaitEdge.Kind.MVAR, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, "dm", f, 40L);
     f.next =

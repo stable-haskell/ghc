@@ -49,9 +49,9 @@ public final class AsyncCheck {
     for (int mask : masks) {
       for (String site : sites) {
         for (int blocked = 0; blocked <= 1; blocked++) {
-          AsyncHarness h = new AsyncHarness();
-          Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-          f.asyncHarness = h;
+          Scheduler sched = new Scheduler(1);
+          Fiber f = registeredForDispatcher(sched);
+          AsyncHarness h = f.asyncHarness;
           f.mask = mask;
           if (blocked == 1) {
             f.blockedOn = new Object();
@@ -86,9 +86,9 @@ public final class AsyncCheck {
 
   private static void competingAndDeath() {
     for (int n = 1; n <= 30; n++) {
-      AsyncHarness h = new AsyncHarness();
-      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-      f.asyncHarness = h;
+      Scheduler sched = new Scheduler(1);
+      Fiber f = registeredForDispatcher(sched);
+      AsyncHarness h = f.asyncHarness;
       f.mask = Abi.UNMASKED;
       f.pushInfo(Stop.frame(0, 0));
       TakesException handler = new TakesException();
@@ -107,9 +107,9 @@ public final class AsyncCheck {
           "remaining=" + remaining + " events=" + h.events().size());
     }
     for (int n = 1; n <= 15; n++) {
-      AsyncHarness h = new AsyncHarness();
-      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-      f.asyncHarness = h;
+      Scheduler sched = new Scheduler(1);
+      Fiber f = registeredForDispatcher(sched);
+      AsyncHarness h = f.asyncHarness;
       for (int i = 0; i < n; i++) {
         h.throwTo(f, new HsException(HsException.USER, null), "d");
       }
@@ -122,9 +122,9 @@ public final class AsyncCheck {
     // Mask restore frame preserves prior mask across async unwind.
     for (int prior = 0; prior <= 2; prior++) {
       for (int current = 0; current <= 2; current++) {
-        AsyncHarness h = new AsyncHarness();
-        Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-        f.asyncHarness = h;
+        Scheduler sched = new Scheduler(1);
+        Fiber f = registeredForDispatcher(sched);
+        AsyncHarness h = f.asyncHarness;
         f.mask = current;
         f.pushInfo(Stop.frame(0, 0));
         TakesException handler = new TakesException();
@@ -149,9 +149,9 @@ public final class AsyncCheck {
 
   private static void updateApStack() {
     for (int i = 0; i < 20; i++) {
-      AsyncHarness h = new AsyncHarness();
-      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-      f.asyncHarness = h;
+      Scheduler sched = new Scheduler(1);
+      Fiber f = registeredForDispatcher(sched);
+      AsyncHarness h = f.asyncHarness;
       f.mask = Abi.UNMASKED;
       EffectBody body = new EffectBody();
       Thunk thunk = new Thunk(Info.thunk(body, 0, "eff"));
@@ -165,7 +165,7 @@ public final class AsyncCheck {
       TakesException handler = new TakesException();
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "h", 0, 0, 0, 0);
       // Rebuild with catch under update: push catch then claim/update again.
-      Fiber g = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      Fiber g = registeredForDispatcher(sched);
       g.asyncHarness = h;
       g.mask = Abi.UNMASKED;
       g.pushInfo(Stop.frame(0, 0));
@@ -187,9 +187,10 @@ public final class AsyncCheck {
 
   private static void nonAllocatingPoll() {
     for (int fuel = 1; fuel <= 16; fuel++) {
-      AsyncHarness h = new AsyncHarness();
-      Fiber f = new Fiber(fuel, 64, false);
-      f.asyncHarness = h;
+      Scheduler sched = new Scheduler(1);
+      Fiber f = registeredForDispatcher(sched);
+      f.fuel = fuel;
+      AsyncHarness h = f.asyncHarness;
       f.mask = Abi.UNMASKED;
       f.pushInfo(Stop.frame(0, 0));
       TakesException handler = new TakesException();
@@ -211,9 +212,9 @@ public final class AsyncCheck {
         "Thread.interrupted stays false across delivery",
         !Thread.interrupted(),
         "interrupted was set");
-    AsyncHarness h = new AsyncHarness();
-    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-    f.asyncHarness = h;
+    Scheduler sched = new Scheduler(1);
+    Fiber f = registeredForDispatcher(sched);
+    AsyncHarness h = f.asyncHarness;
     f.mask = Abi.UNMASKED;
     f.pushInfo(Stop.frame(0, 0));
     TakesException handler = new TakesException();
@@ -223,6 +224,17 @@ public final class AsyncCheck {
     f.next = new Looper("block").self;
     Dispatcher.run(f);
     check("delivery without Thread.interrupt", handler.saw && !Thread.interrupted(), "interrupted");
+  }
+
+  /**
+   * RF-1 style: {@link Scheduler#newFiber} then dequeue. {@code yieldToScheduler}
+   * is cleared so this Goal 0008 corpus still drives {@link Dispatcher#run}
+   * (including yield-site delivery) without a scheduler bounce.
+   */
+  private static Fiber registeredForDispatcher(Scheduler s) {
+    Fiber f = MVarCheck.newUnqueued(s, 0);
+    f.yieldToScheduler = false;
+    return f;
   }
 
   private static final class TakesException extends Code {

@@ -143,7 +143,8 @@ public final class StmCheck {
     Thread t1 =
         new Thread(
             () -> {
-              Fiber f = new Fiber(1000, 64, false);
+              Scheduler sched = new Scheduler(1);
+              Fiber f = MVarCheck.newUnqueued(sched, 0);
               while (System.currentTimeMillis() < end) {
                 StmTxn t = new StmTxn(nl);
                 long x = (Long) t.read(A);
@@ -157,7 +158,8 @@ public final class StmCheck {
     Thread t2 =
         new Thread(
             () -> {
-              Fiber f = new Fiber(1000, 64, false);
+              Scheduler sched = new Scheduler(1);
+              Fiber f = MVarCheck.newUnqueued(sched, 0);
               while (System.currentTimeMillis() < end) {
                 StmTxn t = new StmTxn(nl);
                 long y = (Long) t.read(B);
@@ -228,7 +230,8 @@ public final class StmCheck {
     StmTxn reader = new StmTxn(nl);
     reader.recordRead(tv, snap);
     reader.write(out, seen);
-    StmTxn.Outcome o = reader.finish(new Fiber(1000, 64, false), false);
+    Scheduler sched = new Scheduler(1);
+    StmTxn.Outcome o = reader.finish(MVarCheck.newUnqueued(sched, 0), false);
     System.out.println(
         "(B) reader read tv="
             + seen
@@ -249,7 +252,7 @@ public final class StmCheck {
   private static StmTxn.Outcome commitWrite(TVar tv, Object v, List<String> nl) {
     StmTxn t = new StmTxn(nl);
     t.write(tv, v);
-    return t.finish(new Fiber(1000, 64, false), false);
+    return t.finish(MVarCheck.newUnqueued(new Scheduler(1), 0), false);
   }
 
   /** Trace sink that accepts adds without retaining (ProbeLockOrder NullList). */

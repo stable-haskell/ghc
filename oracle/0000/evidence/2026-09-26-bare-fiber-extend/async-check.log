@@ -1,0 +1,111 @@
+ok mask=0 site=block blocked=0 delivers
+ok mask=0 site=block blocked=1 delivers
+ok mask=0 site=yield blocked=0 delivers
+ok mask=0 site=yield blocked=1 delivers
+ok mask=0 site=block-wait blocked=0 delivers
+ok mask=0 site=block-wait blocked=1 delivers
+ok mask=2 site=block blocked=0 holds
+ok mask=2 site=block blocked=1 delivers
+ok mask=2 site=yield blocked=0 holds
+ok mask=2 site=yield blocked=1 delivers
+ok mask=2 site=block-wait blocked=0 holds
+ok mask=2 site=block-wait blocked=1 delivers
+ok mask=1 site=block blocked=0 holds
+ok mask=1 site=block blocked=1 holds
+ok mask=1 site=yield blocked=0 holds
+ok mask=1 site=yield blocked=1 holds
+ok mask=1 site=block-wait blocked=0 holds
+ok mask=1 site=block-wait blocked=1 holds
+ok compete n=1 one delivery
+ok compete n=2 one delivery
+ok compete n=3 one delivery
+ok compete n=4 one delivery
+ok compete n=5 one delivery
+ok compete n=6 one delivery
+ok compete n=7 one delivery
+ok compete n=8 one delivery
+ok compete n=9 one delivery
+ok compete n=10 one delivery
+ok compete n=11 one delivery
+ok compete n=12 one delivery
+ok compete n=13 one delivery
+ok compete n=14 one delivery
+ok compete n=15 one delivery
+ok compete n=16 one delivery
+ok compete n=17 one delivery
+ok compete n=18 one delivery
+ok compete n=19 one delivery
+ok compete n=20 one delivery
+ok compete n=21 one delivery
+ok compete n=22 one delivery
+ok compete n=23 one delivery
+ok compete n=24 one delivery
+ok compete n=25 one delivery
+ok compete n=26 one delivery
+ok compete n=27 one delivery
+ok compete n=28 one delivery
+ok compete n=29 one delivery
+ok compete n=30 one delivery
+ok death n=1 pending recorded
+ok death n=2 pending recorded
+ok death n=3 pending recorded
+ok death n=4 pending recorded
+ok death n=5 pending recorded
+ok death n=6 pending recorded
+ok death n=7 pending recorded
+ok death n=8 pending recorded
+ok death n=9 pending recorded
+ok death n=10 pending recorded
+ok death n=11 pending recorded
+ok death n=12 pending recorded
+ok death n=13 pending recorded
+ok death n=14 pending recorded
+ok death n=15 pending recorded
+ok mask-restore prior=0 current=0
+ok mask-restore prior=0 current=1
+ok mask-restore prior=0 current=2
+ok mask-restore prior=1 current=0
+ok mask-restore prior=1 current=1
+ok mask-restore prior=1 current=2
+ok mask-restore prior=2 current=0
+ok mask-restore prior=2 current=1
+ok mask-restore prior=2 current=2
+ok async update packages ApStack #0
+ok async update packages ApStack #1
+ok async update packages ApStack #2
+ok async update packages ApStack #3
+ok async update packages ApStack #4
+ok async update packages ApStack #5
+ok async update packages ApStack #6
+ok async update packages ApStack #7
+ok async update packages ApStack #8
+ok async update packages ApStack #9
+ok async update packages ApStack #10
+ok async update packages ApStack #11
+ok async update packages ApStack #12
+ok async update packages ApStack #13
+ok async update packages ApStack #14
+ok async update packages ApStack #15
+ok async update packages ApStack #16
+ok async update packages ApStack #17
+ok async update packages ApStack #18
+ok async update packages ApStack #19
+ok non-alloc yield delivers fuel=1
+ok non-alloc yield delivers fuel=2
+ok non-alloc yield delivers fuel=3
+ok non-alloc yield delivers fuel=4
+ok non-alloc yield delivers fuel=5
+ok non-alloc yield delivers fuel=6
+ok non-alloc yield delivers fuel=7
+ok non-alloc yield delivers fuel=8
+ok non-alloc yield delivers fuel=9
+ok non-alloc yield delivers fuel=10
+ok non-alloc yield delivers fuel=11
+ok non-alloc yield delivers fuel=12
+ok non-alloc yield delivers fuel=13
+ok non-alloc yield delivers fuel=14
+ok non-alloc yield delivers fuel=15
+ok non-alloc yield delivers fuel=16
+ok Thread.interrupted stays false across delivery
+ok delivery without Thread.interrupt
+async-cases 110

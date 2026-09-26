@@ -1,0 +1,209 @@
+ok c3-apply
+ok c3-payload-before-version
+ok c3-not-torn
+ok c1-parked
+ok c1-async-clear
+ok c1-no-stale-wake
+ok h7-armed
+ok h7-woke
+ok h7-resumed
+ok c2-abort
+ok c2-a-unchanged-by-aborted
+ok c2-b-unchanged-by-aborted
+ok r4-lock-order-ids-distinct
+R-4 identityHashCode collision after 40562 TVars: 1164664992 == 1164664992
+R-4 no deadlock observed; A.version=25202232 B.version=25202232
+ok r4-lock-order-no-deadlock
+(B) commit tv:=B -> COMMITTED
+(B) commit tv:=C -> COMMITTED
+(B) reader read tv=C, outcome=COMMITTED; final tv=C ver=3 out=C
+(B) serializability ok
+ok r5-snapshot-serializability
+ok stm-seed 0 stable
+ok stm-seed 1 stable
+ok stm-seed 2 stable
+ok stm-seed 3 stable
+ok stm-seed 4 stable
+ok stm-seed 5 stable
+ok stm-seed 6 stable
+ok stm-seed 7 stable
+ok stm-seed 8 stable
+ok stm-seed 9 stable
+ok stm-seed 10 stable
+ok stm-seed 11 stable
+ok stm-seed 12 stable
+ok stm-seed 13 stable
+ok stm-seed 14 stable
+ok stm-seed 15 stable
+ok stm-seed 16 stable
+ok stm-seed 17 stable
+ok stm-seed 18 stable
+ok stm-seed 19 stable
+ok stm-seed 20 stable
+ok stm-seed 21 stable
+ok stm-seed 22 stable
+ok stm-seed 23 stable
+ok stm-seed 24 stable
+ok stm-seed 25 stable
+ok stm-seed 26 stable
+ok stm-seed 27 stable
+ok stm-seed 28 stable
+ok stm-seed 29 stable
+ok stm-commit
+ok stm-orelse-right 0
+ok stm-orelse-right 1
+ok stm-orelse-right 2
+ok stm-orelse-right 3
+ok stm-orelse-right 4
+ok stm-orelse-right 5
+ok stm-orelse-right 6
+ok stm-orelse-right 7
+ok stm-orelse-right 8
+ok stm-orelse-right 9
+ok stm-orelse-both-retry
+ok stm-orelse-wake
+ok stm-parked 0
+ok stm-cancel 0
+ok stm-no-stale-wake 0
+ok stm-runq-stable 0
+ok stm-parked 1
+ok stm-cancel 1
+ok stm-no-stale-wake 1
+ok stm-runq-stable 1
+ok stm-parked 2
+ok stm-cancel 2
+ok stm-no-stale-wake 2
+ok stm-runq-stable 2
+ok stm-parked 3
+ok stm-cancel 3
+ok stm-no-stale-wake 3
+ok stm-runq-stable 3
+ok stm-parked 4
+ok stm-cancel 4
+ok stm-no-stale-wake 4
+ok stm-runq-stable 4
+ok stm-parked 5
+ok stm-cancel 5
+ok stm-no-stale-wake 5
+ok stm-runq-stable 5
+ok stm-parked 6
+ok stm-cancel 6
+ok stm-no-stale-wake 6
+ok stm-runq-stable 6
+ok stm-parked 7
+ok stm-cancel 7
+ok stm-no-stale-wake 7
+ok stm-runq-stable 7
+ok stm-parked 8
+ok stm-cancel 8
+ok stm-no-stale-wake 8
+ok stm-runq-stable 8
+ok stm-parked 9
+ok stm-cancel 9
+ok stm-no-stale-wake 9
+ok stm-runq-stable 9
+ok stm-random 0
+ok stm-random 1
+ok stm-random 2
+ok stm-random 3
+ok stm-random 4
+ok stm-random 5
+ok stm-random 6
+ok stm-random 7
+ok stm-random 8
+ok stm-random 9
+ok stm-random 10
+ok stm-random 11
+ok stm-random 12
+ok stm-random 13
+ok stm-random 14
+ok stm-random 15
+ok stm-random 16
+ok stm-random 17
+ok stm-random 18
+ok stm-random 19
+ok spark-convert 0
+ok spark-convert 1
+ok spark-convert 2
+ok spark-convert 3
+ok spark-convert 4
+ok spark-convert 5
+ok spark-convert 6
+ok spark-convert 7
+ok spark-convert 8
+ok spark-convert 9
+ok spark-convert 10
+ok spark-convert 11
+ok spark-convert 12
+ok spark-convert 13
+ok spark-convert 14
+ok spark-fizzle
+ok spark-steal
+ok spark-at-most-once
+ok spark-seed 0
+ok spark-seed 1
+ok spark-seed 2
+ok spark-seed 3
+ok spark-seed 4
+ok timer-virt 0
+ok timer-virt 1
+ok timer-virt 2
+ok timer-virt 3
+ok timer-virt 4
+ok timer-virt 5
+ok timer-virt 6
+ok timer-virt 7
+ok timer-virt 8
+ok timer-virt 9
+ok timer-arm-block
+ok timer-not-yet
+ok timer-fire
+ok timer-cancel
+ok timer-cancel-ready
+ok timer-cancel-no-fire
+ok timer-real
+ok timer-real-ingress
+ok nio-wait 0
+ok nio-ready 0
+ok nio-close 0
+ok nio-wait 1
+ok nio-ready 1
+ok nio-close 1
+ok nio-wait 2
+ok nio-ready 2
+ok nio-close 2
+ok nio-wait 3
+ok nio-ready 3
+ok nio-close 3
+ok nio-wait 4
+ok nio-ready 4
+ok nio-close 4
+ok nio-wait 5
+ok nio-ready 5
+ok nio-close 5
+ok nio-wait 6
+ok nio-ready 6
+ok nio-close 6
+ok nio-wait 7
+ok nio-ready 7
+ok nio-close 7
+ok nio-cancel
+ok nio-cancel-pruned
+ok nio-cancel-no-ready
+ok nio-ingress-ready
+ok bound-tid-stable 0
+ok bound-events 0
+ok bound-tid-stable 1
+ok bound-events 1
+ok bound-tid-stable 2
+ok bound-events 2
+ok bound-tid-stable 3
+ok bound-events 3
+ok bound-tid-stable 4
+ok bound-events 4
+ok edge-stm
+ok edge-timer
+ok edge-nio
+ok edge-nio-closed
+ok edge-bound-park-kind-exists
+stm-cases 202

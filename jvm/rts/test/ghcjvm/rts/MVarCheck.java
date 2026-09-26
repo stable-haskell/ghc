@@ -486,7 +486,7 @@ public final class MVarCheck {
   }
 
   /** Spawn then dequeue — registered CONTINUE helper (RF-1 / RF-2). */
-  private static Fiber newUnqueued(Scheduler s, int cap) {
+  static Fiber newUnqueued(Scheduler s, int cap) {
     Fiber f = s.newFiber(cap);
     synchronized (RtsLock.LOCK) {
       s.caps.get(cap).runq.remove(f);
