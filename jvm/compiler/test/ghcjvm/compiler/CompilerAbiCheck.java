@@ -20,6 +20,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.FiberState;
@@ -29,6 +30,8 @@ import ghcjvm.rts.Linker;
 import ghcjvm.rts.MVar;
 import ghcjvm.rts.Scheduler;
 import ghcjvm.rts.Stop;
+import ghcjvm.rts.Stm;
+import ghcjvm.rts.TVar;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
@@ -93,6 +96,7 @@ public final class CompilerAbiCheck {
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
     mVarBlockingNonTailResume();
+    stmRetryParkWake();
     return FAILURES.size();
   }
 
@@ -110,7 +114,6 @@ public final class CompilerAbiCheck {
     check("spec: inventory digest",
         Primops.inventoryDigest().equals(Primops.SPEC_INVENTORY_DIGEST),
         Primops.inventoryDigest());
-    List<String> names = Primops.names().stream().filter(n -> !n.startsWith("__test_")).toList();
     check("spec: 382 production rows", names.size() == 382, "got " + names.size());
     check("spec: +# present", Primops.supported("+#"), "missing");
     check("spec: quotRemInt# present", Primops.supported("quotRemInt#"), "missing");
@@ -1534,6 +1537,77 @@ public final class CompilerAbiCheck {
       check(tag + ": w[0]=" + expect, f.w[0] == expect, "w0=" + f.w[0]);
     } catch (Throwable t) {
       check(tag + ": compile+park+wake+resume", false, t.toString());
+    }
+  }
+
+  /**
+   * SF-1: compiled {@code atomically#}+{@code retry#} park+wake with a free-var
+   * continuation ({@code n +# 100#} → 105). Fixture under
+   * {@code fixtures/stm-retry-park/}; wake writes the blocked TVar via a second
+   * registered fiber. {@code StmRetryWake} corpus is a non-parking twin.
+   */
+  private static void stmRetryParkWake() {
+    try {
+      Path src = Path.of(
+          "jvm/compiler/test/ghcjvm/compiler/fixtures/stm-retry-park/SfRetryPark.jstg.json");
+      if (!Files.isRegularFile(src)) {
+        Path alt = Path.of("test/ghcjvm/compiler/fixtures/stm-retry-park/SfRetryPark.jstg.json");
+        if (Files.isRegularFile(alt)) {
+          src = alt;
+        } else {
+          check("SF-1: SfRetryPark JSTG fixture present", false, src.toAbsolutePath().toString());
+          return;
+        }
+      }
+      Path dir = Files.createTempDirectory("ghc-jvm-sf1-retry-");
+      Path jstg = dir.resolve("SfRetryPark.jstg.json");
+      Files.copy(src, jstg);
+      Map<String, byte[]> entries = Main.compile(List.of(jstg));
+      Path jar = dir.resolve("retry.jar");
+      Main.writeJar(jar, entries);
+      Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+      try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+        java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+        while (en.hasMoreElements()) {
+          java.util.jar.JarEntry e = en.nextElement();
+          if (!e.isDirectory()) {
+            try (InputStream in = jf.getInputStream(e)) {
+              jarFiles.put(e.getName(), in.readAllBytes());
+            }
+          }
+        }
+      }
+      Info entry = new Linker(jarFiles)
+          .link("SfRetryPark", "entry", 1, List.of("int"), List.of("int"));
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      if (!f.reserve(0, 1)) {
+        check("SF-1: reserve Stop", false, f.faultMessage());
+        return;
+      }
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 5;
+      f.next = entry;
+      int first = Dispatcher.run(f);
+      check("SF-1: first run BLOCKs", first == Abi.BLOCK, "status=" + first);
+      check("SF-1: blocked on TVar", f.blockedOn instanceof TVar, "on=" + f.blockedOn);
+      TVar tv = (TVar) f.blockedOn;
+      // Payload must be an I# Con — the compiled action cases on I# then lit 0 → retry#.
+      Con wakeVal = Con.make(
+          Info.constructor("I#", 1, new byte[] {Abi.REP_INT}),
+          new long[] {5},
+          new Object[0]);
+      Fiber waker = sched.newFiber(0);
+      java.util.ArrayList<String> trace = new java.util.ArrayList<>();
+      Stm.atomically(waker, trace, txn -> txn.write(tv, wakeVal));
+      sched.caps.get(0).drainInbox();
+      check("SF-1: fiber READY after wake", f.state == FiberState.READY, "state=" + f.state);
+      int second = Dispatcher.run(f);
+      check("SF-1: resume DONE", second == Abi.DONE,
+          "status=" + second + " fault=" + f.faultMessage());
+      check("SF-1: w[0]=105 (n+#100# after wake)", f.w[0] == 105, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("SF-1: compile+park+wake+resume", false, t.toString());
     }
   }
 }

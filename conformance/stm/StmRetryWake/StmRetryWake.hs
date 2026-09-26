@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, NoImplicitPrelude, UnboxedTuples #-}
 
--- | Park/wake fingerprint stand-in (ST4-6). Native Main forks a writer; JVM
--- entry cannot lower fork# yet, so it commits a matching value under atomically#
--- with a free-var TVar (ST4-2). Real park/wake is gated by StmCheck ST4-1.
+-- | SF-1: JVM fingerprint twin for free-var TVar under atomically# (ST4-2).
+-- Does NOT park: the TVar already holds 7. Native Main forks a writer and
+-- blocks in retry; true compiled park+wake is CompilerAbiCheck.stmRetryParkWake.
 module StmRetryWake (entry) where
 
 import GHC.Exts
