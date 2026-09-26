@@ -1,0 +1,23 @@
+o2t4-progress 2000/20000 nulls=0 bare
+o2t4-progress 4000/20000 nulls=0 bare
+o2t4-progress 6000/20000 nulls=0 bare
+o2t4-progress 8000/20000 nulls=0 bare
+o2t4-progress 10000/20000 nulls=0 bare
+o2t4-progress 12000/20000 nulls=0 bare
+o2t4-progress 14000/20000 nulls=0 bare
+o2t4-progress 16000/20000 nulls=0 bare
+o2t4-progress 18000/20000 nulls=0 bare
+o2t4-progress 20000/20000 nulls=0 bare
+o2t4-progress 2000/20000 nulls=0 registered
+o2t4-progress 4000/20000 nulls=0 registered
+o2t4-progress 6000/20000 nulls=0 registered
+o2t4-progress 8000/20000 nulls=0 registered
+o2t4-progress 10000/20000 nulls=0 registered
+o2t4-progress 12000/20000 nulls=0 registered
+o2t4-progress 14000/20000 nulls=0 registered
+o2t4-progress 16000/20000 nulls=0 registered
+o2t4-progress 18000/20000 nulls=0 registered
+o2t4-progress 20000/20000 nulls=0 registered
+o2t4-dual-bare nulls=0/20000
+o2t4-dual-registered nulls=0/20000
+o2t4-dual-ok

@@ -32,28 +32,58 @@ public final class MVarCheck {
           + "historical unlocked race ≥3/200000 ⇒ ≥0.3 expected in 20000 if race returned; "
           + "in-lock value-before-FULL order is unobservable to concurrent tryTake";
 
-  /** Returns count of successful tryTake CONTINUEs that observed a null value. */
+  /**
+   * Returns count of successful tryTake CONTINUEs that observed a null value.
+   * RF-1: registered fibers via {@link Scheduler#newFiber} (unqueued) — production
+   * spawn shape; same null-CONTINUE=0 claim under {@link RtsLock}.
+   */
   public static int o2t4NullTakes(int rounds) {
+    return o2t4NullTakes(rounds, true);
+  }
+
+  /**
+   * Dual-evidence / RF-1: {@code registered=false} uses bare {@code new Fiber}
+   * (no scheduler); {@code registered=true} uses {@link Scheduler#newFiber}.
+   * OwnershipCheck gates the registered path only.
+   */
+  public static int o2t4NullTakes(int rounds, boolean registered) {
     int nullContinues = 0;
     int progressEvery = Math.max(1, rounds / 10);
+    // One scheduler + two registered fibers for the whole sample (RF-1).
+    // Bare path keeps per-round construction for dual evidence.
+    Scheduler shared = registered ? new Scheduler(1) : null;
+    Fiber regPut = registered ? newUnqueued(shared, 0) : null;
+    Fiber regTake = registered ? newUnqueued(shared, 0) : null;
     for (int i = 0; i < rounds; i++) {
       if (i > 0 && i % progressEvery == 0) {
-        System.out.println("o2t4-progress " + i + "/" + rounds + " nulls=" + nullContinues);
+        System.out.println(
+            "o2t4-progress "
+                + i
+                + "/"
+                + rounds
+                + " nulls="
+                + nullContinues
+                + (registered ? " registered" : " bare"));
       }
-      List<String> trace = Collections.synchronizedList(new ArrayList<>());
+      List<String> trace =
+          registered ? shared.trace : Collections.synchronizedList(new ArrayList<>());
       MVar m = new MVar(trace);
       CountDownLatch go = new CountDownLatch(1);
       AtomicInteger putOk = new AtomicInteger(0);
       AtomicReference<Object> taken = new AtomicReference<>();
       AtomicInteger takeOk = new AtomicInteger(0);
+      final Fiber putFiber =
+          registered ? regPut : new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      final Fiber takeFiber =
+          registered ? regTake : new Fiber(Abi.DEFAULT_FUEL, 64, false);
       Thread putter =
           new Thread(
               () -> {
                 await(go);
-                Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
-                f.r[1] = "V";
-                m.tryPut(f);
-                if (f.w[0] == 1) {
+                putFiber.r[1] = "V";
+                putFiber.w[0] = 0;
+                m.tryPut(putFiber);
+                if (putFiber.w[0] == 1) {
                   putOk.set(1);
                 }
               },
@@ -62,11 +92,12 @@ public final class MVarCheck {
           new Thread(
               () -> {
                 await(go);
-                Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+                takeFiber.w[0] = 0;
+                takeFiber.r[0] = null;
                 for (int spin = 0; spin < 2_000_000; spin++) {
-                  m.tryTake(f);
-                  if (f.w[0] == 1) {
-                    taken.set(f.r[0]);
+                  m.tryTake(takeFiber);
+                  if (takeFiber.w[0] == 1) {
+                    taken.set(takeFiber.r[0]);
                     takeOk.set(1);
                     return;
                   }
@@ -83,15 +114,22 @@ public final class MVarCheck {
         nullContinues++;
       }
     }
-    System.out.println("o2t4-progress " + rounds + "/" + rounds + " nulls=" + nullContinues);
+    System.out.println(
+        "o2t4-progress "
+            + rounds
+            + "/"
+            + rounds
+            + " nulls="
+            + nullContinues
+            + (registered ? " registered" : " bare"));
     return nullContinues;
   }
 
-  /** OwnershipCheck hook: fail if any null CONTINUE at {@link #O2T4_SAMPLE}. */
+  /** OwnershipCheck hook: fail if any null CONTINUE at {@link #O2T4_SAMPLE} (registered). */
   static void o2t4NoNullContinue(OwnershipCheckHarness h) {
-    int nulls = o2t4NullTakes(O2T4_SAMPLE);
+    int nulls = o2t4NullTakes(O2T4_SAMPLE, true);
     h.check(
-        "O2T-4: no null CONTINUE under RtsLock (" + nulls + "/" + O2T4_SAMPLE + ")",
+        "O2T-4: no null CONTINUE under RtsLock registered (" + nulls + "/" + O2T4_SAMPLE + ")",
         nulls == 0,
         "nullContinues=" + nulls + "; " + O2T4_FN_BOUND);
   }
@@ -112,11 +150,15 @@ public final class MVarCheck {
     h.check("hand-off: older read parks", m.read(rOlder) == Abi.BLOCK, "st");
     h.check("hand-off: newer read parks", m.read(rNewer) == Abi.BLOCK, "st");
     h.check("hand-off: take parks", m.take(taker) == Abi.BLOCK, "st");
-    Fiber putter = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Fiber putter = newUnqueued(s, 0);
     putter.r[1] = "H";
     putter.next = ContinueResume.frame();
     h.check("hand-off: put CONTINUE", m.put(putter) == Abi.CONTINUE, "st");
     h.check("hand-off: EMPTY after taker", !m.isFull(), "still FULL");
+    h.check(
+        "hand-off: posted MessageHandOffComplete before drain",
+        s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
+        "trace=" + s.trace);
     s.caps.get(0).drainInbox();
     h.check("hand-off: newer reader READY first (LIFO)", rNewer.state == FiberState.READY, "got " + rNewer.state);
     h.check("hand-off: older reader READY", rOlder.state == FiberState.READY, "got " + rOlder.state);
@@ -139,10 +181,14 @@ public final class MVarCheck {
     rNewer.next = ContinueResume.frame();
     h.check("reader-order: older parks", m.read(rOlder) == Abi.BLOCK, "st");
     h.check("reader-order: newer parks", m.read(rNewer) == Abi.BLOCK, "st");
-    Fiber putter = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Fiber putter = newUnqueued(s, 0);
     putter.r[1] = "ORD";
     putter.next = ContinueResume.frame();
     h.check("reader-order: put CONTINUE", m.put(putter) == Abi.CONTINUE, "st");
+    h.check(
+        "reader-order: posted MessageHandOffComplete before drain",
+        s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
+        "trace=" + s.trace);
     List<Long> wakeOrder = new ArrayList<>();
     Capability cap = s.caps.get(0);
     // Drain one hand-off at a time; record which reader becomes READY first.
@@ -189,19 +235,23 @@ public final class MVarCheck {
     Fiber putter = s.newFiber(0);
     putter.r[1] = "R";
     putter.next = ContinueResume.frame();
-    Fiber seed = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Fiber seed = newUnqueued(s, 0);
     seed.r[1] = "S";
     m.put(seed);
     h.check("refill: first put FULL", m.isFull(), "empty");
     h.check("refill: second put parks", m.put(putter) == Abi.BLOCK, "st");
-    Fiber taker = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Fiber taker = newUnqueued(s, 0);
     taker.next = ContinueResume.frame();
     h.check("refill: take CONTINUE", m.take(taker) == Abi.CONTINUE, "st");
     h.check("refill: took seed", "S".equals(taker.r[0]), "got " + taker.r[0]);
     h.check("refill: FULL after putter hand-off", m.isFull(), "empty");
+    h.check(
+        "refill: posted MessageHandOffComplete before drain",
+        s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
+        "trace=" + s.trace);
     s.caps.get(0).drainInbox();
     h.check("refill: putter READY", putter.state == FiberState.READY, "got " + putter.state);
-    Fiber take2 = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    Fiber take2 = newUnqueued(s, 0);
     h.check(
         "refill: second take gets R",
         m.take(take2) == Abi.CONTINUE && "R".equals(take2.r[0]),
@@ -365,13 +415,16 @@ public final class MVarCheck {
     for (int i = 0; i < n; i++) {
       String v = "P" + i;
       putValues.add(v);
-      Fiber p = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+      Fiber p = newUnqueued(s, i % 2);
       p.r[1] = v;
       p.next = ContinueResume.frame();
-      // Bind putter to a cap for postToOwner if needed — unqueued put is fine.
       int st = m.put(p);
       h.check("nxn: put CONTINUE", st == Abi.CONTINUE, "st=" + st + " v=" + v);
     }
+    h.check(
+        "nxn: posted MessageHandOffComplete before drain",
+        s.trace.stream().anyMatch(t -> t.startsWith("post MessageHandOffComplete")),
+        "trace=" + s.trace);
     CountDownLatch start = new CountDownLatch(1);
     AtomicReference<Throwable> boom = new AtomicReference<>();
     Thread[] carriers = new Thread[2];
@@ -430,6 +483,15 @@ public final class MVarCheck {
 
   interface OwnershipCheckHarness {
     void check(String name, boolean ok, String detail);
+  }
+
+  /** Spawn then dequeue — registered CONTINUE helper (RF-1 / RF-2). */
+  private static Fiber newUnqueued(Scheduler s, int cap) {
+    Fiber f = s.newFiber(cap);
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(cap).runq.remove(f);
+    }
+    return f;
   }
 
   private static void await(CountDownLatch go) {

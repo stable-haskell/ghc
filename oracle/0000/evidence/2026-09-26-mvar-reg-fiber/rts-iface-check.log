@@ -1,0 +1,89 @@
+ok stack: reserve
+ok stack: depthWords
+ok stack: depthRefs
+ok stack: topInfo
+ok stack: summary non-empty
+ok stack: popR Info
+ok stack: popR value
+ok stack: popW
+ok park: refuses without f.next
+ok park: refuses wait FUNCTION in f.next
+ok park: returns edge token
+ok park: blockedOn is blocker
+ok park: waitToken is edge
+ok park: state RUNNING before
+ok park: links via Blocker.link
+ok park: state BLOCKED after
+ok park: token identity is WaitEdge
+ok repark: first park returns BLOCK
+ok repark: first state BLOCKED
+ok repark: first park count
+ok repark: after cancel READY
+ok repark: second park does not throw
+ok repark: second park returns BLOCK
+ok repark: second state BLOCKED
+ok repark: parked twice
+ok repark: DONE refuses park
+ok cancel: LOST leaves blockedOn
+ok cancel: LOST leaves waitToken
+ok cancel: LOST result observed
+ok cancel: LOST leaves state BLOCKED
+ok cancel: REMOVED clears blockedOn
+ok cancel: REMOVED clears waitToken
+ok cancel: REMOVED state READY
+ok cancel: NOT_INTERRUPTIBLE leaves blockedOn
+ok blocker: declares UNINTERRUPTIBLE
+ok waker: six message variants accepted
+ok waker: wakeup has token
+ok waker: throwTo has sender
+ok waker: throwTo maskAware
+ok waker: handOffComplete
+ok waker: blackHoleWake
+ok waker: blockedIndef
+ok waker: shutdown
+ok WaitEdge.Kind BLACK_HOLE/THROWTO_SENDER
+ok waker: postToOwner rejects target mismatch
+ok ReEnter: returns ENTER
+ok ReEnter: refArgs is 1
+ok Info.reEnter alias
+ok ReEnter: Dispatcher.run checking resumes r[0] to DONE
+ok ReEnter: Dispatcher.run checking faults stale r[1]
+ok dispatcher: checking faults BLOCK without resume after park
+ok dispatcher: park+ReEnter returns BLOCK
+ok dispatcher: checking faults wait FUNCTION left after park (RC-2)
+ok cancel3: REMOVED park returns BLOCK
+ok cancel3: REMOVED raises now
+ok cancel3: REMOVED clears blockedOn
+ok cancel3: REMOVED cancels once
+ok cancel3: REMOVED no deferred pending
+ok cancel3: LOST park returns BLOCK
+ok cancel3: LOST first safe-point does not raise
+ok cancel3: LOST leaves blockedOn
+ok cancel3: LOST defers request
+ok cancel3: LOST pending empty after defer
+ok cancel3: LOST cancel once so far
+ok cancel3: LOST raises on next safe point
+ok cancel3: LOST still linked after defer delivery
+ok cancel3: LOST does not cancel again
+ok cancel3: NOT_INTERRUPTIBLE park BLOCK
+ok cancel3: NOT_INTERRUPTIBLE returns without raise
+ok cancel3: NOT_INTERRUPTIBLE leaves blockedOn
+ok cancel3: NOT_INTERRUPTIBLE leaves pending
+ok cancel3: NOT_INTERRUPTIBLE no deferred
+ok cancel3: NOT_INTERRUPTIBLE no raise
+ok cancel3: NOT_INTERRUPTIBLE cancel attempted
+ok defer-mask: deferred after LOST
+ok defer-mask: mask=2 does not raise deferred
+ok defer-mask: UNMASKED raises deferred
+ok throwto-ack: A blocked after LOST defer
+ok throwto-ack: A deferred present
+ok throwto-ack: A still blocked on target
+ok throwto-ack: B not delivered for A's raise
+ok throwto-ack: raised exception is A's
+ok throwto-ack: A's request delivered
+ok throwto-ack: A released when its exception raised
+ok throwto-ack: B waits; B's request still pending
+ok throwto-ack: trace acks A not B
+ok iface inventory pin
+ok RtsLock.LOCK identity
+ok drain: Capability.drainInbox reachable via Dispatcher

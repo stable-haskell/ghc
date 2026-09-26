@@ -88,6 +88,18 @@ public final class OwnershipCheck {
   }
 
   public static void main(String[] args) {
+    if (args.length >= 1 && "--o2t4-dual".equals(args[0])) {
+      // RF-1 dual evidence: bare + registered null-CONTINUE counts (same claim).
+      int bare = MVarCheck.o2t4NullTakes(MVarCheck.O2T4_SAMPLE, false);
+      int reg = MVarCheck.o2t4NullTakes(MVarCheck.O2T4_SAMPLE, true);
+      System.out.println("o2t4-dual-bare nulls=" + bare + "/" + MVarCheck.O2T4_SAMPLE);
+      System.out.println("o2t4-dual-registered nulls=" + reg + "/" + MVarCheck.O2T4_SAMPLE);
+      if (bare != 0 || reg != 0) {
+        System.exit(1);
+      }
+      System.out.println("o2t4-dual-ok");
+      return;
+    }
     if (args.length >= 2 && "--ot2-stress".equals(args[0])) {
       int n = Integer.parseInt(args[1]);
       int fails = 0;
