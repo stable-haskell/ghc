@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Native: block+resume after take/read/put via forkIO barriers.
+# jvm_entry: fingerprint twin on non-blocking primop path (fork# not lowered).
+# True park+wake+resume is CompilerAbiCheck.mVarBlockingNonTailResume
+# (registered-fiber harness); see MVarBlockCont.hs module note (MF17-3).
+owner_goal = "w1.17"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "MVarBlockCont.entry"
