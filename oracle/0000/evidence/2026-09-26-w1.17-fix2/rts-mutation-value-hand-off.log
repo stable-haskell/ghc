@@ -1,0 +1,2 @@
+### mutation value-hand-off -> rc=1 RED-ok
+rts-mutation-check: 1 mutants RED

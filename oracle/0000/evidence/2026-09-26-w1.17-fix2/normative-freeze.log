@@ -1,0 +1,31 @@
+test_every_normative_document_is_frozen (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen) ... FAIL
+test_every_rule_is_still_in_its_own_section (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_every_rule_is_still_in_its_own_section)
+The attack round 14 used: move a heading, not a rule. ... ok
+test_the_frozen_set_IS_the_derived_set (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_the_frozen_set_IS_the_derived_set)
+AC10 round 16, HIGH 3 -- what makes the derivation load-bearing. ... ok
+test_the_spec_SECTION_ARRANGEMENT_is_frozen (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_the_spec_SECTION_ARRANGEMENT_is_frozen)
+Content freezes do not pin where a rule SITS. ... ok
+
+======================================================================
+FAIL: test_every_normative_document_is_frozen (tests.foundation.test_normative_documents_frozen.NormativeDocumentTests.test_every_normative_document_is_frozen)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-w1.17-mvar-fix/tests/foundation/test_normative_documents_frozen.py", line 418, in test_every_normative_document_is_frozen
+    self.assertEqual(
+AssertionError: Lists differ: ['docs/architecture/GOAL-0024-COMPILER-ABI[54 chars]338'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md: frozen 9ec6fed12ab7b268, now 1dc5873a8bd62338'
+
++ []
+- ['docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md: frozen 9ec6fed12ab7b268, '
+-  'now 1dc5873a8bd62338'] : a normative document changed:
+docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md: frozen 9ec6fed12ab7b268, now 1dc5873a8bd62338
+
+If intended, update NORMATIVE_DOCS here and say in the commit what a reader must now do differently.
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.052s
+
+FAILED (failures=1)

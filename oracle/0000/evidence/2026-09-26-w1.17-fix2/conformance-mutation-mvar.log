@@ -1,0 +1,3 @@
+### conformance-mutation mvar/invert-isempty -> rc=1 same=12 DIFFERENT=2 RED-ok
+### conformance-mutation mvar/tryTake-empty -> rc=1 same=12 DIFFERENT=2 RED-ok
+conformance-mutation-check: 2 mutants RED-ok

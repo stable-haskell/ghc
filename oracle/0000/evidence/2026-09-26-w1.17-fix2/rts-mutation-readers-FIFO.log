@@ -1,0 +1,2 @@
+### mutation readers-FIFO -> rc=1 RED-ok
+rts-mutation-check: 1 mutants RED
