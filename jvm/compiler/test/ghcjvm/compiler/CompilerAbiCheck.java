@@ -77,6 +77,7 @@ public final class CompilerAbiCheck {
     arrayFamilySpecs();
     mutVarFamilyMatchesTable();
     arrayOutOfIntExact();
+    sizedQuotRemDiv0();
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
     voidResultCrossModuleCompileLinkRun();
@@ -677,6 +678,69 @@ public final class CompilerAbiCheck {
       c = c.getCause();
     }
     return c;
+  }
+
+  /**
+   * R8-05: emit and run sized quot/rem Primops bytecode with divisor 0.
+   * Covers each Primops.sized lowering branch: narrowed signed {@code ldiv}/
+   * {@code lrem}, non-64 unsigned {@code ldiv}/{@code lrem}, and Word64
+   * {@code Long.divideUnsigned}/{@code remainderUnsigned}.
+   */
+  private static void sizedQuotRemDiv0() {
+    String[] names = {
+        "quotInt8#",   // narrowed signed ldiv
+        "remWord16#",  // non-64 unsigned → lrem on zero-extended
+        "quotWord64#", // Long.divideUnsigned
+        "remInt64#"    // signed lrem @ 64
+    };
+    for (String name : names) {
+      Primops.Spec s = Primops.spec(name);
+      try {
+        emitAndRunBinaryLong(s, name, 1L, 0L);
+        check("R8-05: " + name + " /0 ArithmeticException", false, "no throw");
+      } catch (ArithmeticException e) {
+        check("R8-05: " + name + " /0 ArithmeticException", true, e.toString());
+      } catch (Throwable t) {
+        Throwable c = rootCause(t);
+        check(
+            "R8-05: " + name + " /0 ArithmeticException",
+            c instanceof ArithmeticException,
+            String.valueOf(c));
+      }
+    }
+    // Positive: non-zero divisor still returns a value.
+    try {
+      long got = emitAndRunBinaryLong(Primops.spec("quotInt8#"), "quotInt8#_pos", 42L, 6L);
+      check("R8-05: quotInt8# 42/6 admits", got == 7L, "got=" + got);
+    } catch (Throwable t) {
+      check("R8-05: quotInt8# 42/6 admits", false, rootCause(t).toString());
+    }
+  }
+
+  /** Emit a binary long primop Spec and invoke it with two long args. */
+  private static long emitAndRunBinaryLong(Primops.Spec s, String tag, long a, long b)
+      throws Throwable {
+    String simple = "SizedBin_" + tag.replace('#', '_').replace('-', '_');
+    ClassDesc cd = ClassDesc.of("ghcjvm.compiler." + simple);
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        ClassDesc.ofDescriptor("J"),
+        ClassDesc.ofDescriptor("J"),
+        ClassDesc.ofDescriptor("J"));
+    byte[] bytes = ClassFile.of().build(cd, (ClassBuilder clb) -> {
+      clb.withMethodBody("op", mt, ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC, cb -> {
+        // long a @0, long b @2, result @4
+        s.emitter().emit(cb, new int[] {0, 2}, new int[] {4});
+        cb.lload(4);
+        cb.lreturn();
+      });
+    });
+    MethodHandles.Lookup lookup = MethodHandles.lookup()
+        .defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.NESTMATE);
+    return (long) lookup.findStatic(
+            lookup.lookupClass(),
+            "op",
+            java.lang.invoke.MethodType.methodType(long.class, long.class, long.class))
+        .invoke(a, b);
   }
 
   private static Object emitAndRunNewArray(Primops.Spec neu, long n, Object init)
