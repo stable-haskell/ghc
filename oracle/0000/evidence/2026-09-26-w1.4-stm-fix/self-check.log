@@ -1,0 +1,190 @@
+ok live extent: a stale reference register is detected
+ok live extent: a clean fiber runs
+ok live extent: popping clears the reference slots
+ok live extent: a planted stale stack slot is detected
+ok stack limit: reserving past the limit fails
+ok stack limit: reserving up to the limit succeeds
+ok loader: a reference outside the allowlist is rejected
+ok loader: a <clinit> is rejected
+ok loader: a class within the allowlist passes
+ok loader: a runtime class outside the runtime allowlist is rejected
+ok loader: a runtime class within the runtime allowlist passes
+ok loader: Thunk is on the runtime allowlist
+ok loader: Pap is on the runtime allowlist
+ok loader: Apply is on the runtime allowlist
+ok loader: ApplyFrame is on the runtime allowlist
+ok loader: Goal 0007/0011 frames are on the runtime allowlist
+ok loader: MutVar is on the runtime allowlist
+ok loader: W1.4 STM classes are on the runtime allowlist
+ok json: canonical input parses
+ok json: whitespace is refused
+ok json: unsorted keys are refused
+ok json: duplicate keys are refused
+ok json: a short escape is refused
+ok json: an escaped printable character is refused
+ok json: a leading zero is refused
+ok json: null is refused
+ok json: a trailing newline is refused
+ok json: rendering round-trips
+ok con: shapes follow the field counts
+ok linker: a dependency's constructor runs once linking succeeds (control)
+ok linker: every link check finishes before any class is instantiated
+ok linker: unknown representation is refused (RC-9)
+ok linker: malformed static word is refused (RC-9)
+ok linker: static_def with unknown constructor is refused (RC-9)
+ok linker: well-formed module links (RC-9 control)
+ok linker: module class outside unit/module namespace is refused (RC-16)
+ok linker: final java.lang.String superclass is rejected (L20-2)
+ok linker: absent own-namespace superclass is rejected (L20-2)
+ok linker: deep module import chain does not overflow (RC-10)
+ok linker: three-module import chain links (RC-10 control)
+ok linker: two-module import cycle is refused (RC-10 control)
+ok R-9 C1-control: word into int links
+ok R-9 C1a: word into lifted is refused
+ok R-9 C1b: undersized args refused
+ok R-9 C1c: oversized args refused (not unchecked)
+ok R-9 C1d: ConN word-into-ref shift refused
+ok R-9 N2/C1e: word8 out of range refused
+ok R-9 C7: super_class 0 is Rejected (not IllegalStateException)
+ghc-jvm: load failed: hs/main/A: no superclass
+ok R-9 C7: Main exit 5 (EXIT_LOAD)
+ok R-9 C8: import result_reps mismatch refused
+ghc-jvm: link refused: A imports B.f with result representations null, but it returns [double]
+ok R-9 C8: Main exit 3 (EXIT_LINK)
+ok R-9 LR-1: empty result_reps on both sides links
+ok R-9 LR-1: import [] vs binding [int] refused
+ok R-9 LR-2: version 1 manifest refused
+ok R-9 FE-08: duplicate module manifest refused
+ok R-9 N1: foreign binding id in other manifest refused
+ok R-9 FE-08c: duplicate binding in one manifest refused
+ok R-9 N3: import missing arity is Refused (not NPE)
+ok R-9 N3: binding missing id is Refused
+ok main: well-formed jar --link-only exits 0
+ghc-jvm: link refused: representation NOT-A-REP
+ok main: unknown representation exits 3 not 1 (RC-9 exit contract)
+ghc-jvm: link refused: A: class ghcjvm/rts/PlantedMain is outside unit/module namespace hs/main/A
+ok main: unnamespaced module class exits 3 (RC-16 exit contract)
+ghc-jvm: load failed: hs/main/A: superclass must be ghcjvm/rts/Code, got java/lang/String
+ok main: final String superclass exits 5 not 1 (L20-2 exit contract)
+ghc-jvm: load failed: hs/main/A: superclass must be ghcjvm/rts/Code, got hs/main/A$Base
+ok main: absent superclass exits 5 not 1 (L20-2 exit contract)
+ghc-jvm: unknown option --bogus
+usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] PROGRAM.jar Module.entry N
+ok main: bad usage exits 2
+ghc-jvm: load failed: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc-jvm-linkcheck-8996001216816212890/missing.jar
+ok main: missing jar exits 5
+ok thunk: first enter evaluates and shares the result
+ok thunk: second enter returns the same indirectee without re-running the body
+ok thunk: contending enter parks on the black hole
+ok thunk: owner publish completes and wakes waiters
+ok thunk: woken waiter obtains the shared indirectee
+ok pap: undersaturation yields another PAP
+ok pap: saturation returns words and the function Info
+ok pap: reference-argument capture saturates when arityLeft is 1
+ok apply: saturating a unary function enters it
+ok apply: unevaluated thunk ENTER then APPLY frame
+ok apply: ApplyFrame.word exists
+ok caf: registry shares one cell per key
+ok caf: registered thunk evaluates without <clinit>
+ok catch: unwind delivers the exception and restores the mask
+ok mask: unwind restores the previous mask
+ok update: claim succeeds
+ok update: unwind reverts the black hole
+ok overflow: catch observes stackOverflow from reserve
+ok overflow: uncaught stackOverflow keeps the stack-limit message
+ok overflow negative: disabling the limit allows growth past it (host SO remains Main's fault path)
+ok segment raise: spill before raise
+ok segment: RAISE through underflow reaches catch
+ok segment: filling spills into a second segment
+ok segment: underflow restores the previous segment
+ok capture: two walks are identical and name the frames
+ok apply: unwind pops the surplus argument and does not apply it
+ok stack: reserve
+ok stack: depthWords
+ok stack: depthRefs
+ok stack: topInfo
+ok stack: summary non-empty
+ok stack: popR Info
+ok stack: popR value
+ok stack: popW
+ok park: refuses without f.next
+ok park: refuses wait FUNCTION in f.next
+ok park: returns edge token
+ok park: blockedOn is blocker
+ok park: waitToken is edge
+ok park: state RUNNING before
+ok park: links via Blocker.link
+ok park: state BLOCKED after
+ok park: token identity is WaitEdge
+ok repark: first park returns BLOCK
+ok repark: first state BLOCKED
+ok repark: first park count
+ok repark: after cancel READY
+ok repark: second park does not throw
+ok repark: second park returns BLOCK
+ok repark: second state BLOCKED
+ok repark: parked twice
+ok repark: DONE refuses park
+ok cancel: LOST leaves blockedOn
+ok cancel: LOST leaves waitToken
+ok cancel: LOST result observed
+ok cancel: LOST leaves state BLOCKED
+ok cancel: REMOVED clears blockedOn
+ok cancel: REMOVED clears waitToken
+ok cancel: REMOVED state READY
+ok cancel: NOT_INTERRUPTIBLE leaves blockedOn
+ok blocker: declares UNINTERRUPTIBLE
+ok waker: six message variants accepted
+ok waker: wakeup has token
+ok waker: throwTo has sender
+ok waker: throwTo maskAware
+ok waker: handOffComplete
+ok waker: blackHoleWake
+ok waker: blockedIndef
+ok waker: shutdown
+ok WaitEdge.Kind BLACK_HOLE/THROWTO_SENDER
+ok waker: postToOwner rejects target mismatch
+ok ReEnter: returns ENTER
+ok ReEnter: refArgs is 1
+ok Info.reEnter alias
+ok ReEnter: Dispatcher.run checking resumes r[0] to DONE
+ok ReEnter: Dispatcher.run checking faults stale r[1]
+ok dispatcher: checking faults BLOCK without resume after park
+ok dispatcher: park+ReEnter returns BLOCK
+ok dispatcher: checking faults wait FUNCTION left after park (RC-2)
+ok cancel3: REMOVED park returns BLOCK
+ok cancel3: REMOVED raises now
+ok cancel3: REMOVED clears blockedOn
+ok cancel3: REMOVED cancels once
+ok cancel3: REMOVED no deferred pending
+ok cancel3: LOST park returns BLOCK
+ok cancel3: LOST first safe-point does not raise
+ok cancel3: LOST leaves blockedOn
+ok cancel3: LOST defers request
+ok cancel3: LOST pending empty after defer
+ok cancel3: LOST cancel once so far
+ok cancel3: LOST raises on next safe point
+ok cancel3: LOST still linked after defer delivery
+ok cancel3: LOST does not cancel again
+ok cancel3: NOT_INTERRUPTIBLE park BLOCK
+ok cancel3: NOT_INTERRUPTIBLE returns without raise
+ok cancel3: NOT_INTERRUPTIBLE leaves blockedOn
+ok cancel3: NOT_INTERRUPTIBLE leaves pending
+ok cancel3: NOT_INTERRUPTIBLE no deferred
+ok cancel3: NOT_INTERRUPTIBLE no raise
+ok cancel3: NOT_INTERRUPTIBLE cancel attempted
+ok defer-mask: deferred after LOST
+ok defer-mask: mask=2 does not raise deferred
+ok defer-mask: UNMASKED raises deferred
+ok throwto-ack: A blocked after LOST defer
+ok throwto-ack: A deferred present
+ok throwto-ack: A still blocked on target
+ok throwto-ack: B not delivered for A's raise
+ok throwto-ack: raised exception is A's
+ok throwto-ack: A's request delivered
+ok throwto-ack: A released when its exception raised
+ok throwto-ack: B waits; B's request still pending
+ok throwto-ack: trace acks A not B
+ok iface inventory pin
+ok RtsLock.LOCK identity
+ok drain: Capability.drainInbox reachable via Dispatcher
