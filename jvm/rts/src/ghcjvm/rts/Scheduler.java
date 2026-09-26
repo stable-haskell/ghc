@@ -55,6 +55,13 @@ public final class Scheduler implements Waker {
   /** Decision 5: stale-token wakes refused (counted; test asserts). */
   int staleWakeRefused;
   /**
+   * Driver-visible process exit status (R-7 / USAGE.md). Starts at
+   * {@link Abi#EXIT_OK}; a carrier-loop {@link Exception} from
+   * {@link Dispatcher#run} records {@link Abi#EXIT_FAULT} (exit 4). {@link Error}
+   * is not caught — OOM/InternalError must propagate (MF-6).
+   */
+  private volatile int exitStatus = Abi.EXIT_OK;
+  /**
    * Prepared {@link AsyncReq} for a posted {@link MessageThrowTo} (Slice B).
    * Survives sender re-park so owner apply can honour revoke without a second
    * allocate (R-3 reuses senders across many posts).
@@ -76,6 +83,11 @@ public final class Scheduler implements Waker {
     for (Capability c : caps) {
       c.sparks = sparks;
     }
+  }
+
+  /** Driver-visible exit status (R-7); {@link Abi#EXIT_FAULT} after carrier Exception. */
+  public int exitStatus() {
+    return exitStatus;
   }
 
   /** Attach a timer service; {@link #step()} polls {@link TimerService#fireDue()}. */
@@ -539,10 +551,32 @@ public final class Scheduler implements Waker {
    * Owner-step phase: {@link Dispatcher#run} plus status arms (YIELD/BLOCK /
    * DONE/FAULT). Named drains after BLOCK return and at DONE. Caller holds no
    * {@link RtsLock#LOCK}.
+   *
+   * <p>R-7 / Goal 0023: a Java {@link Exception} from {@link Dispatcher#run} is a
+   * carrier-loop fault — loud on stderr (like {@link Main}), fiber
+   * {@link FiberState#DONE} with fault message, {@link #exitStatus()} set to
+   * {@link Abi#EXIT_FAULT} (exit 4), waiters acked via base {@link #ackThrowers}.
+   * {@link Error} is not caught (MF-6). The process is not aborted so sibling
+   * fibers on the same capability can still run.
    */
   void runOne(Capability c, Fiber f) {
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
-    int st = Dispatcher.run(f);
+    int st;
+    try {
+      st = Dispatcher.run(f);
+    } catch (Exception e) {
+      String msg = String.valueOf(e);
+      System.err.println("ghc-jvm: fault: " + msg);
+      f.fault(msg);
+      exitStatus = Abi.EXIT_FAULT;
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        trace.add("fault " + f.id);
+      }
+      ackThrowers(f, "dead");
+      drainOwnerInbox(c);
+      return;
+    }
     // Named drain: after a BLOCK return completes (and before next dispatch).
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {

@@ -1,0 +1,7 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-r7-r6-recut' is dirty
+rts-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc/.build
+rts-test-build-fast: ok under /Users/angerman/Projects/zw3rk/jvm-ghc/.build
+ghc-jvm: fault: java.lang.ArithmeticException: integer overflow
+R-7-probe escaped=null faulting.state=DONE fault=java.lang.ArithmeticException: integer overflow sibling.state=DONE exitStatus=4
+R-7-carrier-fault ok
+EXIT:0
