@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11139,
+  "file_count": 11155,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35233,
-      "sha256": "3bbf17bbb663e3c69f261f35af0d1d12e4efbbab4ff05c0e28464e333a91c185"
+      "bytes": 35327,
+      "sha256": "f44cb527e0b2f5f3e45d719fb8bd103c6ebbe63a2f47f5eb63eae6cc6c0aeba0"
     },
     {
       "path": "README.md",
@@ -2071,8 +2071,8 @@
     },
     {
       "path": "docs/architecture/GOAL-0023-RTS-INTERFACE-FREEZE.md",
-      "bytes": 11321,
-      "sha256": "20b6e5960899d1ce5cdf6a3581331458277557297b47d841de2e133a0b0152fc"
+      "bytes": 17153,
+      "sha256": "34a6b072a58d039a8b345f2395b0e87288dfced1e85cbe4582cd9d2f42c66401"
     },
     {
       "path": "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md",
@@ -3836,13 +3836,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AsyncHarness.java",
-      "bytes": 3925,
-      "sha256": "f0eff6b1ce9404821907a55aa2b54fea6a1391f47cd9f2ee9b3448a6232b40a4"
+      "bytes": 7988,
+      "sha256": "2dc2d3ed959cfd2d1cb701e8564b458edc9e8468fcf8579f87df425dd7bf0a7c"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AsyncReq.java",
-      "bytes": 1310,
-      "sha256": "fdf64913f30257560128db1f09f8aa09cfb20b26a520088a64fec60d76b16f7d"
+      "bytes": 2590,
+      "sha256": "19fcda809929df1973028de3ef485d5a7332217dc539028685852991f50bc070"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AsyncResume.java",
@@ -3886,8 +3886,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Capability.java",
-      "bytes": 3377,
-      "sha256": "8bdca84d14a0a0e087251d96f2c98aff5cd88c8255bc839e4770ed225c70d68d"
+      "bytes": 3609,
+      "sha256": "dce341abc88b2bb0d51b76e733a03fc02f5477e8a3d348dbc28466522ea459fd"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CaptureFrame.java",
@@ -3916,13 +3916,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Dispatcher.java",
-      "bytes": 7955,
-      "sha256": "513120f8050653562b66193d4ba4f3416e08f177e3ff6c0f738df61a4ee17cf8"
+      "bytes": 9525,
+      "sha256": "9f9ad570d21dcbed04e2f0a0690af3695ff414cf661ce6b458f43ce9bd3aad65"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 19116,
-      "sha256": "ede0caf76ad99c0565880b224b4bd52cbe6b9a745347b86cf0c82923059adcaa"
+      "bytes": 20362,
+      "sha256": "7ab3f690cffc5e6479d70d30121a7c37284b4f3445c9c0fdbae133c3dec7dd80"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/FiberState.java",
@@ -4031,8 +4031,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/OwnershipResiduals.java",
-      "bytes": 1439,
-      "sha256": "6e0f2c802c83ff4036e3dc9205ff5ccbb45ea231357d2e5d2ee843b6d1674e13"
+      "bytes": 1474,
+      "sha256": "8578c5d1faf3597b279566980e12286e0190e8d178d782fe54f5a3c2e9fdf79d"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Pap.java",
@@ -4061,8 +4061,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
-      "bytes": 26134,
-      "sha256": "79c5f0284ca1976a67a40c63848249182e0df70a64dc89f4637ee204ff438cff"
+      "bytes": 32069,
+      "sha256": "afa85619e100e9de2264ee434751546d9bc8586af799290591b2ad2baf89fd76"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
@@ -4105,6 +4105,11 @@
       "sha256": "f3f5396da9327ee9480d7dc355ebb612dad3025c263eb4f74756a17185e15c13"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/ThrowToBlocker.java",
+      "bytes": 3482,
+      "sha256": "a1332f4170677265657b0734f79318168dc5a6364386eef30778b4413f3ed23f"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
       "bytes": 8781,
       "sha256": "fbf8296f6e61cf790fdf0fd5f6152803d821c7c44015c33eaad3b163ff1607c8"
@@ -4141,8 +4146,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/AsyncCheck.java",
-      "bytes": 10865,
-      "sha256": "52ce61dc13c337fcc8deba1e0612ab0e876129dacef31e9fc53dc4e2949d18e2"
+      "bytes": 11417,
+      "sha256": "7fd6b7d2532423790e29930698e6ed6a4e816abe295c3b7f5294a221a1de2c8e"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/ByteArrayCorpusProbe.java",
@@ -4196,8 +4201,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/OwnershipCheck.java",
-      "bytes": 62141,
-      "sha256": "979c8bb60d1414f17a0848e8c388b57df79fcb6d8f635113a98fa28affe40a35"
+      "bytes": 70905,
+      "sha256": "2f86dc65b4d0ab2b594710699b0dfa00be6f171bd7c60ed96334933ac8d6429f"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java",
@@ -4211,13 +4216,13 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/RtsIfaceCheck.java",
-      "bytes": 39228,
-      "sha256": "6e0933731b18bd061db33206e6d2f2435b75e7af581d0800041929a46231b5b4"
+      "bytes": 40006,
+      "sha256": "52ed89921068b4372ba8448416bfb1bb376587a18218fc4817947e9e02252d1b"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SchedCheck.java",
-      "bytes": 5133,
-      "sha256": "0b5c13331198e8f4fd29cfe12d9f2b054c360ef912a18ba3fa05ee4e63c0a18f"
+      "bytes": 5689,
+      "sha256": "e219c294a38c7aa17204ceea4adf70c89f1dd09ea31084abfe267115dd88e7f8"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/Schedule.java",
@@ -4238,6 +4243,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/StmTraceDump.java",
       "bytes": 1700,
       "sha256": "0c36d70d4365d5ee3daaf735ede218bdbaca6a6ed0a6680f887fed506fa1a59a"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/ThrowToDeliveryCheck.java",
+      "bytes": 37861,
+      "sha256": "30842d4f90feb98dc4aafcf64512dfb2996ea6f87c968015a25d7d452eba1820"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -7395,6 +7405,11 @@
       "sha256": "e813a061cd25df87e9973ae589335ea1ad3e060d86bfce62cc5ab8627dc74504"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-23-w1.6-r2-delivery/DESIGN-NOTE.md",
+      "bytes": 12247,
+      "sha256": "a7c612bbb40821f845aa61bbe017cb317c953db653642d3b509de8c7fde7bf7c"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-23-w1.gov-pg1/AUTHOR-DATE.md",
       "bytes": 958,
       "sha256": "1275544f1ff553cd7bcefbc3e1faffad2a8359e683233756795f93ceefd217eb"
@@ -7463,6 +7478,41 @@
       "path": "oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt",
       "bytes": 305,
       "sha256": "8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-a/DESIGN-NOTE-AUTHORITY.md",
+      "bytes": 12247,
+      "sha256": "a7c612bbb40821f845aa61bbe017cb317c953db653642d3b509de8c7fde7bf7c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-a/MODULE-GATE.log",
+      "bytes": 19476,
+      "sha256": "0e53437153852a207b036eb8486839b367aa83974f367d38b0112c3acb6d4202"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-a/NOTES.md",
+      "bytes": 2206,
+      "sha256": "fea460a9a59db1634d6684d4ba32786603cac7d399d18ceea025847c6defaaee"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-b/DESIGN-NOTE-AUTHORITY.md",
+      "bytes": 507,
+      "sha256": "f288b70fd39efcd8d88485a2acf0469a3b37c662d50042333b4a00f5b9fc2060"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-b/MODULE-GATE.log",
+      "bytes": 19734,
+      "sha256": "8a0fe8b49a4d1fc144a785a63843a86809c6a50cb0ec45ff03791b9d79df7f31"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-b/NOTES.md",
+      "bytes": 1756,
+      "sha256": "b715488457007b0b31d77716bf0209420afae651460e90282fa98a1e16fd76c1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-24-w1.6-slice-b/r3-async-race-green.log",
+      "bytes": 163,
+      "sha256": "447d88b64e309946d8bf3297a391865bb0dcfdea701a411f637c21baa952c4de"
     },
     {
       "path": "oracle/0000/evidence/2026-09-26-bare-fiber-audit/README.md",
@@ -7628,6 +7678,36 @@
       "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/red/Repro-parent.log",
       "bytes": 1048,
       "sha256": "62f975587d4d5be20560c2940e354e983c5d3d7b679bab5112a67505b06ff65c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-ab-fix/MODULE-GATE.log",
+      "bytes": 14487,
+      "sha256": "f3093c8a92b12608450e4604b90708e767ba864fe335bb1854c3dccdb34feb0a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-ab-fix/NOTES.md",
+      "bytes": 2171,
+      "sha256": "9a82bad4e39f6f592ee80c35517dc9a072b500b8f17510d6f7cd0833458be6b3"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/MODULE-GATE.log",
+      "bytes": 3522,
+      "sha256": "2e8d1f5661976833176de2383fc4d275fe6f2591044dfe190d172dc5682ed5a8"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/NOTES.md",
+      "bytes": 2019,
+      "sha256": "7accbc081cb9709bd0ce8a8331b837e70d74a0aaf1b3c53235f45fa4283288f4"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/ThrowToDeliveryCheck.log",
+      "bytes": 3066,
+      "sha256": "6c09dedf48be67d656d76dd2c7ea81e1366576679bfb3a9c3219bdaf045c2d62"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/m6-throwto.log",
+      "bytes": 3775,
+      "sha256": "cadab4e5ed500d5dcbe0aff7607989e65db68dee783c46d3f871aaef99cd85eb"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -52851,8 +52931,8 @@
     },
     {
       "path": "scripts/check_commit_msg_trailer.py",
-      "bytes": 3409,
-      "sha256": "0710da37b4055f1c80e54e666f946c461f76d8fcbae09c52d73d5637b71fefa9"
+      "bytes": 4084,
+      "sha256": "89ec7bef9c822c74b4ec5eefc914fcec6b4268415126b3e1508d574cd0f6c35d"
     },
     {
       "path": "scripts/check_manifest_fresh.py",
@@ -53101,8 +53181,8 @@
     },
     {
       "path": "scripts/rts_mutations/ou-ot1-unbound-throwto-sync.patch",
-      "bytes": 665,
-      "sha256": "3384e3f9d02ddaf5af50a8c010ec92c78b8e3991e8e0dd53164c403e4750dd41"
+      "bytes": 624,
+      "sha256": "84e69ff0df349ef9c9da3e3db7e12c0b8113d90ed62aa4203a06f8b49c2dbe96"
     },
     {
       "path": "scripts/rts_mutations/ready-enqueue-blocked.patch",
@@ -54161,8 +54241,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 28852,
-      "sha256": "9a3f2bb4de4fe472d2a1b6cad2b94c77adbc5c27319e1322e0e6389a95ccfd36"
+      "bytes": 29074,
+      "sha256": "b70fc936f0f89b9f4337aa5cbe150d4b98d65c0acb1896aac0a50b42bc9d86e1"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -54296,8 +54376,8 @@
     },
     {
       "path": "tests/goal0005/test_commit_msg_trailer.py",
-      "bytes": 2524,
-      "sha256": "6a2be04d987a3976d5250e9027305a8669b5f194c1f497e00f634c9ef30a2ef0"
+      "bytes": 2997,
+      "sha256": "9cf9c6f3d4ee891ba8ce5d5eb6d350266465b19976a10386bf703adc9bdfd6d2"
     },
     {
       "path": "tests/goal0005/test_continuation_capacity.py",
@@ -54396,8 +54476,8 @@
     },
     {
       "path": "tests/goal0005/test_pre_integrate_trailer_check.py",
-      "bytes": 4231,
-      "sha256": "cd073af2cc5c36b2e687eb5fc1edeec7a9b3c17dde0159dd97b9f27c2998e44d"
+      "bytes": 6094,
+      "sha256": "2eef7c69bc98e72498c8fd7f03a97b689068769c4a4e2912f50b1b7886282aca"
     },
     {
       "path": "tests/goal0005/test_r2_counted.py",
