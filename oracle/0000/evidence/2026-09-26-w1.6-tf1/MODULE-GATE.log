@@ -1,0 +1,63 @@
+ok throwto-ack: raised exception is A's
+R-3-async-race rounds=200 per-thread throwTo=2000 badRounds=0 eventsCorrupt(NPE)=0 foreignPendingLeak=0 duplicateSeq=0 targetPendingDequeCorrupt=0 drainMismatch=0
+ownership-ok 33
+ok migrate: distinct per-cap harnesses
+ok migrate: spawn on cap0 harness
+ok migrate: asyncHarness re-pointed
+ok TD-1 later-owner: blocked while MU
+ok TD-1 later-owner: handler ran
+ok TD-1 later-owner: sender released with delivered ack while target alive
+ok TD-1 later-foreign: blocked while MU
+ok TD-1 later-foreign: handler ran
+ok TD-1 later-foreign: sender released with delivered ack while target alive
+ok TD-1 MI-park: ack blocked
+ok TD-1 MI-park: handler ran
+ok TD-1 MI-park: sender released with delivered ack while target alive
+ok TD-1 LOST-single: ack blocked after LOST defer
+ok TD-1 LOST-single: deferred present
+ok TD-1 LOST-single: handler ran
+ok TD-1 LOST-single: sender released with delivered ack while target alive
+ok TD-3 DO3-MI-LOST: later (B) raised first
+ok TD-4 MI-value: lost-wait token set
+ok TD-4 MI-value: no raise while on lost wait
+ok TD-4 MI-value: V present on taker
+ok TD-4 MI-value: MVar empty after hand-off
+ok TD-4 MI-value: V observed before raise
+ok TD-4 MI-value: post-unmask E2 first (LIFO)
+ok TD-4 MI-value: both senders released
+ok TD-6 BH-MI: ack blocked
+ok TD-6 BH-MI: not raised
+ok TD-6 BH-MI: still on thunk
+ok TD-5 TT-2 owner-mvar: handler ran
+ok TD-5 TT-2 owner-mvar: not stranded BLOCKED
+ok TD-5 TT-2 owner-timer: handler ran
+ok TD-5 TT-2 owner-timer: not stranded BLOCKED
+ok TD-5 TT-2 owner-nio: handler ran
+ok TD-5 TT-2 owner-nio: not stranded BLOCKED
+ok TD-5 TT-2 owner-stm: handler ran
+ok TD-5 TT-2 owner-stm: not stranded BLOCKED
+ok TD-5 TT-2 owner-running: handler ran
+ok TD-5 TT-2 owner-running: not stranded BLOCKED
+ok TD-5 TT-2 foreign-mvar: handler ran
+ok TD-5 TT-2 foreign-mvar: not stranded BLOCKED
+ok TD-5 TT-2 foreign-timer: handler ran
+ok TD-5 TT-2 foreign-timer: not stranded BLOCKED
+ok TD-5 TT-2 foreign-nio: handler ran
+ok TD-5 TT-2 foreign-nio: not stranded BLOCKED
+ok TD-5 TT-2 foreign-running: handler ran
+ok TD-5 TT-2 foreign-running: not stranded BLOCKED
+ok TD-2 two-owner race run 0: 0/200 stuck
+ok TD-2 two-owner race run 1: 0/200 stuck
+ok TD-2 two-owner race run 2: 0/200 stuck
+ok TD-8 throwToRequests empty after death drain
+throwto-delivery-cases 77
+harness-seam-ok
+=== ThrowToDeliveryCheck (green tip) ===
+throwto-delivery-cases 77
+=== m6 mutant ThrowToDeliveryCheck (expect RED) ===
+FAIL TD-1 later-owner: sender released with delivered ack while target alive: delivered=false dead=false snd.state=BLOCKED blockedOn=ghcjvm.rts.ThrowToBlocker@7adf9f5f t.state=BLOCKED
+FAIL TD-1 later-foreign: sender released with delivered ack while target alive: delivered=false dead=false snd.state=BLOCKED blockedOn=ghcjvm.rts.ThrowToBlocker@4eec7777 t.state=BLOCKED
+FAIL TD-1 MI-park: sender released with delivered ack while target alive: delivered=false dead=false snd.state=BLOCKED blockedOn=ghcjvm.rts.ThrowToBlocker@404b9385 t.state=BLOCKED
+FAIL TD-1 LOST-single: sender released with delivered ack while target alive: delivered=false dead=false snd.state=BLOCKED blockedOn=ghcjvm.rts.ThrowToBlocker@6d311334 t.state=BLOCKED
+failed: [TD-1 later-owner: sender released with delivered ack while target alive, TD-1 later-foreign: sender released with delivered ack while target alive, TD-1 MI-park: sender released with delivered ack while target alive, TD-1 LOST-single: sender released with delivered ack while target alive]
+m6_exit=1
