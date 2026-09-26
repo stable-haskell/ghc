@@ -27,6 +27,10 @@ MUTANTS: dict[str, str] = {
     "d2-drop-unbound-ready-refuse": "O2T-D2: unbound ready not enqueued",
     # OU-5: must go RED via named OT-1 P1 check, not OU-2 IllegalStateException.
     "ou-ot1-unbound-throwto-sync": "OT-1 P1: unbound throwTo blocked ack",
+    # MF17-1: MVar order / hand-off — OwnershipCheck only (corpus cannot observe).
+    "takers-LIFO": "taker-fifo: older got A (FIFO)",
+    "readers-FIFO": "reader-order: newer posted before older (LIFO; red on FIFO)",
+    "value-hand-off": "hand-off: taker saw H",
 }
 
 

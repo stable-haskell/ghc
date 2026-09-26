@@ -10,13 +10,3 @@
      } else {
        linkingInto.addLast(w);
      }
-@@ -185,7 +186,8 @@
-         wakePutterLocked();
-         return Abi.CONTINUE;
-       }
--      f.w[0] = 0;
-+      // MUTANT: also invert empty tryTake flag so check-jvm MVarTryEmpty goes DIFFERENT.
-+      f.w[0] = 1;
-       trace.add("mvar-try-take-fail");
-       return Abi.CONTINUE;
-     }

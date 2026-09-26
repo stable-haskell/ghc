@@ -1,16 +1,6 @@
 --- a/jvm/rts/src/ghcjvm/rts/MVar.java
 +++ b/jvm/rts/src/ghcjvm/rts/MVar.java
-@@ -79,7 +79,8 @@
-    * (O2T-4).
-    */
-   public boolean isEmpty() {
--    return !isFull();
-+    // MUTANT secondary: invert isEmpty so check-jvm MVarIsEmpty goes DIFFERENT.
-+    return isFull();
-   }
- 
-   @Override
-@@ -333,7 +334,8 @@
+@@ -333,7 +333,8 @@
    private void postHandOff(Waiter w, Object v) {
      Fiber fiber = w.fiber;
      Object token = w.edge;
