@@ -67,6 +67,7 @@ public final class OwnershipCheck {
       check("O2R-5: exception", false, e.toString());
     }
     o2r6ForwardFifo();
+    r7CarrierLoopFaultSettlesFiber();
     o2r8ClearWatchesLeavesBlockedOn();
     o2r11ParkResumeDispatcher();
     o2t3ParkRequiresResumeInfo();
@@ -146,12 +147,18 @@ public final class OwnershipCheck {
       System.exit(stats.badRounds == 0 ? 0 : 1);
       return;
     }
+    if (args.length >= 1 && "--r7-carrier-fault".equals(args[0])) {
+      boolean ok = runR7CarrierLoopFaultOnce();
+      System.out.println(ok ? "R-7-carrier-fault ok" : "R-7-carrier-fault FAIL");
+      System.exit(ok ? 0 : 1);
+      return;
+    }
     int n = run();
     if (n != 0) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
     }
-    System.out.println("ownership-ok " + 33);
+    System.out.println("ownership-ok " + 34);
     System.out.println("lost-wakeup-fn-bound " + LOST_WAKEUP_FN_BOUND);
     System.out.println("o2t4-fn-bound " + MVarCheck.O2T4_FN_BOUND);
   }
@@ -454,6 +461,133 @@ public final class OwnershipCheck {
       }
     }
     check("O2R-6: FIFO order", tokens.equals(List.of(t1, t2)), "order=" + tokens);
+  }
+
+  /**
+   * R-7 / Goal 0023: {@link Scheduler#runOne} must catch a Java {@link Exception}
+   * from {@link Dispatcher#run}, mark the fiber DONE with a fault, record a
+   * driver-visible status mappable to {@link Abi#EXIT_FAULT} (exit 4), and let
+   * sibling fibers continue. Does not rewrite {@code ackThrowers} (W1.6 owns).
+   */
+  private static void r7CarrierLoopFaultSettlesFiber() {
+    boolean ok = runR7CarrierLoopFaultOnce();
+    check(
+        "R-7: carrier-loop fault settles fiber + exit 4 + sibling",
+        ok,
+        "escaped Exception, fiber not DONE+fault, exit!=4, or sibling stuck"
+            + " (see --r7-carrier-fault)");
+  }
+
+  /**
+   * One R-7 probe. Returns true when the faulting fiber is DONE with a fault
+   * message, {@link Scheduler#exitStatus()} is {@link Abi#EXIT_FAULT}, the sibling
+   * still runs to DONE, and no Exception escapes the carrier loop.
+   */
+  private static boolean runR7CarrierLoopFaultOnce() {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    try {
+      Fiber faulting = s.newFiber(0);
+      Fiber sibling = s.newFiber(0);
+      // Drain initial runq; re-enqueue faulting then sibling only.
+      synchronized (RtsLock.LOCK) {
+        s.caps.get(0).runq.clear();
+      }
+
+      faulting.next =
+          Info.block(
+              new Code() {
+                @Override
+                public int run(int label, Fiber f) {
+                  Math.toIntExact(1L << 32); // throws ArithmeticException
+                  return Abi.DONE;
+                }
+
+                @Override
+                public Info info(int label) {
+                  return Info.block(this, 0, Abi.FUNCTION, "r7-fault", 0, 0, 0, 0);
+                }
+              },
+              0,
+              Abi.FUNCTION,
+              "r7-fault",
+              0,
+              0,
+              0,
+              0);
+      sibling.next =
+          Info.block(
+              new Code() {
+                @Override
+                public int run(int label, Fiber f) {
+                  return Abi.DONE;
+                }
+
+                @Override
+                public Info info(int label) {
+                  return Info.block(this, 0, Abi.FUNCTION, "r7-sib", 0, 0, 0, 0);
+                }
+              },
+              0,
+              Abi.FUNCTION,
+              "r7-sib",
+              0,
+              0,
+              0,
+              0);
+
+      synchronized (RtsLock.LOCK) {
+        s.caps.get(0).runq.addLast(faulting);
+        s.caps.get(0).runq.addLast(sibling);
+      }
+
+      Throwable escaped = null;
+      try {
+        int guard = 0;
+        while (s.step()) {
+          if (++guard > 100) {
+            break;
+          }
+        }
+      } catch (Throwable t) {
+        escaped = t;
+      }
+
+      boolean faultDone =
+          faulting.state == FiberState.DONE
+              && faulting.faultMessage() != null
+              && faulting.faultMessage().contains("ArithmeticException");
+      boolean siblingOk = sibling.state == FiberState.DONE;
+      int exit = readSchedulerExitStatus(s);
+      boolean exitFault = exit == Abi.EXIT_FAULT;
+      boolean noEscape = escaped == null;
+      System.out.println(
+          "R-7-probe escaped="
+              + (escaped == null ? "null" : escaped.getClass().getName())
+              + " faulting.state="
+              + faulting.state
+              + " fault="
+              + faulting.faultMessage()
+              + " sibling.state="
+              + sibling.state
+              + " exitStatus="
+              + exit);
+      return faultDone && siblingOk && exitFault && noEscape;
+    } finally {
+      s.unbindCarrier(0);
+    }
+  }
+
+  /**
+   * Driver-visible scheduler exit (R-7). Absent method ⇒ {@link Abi#EXIT_OK}
+   * so the RED parent fails the exit-4 arm without requiring the seam yet.
+   */
+  private static int readSchedulerExitStatus(Scheduler s) {
+    try {
+      return (int) Scheduler.class.getMethod("exitStatus").invoke(s);
+    } catch (ReflectiveOperationException e) {
+      return Abi.EXIT_OK;
+    }
   }
 
   /** O2R-8 / Addition B.2: clearWatchesOnWake does not clear blockedOn. */

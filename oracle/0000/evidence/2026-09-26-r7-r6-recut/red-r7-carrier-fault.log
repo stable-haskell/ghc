@@ -1,0 +1,4 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-r7-r6-recut' is dirty
+R-7-probe escaped=java.lang.ArithmeticException faulting.state=RUNNING fault=null sibling.state=RUNNING exitStatus=0
+R-7-carrier-fault FAIL
+EXIT:1
