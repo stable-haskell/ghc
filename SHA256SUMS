@@ -832,11 +832,11 @@ a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165  jvm/rts/test/g
 4a707eed295657f5bbeaad624f04dfe62da59a6a66414b2a7eaec9032c155901  jvm/rts/test/ghcjvm/rts/LitmusCheck.java
 6fb72a3f6de7011d03ab1d0248c47845ca306c87c1f2c104a49e9abe1b0a603a  jvm/rts/test/ghcjvm/rts/LiveExtentScan.java
 87b03e02740a94c2353294d1fbaa9b1609ddf391711f4498bd1b8e7b6a7b367b  jvm/rts/test/ghcjvm/rts/LockOrderChecker.java
-6ce1e790387751bf41553c1f0972a05795d2e1448183dd129d5d2f51d6aadf65  jvm/rts/test/ghcjvm/rts/MVarCheck.java
+24c63b31e95c9cd649b70155f4d8df9673c08cfb8b42495a29c36ccc302f213d  jvm/rts/test/ghcjvm/rts/MVarCheck.java
 d2f17a6eb938229a69db4d8c11c4125d3fda939af7210907feeb127ddf94a121  jvm/rts/test/ghcjvm/rts/MemCheck.java
 ea69418e2ea238672b8927e8e9a222201a4e84a758535d50c4df33614be78233  jvm/rts/test/ghcjvm/rts/OrderedTrace.java
 bec906530ad41fac4654397b83bf16495c7aca45b2a7c69d50532256054b7b71  jvm/rts/test/ghcjvm/rts/OwnerStepSession.java
-ffdd25d5256b692547b908d03d5ecddcdb121631e36d4fb49a5a57b2eaeb3c48  jvm/rts/test/ghcjvm/rts/OwnershipCheck.java
+979c8bb60d1414f17a0848e8c388b57df79fcb6d8f635113a98fa28affe40a35  jvm/rts/test/ghcjvm/rts/OwnershipCheck.java
 ebb5ddf1e678d7210454d6a7ea74276807b6bfaba99ae7ddf6e66c269dba65eb  jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java
 44c5efd63d30b27a650fb5de92a114b2138a229e5deb1a9539d83e3569017621  jvm/rts/test/ghcjvm/rts/Rc4RealThreadLitmus.java
 c373abb5d0b88ff118f19762326e419bff676409c0ed2510151208b2ed806f6e  jvm/rts/test/ghcjvm/rts/RtsIfaceCheck.java
@@ -1490,6 +1490,10 @@ be29513dcc3ab54a1ef89bd0985c2f9194a1904d51a79abb5ecaac7ee5a3f7b6  oracle/0000/ev
 be6584da02f30c058b338a8bc2e82a32f4d924027ea86db18dc446fd2d9993b6  oracle/0000/evidence/2026-09-24-r1-r2-letrec-mutation/mutation-run.log
 6b0fda9ac04b8f7556f47c947dc023af1f0cba219e5f503d3463b1e508dd4c77  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/NOTES.md
 8665f2e5d0ec2a67fe5026b37d7c932b108f1c6ad21306ad05b94786b364fc6e  oracle/0000/evidence/2026-09-24-w1-gov-trailer-wire/REFUSED-mid-line-trailer.txt
+6db55e2897101b41a4037a1dc2b7ef398fda1bee9e2493fd4344345a823361a0  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/README.md
+036f099ce742665581019e07122de7e0c5aad3c1f77b575cdbed94277d46e8dd  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/o2t4-dual.log
+75f7cb7768e2d9c61af0bd2367805203b05dd59294758fb1bc35e41a179a33a5  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/ownership-check.log
+2185c30fc4badb76ff54e33dda3e09b3f5ef6881ab7a97c103654fd364aefb65  oracle/0000/evidence/2026-09-26-mvar-reg-fiber/rts-iface-check.log
 76a5ad1d30fbf79d6371c648b257530a83505ad824e91f721571f567d47c13c7  oracle/0000/evidence/2026-09-26-r4-r5-stm/README.md
 42af3be9b70614d111bcadc4a1c4a91e545a088df3cc7e29bad2a3a4a3d13af8  oracle/0000/evidence/2026-09-26-r4-r5-stm/green-r4-lock-order.log
 6bf0070ebf24f4f557570e18b5fd39a8c6ea7651b374031b7ac4e098e7b95240  oracle/0000/evidence/2026-09-26-r4-r5-stm/green-r5-snapshot.log
