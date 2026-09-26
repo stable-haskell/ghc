@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11112,
+  "file_count": 11129,
   "files": [
     {
       "path": ".envrc",
@@ -3771,8 +3771,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 100895,
-      "sha256": "ab0e4ec8be99038b4ad8a4debee62eaab706399ef1100ff10bf555d089378947"
+      "bytes": 101525,
+      "sha256": "bb531b4316d62b6b458fad10a2ddf99ce48bb6e9eda6339989b3baee17f45b3b"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
@@ -3801,13 +3801,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Reader.java",
-      "bytes": 20610,
-      "sha256": "2d9159c5935f3cc601cdc0e9c23b07d15e273f1a01378a452340486b40243c84"
+      "bytes": 22698,
+      "sha256": "2d1c107eb6fc594b5bacdbc78c47fc9829e4c6926a272c55c35790552da37806"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 47797,
-      "sha256": "9a09f3ba3b85bfc89959fecb89839774666dd2ed3eb108484819667f0ebfd314"
+      "bytes": 50500,
+      "sha256": "2db9c8dbcf726a5b678425b070e65bfb4c81f54a440692c51c62774e3a285f0e"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
@@ -3956,13 +3956,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 19845,
-      "sha256": "1e53f7881f6bb3edf2ea6dcae20501972836aa5369f799f88ff4c03571b084ef"
+      "bytes": 23155,
+      "sha256": "aee0a96cc433c9ed22a25219b7aff187c027a6990d025273c95fb71f5e1ce856"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 9009,
-      "sha256": "c6e6d983272d57193daadf3a99c4971454ca67cbdc291804ff100899ae333f2b"
+      "bytes": 9133,
+      "sha256": "0e9db389dbf43b98a8f12072b98ea4cda0bd546a508507f44644dc4214e8b51a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
@@ -4226,8 +4226,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 42004,
-      "sha256": "38e072c88b39971d3f5f163132c4d9673c6f288a0906146cee95c2a59781f806"
+      "bytes": 53976,
+      "sha256": "94f98c05b255ee15df7f87b2477bf1874833dc50d42ceeea0c807af05785e618"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -7493,6 +7493,91 @@
       "path": "oracle/0000/evidence/2026-09-26-r4-r5-stm/stm-check-green.log",
       "bytes": 4078,
       "sha256": "86ce75ace41f76e2071c615743f2c517d55c9e64b22ca1129d980f374cb959f2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/COVERAGE.md",
+      "bytes": 596,
+      "sha256": "dc0341687851fb4050f35522d457170dae94dca00aab0f65e7cb4ec6d47d8172"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/CompilerAbiCheck.log",
+      "bytes": 16684,
+      "sha256": "cfbdec95392c86d6c18ae5f43408019c19f33ba51c89694f3da0fe41383c0c4f"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/SelfCheck.log",
+      "bytes": 8479,
+      "sha256": "627c34d393a20994cb0c06d3df9e981771a8bea03d26119607607c219dedfb65"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/VA.jstg.json",
+      "bytes": 1959,
+      "sha256": "8918361e86b62ef4d04c328e4fe877748abef0345424b6af520fcddce78a04e1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/VB.jstg.json",
+      "bytes": 1409,
+      "sha256": "fae9ee2a852c7bdbe0c8f39d8ef1e893592b122159d3edfa6819c5d45a5714ad"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/compile.log",
+      "bytes": 7,
+      "sha256": "19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/gen.py",
+      "bytes": 9262,
+      "sha256": "34214b7e3854121f2315236cf69a3894116c2181e3ee63fa6f33bddf44c27a37"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/manifests.txt",
+      "bytes": 154,
+      "sha256": "d32671779a459659fa4ba3cec10255370c05c41111bfec033bce028f5eccd85e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-fix/void/run.log",
+      "bytes": 10,
+      "sha256": "bf10fb6cb653cee1e799e4293c3108672a7cff7ab850b11c576192290e5fa349"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/COVERAGE.md",
+      "bytes": 1948,
+      "sha256": "f5d8219cfbc7c3b7f98ff708222e1de3c7fa87bd82f5bfa7bb397c74c026592d"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/green/Reader-Main-tip.log",
+      "bytes": 361,
+      "sha256": "4d920cbeff10c422d736309aeb42da234d78429d61ca2dc0920770cc3aca0f87"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/green/ReaderFe235Harness.log",
+      "bytes": 715,
+      "sha256": "b8e34a6e6b8e41ad35df54c68b67e3ed22036c92e577750cd4da4dfd3c18a402"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/green/Repro-tip.log",
+      "bytes": 1063,
+      "sha256": "fd0cef0245dc4414da872a4e3edd8c9c6433a0436395cfe8458b70e22f8fe8a2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/green/SelfCheck.log",
+      "bytes": 8339,
+      "sha256": "1736377ee3f3c6dfb4ff32072a6431b7ad7b58aa337d8859dca222b17b2e2cab"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/green/compiler-test.log",
+      "bytes": 20584,
+      "sha256": "f7c0cf995c2d94e6d50eed41e054154c609d9d3ec7c6eba61a00d8ae0ae0902a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/red/Reader-Main-parent.log",
+      "bytes": 1920,
+      "sha256": "6b9c10df0d995d90dce9e66bee8d54bfe622cce9c3a94f65bf9c5ab776b72531"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r9-r10-linker-reader/red/Repro-parent.log",
+      "bytes": 1048,
+      "sha256": "62f975587d4d5be20560c2940e354e983c5d3d7b679bab5112a67505b06ff65c"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -54371,8 +54456,8 @@
     },
     {
       "path": "tests/jstg_reader/ReaderFe235Harness.java",
-      "bytes": 27304,
-      "sha256": "bc450acd412a9b77a08e765f376810081a6eb4a1f24b85eb2972ac3d7779b392"
+      "bytes": 34533,
+      "sha256": "b29471ad050d0e953751a966867bb0202723a2ef7e457ebce88c5306f59d3080"
     },
     {
       "path": "tests/jstg_reader/test_reader_fe235.py",
