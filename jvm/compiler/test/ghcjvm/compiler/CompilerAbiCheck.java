@@ -20,6 +20,8 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassBuilder;
 import java.lang.constant.ClassDesc;
@@ -77,6 +79,7 @@ public final class CompilerAbiCheck {
     arrayOutOfIntExact();
     sizeLimitPreCheck();
     implementedNamesMatchPrimops();
+    voidResultCrossModuleCompileLinkRun();
     return FAILURES.size();
   }
 
@@ -1228,5 +1231,58 @@ public final class CompilerAbiCheck {
     m.put("ns", "v");
     m.put("unit", "u");
     return new Ident(Json.render(m), "binding", "u", null, "v", name, null, -1);
+  }
+
+  /**
+   * LR-1: two-module compile+link+run where VA calls VB.f :: Int# → (# #).
+   * Tip Codegen must emit {@code "result_reps":[]} on the import so the tip
+   * linker accepts the program (parent tip omitted the key → exit 3).
+   *
+   * <p>Documents are the reconstructed fixtures under
+   * {@code oracle/0000/evidence/2026-09-26-r9-r10-fix/void/} (canonical JSON).
+   */
+  private static void voidResultCrossModuleCompileLinkRun() {
+    try {
+      Path vbSrc = Path.of("oracle/0000/evidence/2026-09-26-r9-r10-fix/void/VB.jstg.json");
+      Path vaSrc = Path.of("oracle/0000/evidence/2026-09-26-r9-r10-fix/void/VA.jstg.json");
+      if (!Files.isRegularFile(vbSrc) || !Files.isRegularFile(vaSrc)) {
+        check("LR-1: VA→VB.f void-result fixtures present", false,
+            "missing " + vbSrc.toAbsolutePath() + " or " + vaSrc.toAbsolutePath());
+        return;
+      }
+      Path dir = Files.createTempDirectory("ghc-jvm-lr1-void-");
+      Path vb = dir.resolve("VB.jstg.json");
+      Path va = dir.resolve("VA.jstg.json");
+      Files.copy(vbSrc, vb);
+      Files.copy(vaSrc, va);
+      Map<String, byte[]> entries = Main.compile(List.of(vb, va));
+      String vaManifest = new String(entries.get("hs/main/VA.link.json"), StandardCharsets.UTF_8);
+      check("LR-1: VA import carries result_reps:[]",
+          vaManifest.contains("\"result_reps\":[]"),
+          vaManifest);
+      check("LR-1: link manifest version is 2",
+          vaManifest.contains("\"version\":2"),
+          vaManifest);
+      Path jar = dir.resolve("out.jar");
+      Main.writeJar(jar, entries);
+      String java = ProcessHandle.current().info().command().orElse("java");
+      ProcessBuilder pb = new ProcessBuilder(
+          java, "-cp", System.getProperty("java.class.path"),
+          "ghcjvm.rts.Main", jar.toString(), "VA.entry", "0");
+      pb.redirectErrorStream(true);
+      Process p = pb.start();
+      ByteArrayOutputStream buf = new ByteArrayOutputStream();
+      try (InputStream in = p.getInputStream()) {
+        in.transferTo(buf);
+      }
+      int exit = p.waitFor();
+      String out = buf.toString(StandardCharsets.UTF_8).trim();
+      // Main prints the Int# result on stdout; link refusals go to stderr (merged).
+      String last = out.lines().reduce((a, b) -> b).orElse(out);
+      check("LR-1: VA→VB.f void-result compile+link+run exit 0", exit == 0, "exit " + exit + " out=" + out);
+      check("LR-1: VA→VB.f prints 42", last.equals("42"), out);
+    } catch (Throwable t) {
+      check("LR-1: VA→VB.f void-result compile+link+run", false, t.toString());
+    }
   }
 }

@@ -283,7 +283,7 @@ public final class SelfCheck {
   }
 
   private static byte[] manifest(String module, List<Object> bindings, List<Object> imports) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module), Map.entry("bindings", bindings),
         Map.entry("imports", imports), Map.entry("statics", List.of()), Map.entry("constructors", List.of()),
         Map.entry("static_defs", List.of()))).getBytes(StandardCharsets.UTF_8);
@@ -356,7 +356,7 @@ public final class SelfCheck {
     Map<String, byte[]> jar = new HashMap<>();
     jar.put(classInternal + ".class", classBytes);
     jar.put("hs/main/A.link.json", Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", "A"), Map.entry("class", manifestClass),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
         Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8));
@@ -549,7 +549,7 @@ public final class SelfCheck {
   private static byte[] fullManifest(String module, List<Object> cons, List<Object> statics, List<Object> defs,
       List<Object> bindings, List<Object> imports) {
     return Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module),
         Map.entry("bindings", bindings), Map.entry("imports", imports), Map.entry("statics", statics),
         Map.entry("constructors", cons), Map.entry("static_defs", defs))).getBytes(StandardCharsets.UTF_8);
@@ -623,6 +623,48 @@ public final class SelfCheck {
     Path c8Jar = writeTempJar(c8);
     int c8Exit = Main.run(new String[] {"--link-only", c8Jar.toString(), "A.entry", "0"});
     check("R-9 C8: Main exit 3 (EXIT_LINK)", c8Exit == Abi.EXIT_LINK, "exit " + c8Exit);
+
+    // LR-1: both sides empty result_reps must link (void / (# #) callee).
+    Map<String, byte[]> c8Empty = new HashMap<>();
+    c8Empty.put("hs/main/A.class", module("hs/main/A", false));
+    c8Empty.put("hs/main/B.class", module("hs/main/B", false));
+    c8Empty.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of(id("B", "f")))),
+        List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of()))));
+    c8Empty.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("B", "f"), "refs", List.of(), "kind", "function", "label", 0,
+            "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of())), List.of()));
+    String c8EmptyOut = linkerCaught(c8Empty, "A", "entry");
+    check("R-9 LR-1: empty result_reps on both sides links", c8EmptyOut.equals("linked"), c8EmptyOut);
+
+    // LR-1: present-but-different lists (import [] vs binding [int]) refused.
+    Map<String, byte[]> c8Mismatch = new HashMap<>();
+    c8Mismatch.put("hs/main/A.class", module("hs/main/A", false));
+    c8Mismatch.put("hs/main/B.class", module("hs/main/B", false));
+    c8Mismatch.put("hs/main/A.link.json", fullManifest("A", List.of(), List.of(), List.of(),
+        List.of(function("A", "entry", 0, List.of(id("B", "f")))),
+        List.of(Map.of("id", id("B", "f"), "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of()))));
+    c8Mismatch.put("hs/main/B.link.json", fullManifest("B", List.of(), List.of(), List.of(),
+        List.of(Map.of("id", id("B", "f"), "refs", List.of(), "kind", "function", "label", 0,
+            "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int"))), List.of()));
+    String c8MismatchOut = linkerCaught(c8Mismatch, "A", "entry");
+    check("R-9 LR-1: import [] vs binding [int] refused",
+        c8MismatchOut.startsWith("refused: ") && c8MismatchOut.contains("result representations"), c8MismatchOut);
+
+    // LR-2: version-1 manifests are refused with a clear format message.
+    Map<String, byte[]> v1 = new HashMap<>();
+    v1.put("hs/main/A.class", module("hs/main/A", false));
+    byte[] v1Manifest = Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 1), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("unit", "main"), Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
+        Map.entry("bindings", List.of(function("A", "entry", 0, List.of()))),
+        Map.entry("imports", List.of()), Map.entry("statics", List.of()),
+        Map.entry("constructors", List.of()), Map.entry("static_defs", List.of())))
+        .getBytes(StandardCharsets.UTF_8);
+    v1.put("hs/main/A.link.json", v1Manifest);
+    String v1Out = linkerCaught(v1, "A", "entry");
+    check("R-9 LR-2: version 1 manifest refused",
+        v1Out.startsWith("refused: ") && v1Out.contains("not a version 2 link manifest"), v1Out);
 
     Map<String, byte[]> fe08 = new HashMap<>();
     fe08.put("hs/main/A.class", module("hs/main/A", false));

@@ -2491,8 +2491,10 @@ final class Codegen {
       for (Binder a : callee.args()) {
         reps.addAll(a.reps());
       }
-      // C8: record callee result reps so the linker can refuse a spliced JAR.
-      List<Rep> results = callee.typeReps() == null ? List.of() : List.copyOf(callee.typeReps());
+      // C8 / LR-1: keep null vs empty distinct (binding side writes [] when
+      // type_reps is present-and-empty; omitting the import key made the linker
+      // refuse a valid void-result cross-module call).
+      List<Rep> results = callee.typeReps() == null ? null : List.copyOf(callee.typeReps());
       return new Import(f, callee.args().size(), List.copyOf(reps), results);
     });
     int index = new ArrayList<>(imports.keySet()).indexOf(f.key());
@@ -2793,7 +2795,7 @@ final class Codegen {
   String manifest(List<Verdict> order) throws Failure {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("format", "ghc-jvm-link");
-    m.put("version", 1);
+    m.put("version", 2);
     m.put("rts_abi", Abi.RTS_ABI);
     m.put("unit", doc.unit());
     m.put("module", doc.module());
@@ -2835,7 +2837,9 @@ final class Codegen {
       e.put("id", parse(i.id().key()));
       e.put("arity", i.arity());
       e.put("arg_reps", i.argReps().stream().map(r -> (Object) manifestRep(r)).toList());
-      if (!i.resultReps().isEmpty()) {
+      // Mirror bindings: write result_reps whenever the callee has a list,
+      // including the empty list for (# #) / State#-only results (LR-1).
+      if (i.resultReps() != null) {
         e.put("result_reps", i.resultReps().stream().map(r -> (Object) manifestRep(r)).toList());
       }
       imp.add(e);

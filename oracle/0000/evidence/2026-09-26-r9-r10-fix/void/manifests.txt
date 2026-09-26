@@ -1,0 +1,5 @@
+hs/main/VA.link.json version=2
+  binding entry result_reps=['int']
+  import VB.f result_reps=[]
+hs/main/VB.link.json version=2
+  binding f result_reps=[]
