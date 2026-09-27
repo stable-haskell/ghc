@@ -244,7 +244,8 @@ public final class AsyncCheck {
 
     @Override
     public int run(int label, Fiber f) {
-      saw = f.r[0] instanceof HsException;
+      // USER catch# delivers payload(), not the HsException wrapper.
+      saw = !(f.r[0] instanceof HsException);
       return Abi.DONE;
     }
 

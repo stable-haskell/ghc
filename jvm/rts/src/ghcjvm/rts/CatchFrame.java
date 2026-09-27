@@ -43,12 +43,30 @@ public final class CatchFrame extends Code {
     }
     Info handler = (Info) f.popR();
     f.mask = (int) f.popW();
-    f.r[0] = f.raised;
+    f.r[0] = handlerArgument(f.raised);
     f.raised = null;
     f.deliveringAsync = false;
     f.skipAsyncPoll = true;
     f.next = handler;
     return Abi.CONTINUE;
+  }
+
+  /**
+   * Value placed in {@code r[0]} when a {@code catch#} handler is installed.
+   *
+   * <p>USER delivers {@link HsException#payload()}, the thrown Haskell value.
+   * A null USER payload stays null. The handler does not receive the wrapper.
+   *
+   * <p>Any other tag that reaches a handler is tag-only today
+   * ({@link HsException#STACK_OVERFLOW} payload is null). The handler observes
+   * the {@link HsException} itself, so the tag is the defined observation.
+   * {@link HsException#STM_RETRY} never reaches this method.
+   */
+  static Object handlerArgument(HsException raised) {
+    if (raised != null && HsException.USER.equals(raised.tag())) {
+      return raised.payload();
+    }
+    return raised;
   }
 
   @Override

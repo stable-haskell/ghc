@@ -992,7 +992,8 @@ public final class ThrowToDeliveryCheck {
 
     @Override
     public int run(int label, Fiber f) {
-      saw.set(f.r[0] instanceof HsException);
+      // USER catch# delivers payload(), not the HsException wrapper.
+      saw.set(!(f.r[0] instanceof HsException));
       MVar forever = new MVar(trace);
       f.next = ContinueResume.frame();
       return forever.take(f);
@@ -1014,7 +1015,8 @@ public final class ThrowToDeliveryCheck {
 
     @Override
     public int run(int label, Fiber f) {
-      saw.set(f.r[0] instanceof HsException);
+      // USER catch# delivers payload(), not the HsException wrapper.
+      saw.set(!(f.r[0] instanceof HsException));
       return Abi.DONE;
     }
 
@@ -1038,8 +1040,9 @@ public final class ThrowToDeliveryCheck {
 
     @Override
     public int run(int label, Fiber f) {
-      if (f.r[0] instanceof HsException ex) {
-        out.tag = String.valueOf(ex.payload());
+      // USER catch# delivers the thrown value. A wrapper is not that value.
+      if (f.r[0] instanceof String s) {
+        out.tag = s;
       }
       return Abi.DONE;
     }

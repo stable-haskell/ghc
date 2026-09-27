@@ -905,6 +905,7 @@ public final class SelfCheck {
 
   private static void syncFrames() {
     TakesException handler = new TakesException();
+    handler.expectUserPayload("payload");
     handler.self = Info.block(handler, 0, Abi.FUNCTION, "handler", 0, 1, 0, 0);
     Fiber caught = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     caught.pushInfo(Stop.frame(0, 0));
@@ -912,9 +913,32 @@ public final class SelfCheck {
     CatchFrame.push(caught, handler.self, 0);
     caught.next = new Raiser(new HsException(HsException.USER, "payload")).self;
     int caughtStatus = Dispatcher.run(caught);
-    check("catch: unwind delivers the exception and restores the mask",
-        caughtStatus == Abi.DONE && handler.saw && handler.maskSeen == 0 && caught.mask == 0,
-        "status " + caughtStatus + " saw=" + handler.saw + " mask=" + handler.maskSeen);
+    check("catch: unwind delivers the USER payload and restores the mask",
+        caughtStatus == Abi.DONE
+            && handler.ran
+            && handler.saw
+            && "payload".equals(handler.seen)
+            && !(handler.seen instanceof HsException)
+            && handler.maskSeen == 0
+            && caught.mask == 0,
+        "status " + caughtStatus + " ran=" + handler.ran + " saw=" + handler.saw
+            + " seen=" + handler.seen + " mask=" + handler.maskSeen);
+
+    Fiber retry = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    retry.pushInfo(Stop.frame(0, 0));
+    TakesException retryHandler = new TakesException();
+    retryHandler.self = Info.block(retryHandler, 0, Abi.FUNCTION, "retry-handler", 0, 1, 0, 0);
+    CatchFrame.push(retry, retryHandler.self, 0);
+    retry.next = new Raiser(new HsException(HsException.STM_RETRY, "nope")).self;
+    int retryStatus = Dispatcher.run(retry);
+    check("catch: STM_RETRY propagates and does not install the handler",
+        retryStatus == Abi.FAULT
+            && !retryHandler.ran
+            && retry.raised != null
+            && HsException.STM_RETRY.equals(retry.raised.tag())
+            && String.valueOf(retry.faultMessage()).contains("uncaught stmRetry"),
+        "status " + retryStatus + " ran=" + retryHandler.ran + " raised=" + retry.raised
+            + " fault=" + retry.faultMessage());
 
     Fiber masked = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     masked.pushInfo(Stop.frame(0, 0));
@@ -947,9 +971,16 @@ public final class SelfCheck {
     CatchFrame.push(overflow, ovHandler.self, 0);
     overflow.next = new Reserver(8).self;
     int overflowStatus = Dispatcher.run(overflow);
-    check("overflow: catch observes stackOverflow from reserve",
-        overflowStatus == Abi.DONE && ovHandler.saw && overflow.raised == null,
-        "status " + overflowStatus + " saw=" + ovHandler.saw + " raised=" + overflow.raised);
+    check("overflow: catch observes the stackOverflow exception object",
+        overflowStatus == Abi.DONE
+            && ovHandler.ran
+            && ovHandler.saw
+            && ovHandler.seen instanceof HsException ov
+            && HsException.STACK_OVERFLOW.equals(ov.tag())
+            && ov.payload() == null
+            && overflow.raised == null,
+        "status " + overflowStatus + " ran=" + ovHandler.ran + " saw=" + ovHandler.saw
+            + " seen=" + ovHandler.seen + " raised=" + overflow.raised);
 
     Fiber uncaughtOv = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     uncaughtOv.pushInfo(Stop.frame(0, 0));
@@ -971,7 +1002,7 @@ public final class SelfCheck {
     Fiber throughSeg = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
     throughSeg.pushInfo(Stop.frame(0, 0));
     TakesException segHandler = new TakesException();
-    segHandler.expectTag = HsException.USER;
+    segHandler.expectUserPayload(null);
     segHandler.self = Info.block(segHandler, 0, Abi.FUNCTION, "seg-handler", 0, 1, 0, 0);
     CatchFrame.push(throughSeg, segHandler.self, 0);
     boolean spilledForRaise = false;
@@ -989,9 +1020,14 @@ public final class SelfCheck {
     check("segment raise: spill before raise", spilledForRaise, "spilled=" + spilledForRaise);
     throughSeg.next = new Raiser(new HsException(HsException.USER, null)).self;
     int throughStatus = Dispatcher.run(throughSeg);
-    check("segment: RAISE through underflow reaches catch",
-        throughStatus == Abi.DONE && segHandler.saw && throughSeg.raised == null,
-        "status " + throughStatus + " saw=" + segHandler.saw);
+    check("segment: RAISE through underflow reaches catch with a null USER payload",
+        throughStatus == Abi.DONE
+            && segHandler.ran
+            && segHandler.saw
+            && segHandler.seen == null
+            && throughSeg.raised == null,
+        "status " + throughStatus + " ran=" + segHandler.ran + " saw=" + segHandler.saw
+            + " seen=" + segHandler.seen);
 
     Fiber segments = new Fiber(Abi.DEFAULT_FUEL, Abi.DEFAULT_STACK_LIMIT, false);
     segments.pushInfo(Stop.frame(0, 0));
@@ -1063,17 +1099,42 @@ public final class SelfCheck {
     }
   }
 
-  /** Sees the exception in {@code r[0]} and the restored mask. */
+  /**
+   * Observes the {@code catch#} handler argument.
+   *
+   * <p>USER: {@code r[0]} is {@link HsException#payload()}, never the wrapper.
+   * Tag-only ({@link HsException#STACK_OVERFLOW}): {@code r[0]} is the
+   * {@link HsException} and its payload is null.
+   */
   private static final class TakesException extends Code {
     Info self;
+    boolean ran;
     boolean saw;
+    Object seen;
     int maskSeen = -1;
     String expectTag = HsException.USER;
+    boolean checkPayload;
+    Object expectPayload;
+
+    void expectUserPayload(Object payload) {
+      expectTag = HsException.USER;
+      checkPayload = true;
+      expectPayload = payload;
+    }
 
     @Override
     public int run(int label, Fiber f) {
-      saw = f.r[0] instanceof HsException ex && expectTag.equals(ex.tag());
+      ran = true;
+      seen = f.r[0];
       maskSeen = f.mask;
+      if (HsException.USER.equals(expectTag)) {
+        boolean notWrapper = !(seen instanceof HsException);
+        saw = notWrapper && (!checkPayload || java.util.Objects.equals(expectPayload, seen));
+      } else {
+        saw = seen instanceof HsException ex
+            && expectTag.equals(ex.tag())
+            && ex.payload() == null;
+      }
       return Abi.DONE;
     }
 
