@@ -12,6 +12,20 @@ A rule is named `V<section>.<n>`. Every rule has at least one positive and one
 negative fixture in `jstg2/fixtures/`. A reader that finds a rule broken refuses
 the whole document; it never repairs it.
 
+## Revisions
+
+**Revision 1 — 2026-09-27 — V3.2 root-main.** V3.2 admits exactly one
+top-level binder whose module is not the document module: the frontend
+root-main binder. It is the global binding with unit `main`, module
+`:Main`, name `main`, namespace `v` and no ordinal, and it may occur only
+in a document whose unit is `main`. Authority: operator decision
+`OPERATOR-DECISION-HELLO-PATH-2026-09-27` item 2 (staged H0: string literals
+and `Addr#`, validator V3.2 `:Main.main`). A reader must accept that binder
+inside a unit-`main` document and must still refuse every other top-level
+binder whose unit or module differs from the document, including an ordinal
+on `:Main.main`, a unit other than `main`, a name other than `main`, module
+`Main`, and a second `:Main.main`.
+
 JSTG v2 describes what GHC produced. It does not say what the JVM backend
 supports. The compiler decides support per binding (ADR 0012 §8).
 
@@ -120,7 +134,12 @@ Two identities are equal when their canonical renderings are equal.
 
 **V3.2 — top-level binders.** Every top-level binder identity (§5) is a global
 or internal top-level binding whose `unit` and `module` equal the document's
-`module`. No two top-level binders are equal.
+`module`, except the frontend root-main binder (Revision 1). That binder is
+the global binding with unit `main`, module `:Main`, name `main`, namespace
+`v` and no ordinal. It may occur in a document whose unit is `main`. GHC
+inserts `:Main.main` into the main module (`GHC.Tc.Module` Note [Root-main
+Id], pinned `ghc-src` `2c2ebfa8`); the document module is the main module
+(`Main` by default), not `:Main`. No two top-level binders are equal.
 
 **V3.3 — internal ordinals.** For each `ns`, `parent` and `name`, the internal
 top-level binders carry ordinals 0, 1, 2, … in document order.
