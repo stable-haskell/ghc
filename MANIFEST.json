@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11566,
+  "file_count": 11592,
   "files": [
     {
       "path": ".envrc",
@@ -1243,6 +1243,111 @@
       "path": "conformance/exception/CatchPayload/transcripts/CatchPayload-O1.json",
       "bytes": 871,
       "sha256": "c2f045f08d12e66490161b0145159a5f063023e04d4ce28d885de600db2f3305"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/CatchStackOverflow.hs",
+      "bytes": 891,
+      "sha256": "02e356fa403511b3681a3abc3b7f7466f378e1597392624e67d3b9eb6104b5df"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/Main.hs",
+      "bytes": 297,
+      "sha256": "de4966efe862d08dac64f1e4c9315591457fadbd6cd649b705924e1cddf44925"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/TEST.toml",
+      "bytes": 398,
+      "sha256": "d93102a86926e7da2c7aaad46bf83da8165cfe7de3d600bf7af0e3ab2c729358"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/expected/CatchStackOverflow-O0.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/expected/CatchStackOverflow-O1.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/transcripts/CatchStackOverflow-O0.json",
+      "bytes": 960,
+      "sha256": "5e8bf9ddd173251243c01007097900b32eb9561ce39092ae1aa6090a1a4ecd5c"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflow/transcripts/CatchStackOverflow-O1.json",
+      "bytes": 960,
+      "sha256": "667a79b55c7e869219d407672108a608dd3876973964f58b7b84f02c0fe8b73b"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/CatchStackOverflowIgn.hs",
+      "bytes": 680,
+      "sha256": "103f2f6c130a3173b3201a140c64961a35bf2272ce2a462c80d81e9b25af1e90"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/Main.hs",
+      "bytes": 221,
+      "sha256": "48e1d0dbe0ddfc941cdd944f69fd46080ba99f92d61f9802872ea3a2bc8007b2"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/TEST.toml",
+      "bytes": 324,
+      "sha256": "7fcb725b32a3691551820575a5981b0d7d5d2abe0ddf631272329b66db214545"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/expected/CatchStackOverflowIgn-O0.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/expected/CatchStackOverflowIgn-O1.out",
+      "bytes": 2,
+      "sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/transcripts/CatchStackOverflowIgn-O0.json",
+      "bytes": 969,
+      "sha256": "18337f1af319a621146c787b20b608e639ca88570ea64a8353b076d74b482713"
+    },
+    {
+      "path": "conformance/exception/CatchStackOverflowIgn/transcripts/CatchStackOverflowIgn-O1.json",
+      "bytes": 969,
+      "sha256": "c0c59f02f38fcf0c7b42a2eaa34db9869f926100fc8705c1a2521992c909ded3"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/CatchStmEmpty.hs",
+      "bytes": 831,
+      "sha256": "022f876acdf48d494a95711ad5a37fc06e540d2ef958f493483825f725a8eeac"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/Main.hs",
+      "bytes": 207,
+      "sha256": "6e4d067a07a52521e180dcc367ba5b151107743afe528c1c78f18bba4786c19c"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/TEST.toml",
+      "bytes": 282,
+      "sha256": "1085d51085f4826305a4463317979d3a03e5ec3e6c07884fe96171fad6f02c4d"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/expected/CatchStmEmpty-O0.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/expected/CatchStmEmpty-O1.out",
+      "bytes": 2,
+      "sha256": "10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/transcripts/CatchStmEmpty-O0.json",
+      "bytes": 885,
+      "sha256": "cdf23a549ecb6c37643e7120b7dfc4bdd002223782ec06ea20353fa9d9a50231"
+    },
+    {
+      "path": "conformance/exception/CatchStmEmpty/transcripts/CatchStmEmpty-O1.json",
+      "bytes": 885,
+      "sha256": "9c6efc8b203f2d8617b29b942e3321dc9d5c660396477b69c7de344904d0db07"
     },
     {
       "path": "conformance/exception/CatchThrowIO/CatchThrowIO.hs",
@@ -2591,8 +2696,8 @@
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
-      "bytes": 4373,
-      "sha256": "25268e4ae3ab7daae5465a616aa660f61fe67076a8e1f2dec5d7cb5436bb3f6e"
+      "bytes": 5064,
+      "sha256": "67155bf2d73a77dff3d3353158196f51314eac13f98c62616b511108438976ee"
     },
     {
       "path": "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md",
@@ -4501,8 +4606,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Abi.java",
-      "bytes": 3352,
-      "sha256": "e5b97476d9f3d329f6099298013c8f53731c07298ec2dfe1e8b725a8571359f1"
+      "bytes": 3539,
+      "sha256": "e35f69c13476be3bd51925fd4bdb28d16ab3f5cfff1a69e7b4e063c29a0e0304"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Addr.java",
@@ -4546,8 +4651,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AtomicallyFrame.java",
-      "bytes": 3872,
-      "sha256": "b4fda5963ab1f27ef466c4a270e6809e3d7d71e7763dae3d93e11d3d347bca44"
+      "bytes": 4136,
+      "sha256": "17864ae663f5512dc186b1c7e5f2d623f02c849f82b841ed1c84a73dc69857fd"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AtomicallyResume.java",
@@ -4596,8 +4701,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CatchFrame.java",
-      "bytes": 2244,
-      "sha256": "9ed97de5d29f2325561ff3d7f366b66440d5b8b831e867805b2974d1822bf47f"
+      "bytes": 2316,
+      "sha256": "4e5e04d5ac5cf78c44fd9f4e7529589ae201d8fcce830d567d1d4a34e5707a70"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/CatchRetryFrame.java",
@@ -4631,8 +4736,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 20603,
-      "sha256": "9acfea6db8fa49b283ee145aa2d8ddb9212af66134535e6d040e1f79cb6eb986"
+      "bytes": 20628,
+      "sha256": "72c89b3c08b305e4deaca4af07131f54ba29d57db5a262a3ff9d3e31898cf749"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/FiberState.java",
@@ -4646,8 +4751,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/HsException.java",
-      "bytes": 1347,
-      "sha256": "2dd6929c4633252b0cd5c69251bde752d91ba8fe89c6dab440398e5190b09046"
+      "bytes": 1459,
+      "sha256": "f5ade4eb63f09b14b532698d1d5a0d20d864d64dcb26d3da10f776a3bdfa6d31"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Info.java",
@@ -4681,8 +4786,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
-      "bytes": 6594,
-      "sha256": "b744597aa0d14e225da9d0e30441f037ac5201f48c3eb194a286bd6e7cf7b812"
+      "bytes": 7569,
+      "sha256": "35cb8012d25ea81a3b3e7aab46244b82c23523bd0c0f227b057ef62711ba1157"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
@@ -4765,6 +4870,11 @@
       "sha256": "51285aa5f48caade5d2710e41415c8c47f7be407dd3d97bb9fb34c86069a1ca7"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/RtsExceptions.java",
+      "bytes": 2604,
+      "sha256": "68b28b8dff635975a931b1e77e284bc196cf905d2811307101440e81c384b9cc"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/RtsLock.java",
       "bytes": 1116,
       "sha256": "6d226a2b6b66aae7a26317897379e63332b64ae5a08008ab0e7e7fc2867cb9aa"
@@ -4833,6 +4943,11 @@
       "path": "jvm/rts/src/ghcjvm/rts/TimerService.java",
       "bytes": 5561,
       "sha256": "c1f40cad3f6e77929798c571ff6191e2314928de7adcd98e83b854174b8a8c84"
+    },
+    {
+      "path": "jvm/rts/src/ghcjvm/rts/TopHandler.java",
+      "bytes": 2713,
+      "sha256": "58d33c36392ae0d1dcd22717b563a9c0b96114a86633a4043c2ad0ac554f6595"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/UnderflowFrame.java",
@@ -4941,8 +5056,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 57074,
-      "sha256": "9006012b1a03e3194721a9628cd93c85a34b0c2857021bc7e58bf576610e6c5a"
+      "bytes": 64123,
+      "sha256": "6861d82eeb96f8132ebd2ffa53b2ee925d5b2c7c9143a70e150685ac5ff04954"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -4958,6 +5073,16 @@
       "path": "jvm/rts/test/ghcjvm/rts/ThrowToDeliveryCheck.java",
       "bytes": 38051,
       "sha256": "8dd27386aaa2ac2a254cbff5ddff8fbec0d0135c192d36b4c867b2ea3230a85b"
+    },
+    {
+      "path": "jvm/rts/test/probes/CatchUncaught/CatchUncaught.hs",
+      "bytes": 566,
+      "sha256": "12fdd8968eb301922b9a611979ca6472638c46b310f48ff73752b01112c03b22"
+    },
+    {
+      "path": "jvm/rts/test/probes/CatchUncaught/Main.hs",
+      "bytes": 207,
+      "sha256": "987cd54c5601cd2e126739f8fdbef6eb95741fc20ff95177171e9b7cfa8dcdf8"
     },
     {
       "path": "nix/bootstrap-tools.json",
@@ -9713,6 +9838,11 @@
       "path": "oracle/0000/evidence/2026-09-27-r7-integrate/README.md",
       "bytes": 1720,
       "sha256": "583cb1cd1987961d6878b0478788c304c1a30057b3d0e4755811d7e23cf2178b"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-27-rts-exceptions-integrate/README.md",
+      "bytes": 2494,
+      "sha256": "fea152e6291656371928305670b5ec66ca3b9f857b622854a7e830c84a3c1964"
     },
     {
       "path": "oracle/0000/evidence/2026-09-27-tl8-integrate/README.md",
@@ -54971,8 +55101,8 @@
     },
     {
       "path": "scripts/conformance_lib.py",
-      "bytes": 25622,
-      "sha256": "73f3958b8ba57c7292f534e67d9297d09484388cb719b2346e1ca8cd552f5326"
+      "bytes": 27213,
+      "sha256": "4be2d24dcc4b21835b3dfaaffdc0aacd2bf44a589f3de1ddfdd91ed796bb43ae"
     },
     {
       "path": "scripts/conformance_mutation_check.py",
@@ -55226,8 +55356,8 @@
     },
     {
       "path": "scripts/run_conformance.py",
-      "bytes": 22614,
-      "sha256": "2bae65b2c4d307e1197815d5d7c3f0c929efbb75e855b2f454a23b6f354ef5dc"
+      "bytes": 22925,
+      "sha256": "b2733c3da9cacde2156e04c61e22de194cfdd6275323e3c00292be616ab31756"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -56046,8 +56176,8 @@
     },
     {
       "path": "tests/conformance/test_harness.py",
-      "bytes": 44895,
-      "sha256": "b6c544e7f274a0193e12b06feafedc20c3f02acdb607951c50a2f2c43b5fe5cf"
+      "bytes": 46191,
+      "sha256": "2cdc53d364a865964537e594a8b4778183de07ab18cb136b924b1a93ffe07969"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -56286,8 +56416,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 30407,
-      "sha256": "7cded217d9d84dc437ea8a8e3377b50f5b362395025cfb9e6bd58f9ddeb4d30a"
+      "bytes": 30760,
+      "sha256": "8d2fe918d1041acdd94cf1a25ccd4cd14e17f23dc6a2c52d4fda5bbd9e1dc29c"
     },
     {
       "path": "tests/foundation/test_oracle.py",
