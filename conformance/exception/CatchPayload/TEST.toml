@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# TL-8: catch# handler observes the thrown Int# (5 + 10 = 15).
+# CatchThrowIO stays fingerprint 1 (handler ignores the argument).
+owner_goal = "tl8"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "CatchPayload.entry"
