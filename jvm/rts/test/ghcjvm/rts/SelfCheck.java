@@ -978,7 +978,7 @@ public final class SelfCheck {
     CatchFrame.push(overflow, ovHandler.self, 0);
     overflow.next = new Reserver(8).self;
     int overflowStatus = Dispatcher.run(overflow);
-    check("overflow: catch observes stackOverflow :: SomeException",
+    check("overflow: seq observes the stackOverflow placeholder at WHNF",
         overflowStatus == Abi.DONE
             && ovHandler.ran
             && ovHandler.saw
@@ -1153,7 +1153,7 @@ public final class SelfCheck {
     }
   }
 
-  /** Empty-read-set {@code retry#} delivers {@code blockedIndefinitelyOnSTM}. */
+  /** Empty-read-set {@code retry#} delivers the blockedIndefinitelyOnSTM placeholder. */
   private static void stmEmptyReadSet() {
     Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
     f.pushInfo(Stop.frame(0, 1));
@@ -1165,7 +1165,7 @@ public final class SelfCheck {
     check("stm-empty: atomically push", AtomicallyFrame.push(f, retry.self), f.faultMessage());
     f.next = retry.self;
     int status = Dispatcher.run(f);
-    check("stm-empty: handler seqs BlockedIndefinitelyOnSTM, not null",
+    check("stm-empty: seq observes the blockedIndefinitelyOnSTM placeholder at WHNF",
         status == Abi.DONE
             && handler.ran
             && handler.saw
@@ -1175,7 +1175,7 @@ public final class SelfCheck {
             + " seen=" + handler.seen + " fault=" + f.faultMessage());
   }
 
-  /** {@code nonTermination} and {@code blockedIndefinitelyOnMVar} are Haskell values. */
+  /** {@code nonTermination} and {@code blockedIndefinitelyOnMVar} placeholders are at WHNF. */
   private static void rtsRaisedValues() {
     caughtValue("nonTermination", RtsExceptions.nonTermination());
     caughtValue("blockedIndefinitelyOnMVar", RtsExceptions.blockedIndefinitelyOnMVar());
@@ -1190,7 +1190,7 @@ public final class SelfCheck {
     CatchFrame.push(f, handler.self, 0);
     f.next = new Raiser(new HsException(HsException.USER, value)).self;
     int status = Dispatcher.run(f);
-    check(label + ": catch delivers the Haskell value",
+    check(label + ": seq observes the placeholder at WHNF",
         status == Abi.DONE && handler.ran && handler.saw && handler.seen == value,
         "status " + status + " seen=" + handler.seen);
   }

@@ -6,7 +6,7 @@ package ghcjvm.rts;
  *
  * <p>The payload is a closure reference. {@link #STACK_OVERFLOW} carries
  * {@link RtsExceptions#stackOverflow()}. {@link #USER} carries the thrown
- * Haskell value, including the RTS closures in {@link RtsExceptions}.
+ * Haskell value, including the RTS placeholders in {@link RtsExceptions}.
  */
 public final class HsException {
   public static final String STACK_OVERFLOW = "stackOverflow";

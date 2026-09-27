@@ -183,7 +183,10 @@ NORMATIVE_DOCS = {
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
     # to --stack-limit. Was 649083e9f8a33cc7.
-    "docs/architecture/COMPATIBILITY-CONTRACT.md": "078ace62ac447a5c",
+    # 2026-09-27: target-defined interim. Caught stack overflow and empty
+    # retry# deliver rts-placeholder closures. SomeException pattern match
+    # diverges (native 7, JVM exit 4). CP-2 is not met. Was 078ace62ac447a5c.
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "36273a8fe5df09c7",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
     "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",
