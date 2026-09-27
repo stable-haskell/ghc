@@ -484,6 +484,11 @@ def validate_runtime_flags_content(flags: tuple[str, ...], case_label: str) -> N
                 f"{case_label}: bare -N refused (host-dependent); use -N<k> "
                 f"with explicit k (e.g. -N2)"
             )
+        if flag == "-K":
+            raise ConformanceError(
+                f"{case_label}: plain -K refused; use -K<size> with an explicit "
+                f"size (e.g. -K8m)"
+            )
         if not RUNTIME_FLAG_ALLOWLIST_RE.fullmatch(flag):
             raise ConformanceError(
                 f"{case_label}: runtime_flags entry {flag!r} outside allowlist "

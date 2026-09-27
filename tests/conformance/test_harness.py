@@ -136,6 +136,18 @@ class RtsFlavourTests(unittest.TestCase):
             self.lib.parse_test_toml(case_dir, "harness")
         self.assertIn("bare -N", str(ctx.exception))
 
+    def test_runtime_flags_plain_k_refused(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-plaink-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "PlainK",
+            'runtime_flags = ["+RTS", "-K", "-RTS"]\n',
+        )
+        with self.assertRaises(self.lib.ConformanceError) as ctx:
+            self.lib.parse_test_toml(case_dir, "harness")
+        self.assertIn("plain -K", str(ctx.exception))
+
     def test_runtime_flags_stack_limit_is_slots(self) -> None:
         tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-k-")
         self.addCleanup(tmp.cleanup)
