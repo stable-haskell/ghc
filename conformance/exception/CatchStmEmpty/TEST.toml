@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# CP-3: empty-read-set retry# delivers BlockedIndefinitelyOnSTM; handler seqs it.
+owner_goal = "rts-exceptions"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "CatchStmEmpty.entry"

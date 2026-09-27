@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# CP-2: caught stack overflow, handler seqs the exception, result 7.
+# Depth 2000000 exceeds +RTS -K8m at -O0 and -O1. -K maps to --stack-limit.
+owner_goal = "rts-exceptions"
+opt_levels = ["-O0", "-O1"]
+args = "2000000"
+timeout_s = 120
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "CatchStackOverflow.entry"
+runtime_flags = ["+RTS", "-K8m", "-RTS"]

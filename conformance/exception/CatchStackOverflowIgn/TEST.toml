@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# CP-2 boundary: a handler that ignores the stack overflow stays 9.
+owner_goal = "rts-exceptions"
+opt_levels = ["-O0", "-O1"]
+args = "2000000"
+timeout_s = 120
+oracle_mode = "stdout"
+observes = ["value"]
+jvm_entry = "CatchStackOverflowIgn.entry"
+runtime_flags = ["+RTS", "-K8m", "-RTS"]
