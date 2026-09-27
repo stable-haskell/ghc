@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11565,
+  "file_count": 11566,
   "files": [
     {
       "path": ".envrc",
@@ -9693,6 +9693,11 @@
       "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/m6-throwto.log",
       "bytes": 3775,
       "sha256": "cadab4e5ed500d5dcbe0aff7607989e65db68dee783c46d3f871aaef99cd85eb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-27-h1-integrate/README.md",
+      "bytes": 2560,
+      "sha256": "6ec409db8bdc0e13926accb24e5b7c9d095e60d80ce188b0eb716a958fda70f2"
     },
     {
       "path": "oracle/0000/evidence/2026-09-27-hello-refusal-census/CENSUS.md",
