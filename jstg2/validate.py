@@ -57,6 +57,26 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def _root_main(ident):
+    """GHC's root-main binder, inserted into the main module (spec V3.2).
+
+    ``:Main.main`` is a global binding in unit ``main``. Its Name's module is
+    ``:Main`` (``rOOT_MAIN``) while the binding lives in the main module's
+    document. Pinned ``ghc-src`` ``2c2ebfa8``, ``GHC.Tc.Module`` Note
+    [Root-main Id].
+    """
+    return (
+        isinstance(ident, dict)
+        and ident.get("entity") == "binding"
+        and ident.get("unit") == "main"
+        and ident.get("module") == ":Main"
+        and ident.get("name") == "main"
+        and ident.get("ns") == "v"
+        and "ord" not in ident
+        and "parent" not in ident
+    )
+
+
 def _show(ident):
     """A short human-readable form of an identity, for messages."""
     if not isinstance(ident, dict):
@@ -516,7 +536,9 @@ class _Semantics:
         next_ordinal = {}
         for ident, path in binders:
             rendering = R(ident)
-            if (ident["unit"], ident["module"]) != self.home:
+            if (ident["unit"], ident["module"]) != self.home and not (
+                _root_main(ident) and self.home[0] == "main"
+            ):
                 self.add(
                     "V3.2",
                     path,

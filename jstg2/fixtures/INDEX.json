@@ -292,9 +292,11 @@
     "negative": [
       "V3.2.neg.binder-in-other-module.json",
       "V3.2.neg.binders-equal.json",
+      "V3.2.neg.colon-main-wrong-name.json",
       "V3.2.neg.local-identity-at-top-level.json"
     ],
     "positive": [
+      "V3.2.pos.synthetic-root-main.json",
       "pos.C1Prim-O0.json",
       "pos.C1Prim-O1.json",
       "pos.C2Data-O0.json",

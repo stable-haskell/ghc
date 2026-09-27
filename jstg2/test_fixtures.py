@@ -95,6 +95,21 @@ class SpecGuard(unittest.TestCase):
 
 
 class Positives(unittest.TestCase):
+    def test_v3_2_admits_frontend_root_main(self):
+        """Hello shape: main::Main.main is a binder of a unit-main document."""
+        data = (FIXTURES / "V3.2.pos.synthetic-root-main.json").read_bytes()
+        self.assertEqual(validate(data), [])
+        doc = canonical.parse(data)
+        found = False
+        for item in doc["bindings"]:
+            for bind in item.get("binds", []):
+                ident = bind["binder"]["id"]
+                if ident.get("module") == ":Main" and ident.get("name") == "main" and "ord" not in ident:
+                    found = True
+                    self.assertEqual(ident.get("unit"), "main")
+                    self.assertNotEqual(doc["module"]["name"], ":Main")
+        self.assertTrue(found)
+
     def test_each_positive_fixture_has_no_finding(self):
         names = sorted({name for entry in load_index().values() for name in entry["positive"]})
         self.assertGreaterEqual(len([n for n in names if n.startswith("pos.")]), 12)

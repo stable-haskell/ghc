@@ -588,6 +588,23 @@ def _(doc, data):
     bind(doc, "pickSum")["binder"]["id"]["module"] = "C5Other"
 
 
+@negative("V3.2", "colon-main-wrong-name", C5)
+def _(doc, data):
+    """Module :Main is not enough: the root-main exception is name main only."""
+    bind(doc, "pickSum")["binder"]["id"]["module"] = ":Main"
+
+
+@synthetic("V3.2", "root-main", "pos.C1Prim-O0.json")
+def _(doc):
+    """Frontend :Main.main lives in the main module's document (Hello V3.2)."""
+    clone = copy.deepcopy(bind(doc, "addPrim"))
+    ident = clone["binder"]["id"]
+    ident["module"] = ":Main"
+    ident["name"] = "main"
+    ident.pop("ord", None)
+    doc["bindings"].append({"binds": [clone], "kind": "bind", "rec": False})
+
+
 @negative("V3.2", "binders-equal", C5)
 def _(doc, data):
     bind(doc, "pickSum")["binder"]["id"]["name"] = "swapTup"
