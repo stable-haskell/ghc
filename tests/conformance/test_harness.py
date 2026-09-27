@@ -136,6 +136,21 @@ class RtsFlavourTests(unittest.TestCase):
             self.lib.parse_test_toml(case_dir, "harness")
         self.assertIn("bare -N", str(ctx.exception))
 
+    def test_runtime_flags_stack_limit_is_slots(self) -> None:
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-k-")
+        self.addCleanup(tmp.cleanup)
+        case_dir = self._write_case(
+            Path(tmp.name),
+            "StackK",
+            'runtime_flags = ["+RTS", "-K8m", "-RTS"]\n',
+        )
+        case = self.lib.parse_test_toml(case_dir, "harness")
+        self.assertEqual(case.runtime_flags, ("+RTS", "-K8m", "-RTS"))
+        self.assertEqual(self.lib.k_flag_slots("-K8m"), 8 * 1024 * 1024 // 8)
+        self.assertEqual(self.lib.stack_slots_from_runtime_flags(case.runtime_flags), 1048576)
+        self.assertEqual(self.lib.jvm_unsupported_runtime_flags(case.runtime_flags), [])
+        self.assertEqual(self.lib.validate_cases([case]), [])
+
     def test_runtime_flags_outside_allowlist_refused(self) -> None:
         tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="conf-rts-allo-")
         self.addCleanup(tmp.cleanup)

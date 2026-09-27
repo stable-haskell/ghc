@@ -39,8 +39,10 @@ LEVELS_DEFAULT = ("-O0", "-O1")
 RTS_THREADED = "threaded"
 RTS_ALLOWED = frozenset({RTS_THREADED})
 ARGS_RE = re.compile(r"-?(0|[1-9][0-9]*)")
-# RT-3: only explicit -N<k> between +RTS … -RTS (bare -N is host-dependent).
-RUNTIME_FLAG_ALLOWLIST_RE = re.compile(r"-N[0-9]+")
+# RT-3: explicit -N<k> (bare -N is host-dependent) and -K<size> (stack limit).
+RUNTIME_FLAG_ALLOWLIST_RE = re.compile(r"-N[0-9]+|-K[0-9]+[kKmMgG]?")
+_K_FLAG_RE = re.compile(r"-K([0-9]+)([kKmMgG])?")
+_K_MULT = {None: 1, "k": 1024, "K": 1024, "m": 1024 * 1024, "M": 1024 * 1024, "g": 1024 ** 3, "G": 1024 ** 3}
 INT64 = (-(2 ** 63), 2 ** 63 - 1)
 PRAGMA_RE = re.compile(r"\{-#\s*OPTIONS(_GHC)?\b", re.I)
 MODULE_RE = re.compile(r"\bmodule\s+\S+")
@@ -485,8 +487,42 @@ def validate_runtime_flags_content(flags: tuple[str, ...], case_label: str) -> N
         if not RUNTIME_FLAG_ALLOWLIST_RE.fullmatch(flag):
             raise ConformanceError(
                 f"{case_label}: runtime_flags entry {flag!r} outside allowlist "
-                f"(admitted: -N<k> with explicit decimal k)"
+                f"(admitted: -N<k> with explicit decimal k, or -K<size>[k|m|g])"
             )
+
+
+def k_flag_slots(flag: str) -> int:
+    """Map one GHC ``-K`` flag to explicit-stack slots (8-byte words)."""
+    match = _K_FLAG_RE.fullmatch(flag)
+    if match is None:
+        raise ConformanceError(f"not a -K flag: {flag!r}")
+    nbytes = int(match.group(1)) * _K_MULT[match.group(2)]
+    slots = nbytes // 8
+    if slots < 1:
+        slots = 1
+    if slots > 2**31 - 1:
+        raise ConformanceError(f"{flag} is larger than a JVM stack-slot limit")
+    return slots
+
+
+def stack_slots_from_runtime_flags(flags: tuple[str, ...]) -> int | None:
+    """The single ``-K`` in ``flags``, as slots. None when ``-K`` is absent."""
+    found = [flag for flag in flags if flag.startswith("-K")]
+    if not found:
+        return None
+    if len(found) != 1:
+        raise ConformanceError(f"runtime_flags has {len(found)} -K options; admit one")
+    return k_flag_slots(found[0])
+
+
+def jvm_unsupported_runtime_flags(flags: tuple[str, ...]) -> list[str]:
+    """Flags check-jvm cannot honour. ``-K`` maps to ``--stack-limit``."""
+    bad: list[str] = []
+    for flag in flags:
+        if flag in ("+RTS", "-RTS") or _K_FLAG_RE.fullmatch(flag):
+            continue
+        bad.append(flag)
+    return bad
 
 
 def parse_test_toml(case_dir: Path, feature: str) -> Case:

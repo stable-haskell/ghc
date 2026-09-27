@@ -88,11 +88,13 @@ def native_capture(case: lib.Case, level: str) -> NativeCapture:
             shutil.copy(src, work / src.name)
         ghc = lib.oracle_ghc(ROOT)
         # Threaded RTS only: every oracle binary is linked with -threaded.
+        # -rtsopts so a declared +RTS -K… is not rejected as disabled.
         build_argv = [
             str(ghc),
             "--make",
             level,
             "-threaded",
+            *(["-rtsopts"] if case.runtime_flags else []),
             "-outputdir",
             "out",
             "-o",
@@ -468,7 +470,9 @@ def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
             )
         jar = out / "program.jar"
         n = case.args if case.args != "" else "0"
-        launcher = [str(jar), case.jvm_entry, n]
+        slots = lib.stack_slots_from_runtime_flags(case.runtime_flags)
+        limit = ["--stack-limit", str(slots)] if slots is not None else []
+        launcher = [*limit, str(jar), case.jvm_entry, n]
         record = ghc_jvm.launch(
             [ghc_jvm.RTS_JAR],
             "ghcjvm.rts.Main",
@@ -505,8 +509,8 @@ def cmd_check_jvm(cases: list[lib.Case], jobs: int) -> int:
         for mid in missing:
             print(f"REFUSED: {mid}: TEST.toml lacks jvm_entry (required for --check-jvm)", file=sys.stderr)
         return 1
-    # RT-3: JVM side has no runtime_flags semantics yet — refuse rather than ignore.
-    flagged = [c.case_id for c in cases if c.runtime_flags]
+    # RT-3: -N still has no JVM semantics. -K maps to --stack-limit (slots).
+    flagged = [c.case_id for c in cases if lib.jvm_unsupported_runtime_flags(c.runtime_flags)]
     if flagged:
         for mid in flagged:
             print(
