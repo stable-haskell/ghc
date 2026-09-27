@@ -175,7 +175,10 @@ NORMATIVE_DOCS = {
     # 2026-09-27: ADR 0015 accepted. Versioned foreign-symbol allowlist;
     # an unlisted symbol is a link-time refusal. Allowlist version 1 has
     # no rows. Was unpinned while status was DRAFT.
-    "docs/adr/0015-hello-device-layer.md": "7c0f955a5a295091",
+    # 2026-09-27: version 2. One row: capi unsafe write, JSTG label
+    # ghczuwrapperZC0ZCmainZCMainZCwrite (unistd.h). A reader admits that
+    # op and refuses every other foreign symbol. Was 7c0f955a5a295091.
+    "docs/adr/0015-hello-device-layer.md": "31afcee7f0868adc",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
     "docs/architecture/COMPATIBILITY-CONTRACT.md": "649083e9f8a33cc7",

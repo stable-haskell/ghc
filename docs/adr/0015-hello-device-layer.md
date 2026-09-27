@@ -37,6 +37,22 @@ need that yet: the bytes are produced by `ghc-internal`'s own encoder.
 Allowlist version **1** has no rows. Naming a symbol in Context does not
 admit it. H1 and later stages add rows by amending this ADR.
 
+**Allowlist version 2** (H1, 2026-09-27). One row. Version 1's empty
+table is retired. The pinned frontend rejects an unboxed
+`(# State# RealWorld, Int# #)` result, and a bare `"write"` import dies
+in clang because the generated wrapper calls undeclared `write`. The
+import that reaches JSTG, at `-O0` and `-O1`, is
+`foreign import capi unsafe "unistd.h write" :: Int# -> Addr# -> Word# -> IO Int`.
+
+| C symbol | Convention | JSTG label | Signature | Java behaviour | errno | Test |
+|---|---|---|---|---|---|---|
+| `write` | `capi` unsafe | `ghczuwrapperZC0ZCmainZCMainZCwrite` | args `int`, `addr`, `word`, `void#`; `result_reps` `[int]`; binder `type_reps` `[lifted]` | Copy `count` bytes from a STATIC `Addr` payload to `FileDescriptor.out` (fd 1). Never `System.out`. Never `java.nio.charset`. Return the count as `Int#`. | 0 on success. A non-static `Addr`, or a count past the payload, is a loud fault. | H1 `Main.main` writes `Hello JVM!\n` |
+
+A different label, `ccall`, or `capi` `safe` stays a link refusal.
+Another module's CApi wrapper for `write` is a different label and is
+not this row. A reader must admit this one foreign op and refuse every
+other.
+
 ## Consequences
 
 - The Hello device layer (H1+) is that allowlist, not an open shim table.
