@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11529,
+  "file_count": 11532,
   "files": [
     {
       "path": ".envrc",
@@ -4656,8 +4656,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
-      "bytes": 32181,
-      "sha256": "0c9bfa4105b6fa2f4c010ecb8200ad5db79a7071bffc2eae0862fc6303048f21"
+      "bytes": 33500,
+      "sha256": "aa739f7649a0233df456d61f3729a2f67384a5eff9f473c5bde1e3c4a85c3d64"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
@@ -4796,8 +4796,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/OwnershipCheck.java",
-      "bytes": 70980,
-      "sha256": "8326bcfba084094ff05e5d47c407d85bcbb1ba07864dfc33b7e81053a9ccfc65"
+      "bytes": 75289,
+      "sha256": "cd5ca84aecff2bc030b1568e1dc79abae753c345d2a897a5eda42f0148f4b1df"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java",
@@ -8188,6 +8188,21 @@
       "path": "oracle/0000/evidence/2026-09-26-r4-r5-stm/stm-check-green.log",
       "bytes": 4078,
       "sha256": "86ce75ace41f76e2071c615743f2c517d55c9e64b22ca1129d980f374cb959f2"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r7-r6-recut/README.md",
+      "bytes": 1187,
+      "sha256": "d994256105efe91765d5e899e79eb19485acccc81343a2b8488557bf23fff435"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r7-r6-recut/green-r7-carrier-fault.log",
+      "bytes": 451,
+      "sha256": "9fe5f4409ae4b015b1d24acde9dcd9536ff63a73a6cd93c536769648f488711c"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-26-r7-r6-recut/red-r7-carrier-fault.log",
+      "bytes": 230,
+      "sha256": "1aaea2670dbd2675dc8b5bc490fbfee44f09c207cc2d871774ddb81bcfc42bdd"
     },
     {
       "path": "oracle/0000/evidence/2026-09-26-r8-r11-fix/NOTES.md",

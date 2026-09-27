@@ -928,7 +928,7 @@ efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73  jvm/rts/src/gh
 55ca21a1524c87393bf90a1200fb83661a10fa74bd48060852b133289d6c8573  jvm/rts/src/ghcjvm/rts/ReEnter.java
 51285aa5f48caade5d2710e41415c8c47f7be407dd3d97bb9fb34c86069a1ca7  jvm/rts/src/ghcjvm/rts/ResumePoint.java
 6d226a2b6b66aae7a26317897379e63332b64ae5a08008ab0e7e7fc2867cb9aa  jvm/rts/src/ghcjvm/rts/RtsLock.java
-0c9bfa4105b6fa2f4c010ecb8200ad5db79a7071bffc2eae0862fc6303048f21  jvm/rts/src/ghcjvm/rts/Scheduler.java
+aa739f7649a0233df456d61f3729a2f67384a5eff9f473c5bde1e3c4a85c3d64  jvm/rts/src/ghcjvm/rts/Scheduler.java
 7bbc4ca8fd7ba29a181dfafe0f49b06a67e5137e127a117c1acc654908fc3543  jvm/rts/src/ghcjvm/rts/SparkPool.java
 0bc8088495b97a43a3b466c8f17a3515d18371e097990a759262e213409c4c80  jvm/rts/src/ghcjvm/rts/StableTable.java
 cb8d18c552598f9d630d6e872e38d75a8e5dcea554955e3f47053bca28e5d9cf  jvm/rts/src/ghcjvm/rts/Stack.java
@@ -956,7 +956,7 @@ f3f5dadb290b56a7d06d41ce10ae78e0b612af70d378cb5d5059d83b47e8f8f4  jvm/rts/test/g
 aa189b0d6f0b50ba91daa1be120486662a34a459128932fc29d991ca7d62691f  jvm/rts/test/ghcjvm/rts/MemCheck.java
 ea69418e2ea238672b8927e8e9a222201a4e84a758535d50c4df33614be78233  jvm/rts/test/ghcjvm/rts/OrderedTrace.java
 200bcc6f0d6be762c47958b24ffe02f4e002ebc39ef0d79cd5942f71bea4169f  jvm/rts/test/ghcjvm/rts/OwnerStepSession.java
-8326bcfba084094ff05e5d47c407d85bcbb1ba07864dfc33b7e81053a9ccfc65  jvm/rts/test/ghcjvm/rts/OwnershipCheck.java
+cd5ca84aecff2bc030b1568e1dc79abae753c345d2a897a5eda42f0148f4b1df  jvm/rts/test/ghcjvm/rts/OwnershipCheck.java
 ebb5ddf1e678d7210454d6a7ea74276807b6bfaba99ae7ddf6e66c269dba65eb  jvm/rts/test/ghcjvm/rts/PapUnsafeSharingEnvTest.java
 44c5efd63d30b27a650fb5de92a114b2138a229e5deb1a9539d83e3569017621  jvm/rts/test/ghcjvm/rts/Rc4RealThreadLitmus.java
 52ed89921068b4372ba8448416bfb1bb376587a18218fc4817947e9e02252d1b  jvm/rts/test/ghcjvm/rts/RtsIfaceCheck.java
@@ -1635,6 +1635,9 @@ e2a885a7d67f01dbc39f7dfec6185cdbe691fd845c8317ba699c1fbe4aca9f08  oracle/0000/ev
 4f8392afdd11f42aa41806391f2e6e5920d38f6ef58c74c74c96dd181d1c5d5b  oracle/0000/evidence/2026-09-26-r4-r5-stm/red-r4-lock-order.log
 e4848d96254e080a80af9b04ba57c9f85b8c3008eefb5e911b97b739c1b5c7ca  oracle/0000/evidence/2026-09-26-r4-r5-stm/red-r5-snapshot.log
 86ce75ace41f76e2071c615743f2c517d55c9e64b22ca1129d980f374cb959f2  oracle/0000/evidence/2026-09-26-r4-r5-stm/stm-check-green.log
+d994256105efe91765d5e899e79eb19485acccc81343a2b8488557bf23fff435  oracle/0000/evidence/2026-09-26-r7-r6-recut/README.md
+9fe5f4409ae4b015b1d24acde9dcd9536ff63a73a6cd93c536769648f488711c  oracle/0000/evidence/2026-09-26-r7-r6-recut/green-r7-carrier-fault.log
+1aaea2670dbd2675dc8b5bc490fbfee44f09c207cc2d871774ddb81bcfc42bdd  oracle/0000/evidence/2026-09-26-r7-r6-recut/red-r7-carrier-fault.log
 aa0d1d32531650d389789e4d6c3e32878841680826625dca6c046bba839361c1  oracle/0000/evidence/2026-09-26-r8-r11-fix/NOTES.md
 e17ca921e299aaaeeabf71ac3af2d07dabf5dad4ad8d64f4e0fb3a2d06dda3d7  oracle/0000/evidence/2026-09-26-r8-r11-fix/memcheck-green.log
 0abf3facc7558d1d5ce7afa9d726f2180e754d1c0869c309690f441e0d6ed4cd  oracle/0000/evidence/2026-09-26-r8-r11-fix/memcheck-r8-r11-summary.log
