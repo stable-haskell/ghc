@@ -630,6 +630,10 @@ public final class Admission {
           if (e != null && e.reps().isEmpty()) {
             yield List.of(); // void State# token
           }
+          Top t = top(va.id());
+          if (t != null && t.kind() == TopKind.ADDR) {
+            yield List.of(Rep.ADDR);
+          }
           yield List.of(Rep.LIFTED);
         }
       };

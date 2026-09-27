@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""H0 native differential: putStr of a literal, not putStrLn.
+"""Native oracle for the H0 literal bytes.
 
-The JVM side (CompilerAbiCheck H0) stores the same bytes in a static Addr#.
-This test is the native oracle for those bytes.
+putStr of a literal, not putStrLn. The JVM stores those bytes in a static
+Addr#. This test does not run a JVM program and does not observe the bytes
+on the JVM.
 """
 
 from __future__ import annotations

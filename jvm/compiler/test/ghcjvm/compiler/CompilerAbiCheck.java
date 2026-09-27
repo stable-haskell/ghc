@@ -108,6 +108,7 @@ public final class CompilerAbiCheck {
     mVarBlockingNonTailResume();
     stmRetryParkWake();
     h0StringAddr();
+    h0PassAddr();
     return FAILURES.size();
   }
 
@@ -1681,6 +1682,35 @@ public final class CompilerAbiCheck {
       check("H0: reachable non-addr string refuses the link", refused, msg);
     } catch (Throwable t) {
       check("H0: non-addr string boundary", false, t.toString());
+    }
+  }
+
+  /**
+   * HZ-2: a top-level {@code addr} string passed to a function that takes
+   * {@code [addr]} must compile. {@code entry 5} is {@code f lit 5} where
+   * {@code f _ i = i +# 100#}, so the result is 105. A non-addr string item
+   * stays refused by {@link #h0StringAddr}.
+   */
+  private static void h0PassAddr() {
+    try {
+      Path src = h0Fixture("H0Pass.jstg.json");
+      if (src == null) {
+        check("H0: pass fixture present", false, "H0Pass.jstg.json");
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, "h0-pass-");
+      Info entry = new Linker(jarFiles).link("H0Pass", "entry", 1, List.of("int"), List.of("int"));
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      check("H0: pass reserve", f.reserve(0, 1), f.faultMessage());
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 5;
+      f.next = entry;
+      int status = Dispatcher.run(f);
+      check("H0: pass addr binder DONE", status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
+      check("H0: pass addr binder returns i +# 100#", f.w[0] == 105, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("H0: pass top-level addr binder to Addr#", false, t.toString());
     }
   }
 
