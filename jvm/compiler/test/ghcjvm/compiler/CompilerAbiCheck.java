@@ -192,9 +192,9 @@ public final class CompilerAbiCheck {
           fromFile.equals(fromSpecs.keySet()),
           "names/specs key mismatch");
       List<String> arityMismatches = new ArrayList<>();
-      // Include every Primops row (STM family too). Rows not yet serialised into
-      // implemented-specs.tsv are skipped here; stmFamilyMatchesTable covers them
-      // against table.jsonl until the governor writes primops/** at integrate.
+      // Exact equality over every production Primops name. A specs row that
+      // is missing is a mismatch. Do not replace this with a subset check or
+      // a named debt allowlist (SP-1; tests/foundation/test_ar6_exact_equality.py).
       for (String n : fromPrimops) {
         int[] want = fromSpecs.get(n);
         if (want == null) {
