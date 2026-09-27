@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11538,
+  "file_count": 11539,
   "files": [
     {
       "path": ".envrc",
@@ -2676,8 +2676,8 @@
     },
     {
       "path": "docs/operations/BUILD-LAYOUT.md",
-      "bytes": 4497,
-      "sha256": "0efb78497ad5e50464bb575f5293eb48730f07442bb1cc4bbb74b99c693a2349"
+      "bytes": 4798,
+      "sha256": "2cada15c367a6ac43e0f4fbb192f3b8c85aa99f539738990737f07d5a978eec7"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -2696,8 +2696,8 @@
     },
     {
       "path": "docs/operations/REVIEW-CHECKLIST.md",
-      "bytes": 3831,
-      "sha256": "d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab"
+      "bytes": 4177,
+      "sha256": "bbc33fbb60c869059aa86885ec7072fe9ddf1fe3ca3e3ebe3eb63d2645fdec36"
     },
     {
       "path": "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
@@ -4330,6 +4330,11 @@
       "sha256": "d93d1c321cb225c359e8b2ff3b631dc12f1899267218f9563993c05e5ab5f0ff"
     },
     {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Ar6Gate.java",
+      "bytes": 2269,
+      "sha256": "fe48adfe98b0316cff5b47e8a6ee7562b7b133d5630c680b2d95b86866780693"
+    },
+    {
       "path": "jvm/compiler/src/ghcjvm/compiler/ClassLimits.java",
       "bytes": 2613,
       "sha256": "4ea79cb01246a7af7b7eb4733e50094ae61ce19593617ffa20b4f9465957aad8"
@@ -4371,8 +4376,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 64106,
-      "sha256": "8c39bdb002dda218cfc7008d932950d0471c6d76f2c94dde5f19263d4e07c344"
+      "bytes": 63664,
+      "sha256": "4ddecce415489e02aa7965e7f3c5586d71a0a6dd9fd63e788f5bf8af799ef8b5"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/BcPut.jstg.json",
@@ -54816,8 +54821,8 @@
     },
     {
       "path": "scripts/build_root_guard.py",
-      "bytes": 2934,
-      "sha256": "d0237b878df2413281725a04caa522dd292b218c5c870580496c815a2aefd78d"
+      "bytes": 3645,
+      "sha256": "40678506509d4e5842d63ffd10234e23b4dffa89d43f213073461afa9a0837bf"
     },
     {
       "path": "scripts/cache_gcroots.py",
@@ -56046,13 +56051,13 @@
     },
     {
       "path": "tests/foundation/test_ar6_exact_equality.py",
-      "bytes": 2976,
-      "sha256": "8b342cd9f9130ed40bc1ff227d8900d34adf95fba6d07dfb02e6e3cc13ef89e2"
+      "bytes": 6473,
+      "sha256": "1182b2e7b3ac7e2691228878a6cac4bb3eaeab00bdc57b3777d8ca5830345d40"
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 16239,
-      "sha256": "c325e3ea7bf507aca01b3d7f214db0fe703a4735e7080a69d565e14eb192f073"
+      "bytes": 17703,
+      "sha256": "8e7c6964f131a6a1913164f7640c041b275956dfd05a1773b9eed233681b6a5d"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
@@ -56156,8 +56161,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 29493,
-      "sha256": "ef43f879e50faeda7c5ca190f3343d25585cf779ce495a12c85aa673990e460b"
+      "bytes": 29693,
+      "sha256": "80a464c527bb2ccabf2b95ced81debb24b976630e7cd09128c7904fd19999d5d"
     },
     {
       "path": "tests/foundation/test_oracle.py",
