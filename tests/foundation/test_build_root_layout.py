@@ -158,6 +158,27 @@ class BuildRootLayoutTests(unittest.TestCase):
             self.assertIsNone(
                 build_root_guard.foreign_checkout(leaked, main, [wp])
             )
+            nested = main / ".worktrees" / "wp"
+            self.assertIsNone(
+                build_root_guard.foreign_checkout(nested / ".build", nested, [main]),
+                "a nested worktree may use its own .build",
+            )
+            self.assertEqual(
+                build_root_guard.foreign_checkout(main / ".build", nested, [main]),
+                main,
+            )
+
+    def test_git_silence_refuses_build_root(self) -> None:
+        """Fail closed when git cannot list worktrees."""
+        sys_path = str(ROOT / "scripts")
+        if sys_path not in sys.path:
+            sys.path.insert(0, sys_path)
+        import build_root_guard
+
+        with tempfile.TemporaryDirectory(prefix="w0.3-nogit-") as td:
+            with self.assertRaises(SystemExit) as raised:
+                build_root_guard.other_worktrees(Path(td))
+            self.assertIn("REFUSE", str(raised.exception))
 
     def test_jvm_recipe_does_not_wipe_shared_build_tree(self) -> None:
         """Negative: the historical shared wipe must not remain."""
@@ -344,6 +365,19 @@ class AtomicReplaceDirTests(unittest.TestCase):
                             fast_calls.append(list(cmd))
                             # Pretend fast builder succeeded without compiling.
                             return mock.Mock(returncode=0)
+                    if (
+                        cmd
+                        and len(cmd) >= 4
+                        and Path(str(cmd[0])).name == "git"
+                        and "worktree" in cmd
+                        and "list" in cmd
+                    ):
+                        root = str(ROOT.resolve())
+                        return mock.Mock(
+                            returncode=0,
+                            stdout=f"worktree {root}\nHEAD abc\nbranch refs/heads/master\n",
+                            stderr="",
+                        )
                     raise AssertionError(f"unexpected subprocess.run: {cmd!r}")
 
                 buf = io.StringIO()

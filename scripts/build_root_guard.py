@@ -47,9 +47,16 @@ def assert_isolated(repo: Path, build: Path) -> None:
 
 
 def foreign_checkout(build: Path, repo: Path, others: list[Path]) -> Path | None:
-    """Return the other checkout that contains ``build``, if any."""
+    """Return the other checkout that contains ``build``, if any.
+
+    A path inside ``repo`` is this tree's own, including a ``.build`` under a
+    worktree nested in a parent checkout. A parent checkout is not foreign
+    for that path.
+    """
     build = build.resolve()
     repo = repo.resolve()
+    if build == repo or repo in build.parents:
+        return None
     for other in others:
         other = other.resolve()
         if other == repo:
@@ -60,7 +67,11 @@ def foreign_checkout(build: Path, repo: Path, others: list[Path]) -> Path | None
 
 
 def other_worktrees(repo: Path) -> list[Path]:
-    """Linked worktrees other than ``repo``. Empty when git cannot answer."""
+    """Linked worktrees other than ``repo``.
+
+    Git must answer. A missing git, a timeout, or a non-zero status refuses
+    the build: an empty list would treat every path as isolated.
+    """
     try:
         proc = subprocess.run(
             ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
@@ -69,10 +80,18 @@ def other_worktrees(repo: Path) -> list[Path]:
             timeout=30,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(
+            "REFUSE: git worktree list failed "
+            f"({exc}); BUILD_ROOT isolation cannot be decided."
+        ) from exc
     if proc.returncode != 0:
-        return []
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise SystemExit(
+            "REFUSE: git worktree list failed; "
+            "BUILD_ROOT isolation cannot be decided. "
+            + detail
+        )
     repo = repo.resolve()
     found: list[Path] = []
     for line in proc.stdout.splitlines():
