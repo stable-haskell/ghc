@@ -16,7 +16,13 @@ package ghcjvm.rts;
 public final class Addr {
   public enum Profile {
     NATIVE,
-    PURE
+    PURE,
+    /**
+     * Immutable static bytes (H0). Top-level string literals and {@code TrNameS}
+     * {@code Addr#} fields point here. Not a machine address: arithmetic and
+     * {@code eqAddr#} are refused. {@code indexCharOffAddr#} is not this profile.
+     */
+    STATIC
   }
 
   public final Profile profile;
@@ -45,12 +51,32 @@ public final class Addr {
     return pure(0L);
   }
 
+  /**
+   * A static {@code Addr#} over an immutable copy of {@code payload}.
+   * The bytes are the string literal (or other static region), not a native
+   * mapping and not a pure token.
+   */
+  public static Addr staticBytes(byte[] payload) {
+    byte[] copy = payload == null ? new byte[0] : payload.clone();
+    return new Addr(Profile.STATIC, 0L, copy);
+  }
+
+  /** A copy of the static payload. Refuses a native or pure address. */
+  public byte[] staticPayload() {
+    if (profile != Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: staticPayload on " + profile + " Addr");
+    }
+    return ((byte[]) owner).clone();
+  }
+
   public long asNativeOffset() {
+    refuseIfStatic("asNativeOffset");
     require(Profile.NATIVE);
     return token;
   }
 
   public long asPureToken() {
+    refuseIfStatic("asPureToken");
     require(Profile.PURE);
     return token;
   }
@@ -60,6 +86,7 @@ public final class Addr {
    * ({@code segment.address() + offset}).
    */
   long wordBits() {
+    refuseIfStatic("wordBits");
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
       return ((NativeSegment) owner).baseAddress() + token;
@@ -71,6 +98,7 @@ public final class Addr {
    * {@code plusAddr#}. Same-profile only; native requires a live owner.
    */
   public Addr plus(long bytes) {
+    refuseIfStatic("plusAddr#");
     if (profile == Profile.NATIVE) {
       requireOpenOwner();
       return new Addr(Profile.NATIVE, token + bytes, owner);
@@ -82,6 +110,7 @@ public final class Addr {
    * {@code minusAddr#}. Same profile and (for native) same owner; otherwise REFUSED.
    */
   public long minus(Addr other) {
+    refuseIfStatic("minusAddr#");
     requireCompatible(other, "minusAddr#");
     return token - other.token;
   }
@@ -91,6 +120,7 @@ public final class Addr {
    * uses the absolute address, not the segment offset.
    */
   public long rem(long modulus) {
+    refuseIfStatic("remAddr#");
     if (modulus == 0L) {
       throw new IllegalStateException("REFUSED: remAddr# by zero");
     }
@@ -105,6 +135,9 @@ public final class Addr {
    * Distinct native owners compare absolute addresses (GHC: usually {@code 0#}).
    */
   public boolean eq(Addr other) {
+    if (profile == Profile.STATIC || (other != null && other.profile == Profile.STATIC)) {
+      throw new IllegalStateException("REFUSED: eqAddr# on a static Addr# byte region");
+    }
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null Addr");
     }
@@ -125,24 +158,28 @@ public final class Addr {
 
   /** {@code ltAddr#} (unsigned). */
   public boolean lt(Addr other) {
+    refuseIfStatic("ltAddr#");
     requireCompatible(other, "ltAddr#");
     return Long.compareUnsigned(wordBits(), other.wordBits()) < 0;
   }
 
   /** {@code leAddr#} (unsigned). */
   public boolean le(Addr other) {
+    refuseIfStatic("leAddr#");
     requireCompatible(other, "leAddr#");
     return Long.compareUnsigned(wordBits(), other.wordBits()) <= 0;
   }
 
   /** {@code gtAddr#} (unsigned). */
   public boolean gt(Addr other) {
+    refuseIfStatic("gtAddr#");
     requireCompatible(other, "gtAddr#");
     return Long.compareUnsigned(wordBits(), other.wordBits()) > 0;
   }
 
   /** {@code geAddr#} (unsigned). */
   public boolean ge(Addr other) {
+    refuseIfStatic("geAddr#");
     requireCompatible(other, "geAddr#");
     return Long.compareUnsigned(wordBits(), other.wordBits()) >= 0;
   }
@@ -162,12 +199,14 @@ public final class Addr {
    * pattern as Haskell {@code Int#}.
    */
   public long toInt() {
+    refuseIfStatic("addr2Int#");
     throw new IllegalStateException(
         "REFUSED: addr2Int# is target-defined/UNRESOLVED on jvm-ghc (no silent machine-address emulation)");
   }
 
   /** Native {@code writeInt8OffAddr#} at {@code this + offset}. */
   public void writeInt8Off(long offset, byte v) {
+    refuseIfStatic("writeInt8OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
     ((NativeSegment) owner).setByte(token + offset, v);
@@ -175,9 +214,16 @@ public final class Addr {
 
   /** Native {@code readInt8OffAddr#} at {@code this + offset}. */
   public byte readInt8Off(long offset) {
+    refuseIfStatic("readInt8OffAddr#");
     require(Profile.NATIVE);
     requireOpenOwner();
     return ((NativeSegment) owner).getByte(token + offset);
+  }
+
+  private void refuseIfStatic(String op) {
+    if (profile == Profile.STATIC) {
+      throw new IllegalStateException("REFUSED: " + op + " on a static Addr# byte region");
+    }
   }
 
   private void require(Profile want) {

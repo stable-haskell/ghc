@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -135,7 +136,10 @@ public final class Linker {
         }
         Map<String, Object> idObj = Json.obj(idRaw, "id");
         // N1: binding identity module must match the declaring manifest.
-        if (!e.getKey().equals(idObj.get("module"))) {
+        // H0: GHC's root-main binder (:Main.main) is inserted into the main
+        // module, so its identity module is :Main while the manifest module is
+        // Main (or whatever -main-is names). Same exception as validator V3.2.
+        if (!e.getKey().equals(idObj.get("module")) && !rootMain(e.getValue(), idObj)) {
           throw new Refused("binding " + pretty(idRaw) + " is declared in module " + e.getKey()
               + " but names module " + idObj.get("module"));
         }
@@ -385,6 +389,12 @@ public final class Linker {
       // Code.<init> fills a Thunk from the owning module's infos; not a constructor cycle.
       return null;
     }
+    if (kind.equals("addr")) {
+      if (!reachable.contains(k)) {
+        return null;
+      }
+      return addrValue(k);
+    }
     if (kind.equals("constructor")) {
       return nullaryValue(k);
     }
@@ -428,8 +438,11 @@ public final class Linker {
       } else {
         String ak = key(am.get("static"));
         Object v = null;
-        if (Json.str(am.get("kind"), "kind").equals("constructor")) {
+        String argKind = Json.str(am.get("kind"), "kind");
+        if (argKind.equals("constructor")) {
           v = nullaryValue(ak);
+        } else if (argKind.equals("addr")) {
+          v = addrValue(ak);
         } else if (reachable.contains(ak)) {
           v = staticValues.get(ak);
           if (v == null) {
@@ -498,7 +511,7 @@ public final class Linker {
    */
   static byte repCode(String rep) throws Refused {
     return switch (rep) {
-      case "lifted", "unlifted", "boxed" -> Abi.REP_REF;
+      case "lifted", "unlifted", "boxed", "addr" -> Abi.REP_REF;
       case "int", "int64" -> Abi.REP_INT;
       case "word", "word64" -> Abi.REP_WORD;
       case "int8" -> Abi.REP_INT8;
@@ -511,6 +524,49 @@ public final class Linker {
       case "float" -> Abi.REP_FLOAT;
       default -> throw new Refused("representation " + rep);
     };
+  }
+
+  /**
+   * GHC root-main identity in a home-unit {@code main} document (spec V3.2).
+   */
+  private static boolean rootMain(Map<String, Object> manifest, Map<String, Object> id) {
+    return "main".equals(manifest.get("unit"))
+        && "main".equals(id.get("unit"))
+        && ":Main".equals(id.get("module"))
+        && "main".equals(id.get("name"))
+        && "v".equals(id.get("ns"))
+        && !id.containsKey("ord");
+  }
+
+  /** Static Addr# bytes recorded on an {@code addr} binding. */
+  private Object addrValue(String k) throws Refused, Json.Refused {
+    Object done = staticValues.get(k);
+    if (done != null) {
+      return done;
+    }
+    if (!reachable.contains(k)) {
+      throw new Refused("static address " + prettyKey(k) + " is not reachable");
+    }
+    Binding b = bindings.get(k);
+    if (b == null || !"addr".equals(b.entry().get("kind"))) {
+      throw new Refused("static address " + prettyKey(k) + " is not an addr binding");
+    }
+    Object raw = b.entry().get("bytes");
+    if (!(raw instanceof String hex)) {
+      throw new Refused("static address " + prettyKey(k) + " has no bytes");
+    }
+    byte[] bytes;
+    if ((hex.length() & 1) != 0 || !hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
+      throw new Refused("static address " + prettyKey(k) + " has bytes that are not even-length lowercase hex");
+    }
+    try {
+      bytes = HexFormat.of().parseHex(hex);
+    } catch (IllegalArgumentException ex) {
+      throw new Refused("static address " + prettyKey(k) + " has bytes that are not even-length lowercase hex");
+    }
+    Addr value = Addr.staticBytes(bytes);
+    staticValues.put(k, value);
+    return value;
   }
 
   private static long parseWord(String text) throws Refused {

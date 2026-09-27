@@ -50,8 +50,9 @@ import java.util.Set;
  * constructors and unboxed tuples, and the primops in {@link Primops}.
  * Refused: re-entrant top-level closures with empty args, calls
  * into other units, foreign and primitive calls, ticks, profiling cost
- * centres, string and address values, and representations other than words,
- * lifted, and unboxed tuples. Oversaturated known calls push APPLY frames
+ * centres, expression-level string literals, and representations other than
+ * words, lifted, unboxed tuples, and {@code addr}. Top-level string literals
+ * are static {@code Addr#} byte regions (H0). Oversaturated known calls push APPLY frames
  * (Goal 0006; ADR 0013 §4).
  * doubles and references.
  *
@@ -70,7 +71,7 @@ public final class Admission {
   public record Verdict(Ident id, String refusal, Set<String> refs) {}
 
   /** What a top-level identity of the program is. */
-  enum TopKind { FUNCTION, STATIC_CON, THUNK, OTHER }
+  enum TopKind { FUNCTION, STATIC_CON, THUNK, ADDR, OTHER }
 
   record Top(TopKind kind, int arity, Doc doc, Bind bind) {}
 
@@ -106,7 +107,7 @@ public final class Admission {
           }
         }
       } else if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
-        return new Top(TopKind.OTHER, 0, d, null);
+        return new Top(TopKind.ADDR, 0, d, null);
       }
     }
     return null;
@@ -114,7 +115,14 @@ public final class Admission {
 
   public Verdict admit(Doc doc, Item item) {
     if (item instanceof StringItem s) {
-      return new Verdict(s.binder().id(), "top-level string literal (Addr#) is not supported", Set.of());
+      List<Rep> reps = s.binder().reps();
+      if (reps.size() != 1 || reps.get(0).kind() != Rep.Kind.ADDR) {
+        return new Verdict(
+            s.binder().id(),
+            "top-level string literal must have representation addr",
+            Set.of());
+      }
+      return new Verdict(s.binder().id(), null, Set.of());
     }
     throw new IllegalArgumentException("admit a BindGroup through admitBind");
   }
@@ -267,7 +275,7 @@ public final class Admission {
       for (Rep r : reps) {
         switch (r.kind()) {
           case LIFTED, UNLIFTED, BOXED, INT, INT8, INT16, INT32, INT64, WORD, WORD8, WORD16, WORD32, WORD64,
-              FLOAT, DOUBLE, VOID -> {}
+              FLOAT, DOUBLE, VOID, ADDR -> {}
           case VEC -> needFeature("vec", what + " representation " + r.diagnosticName() + " is not supported");
           default -> refuse(what + " representation " + r.diagnosticName() + " is not supported");
         }
@@ -390,7 +398,7 @@ public final class Admission {
       }
       refs.add(id.key());
       switch (t.kind()) {
-        case STATIC_CON, THUNK, FUNCTION -> {}
+        case STATIC_CON, THUNK, FUNCTION, ADDR -> {}
         case OTHER -> {} // refused on its own; reachability carries the refusal
       }
     }
@@ -810,6 +818,11 @@ public final class Admission {
         case STATIC_CON, THUNK -> {
           if (n > 0) {
             refuse("call of " + (t.kind() == TopKind.THUNK ? "thunk" : "constructor value") + " " + f);
+          }
+        }
+        case ADDR -> {
+          if (n > 0) {
+            refuse("call of static address " + f);
           }
         }
         case OTHER -> {

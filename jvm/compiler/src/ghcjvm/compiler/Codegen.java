@@ -30,6 +30,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
@@ -42,6 +43,7 @@ import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -2698,10 +2700,10 @@ final class Codegen {
     if (!id.isLocal() && (!program(id))) {
       key = Admission.conKeyOfWorker(id);
       kind = "constructor";
-    } else {
-      if (top != null && top.kind() == Admission.TopKind.THUNK) {
-        kind = "caf";
-      }
+    } else if (top != null && top.kind() == Admission.TopKind.THUNK) {
+      kind = "caf";
+    } else if (top != null && top.kind() == Admission.TopKind.ADDR) {
+      kind = "addr";
     }
     int index = statics.computeIfAbsent(key, x -> statics.size());
     staticKinds.put(key, kind);
@@ -2719,6 +2721,15 @@ final class Codegen {
 
   private boolean program(Ident id) {
     return admission.top(id) != null;
+  }
+
+  private StringItem stringItem(Ident id) {
+    for (Item item : doc.bindings()) {
+      if (item instanceof StringItem s && s.binder().id().key().equals(id.key())) {
+        return s;
+      }
+    }
+    return null;
   }
 
   static Val literal(Lit l) throws Failure {
@@ -2928,7 +2939,16 @@ final class Codegen {
         }
         case VarArg va -> {
           String key = program(va.id()) ? va.id().key() : Admission.conKeyOfWorker(va.id());
-          args.add(Map.of("static", key, "kind", program(va.id()) ? "binding" : "constructor"));
+          String kind = "binding";
+          if (!program(va.id())) {
+            kind = "constructor";
+          } else {
+            Admission.Top t = admission.top(va.id());
+            if (t != null && t.kind() == Admission.TopKind.ADDR) {
+              kind = "addr";
+            }
+          }
+          args.add(Map.of("static", key, "kind", kind));
         }
       }
     }
@@ -2972,6 +2992,13 @@ final class Codegen {
       } else if (top != null && top.kind() == Admission.TopKind.THUNK) {
         b.put("kind", "caf");
         b.put("label", entryLabel.get(v.id().key()));
+      } else if (top != null && top.kind() == Admission.TopKind.ADDR) {
+        StringItem s = stringItem(v.id());
+        if (s == null) {
+          throw new Failure("addr binding " + v.id() + " has no string item");
+        }
+        b.put("kind", "addr");
+        b.put("bytes", HexFormat.of().formatHex(s.bytes()));
       } else {
         b.put("kind", "static");
       }

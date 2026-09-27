@@ -20,6 +20,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Addr;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
@@ -35,6 +36,7 @@ import ghcjvm.rts.TVar;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
+import java.lang.reflect.Field;
 import java.lang.classfile.ClassBuilder;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -43,6 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -104,6 +107,7 @@ public final class CompilerAbiCheck {
     voidResultCrossModuleCompileLinkRun();
     mVarBlockingNonTailResume();
     stmRetryParkWake();
+    h0StringAddr();
     return FAILURES.size();
   }
 
@@ -1601,5 +1605,134 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check("SF-1: compile+park+wake+resume", false, t.toString());
     }
+  }
+
+  /**
+   * H0: top-level string literals become static {@code Addr#} bytes, and an
+   * {@code addr} field ({@code TrNameS}'s shape) holds that {@code Addr}.
+   * The bytes are {@code Hello JVM!}, the empty string, and a string with a
+   * NUL. {@code :Main.main} in this document must link (validator V3.2 / linker N1).
+   * A string item whose reps are not {@code addr} stays refused.
+   */
+  private static void h0StringAddr() {
+    byte[] hello = "Hello JVM!".getBytes(StandardCharsets.UTF_8);
+    byte[] empty = new byte[0];
+    byte[] nul = new byte[] {'H', 'e', 'l', 'l', 'o', 0, 'J', 'V', 'M'};
+    try {
+      Path src = h0Fixture("H0Str.jstg.json");
+      if (src == null) {
+        check("H0: fixture present", false, "H0Str.jstg.json");
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, "h0-string-");
+      String manifest = new String(jarFiles.get("hs/main/H0Str.link.json"), StandardCharsets.UTF_8);
+      check("H0: hello bytes in the link manifest",
+          manifest.contains("\"bytes\":\"48656c6c6f204a564d21\""), manifest);
+      check("H0: empty static bytes", manifest.contains("\"bytes\":\"\""), "missing empty");
+      check("H0: NUL static bytes", manifest.contains("\"bytes\":\"48656c6c6f004a564d\""), manifest);
+      check("H0: string items are kind addr",
+          manifest.contains("\"kind\":\"addr\""), manifest);
+      check("H0: no top-level string refusal",
+          !manifest.contains("top-level string literal"), manifest);
+      Info entry = new Linker(jarFiles).link("H0Str", "entry", 1, List.of("int"), List.of("int"));
+      Field st = entry.code.getClass().getDeclaredField("statics");
+      st.setAccessible(true);
+      Object[] statics = (Object[]) st.get(entry.code);
+      List<byte[]> payloads = new ArrayList<>();
+      for (Object o : statics) {
+        if (o instanceof Con.R1 r && r.r0 instanceof Addr a) {
+          payloads.add(a.staticPayload());
+        }
+      }
+      check("H0: three TrNameS addr fields", payloads.size() == 3, "got " + payloads.size());
+      check("H0: static bytes include Hello JVM!", containsBytes(payloads, hello), describe(payloads));
+      check("H0: static bytes include empty", containsBytes(payloads, empty), describe(payloads));
+      check("H0: static bytes include embedded NUL", containsBytes(payloads, nul), describe(payloads));
+      Scheduler sched = new Scheduler(1);
+      Fiber f = sched.newFiber(0);
+      check("H0: reserve Stop", f.reserve(0, 1), f.faultMessage());
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = 7;
+      f.next = entry;
+      int status = Dispatcher.run(f);
+      check("H0: entry DONE", status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
+      check("H0: entry returns its Int#", f.w[0] == 7, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("H0: compile+link static Addr bytes", false, t.toString());
+    }
+    try {
+      Path src = h0Fixture("H0Str-bad-reps.jstg.json");
+      if (src == null) {
+        check("H0: bad-reps fixture present", false, "H0Str-bad-reps.jstg.json");
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, "h0-bad-reps-");
+      String manifest = new String(jarFiles.get("hs/main/H0Str.link.json"), StandardCharsets.UTF_8);
+      check("H0: non-addr string literal refused",
+          manifest.contains("top-level string literal must have representation addr"), manifest);
+      boolean refused = false;
+      String msg = "";
+      try {
+        new Linker(jarFiles).link("H0Str", "entry", 1, List.of("int"), List.of("int"));
+      } catch (Linker.Refused r) {
+        refused = true;
+        msg = r.getMessage();
+      }
+      check("H0: reachable non-addr string refuses the link", refused, msg);
+    } catch (Throwable t) {
+      check("H0: non-addr string boundary", false, t.toString());
+    }
+  }
+
+  private static Path h0Fixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/h0-string-addr/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
+  }
+
+  private static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {
+    Path dir = Files.createTempDirectory(prefix);
+    Path jstg = dir.resolve(src.getFileName());
+    Files.copy(src, jstg);
+    Map<String, byte[]> entries = Main.compile(List.of(jstg));
+    Path jar = dir.resolve("out.jar");
+    Main.writeJar(jar, entries);
+    Map<String, byte[]> jarFiles = new LinkedHashMap<>();
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jar.toFile())) {
+      java.util.Enumeration<java.util.jar.JarEntry> en = jf.entries();
+      while (en.hasMoreElements()) {
+        java.util.jar.JarEntry e = en.nextElement();
+        if (!e.isDirectory()) {
+          try (InputStream in = jf.getInputStream(e)) {
+            jarFiles.put(e.getName(), in.readAllBytes());
+          }
+        }
+      }
+    }
+    return jarFiles;
+  }
+
+  private static boolean containsBytes(List<byte[]> payloads, byte[] want) {
+    for (byte[] p : payloads) {
+      if (Arrays.equals(p, want)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String describe(List<byte[]> payloads) {
+    StringBuilder b = new StringBuilder();
+    for (byte[] p : payloads) {
+      b.append(p.length).append(':');
+      for (byte x : p) {
+        b.append(String.format("%02x", x));
+      }
+      b.append(' ');
+    }
+    return b.toString();
   }
 }
