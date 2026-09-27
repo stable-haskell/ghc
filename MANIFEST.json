@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11532,
+  "file_count": 11536,
   "files": [
     {
       "path": ".envrc",
@@ -2548,6 +2548,11 @@
       "path": "docs/adr/0014-parallel-module-work.md",
       "bytes": 5327,
       "sha256": "954b289316e69902782ca56836355705fc74a16a436eb61c03f1b6ff4588bf20"
+    },
+    {
+      "path": "docs/adr/0015-hello-device-layer.md",
+      "bytes": 1703,
+      "sha256": "7e5e8a50a8fcdae89b06fc7b9da267886db83302eaedc6f441eb8a5b5ad4e0b3"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -9578,6 +9583,21 @@
       "path": "oracle/0000/evidence/2026-09-26-w1.6-tf1/m6-throwto.log",
       "bytes": 3775,
       "sha256": "cadab4e5ed500d5dcbe0aff7607989e65db68dee783c46d3f871aaef99cd85eb"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-27-hello-refusal-census/CENSUS.md",
+      "bytes": 17533,
+      "sha256": "8a51c992e70e23148c795d68c1e7b516886730846357c33ea99a4174bc25b476"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-27-hello-refusal-census/modules.txt",
+      "bytes": 3876,
+      "sha256": "572ef250455be04e5eb0d3ce0dcbcd9887d9c7d0c91ead45de7fd583c372ad72"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-27-r7-integrate/README.md",
+      "bytes": 1720,
+      "sha256": "583cb1cd1987961d6878b0478788c304c1a30057b3d0e4755811d7e23cf2178b"
     },
     {
       "path": "oracle/0001/contract.json",

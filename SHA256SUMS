@@ -507,6 +507,7 @@ ac5c5fdb5a3fc353d10f74739c838fd5b5d9da05b336a2878d8e191b9a0df3b9  docs/adr/0011-
 824ba26f44c21e73efefa6d2bd09914df846f69643fc5e448f40d00032ba83c3  docs/adr/0012-dispatcher-execution-abi.md
 8c902465ad0715deab00a14a0752473ddbb35d55db9d20f65e685338422e5e34  docs/adr/0013-inv-rts-004-confinement-and-thunk-ordering.md
 954b289316e69902782ca56836355705fc74a16a436eb61c03f1b6ff4588bf20  docs/adr/0014-parallel-module-work.md
+7e5e8a50a8fcdae89b06fc7b9da267886db83302eaedc6f441eb8a5b5ad4e0b3  docs/adr/0015-hello-device-layer.md
 25268e4ae3ab7daae5465a616aa660f61fe67076a8e1f2dec5d7cb5436bb3f6e  docs/architecture/COMPATIBILITY-CONTRACT.md
 e20a8fdead525f352d660848883c6249540fa4d30c420fb6418bb63d0657c03a  docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md
 e4cbbc3de5c2170b67a9fb679be20da4055f0716e02078e2ac0f016be0511cd0  docs/architecture/GOAL-0003-INTERFACE-MAP.md
@@ -1913,6 +1914,9 @@ f3093c8a92b12608450e4604b90708e767ba864fe335bb1854c3dccdb34feb0a  oracle/0000/ev
 7accbc081cb9709bd0ce8a8331b837e70d74a0aaf1b3c53235f45fa4283288f4  oracle/0000/evidence/2026-09-26-w1.6-tf1/NOTES.md
 6c09dedf48be67d656d76dd2c7ea81e1366576679bfb3a9c3219bdaf045c2d62  oracle/0000/evidence/2026-09-26-w1.6-tf1/ThrowToDeliveryCheck.log
 cadab4e5ed500d5dcbe0aff7607989e65db68dee783c46d3f871aaef99cd85eb  oracle/0000/evidence/2026-09-26-w1.6-tf1/m6-throwto.log
+8a51c992e70e23148c795d68c1e7b516886730846357c33ea99a4174bc25b476  oracle/0000/evidence/2026-09-27-hello-refusal-census/CENSUS.md
+572ef250455be04e5eb0d3ce0dcbcd9887d9c7d0c91ead45de7fd583c372ad72  oracle/0000/evidence/2026-09-27-hello-refusal-census/modules.txt
+583cb1cd1987961d6878b0478788c304c1a30057b3d0e4755811d7e23cf2178b  oracle/0000/evidence/2026-09-27-r7-integrate/README.md
 9566ccf0586b577a27948600eb20f210f910142032ccb1fac57ce1a64ba5a268  oracle/0001/contract.json
 18c43b72e2ce6cc210617bc55d160b986571e8c587355538fce5213d511a9e8a  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md
 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119  oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json
