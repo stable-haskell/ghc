@@ -128,14 +128,35 @@ soft/hard memory incidents: 70% / 88% of physical memory
 make resources EXIT:0
 ```
 
+## Foundation tests after the probe gate
+
+Quoted on `9a1014ef`, inside `nix develop --offline`:
+
+```
+FAIL: test_live_review_status_exits_zero_under_waiver
+AssertionError: 1 != 0 : REVIEW REQUIRED: tree-wide 322 >= 200 (ADR 0014)
+REVIEW REQUIRED: module jvm/rts 58 >= 50 (ADR 0014)
+REVIEW REQUIRED: module tests 52 >= 50 (ADR 0014)
+REVIEW REQUIRED: stop feature work
+Ran 289 tests in 407.637s
+FAILED (failures=1)
+```
+
+The tree-wide count moved from 320 to 322 because this close-out and its
+hash refresh are two commits after `1f798b3d`. The only failure is the
+clock. `ByteArrayCorpusProbe` is no longer in the failure list. The spike
+`CC` test in this run printed `ok`.
+
+`make check` still stops at `foundation-tests` because of that one
+failure, so it does not exercise the later leaves. `check-report` is the
+no-fail-fast pass.
+
 ## Gates still open
 
-`make check` and `make ready` are not quoted as green in this file yet.
-Known reds that are not the clock: four
-`W0.3-NIX-OFFLINE-FALLBACK-*.txt` markers under `.build`
+Four `W0.3-NIX-OFFLINE-FALLBACK-*.txt` markers sit under `.build`
 (rts, compiler, rts-test, compiler-test). `nix-gate-path-check` stays
-red while they exist. That is G4 / W0.3j, not a waiver of the clock.
-The markers were not deleted.
+red while they exist. That is G4 / W0.3j. The markers were not deleted.
+`make ready` also runs `review-status`, which stays red until the tag.
 
-The clock test `test_live_review_status_exits_zero_under_waiver` stays
-red until the operator's tag. This close-out does not weaken it.
+The clock test stays red until the operator's tag. This close-out does
+not weaken it.
