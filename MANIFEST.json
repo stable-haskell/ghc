@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11537,
+  "file_count": 11538,
   "files": [
     {
       "path": ".envrc",
@@ -2676,8 +2676,8 @@
     },
     {
       "path": "docs/operations/BUILD-LAYOUT.md",
-      "bytes": 4221,
-      "sha256": "04eb8bc5d256dd498d09459665a7a2277aa3ebc212e0a46c0b22525332b95c4e"
+      "bytes": 4497,
+      "sha256": "0efb78497ad5e50464bb575f5293eb48730f07442bb1cc4bbb74b99c693a2349"
     },
     {
       "path": "docs/operations/FAILURE-CLASSIFICATION.md",
@@ -54815,6 +54815,11 @@
       "sha256": "883769fa5afe6c6ff7dd2e279c8b4f3e92be6da0c7c4e10e614f426da1aa736a"
     },
     {
+      "path": "scripts/build_root_guard.py",
+      "bytes": 2934,
+      "sha256": "d0237b878df2413281725a04caa522dd292b218c5c870580496c815a2aefd78d"
+    },
+    {
       "path": "scripts/cache_gcroots.py",
       "bytes": 11952,
       "sha256": "39e2e65502086364f3f67699cfaa26c025428635eb1ac9a2110e73e09f341d78"
@@ -54931,8 +54936,8 @@
     },
     {
       "path": "scripts/ghc_jvm.py",
-      "bytes": 19569,
-      "sha256": "e19f75f8f39b756dc4848e5a879a94645b73ca3cbe34f674315a78f719686bc8"
+      "bytes": 19572,
+      "sha256": "a62c7d92ebf92138d5a1ad7dba7c4e1fc3a95c5cab5d7cf11aa9a836ddd0ce6e"
     },
     {
       "path": "scripts/goal0005_audit.py",
@@ -54981,13 +54986,13 @@
     },
     {
       "path": "scripts/jvm_module_build_fast.py",
-      "bytes": 6461,
-      "sha256": "e0cef704d59ad7edf8b58d7a5846d3c1b20493473739d2b2564fd1773190ec74"
+      "bytes": 6455,
+      "sha256": "88c9a25c5fa977ad37e889413e9efb8f80aa931f437803d76eefd9c53b837f4c"
     },
     {
       "path": "scripts/jvm_module_install_nix.py",
-      "bytes": 6936,
-      "sha256": "9c6c48ed0857e2bcb097d834c564872f259d8079fb6e27ba0020df809216a4dd"
+      "bytes": 6868,
+      "sha256": "8c712e37b8cd4cc1ac8f831129ce68b6ea76b096223631da37be71bee7890896"
     },
     {
       "path": "scripts/jvm_sandbox.py",
@@ -56046,8 +56051,8 @@
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
-      "bytes": 14953,
-      "sha256": "993ee10364c9d378f5fb465e70a96be4fc798d2ba8beeac1233c2d60335add78"
+      "bytes": 16239,
+      "sha256": "c325e3ea7bf507aca01b3d7f214db0fe703a4735e7080a69d565e14eb192f073"
     },
     {
       "path": "tests/foundation/test_cache_gcroots_clean.py",
