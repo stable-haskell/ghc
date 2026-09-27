@@ -57,13 +57,17 @@ public final class CatchFrame extends Code {
    * <p>USER delivers {@link HsException#payload()}, the thrown Haskell value.
    * A null USER payload stays null. The handler does not receive the wrapper.
    *
-   * <p>Any other tag that reaches a handler is tag-only today
-   * ({@link HsException#STACK_OVERFLOW} payload is null). The handler observes
-   * the {@link HsException} itself, so the tag is the defined observation.
-   * {@link HsException#STM_RETRY} never reaches this method.
+   * <p>A non-USER tag that carries a Haskell closure
+   * ({@link HsException#STACK_OVERFLOW}) delivers that closure. The non-USER
+   * branch stays for tags that still have no payload
+   * ({@link HsException#RESOURCE_CLOSED}). {@link HsException#STM_RETRY} never
+   * reaches this method.
    */
   static Object handlerArgument(HsException raised) {
-    if (raised != null && HsException.USER.equals(raised.tag())) {
+    if (raised == null) {
+      return null;
+    }
+    if (HsException.USER.equals(raised.tag()) || raised.payload() != null) {
       return raised.payload();
     }
     return raised;

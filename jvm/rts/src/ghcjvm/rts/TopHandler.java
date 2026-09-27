@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * The launcher's stand-in for {@code GHC.Internal.TopHandler.real_handler}.
+ *
+ * <p>An uncaught {@link HsException#USER} value is a Haskell exception: stderr
+ * gets {@code errorBelch}'s {@code prog: Uncaught exception ...} line and the
+ * process exits 1. A genuine RTS fault stays {@link Abi#EXIT_FAULT}.
+ *
+ * <p>Known RTS closures use {@code displayExceptionWithInfo}'s type line and
+ * {@code Show} text. Target-defined: there is no {@code HasCallStack}. GHC
+ * adds that backtrace only when Haskell {@code throwIO} builds the context;
+ * these closures are the RTS values themselves. A payload that is not one of
+ * those closures is still reported on this path (a bare {@code raiseIO#} is
+ * not a {@code SomeException}, so native GHC does not produce a message).
+ *
+ * <p>Uncaught {@link HsException#STACK_OVERFLOW} stays the stack-limit fault.
+ * GHC's handler would exit 2 after {@code reportStackOverflow}; this launcher
+ * already uses exit 2 for usage errors.
+ */
+public final class TopHandler {
+  private TopHandler() {}
+
+  /** {@code real_handler}'s {@code exit 1} after {@code reportError}. */
+  public static final int EXIT_UNCAUGHT = Abi.EXIT_UNCAUGHT;
+
+  /** True when the fiber died with a Haskell {@link HsException#USER} value. */
+  public static boolean isUncaughtHaskell(Fiber f) {
+    return f != null && f.raised != null && HsException.USER.equals(f.raised.tag());
+  }
+
+  /**
+   * One stderr record, including the trailing newline {@code errorBelch} adds.
+   */
+  public static String report(String prog, Object payload) {
+    String name = prog == null || prog.isEmpty() ? "ghc-jvm" : prog;
+    return name + ": Uncaught exception " + display(payload) + "\n";
+  }
+
+  static String display(Object payload) {
+    if (payload == RtsExceptions.blockedIndefinitelyOnSTM()) {
+      return "ghc-internal:GHC.Internal.IO.Exception.BlockedIndefinitelyOnSTM:\n\n"
+          + "thread blocked indefinitely in an STM transaction";
+    }
+    if (payload == RtsExceptions.blockedIndefinitelyOnMVar()) {
+      return "ghc-internal:GHC.Internal.IO.Exception.BlockedIndefinitelyOnMVar:\n\n"
+          + "thread blocked indefinitely in an MVar operation";
+    }
+    if (payload == RtsExceptions.nonTermination()) {
+      return "ghc-internal:GHC.Internal.Control.Exception.Base.NonTermination:\n\n<<loop>>";
+    }
+    if (payload == RtsExceptions.stackOverflow()) {
+      return "ghc-internal:GHC.Internal.IO.Exception.SomeAsyncException:\n\nstack overflow";
+    }
+    if (payload instanceof Con con) {
+      return con.info.name;
+    }
+    if (payload == null) {
+      return "null";
+    }
+    return payload.getClass().getName();
+  }
+}

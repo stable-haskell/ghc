@@ -59,6 +59,11 @@ public final class Abi {
 
   // Launcher exit statuses (USAGE.md).
   public static final int EXIT_OK = 0;
+  /**
+   * Uncaught Haskell exception, matching {@code TopHandler.real_handler}'s
+   * {@code exit 1}. Not a usage, link, or RTS fault.
+   */
+  public static final int EXIT_UNCAUGHT = 1;
   public static final int EXIT_USAGE = 2;
   public static final int EXIT_LINK = 3;
   public static final int EXIT_FAULT = 4;

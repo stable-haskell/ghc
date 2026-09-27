@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -59,6 +61,9 @@ public final class SelfCheck {
     mainExitContract();
     thunkEnter();
     syncFrames();
+    stmEmptyReadSet();
+    rtsRaisedValues();
+    uncaughtHaskellExit();
     if (RtsIfaceCheck.run() != 0) {
       FAILURES.add("RtsIfaceCheck");
     }
@@ -968,18 +973,17 @@ public final class SelfCheck {
     Fiber overflow = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     overflow.pushInfo(Stop.frame(0, 0));
     TakesException ovHandler = new TakesException();
-    ovHandler.expectTag = HsException.STACK_OVERFLOW;
+    ovHandler.expectUserPayload(RtsExceptions.stackOverflow());
     ovHandler.self = Info.block(ovHandler, 0, Abi.FUNCTION, "ov-handler", 0, 1, 0, 0);
     CatchFrame.push(overflow, ovHandler.self, 0);
     overflow.next = new Reserver(8).self;
     int overflowStatus = Dispatcher.run(overflow);
-    check("overflow: catch observes the stackOverflow exception object",
+    check("overflow: catch observes stackOverflow :: SomeException",
         overflowStatus == Abi.DONE
             && ovHandler.ran
             && ovHandler.saw
-            && ovHandler.seen instanceof HsException ov
-            && HsException.STACK_OVERFLOW.equals(ov.tag())
-            && ov.payload() == null
+            && ovHandler.seen == RtsExceptions.stackOverflow()
+            && !(ovHandler.seen instanceof HsException)
             && overflow.raised == null,
         "status " + overflowStatus + " ran=" + ovHandler.ran + " saw=" + ovHandler.saw
             + " seen=" + ovHandler.seen + " raised=" + overflow.raised);
@@ -989,11 +993,14 @@ public final class SelfCheck {
     uncaughtOv.next = new Reserver(8).self;
     int uncaughtStatus = Dispatcher.run(uncaughtOv);
     String uncaughtMsg = String.valueOf(uncaughtOv.faultMessage());
+    String ovErr = captureErr(() -> Main.classify(uncaughtOv, uncaughtStatus, "prog"));
     check("overflow: uncaught stackOverflow keeps the stack-limit message",
         uncaughtStatus == Abi.FAULT
             && uncaughtMsg.contains("stack limit exceeded")
-            && uncaughtMsg.contains("uncaught stackOverflow"),
-        uncaughtMsg);
+            && uncaughtMsg.contains("uncaught stackOverflow")
+            && ovErr.contains("ghc-jvm: fault:")
+            && !ovErr.contains("Uncaught exception"),
+        uncaughtMsg + " / " + ovErr);
 
     Fiber bypass = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     bypass.disableLimitForTest();
@@ -1104,9 +1111,9 @@ public final class SelfCheck {
   /**
    * Observes the {@code catch#} handler argument.
    *
-   * <p>USER: {@code r[0]} is {@link HsException#payload()}, never the wrapper.
-   * Tag-only ({@link HsException#STACK_OVERFLOW}): {@code r[0]} is the
-   * {@link HsException} and its payload is null.
+   * <p>USER, and any tag that carries a Haskell payload: {@code r[0]} is that
+   * payload, never the wrapper. A tag with a null payload
+   * ({@link HsException#RESOURCE_CLOSED}) still presents the wrapper.
    */
   private static final class TakesException extends Code {
     Info self;
@@ -1143,6 +1150,144 @@ public final class SelfCheck {
     @Override
     public Info info(int label) {
       return self;
+    }
+  }
+
+  /** Empty-read-set {@code retry#} delivers {@code blockedIndefinitelyOnSTM}. */
+  private static void stmEmptyReadSet() {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.pushInfo(Stop.frame(0, 1));
+    TakesException handler = new TakesException();
+    handler.expectUserPayload(RtsExceptions.blockedIndefinitelyOnSTM());
+    handler.self = Info.block(handler, 0, Abi.FUNCTION, "stm-empty-handler", 0, 1, 0, 0);
+    check("stm-empty: catch push", CatchFrame.push(f, handler.self, 0), f.faultMessage());
+    Raiser retry = new Raiser(new HsException(HsException.STM_RETRY, null));
+    check("stm-empty: atomically push", AtomicallyFrame.push(f, retry.self), f.faultMessage());
+    f.next = retry.self;
+    int status = Dispatcher.run(f);
+    check("stm-empty: handler seqs BlockedIndefinitelyOnSTM, not null",
+        status == Abi.DONE
+            && handler.ran
+            && handler.saw
+            && handler.seen == RtsExceptions.blockedIndefinitelyOnSTM()
+            && !(handler.seen instanceof HsException),
+        "status " + status + " ran=" + handler.ran + " saw=" + handler.saw
+            + " seen=" + handler.seen + " fault=" + f.faultMessage());
+  }
+
+  /** {@code nonTermination} and {@code blockedIndefinitelyOnMVar} are Haskell values. */
+  private static void rtsRaisedValues() {
+    caughtValue("nonTermination", RtsExceptions.nonTermination());
+    caughtValue("blockedIndefinitelyOnMVar", RtsExceptions.blockedIndefinitelyOnMVar());
+  }
+
+  private static void caughtValue(String label, Object value) {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.pushInfo(Stop.frame(0, 1));
+    TakesException handler = new TakesException();
+    handler.expectUserPayload(value);
+    handler.self = Info.block(handler, 0, Abi.FUNCTION, label + "-handler", 0, 1, 0, 0);
+    CatchFrame.push(f, handler.self, 0);
+    f.next = new Raiser(new HsException(HsException.USER, value)).self;
+    int status = Dispatcher.run(f);
+    check(label + ": catch delivers the Haskell value",
+        status == Abi.DONE && handler.ran && handler.saw && handler.seen == value,
+        "status " + status + " seen=" + handler.seen);
+  }
+
+  /** Uncaught USER exits 1 with the top-handler line. A plain fault stays 4. */
+  private static void uncaughtHaskellExit() {
+    Fiber user = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    user.pushInfo(Stop.frame(0, 0));
+    user.next = new Raiser(new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnSTM())).self;
+    int status = Dispatcher.run(user);
+    String[] err = new String[1];
+    int exit = captureExit(err, () -> Main.classify(user, status, "prog"));
+    String expected =
+        "prog: Uncaught exception ghc-internal:GHC.Internal.IO.Exception.BlockedIndefinitelyOnSTM:\n"
+            + "\nthread blocked indefinitely in an STM transaction\n";
+    check("uncaught haskell exits 1 with GHC's BlockedIndefinitelyOnSTM message",
+        status == Abi.FAULT && exit == Abi.EXIT_UNCAUGHT && expected.equals(err[0]),
+        "status " + status + " exit " + exit + " err=" + err[0]);
+
+    checkUncaught(
+        "uncaught nonTermination exits 1 with <<loop>>",
+        RtsExceptions.nonTermination(),
+        "prog: Uncaught exception ghc-internal:GHC.Internal.Control.Exception.Base.NonTermination:\n"
+            + "\n<<loop>>\n");
+    checkUncaught(
+        "uncaught blockedIndefinitelyOnMVar exits 1",
+        RtsExceptions.blockedIndefinitelyOnMVar(),
+        "prog: Uncaught exception ghc-internal:GHC.Internal.IO.Exception.BlockedIndefinitelyOnMVar:\n"
+            + "\nthread blocked indefinitely in an MVar operation\n");
+
+    Fiber bare = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    bare.pushInfo(Stop.frame(0, 0));
+    bare.next = new Raiser(new HsException(HsException.USER, "payload")).self;
+    int bareStatus = Dispatcher.run(bare);
+    String[] bareErr = new String[1];
+    int bareExit = captureExit(bareErr, () -> Main.classify(bare, bareStatus, "prog"));
+    check("uncaught user payload exits 1, not fault 4",
+        bareStatus == Abi.FAULT
+            && bareExit == Abi.EXIT_UNCAUGHT
+            && bareErr[0].startsWith("prog: Uncaught exception ")
+            && !bareErr[0].contains("ghc-jvm: fault:"),
+        "exit " + bareExit + " err=" + bareErr[0]);
+
+    Fiber fault = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    fault.fault("rts boom");
+    String[] faultErr = new String[1];
+    int faultExit = captureExit(faultErr, () -> Main.classify(fault, Abi.FAULT, "prog"));
+    check("genuine RTS fault stays exit 4",
+        faultExit == Abi.EXIT_FAULT && faultErr[0].contains("ghc-jvm: fault: rts boom"),
+        "exit " + faultExit + " err=" + faultErr[0]);
+
+    Fiber closed = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    closed.pushInfo(Stop.frame(0, 0));
+    TakesException closedHandler = new TakesException();
+    closedHandler.expectTag = HsException.RESOURCE_CLOSED;
+    closedHandler.self = Info.block(closedHandler, 0, Abi.FUNCTION, "closed-handler", 0, 1, 0, 0);
+    CatchFrame.push(closed, closedHandler.self, 0);
+    closed.next = new Raiser(new HsException(HsException.RESOURCE_CLOSED, null)).self;
+    int closedStatus = Dispatcher.run(closed);
+    check("resourceClosed: handler still sees the tag wrapper",
+        closedStatus == Abi.DONE && closedHandler.ran && closedHandler.saw,
+        "status " + closedStatus + " seen=" + closedHandler.seen);
+  }
+
+  private static void checkUncaught(String label, Object value, String expected) {
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    f.pushInfo(Stop.frame(0, 0));
+    f.next = new Raiser(new HsException(HsException.USER, value)).self;
+    int status = Dispatcher.run(f);
+    String[] err = new String[1];
+    int exit = captureExit(err, () -> Main.classify(f, status, "prog"));
+    check(label,
+        status == Abi.FAULT && exit == Abi.EXIT_UNCAUGHT && expected.equals(err[0]),
+        "status " + status + " exit " + exit + " err=" + err[0]);
+  }
+
+  private static int captureExit(String[] err, java.util.function.IntSupplier body) {
+    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    PrintStream prev = System.err;
+    System.setErr(new PrintStream(buf, true, StandardCharsets.UTF_8));
+    try {
+      return body.getAsInt();
+    } finally {
+      System.setErr(prev);
+      err[0] = buf.toString(StandardCharsets.UTF_8);
+    }
+  }
+
+  private static String captureErr(Runnable body) {
+    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    PrintStream prev = System.err;
+    System.setErr(new PrintStream(buf, true, StandardCharsets.UTF_8));
+    try {
+      body.run();
+      return buf.toString(StandardCharsets.UTF_8);
+    } finally {
+      System.setErr(prev);
     }
   }
 

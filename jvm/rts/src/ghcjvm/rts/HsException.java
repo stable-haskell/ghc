@@ -4,8 +4,9 @@ package ghcjvm.rts;
 /**
  * A Haskell exception value (Goal 0007). Not a {@link Throwable}.
  *
- * <p>The payload is a closure reference. The tag is a freeze pin:
- * {@link #STACK_OVERFLOW} or {@link #USER}.
+ * <p>The payload is a closure reference. {@link #STACK_OVERFLOW} carries
+ * {@link RtsExceptions#stackOverflow()}. {@link #USER} carries the thrown
+ * Haskell value, including the RTS closures in {@link RtsExceptions}.
  */
 public final class HsException {
   public static final String STACK_OVERFLOW = "stackOverflow";

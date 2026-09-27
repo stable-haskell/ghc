@@ -217,7 +217,7 @@ public final class Fiber implements Stack {
               + ", reference "
               + totalR
               + ")";
-      raised = new HsException(HsException.STACK_OVERFLOW, null);
+      raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
       return false;
     }
     int needW = wsp + words;

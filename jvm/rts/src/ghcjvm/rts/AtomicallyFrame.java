@@ -84,9 +84,12 @@ public final class AtomicallyFrame extends Code {
       // ST4-3: read-set changed before park — re-run, do not raise USER.
       return reenter(f, parent, action);
     }
-    // Empty-read-set abort (M9): surface as a user exception.
+    // Empty-read-set abort (M9). The value is blockedIndefinitelyOnSTM.
+    // Target-defined timing: GHC raises that closure from resurrectThreads
+    // when GC finds the thread BlockedOnSTM (rts/Schedule.c). This abort is
+    // earlier, at retry# with an empty read set, before any GC.
     f.currentTxn = parent;
-    f.raised = new HsException(HsException.USER, null);
+    f.raised = new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnSTM());
     return Abi.RAISE;
   }
 

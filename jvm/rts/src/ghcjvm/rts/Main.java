@@ -33,10 +33,11 @@ import java.util.jar.JarFile;
  * not {@code runMainIO}. Bytes the program writes go to file descriptor 1;
  * this path does not print them itself.
  *
- * <p>Exit status (Abi): 0 success; 2 usage; 3 link refused; 4 runtime fault,
- * including the stack limit; 5 a class or manifest failed its checks.
- * Manifest and link-time host failures never escape as an undocumented exit 1
- * (RC-9/RC-10/L20-2): they map to 3 or 5.
+ * <p>Exit status (Abi): 0 success; 1 uncaught Haskell exception
+ * ({@link TopHandler}, GHC's {@code exit 1}); 2 usage; 3 link refused; 4
+ * runtime fault, including an uncaught stack-limit overflow; 5 a class or
+ * manifest failed its checks. Manifest and link-time host failures stay on
+ * 3 or 5 (RC-9/RC-10/L20-2).
  */
 public final class Main {
   private Main() {}
@@ -153,13 +154,39 @@ public final class Main {
       System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
     }
     if (status != Abi.DONE) {
-      System.err.println("ghc-jvm: fault: " + f.faultMessage());
-      return Abi.EXIT_FAULT;
+      return classify(f, status, jarBase(jar));
     }
     if (!io) {
       System.out.println(f.w[0]);
     }
     return Abi.EXIT_OK;
+  }
+
+  /**
+   * Map a finished fiber to a process status. An uncaught Haskell exception
+   * takes the top-handler path (exit 1). Anything else is an RTS fault (exit 4).
+   */
+  static int classify(Fiber f, int status, String prog) {
+    if (status == Abi.DONE) {
+      System.out.println(f.w[0]);
+      return Abi.EXIT_OK;
+    }
+    if (TopHandler.isUncaughtHaskell(f)) {
+      System.err.print(TopHandler.report(prog, f.raised.payload()));
+      return Abi.EXIT_UNCAUGHT;
+    }
+    System.err.println("ghc-jvm: fault: " + f.faultMessage());
+    return Abi.EXIT_FAULT;
+  }
+
+  /** Basename of the program jar, without {@code .jar}, for {@code errorBelch}. */
+  static String jarBase(String path) {
+    int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    String base = slash >= 0 ? path.substring(slash + 1) : path;
+    if (base.endsWith(".jar")) {
+      base = base.substring(0, base.length() - 4);
+    }
+    return base.isEmpty() ? "ghc-jvm" : base;
   }
 
   private static int usage(String message) {
