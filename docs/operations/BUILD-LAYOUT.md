@@ -15,7 +15,11 @@ A relative `BUILD_ROOT` (including the default) must never reach the frontend
 step: that step runs with `cwd` under a temp tree, so a relative tool path
 breaks `argv[0]` (B3-1).
 
-Do not share one `.build` across worktrees.
+Do not share one `.build` across worktrees. `scripts/build_root_guard.py`
+refuses a `BUILD_ROOT` that resolves inside a different checkout of this
+repository. A work package uses its own worktree `.build`, or a scratch
+directory outside every checkout. The main checkout's `.build` is only for
+a build of the main tree.
 
 **Limit (B3-13 follow-up):** most tests and helpers still hardcode
 `ROOT / ".build"`; only the Makefile and the three module/ghc_jvm scripts

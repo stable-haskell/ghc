@@ -62,15 +62,12 @@ def _build_root() -> Path:
 
     The frontend step runs with cwd under a temp tree; a relative tool path
     then breaks argv[0]. Makefile exports an abspath BUILD_ROOT; this mirrors
-    that resolution when the env is unset or still relative.
+    that resolution when the env is unset or still relative. A work-package
+    tree cannot select another checkout's BUILD_ROOT.
     """
-    raw = os.environ.get("BUILD_ROOT")
-    if raw:
-        p = Path(raw)
-        if not p.is_absolute():
-            p = ROOT / p
-        return p.resolve()
-    return (ROOT / ".build").resolve()
+    import build_root_guard  # noqa: E402  -- scripts/ is on sys.path above
+
+    return build_root_guard.resolve_build_root(ROOT)
 
 
 FRONTEND = _build_root() / "frontend" / "bin" / "ghc-jvm-frontend"

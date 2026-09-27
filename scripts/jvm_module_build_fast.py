@@ -14,21 +14,19 @@ import argparse
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+import build_root_guard  # noqa: E402
 
 
 def build_root() -> Path:
     """Absolute BUILD_ROOT (relative values resolve against the repo root)."""
-    raw = os.environ.get("BUILD_ROOT")
-    if raw:
-        p = Path(raw)
-        if not p.is_absolute():
-            p = ROOT / p
-        return p.resolve()
-    return (ROOT / ".build").resolve()
+    return build_root_guard.resolve_build_root(ROOT)
 
 
 def java_home_bin(tool: str) -> str:

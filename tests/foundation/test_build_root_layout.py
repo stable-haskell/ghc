@@ -12,6 +12,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -127,6 +128,36 @@ class BuildRootLayoutTests(unittest.TestCase):
             abs_root = str(Path(td).resolve())
             mod = _load_ghc_jvm(abs_root)
             self.assertEqual(mod.FRONTEND, Path(abs_root) / "frontend" / "bin" / "ghc-jvm-frontend")
+
+    def test_worktree_build_root_cannot_enter_another_checkout(self) -> None:
+        """A WP that inherits the main checkout's BUILD_ROOT is refused."""
+        sys_path = str(ROOT / "scripts")
+        if sys_path not in sys.path:
+            sys.path.insert(0, sys_path)
+        import build_root_guard
+
+        with tempfile.TemporaryDirectory(prefix="w0.3-main-") as main_td:
+            main = Path(main_td).resolve()
+            leaked = main / ".build"
+            with tempfile.TemporaryDirectory(prefix="w0.3-wp-") as wp_td:
+                wp = Path(wp_td).resolve()
+                self.assertEqual(
+                    build_root_guard.foreign_checkout(leaked, wp, [main]),
+                    main,
+                )
+                self.assertIsNone(
+                    build_root_guard.foreign_checkout(wp / ".build", wp, [main])
+                )
+                scratch = Path(tempfile.mkdtemp(prefix="w0.3-scratch-"))
+                try:
+                    self.assertIsNone(
+                        build_root_guard.foreign_checkout(scratch, wp, [main])
+                    )
+                finally:
+                    scratch.rmdir()
+            self.assertIsNone(
+                build_root_guard.foreign_checkout(leaked, main, [wp])
+            )
 
     def test_jvm_recipe_does_not_wipe_shared_build_tree(self) -> None:
         """Negative: the historical shared wipe must not remain."""

@@ -38,13 +38,10 @@ BANNER = """
 
 def build_root() -> Path:
     """Absolute BUILD_ROOT (relative values resolve against the repo root)."""
-    raw = os.environ.get("BUILD_ROOT")
-    if raw:
-        p = Path(raw)
-        if not p.is_absolute():
-            p = ROOT / p
-        return p.resolve()
-    return (ROOT / ".build").resolve()
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import build_root_guard
+
+    return build_root_guard.resolve_build_root(ROOT)
 
 
 def atomic_replace_dir(content_src: Path, final: Path) -> None:
