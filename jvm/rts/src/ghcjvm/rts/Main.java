@@ -15,14 +15,23 @@ import java.util.jar.JarFile;
  * <pre>
  * java -cp ghc-jvm-rts.jar ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N]
  *     [--check-live-extent] [--stats] [--link-only] PROGRAM.jar Module.entry N
+ * java -cp ghc-jvm-rts.jar ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N]
+ *     [--check-live-extent] [--stats] [--link-only] --io PROGRAM.jar Module.main
  * </pre>
  *
  * <p>{@code --link-only} links and loads the program, then exits without
  * running it; the driver uses it to refuse a program at build time.
  *
- * <p>{@code entry} must take one {@code Int#} and return one. The launcher
- * links the program, pushes a stop frame, passes {@code N} in the first word
- * register, runs the dispatcher, and prints the result in decimal.
+ * <p>Without {@code --io}, {@code entry} must take one {@code Int#} and return
+ * one. The launcher links the program, pushes a stop frame, passes {@code N}
+ * in the first word register, runs the dispatcher, and prints the result in
+ * decimal.
+ *
+ * <p>{@code --io} runs {@code Main.main} as {@code IO ()}. The entry takes one
+ * zero-width state token and returns one lifted value. The launcher passes no
+ * {@code Int#} and does not print that value. This is target-defined. It is
+ * not {@code runMainIO}. Bytes the program writes go to file descriptor 1;
+ * this path does not print them itself.
  *
  * <p>Exit status (Abi): 0 success; 2 usage; 3 link refused; 4 runtime fault,
  * including the stack limit; 5 a class or manifest failed its checks.
@@ -42,6 +51,7 @@ public final class Main {
     boolean checking = false;
     boolean stats = false;
     boolean linkOnly = false;
+    boolean io = false;
     int i = 0;
     try {
       for (; i < argv.length && argv[i].startsWith("--"); i++) {
@@ -51,6 +61,7 @@ public final class Main {
           case "--check-live-extent" -> checking = true;
           case "--stats" -> stats = true;
           case "--link-only" -> linkOnly = true;
+          case "--io" -> io = true;
           default -> {
             return usage("unknown option " + argv[i]);
           }
@@ -59,16 +70,22 @@ public final class Main {
     } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
       return usage("bad option value");
     }
-    if (argv.length - i != 3) {
+    if (io) {
+      if (argv.length - i != 2) {
+        return usage("expected PROGRAM.jar Module.main");
+      }
+    } else if (argv.length - i != 3) {
       return usage("expected PROGRAM.jar Module.entry N");
     }
     String jar = argv[i];
     String entry = argv[i + 1];
-    long n;
-    try {
-      n = Long.parseLong(argv[i + 2]);
-    } catch (NumberFormatException e) {
-      return usage("N must be a decimal Int#");
+    long n = 0;
+    if (!io) {
+      try {
+        n = Long.parseLong(argv[i + 2]);
+      } catch (NumberFormatException e) {
+        return usage("N must be a decimal Int#");
+      }
     }
     int dot = entry.lastIndexOf('.');
     if (dot <= 0 || dot == entry.length() - 1) {
@@ -77,7 +94,11 @@ public final class Main {
     Info entryInfo;
     try {
       Linker linker = new Linker(readJar(jar));
-      entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"), List.of("int"));
+      if (io) {
+        entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of(), List.of("lifted"));
+      } else {
+        entryInfo = linker.link(entry.substring(0, dot), entry.substring(dot + 1), 1, List.of("int"), List.of("int"));
+      }
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return Abi.EXIT_LINK;
@@ -111,8 +132,12 @@ public final class Main {
       System.err.println("ghc-jvm: fault: " + f.faultMessage());
       return Abi.EXIT_FAULT;
     }
-    f.pushInfo(Stop.frame(1, 0));
-    f.w[0] = n;
+    if (io) {
+      f.pushInfo(Stop.frame(0, 1));
+    } else {
+      f.pushInfo(Stop.frame(1, 0));
+      f.w[0] = n;
+    }
     f.next = entryInfo;
     int status;
     try {
@@ -131,14 +156,16 @@ public final class Main {
       System.err.println("ghc-jvm: fault: " + f.faultMessage());
       return Abi.EXIT_FAULT;
     }
-    System.out.println(f.w[0]);
+    if (!io) {
+      System.out.println(f.w[0]);
+    }
     return Abi.EXIT_OK;
   }
 
   private static int usage(String message) {
     System.err.println("ghc-jvm: " + message);
     System.err.println(
-        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] PROGRAM.jar Module.entry N");
+        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] PROGRAM.jar Module.entry N");
     return Abi.EXIT_USAGE;
   }
 

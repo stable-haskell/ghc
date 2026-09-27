@@ -177,7 +177,15 @@ public final class Linker {
     Binding entry = null;
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
-      if (e.getValue().module().equals(module) && name.equals(id.get("name")) && !id.containsKey("ord")) {
+      // Identity module, not only the manifest module. A Hello document holds
+      // both Main.main and :Main.main; the launcher asks for Main.main.
+      if (e.getValue().module().equals(module)
+          && module.equals(id.get("module"))
+          && name.equals(id.get("name"))
+          && !id.containsKey("ord")) {
+        if (entry != null) {
+          throw new Refused("ambiguous entry " + module + "." + name);
+        }
         entry = e.getValue();
       }
     }
