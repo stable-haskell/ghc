@@ -2551,8 +2551,8 @@
     },
     {
       "path": "docs/adr/0015-hello-device-layer.md",
-      "bytes": 1703,
-      "sha256": "7e5e8a50a8fcdae89b06fc7b9da267886db83302eaedc6f441eb8a5b5ad4e0b3"
+      "bytes": 2393,
+      "sha256": "205aac7fcb2f62607b529b16384b11560902f043c47cc3888e30ea6b6eed9a7e"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -56151,8 +56151,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 29232,
-      "sha256": "67e5c8efbcfdc0f57a6815ff7cb1cd442df5ebed272143418901bef242a8901d"
+      "bytes": 29493,
+      "sha256": "ef43f879e50faeda7c5ca190f3343d25585cf779ce495a12c85aa673990e460b"
     },
     {
       "path": "tests/foundation/test_oracle.py",
