@@ -205,7 +205,10 @@ NORMATIVE_DOCS = {
     # tip e3a33719 in the same batch step (A8R). Digest: 316386546d2dd72d.
     # 2026-09-23: W1.10 integrate (A8-7): SPEC_ABI ghc-jvm-spec-w1.10, 247 rows,
     # saturation rule; tip after X10R3-A 2852d20a. Was 316386546d2dd72d.
-    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "76f3127aa92a949f",
+    # 2026-09-27: re-pin. ad54d300 already wrote ghc-jvm-spec-w1.4 and 382
+    # production rows; the pin was still the W1.17 digest. The text is
+    # unchanged by this re-pin. Was 76f3127aa92a949f.
+    "docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md": "b5537bc19165ea70",
     # 2026-09-14: Goal 0005's interface map, pinned the day it lands.
     "docs/architecture/GOAL-0005-INTERFACE-MAP.md": "22c8c3f6fff01b8d",
     # 2026-09-18: Goal 0006's interface map, pinned the day it lands.

@@ -8,6 +8,14 @@
 - [ ] New dependencies have immutable source, hash, license, purpose, and lockfile changes.
 - [ ] No generated binary/log/cache/secret/session/worktree artifact is committed.
 
+## Spec-union
+
+- [ ] Re-pin GOAL-0024 freeze and run test_normative_documents_frozen.
+      `docs/architecture/GOAL-0024-COMPILER-ABI-FREEZE.md` must name the
+      current `SPEC_ABI` and production row count, and
+      `tests/foundation/test_normative_documents_frozen.py` must pin that
+      text, in the same integrate batch as `primops/**`.
+
 ## Compiler/IR
 
 - [ ] No Cmm/native RTS assumption entered JSTG.
