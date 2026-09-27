@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11592,
+  "file_count": 11594,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35387,
-      "sha256": "86c3953d75a00df8278076a5701f6cfb574ab561b479b68457205b2d64164425"
+      "bytes": 35481,
+      "sha256": "fd51c65079b61da87297c7d1ea0c4b5746a0ad3a649239a12ea6ec1a2e28d402"
     },
     {
       "path": "README.md",
@@ -9848,6 +9848,16 @@
       "path": "oracle/0000/evidence/2026-09-27-tl8-integrate/README.md",
       "bytes": 1983,
       "sha256": "4c528efff95b954a26029aee67c322a3e0ad88cfeb3590a1ca5065988b470a09"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/README.md",
+      "bytes": 6905,
+      "sha256": "4ae01af2746a32fbcc101f853c5a2f5f7974b1595dc91c727c0f96dbe6fdff5e"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt",
+      "bytes": 5145,
+      "sha256": "4595d70a98a708a813b091dea7a56cc4cdf03d20b07fb94b4df71f842fd22054"
     },
     {
       "path": "oracle/0001/contract.json",
