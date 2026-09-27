@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11554,
+  "file_count": 11565,
   "files": [
     {
       "path": ".envrc",
@@ -2586,8 +2586,8 @@
     },
     {
       "path": "docs/adr/0015-hello-device-layer.md",
-      "bytes": 2393,
-      "sha256": "205aac7fcb2f62607b529b16384b11560902f043c47cc3888e30ea6b6eed9a7e"
+      "bytes": 3560,
+      "sha256": "ad0f80d8edb07dcd0ef420621af22a688c5688aa77468be523f79951df9691db"
     },
     {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
@@ -2941,8 +2941,8 @@
     },
     {
       "path": "docs/testing/GOAL-0005-FREEZE.md",
-      "bytes": 38123,
-      "sha256": "43c9a9436b1a6d450f8b483e4d80ea1c6b614cf7345e18c30b2f7850ac14e097"
+      "bytes": 39427,
+      "sha256": "c7fe738160d5069f218b4dd2004541bca40ab35122829401bf6591a15974c58e"
     },
     {
       "path": "docs/testing/GOAL-0006-FREEZE.md",
@@ -4371,8 +4371,8 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Admission.java",
-      "bytes": 33766,
-      "sha256": "c1b511ec215bff05a4a7f5c68fe1c6826a336693eb9284b35ac956c3450e8ddb"
+      "bytes": 36881,
+      "sha256": "309dc40ef3b060f661e826790dec05398f4b1a368b48ef4d58936ccbff664821"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Ar6Gate.java",
@@ -4386,13 +4386,13 @@
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-      "bytes": 108032,
-      "sha256": "c0bf8ca70cea8e8ccf0896bd28dcfe67a81f7f6138d77742ac21ddfcb54efe87"
+      "bytes": 111814,
+      "sha256": "fd0e95fe0d070f6355a8447e725fbbdd0dab40e0acd29818d15c1444c92a7818"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
-      "bytes": 3467,
-      "sha256": "cd699c3aaeca05fe40f0e8c36df87d75efb0315a57e985ee0bdf72f8a7153a01"
+      "bytes": 3676,
+      "sha256": "a2fc04d827f48e2a1c5bc1da02247ea2eb1eb33793d4f877d55ebbc396e7c828"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -4421,8 +4421,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 70561,
-      "sha256": "6674e8c782a846ccc473a8757e427e69682d0639e63ac204e91d79c48cfa7d99"
+      "bytes": 79587,
+      "sha256": "c7d8f3af9eb6b9896dff4eab2d65414f8b2bc2a248a31608999bc00bae15732a"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/H0Pass.jstg.json",
@@ -4438,6 +4438,46 @@
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/H0Str.jstg.json",
       "bytes": 4877,
       "sha256": "3c04238708d36a4523e92bc2d40c2f67fd2aee565f5e058b9d109c9da5db14a1"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1Alt.jstg.json",
+      "bytes": 1322,
+      "sha256": "11b32db3faa142bc0f31eac10f4d5695eda9641f9882c36ac6481e53d8aef183"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1Bad.jstg.json",
+      "bytes": 1381,
+      "sha256": "333a11cb04c9867cdd6705d2403f0d7ff7788cc9579051a3054bddf66c22eabf"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1Case.jstg.json",
+      "bytes": 1880,
+      "sha256": "627c77561db3a790a184d425945a9e6f5acba7bd9c8cf3788080d4d582f1efbd"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1ForeignCcall.jstg.json",
+      "bytes": 1953,
+      "sha256": "4f5ed730a9c0efa67912b0fa0a97dfbada8e0bc81ce554603537a772803607e1"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1ForeignSafe.jstg.json",
+      "bytes": 1948,
+      "sha256": "1ce7f2b310d381fb17ad94bd8dc95eb32ba53d00c6dee0e2f93cdf86e1d0a13c"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1ForeignWrite.jstg.json",
+      "bytes": 1923,
+      "sha256": "eeb3f376afd6effa178561807ea81f10f27680a830539e859d9a028bc11db5f4"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1Pass.jstg.json",
+      "bytes": 1742,
+      "sha256": "a0e9441896cd69d1a2dc72625956e2199b60adbc0f7088eac867e37a803c5536"
+    },
+    {
+      "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/H1Write.jstg.json",
+      "bytes": 1938,
+      "sha256": "96d629bf67b8fa6ede2f34f612e059c128b5571eee67d5222b30974f19543848"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/BcPut.jstg.json",
@@ -4466,8 +4506,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Addr.java",
-      "bytes": 8481,
-      "sha256": "09e90c44bdd849b6d316b2949659b8b3f38bc80334048355f9d32b71c7e70f39"
+      "bytes": 8516,
+      "sha256": "050697009a54e4dd4304f2bd1d0c83fa7986a3701eb56aed453f68e8fb9ede5a"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ApStack.java",
@@ -4585,6 +4625,11 @@
       "sha256": "9f9ad570d21dcbed04e2f0a0690af3695ff414cf661ce6b458f43ce9bd3aad65"
     },
     {
+      "path": "jvm/rts/src/ghcjvm/rts/FdWrite.java",
+      "bytes": 2134,
+      "sha256": "e27359e863c1dba55c31b5455a656d5e04ba15da79de4e97b38b374ec50e921e"
+    },
+    {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
       "bytes": 20603,
       "sha256": "9acfea6db8fa49b283ee145aa2d8ddb9212af66134535e6d040e1f79cb6eb986"
@@ -4621,13 +4666,13 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Linker.java",
-      "bytes": 25363,
-      "sha256": "82efb23ede74d5e5650fd1eb30e447d02bdd8dddef132fafa7b1b41ad98ebc26"
+      "bytes": 25690,
+      "sha256": "dbcc301dc00336fbe235fce9bb2e209af858b9e61c731dfed26f1263488ac5c6"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Loader.java",
-      "bytes": 9378,
-      "sha256": "250c3e693bb16013132e07f8686093a58e5e02eca97edcddf0b47a30009dd9af"
+      "bytes": 9406,
+      "sha256": "3cc8739a1479017d0c5702d5c1353660777613afbf3d34175d6c412a8593479b"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MVar.java",
@@ -4636,8 +4681,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Main.java",
-      "bytes": 5563,
-      "sha256": "6a0bab23268100bd34a894d31a57ae260859a878ba391034aaeeb33f4e9ec31a"
+      "bytes": 6594,
+      "sha256": "b744597aa0d14e225da9d0e30441f037ac5201f48c3eb194a286bd6e7cf7b812"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/MaskFrame.java",
@@ -4896,8 +4941,8 @@
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/SelfCheck.java",
-      "bytes": 56878,
-      "sha256": "64d41c60379c533e53775c7c4fe39bfbc8fb0a2ad31dbcbb9d701daf2d7d3d55"
+      "bytes": 57074,
+      "sha256": "9006012b1a03e3194721a9628cd93c85a34b0c2857021bc7e58bf576610e6c5a"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/StmCheck.java",
@@ -43951,8 +43996,8 @@
     },
     {
       "path": "oracle/0005/corpus/N06AddrPlus/EXPECT",
-      "bytes": 739,
-      "sha256": "85131e91fbc796e88b3b00540d1c32962b30b7a3daf2fc6177afabd599c38354"
+      "bytes": 741,
+      "sha256": "fffb2c15afb865dc7012b86c440f9abf3bd497fd0f9adb9b43782c0c0bc76626"
     },
     {
       "path": "oracle/0005/corpus/N06AddrPlus/Main.hs",
@@ -43976,8 +44021,8 @@
     },
     {
       "path": "oracle/0005/corpus/N06AddrString/EXPECT",
-      "bytes": 755,
-      "sha256": "ec2964507a9257e2a599fd3f1f7b30c0b81100b1c9af74f2243dd34567f8371d"
+      "bytes": 765,
+      "sha256": "f5452428cfb0b45daca097acaecc865f1776c8b565b4d77aff91dee9ae0071f2"
     },
     {
       "path": "oracle/0005/corpus/N06AddrString/Main.hs",
@@ -55990,6 +56035,11 @@
       "sha256": "be78e0a5ae6d47a90cf08c963fcedf2f4811c146a7319f94c00c0ede474125f0"
     },
     {
+      "path": "tests/conformance/test_h1_expr_write.py",
+      "bytes": 5929,
+      "sha256": "a7015d837c3b35853a2efd8a09303cbb4aad46719ec9d07c563d3074e5eb8976"
+    },
+    {
       "path": "tests/conformance/test_harness.py",
       "bytes": 44895,
       "sha256": "b6c544e7f274a0193e12b06feafedc20c3f02acdb607951c50a2f2c43b5fe5cf"
@@ -56231,8 +56281,8 @@
     },
     {
       "path": "tests/foundation/test_normative_documents_frozen.py",
-      "bytes": 30001,
-      "sha256": "a05d45ac4e545bb7e818a88c5db83ede5d6506ca7e7d39e3f7ceb4da7c2c0109"
+      "bytes": 30407,
+      "sha256": "7cded217d9d84dc437ea8a8e3377b50f5b362395025cfb9e6bd58f9ddeb4d30a"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -56578,6 +56628,11 @@
       "path": "tests/h0/HelloBytes.hs",
       "bytes": 171,
       "sha256": "f254bb75b91064ae2b2812cca2fa4425e333e97636ae5db5908cbf3eb488206c"
+    },
+    {
+      "path": "tests/h1/Main.hs",
+      "bytes": 628,
+      "sha256": "2ab80e1f6df460b7d5edc135886560f4b0dcecce770d151e27fd30dae7c0ce3b"
     },
     {
       "path": "tests/jstg_reader/ReaderFe235Harness.java",
