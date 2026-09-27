@@ -633,3 +633,29 @@ minimum of 3.
 
 **Measured effect.** Counted Goal 0005 negatives at the Revision 7 pin: **24**
 (equals the floor; zero margin). Per-category minima still met.
+
+### Revision 8 — N06AddrPlus and N06AddrString -O0 diagnostics after H1 (2026-09-27)
+
+**What was learned.** H1 admits an expression-level string literal, so the
+earlier blocker on `N06AddrPlus` and `N06AddrString` is gone. Both cases still
+refuse at link with exit 5. At `-O0` the diagnostic was `literal string is not
+supported`. After H1 the same refusal names the Addr primop. `-O1` already
+named that primop. The category stays N06. This is not a retirement.
+
+**Revision.** On `coord/verdicts/OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27.md`,
+applied by `coord/verdicts/H1-expr-write-4abcbd59.md` (HW-1). Only the `-O0`
+diagnostic substrings change:
+
+- `oracle/0005/corpus/N06AddrPlus/EXPECT`: `primop plusAddr# is not supported`
+- `oracle/0005/corpus/N06AddrString/EXPECT`: `primop indexCharOffAddr# is not supported`
+
+Status 5, phase link, tool build, argv, `CATEGORY`, and both `-O1` lines stay.
+The §7.3 floor stays 24. Acceptance criteria are unchanged.
+
+**Measured effect.** Re-measured on H1 tip `4abcbd59` at both levels. Each run
+exited 5 at link:
+
+| Program | `-O0` and `-O1` diagnostic |
+|---|---|
+| N06AddrPlus | `N06AddrPlus.entry is refused: primop plusAddr# is not supported` |
+| N06AddrString | `N06AddrString.entry is refused: primop indexCharOffAddr# is not supported` |

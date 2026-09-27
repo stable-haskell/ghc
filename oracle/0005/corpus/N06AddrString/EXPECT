@@ -11,7 +11,7 @@
         "-O0",
         "{modules}"
       ],
-      "diagnostic": "N06AddrString.entry is refused: literal string is not supported",
+      "diagnostic": "N06AddrString.entry is refused: primop indexCharOffAddr# is not supported",
       "phase": "link",
       "status": 5,
       "tool": "build"

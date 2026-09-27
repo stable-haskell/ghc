@@ -11,7 +11,7 @@
         "-O0",
         "{modules}"
       ],
-      "diagnostic": "N06AddrPlus.entry is refused: literal string is not supported",
+      "diagnostic": "N06AddrPlus.entry is refused: primop plusAddr# is not supported",
       "phase": "link",
       "status": 5,
       "tool": "build"

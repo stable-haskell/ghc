@@ -249,7 +249,10 @@ NORMATIVE_DOCS = {
     # (OPERATOR-DECISION-N05MUTVAR-2026-09-24). Was 70c7374529024bdb.
     # 2026-09-26: §14 Revision 7 N05Atomic→stm positive + N05Compact; floor stays
     # 24 (OPERATOR-DECISION-N05ATOMIC-2026-09-26). Was 8863821c1d445d1f.
-    "docs/testing/GOAL-0005-FREEZE.md": "0f23e7580a232174",
+    # 2026-09-27: §14 Revision 8 updates only the N06AddrPlus and N06AddrString
+    # -O0 EXPECT diagnostics (OPERATOR-DECISION-EXPECT-REASON-STANDING-2026-09-27).
+    # Was 0f23e7580a232174.
+    "docs/testing/GOAL-0005-FREEZE.md": "5d6801e938b3bd03",
     # 2026-09-18: Goal 0006's freeze, after two review rounds (the second with
     # no critical or high), pinned before activation. Re-pinned at ADR 0013
     # acceptance (D1). Was a1f205921458e417.
