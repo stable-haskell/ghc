@@ -49,8 +49,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
-
 /**
  * W0.8 / W1.10 compiler ABI freeze checks: Spec inventory digest, PR-3 / PR-7,
  * State# void slots, A8T-2 primop Spec guard, exception-family Specs, D6
@@ -62,6 +60,15 @@ public final class CompilerAbiCheck {
   private CompilerAbiCheck() {}
 
   private static final List<String> FAILURES = new ArrayList<>();
+
+  private static String ar6First(List<String> failures, String prefix) {
+    for (String failure : failures) {
+      if (failure.startsWith(prefix)) {
+        return failure;
+      }
+    }
+    return null;
+  }
 
   private static void check(String name, boolean ok, String detail) {
     System.out.println((ok ? "ok " : "FAIL ") + name + (ok ? "" : ": " + detail));
@@ -171,41 +178,26 @@ public final class CompilerAbiCheck {
         }
         fromSpecs.put(parts[0], new int[] {Integer.parseInt(parts[1]), Integer.parseInt(parts[2])});
       }
-      Set<String> fromPrimops = new LinkedHashSet<>();
+      Map<String, int[]> arity = new LinkedHashMap<>();
       for (String n : Primops.names()) {
-        if (!n.startsWith("__test_")) {
-          fromPrimops.add(n);
-        }
-      }
-      check("AR-6 names gate: count",
-          fromFile.size() == fromPrimops.size() && fromSpecs.size() == fromFile.size(),
-          "file=" + fromFile.size() + " primops=" + fromPrimops.size()
-              + " specs=" + fromSpecs.size());
-      TreeSet<String> onlyFile = new TreeSet<>(fromFile);
-      onlyFile.removeAll(fromPrimops);
-      TreeSet<String> onlyPrimops = new TreeSet<>(fromPrimops);
-      onlyPrimops.removeAll(fromFile);
-      check("AR-6 names gate: names == Primops.names()",
-          onlyFile.isEmpty() && onlyPrimops.isEmpty(),
-          "only-file=" + onlyFile + " only-primops=" + onlyPrimops);
-      check("AR-6 names gate: names == specs keys",
-          fromFile.equals(fromSpecs.keySet()),
-          "names/specs key mismatch");
-      List<String> arityMismatches = new ArrayList<>();
-      // Exact equality over every production Primops name. A specs row that
-      // is missing is a mismatch. Do not replace this with a subset check or
-      // a named debt allowlist (SP-1; tests/foundation/test_ar6_exact_equality.py).
-      for (String n : fromPrimops) {
-        int[] want = fromSpecs.get(n);
-        if (want == null) {
-          arityMismatches.add(n + ": missing from implemented-specs.tsv");
-          continue;
-        }
         Primops.Spec s = Primops.spec(n);
-        if (s.arity() != want[0] || s.results() != want[1]) {
-          arityMismatches.add(
-              n + ": file=" + want[0] + "/" + want[1]
-                  + " Spec=" + s.arity() + "/" + s.results());
+        arity.put(n, new int[] {s.arity(), s.results()});
+      }
+      // Comparison lives in Ar6Gate. Do not filter names here.
+      List<String> ar6 = Ar6Gate.failures(fromFile, Primops.names(), fromSpecs, arity);
+      String countMsg = ar6First(ar6, "count");
+      check("AR-6 names gate: count", countMsg == null, countMsg == null ? "" : countMsg);
+      String namesMsg = ar6First(ar6, "names");
+      check("AR-6 names gate: names == Primops.names()",
+          namesMsg == null, namesMsg == null ? "" : namesMsg);
+      String keysMsg = ar6First(ar6, "specs-keys");
+      check("AR-6 names gate: names == specs keys",
+          keysMsg == null, keysMsg == null ? "" : keysMsg);
+      List<String> arityMismatches = new ArrayList<>();
+      for (String failure : ar6) {
+        if (failure.contains("missing from implemented-specs.tsv")
+            || failure.contains("arity/results")) {
+          arityMismatches.add(failure);
         }
       }
       check("AR-6 names gate: specs arity/results == Spec",
