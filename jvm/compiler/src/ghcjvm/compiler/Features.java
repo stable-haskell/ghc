@@ -30,6 +30,10 @@ public final class Features {
    * wires each construct; a known name outside this set is per-binding
    * admission refusal via {@link #unsupportedDeclared} and
    * {@link Admission}'s {@code needFeature} path (FE-3).
+   *
+   * <p>H1 does not add {@code ffi}. One allowlisted foreign op is admitted in
+   * {@link Admission}; {@code needFeature("ffi")} still refuses every other
+   * foreign operation and every label literal.
    */
   public static final Set<String> SUPPORTED = Set.of();
 

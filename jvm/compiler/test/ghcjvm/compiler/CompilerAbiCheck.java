@@ -23,6 +23,7 @@ import ghcjvm.rts.Abi;
 import ghcjvm.rts.Addr;
 import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.FdWrite;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.FiberState;
 import ghcjvm.rts.Info;
@@ -109,6 +110,7 @@ public final class CompilerAbiCheck {
     stmRetryParkWake();
     h0StringAddr();
     h0PassAddr();
+    h1ExprWrite();
     return FAILURES.size();
   }
 
@@ -1712,6 +1714,184 @@ public final class CompilerAbiCheck {
     } catch (Throwable t) {
       check("H0: pass top-level addr binder to Addr#", false, t.toString());
     }
+  }
+
+  /**
+   * H1: an expression-level string is a static {@code Addr} (the parent refused
+   * {@code H1Pass.entry} with {@code literal string is not supported}). A string
+   * case alternative stays refused. {@code argReps} of a string literal is
+   * {@code [addr]}. The one allowlisted {@code capi unsafe} write copies those
+   * bytes to {@link java.io.FileDescriptor#out}. Every other foreign op is refused.
+   * {@code ffi} is not in {@link Features#SUPPORTED}.
+   */
+  private static void h1ExprWrite() {
+    byte[] hello = new byte[] {
+        0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x4a, 0x56, 0x4d, 0x21, 0x0a
+    };
+    byte[] nul = new byte[] {'H', 'e', 'l', 'l', 'o', 0, 'J', 'V', 'M'};
+    check("H1: ffi is not in Features.SUPPORTED", !Features.SUPPORTED.contains("ffi"),
+        Features.SUPPORTED.toString());
+    try {
+      Addr pure = Addr.pure(1);
+      FdWrite.write(1, pure, 1);
+      check("H1: non-static Addr is a loud fault", false, "wrote");
+    } catch (IllegalStateException e) {
+      check("H1: non-static Addr is a loud fault",
+          e.getMessage() != null && e.getMessage().contains("STATIC"), e.getMessage());
+    }
+    try {
+      FdWrite.write(1, Addr.staticBytes(new byte[] {1, 2, 3}), 4);
+      check("H1: count past payload is a loud fault", false, "wrote");
+    } catch (IllegalStateException e) {
+      check("H1: count past payload is a loud fault",
+          e.getMessage() != null && e.getMessage().contains("past payload"), e.getMessage());
+    }
+    try {
+      FdWrite.write(2, Addr.staticBytes(new byte[] {1}), 1);
+      check("H1: fd other than 1 is a loud fault", false, "wrote");
+    } catch (IllegalStateException e) {
+      check("H1: fd other than 1 is a loud fault",
+          e.getMessage() != null && e.getMessage().contains("not 1"), e.getMessage());
+    }
+    try (InputStream in = FdWrite.class.getClassLoader().getResourceAsStream("ghcjvm/rts/FdWrite.class")) {
+      byte[] raw = in == null ? new byte[0] : in.readAllBytes();
+      String text = new String(raw, StandardCharsets.ISO_8859_1);
+      check("H1: FdWrite uses FileDescriptor", text.contains("java/io/FileDescriptor"), "");
+      check("H1: FdWrite uses FileOutputStream", text.contains("java/io/FileOutputStream"), "");
+      check("H1: FdWrite does not name java.lang.System", !text.contains("java/lang/System"), "");
+      check("H1: FdWrite does not name java.nio.charset", !text.contains("java/nio/charset"), "");
+    } catch (Throwable t) {
+      check("H1: FdWrite class bytes", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJar(h1Fixture("H1Pass.jstg.json"), "h1-pass-");
+      String manifest = new String(jarFiles.get("hs/main/H1Pass.link.json"), StandardCharsets.UTF_8);
+      check("H1: expression hello bytes", manifest.contains("\"bytes\":\"48656c6c6f204a564d210a\""), manifest);
+      check("H1: expression hello has no NUL", !manifest.contains("48656c6c6f204a564d210a00"), manifest);
+      check("H1: embedded NUL bytes", manifest.contains("\"bytes\":\"48656c6c6f004a564d\""), manifest);
+      check("H1: no expression-string refusal", !manifest.contains("literal string is not supported"), manifest);
+      Info entry = new Linker(jarFiles).link("H1Pass", "entry", 1, List.of("int"), List.of("int"));
+      List<byte[]> payloads = staticPayloads(entry);
+      check("H1: two expression Addrs", payloads.size() == 2, describe(payloads));
+      check("H1: hello payload is 11 bytes", containsBytes(payloads, hello), describe(payloads));
+      check("H1: NUL payload is not terminated", containsBytes(payloads, nul), describe(payloads));
+      Fiber f = runIntEntry(entry, 5, "H1 pass");
+      check("H1: pass string lit returns i +# 100#", f.w[0] == 105, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("H1: expression string literal", false, t.toString());
+    }
+    try {
+      Map<String, byte[]> jarFiles = compileJar(h1Fixture("H1Case.jstg.json"), "h1-case-");
+      Info entry = new Linker(jarFiles).link("H1Case", "entry", 1, List.of("int"), List.of("int"));
+      List<byte[]> payloads = staticPayloads(entry);
+      check("H1: case scrutinee is the hello Addr", containsBytes(payloads, hello), describe(payloads));
+      Fiber f = runIntEntry(entry, 5, "H1 case");
+      check("H1: case scrutinee returns i +# 100#", f.w[0] == 105, "w0=" + f.w[0]);
+    } catch (Throwable t) {
+      check("H1: string scrutinee", false, t.toString());
+    }
+    try {
+      compileJar(h1Fixture("H1Bad.jstg.json"), "h1-bad-");
+      check("H1: string lit where Int# is expected", false, "compiled");
+    } catch (Admission.Inconsistent e) {
+      check("H1: argReps of a string literal is addr",
+          e.getMessage() != null && e.getMessage().contains("[addr]") && e.getMessage().contains("[int]"),
+          String.valueOf(e.getMessage()));
+    } catch (Throwable t) {
+      check("H1: argReps of a string literal is addr", false, t.toString());
+    }
+    refuseLink("H1Alt.jstg.json", "H1Alt", "literal string is not supported", "H1: string alternative");
+    refuseLink("H1ForeignWrite.jstg.json", "H1ForeignWrite", "foreign operation write", "H1: label write");
+    refuseLink("H1ForeignSafe.jstg.json", "H1ForeignSafe", "foreign operation " + Admission.H1_WRITE_LABEL, "H1: capi safe");
+    refuseLink("H1ForeignCcall.jstg.json", "H1ForeignCcall", "foreign operation " + Admission.H1_WRITE_LABEL, "H1: ccall");
+    try {
+      Map<String, byte[]> jarFiles = compileJar(h1Fixture("H1Write.jstg.json"), "h1-write-");
+      String manifest = new String(jarFiles.get("hs/main/H1Write.link.json"), StandardCharsets.UTF_8);
+      check("H1: write entry is not a foreign refusal",
+          !manifest.contains("foreign operation"), manifest);
+      byte[] cls = null;
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          cls = e.getValue();
+        }
+      }
+      String text = cls == null ? "" : new String(cls, StandardCharsets.ISO_8859_1);
+      check("H1: generated code calls FdWrite", text.contains("ghcjvm/rts/FdWrite"), "");
+      check("H1: generated code does not name java.lang.System", !text.contains("java/lang/System"), "");
+      check("H1: generated code does not name java.nio.charset", !text.contains("java/nio/charset"), "");
+      Info entry = new Linker(jarFiles).link("H1Write", "entry", 1, List.of("int"), List.of("int"));
+      Fiber f = runIntEntry(entry, 0, "H1 write");
+      check("H1: write returns the count", f.w[0] == 11, "w0=" + f.w[0]);
+      check("H1: write errno is 0", FdWrite.errno() == 0, "errno=" + FdWrite.errno());
+    } catch (Throwable t) {
+      check("H1: allowlisted write", false, t.toString());
+    }
+  }
+
+  private static void refuseLink(String fixture, String module, String needle, String label) {
+    try {
+      Path src = h1Fixture(fixture);
+      if (src == null) {
+        check(label + " fixture", false, fixture);
+        return;
+      }
+      Map<String, byte[]> jarFiles = compileJar(src, label + "-");
+      String manifest = "";
+      for (Map.Entry<String, byte[]> e : jarFiles.entrySet()) {
+        if (e.getKey().endsWith(".link.json")) {
+          manifest = new String(e.getValue(), StandardCharsets.UTF_8);
+        }
+      }
+      check(label + " recorded", manifest.contains(needle), manifest);
+      boolean refused = false;
+      String msg = "";
+      try {
+        new Linker(jarFiles).link(module, "entry", 1, List.of("int"), List.of("int"));
+      } catch (Linker.Refused r) {
+        refused = true;
+        msg = r.getMessage();
+      }
+      check(label + " refuses the link", refused && msg.contains(needle), msg);
+    } catch (Throwable t) {
+      check(label, false, t.toString());
+    }
+  }
+
+  private static Fiber runIntEntry(Info entry, long n, String label) {
+    Scheduler sched = new Scheduler(1);
+    Fiber f = sched.newFiber(0);
+    if (!f.reserve(0, 1)) {
+      check(label + " reserve", false, f.faultMessage());
+      return f;
+    }
+    f.pushInfo(Stop.frame(1, 0));
+    f.w[0] = n;
+    f.next = entry;
+    int status = Dispatcher.run(f);
+    check(label + " DONE", status == Abi.DONE, "status=" + status + " fault=" + f.faultMessage());
+    return f;
+  }
+
+  private static List<byte[]> staticPayloads(Info entry) throws Exception {
+    Field st = entry.code.getClass().getDeclaredField("statics");
+    st.setAccessible(true);
+    Object[] statics = (Object[]) st.get(entry.code);
+    List<byte[]> payloads = new ArrayList<>();
+    for (Object o : statics) {
+      if (o instanceof Addr a && a.profile == Addr.Profile.STATIC) {
+        payloads.add(a.staticPayload());
+      }
+    }
+    return payloads;
+  }
+
+  private static Path h1Fixture(String name) {
+    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    if (Files.isRegularFile(src)) {
+      return src;
+    }
+    Path alt = Path.of("test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path h0Fixture(String name) {

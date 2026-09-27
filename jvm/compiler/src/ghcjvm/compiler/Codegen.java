@@ -91,6 +91,9 @@ final class Codegen {
   static final ClassDesc CD_ATOMICALLY_FRAME = ClassDesc.of("ghcjvm.rts.AtomicallyFrame");
   static final ClassDesc CD_CATCH_RETRY_FRAME = ClassDesc.of("ghcjvm.rts.CatchRetryFrame");
   static final ClassDesc CD_STM = ClassDesc.of("ghcjvm.rts.Stm");
+  static final ClassDesc CD_FD_WRITE = ClassDesc.of("ghcjvm.rts.FdWrite");
+  static final MethodTypeDesc MT_FD_WRITE =
+      MethodTypeDesc.of(CD_long, CD_long, CD_Object, CD_long);
   static final ClassDesc CD_CAF_REGISTRY = ClassDesc.of("ghcjvm.rts.CafRegistry");
   static final ClassDesc CD_INFO_ARR = CD_INFO.arrayType();
   static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
@@ -160,6 +163,8 @@ final class Codegen {
   final LinkedHashMap<String, Import> imports = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> statics = new LinkedHashMap<>();
   final Map<String, String> staticKinds = new HashMap<>();
+  /** Expression-level string literals: identity key to the document bytes. */
+  final LinkedHashMap<String, byte[]> exprLiterals = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
   private final List<Failure> failures = new ArrayList<>();
 
@@ -525,9 +530,15 @@ final class Codegen {
       case CaseE c -> expr(c.scrut(), new Scrut(c, k), m);
       case LetE let -> let(let, k, m);
       case App app -> app(app, k, m);
-      case LitE l -> deliver(List.of(literal(l.lit())), k, m);
+      case LitE l -> deliver(List.of(litVal(l.lit(), m)), k, m);
       case ConE c -> conApp(c, k, m);
-      case OpE op -> primop(op, k, m);
+      case OpE op -> {
+        if ("foreign".equals(op.op().k())) {
+          emitH1Write(op, k, m);
+        } else {
+          primop(op, k, m);
+        }
+      }
       case TickE t -> throw new Failure("tick reached code generation");
     }
   }
@@ -2675,7 +2686,7 @@ final class Codegen {
 
   private Val argVal(Arg a, Method m) throws Failure {
     return switch (a) {
-      case LitArg la -> literal(la.lit());
+      case LitArg la -> litVal(la.lit(), m);
       case VarArg va -> {
         if (va.id().isLocal()) {
           yield new Val(m.local(va.id()), null);
@@ -2730,6 +2741,77 @@ final class Codegen {
       }
     }
     return null;
+  }
+
+  /** A literal value. A string is a reference to its static {@code Addr#}. */
+  private Val litVal(Lit l, Method m) throws Failure {
+    if ("string".equals(l.kind())) {
+      return loadExprLiteral(l.bytes(), m);
+    }
+    return literal(l);
+  }
+
+  private String registerExprLiteral(byte[] bytes) throws Failure {
+    if (bytes == null) {
+      throw new Failure("literal string has no bytes");
+    }
+    String key = Admission.exprLiteralKey(doc.unit(), doc.module(), bytes);
+    byte[] prior = exprLiterals.putIfAbsent(key, bytes);
+    if (prior != null && !java.util.Arrays.equals(prior, bytes)) {
+      throw new Failure("expression string " + key + " has two payloads");
+    }
+    return key;
+  }
+
+  private Val loadExprLiteral(byte[] bytes, Method m) throws Failure {
+    String key = registerExprLiteral(bytes);
+    int index = statics.computeIfAbsent(key, x -> statics.size());
+    staticKinds.put(key, "addr");
+    Local l = m.alloc(true);
+    m.cb.aload(0);
+    m.cb.getfield(thisClass, "statics", CD_OBJECT_ARR);
+    m.cb.ldc(index);
+    m.cb.aaload();
+    m.cb.astore(l.slot());
+    return new Val(l, null);
+  }
+
+  /**
+   * The one allowlisted foreign op. Admission has already refused every other
+   * foreign operation, so this does not call {@link Primops#spec}.
+   */
+  private void emitH1Write(OpE op, Cont k, Method m) throws Failure {
+    if (!Admission.H1_WRITE_LABEL.equals(op.op().name())
+        || !"capi".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4) {
+      throw new Failure("foreign operation " + op.op().name() + " reached code generation");
+    }
+    Arg token = op.args().get(3);
+    if (!(token instanceof VarArg va)) {
+      throw new Failure("write state token is not void#");
+    }
+    External external = doc.externals().get(va.id().key());
+    if (external == null || external.reps() == null || !external.reps().isEmpty()) {
+      throw new Failure("write state token is not void#");
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val addr = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    if (fd.ref() || !addr.ref() || count.ref()) {
+      throw new Failure("write argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? Admission.H1_WRITE_LABEL : owner.pretty(), 64);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(addr, cb);
+    load(count, cb);
+    cb.invokestatic(CD_FD_WRITE, "write", MT_FD_WRITE);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   static Val literal(Lit l) throws Failure {
@@ -2931,10 +3013,19 @@ final class Codegen {
     for (Arg a : con.args()) {
       switch (a) {
         case LitArg la -> {
-          try {
-            args.add(literal(la.lit()).word());
-          } catch (Failure f) {
-            failures.add(f);
+          if ("string".equals(la.lit().kind())) {
+            try {
+              String key = registerExprLiteral(la.lit().bytes());
+              args.add(Map.of("static", key, "kind", "addr"));
+            } catch (Failure f) {
+              failures.add(f);
+            }
+          } else {
+            try {
+              args.add(literal(la.lit()).word());
+            } catch (Failure f) {
+              failures.add(f);
+            }
           }
         }
         case VarArg va -> {
@@ -3002,6 +3093,14 @@ final class Codegen {
       } else {
         b.put("kind", "static");
       }
+      bindings.add(b);
+    }
+    for (Map.Entry<String, byte[]> lit : exprLiterals.entrySet()) {
+      Map<String, Object> b = new LinkedHashMap<>();
+      b.put("id", parse(lit.getKey()));
+      b.put("refs", List.of());
+      b.put("kind", "addr");
+      b.put("bytes", HexFormat.of().formatHex(lit.getValue()));
       bindings.add(b);
     }
     m.put("bindings", bindings);

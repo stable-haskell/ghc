@@ -21,6 +21,7 @@ import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.StringItem;
@@ -28,8 +29,11 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Json;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,17 +53,41 @@ import java.util.Set;
  * ({@link LocalFunctions}), constructor allocation, case on literals,
  * constructors and unboxed tuples, and the primops in {@link Primops}.
  * Refused: re-entrant top-level closures with empty args, calls
- * into other units, foreign and primitive calls, ticks, profiling cost
- * centres, expression-level string literals, and representations other than
- * words, lifted, unboxed tuples, and {@code addr}. Top-level string literals
- * are static {@code Addr#} byte regions (H0). Oversaturated known calls push APPLY frames
+ * into other units, primitive calls, ticks, profiling cost
+ * centres, string literals used as case alternatives, and representations other than
+ * words, lifted, unboxed tuples, and {@code addr}. Top-level and expression-level
+ * string literals are static {@code Addr#} byte regions (H0 / H1): the document's
+ * bytes, with no NUL added. One allowlisted {@code capi unsafe} foreign op is
+ * admitted here; {@code ffi} stays out of {@link Features#SUPPORTED}, so
+ * {@link Check#needFeature} still refuses every other foreign operation.
+ * Oversaturated known calls push APPLY frames
  * (Goal 0006; ADR 0013 §4).
- * doubles and references.
  *
  * <p>A verdict carries the identities the binding refers to, so that the
  * linker refuses a program only when a refused binding is reachable.
  */
 public final class Admission {
+  /**
+   * ADR 0015 allowlist version 2. The only foreign op this compiler admits.
+   * Any other label, {@code ccall}, or {@code capi safe} stays a refusal.
+   */
+  static final String H1_WRITE_LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite";
+
+  /**
+   * Identity of the static {@code Addr#} for one expression-level string.
+   * The same bytes in one module share one address. The hex is the document
+   * payload (GHC modified UTF-8), not a re-encoding and not a NUL-terminated copy.
+   */
+  static String exprLiteralKey(String unit, String module, byte[] bytes) {
+    Map<String, Object> id = new LinkedHashMap<>();
+    id.put("entity", "binding");
+    id.put("module", module);
+    id.put("name", "$lit" + HexFormat.of().formatHex(bytes));
+    id.put("ns", "v");
+    id.put("unit", unit);
+    return Json.render(id);
+  }
+
   /** The program: module name to document, all in one unit. */
   private final Map<String, Doc> program;
 
@@ -344,6 +372,12 @@ public final class Admission {
           }
         }
         case "char", "float", "double" -> {}
+        case "string" -> {
+          if (l.bytes() == null) {
+            refuse("literal string has no bytes");
+          }
+          refs.add(exprLiteralKey(doc.unit(), doc.module(), l.bytes()));
+        }
         case "rubbish" -> needFeature("rubbish", "literal rubbish is not supported");
         case "label" -> needFeature("ffi", "literal label is not supported");
         default -> refuse("literal " + l.kind() + " is not supported");
@@ -415,7 +449,18 @@ public final class Admission {
         }
         case OpE op -> {
           switch (op.op().k()) {
-            case "foreign" -> needFeature("ffi", "foreign operation " + op.op().name());
+            case "foreign" -> {
+              // One row. ffi stays out of Features.SUPPORTED, so every other
+              // foreign op still dies in needFeature (ADR 0015).
+              if (h1Write(op)) {
+                for (Arg a : op.args()) {
+                  arg(a, env);
+                }
+                reps(op.resultReps(), "result");
+              } else {
+                needFeature("ffi", "foreign operation " + op.op().name());
+              }
+            }
             case "primcall" -> needFeature("prim-call", "primcall operation " + op.op().name());
             case "primop" -> {
               if (!Primops.supported(op.op().name())) {
@@ -496,6 +541,11 @@ public final class Admission {
             if (alt.c().equals("data")) {
               con(alt.con());
             } else if (alt.c().equals("lit")) {
+              // A string alternative is not an Addr value. Expression literals
+              // and literal arguments are the H1 path.
+              if ("string".equals(alt.lit().kind())) {
+                refuse("literal string is not supported");
+              }
               lit(alt.lit());
             }
             for (Binder b : alt.binders()) {
@@ -612,6 +662,31 @@ public final class Admission {
       }
     }
 
+    /**
+     * ADR 0015 version 2: {@code capi unsafe} label {@link #H1_WRITE_LABEL},
+     * arguments {@code int}, {@code addr}, {@code word}, {@code void#}, result {@code [int]}.
+     */
+    boolean h1Write(OpE op) {
+      Op o = op.op();
+      if (!H1_WRITE_LABEL.equals(o.name())
+          || !"capi".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 4
+          || !List.of(Rep.INT).equals(op.resultReps())) {
+        return false;
+      }
+      List<Rep> fd = argReps(op.args().get(0));
+      List<Rep> addr = argReps(op.args().get(1));
+      List<Rep> count = argReps(op.args().get(2));
+      List<Rep> token = argReps(op.args().get(3));
+      if (!List.of(Rep.INT).equals(fd) || !List.of(Rep.ADDR).equals(addr) || !List.of(Rep.WORD).equals(count)) {
+        return false;
+      }
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
     /** An argument's representations, where they are known: a literal's type, or a local binder's. */
     List<Rep> argReps(Arg a) {
       return switch (a) {
@@ -620,6 +695,7 @@ public final class Admission {
           case "double" -> List.of(Rep.DOUBLE);
           case "float" -> List.of(Rep.FLOAT);
           case "char" -> List.of(Rep.WORD);
+          case "string" -> List.of(Rep.ADDR);
           default -> null;
         };
         case VarArg va -> {

@@ -18,9 +18,10 @@ public final class Addr {
     NATIVE,
     PURE,
     /**
-     * Immutable static bytes (H0). Top-level string literals and {@code TrNameS}
-     * {@code Addr#} fields point here. Not a machine address: arithmetic and
-     * {@code eqAddr#} are refused. {@code indexCharOffAddr#} is not this profile.
+     * Immutable static bytes (H0 / H1). Top-level and expression-level string
+     * literals, and {@code TrNameS} {@code Addr#} fields, point here. Not a
+     * machine address: arithmetic and {@code eqAddr#} are refused.
+     * {@code indexCharOffAddr#} is not this profile.
      */
     STATIC
   }

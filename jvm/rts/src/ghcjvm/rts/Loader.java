@@ -67,7 +67,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/AtomicallyFrame",
       "ghcjvm/rts/AtomicallyResume",
       "ghcjvm/rts/CatchRetryFrame",
-      "ghcjvm/rts/ContinueResume");
+      "ghcjvm/rts/ContinueResume",
+      "ghcjvm/rts/FdWrite");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {
