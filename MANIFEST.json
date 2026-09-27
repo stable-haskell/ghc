@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11536,
+  "file_count": 11537,
   "files": [
     {
       "path": ".envrc",
@@ -4371,8 +4371,8 @@
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-      "bytes": 64111,
-      "sha256": "6774b6e1c586c32b1ed6148a35d389c499cc5b8165f14294d88999d6e728ab6a"
+      "bytes": 64106,
+      "sha256": "8c39bdb002dda218cfc7008d932950d0471c6d76f2c94dde5f19263d4e07c344"
     },
     {
       "path": "jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/BcPut.jstg.json",
@@ -56038,6 +56038,11 @@
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 13116,
       "sha256": "09a358421acbdd63cd2e5a058c77dca3f3e96b984eaa1bf0f364bcce4d9673ff"
+    },
+    {
+      "path": "tests/foundation/test_ar6_exact_equality.py",
+      "bytes": 2976,
+      "sha256": "8b342cd9f9130ed40bc1ff227d8900d34adf95fba6d07dfb02e6e3cc13ef89e2"
     },
     {
       "path": "tests/foundation/test_build_root_layout.py",
