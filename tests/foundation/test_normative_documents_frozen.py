@@ -181,7 +181,9 @@ NORMATIVE_DOCS = {
     "docs/adr/0015-hello-device-layer.md": "31afcee7f0868adc",
     # 2026-09-23: W1.RO-RTS INTEGRATE (RT-1): out-of-profile row for non-threaded-only
     # native behaviour; differential oracle = GHC threaded RTS. Was ee07156682438690.
-    "docs/architecture/COMPATIBILITY-CONTRACT.md": "649083e9f8a33cc7",
+    # 2026-09-27: -K is now an allowlisted runtime flag and --check-jvm maps it
+    # to --stack-limit. Was 649083e9f8a33cc7.
+    "docs/architecture/COMPATIBILITY-CONTRACT.md": "078ace62ac447a5c",
     "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md": "b2261146b2893c39",
     "docs/architecture/GOAL-0003-INTERFACE-MAP.md": "0edffcda18d68937",
     "docs/architecture/GOAL-0004-INTERFACE-MAP.md": "1cea9e12788570a9",
