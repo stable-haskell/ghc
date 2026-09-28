@@ -1,0 +1,97 @@
+{
+  "claims": {
+    "CasArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CasSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CloneMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CloneSmallMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopySmallMutableArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FreezeArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "FreezeSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeFreezeArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeFreezeSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteSmallArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "array",
+  "java_class": "ArrayFamily",
+  "schema_version": 1
+}

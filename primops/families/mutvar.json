@@ -1,0 +1,32 @@
+{
+  "claims": {
+    "CasMutVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewMutVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadMutVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReallyUnsafePtrEqualityOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteMutVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "mutvar",
+  "java_class": "MutVarFamily",
+  "schema_version": 1
+}

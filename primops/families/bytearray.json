@@ -1,0 +1,492 @@
+{
+  "claims": {
+    "ByteArrayIsPinnedOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ByteArrayIsWeaklyPinnedOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CompareByteArraysOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyMutableByteArrayNonOverlappingOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CopyMutableByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "GetSizeofMutableByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Float": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Int32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Int8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_WideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IndexByteArrayOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "MutableByteArrayIsPinnedOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "MutableByteArrayIsWeaklyPinnedOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewAlignedPinnedByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewPinnedByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Float": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Int32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Int8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_WideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ReadByteArrayOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ResizeMutableByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SetByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "ShrinkMutableByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "SizeofMutableByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeFreezeByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "UnsafeThawByteArrayOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Char": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Double": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Float": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Int": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Int16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Int32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Int64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Int8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_WideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsDouble": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsFloat": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsInt": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsInt16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsInt32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsInt64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsWideChar": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsWord": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsWord16": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsWord32": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WriteByteArrayOp_Word8AsWord64": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "bytearray",
+  "java_class": "ByteArrayFamily",
+  "schema_version": 1
+}

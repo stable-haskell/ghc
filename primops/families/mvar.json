@@ -1,0 +1,47 @@
+{
+  "claims": {
+    "IsEmptyMVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "NewMVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "PutMVarOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "ReadMVarOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "TakeMVarOp": {
+      "codegen_owned": true,
+      "control_effect": false,
+      "parks": true
+    },
+    "TryPutMVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "TryReadMVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "TryTakeMVarOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "mvar",
+  "java_class": "MVarFamily",
+  "schema_version": 1
+}

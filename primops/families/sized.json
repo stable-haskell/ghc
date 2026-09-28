@@ -1,0 +1,797 @@
+{
+  "claims": {
+    "Int16AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16NegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16SraOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16ToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int16ToWord16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32NegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32SraOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32ToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int32ToWord32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64NegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64SraOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64ToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int64ToWord64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8NegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8SraOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8ToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Int8ToWord8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToInt16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToInt32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToInt64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "IntToInt8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow16IntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow16WordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow32IntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow32WordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow8IntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Narrow8WordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16AndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16NotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16OrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16ToInt16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16ToWordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word16XorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32AndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32NotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32OrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32ToInt32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32ToWordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word32XorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64AndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64NotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64OrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64ToInt64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64ToWordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word64XorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8AddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8AndOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8EqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8GeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8GtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8LeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8LtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8MulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8NeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8NotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8OrOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8QuotOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8RemOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8SllOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8SrlOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8SubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8ToInt8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8ToWordOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "Word8XorOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToWord16Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToWord32Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToWord64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "WordToWord8Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "sized",
+  "java_class": "SizedFamily",
+  "schema_version": 1
+}

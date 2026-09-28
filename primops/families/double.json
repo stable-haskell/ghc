@@ -1,0 +1,87 @@
+{
+  "claims": {
+    "CastDoubleToWord64Op": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "CastWord64ToDoubleOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleAddOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleDivOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleEqOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleFabsOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleGeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleGtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleLeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleLtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleMulOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleNeOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleNegOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleSqrtOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleSubOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    },
+    "DoubleToIntOp": {
+      "codegen_owned": false,
+      "control_effect": false,
+      "parks": false
+    }
+  },
+  "family": "double",
+  "java_class": "DoubleFamily",
+  "schema_version": 1
+}
