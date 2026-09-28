@@ -1,5 +1,8 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc-wt-device-v3' is dirty
 ok errno: fresh thread starts 0
 ok errno: thread-local (B reads 0 while A holds EBADF)
+ok errno: per-fiber cells across a scheduler yield
+ok errno: dispatcher binds the running fiber
 ok write: bad fd returns -1 with EBADF
 ok write: success preserves errno
 ok write: count past payload is a loud fault
@@ -11,8 +14,11 @@ ok write: NATIVE overrun is a loud fault
 ok write: NATIVE closed owner is a loud fault
 ok write: NATIVE bytes reach fd1
 ok write: NATIVE bytes reach fd2
+ok write: errno mapping vectors
+ok write: broken pipe reports EPIPE
 ok isatty: bad fd answers 0 with EBADF
 ok isatty: piped fds answer 0 with ENOTTY
+ok isatty: file-backed stdio answers 0 with ENOTTY
 ok fdready: write-poll fd1 answers 1
 ok fdready: write-poll fd2 answers 1
 ok fdready: unknown fd is a loud fault

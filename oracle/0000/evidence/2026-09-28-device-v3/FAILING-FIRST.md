@@ -36,3 +36,44 @@ native probe returns rc=0:
 
 On the branch tip the same suites are green (see `device-suites.log`,
 `device-mutations.log`, `device-check.log`).
+
+# DV fix-tip failing-first on parent 0fd15bd8
+
+Method: a scratch worktree at parent `0fd15bd8` (`git worktree add
+--detach /tmp/dvfix-parent 0fd15bd8`, removed after the runs) with ONLY
+the new/changed test files copied in
+(`tests/conformance/test_device_v3_{native,mutations,allowlist}.py`,
+`tests/conformance/device_v3/ProbeBroken.hs`,
+`tests/conformance/device_v3/ProbeEpipeExit.hs`,
+`scripts/rts_mutations/device-*.patch`; the launcher suite is
+byte-identical on parent). Parent RTS built there with `make
+rts-build-fast rts-test-build-fast` (its own `.build`). No fix file from
+the branch was present.
+
+| Suite | Result on parent | Failing tests |
+|---|---|---|
+| `test_device_v3_native` | FAILED (failures=6) | `test_pty_stderr_redirected_matches` (-O0, -O1: Java `fd=2 ret=1 errno=9` vs native `ret=0 errno=25` — the DV-1 finding, byte-quoted); `test_broken_pipe_errno_matches` and `test_eagain_errno_matches` (-O0, -O1: Java probe rc=2, `write-broken` verb absent). The 2 isatty boundary tests pass on parent (characterization pairs, green by design); `test_epipe_stdout_top_handler_oracle` passes on parent (native-only pin, green by design); all 11 old tests pass. Six full parent runs: the same 6 failures each
+time; one run additionally showed a one-off ERROR in the pre-existing
+`test_data_pipe_matches` (-O0), which passed alone and in every other
+run (load flake in untouched test/code; traceback not captured). |
+| `test_device_v3_allowlist` | FAILED (failures=2) | the 2 new DV-6/DV-10 pins (row text absent on parent). The 9 old tests pass. |
+| `test_device_v3_launcher` | OK (5/5) | unchanged suite; still green on parent (incl. `test_device_check_is_green` on the 40-check parent DeviceCheck). |
+| `test_device_v3_mutations` | FAILED (failures=3) | `device-errno-nobind` and `device-write-epipe-ebadf` (new; hunk FAILED, no `bindFiber`/`errnoFor` targets on parent) and `device-errno-zero` (rebased hunk targets the new `get()`). The rebased `device-isatty-pipe-tty` applies to parent with fuzz and kills there too (same named check; a rebase, not a failing-first item). The 7 old mutants kill; hygiene and baseline pass. |
+
+Semantic failing-first beyond absence:
+
+- DV-2: the tip tree with ONLY `device-write-epipe-ebadf` applied (mutant
+  `out-rts`/`out-test` as `BUILD_ROOT`) fails
+  `test_broken_pipe_errno_matches` and `test_eagain_errno_matches` with
+  Java `errno=9` against native `errno=32`/`errno=35` (4 failing
+  subtests). The tests detect exactly the reverted mapping.
+- DV-3: the new `DeviceCheck.java` does not compile against parent RTS
+  sources (`cannot find symbol` for the fiber errno cell and the
+  bind entry). Semantically, the `device-errno-nobind` mutant on the tip
+  fails `errno: per-fiber cells across a scheduler yield` with `A=25
+  B=25` (A reads B's ENOTTY on the shared cell — the review's scenario)
+  plus the dispatcher-bind check (`fiber=0 host=9`).
+- DV-4 is wording only (Main javadoc + READY); no test, failing-first N/A.
+
+On the fix tip the same suites are green (see `device-suites.log`,
+`device-mutations.log`, `device-check.log`).
