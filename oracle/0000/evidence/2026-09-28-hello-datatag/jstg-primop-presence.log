@@ -1,0 +1,67 @@
+=== primop presence: every case executes dataToTag (no constant twins) ===
+DataTagBig0 -O0:       1 "name":"dataToTagLarge#"
+DataTagBig0 -O1:       1 "name":"dataToTagLarge#"
+DataTagBig6 -O0:       1 "name":"dataToTagLarge#"
+DataTagBig6 -O1:       1 "name":"dataToTagLarge#"
+DataTagBig9 -O0:       1 "name":"dataToTagLarge#"
+DataTagBig9 -O1:       1 "name":"dataToTagLarge#"
+DataTagBoxed -O0:       1 "name":"dataToTagSmall#"
+DataTagBoxed -O1:       1 "name":"dataToTagSmall#"
+DataTagConN -O0:       1 "name":"dataToTagSmall#"
+DataTagConN -O1:       1 "name":"dataToTagSmall#"
+DataTagEvaled -O0:       1 "name":"dataToTagSmall#"
+DataTagEvaled -O1:       1 "name":"dataToTagSmall#"
+DataTagFalse -O0:       1 "name":"dataToTagSmall#"
+DataTagFalse -O1:       1 "name":"dataToTagSmall#"
+DataTagJust -O0:       1 "name":"dataToTagSmall#"
+DataTagJust -O1:       1 "name":"dataToTagSmall#"
+DataTagLeft -O0:       1 "name":"dataToTagSmall#"
+DataTagLeft -O1:       1 "name":"dataToTagSmall#"
+DataTagNothing -O0:       1 "name":"dataToTagSmall#"
+DataTagNothing -O1:       1 "name":"dataToTagSmall#"
+DataTagOrdEq -O0:       1 "name":"dataToTagSmall#"
+DataTagOrdEq -O1:       1 "name":"dataToTagSmall#"
+DataTagOrdGt -O0:       1 "name":"dataToTagSmall#"
+DataTagOrdGt -O1:       1 "name":"dataToTagSmall#"
+DataTagPair -O0:       1 "name":"dataToTagSmall#"
+DataTagPair -O1:       1 "name":"dataToTagSmall#"
+DataTagRight -O0:       1 "name":"dataToTagSmall#"
+DataTagRight -O1:       1 "name":"dataToTagSmall#"
+DataTagThunk -O0:       1 "name":"dataToTagSmall#"
+DataTagThunk -O1:       1 "name":"dataToTagSmall#"
+DataTagTrue -O0:       1 "name":"dataToTagSmall#"
+DataTagTrue -O1:       1 "name":"dataToTagSmall#"
+
+=== entry arg shape: -O0 let-bound thunk, -O1 case-bound (GHC floats the eval) ===
+DataTagBig0-O0: let thunk-arg
+DataTagBig6-O0: let thunk-arg
+DataTagBig9-O0: let thunk-arg
+DataTagBoxed-O0: let thunk-arg
+DataTagConN-O0: let thunk-arg
+DataTagEvaled-O0: let thunk-arg
+DataTagFalse-O0: let thunk-arg
+DataTagJust-O0: let thunk-arg
+DataTagLeft-O0: let thunk-arg
+DataTagNothing-O0: let thunk-arg
+DataTagOrdEq-O0: let thunk-arg
+DataTagOrdGt-O0: let thunk-arg
+DataTagPair-O0: let thunk-arg
+DataTagRight-O0: let thunk-arg
+DataTagThunk-O0: let thunk-arg
+DataTagTrue-O0: let thunk-arg
+DataTagBig0-O1: case casebound-arg
+DataTagBig6-O1: case casebound-arg
+DataTagBig9-O1: case casebound-arg
+DataTagBoxed-O1: case casebound-arg
+DataTagConN-O1: case casebound-arg
+DataTagEvaled-O1: case casebound-arg
+DataTagFalse-O1: case casebound-arg
+DataTagJust-O1: case casebound-arg
+DataTagLeft-O1: case casebound-arg
+DataTagNothing-O1: case casebound-arg
+DataTagOrdEq-O1: case casebound-arg
+DataTagOrdGt-O1: case casebound-arg
+DataTagPair-O1: case casebound-arg
+DataTagRight-O1: case casebound-arg
+DataTagThunk-O1: case casebound-arg
+DataTagTrue-O1: case casebound-arg

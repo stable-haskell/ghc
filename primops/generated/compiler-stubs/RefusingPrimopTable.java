@@ -352,8 +352,6 @@ public final class RefusingPrimopTable {
     m.put("GetSparkOp", new Row("GetSparkOp", "getSpark#", new String[] {"State# s"}, new String[] {"State# s", "Int#", "a"}, false, "ReadWriteEffect", false));
     m.put("NumSparks", new Row("NumSparks", "numSparks#", new String[] {"State# s"}, new String[] {"State# s", "Int#"}, false, "ReadWriteEffect", false));
     m.put("KeepAliveOp", new Row("KeepAliveOp", "keepAlive#", new String[] {"a_levpoly", "State# s", "(State# s -> b_reppoly)"}, new String[] {"b_reppoly"}, false, "ReadWriteEffect", false));
-    m.put("DataToTagSmallOp", new Row("DataToTagSmallOp", "dataToTagSmall#", new String[] {"a_levpoly"}, new String[] {"Int#"}, false, "ThrowsException", false));
-    m.put("DataToTagLargeOp", new Row("DataToTagLargeOp", "dataToTagLarge#", new String[] {"a_levpoly"}, new String[] {"Int#"}, false, "ThrowsException", false));
     m.put("TagToEnumOp", new Row("TagToEnumOp", "tagToEnum#", new String[] {"Int#"}, new String[] {"a"}, true, "CanFail", false));
     m.put("AddrToAnyOp", new Row("AddrToAnyOp", "addrToAny#", new String[] {"Addr#"}, new String[] {"a_levpoly"}, false, "NoEffect", false));
     m.put("AnyToAddrOp", new Row("AnyToAddrOp", "anyToAddr#", new String[] {"a", "State# RealWorld"}, new String[] {"State# RealWorld", "Addr#"}, false, "NoEffect", false));

@@ -42,6 +42,8 @@ copyMutableArray#
 copyMutableByteArray#
 copyMutableByteArrayNonOverlapping#
 copySmallMutableArray#
+dataToTagLarge#
+dataToTagSmall#
 divideFloat#
 double2Int#
 eqChar#

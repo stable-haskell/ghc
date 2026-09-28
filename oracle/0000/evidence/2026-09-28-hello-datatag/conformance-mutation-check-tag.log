@@ -1,0 +1,3 @@
+### conformance-mutation tag/tag-large-no-decrement -> rc=1 same=26 DIFFERENT=6 RED-ok
+### conformance-mutation tag/tag-no-decrement -> rc=1 same=0 DIFFERENT=32 RED-ok
+conformance-mutation-check: 2 mutants RED-ok
