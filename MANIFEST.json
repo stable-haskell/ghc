@@ -9851,13 +9851,13 @@
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/README.md",
-      "bytes": 9188,
-      "sha256": "f54a36b61f40c3c0a00e29d7c624549be015b889dfe683ffb8cb546f8b0d0df6"
+      "bytes": 13962,
+      "sha256": "5a6e5af682fb5dea2e37a963c7c253899ffd4280d4c2edd22ca9fa77a9c9bb8d"
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt",
-      "bytes": 5145,
-      "sha256": "4595d70a98a708a813b091dea7a56cc4cdf03d20b07fb94b4df71f842fd22054"
+      "bytes": 8773,
+      "sha256": "48c3fcb2a0c20d262d7fa51af967adc77c3fb0a4e414cf8633de5d64e7149e79"
     },
     {
       "path": "oracle/0001/contract.json",
