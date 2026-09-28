@@ -32,7 +32,19 @@ public final class ThunkUpdate extends Code {
       // thunk with a re-raise closure (GHC raiseExceptionHelper) instead of
       // reverting it, so the body never re-runs. Owner death still reverts
       // via Fiber.revertOwnedBlackholes. A null raise keeps the old revert.
-      if (f.raised != null) {
+      //
+      // R3-2: STACK_OVERFLOW reverts instead of publishing a re-raise
+      // closure. GHC delivers it asynchronously and freezes updatees
+      // (Threads.c:579); a permanent re-raise is a regression against base
+      // (BlackholeStackOverflowCheck). A ThunkUpdate-local async freeze is
+      // unsound: frames above the <update> are already sync-popped when
+      // this runs, so the frozen chunk would resume without its
+      // continuation (deep case re-forces the untransformed value).
+      // Sound freezing needs origin routing (Dispatcher/Fiber), which is
+      // out of R3 ownership; the revert (base behavior) is correct for
+      // every shape: re-forcing with more stack re-runs the body.
+      if (f.raised != null
+          && !HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
         thunk.publishRaise(f.raised);
       } else {
         thunk.revertBlackhole();
