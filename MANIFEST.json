@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11668,
+  "file_count": 11686,
   "files": [
     {
       "path": ".envrc",
@@ -2695,6 +2695,11 @@
       "sha256": "ad0f80d8edb07dcd0ef420621af22a688c5688aa77468be523f79951df9691db"
     },
     {
+      "path": "docs/adr/0016-amend-0012-s8-scc-linking.md",
+      "bytes": 34122,
+      "sha256": "a88c471129ce02ed38e0e00ca12bd16f52bbf032c0e6196c4741ac1bc4c08339"
+    },
+    {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
       "bytes": 5064,
       "sha256": "67155bf2d73a77dff3d3353158196f51314eac13f98c62616b511108438976ee"
@@ -3116,8 +3121,8 @@
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Export.hs",
-      "bytes": 22973,
-      "sha256": "01e48acfb1675d23e024971ad113c4f1842211f4a6688791aaa6f1327a9011ca"
+      "bytes": 25833,
+      "sha256": "31b47ec7245ecc3444a97578c5fdca077a58ba3327436179aee140b0c7581565"
     },
     {
       "path": "frontend/src/GhcJvm/Frontend/Json.hs",
@@ -4495,9 +4500,19 @@
       "sha256": "fd0e95fe0d070f6355a8447e725fbbdd0dab40e0acd29818d15c1444c92a7818"
     },
     {
+      "path": "jvm/compiler/src/ghcjvm/compiler/CodegenCtx.java",
+      "bytes": 6044,
+      "sha256": "0adec0d218c748d1b80e8322c375723bfe1d2a082a48ec80b94788219c349b82"
+    },
+    {
       "path": "jvm/compiler/src/ghcjvm/compiler/Features.java",
       "bytes": 3676,
       "sha256": "a2fc04d827f48e2a1c5bc1da02247ea2eb1eb33793d4f877d55ebbc396e7c828"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/Handler.java",
+      "bytes": 1498,
+      "sha256": "ec677acaf20766af7e9c950c77a6dfe575b2e5db80bca6a1bb69dcd7214ee820"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Jstg.java",
@@ -4513,6 +4528,11 @@
       "path": "jvm/compiler/src/ghcjvm/compiler/Main.java",
       "bytes": 8546,
       "sha256": "82ab2d9cdcc3702f7b917310cbd9dc2982f48a4f0e16aa8b11e7b8984e3671ce"
+    },
+    {
+      "path": "jvm/compiler/src/ghcjvm/compiler/PrimopFamilySpi.java",
+      "bytes": 2486,
+      "sha256": "df8b2453f06461eb8b987941fe68e58ccdf29fb74bd36a3cbb15ababf90ac42a"
     },
     {
       "path": "jvm/compiler/src/ghcjvm/compiler/Primops.java",
@@ -9860,6 +9880,21 @@
       "sha256": "4c528efff95b954a26029aee67c322a3e0ad88cfeb3590a1ca5065988b470a09"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-28-caf-s2a-adr16-batch/README.md",
+      "bytes": 4336,
+      "sha256": "9e82381b9119afb5dd94925e14e06839122f23af41e7a5c3ab5073bc8049d482"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-caf-s2a-adr16-batch/check-merged-tree.log",
+      "bytes": 101975,
+      "sha256": "1ae1cb30285cb1001bef63010eb67666aa5baeb2b8240ab383d34e59f8514073"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-caf-s2a-adr16-batch/negative-merged-tree.log",
+      "bytes": 6364,
+      "sha256": "7b7406e05401213e4c1550e6c8c68720b36e7eb38cefa1ab362bb298011ef811"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-28-harness-uncaught-integrate/README.md",
       "bytes": 1998,
       "sha256": "5965823770d95aa040069d4f42d5189c9de023c4f2fa4c65816b413fc3ed0ff8"
@@ -9923,6 +9958,16 @@
       "path": "oracle/0000/evidence/2026-09-28-x0-integrate/README.md",
       "bytes": 2044,
       "sha256": "e3e1b99cf1fe703702fa356e57c740878be735127177fe366701379ba86ed3c0"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-x0b-integrate/README.md",
+      "bytes": 1849,
+      "sha256": "a8572c9e1c1406d67c7bb56837f38beefd9a989570dcb6d039443086efa58ba1"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-x0b-integrate/export-closure-O1.log",
+      "bytes": 65260,
+      "sha256": "2a09486dac54827553d23a12ee43d167c9f4b12960049a6139eadbfcfb850846"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -56585,6 +56630,41 @@
       "sha256": "d659bf9ce1556e2e70908885a8a128ba7600a12888316c209281f16baab8a05f"
     },
     {
+      "path": "tests/e2e/fixtures/x0b-opapp/Main.hs",
+      "bytes": 384,
+      "sha256": "66b53e70eeb74b88dce7017f9c44c40b3e4d8e3493107409167d835c811ba969"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bConcrete.hs",
+      "bytes": 556,
+      "sha256": "3c32028d2b33c356b8570cb796d478ae89172bd24e429111f8c6a34c172b0076"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bIllTyped.hs",
+      "bytes": 242,
+      "sha256": "97e8bcfb4b8efd52c0ac70d5a57b328aa523aeac4a4e702f7bf05ed3b1df46ec"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bRaiseEntry.hs",
+      "bytes": 445,
+      "sha256": "5dab4d3203046c170fe017564215042e8d7f57c77111907dcb563d5b0de21a6c"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bRaiseIO.hs",
+      "bytes": 795,
+      "sha256": "b2dcb837a46e5bf355841557d0e10b78fe89010c579d9d79079eaed44cd8e6e3"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bRaiseLib.hs",
+      "bytes": 1585,
+      "sha256": "319e13f1b1a4b1f5935d25952327b01ee495b4630a59b22c567e2e0f4a34ed04"
+    },
+    {
+      "path": "tests/e2e/fixtures/x0b-opapp/X0bRepPolyUse.hs",
+      "bytes": 708,
+      "sha256": "ea63d3bcde91758bbaaec665ece23677fc10b741c9c53b4746643c85e36fe60b"
+    },
+    {
       "path": "tests/e2e/test_caf_xmod.py",
       "bytes": 9861,
       "sha256": "e628ee2b2d3b95eb7cfabfc770f62cdda7600680bd62893a87562153e138d7f2"
@@ -56603,6 +56683,11 @@
       "path": "tests/e2e/test_frontend.py",
       "bytes": 13436,
       "sha256": "f8590dc8cf4c8d951fcbe8e75a1f01fdf1bea9517bc8fe7a18cbef0f894fdd1c"
+    },
+    {
+      "path": "tests/e2e/test_frontend_opapp.py",
+      "bytes": 13077,
+      "sha256": "7a3625d4366939dc8c816edfad1e449d40784c9baad6ced1c160dbaf6830ab95"
     },
     {
       "path": "tests/e2e/test_frontend_strictcon.py",
@@ -57166,8 +57251,13 @@
     },
     {
       "path": "tests/primops/test_spec_gen_a1.py",
-      "bytes": 22739,
-      "sha256": "3fd94bbcc7fe0a6e736e625b67566e68b7d7fc8cd4779ac1c0fb3b3306353606"
+      "bytes": 22757,
+      "sha256": "5de9c94696f4e100beebf341dca89799bbadde57ef1483f9c7114cb0453c608d"
+    },
+    {
+      "path": "tests/primops/test_spec_gen_s2a.py",
+      "bytes": 14534,
+      "sha256": "c19a7b5aa1f2afc15c75f1acafe775324a8dd6350ac7249f7ee85d08f9d9e5cf"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
