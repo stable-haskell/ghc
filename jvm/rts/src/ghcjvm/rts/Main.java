@@ -38,12 +38,28 @@ import java.util.jar.JarFile;
  * runtime fault, including an uncaught stack-limit overflow; 5 a class or
  * manifest failed its checks. Manifest and link-time host failures stay on
  * 3 or 5 (RC-9/RC-10/L20-2).
+ *
+ * <p>Every exit path flushes {@code System.out} and {@code System.err} via
+ * {@link #hsExit} (the stand-in for GHC's {@code hs_exit} stdio flush)
+ * before the status is returned. Device writes (FdWrite/DeviceWrite) are
+ * unbuffered host streams and need no flush.
  */
 public final class Main {
   private Main() {}
 
   public static void main(String[] argv) {
     System.exit(run(argv));
+  }
+
+  /**
+   * The stand-in for GHC's {@code hs_exit} stdio flush: flush the launcher's
+   * own {@code System.out} and {@code System.err} (decimal results,
+   * diagnostics, usage) on every exit path and return the status unchanged.
+   */
+  static int hsExit(int status) {
+    System.out.flush();
+    System.err.flush();
+    return status;
   }
 
   static int run(String[] argv) {
@@ -64,19 +80,19 @@ public final class Main {
           case "--link-only" -> linkOnly = true;
           case "--io" -> io = true;
           default -> {
-            return usage("unknown option " + argv[i]);
+            return hsExit(usage("unknown option " + argv[i]));
           }
         }
       }
     } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
-      return usage("bad option value");
+      return hsExit(usage("bad option value"));
     }
     if (io) {
       if (argv.length - i != 2) {
-        return usage("expected PROGRAM.jar Module.main");
+        return hsExit(usage("expected PROGRAM.jar Module.main"));
       }
     } else if (argv.length - i != 3) {
-      return usage("expected PROGRAM.jar Module.entry N");
+      return hsExit(usage("expected PROGRAM.jar Module.entry N"));
     }
     String jar = argv[i];
     String entry = argv[i + 1];
@@ -85,12 +101,12 @@ public final class Main {
       try {
         n = Long.parseLong(argv[i + 2]);
       } catch (NumberFormatException e) {
-        return usage("N must be a decimal Int#");
+        return hsExit(usage("N must be a decimal Int#"));
       }
     }
     int dot = entry.lastIndexOf('.');
     if (dot <= 0 || dot == entry.length() - 1) {
-      return usage("entry must be Module.name");
+      return hsExit(usage("entry must be Module.name"));
     }
     Info entryInfo;
     try {
@@ -102,36 +118,36 @@ public final class Main {
       }
     } catch (Linker.Refused e) {
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
-      return Abi.EXIT_LINK;
+      return hsExit(Abi.EXIT_LINK);
     } catch (Loader.Rejected | Json.Refused | IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
-      return Abi.EXIT_LOAD;
+      return hsExit(Abi.EXIT_LOAD);
     } catch (LinkageError e) {
       // Residual host linkage failures during link (not the run path) stay on
       // the typed exit-5 contract; Loader.load already maps most of these.
       System.err.println("ghc-jvm: load failed: " + e);
-      return Abi.EXIT_LOAD;
+      return hsExit(Abi.EXIT_LOAD);
     } catch (StackOverflowError e) {
       // Deep module graphs must be work-listed (RC-10); a residual host overflow
       // at link time is still a load failure, never an undocumented exit 1.
       System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
-      return Abi.EXIT_LOAD;
+      return hsExit(Abi.EXIT_LOAD);
     } catch (RuntimeException e) {
       System.err.println("ghc-jvm: load failed: " + e);
-      return Abi.EXIT_LOAD;
+      return hsExit(Abi.EXIT_LOAD);
     }
     if (linkOnly) {
-      return Abi.EXIT_OK;
+      return hsExit(Abi.EXIT_OK);
     }
     Fiber f;
     try {
       f = new Fiber(fuel, stackLimit, checking);
     } catch (IllegalArgumentException e) {
-      return usage(e.getMessage());
+      return hsExit(usage(e.getMessage()));
     }
     if (!f.reserve(0, 1)) {
       System.err.println("ghc-jvm: fault: " + f.faultMessage());
-      return Abi.EXIT_FAULT;
+      return hsExit(Abi.EXIT_FAULT);
     }
     if (io) {
       f.pushInfo(Stop.frame(0, 1));
@@ -145,21 +161,21 @@ public final class Main {
       status = Dispatcher.run(f);
     } catch (StackOverflowError e) {
       System.err.println("ghc-jvm: fault: host StackOverflowError, which ADR 0012 forbids");
-      return Abi.EXIT_FAULT;
+      return hsExit(Abi.EXIT_FAULT);
     } catch (RuntimeException | Error e) {
       System.err.println("ghc-jvm: fault: " + e);
-      return Abi.EXIT_FAULT;
+      return hsExit(Abi.EXIT_FAULT);
     }
     if (stats) {
       System.err.println("ghc-jvm: yields=" + f.yields + " frames=" + f.framesPushed);
     }
     if (status != Abi.DONE) {
-      return classify(f, status, jarBase(jar));
+      return hsExit(classify(f, status, jarBase(jar)));
     }
     if (!io) {
       System.out.println(f.w[0]);
     }
-    return Abi.EXIT_OK;
+    return hsExit(Abi.EXIT_OK);
   }
 
   /**
@@ -169,14 +185,14 @@ public final class Main {
   static int classify(Fiber f, int status, String prog) {
     if (status == Abi.DONE) {
       System.out.println(f.w[0]);
-      return Abi.EXIT_OK;
+      return hsExit(Abi.EXIT_OK);
     }
     if (TopHandler.isUncaughtHaskell(f)) {
       System.err.print(TopHandler.report(prog, f.raised.payload()));
-      return Abi.EXIT_UNCAUGHT;
+      return hsExit(Abi.EXIT_UNCAUGHT);
     }
     System.err.println("ghc-jvm: fault: " + f.faultMessage());
-    return Abi.EXIT_FAULT;
+    return hsExit(Abi.EXIT_FAULT);
   }
 
   /** Basename of the program jar, without {@code .jar}, for {@code errorBelch}. */
@@ -193,7 +209,7 @@ public final class Main {
     System.err.println("ghc-jvm: " + message);
     System.err.println(
         "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] PROGRAM.jar Module.entry N");
-    return Abi.EXIT_USAGE;
+    return hsExit(Abi.EXIT_USAGE);
   }
 
   static Map<String, byte[]> readJar(String path) throws IOException {
