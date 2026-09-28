@@ -353,18 +353,16 @@ class SpecGenA1Tests(ScratchDirs):
             spec_gen.load_families(FAMILIES), self.scratch_java()
         )
 
-    def test_java_check_fails_closed_on_live_tree(self) -> None:
-        """SG16-6 is real: the S2 classes do not exist yet, so the live
-        --java-dir check must fail (S2 flips this expectation with the
-        classes, as a reviewed change)."""
+    def test_java_check_passes_with_live_s2_classes(self) -> None:
+        """SG16-6 live arm (S2 flip, reviewed): the 12 S2 family classes
+        exist, so the live --java-dir check must pass."""
         live_dir = SRC_ROOT / "ghcjvm" / "compiler"
-        self.assertFalse((live_dir / "MVarFamily.java").is_file(), "S2 family classes already present?")
+        self.assertTrue((live_dir / "MVarFamily.java").is_file(), "S2 family classes missing?")
         proc = subprocess.run(
             [sys.executable, str(GEN), "check", "--java-dir", str(live_dir)],
             cwd=ROOT, capture_output=True, text=True, timeout=120,
         )
-        self.assertNotEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("SG16-6", proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     # SG-16 schema mutants: one single-hunk mutant per rule, each red.
     def test_mutant_duplicate_across_files(self) -> None:
