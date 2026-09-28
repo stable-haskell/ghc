@@ -131,6 +131,14 @@ public final class BlackholeApStackReentryCheck {
       check("apstack-reentry: same-fiber second force", false, "no outer force");
       return;
     }
+    // The first run consumed the Stop frame (Stop pops itself); restore the
+    // bottom-of-stack invariant before re-running the same fiber.
+    if (!outerFiber.reserve(0, 1)) {
+      check("apstack-reentry: same-fiber second force shares the value",
+          false, "reserve failed: " + outerFiber.faultMessage());
+      return;
+    }
+    outerFiber.pushInfo(Stop.frame(0, 0));
     outerFiber.next = new EnterThunk(t2).entry();
     int st = Dispatcher.run(outerFiber);
     check("apstack-reentry: same-fiber second force shares the value",
