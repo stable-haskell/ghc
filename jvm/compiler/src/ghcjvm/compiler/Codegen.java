@@ -1161,6 +1161,12 @@ final class Codegen {
   private Val functionVal(Ident id, Admission.Top top, Method m) throws Failure {
     Closure callee = (Closure) top.bind().rhs();
     boolean own = id.module().equals(doc.module());
+    if (own && !entryLabel.containsKey(id.key())) {
+      // The function is refused and has no block; the call paths emit a fault
+      // block for this, but a value use cannot fall through, so the user is
+      // refused with the reason instead of crashing on a missing label.
+      throw owned(new Failure("use of refused binding " + id + " as a value"));
+    }
     Local l = m.alloc(true);
     if (own) {
       infoLoad(entryLabel.get(id.key())).accept(m.cb);
@@ -1176,6 +1182,9 @@ final class Codegen {
   private Val undersatPap(Ident id, Admission.Top top, List<Arg> args, Method m) throws Failure {
     Closure callee = (Closure) top.bind().rhs();
     boolean own = id.module().equals(doc.module());
+    if (own && !entryLabel.containsKey(id.key())) {
+      throw owned(new Failure("use of refused binding " + id + " as a value"));
+    }
     Local pap = m.alloc(true);
     if (own) {
       infoLoad(entryLabel.get(id.key())).accept(m.cb);
@@ -1184,8 +1193,13 @@ final class Codegen {
     }
     m.cb.invokestatic(CD_PAP, "ofFunction", MT_PAP_OF_FUNCTION);
     m.cb.astore(pap.slot());
-    for (Arg a : args) {
-      Val v = argVal(a, m);
+    for (int i = 0; i < args.size(); i++) {
+      // A PAP counts down the Info's lane arguments, which omit zero-width
+      // formals, so an argument for one is omitted here too.
+      if (callee.args().get(i).reps().isEmpty()) {
+        continue;
+      }
+      Val v = argVal(args.get(i), m);
       m.cb.aload(pap.slot());
       load(v, m.cb);
       if (v.ref()) {
@@ -1282,6 +1296,11 @@ final class Codegen {
   /** Push APPLY frames for surplus args, rightmost first. */
   private void pushApplyFrames(List<Arg> surplus, Method m) throws Failure {
     for (int i = surplus.size() - 1; i >= 0; i--) {
+      // A frame carries one PAP argument; a zero-width surplus argument has no
+      // value to carry (its Info lane counts omit it), so no frame is pushed.
+      if (zeroWidthArg(surplus.get(i), m)) {
+        continue;
+      }
       Val v = argVal(surplus.get(i), m);
       CodeBuilder cb = m.cb;
       cb.aload(1);
@@ -1322,11 +1341,22 @@ final class Codegen {
     if (args.isEmpty()) {
       throw new Failure("empty unknown apply reached code generation");
     }
-    Arg a = args.get(0);
+    // An Apply consumes one PAP argument per value; zero-width arguments carry
+    // none, so they are omitted like zero-width formal arguments are.
+    List<Arg> passing = new ArrayList<>();
+    for (Arg a : args) {
+      if (!zeroWidthArg(a, m)) {
+        passing.add(a);
+      }
+    }
+    if (passing.isEmpty()) {
+      throw owned(new Failure("unknown apply passes only zero-width arguments"));
+    }
+    Arg a = passing.get(0);
     Val arg = argVal(a, m);
     if (k instanceof Tail) {
-      if (args.size() > 1) {
-        pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
+      if (passing.size() > 1) {
+        pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
       }
       m.cb.aload(1);
       load(target, m.cb);
@@ -1374,8 +1404,8 @@ final class Codegen {
     cb.aload(1);
     infoLoad(returnLabel).accept(cb);
     cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
-    if (args.size() > 1) {
-      pushApplyFrames(List.copyOf(args.subList(1, args.size())), m);
+    if (passing.size() > 1) {
+      pushApplyFrames(List.copyOf(passing.subList(1, passing.size())), m);
     }
     cb.aload(1);
     load(target, cb);
@@ -2684,6 +2714,29 @@ final class Codegen {
     }
   }
 
+  /**
+   * A global the document declares with no representations (a zero-width token
+   * such as {@code void#} or a State# token) that has no constructor descriptor
+   * to load: it carries no runtime value. A zero-width external WITH a
+   * descriptor (the {@code (##)} worker) keeps its established constructor
+   * static load.
+   */
+  private boolean zeroWidthGlobal(Ident id) {
+    if (id.isLocal() || program(id)) {
+      return false;
+    }
+    External e = doc.externals().get(id.key());
+    return e != null && e.reps().isEmpty() && !doc.constructors().containsKey(Admission.conKeyOfWorker(id));
+  }
+
+  /** An argument that carries no runtime value: a zero-width local, or a global one. */
+  private boolean zeroWidthArg(Arg a, Method m) {
+    if (a instanceof VarArg va && va.id().isLocal()) {
+      return m.zeroWidth.contains(va.id().key());
+    }
+    return a instanceof VarArg va && zeroWidthGlobal(va.id());
+  }
+
   private Val argVal(Arg a, Method m) throws Failure {
     return switch (a) {
       case LitArg la -> litVal(la.lit(), m);
@@ -2709,12 +2762,23 @@ final class Codegen {
     String key = id.key();
     String kind = "binding";
     if (!id.isLocal() && (!program(id))) {
+      if (zeroWidthGlobal(id)) {
+        // A descriptor-less zero-width token (void#, a State# token) has no
+        // value to load; refuse the user instead of interning a key the
+        // manifest cannot describe.
+        throw owned(new Failure("value " + id + " is zero-width and has no runtime representation"));
+      }
       key = Admission.conKeyOfWorker(id);
       kind = "constructor";
     } else if (top != null && top.kind() == Admission.TopKind.THUNK) {
       kind = "caf";
     } else if (top != null && top.kind() == Admission.TopKind.ADDR) {
       kind = "addr";
+    }
+    if (kind.equals("constructor") && !doc.constructors().containsKey(key)) {
+      // A nullary constructor use without a descriptor is one binding's
+      // refusal, recorded with the reason; it must not fatal the program.
+      throw owned(new Failure("constructor " + key + " has no descriptor"));
     }
     int index = statics.computeIfAbsent(key, x -> statics.size());
     staticKinds.put(key, kind);

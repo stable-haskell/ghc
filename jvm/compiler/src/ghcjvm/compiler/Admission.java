@@ -409,25 +409,20 @@ public final class Admission {
         return;
       }
       if (!id.unit().equals(doc.unit()) || !program.containsKey(id.module())) {
-        External e = doc.externals().get(id.key());
-        if (e != null && e.reps().isEmpty()) {
-          // Zero-width State# token (e.g. realWorld#); not a linkable value.
-          return;
-        }
-        if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
-          String ck = conKeyOfWorker(id);
-          Constructor c = doc.constructors().get(ck);
-          // Unboxed tuples have no heap object (ADR 0012 §3); nothing to link.
-          if (c != null && "tuple".equals(c.unboxed())) {
-            return;
-          }
-          refs.add(ck);
+        if (externalValue(id)) {
           return;
         }
         refuse("value " + id + " from unit " + id.unit() + " is not in the program");
       }
       Top t = top(id);
       if (t == null) {
+        // The module is in the program but binds nothing under this identity
+        // (the empty Prim document never binds void#/realWorld#). Read the
+        // identity the external way so the verdict does not depend on whether
+        // that module happens to be in the program.
+        if (externalValue(id)) {
+          return;
+        }
         refuse("program binding " + id + " not found");
       }
       refs.add(id.key());
@@ -435,6 +430,32 @@ public final class Admission {
         case STATIC_CON, THUNK, FUNCTION, ADDR -> {}
         case OTHER -> {} // refused on its own; reachability carries the refusal
       }
+    }
+
+    /**
+     * A global value use read through the document's external declarations:
+     * a zero-width token (no representations, e.g. {@code void#} or a State#
+     * token such as {@code realWorld#}) carries no value, and a nullary
+     * constructor worker names its constructor. Returns false when no external
+     * entry handles the identity.
+     */
+    boolean externalValue(Ident id) {
+      External e = doc.externals().get(id.key());
+      if (e != null && e.reps().isEmpty()) {
+        // Zero-width token (e.g. realWorld#); not a linkable value.
+        return true;
+      }
+      if (e != null && e.details().equals("con-worker") && e.arity() == 0) {
+        String ck = conKeyOfWorker(id);
+        Constructor c = doc.constructors().get(ck);
+        // Unboxed tuples have no heap object (ADR 0012 §3); nothing to link.
+        if (c != null && "tuple".equals(c.unboxed())) {
+          return true;
+        }
+        refs.add(ck);
+        return true;
+      }
+      return false;
     }
 
     void expr(Expr e, Map<String, Local> env) throws Refusal {
