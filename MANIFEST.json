@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11625,
+  "file_count": 11629,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 35481,
-      "sha256": "fd51c65079b61da87297c7d1ea0c4b5746a0ad3a649239a12ea6ec1a2e28d402"
+      "bytes": 35574,
+      "sha256": "5c941b3c4b9ac9e87bc43c34bfbe5bc327056b9975c5c44a7a6c53c3adca52da"
     },
     {
       "path": "README.md",
@@ -4646,8 +4646,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AsyncUnwind.java",
-      "bytes": 2497,
-      "sha256": "71de10f10f3e343c910688feca43434d4725e2f6c058fedf8c7786699387883c"
+      "bytes": 2618,
+      "sha256": "ee57f5512a2a3ca345ba71c1a4935a05fa7b4440cb0d485057f92e17c48ddc05"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/AtomicallyFrame.java",
@@ -4736,8 +4736,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-      "bytes": 20628,
-      "sha256": "72c89b3c08b305e4deaca4af07131f54ba29d57db5a262a3ff9d3e31898cf749"
+      "bytes": 21433,
+      "sha256": "f58c8003bd8455ec46417c7b845f78f174c8ed465a03426621744eb49fef0fc4"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/FiberState.java",
@@ -4881,8 +4881,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Scheduler.java",
-      "bytes": 33500,
-      "sha256": "aa739f7649a0233df456d61f3729a2f67384a5eff9f473c5bde1e3c4a85c3d64"
+      "bytes": 33566,
+      "sha256": "a14cf24906628667710fc149e85c6027a05b755c2121dfc7a9e388477cc8bcc9"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/SparkPool.java",
@@ -4931,8 +4931,8 @@
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-      "bytes": 8781,
-      "sha256": "fbf8296f6e61cf790fdf0fd5f6152803d821c7c44015c33eaad3b163ff1607c8"
+      "bytes": 11797,
+      "sha256": "5e1c41a7e9478ac4ed58bff81e19924a1846f18fba9e8adddb106aeee0041e9c"
     },
     {
       "path": "jvm/rts/src/ghcjvm/rts/ThunkUpdate.java",
@@ -4973,6 +4973,11 @@
       "path": "jvm/rts/test/ghcjvm/rts/AsyncCheck.java",
       "bytes": 11490,
       "sha256": "ae1042d4d308a6245f1c51b3d03448e4fa8869bd9ad42f53a8b2bbbcf7497e3b"
+    },
+    {
+      "path": "jvm/rts/test/ghcjvm/rts/BlackholeHelloCheck.java",
+      "bytes": 12152,
+      "sha256": "56e5f49fe6b37dc5e10c024a663bbce6773c1a4d5a0fb9eaa9fbac0a3084efcf"
     },
     {
       "path": "jvm/rts/test/ghcjvm/rts/ByteArrayCorpusProbe.java",
@@ -9873,6 +9878,21 @@
       "path": "oracle/0000/evidence/2026-09-28-spec-gen-a1-integrate/README.md",
       "bytes": 2358,
       "sha256": "3bcf0590c652ce362940c5ba3fcf3d260789535ef4165c73184eaf49e0277309"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-w17-integrate/README.md",
+      "bytes": 1628,
+      "sha256": "9e67e9d013a10c275bd8f833441fe78f068df042d6d87961bc46ab0098a69a16"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-w17-integrate/green-merged-tree.log",
+      "bytes": 638,
+      "sha256": "12cd224cf1d13f0ca3fc13fb2f5162532a725c100a7aeadf30894e8651db3f1a"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-w17-integrate/red-mut-bh1.log",
+      "bytes": 866,
+      "sha256": "1d829e7627a9c99456b1411683b85977e28bb814e68622d34493248a10ef0f9e"
     },
     {
       "path": "oracle/0000/evidence/2026-09-28-x0-base-failures/Real-O1-base-panic.log",

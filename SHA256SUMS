@@ -4,7 +4,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 42201abd5ab872bf7d9cb716626ed3ba562cd7ff9f1d84a1d99f23852c0391bb  AGENTS.md
 d223c85135ba764d4ebf60e28e4867f973021f5ffb79c4f0cb42c2590203f97e  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-fd51c65079b61da87297c7d1ea0c4b5746a0ad3a649239a12ea6ec1a2e28d402  Makefile
+5c941b3c4b9ac9e87bc43c34bfbe5bc327056b9975c5c44a7a6c53c3adca52da  Makefile
 123353656ac1c7e8ade28c14fcffe2277ae088453e8d2277036e581d632df94f  README.md
 5ae6841024670bd2fd462342dc051e1227e86ed821e4d5e65837eff51db5e279  USAGE.md
 41b65d50e747f5700058923994549908a94317044bbde545e2be54f6354685bf  agent-scratch/goal-0001/FREEZE-CRITERIA.md
@@ -926,7 +926,7 @@ e941b6b0032d58fa1075fa758ec4de948fdd2c5063ae8726eaf844c708484f8e  jvm/rts/src/gh
 2dc2d3ed959cfd2d1cb701e8564b458edc9e8468fcf8579f87df425dd7bf0a7c  jvm/rts/src/ghcjvm/rts/AsyncHarness.java
 19fcda809929df1973028de3ef485d5a7332217dc539028685852991f50bc070  jvm/rts/src/ghcjvm/rts/AsyncReq.java
 8a2c2a40cc3da97be37e4d8a68e93b836cb6209229bf372d0e74f46b1a11488a  jvm/rts/src/ghcjvm/rts/AsyncResume.java
-71de10f10f3e343c910688feca43434d4725e2f6c058fedf8c7786699387883c  jvm/rts/src/ghcjvm/rts/AsyncUnwind.java
+ee57f5512a2a3ca345ba71c1a4935a05fa7b4440cb0d485057f92e17c48ddc05  jvm/rts/src/ghcjvm/rts/AsyncUnwind.java
 17864ae663f5512dc186b1c7e5f2d623f02c849f82b841ed1c84a73dc69857fd  jvm/rts/src/ghcjvm/rts/AtomicallyFrame.java
 569369210523bf28ab1f73d366fae3d899e1a8df47857da1cddc8662af1233fa  jvm/rts/src/ghcjvm/rts/AtomicallyResume.java
 1d979c88bddfccd59bc6d7e589fcb2e8ce330d88f04d504d7104bdab698b2eef  jvm/rts/src/ghcjvm/rts/Blocker.java
@@ -944,7 +944,7 @@ c7f06593ddf5faff8ab6a1ad81b904b4d3562c376060c8ebf98c34365b397d19  jvm/rts/src/gh
 d4835b0607ed89807754fa2a31f0dcc2e588bab6929a2c5205dc12961fdcef64  jvm/rts/src/ghcjvm/rts/ContinueResume.java
 9f9ad570d21dcbed04e2f0a0690af3695ff414cf661ce6b458f43ce9bd3aad65  jvm/rts/src/ghcjvm/rts/Dispatcher.java
 e27359e863c1dba55c31b5455a656d5e04ba15da79de4e97b38b374ec50e921e  jvm/rts/src/ghcjvm/rts/FdWrite.java
-72c89b3c08b305e4deaca4af07131f54ba29d57db5a262a3ff9d3e31898cf749  jvm/rts/src/ghcjvm/rts/Fiber.java
+f58c8003bd8455ec46417c7b845f78f174c8ed465a03426621744eb49fef0fc4  jvm/rts/src/ghcjvm/rts/Fiber.java
 2a712689226bb9f0ac0dd2387f0ed95612394fbfd7aee4efe167e384d500d20a  jvm/rts/src/ghcjvm/rts/FiberState.java
 254ad2c831ad71750f22643423b545090ae924807cea504e951d66e6541af952  jvm/rts/src/ghcjvm/rts/HsArray.java
 f5ade4eb63f09b14b532698d1d5a0d20d864d64dcb26d3da10f776a3bdfa6d31  jvm/rts/src/ghcjvm/rts/HsException.java
@@ -973,7 +973,7 @@ efb1074b285fb21de268555b263fae62e7657ca1afe74b49865622e07b619a73  jvm/rts/src/gh
 51285aa5f48caade5d2710e41415c8c47f7be407dd3d97bb9fb34c86069a1ca7  jvm/rts/src/ghcjvm/rts/ResumePoint.java
 68b28b8dff635975a931b1e77e284bc196cf905d2811307101440e81c384b9cc  jvm/rts/src/ghcjvm/rts/RtsExceptions.java
 6d226a2b6b66aae7a26317897379e63332b64ae5a08008ab0e7e7fc2867cb9aa  jvm/rts/src/ghcjvm/rts/RtsLock.java
-aa739f7649a0233df456d61f3729a2f67384a5eff9f473c5bde1e3c4a85c3d64  jvm/rts/src/ghcjvm/rts/Scheduler.java
+a14cf24906628667710fc149e85c6027a05b755c2121dfc7a9e388477cc8bcc9  jvm/rts/src/ghcjvm/rts/Scheduler.java
 7bbc4ca8fd7ba29a181dfafe0f49b06a67e5137e127a117c1acc654908fc3543  jvm/rts/src/ghcjvm/rts/SparkPool.java
 0bc8088495b97a43a3b466c8f17a3515d18371e097990a759262e213409c4c80  jvm/rts/src/ghcjvm/rts/StableTable.java
 cb8d18c552598f9d630d6e872e38d75a8e5dcea554955e3f47053bca28e5d9cf  jvm/rts/src/ghcjvm/rts/Stack.java
@@ -983,7 +983,7 @@ c5dccdb654ef0ed8d9aab235cadec519c6988152f020e11f7840c7cc14ae0f4f  jvm/rts/src/gh
 99e4c99e432f5a670fc5af345db1f38c9a164320b3906f709604b0fa5bd1dc44  jvm/rts/src/ghcjvm/rts/Stop.java
 f3f5396da9327ee9480d7dc355ebb612dad3025c263eb4f74756a17185e15c13  jvm/rts/src/ghcjvm/rts/TVar.java
 a1332f4170677265657b0734f79318168dc5a6364386eef30778b4413f3ed23f  jvm/rts/src/ghcjvm/rts/ThrowToBlocker.java
-fbf8296f6e61cf790fdf0fd5f6152803d821c7c44015c33eaad3b163ff1607c8  jvm/rts/src/ghcjvm/rts/Thunk.java
+5e1c41a7e9478ac4ed58bff81e19924a1846f18fba9e8adddb106aeee0041e9c  jvm/rts/src/ghcjvm/rts/Thunk.java
 8b8b998cda6b549cfa1659f2ec9ac59811c3f4dbcfd9fb902bb022d9ba87fe92  jvm/rts/src/ghcjvm/rts/ThunkUpdate.java
 c1f40cad3f6e77929798c571ff6191e2314928de7adcd98e83b854174b8a8c84  jvm/rts/src/ghcjvm/rts/TimerService.java
 58d33c36392ae0d1dcd22717b563a9c0b96114a86633a4043c2ad0ac554f6595  jvm/rts/src/ghcjvm/rts/TopHandler.java
@@ -992,6 +992,7 @@ c1f40cad3f6e77929798c571ff6191e2314928de7adcd98e83b854174b8a8c84  jvm/rts/src/gh
 504b08e71ec7a84bd262bb84ac9ceb6e20b45d9b36a91e23b307f38cee45f531  jvm/rts/src/ghcjvm/rts/Waker.java
 a2d65ec3ad8fb712416671b321980812a824e610b7ea0a28cf86aefb6759b165  jvm/rts/test/ghcjvm/rts/AbiReport.java
 ae1042d4d308a6245f1c51b3d03448e4fa8869bd9ad42f53a8b2bbbcf7497e3b  jvm/rts/test/ghcjvm/rts/AsyncCheck.java
+56e5f49fe6b37dc5e10c024a663bbce6773c1a4d5a0fb9eaa9fbac0a3084efcf  jvm/rts/test/ghcjvm/rts/BlackholeHelloCheck.java
 30e6314d0194805062348707d63a99d6b4d040099069a81d11fd1bed9e7820b6  jvm/rts/test/ghcjvm/rts/ByteArrayCorpusProbe.java
 8938a0a6c31573d6b58ecc3028173d2602e96328a134e2091259ab11b07ce8b2  jvm/rts/test/ghcjvm/rts/HarnessClaimedScenarios.java
 2a31b3a69abc0f522d9854155f6b5caedab8892806c7e7c9be1062cca9ba3b3a  jvm/rts/test/ghcjvm/rts/HarnessSeamDriver.java
@@ -1972,6 +1973,9 @@ f9a2c69a29152592deb01626731a664ad66297e4af02d2323d4df12339158390  oracle/0000/ev
 89d8e4f3e18415f2fbfc6ec6cf27dfe8255bd6288cc24da557671a2fbafc9b96  oracle/0000/evidence/2026-09-28-periodic-review-closeout/REMOVAL-LOG.txt
 e21983478c57c009c6c9a188810b1720a9f4bba3b2cb20bac8cd14bd098b0324  oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt
 3bcf0590c652ce362940c5ba3fcf3d260789535ef4165c73184eaf49e0277309  oracle/0000/evidence/2026-09-28-spec-gen-a1-integrate/README.md
+9e67e9d013a10c275bd8f833441fe78f068df042d6d87961bc46ab0098a69a16  oracle/0000/evidence/2026-09-28-w17-integrate/README.md
+12cd224cf1d13f0ca3fc13fb2f5162532a725c100a7aeadf30894e8651db3f1a  oracle/0000/evidence/2026-09-28-w17-integrate/green-merged-tree.log
+1d829e7627a9c99456b1411683b85977e28bb814e68622d34493248a10ef0f9e  oracle/0000/evidence/2026-09-28-w17-integrate/red-mut-bh1.log
 433ec3bcc3eb4310a7743f8679fe6f76d6aeade65a7aa6022c410700d4923f5f  oracle/0000/evidence/2026-09-28-x0-base-failures/Real-O1-base-panic.log
 6a9731f0db9767f1e3ba0ba5f6c4cf968914976448cb665fe80c807fe6aa0d81  oracle/0000/evidence/2026-09-28-x0-base-failures/TwoMod-O0-base-panic.log
 c3e094ab48810b47e17e2245151794c8a30af4b5af02268ba7a92a6363cc4429  oracle/0000/evidence/2026-09-28-x0-base-failures/TwoMod-O1-base-panic.log
