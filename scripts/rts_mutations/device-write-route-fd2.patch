@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
+@@ -44,7 +44,8 @@
+       return -1L;
+     }
+     byte[] bytes = payload(addr, count);
+-    FileOutputStream dst = fd == 1L ? OUT : ERR;
++    // MUTANT: device-write-route-fd2 — route fd 2 to stdout (DeviceCheck).
++    FileOutputStream dst = fd == 1L ? OUT : OUT;
+     try {
+       synchronized (dst) {
+         dst.write(bytes, 0, bytes.length);

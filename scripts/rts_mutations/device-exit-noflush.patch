@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/Main.java
++++ b/jvm/rts/src/ghcjvm/rts/Main.java
+@@ -57,8 +57,7 @@
+    * diagnostics, usage) on every exit path and return the status unchanged.
+    */
+   static int hsExit(int status) {
+-    System.out.flush();
+-    System.err.flush();
++    // MUTANT: device-exit-noflush — skip the hs_exit flush (DeviceCheck).
+     return status;
+   }

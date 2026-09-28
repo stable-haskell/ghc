@@ -1,0 +1,11 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceWrite.java
+@@ -40,7 +40,8 @@
+   public static long write(long fd, Object addr, long count) {
+     if (fd != 1L && fd != 2L) {
+-      DeviceErrno.set(DeviceErrno.EBADF);
++      // MUTANT: device-write-badfd-errno — clear errno on a bad fd (DeviceCheck).
++      DeviceErrno.set(0);
+       return -1L;
+     }
+     byte[] bytes = payload(addr, count);

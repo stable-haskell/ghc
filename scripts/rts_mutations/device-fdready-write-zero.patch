@@ -1,0 +1,13 @@
+--- a/jvm/rts/src/ghcjvm/rts/DevicePoll.java
++++ b/jvm/rts/src/ghcjvm/rts/DevicePoll.java
+@@ -54,7 +54,8 @@
+     if (write != 0L) {
+       if (fd == 0L) {
+         throw fault("fdReady write-poll of fd 0 is not this row");
+       }
+-      return 1L;
++      // MUTANT: device-fdready-write-zero — write-poll answers 0 (DeviceCheck).
++      return 0L;
+     }
+     if (fd != 0L) {
+       throw fault("fdReady read-poll of fd " + fd + " is not this row");

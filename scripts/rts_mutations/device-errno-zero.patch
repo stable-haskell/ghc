@@ -1,0 +1,12 @@
+--- a/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
++++ b/jvm/rts/src/ghcjvm/rts/DeviceErrno.java
+@@ -27,6 +27,7 @@
+ 
+   /** The calling thread's device errno. 0 until a shim sets it. Sets nothing. */
+   public static int get() {
+-    return CELL.get().intValue();
++    // MUTANT: device-errno-zero — always read 0 (DeviceCheck).
++    return 0;
+   }
+ 
+   /** Record a device errno for the calling thread. Production shims only. */
