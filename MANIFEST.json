@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 11595,
+  "file_count": 11612,
   "files": [
     {
       "path": ".envrc",
@@ -9850,6 +9850,11 @@
       "sha256": "4c528efff95b954a26029aee67c322a3e0ad88cfeb3590a1ca5065988b470a09"
     },
     {
+      "path": "oracle/0000/evidence/2026-09-28-harness-uncaught-integrate/README.md",
+      "bytes": 1998,
+      "sha256": "5965823770d95aa040069d4f42d5189c9de023c4f2fa4c65816b413fc3ed0ff8"
+    },
+    {
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/README.md",
       "bytes": 19354,
       "sha256": "f9a2c69a29152592deb01626731a664ad66297e4af02d2323d4df12339158390"
@@ -9863,6 +9868,11 @@
       "path": "oracle/0000/evidence/2026-09-28-periodic-review-closeout/VERDICTS-SINCE-REVIEW-1421.txt",
       "bytes": 9693,
       "sha256": "e21983478c57c009c6c9a188810b1720a9f4bba3b2cb20bac8cd14bd098b0324"
+    },
+    {
+      "path": "oracle/0000/evidence/2026-09-28-spec-gen-a1-integrate/README.md",
+      "bytes": 2358,
+      "sha256": "3bcf0590c652ce362940c5ba3fcf3d260789535ef4165c73184eaf49e0277309"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -54910,6 +54920,66 @@
       "sha256": "c29773b94f8651e3acd8e27105430b45176c1338f50380cdff66105b757b370e"
     },
     {
+      "path": "primops/families/array.json",
+      "bytes": 2171,
+      "sha256": "045725073b8839122736d04a5dc2603c7f2614aef6d511fe77e36f9ac0272674"
+    },
+    {
+      "path": "primops/families/bytearray.json",
+      "bytes": 12118,
+      "sha256": "41bb8795280bdc29f3325a872c2fe9c92d27c58fbe380a71545f587833b54cc5"
+    },
+    {
+      "path": "primops/families/char.json",
+      "bytes": 840,
+      "sha256": "8de2d2d6ff5f5efed38b049f784976068a1e863fce264188657cd260b08715f2"
+    },
+    {
+      "path": "primops/families/double.json",
+      "bytes": 1874,
+      "sha256": "12d64afbf0856ce1c3df8e645c75c2db174c95392544209b306616d0d2747eb1"
+    },
+    {
+      "path": "primops/families/exception.json",
+      "bytes": 881,
+      "sha256": "0656566e13fbfb2224f2acc024547af339bf17e3501373a67df5b97f8786b56e"
+    },
+    {
+      "path": "primops/families/float.json",
+      "bytes": 1635,
+      "sha256": "26484221fafca49ea206a7ff1f3e475661e36054dceccf34a24575db11381963"
+    },
+    {
+      "path": "primops/families/int.json",
+      "bytes": 2892,
+      "sha256": "2f146f7a3c29d7d2d9a76c55b617da41ff475d672311cc42bec22b3b411c8e11"
+    },
+    {
+      "path": "primops/families/mutvar.json",
+      "bytes": 665,
+      "sha256": "a2e9cef7bd7122916810ea1511e1d0cc9e5ba8f2e3b61f0798090777001d17da"
+    },
+    {
+      "path": "primops/families/mvar.json",
+      "bytes": 969,
+      "sha256": "bc2c6c936771150ae751b13223eba4c2fd23608b869ec9f44ddd836cc4193462"
+    },
+    {
+      "path": "primops/families/sized.json",
+      "bytes": 17409,
+      "sha256": "fb2da61edd66d585cb6649b357fa0ded73b9080b2b6f2fa07952163f44fd3d2f"
+    },
+    {
+      "path": "primops/families/stm.json",
+      "bytes": 850,
+      "sha256": "bf30e8a63fbb99e4cbf629aab0ecf65463d582e3c392fdd4f4f0464527d403ab"
+    },
+    {
+      "path": "primops/families/word.json",
+      "bytes": 2146,
+      "sha256": "dbcc77705e3f1aed5526adc9951e4351a825ba9cb30b33ed3ffb755179339015"
+    },
+    {
       "path": "primops/generated/SOURCE_SHA256",
       "bytes": 65,
       "sha256": "df951968265467f55494833ad1d5e2745fcaaca129419851bc3d9a8bcac3b08c"
@@ -55116,8 +55186,8 @@
     },
     {
       "path": "scripts/conformance_lib.py",
-      "bytes": 27213,
-      "sha256": "4be2d24dcc4b21835b3dfaaffdc0aacd2bf44a589f3de1ddfdd91ed796bb43ae"
+      "bytes": 29729,
+      "sha256": "6719ffb8983e464d6fb70b8a1bfe8b3716d8678d561edb99bf59b3241e2fbd36"
     },
     {
       "path": "scripts/conformance_mutation_check.py",
@@ -55306,8 +55376,8 @@
     },
     {
       "path": "scripts/review_status.py",
-      "bytes": 7704,
-      "sha256": "47eb6d0f7416554f4b863acdceee76684dae0187fb27407cef00978ab5af608d"
+      "bytes": 7303,
+      "sha256": "e8a3f9b97a271c3faba0eb355e3f8b9ebe5bf93a33f7ec3e02c49c4f100b020a"
     },
     {
       "path": "scripts/rts_mutation_check.py",
@@ -55371,8 +55441,8 @@
     },
     {
       "path": "scripts/run_conformance.py",
-      "bytes": 22925,
-      "sha256": "b2733c3da9cacde2156e04c61e22de194cfdd6275323e3c00292be616ab31756"
+      "bytes": 23325,
+      "sha256": "a338a6689c1bee6c0e4a71f8c3a607b144a4d08b1f7af10f61225e7456f8d2e3"
     },
     {
       "path": "scripts/run_oracle_0001.py",
@@ -55388,6 +55458,11 @@
       "path": "scripts/run_spike_gates.py",
       "bytes": 9226,
       "sha256": "54213c7ce33f693fe50b30b174fa8fd3624e363f60473dbe5d4ed5e3ff2d8daa"
+    },
+    {
+      "path": "scripts/spec_gen.py",
+      "bytes": 16319,
+      "sha256": "b4375cf035606ea891a7d6332e49bfa65bc21cedc415536b2eba3071903a2b8b"
     },
     {
       "path": "scripts/supervise_nix_realization.py",
@@ -56151,8 +56226,8 @@
     },
     {
       "path": "state/review-stop-waiver.json",
-      "bytes": 1010,
-      "sha256": "58c70b4f2b0f3df41ed3f7f96ab053409af8783bd9f33f43bf9d18b73ec2eda2"
+      "bytes": 1042,
+      "sha256": "32aad8f3b07ad7b1b9a96e636d01c7bc3a4392b4dd01e61e4e2ef1ecb9f11861"
     },
     {
       "path": "tests/bench/test_harness_smoke.py",
@@ -56193,6 +56268,11 @@
       "path": "tests/conformance/test_harness.py",
       "bytes": 46191,
       "sha256": "2cdc53d364a865964537e594a8b4778183de07ab18cb136b924b1a93ffe07969"
+    },
+    {
+      "path": "tests/conformance/test_uncaught_stderr.py",
+      "bytes": 19151,
+      "sha256": "d14ea3f922b692e91b0a60972a62c3d33e98d22b91814f01f09cd15fb8bef4ed"
     },
     {
       "path": "tests/docs/__init__.py",
@@ -56451,8 +56531,8 @@
     },
     {
       "path": "tests/foundation/test_review_status_adr0014.py",
-      "bytes": 7124,
-      "sha256": "00b16b0d58d06b6cba9ee0ab730a40e91b3fcbfb36f900862b124656c9dd8111"
+      "bytes": 7357,
+      "sha256": "9ed4496db056f42a20001905ba3caa8656efdcaf9a7c3e3dc81116a9b71c2dfe"
     },
     {
       "path": "tests/foundation/test_run_spike_gates.py",
@@ -56803,6 +56883,11 @@
       "path": "tests/primops/test_primop_table.py",
       "bytes": 10235,
       "sha256": "317f58150f1f9cf9b15478b39af8bebc85c2c616e26ede5c500f0b32df4a22d7"
+    },
+    {
+      "path": "tests/primops/test_spec_gen_a1.py",
+      "bytes": 22739,
+      "sha256": "3fd94bbcc7fe0a6e736e625b67566e68b7d7fc8cd4779ac1c0fb3b3306353606"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
