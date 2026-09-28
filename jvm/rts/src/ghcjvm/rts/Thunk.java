@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * when a scheduler is attached (RC-1). BH-2: {@link #postWake} never writes
  * {@code fiber.r[0]} outside {@link RtsLock#LOCK} — park already installed
  * {@code r[0]} for {@link ReEnter}, so wake writes nothing. BH-6 re-entry
- * uses {@link EnterUpdatee}. Reclaim and {@code <<loop>>} are out of Hello
- * scope (BH-3/BH-4).
+ * uses {@link EnterUpdatee}. Reclaim is out of Hello scope (BH-3); entering
+ * your own black hole raises {@code <<loop>>} (LOW-1, BH-4).
  */
 public final class Thunk implements Blocker {
   public static final int UNEVALUATED = 0;
@@ -62,6 +62,13 @@ public final class Thunk implements Blocker {
 
   private int state;
   private Object payload;
+  /**
+   * Claiming fiber while {@link #BLACKHOLE}; null otherwise (LOW-1).
+   * Set after a won claim CAS, cleared before the publishing release store
+   * (or after a won revert CAS). A stale null only parks another fiber,
+   * which is the safe default; the owner always observes its own claim.
+   */
+  private Fiber owner;
   /** Waiters parked under {@link RtsLock#LOCK}; lazily allocated. */
   private List<Waiter> waiters;
   /** {@link #link} target while a park is in flight under the lock. */
@@ -145,6 +152,7 @@ public final class Thunk implements Blocker {
    */
   public void publish(Object value) {
     payload = value;
+    owner = null;
     STATE.setRelease(this, INDIRECTION);
     wakeWaiters();
   }
@@ -178,6 +186,7 @@ public final class Thunk implements Blocker {
    */
   public void publishRaise(HsException ex) {
     payload = new RaiseClosure(ex);
+    owner = null;
     STATE.setRelease(this, INDIRECTION);
     wakeWaiters();
   }
@@ -206,10 +215,14 @@ public final class Thunk implements Blocker {
     if (!STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE)) {
       return Abi.ENTER;
     }
+    owner = f;
     return beginEvaluation(f);
   }
 
-  /** Test/harness: CAS claim without running the body. */
+  /**
+   * Test/harness: CAS claim without running the body. Records no owner;
+   * LOW-1 self-detection needs a real {@link #enter}.
+   */
   boolean tryClaimForTest() {
     return STATE.compareAndSet(this, UNEVALUATED, BLACKHOLE);
   }
@@ -250,6 +263,7 @@ public final class Thunk implements Blocker {
     if (!STATE.compareAndSet(this, BLACKHOLE, UNEVALUATED)) {
       return;
     }
+    owner = null;
     wakeWaiters();
   }
 
@@ -323,8 +337,8 @@ public final class Thunk implements Blocker {
 
   /**
    * Park {@code f} on this black hole via {@link Fiber#park}. Installs
-   * {@link ReEnter} before park (RC-2). No {@code <<loop>>} detection in
-   * Hello scope (BH-4).
+   * {@link ReEnter} before park (RC-2). Entering your own black hole
+   * raises {@code <<loop>>} instead of parking (LOW-1, BH-4).
    */
   private int parkWaiter(Fiber f) {
     synchronized (RtsLock.LOCK) {
@@ -335,6 +349,9 @@ public final class Thunk implements Blocker {
       if (s == UNEVALUATED) {
         f.r[0] = this;
         return Abi.ENTER;
+      }
+      if (owner == f) {
+        return f.raise(new HsException(HsException.USER, RtsExceptions.nonTermination()));
       }
       WaitEdge edge = new WaitEdge(WaitEdge.Kind.BLACK_HOLE,
           WaitEdge.EdgeClass.RESOURCE_TO_WAITER, this, f, NEXT_EDGE.getAndIncrement());
