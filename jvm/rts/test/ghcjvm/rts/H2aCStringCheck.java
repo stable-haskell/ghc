@@ -108,6 +108,7 @@ public final class H2aCStringCheck {
   private static final byte[] L_HELLO = "Hello, CString!".getBytes(StandardCharsets.UTF_8);
   private static final byte[] L_EMPTY = new byte[0];
   private static final byte[] L_EMBED = new byte[] {'a', 'b', 0, 'c', 'd'};
+  private static final byte[] L_HIGH = new byte[] {(byte) 0xFF, (byte) 0x80};
   private static final byte[] L_TYCON = "GHC.CString".getBytes(StandardCharsets.UTF_8);
 
   private static final String[] LABELS = {"hello", "empty", "embed"};
@@ -171,6 +172,14 @@ public final class H2aCStringCheck {
     Addr embed = Addr.staticBytes(L_EMBED);
     check("h2a-embedded-nul-byte", embed.readCharOff(2) == '\0' && embed.readCharOff(3) == 'c', "embedded NUL reads back");
     check("h2a-terminator-embedded-end", embed.readCharOff(L_EMBED.length) == '\0', "terminator past an embedded NUL");
+    // Bytes above 0x7F are zero-extended, never sign-extended. Pinned GHC
+    // 9.14: unpackCString# "\255\128"# -> [255,128] at -O0 and -O1
+    // (re-captured for this fix; see fixtures/h2a-cstring/CAPTURE.txt).
+    Addr high = Addr.staticBytes(L_HIGH);
+    check("h2a-highbyte-read-zero-extended",
+        high.readCharOff(0) == (char) 0xFF && high.readCharOff(1) == (char) 0x80,
+        "readCharOff(0)=" + (int) high.readCharOff(0) + " readCharOff(1)=" + (int) high.readCharOff(1));
+    check("h2a-highbyte-unpack", unpack(high).equals(List.of(255, 128)), "unpack=" + showInts(unpack(high)));
     expectRefused(() -> hello.readCharOff(L_HELLO.length + 1), "h2a-read-past-end-refused");
     expectRefused(() -> hello.readCharOff(-1), "h2a-read-negative-refused");
     expectRefused(() -> hello.plus(1).readCharOff(L_HELLO.length), "h2a-read-past-end-via-plus-refused");
