@@ -1,0 +1,271 @@
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_shiftl: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_shiftr_neg: call of GHC.Internal.Bignum.WordArray.mwaAddInplaceWord# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_add: primop plusWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_add_word: call of GHC.Internal.Bignum.WordArray.mwaInitArrayPlusWord from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_sub_word: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_mul_word: primop timesWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_mul_mul: primop timesWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_mul: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_sub: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_popcount: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_quotrem_normalized: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_quotrem: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_quotrem_word: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_quot_word: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_rem_word: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_encode_double: foreign operation __word_encodeDouble
+ghc-jvm-compiler: GHC.Internal.Bignum.Backend.Native: refused GHC.Internal.Bignum.Backend.Native.bignat_powmod_words: call of GHC.Internal.Bignum.WordArray.wordArrayFromWord# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.$krep#0: value GHC.Internal.Types.$tcByteArray# from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.$tcBigNat: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatToMutableByteArrayBE#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatToAddrBE#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatToAddrLE#: primop plusAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSetBit#: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatShiftL#: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSubWordUnsafe#: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatComplementBit#: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatEncodeDouble#: foreign operation __word_encodeDouble
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatAdd: primop plusWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSubUnsafe: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatRemWord#: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatPopCount#: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatCtz#: primop ctz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatAddWord#: primop addWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSubWord#: call of GHC.Internal.Bignum.WordArray.mwaTrimZeroes# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSub: call of GHC.Internal.Bignum.WordArray.mwaTrimZeroes# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatIsPowerOf2#: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatLog2#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatMul: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatBit#: call of GHC.Internal.Bignum.WordArray.mwaFill# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatQuotWord#: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatShiftRNeg#: call of GHC.Internal.Bignum.WordArray.mwaAddInplaceWord# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatFromAddrLE#: primop plusAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatFromAddrBE#: primop plusAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatQuotRemWord#: call of GHC.Internal.Bignum.WordArray.mwaTrimZeroes# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatMulWord#: primop timesWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatRem: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatQuotRem#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatLcmWordWord#: primop timesWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.BigNat: refused GHC.Internal.Bignum.BigNat.bigNatSize#: call of GHC.Internal.Bignum.WordArray.wordArraySize# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerSub: primop subIntC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerAdd: primop addIntC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerToNatural: call of GHC.Internal.Bignum.Primitives.wordFromAbsInt# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerCompare: call of GHC.Internal.Classes.compareInt# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerMul: primop timesInt2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerRem: primop quotRemWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerPopCount#: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerLog2#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerIsPowerOf2#: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerDecodeDouble#: primop decodeDouble_Int64# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerEncodeDouble#: foreign operation __int_encodeDouble
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerEncodeFloat#: primop double2Float# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerSizeInBase#: call of GHC.Internal.Bignum.Primitives.wordLogBase# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerToAddr#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.integerToMutableByteArray#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.$krep#0: value GHC.Internal.Types.$tcInt# from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.$krep1#0: value GHC.Internal.Types.$tcByteArray# from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Integer: refused GHC.Internal.Bignum.Integer.$tcInteger: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalSub: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalSubThrow: primop subWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalMul: primop timesWord2# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalIsPowerOf2#: call of GHC.Internal.Bignum.Primitives.wordIsPowerOf2# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalPowMod: call of GHC.Internal.Bignum.WordArray.wordArrayFromWord# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalEncodeDouble#: foreign operation __word_encodeDouble
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalEncodeFloat#: foreign operation __word_encodeDouble
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalCompare: call of GHC.Internal.Bignum.Primitives.cmpW# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalPopCount#: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalPopCount: primop popCnt# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalShiftL#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalAdd: primop addWordC# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalLog2#: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalLogBaseWord#: call of GHC.Internal.Bignum.Primitives.wordLogBase# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalSizeInBase#: call of GHC.Internal.Bignum.Primitives.wordSizeInBase# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalToAddr#: call of GHC.Internal.Bignum.Primitives.wordToAddr# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.$wnaturalToAddr: primop clz# is not supported
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.naturalToMutableByteArray#: call of GHC.Internal.Bignum.Primitives.wordToMutableByteArray# from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.$krep#0: value GHC.Internal.Types.$tcWord# from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.$krep1#0: value GHC.Internal.Types.$tcByteArray# from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Bignum.Natural: refused GHC.Internal.Bignum.Natural.$tcNatural: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fShowByteOrder_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fReadByteOrder2: call of GHC.Internal.Read.choose1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fReadByteOrder1: call of GHC.Internal.Read.$wparens from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fReadByteOrder_$creadsPrec: call of GHC.Internal.Read.$wparens from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fReadByteOrder_$creadListPrec: call of GHC.Internal.Read.list from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fReadByteOrder13: value GHC.Internal.Read.$fReadArray9 from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$cfromEnum: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEqByteOrder_$c==: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEqByteOrder_$c/=: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$wlvl: value GHC.Internal.Show.$fShowInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$ctoEnum: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_go: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$cenumFrom: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$cenumFromThen: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$cenumFromThenTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$fEnumByteOrder_$cenumFromTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.ByteOrder: refused GHC.Internal.ByteOrder.$tcByteOrder: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackCString#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackAppendCString#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackFoldrCString#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackNBytes#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackFoldrCStringUtf8#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackAppendCStringUtf8#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.unpackCStringUtf8#: primop indexCharOffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.$tcBytes: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.CString: refused GHC.Internal.CString.c_strlen: foreign operation strlen
+ghc-jvm-compiler: GHC.Internal.Char: refused GHC.Internal.Char.lvl1#0: value GHC.Internal.Show.$fShowCallStack2 from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Char: refused GHC.Internal.Char.$wlvl: call of GHC.Internal.Show.itos from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fShowClosureType_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$c<: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$ccompare: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEqClosureType_$c==: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEqClosureType_$c/=: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$c<=: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$cmax: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$c>=: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$c>: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fOrdClosureType_$cmin: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cfromEnum: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cpred: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$csucc: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$wlvl: value GHC.Internal.Show.$fShowInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$ctoEnum: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_go: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cenumFrom: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cenumFromThen: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cenumFromThenTo: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$fEnumClosureType_$cenumFromTo: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.ClosureTypes: refused GHC.Internal.ClosureTypes.$tcClosureType: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fSemigroupEither_$cstimes: call of GHC.Internal.Real.$p1Integral from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$w$cshowsPrec: call of GHC.Internal.Show.showsPrec from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fShowEither_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$w$creadPrec: call of GHC.Internal.Read.readPrec from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fReadEither_$creadListPrec: call of GHC.Internal.Read.list from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fReadEither_$creadList: value GHC.Internal.Read.$fReadArray9 from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$c<: call of GHC.Internal.Classes.< from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$ccompare: call of GHC.Internal.Classes.compare from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fEqEither1: call of GHC.Internal.Control.Exception.Base.patError from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fEqEither_$c==: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$cp1Ord: call of GHC.Internal.Classes.$p1Ord from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$c<=: call of GHC.Internal.Classes.< from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$cmax: call of GHC.Internal.Classes.< from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$c>=: call of GHC.Internal.Classes.< from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$fOrdEither_$cmin: call of GHC.Internal.Classes.< from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Either: refused GHC.Internal.Data.Either.$tcEither: value GHC.Internal.Types.krep$*->*->* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.stripPrefix: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.elemIndex: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.elemIndices: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.isPrefixOf: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.isSuffixOf: call of GHC.Internal.Classes.$fEqList_$c== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.nub: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.delete: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.unionBy: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.union: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.intersect: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.intercalate1: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.insert: call of GHC.Internal.Classes.compare from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.genericTake: call of GHC.Internal.Real.$p1Integral from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.genericDrop: call of GHC.Internal.Real.$p1Integral from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.$wgenericSplitAt: call of GHC.Internal.Real.$p1Integral from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.genericIndex: call of GHC.Internal.Real.$p1Integral from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.group: call of GHC.Internal.Classes.== from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.permutations_perms: value GHC.Internal.Base.breakpoint from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.lvl14#0: call of GHC.Internal.Control.Exception.Base.patError from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.sortOn: call of GHC.Internal.Base.map from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.sort: call of GHC.Internal.Classes.> from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.unlines: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.unwordsFB: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.unwords_go: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.unwords: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.lvl19#0: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.poly_$wgo5#0: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.$krep#0: value GHC.Internal.Types.$tcWord from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.$krep3#0: value GHC.Internal.Types.$tcList from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.OldList: refused GHC.Internal.Data.OldList.$tcSnocBuilder: value GHC.Internal.Types.krep$*Arr* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fEnum:~~:_$ctoEnum: call of GHC.Internal.Types.heq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$w$cenumFromThen1: call of GHC.Internal.Base.map from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fEnum:~:_$ctoEnum: call of GHC.Internal.Types.eq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$w$cenumFromThen: call of GHC.Internal.Base.map from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fShow:~:_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$w$creadPrec: call of GHC.Internal.Read.$wparens from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~:_$creadsPrec: call of GHC.Internal.Types.eq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~:_$creadListPrec: call of GHC.Internal.Types.eq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~:_$creadList: call of GHC.Internal.Types.eq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fBounded:~:_$cmaxBound: call of GHC.Internal.Types.eq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fShow:~~:_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$w$creadPrec1: call of GHC.Internal.Read.$wparens from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~~:_$creadsPrec: call of GHC.Internal.Types.heq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~~:_$creadListPrec: call of GHC.Internal.Types.heq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fRead:~~:_$creadList: call of GHC.Internal.Types.heq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$fBounded:~~:_$cmaxBound: call of GHC.Internal.Types.heq_sel from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$krep1#0: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$krep3#0: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Data.Type.Equality: refused GHC.Internal.Data.Type.Equality.$tcTestEquality1: value GHC.Internal.Types.krep$Constraint from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Encoding.UTF8: refused GHC.Internal.Encoding.UTF8.utf8DecodeCharAddr#: primop indexWord8OffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Encoding.UTF8: refused GHC.Internal.Encoding.UTF8.$wutf8DecodeForeignPtr: primop plusAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Encoding.UTF8: refused GHC.Internal.Encoding.UTF8.$wgo2: primop writeWord8OffAddr# is not supported
+ghc-jvm-compiler: GHC.Internal.Encoding.UTF8: refused GHC.Internal.Encoding.UTF8.utf8DecodeByteArray#: call of GHC.Internal.IO.Unsafe.unsafeDupableInterleaveIO1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fBoundedInt: value GHC.Internal.Base.minInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$cfromEnum: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cfromEnum: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cfromEnum: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl5#0: call of GHC.Internal.Show.show from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.lvl29#0: call of GHC.Internal.Show.$fShowCallStack_itos' from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.lvl30#0: call of GHC.Internal.Show.$fShowCallStack_itos' from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.lvl33#0: value GHC.Internal.Show.$fShowCallStack2 from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.lvl34#0: call of GHC.Internal.Show.$fShowTuple2_go from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.lvl35#0: value GHC.Internal.Show.$fShowCallStack3 from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.fromEnumError: call of GHC.Internal.Show.show from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.succError: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.predError: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumChar: value GHC.Internal.Base.ord from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$dmenumFromThen: call of GHC.Internal.Base.map from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl3: value GHC.Internal.Show.$fShowWord from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cpred: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$csucc: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl2: value GHC.Internal.Show.$fShowInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$ctoEnum: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_go: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cenumFrom: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cenumFromThen: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cenumFromTo: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecElem_$cenumFromThenTo: primop dataToTagLarge# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cpred: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$csucc: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl1: value GHC.Internal.Show.$fShowInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$ctoEnum: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_go: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cenumFrom: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cenumFromThen: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cenumFromTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumVecCount_$cenumFromThenTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl: value GHC.Internal.Show.$fShowInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$ctoEnum: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_go: primop tagToEnum# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$cenumFrom: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$cenumFromThen: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$cenumFromTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$fEnumLevity_$cenumFromThenTo: primop dataToTagSmall# is not supported
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$krep#0: value GHC.Internal.Types.$tcInt from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$tcBounded1: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$krep6#0: value GHC.Internal.Types.$tcList from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Enum: refused GHC.Internal.Enum.$wlvl4: value GHC.Internal.Show.$fShowWord from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$tcErrorCall: value GHC.Internal.Types.krep$* from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fExceptionErrorCall1: call of GHC.Internal.Data.Typeable.Internal.mkTrCon from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fExceptionErrorCall_$cfromException: call of GHC.Internal.Data.Typeable.Internal.sameTypeRep from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fShowErrorCall_$cshowsPrec: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fShowErrorCall1: call of GHC.Internal.Base.++ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fShowErrorCall_$cshowList: call of GHC.Internal.Show.showList__ from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$c<: call of GHC.Internal.Classes.$fOrdList_$s$c<1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$ccompare: call of GHC.Internal.Classes.$fOrdList_$s$ccompare1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fEqErrorCall_$c==: call of GHC.Internal.Base.eqString from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fEqErrorCall_$c/=: call of GHC.Internal.Base.eqString from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$c<=: call of GHC.Internal.Classes.$fOrdList_$s$ccompare1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$cmax: call of GHC.Internal.Classes.$fOrdList_$s$ccompare1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$c>=: call of GHC.Internal.Classes.$fOrdList_$s$ccompare1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$fOrdErrorCall_$cmin: call of GHC.Internal.Classes.$fOrdList_$s$ccompare1 from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.errorCallWithCallStackException_$stoExceptionWithBacktrace: call of GHC.Internal.Exception.Backtrace.collectExceptionAnnotation from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.toExceptionWithBacktrace1: call of GHC.Internal.Exception.Backtrace.collectExceptionAnnotation from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.throw: call of GHC.Internal.IO.Unsafe.unsafePerformIO from unit ghc-internal, which is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$krep#0: value GHC.Internal.Types.$tcChar from unit ghc-internal is not in the program
+ghc-jvm-compiler: GHC.Internal.Exception: refused GHC.Internal.Exception.$krep2#0: value GHC.Internal.Types.$tcList from unit ghc-internal is not in the program
+ghc-jvm-compiler: constructor {"entity":"constructor","module":"GHC.Internal.Prim","name":"realWorld#","ns":"d","unit":"ghc-internal"} has no descriptor

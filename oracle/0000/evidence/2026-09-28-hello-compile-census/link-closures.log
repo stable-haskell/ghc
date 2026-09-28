@@ -1,0 +1,11 @@
+=== HOST LOAD BEFORE ===
+ 00:37:20  up 49 days  6:50,  6 users,  load average: 44.03, 60.25, 71.27
+=== TREE === 534dc34a
+=== START === 2026-09-28T15:37:20Z
+=== COMBINED DOCS === 164 + Main
+ghc-jvm-compiler: Main.jstg.json: unit main differs from ghc-internal
+=== COMBINED RC === 3
+=== LINK SKIPPED (no combined jar) ===
+=== HOST LOAD AFTER ===
+ 00:37:30  up 49 days  6:50,  6 users,  load average: 45.85, 60.10, 71.09
+=== END === 2026-09-28T15:37:30Z
