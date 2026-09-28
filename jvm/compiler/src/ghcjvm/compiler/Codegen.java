@@ -1587,8 +1587,8 @@ final class Codegen {
     public int dataToTagReturnBlock(String name, Cont k, List<Ident> saved, Method m)
         throws Failure {
       throw new AssertionError(
-          "dataToTagReturnBlock is unavailable until HELLO-DATATAG integrates "
-              + "(S2b follow-up); no handler calls it");
+          "dataToTagReturnBlock is not implemented on this branch "
+              + "(HELLO-DATATAG adds the delegate; no handler calls it)");
     }
   }
 

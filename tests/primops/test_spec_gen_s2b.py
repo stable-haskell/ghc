@@ -19,9 +19,8 @@ behavior-identical:
 The golden (``s2b_golden.json``) was generated from base ``aed0816d``
 via ``test_spec_gen_s2b.py --regen <base-tree>``; see the READY. Two
 in-test single-hunk wrong-move mutants (one emitter, one handler) prove
-each golden arm bites. The dataToTag 7th-family move is a follow-up
-after HELLO-DATATAG integrates: it extends the generator, the corpus
-shape pin, and the golden.
+each golden arm bites. The TagFamily (dataToTag) move is a follow-up:
+it extends the generator, the corpus shape pin, and the golden.
 """
 from __future__ import annotations
 
