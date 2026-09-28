@@ -966,9 +966,11 @@ public final class SelfCheck {
     update.pushInfo(ThunkUpdate.frame());
     update.next = new Raiser(new HsException(HsException.USER, null)).self;
     int updateStatus = Dispatcher.run(update);
-    check("update: unwind reverts the black hole",
-        updateStatus == Abi.FAULT && thunk.stateAcquire() == Thunk.UNEVALUATED,
-        "status " + updateStatus + " state=" + thunk.stateAcquire());
+    check("update: unwind publishes a re-raise closure",
+        updateStatus == Abi.FAULT
+            && thunk.stateAcquire() == Thunk.INDIRECTION
+            && thunk.payload() instanceof Thunk.RaiseClosure,
+        "status " + updateStatus + " state=" + thunk.stateAcquire() + " payload=" + thunk.payload());
 
     Fiber overflow = new Fiber(Abi.DEFAULT_FUEL, 4, false);
     overflow.pushInfo(Stop.frame(0, 0));
