@@ -60,6 +60,21 @@ EXPECTED_JAVA_CLASS = {
     "__hscore_get_errno": "ghcjvm.rts.DeviceErrno",
 }
 
+# (symbol, safety, carried) -> the exact Class.method(signature) string the
+# row must name. A signature drift (e.g. fdReady boolean flags instead of
+# the long words CBool lowers to) fails here, not in a reader.
+EXPECTED_JAVA = {
+    ("write", "unsafe", True): "ghcjvm.rts.FdWrite.write(long fd, Object addr, long count)",
+    ("write", "unsafe", False): "ghcjvm.rts.DeviceWrite.write(long fd, Object addr, long count)",
+    ("write", "safe", False): "ghcjvm.rts.DeviceWrite.write(long fd, Object addr, long count)",
+    ("isatty", "unsafe", False): "ghcjvm.rts.DeviceTty.isatty(long fd)",
+    ("fdReady", "safe", False): "ghcjvm.rts.DevicePoll.ready(long fd, long write, long msecs, long isSock)",
+    ("fdReady", "unsafe", False): "ghcjvm.rts.DevicePoll.ready(long fd, long write, long msecs, long isSock)",
+    ("localeEncoding", "unsafe", False): "ghcjvm.rts.DeviceLocale.encodingBytes()",
+    ("rtsSupportsBoundThreads", "unsafe", False): "ghcjvm.rts.DeviceThreads.boundThreads()",
+    ("__hscore_get_errno", "unsafe", False): "ghcjvm.rts.DeviceErrno.get()",
+}
+
 
 class AllowlistV3(unittest.TestCase):
     @classmethod
@@ -123,6 +138,25 @@ class AllowlistV3(unittest.TestCase):
         for dotted in sorted(seen):
             src = ROOT / "jvm" / "rts" / "src" / (dotted.replace(".", "/") + ".java")
             self.assertTrue(src.is_file(), f"missing {src}")
+
+    def test_java_field_pins_the_full_method_signature_per_row(self) -> None:
+        rows = self.doc["rows"]
+        self.assertEqual(len(rows), len(EXPECTED_JAVA))
+        for row in rows:
+            key = (row["symbol"], row["safety"], bool(row.get("carried")))
+            self.assertIn(key, EXPECTED_JAVA, f"unexpected row {key}")
+            self.assertEqual(row["java"], EXPECTED_JAVA[key], f"row {key}")
+            # The pinned signature must exist in the named source file, so a
+            # drift between the row and the code fails here.
+            dotted = row["java"].split("(")[0]
+            params = row["java"][len(dotted):]
+            cls, _, method = dotted.rpartition(".")
+            src = ROOT / "jvm" / "rts" / "src" / (cls.replace(".", "/") + ".java")
+            self.assertIn(
+                f"{method}{params}",
+                src.read_text(encoding="utf-8"),
+                f"row {key}: {method}{params} not found in {src.name}",
+            )
 
     def test_test_fields_name_real_tests(self) -> None:
         import importlib
