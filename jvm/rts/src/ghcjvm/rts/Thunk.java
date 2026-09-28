@@ -4,7 +4,6 @@ package ghcjvm.rts;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -73,12 +72,6 @@ public final class Thunk implements Blocker {
   private Fiber owner;
   /** Waiters parked under {@link RtsLock#LOCK}; lazily allocated. */
   private List<Waiter> waiters;
-  /**
-   * Posted-but-unapplied scheduler wakes by fiber (LOW-2); lazily
-   * allocated. Read in {@link #cancel}, cleared when the fiber re-parks in
-   * {@link #link}. All access under {@link RtsLock#LOCK}.
-   */
-  private IdentityHashMap<Fiber, WaitEdge> wakesInFlight;
   /** {@link #link} target while a park is in flight under the lock. */
   private Waiter linking;
 
@@ -133,12 +126,6 @@ public final class Thunk implements Blocker {
     }
     waiters.add(linking);
     linking = null;
-    // LOW-2: a re-park proves every earlier wake for this fiber was
-    // consumed (a fiber parks only from RUNNING), so drop its
-    // wake-in-flight record.
-    if (wakesInFlight != null) {
-      wakesInFlight.remove(fiber);
-    }
   }
 
   @Override
@@ -148,11 +135,17 @@ public final class Thunk implements Blocker {
       if (removed) {
         return CancelResult.REMOVED;
       }
-      // LOW-2: a posted-but-unapplied wake completed the wait (freeze
-      // §3.3), so report LOST, not REMOVED. A null token matches any
-      // in-flight wake for this fiber.
-      WaitEdge inFlight = wakesInFlight == null ? null : wakesInFlight.get(fiber);
-      if (inFlight != null && (token == null || inFlight == token)) {
+      // LOW-2 (R3-1): a posted-but-unapplied scheduler wake completed
+      // the wait (freeze §3.3), so report LOST, not REMOVED. Stateless: a
+      // real park always sets waitToken and is only unlinked by a wake or
+      // a won cancel, so blockedOn + waitToken still set means the wake is
+      // in flight. A null token matches any in-flight wake for this
+      // fiber. Hand pins set no token, so they still reach REMOVED below.
+      // No per-fiber record is retained (the old map kept every waiter
+      // for the life of the thunk).
+      if (fiber.blockedOn == this
+          && fiber.waitToken != null
+          && (token == null || fiber.waitToken == token)) {
         return CancelResult.LOST;
       }
       // Hello compat: hand-planted harness pins (DO-6/TD-6) set blockedOn
@@ -359,11 +352,6 @@ public final class Thunk implements Blocker {
     }
     Fiber fiber = w.fiber;
     if (fiber.scheduler != null) {
-      // LOW-2: record the in-flight wake so a racing cancel reports LOST.
-      if (wakesInFlight == null) {
-        wakesInFlight = new IdentityHashMap<>();
-      }
-      wakesInFlight.put(fiber, w.edge);
       fiber.scheduler.postToOwner(fiber, new MessageBlackHoleWake(fiber, w.edge));
     } else {
       fiber.blockedOn = null;
