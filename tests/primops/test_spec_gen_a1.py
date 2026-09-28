@@ -338,7 +338,7 @@ class SpecGenA1Tests(ScratchDirs):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn(PIN_DIGEST, proc.stdout)
-        self.assertIn("382", proc.stdout)
+        self.assertIn("384", proc.stdout)
 
     def test_cli_block_matches_api(self) -> None:
         proc = subprocess.run(
