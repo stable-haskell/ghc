@@ -15,15 +15,18 @@ environment, so this module drives subprocess.Popen directly with a
 sanitized environment (scripts/agent_env.py); the native binaries are built
 from committed fixtures by the pinned oracle. No network is involved.
 
-Two documented version-3 boundaries are asserted as explicit (native, java)
+Documented version-3 boundaries are asserted as explicit (native, java)
 pairs, marked BOUNDARY: read-poll of an EOF stdin (/dev/null answers 0 on
-Java where C answers 1) and mixed tty redirection (Java answers per-fd tty
-state uniformly via System.console()). Everything else must agree exactly.
+Java where C answers 1) and mixed tty redirection (a redirected fd answers
+0 on both sides via the seekability probe; a pty fd that is not the
+console answers 0 on Java where C answers 1). Everything else must agree
+exactly.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno as host_errno
 import importlib.util
 import json
 import os
@@ -128,6 +131,60 @@ class Runner:
             raise AssertionError(f"pty timed out: {argv}")
         return rc, out.replace(b"\r\n", b"\n")
 
+    def run_pty_wiring(
+        self,
+        argv: list[str],
+        stdin,
+        stdout,
+        stderr,
+        env=None,
+        timeout: int = 60,
+    ) -> tuple[int, bytes]:
+        """Single-pty run with per-fd wiring.
+
+        Each of stdin/stdout/stderr is "pty" (the shared pty slave),
+        "null" (/dev/null), or an open binary file (redirection target;
+        the caller reads it back). Returns (rc, pty bytes, CR/LF
+        normalised); the probes print their report on stdout wherever it
+        points, so a file-wired stdout leaves the pty silent.
+        """
+        master, slave = pty.openpty()
+
+        def wire(which):
+            if which == "pty":
+                return slave
+            if which == "null":
+                return subprocess.DEVNULL
+            return which
+
+        proc = subprocess.Popen(
+            argv,
+            stdin=wire(stdin),
+            stdout=wire(stdout),
+            stderr=wire(stderr),
+            env=env if env is not None else self.env(),
+            close_fds=True,
+        )
+        os.close(slave)
+        out = b""
+        try:
+            while True:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+        finally:
+            os.close(master)
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise AssertionError(f"pty timed out: {argv}")
+        return rc, out.replace(b"\r\n", b"\n")
+
 
 class ProbeBed:
     """Module-singleton bed: oracle GHC, Java, and build-once native probes."""
@@ -149,7 +206,8 @@ class ProbeBed:
         self.cp = os.pathsep.join([str(rts), str(rts_test)])
         self.work = Path(tempfile.mkdtemp(prefix="device-v3-"))
         self.progs: dict[tuple[str, str], Path] = {}
-        for name in ("ProbeWrite", "ProbeTty", "ProbePoll", "ProbeLocale", "ProbeThreads"):
+        for name in ("ProbeWrite", "ProbeTty", "ProbePoll", "ProbeLocale", "ProbeThreads",
+                     "ProbeBroken", "ProbeEpipeExit"):
             for level in LEVELS:
                 self.progs[(name, level)] = self._build(name, level)
 
@@ -231,6 +289,138 @@ class WriteDifferential(DifferentialBase):
                 self.assertEqual(nout, b"out\nfd=99 ret=-1 errno=9\nfd=1 ret=4 errno=9\nfd=2 ret=4 errno=9\n")
                 self.assertEqual(nerr, b"err\n")
 
+    def broken_argv(self, level: str) -> tuple[list[str], list[str]]:
+        native = [str(self.progs[("ProbeBroken", level)])]
+        java = [self.java, "-Xmx1g", "-cp", self.cp, "ghcjvm.rts.DeviceCheck", "probe", "write-broken"]
+        return native, java
+
+    def run_stdout_gone(self, argv: list[str], env) -> tuple[int, bytes]:
+        """Stdout into a pipe with no reader; returns (rc, stderr bytes).
+
+        The read end is closed before spawn, so the first write fails
+        (EPIPE on both runtimes: GHC and the JVM both ignore SIGPIPE).
+        The probes report (ret, errno) on stderr, which is captured.
+        """
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=w,
+                stderr=subprocess.PIPE,
+                env=env,
+                close_fds=True,
+            )
+            try:
+                _, err = proc.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, err = proc.communicate()
+                raise AssertionError(f"timed out: {argv}")
+            return proc.returncode, err
+        finally:
+            os.close(w)
+
+    def run_stdout_full_nonblocking(self, argv: list[str], env) -> tuple[int, bytes]:
+        """Stdout into a full nonblocking pipe; returns (rc, stderr bytes).
+
+        The pipe is filled to EAGAIN before spawn and nobody reads it, so
+        the first write fails with EAGAIN on both runtimes.
+        """
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        chunk = b"x" * 65536
+        try:
+            while True:
+                os.write(w, chunk)
+        except BlockingIOError:
+            pass
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=w,
+                stderr=subprocess.PIPE,
+                env=env,
+                close_fds=True,
+            )
+            try:
+                _, err = proc.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, err = proc.communicate()
+                raise AssertionError(f"timed out: {argv}")
+            return proc.returncode, err
+        finally:
+            os.close(w)
+            os.close(r)
+
+    def test_broken_pipe_errno_matches(self) -> None:
+        # DV-2: a write into a readerless pipe is EPIPE (32) natively;
+        # GHC's TopHandler exits 0 silently on exactly this error, so the
+        # Java row must report 32, not the old blanket EBADF. Both probes
+        # survive (no SIGPIPE kill) and name the same (ret, errno).
+        for level in LEVELS:
+            with self.subTest(level=level):
+                native, java = self.broken_argv(level)
+                env = self.runner.env()
+                nrc, nerr = self.run_stdout_gone(native, env)
+                jrc, jerr = self.run_stdout_gone(java, env)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jerr, nerr)
+                self.assertEqual(nerr, b"fd=1 ret=-1 errno=32\n")
+
+    def test_eagain_errno_matches(self) -> None:
+        # DV-7: a write into a full nonblocking pipe is EAGAIN on both
+        # runtimes; the Haskell layer waits and retries, so the shim
+        # returns -1 without blocking. EAGAIN is platform-valued (11 on
+        # Linux, 35 on Darwin); both sides must name the host value.
+        want = f"fd=1 ret=-1 errno={host_errno.EAGAIN}\n".encode("ascii")
+        for level in LEVELS:
+            with self.subTest(level=level):
+                native, java = self.broken_argv(level)
+                env = self.runner.env()
+                nrc, nerr = self.run_stdout_full_nonblocking(native, env)
+                jrc, jerr = self.run_stdout_full_nonblocking(java, env)
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jerr, nerr)
+                self.assertEqual(nerr, want)
+
+    def test_epipe_stdout_top_handler_oracle(self) -> None:
+        # Native-only oracle pin (no Java counterpart can run Haskell): a
+        # 200 KiB stdout write into `head -c0` exits 0 with silent stderr.
+        # This is the GHC rule the EPIPE mapping exists to serve: with
+        # EBADF the same program would report and exit 1.
+        head = shutil.which("head")
+        assert head, "head missing from PATH"
+        for level in LEVELS:
+            with self.subTest(level=level):
+                env = self.runner.env()
+                writer = subprocess.Popen(
+                    [str(self.progs[("ProbeEpipeExit", level)])],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    start_new_session=True,
+                )
+                reader = subprocess.Popen(
+                    [head, "-c0"],
+                    stdin=writer.stdout,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    env=env,
+                    start_new_session=True,
+                )
+                assert writer.stdout is not None
+                writer.stdout.close()
+                werr = writer.communicate(timeout=60)[1]
+                rerr = reader.communicate(timeout=60)[1]
+                self.assertEqual(writer.returncode, 0)
+                self.assertEqual(werr, b"")
+                self.assertEqual(reader.returncode, 0)
+                self.assertEqual(rerr, b"")
+
 
 class IsattyDifferential(DifferentialBase):
     def test_piped_fds_match(self) -> None:
@@ -259,10 +449,88 @@ class IsattyDifferential(DifferentialBase):
                     nout, b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=1 errno=9\n"
                 )
 
+    def test_pty_stderr_redirected_matches(self) -> None:
+        # DV-1: pty stdin/stdout with 2>file. Native answers per fd (fd 2
+        # is a regular file: 0); the seekability probe makes Java agree on
+        # every cell, so the two outputs are byte-identical. The old
+        # console-only code answered 1 for fd 2 here.
+        for level in LEVELS:
+            with self.subTest(level=level):
+                with tempfile.TemporaryFile() as nerr, tempfile.TemporaryFile() as jerr:
+                    nrc, nout = self.runner.run_pty_wiring(
+                        [str(self.progs[("ProbeTty", level)])], "pty", "pty", nerr
+                    )
+                    jrc, jout = self.runner.run_pty_wiring(
+                        [self.java, "-Xmx1g", "-cp", self.cp,
+                         "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+                        "pty", "pty", jerr,
+                    )
+                    nerr.seek(0)
+                    jerr.seek(0)
+                    self.assertEqual(nerr.read(), b"")
+                    self.assertEqual(jerr.read(), b"")
+                self.assertEqual((nrc, jrc), (0, 0))
+                self.assertEqual(jout, nout)
+                self.assertEqual(
+                    nout, b"fd=99 ret=0 errno=9\nfd=0 ret=1 errno=9\nfd=1 ret=1 errno=9\nfd=2 ret=0 errno=25\n"
+                )
+
+    def test_pty_stdout_redirected_boundary(self) -> None:
+        # BOUNDARY (allowlist isatty row): pty stdin/stderr, stdout to a
+        # file. The report goes to the file on both sides. The file cell
+        # (fd 1) matches exactly via the seekability probe; the pty cells
+        # answer 0 on Java where C answers 1 (documented direction).
+        with tempfile.TemporaryFile() as nfile, tempfile.TemporaryFile() as jfile:
+            nrc, npty = self.runner.run_pty_wiring(
+                [str(self.progs[("ProbeTty", "-O1")])], "pty", nfile, "pty"
+            )
+            jrc, jpty = self.runner.run_pty_wiring(
+                [self.java, "-Xmx1g", "-cp", self.cp,
+                 "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+                "pty", jfile, "pty",
+            )
+            nfile.seek(0)
+            jfile.seek(0)
+            nout, jout = nfile.read(), jfile.read()
+        self.assertEqual((nrc, jrc), (0, 0))
+        self.assertEqual(npty, b"")
+        self.assertEqual(jpty, b"")
+        self.assertIn(b"fd=99 ret=0 errno=9\n", nout)
+        self.assertIn(b"fd=99 ret=0 errno=9\n", jout)
+        self.assertIn(b"fd=1 ret=0 errno=25\n", nout)
+        self.assertIn(b"fd=1 ret=0 errno=25\n", jout)
+        self.assertIn(b"fd=0 ret=1 errno=9", nout)
+        self.assertIn(b"fd=0 ret=0 errno=25", jout)
+        self.assertIn(b"fd=2 ret=1 errno=25", nout)
+        self.assertIn(b"fd=2 ret=0 errno=25", jout)
+
+    def test_pty_stdin_devnull_boundary(self) -> None:
+        # BOUNDARY (allowlist isatty row): stdin from /dev/null, stdout
+        # and stderr on a pty. The /dev/null cell (fd 0) matches exactly
+        # via the seekability probe; the pty cells answer 0 on Java where
+        # C answers 1 (documented direction).
+        nrc, nout = self.runner.run_pty_wiring(
+            [str(self.progs[("ProbeTty", "-O1")])], "null", "pty", "pty"
+        )
+        jrc, jout = self.runner.run_pty_wiring(
+            [self.java, "-Xmx1g", "-cp", self.cp,
+             "ghcjvm.rts.DeviceCheck", "probe", "isatty"],
+            "null", "pty", "pty",
+        )
+        self.assertEqual((nrc, jrc), (0, 0))
+        self.assertIn(b"fd=99 ret=0 errno=9\n", nout)
+        self.assertIn(b"fd=99 ret=0 errno=9\n", jout)
+        self.assertIn(b"fd=0 ret=0 errno=25\n", nout)
+        self.assertIn(b"fd=0 ret=0 errno=25\n", jout)
+        self.assertIn(b"fd=1 ret=1 errno=25", nout)
+        self.assertIn(b"fd=1 ret=0 errno=25", jout)
+        self.assertIn(b"fd=2 ret=1 errno=25", nout)
+        self.assertIn(b"fd=2 ret=0 errno=25", jout)
+
     def test_mixed_redirection_boundary(self) -> None:
         # BOUNDARY (allowlist isatty row): stdin on a pty, stdout on a pipe.
-        # C answers per-fd (fd 0 is a tty); Java answers uniformly via
-        # System.console(), which is null once stdout is redirected.
+        # C answers per-fd (fd 0 is a tty); fd 0 is non-seekable but not
+        # the console (stdout is redirected), so Java answers 0.
         master, slave = pty.openpty()
         try:
             proc = subprocess.Popen(
