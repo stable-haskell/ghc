@@ -1096,6 +1096,33 @@ final class Codegen {
         genericApply(new Val(m.local(f), null), args, k, m);
         return;
       }
+      if (k instanceof Tail && m.local(f).ref()) {
+        // TL-9: StgApp x [] in tail position enters x. A raw RETURN would
+        // publish an unevaluated thunk as this closure's UPDATE payload, and
+        // the next ENTER would hand it to a context expecting WHNF
+        // (ClassCastException at the case checkcast). A value that is not a
+        // thunk (Con, Pap, Addr#, ...) is already WHNF and returns raw.
+        Local l = m.local(f);
+        Label doEnter = m.cb.newLabel();
+        m.cb.aload(l.slot());
+        m.cb.dup();
+        m.cb.instanceOf(CD_THUNK);
+        m.cb.ifne(doEnter);
+        m.cb.pop();
+        writeResults(List.of(new Val(l, null)), m);
+        m.cb.ldc(Abi.RETURN);
+        m.cb.ireturn();
+        m.cb.labelBinding(doEnter);
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+        m.cb.swap();
+        m.cb.iconst_0();
+        m.cb.swap();
+        m.cb.aastore();
+        m.cb.ldc(Abi.ENTER);
+        m.cb.ireturn();
+        return;
+      }
       deliver(List.of(new Val(m.local(f), null)), k, m);
       return;
     }
